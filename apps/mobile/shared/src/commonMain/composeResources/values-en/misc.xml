@@ -239,6 +239,7 @@
     <string name="pickers_context_estimated">Estimated content · ~%1$s</string>
 
     <!-- Downloads -->
+    <string name="downloads_queue_full">Download queue full. Try again later.</string>
     <string name="downloads_title">Downloads</string>
     <string name="downloads_clear_history">Clear history</string>
     <string name="downloads_group_running">In progress</string>

@@ -84,8 +84,8 @@ import riffet.ui.theme.LocalRiffetDarkTheme
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetMotion
-import riffet.ui.timeline.motionDuration
-import riffet.ui.timeline.rememberReducedMotion
+import riffet.ui.theme.motionDuration
+import riffet.ui.theme.rememberReducedMotion
 
 /**
  * Uses a stable key to choose a categorical colour, so sorting a breakdown never changes its colour.

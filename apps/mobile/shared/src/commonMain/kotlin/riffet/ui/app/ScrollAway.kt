@@ -1,5 +1,6 @@
 package riffet.ui.app
 
+import riffet.ui.theme.LocalPageActive
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime

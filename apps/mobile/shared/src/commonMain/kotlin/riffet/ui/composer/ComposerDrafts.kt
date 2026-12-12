@@ -1,6 +1,7 @@
 package riffet.ui.composer
 
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.CoroutineStart
@@ -22,6 +23,9 @@ private data class SavedComposerDraft(
 )
 
 internal class ComposerDraft {
+    // A recreated editor must see the in-flight submission and keep the retry affordance.
+    val creating = mutableStateOf(false)
+    val creationError = mutableStateOf<String?>(null)
     private var textRevision = 0L
     private val textValue = mutableStateOf("")
     val text: MutableState<String> = object : MutableState<String> by textValue {
@@ -31,6 +35,14 @@ internal class ComposerDraft {
     }
     val attachments = mutableStateOf<List<Attachment>>(emptyList())
     val references = mutableStateOf<List<PromptContextReference>>(emptyList())
+
+    /** Check a receipt against the submitted revision, including text changed away and back. */
+    fun captureRevision(): () -> Boolean {
+        val revision = textRevision
+        val files = attachments.value
+        val context = references.value
+        return { textRevision == revision && attachments.value == files && references.value == context }
+    }
 
     fun clearSubmitted(prompt: String, attachmentIds: Set<String>, context: List<PromptContextReference>, revision: Long = textRevision) {
         // A draft left with only blank lines (a return the keyboard committed around the send) is spent too.
@@ -66,7 +78,11 @@ internal class ComposerDraft {
 }
 
 /** The host retains this container across Activity recreation; each origin owns one child store. */
-class ComposerDrafts private constructor(private val preferences: AppPreferences, private val prefix: String) {
+class ComposerDrafts private constructor(
+    private val preferences: AppPreferences,
+    private val prefix: String,
+    internal val temporary: Boolean = false,
+) {
     constructor(preferences: AppPreferences) : this(preferences, "")
 
     private val servers = mutableMapOf<String?, ComposerDrafts>()
@@ -75,6 +91,12 @@ class ComposerDrafts private constructor(private val preferences: AppPreferences
         ComposerDrafts(preferences, "server:${origin.orEmpty()}:")
     }
 
+    /** An external prompt owns a separate editor and cannot inherit files from a saved draft. */
+    internal fun forPrompt(sessionId: String, text: String): ComposerDrafts =
+        ComposerDrafts(preferences, prefix, temporary = true).also { it.draftFor(sessionId).text.value = text }
+
+    internal suspend fun flush(): Boolean = temporary || preferences.flush()
+
     private val drafts = mutableMapOf<String, ComposerDraft>()
     private val saved = mutableMapOf<String, String?>()
     /** Deleted conversations: a composer still on screen saving on its way out writes nothing back. */
@@ -82,6 +104,7 @@ class ComposerDrafts private constructor(private val preferences: AppPreferences
 
     /** A conversation deleted on the server: its draft goes, here and on the device. */
     fun forget(sessionId: String) {
+        if (temporary) return
         forgotten += sessionId
         drafts.remove(sessionId)
         saved.remove(sessionId)
@@ -89,7 +112,7 @@ class ComposerDrafts private constructor(private val preferences: AppPreferences
     }
 
     internal fun draftFor(sessionId: String): ComposerDraft = drafts.getOrPut(sessionId) {
-        val raw = preferences.string("${prefix}composer-draft:$sessionId")
+        val raw = if (temporary) null else preferences.string("${prefix}composer-draft:$sessionId")
         saved[sessionId] = raw
         val restored = raw?.let { runCatching { RiffetJson.instance.decodeFromString<SavedComposerDraft>(it) }.getOrNull() }
         ComposerDraft().apply {
@@ -103,7 +126,7 @@ class ComposerDrafts private constructor(private val preferences: AppPreferences
     }
 
     internal fun save(sessionId: String, draft: ComposerDraft) {
-        if (sessionId in forgotten) return
+        if (temporary || sessionId in forgotten) return
         val value = SavedComposerDraft(draft.text.value.takeIf { it.isNotBlank() }.orEmpty(), draft.attachments.value, draft.references.value)
         val encoded = if (value == SavedComposerDraft()) null else RiffetJson.instance.encodeToString(value)
         if (saved[sessionId] != encoded) {
@@ -113,4 +136,5 @@ class ComposerDrafts private constructor(private val preferences: AppPreferences
     }
 }
 
+internal val LocalCreationScope = compositionLocalOf<CoroutineScope?> { null }
 internal val LocalComposerDrafts = staticCompositionLocalOf<ComposerDrafts?> { null }

@@ -15,7 +15,7 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 
 ## 入口
 
-- 新增页面或导航路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetApp.kt#RiffetNavigation`，页面进出栈走 `src/commonMain/kotlin/riffet/ui/app/PageStack.kt#PageStack`。
+- 新增页面或导航路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，页面进出栈走 `src/commonMain/kotlin/riffet/ui/app/PageStack.kt#PageStack`。
 - 新增返回手势处理 → `src/commonMain/kotlin/riffet/ui/app/PageBackDispatcher.kt#PageBackDispatcher`，不在页面里各自拦截返回。
 - 新增控件、间距、圆角或动效取值 → `src/commonMain/kotlin/riffet/ui/design/DesignTokens.kt#DesignMetrics` 与 `src/commonMain/kotlin/riffet/ui/design/Controls.kt`，`src/commonMain/kotlin/riffet/ui/design/MobileStyles.generated.kt` 由脚本生成。
 - 新增主题配色 → `src/commonMain/kotlin/riffet/theme/RiffetTheme.kt#riffetTheme`，数据由 `pnpm gen:theme` 生成。
@@ -30,6 +30,8 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 
 ## 外部行为
 
+- 外部链接的预填消息使用临时草稿，离开后恢复原草稿。主转录投影跟随 InstalledWorkbench，速率更新单独订阅。下载记录按入口和对端匹配，来源未知的旧记录只保留文件操作。
+
 - 依赖 `:client` 的同步、缓存与 API，`:terminal` 的终端模拟，`:contracts` 的数据结构。
 - Android 宿主（`apps/mobile/androidApp`）提供通知、前台服务与设备能力，本模块经接口使用。
 - 会话有 `control.blockage` 时，原因与出路在输入框上方显示，原有运行时、设置延后和同因等待条让位；独立的首次设置、登录与信任提示保留。快照未提供阻塞时沿用旧字段。只能检查结果的阻塞保留消息处的检查入口。
@@ -38,9 +40,11 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 
 ## 排障
 
+- 转录滑过公式或图表时出现长帧，查 `WebViewChromium.init` 是否落在手势内。文档准备完成后仍要经 `SettledPreview` 核对窗口可见性和滚动状态，避免预取行直接创建 WebView。
+
 - Codex 的 `sandbox:/…` 文件链接由 `src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt#markdownLinkTarget` 提取绝对路径，再按会话项目打开。`sandbox://主机/…` 不交给系统打开。
 - 子树被意外重建或行高在稳定后变化：按 `apps/mobile/AGENTS.md` 的排查方法打开 `RiffetLifecycle` 日志。
 - 快速连滑底栏 tab 后，手势按上一个 tab 处理（如在「设置」左滑弹出「团队」的详情面板）：`navigation.tab` 要等页面停稳才更新，按 tab 决定手势的条件改读 `tabSwipe.heading`。
 - 新增字符串在英文界面显示中文：检查两个语言目录是否都补了键。
-- 扫码配对一直停在扫描页、没有任何连接请求：先看日志里 `ImageReader-<宽>x<高>`。CameraX 不指定分辨率时按 640×480 分析，服务器地址多时配对码到版本 12 左右，每个模块不足 3 像素，zxing 解不出；分析分辨率在 `src/androidMain/kotlin/riffet/shared/QrScanner.android.kt` 的 `ANALYSIS_RESOLUTION`。
+- 扫码配对一直停在扫描页、没有任何连接请求：先看日志里 `ImageReader-<宽>x<高>`。CameraX 不指定分辨率时按 640×480 分析，服务器地址多时配对码到版本 12 左右，每个模块不足 3 像素，zxing 解不出；分析分辨率在 [QrScanner.android.kt](src/androidMain/kotlin/riffet/shared/QrScanner.android.kt) 的 `ANALYSIS_RESOLUTION`。
 - 设计取值与 Web 不一致：先看 `pnpm gen:theme:check` 与 `pnpm gen:icons:check`，再看是否绕过了 `DesignMetrics`。

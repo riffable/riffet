@@ -1,4 +1,4 @@
-package riffet.ui.files
+package riffet.ui.preview
 
 import android.annotation.SuppressLint
 import android.graphics.Color
@@ -11,7 +11,26 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalContext
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewOutcomeReceiver
+import androidx.webkit.WebViewStartUpConfig
+import androidx.webkit.WebViewStartUpResult
+import androidx.webkit.WebViewStartupException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import org.jetbrains.compose.resources.getString
+import riffet.ui.theme.rememberVisualWorkVisibility
+import riffet.ui.theme.visualWorkActive
+import riffet.ui.theme.visualWorkVisibility
+import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.timeline_preview_failed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -22,6 +41,50 @@ import java.io.ByteArrayInputStream
 
 internal actual val htmlPreviewSupported: Boolean = true
 
+@Composable
+private fun PreviewFailed(onError: (String) -> Unit) {
+    LaunchedEffect(Unit) { onError(getString(Res.string.timeline_preview_failed)) }
+}
+
+/**
+ * A lazy row can leave the viewport while HTML or the process WebView provider loads.
+ * Require a visible, idle window before each step. A mounted view survives subsequent drags.
+ */
+@Composable
+internal fun SettledPreview(placeholder: Modifier, unavailable: @Composable () -> Unit, content: @Composable () -> Unit) {
+    var mounted by remember { mutableStateOf(false) }
+    if (mounted) {
+        RiffetMaterialPlatformView(content)
+        return
+    }
+    var initialized by remember { mutableStateOf<Boolean?>(null) }
+    if (initialized == false) {
+        unavailable()
+        return
+    }
+    val visibility = rememberVisualWorkVisibility()
+    val settled = LocalListSettled.current
+    val active = visualWorkActive(visibility.visible)
+    val ready = active && settled.value
+    val app = LocalContext.current.applicationContext
+    LaunchedEffect(ready, initialized) {
+        if (!ready) return@LaunchedEffect
+        withFrameNanos { }
+        if (!settled.value || !visibility.visible) return@LaunchedEffect
+        if (initialized == true) {
+            mounted = true
+            return@LaunchedEffect
+        }
+        // Only process context and this slot's result reach the framework callback.
+        val config = WebViewStartUpConfig.Builder(Dispatchers.Default.asExecutor()).build()
+        WebViewCompat.startUpWebView(app, config, object : WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException> {
+            override fun onResult(result: WebViewStartUpResult) { initialized = true }
+            override fun onError(error: WebViewStartupException) { initialized = false }
+        })
+    }
+    Box(placeholder.visualWorkVisibility(visibility))
+}
+
 private val previewHosts = setOf("cdnjs.cloudflare.com", "cdn.jsdelivr.net", "esm.sh", "fonts.bunny.net", "fonts.googleapis.com", "fonts.gstatic.com", "unpkg.com")
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -29,7 +92,7 @@ private val previewHosts = setOf("cdnjs.cloudflare.com", "cdn.jsdelivr.net", "es
 internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, modifier: Modifier, onError: (String) -> Unit, generated: Boolean) {
     val reportError by rememberUpdatedState(onError)
     val generatedPage by rememberUpdatedState(generated)
-    RiffetMaterialPlatformView { AndroidView(
+    SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) { AndroidView(
         modifier = modifier,
         factory = { context ->
             WebView(context).apply {
@@ -86,7 +149,7 @@ internal actual fun PlatformSitePreview(url: String?, modifier: Modifier, onPage
     val reportError by rememberUpdatedState(onError)
     val origin = remember(url) { url?.let(Uri::parse) }
     val currentOrigin by rememberUpdatedState(origin)
-    RiffetMaterialPlatformView { AndroidView(
+    SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) { AndroidView(
         modifier = modifier,
         factory = { context ->
             WebView(context).apply {

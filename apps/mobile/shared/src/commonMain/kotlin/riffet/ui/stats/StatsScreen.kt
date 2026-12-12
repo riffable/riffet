@@ -132,7 +132,7 @@ internal fun StatsScreen(
     }
     val stream = remember(api) { api.statsStream() }
     LaunchedEffect(controller) { controller.refresh() }
-    val active = riffet.ui.app.LocalPageActive.current
+    val active = riffet.ui.theme.LocalPageActive.current
     LaunchedEffect(stream, active) { if (active) collectStatsStream(stream, controller) }
     var tab by remember { mutableStateOf(StatsTab.OVERVIEW) }
     val state by controller.state.collectAsState()

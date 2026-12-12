@@ -1,5 +1,7 @@
 package riffet.ui.theme
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -43,7 +45,7 @@ import androidx.compose.ui.unit.IntSize
  *  - **effects**: alpha and colour, which must not overshoot.
  *
  * Reduced motion needs nothing here: the animation runtime scales every spec by the platform's
- * duration scale and snaps to the end at 0 (see `riffet.ui.timeline.rememberReducedMotion`).
+ * duration scale and snaps to the end at 0 (see `riffet.ui.theme.rememberReducedMotion`).
  */
 @Immutable
 internal class RiffetMotion(
@@ -215,3 +217,13 @@ private val PremultipliedColor: TwoWayConverter<Color, AnimationVector4D> = TwoW
 
 /** Where a spring over a 0–1 fraction counts as arrived ([RiffetMotion.settleFraction]): 1.2 px across 2400. */
 private const val FRACTION_THRESHOLD = 0.0005f
+
+/** The window's animation runtime already scales durations. Only collapse explicit delays at zero. */
+@Composable
+internal fun rememberReducedMotion(): Boolean {
+    val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor
+    return scale != null && scale <= 0f
+}
+
+/** [millis] of motion, or 0 when the reader asked for none: the end state is applied instantly. */
+internal fun motionDuration(reduced: Boolean, millis: Int): Int = if (reduced) 0 else millis

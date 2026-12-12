@@ -1,88 +1,100 @@
 package riffet.ui.timeline
 
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import riffet.core.ReasoningChannel
 import riffet.core.TimelineItem
+import riffet.ui.state.SessionStore
 import riffet.ui.state.traced
+import riffet.ui.theme.visualWorkActive
 
-/**
- * Parses the markdown a transcript's rows will draw before the rows reach the screen.
- *
- * A row composed before its parse lands draws plain text, then the parsed blocks at another height:
- * in a list that follows its tail, a jump. So every presenter calls this on its background context
- * between grouping a frame and publishing it. The tail — what a page opens on and what a stream
- * grows — is parsed before the frame goes out; the rest of the loaded history follows on a worker,
- * newest first, so rows scrolled back to are ready as well. A row composed before either still
- * parses for itself (`MarkdownBody`).
- */
-internal fun prepareTranscriptMarkdown(grouping: TimelineGrouping) {
-    val sources = markdownSources(grouping.rows)
-    if (sources.isEmpty()) return
-    val tail = tailCount(sources)
-    traced("riffet.markdown.prepare") {
-        rememberParses(sources.take(tail).filter { cachedPreparedMarkdown(it) == null }.asReversed().map { prepareMarkdown(it) })
+/** The host supplies the installed store's scope, never a window or the process write scope. */
+internal fun createAndroidTimelinePresenter(store: SessionStore, scope: CoroutineScope): TimelinePresenter =
+    TimelinePresenter(store, scope, prepare = { prepareTail(it) { scope.isActive } })
+
+/** A child lane's collector owns its preparation. No process-wide history queue survives it. */
+internal fun prepareTranscriptMarkdown(grouping: TimelineGrouping) = prepareTail(grouping) { true }
+
+private class Document(val row: MarkdownRow, val text: String, val streaming: Boolean) {
+    fun prepare(active: () -> Boolean) {
+        if (active()) MarkdownCache.prepare(normaliseNewlines(text), row, streaming, active)
     }
-    if (sources.size > tail) history.value = History(sources.subList(tail, minOf(sources.size, WARM_DOCS)))
 }
 
-/**
- * The documents [rows] draw on first composition, newest first, each exactly as its row asks the
- * cache for it (`PlainText`'s target): only blocks open by default, and a streaming text only up to
- * its settled cut.
- */
-private fun markdownSources(rows: List<TimelineRow>): List<String> {
-    val sources = ArrayList<String>()
-    fun add(text: String, streaming: Boolean) {
-        val normalised = normaliseNewlines(text)
-        val target = if (streaming) splitStreamingMarkdown(normalised).settled else normalised
-        if (target.isNotBlank()) sources += target
+private fun TimelineItem.document(streaming: Boolean): Document? = when (this) {
+    is TimelineItem.Assistant -> Document(MarkdownRow(this), text, streaming)
+    is TimelineItem.Thought -> if (channel == ReasoningChannel.NARRATION) Document(MarkdownRow(this), text, streaming) else null
+    else -> null
+}
+
+private fun TimelineRow.Single.document(): Document? = item.document(footer == TurnFooter.HELD)
+
+private fun TimelineItem.processDocument(turnActive: Boolean) = document(this is TimelineItem.Assistant || turnActive)
+
+/** Prepare the opening screen synchronously in the presenter, newest last for cache eviction. */
+private fun prepareTail(grouping: TimelineGrouping, active: () -> Boolean) {
+    val tail = ArrayList<Document>()
+    var chars = 0
+    fun add(document: Document?): Boolean {
+        if (document == null) return false
+        tail += document
+        chars += document.text.length
+        return tail.size >= TAIL_DOCS || chars >= TAIL_CHARS
     }
-    for (row in rows.asReversed()) {
+    for (row in grouping.rows.asReversed()) {
         when (row) {
-            is TimelineRow.Single -> (row.item as? TimelineItem.Assistant)?.let { add(it.text, streaming = row.footer == TurnFooter.HELD) }
-            // `TimelineFolds.isOpen` before the reader touches it; the folded reasoning stays unparsed.
-            is TimelineRow.Process -> if (row.running || row.issueCount > 0) {
-                for (item in row.items.asReversed()) when {
-                    item is TimelineItem.Thought && item.channel == ReasoningChannel.NARRATION -> add(item.text, streaming = row.turnActive)
-                    item is TimelineItem.Assistant -> add(item.text, streaming = true)
-                }
+            is TimelineRow.Single -> if (add(row.document())) break
+            is TimelineRow.Process -> if (!row.canAutoFold) {
+                for (item in row.items.asReversed()) if (add(item.processDocument(row.turnActive))) break
+                if (tail.size >= TAIL_DOCS || chars >= TAIL_CHARS) break
             }
             is TimelineRow.Trigger -> Unit
         }
-        if (sources.size >= WARM_DOCS) break
     }
-    return sources
+    traced("riffet.markdown.prepare") { tail.asReversed().forEach { it.prepare(active) } }
 }
 
-/** At least the newest document, then as many as fit a couple of phone screens of prose. */
-private fun tailCount(sources: List<String>): Int {
-    var chars = 0
-    var count = 0
-    while (count < sources.size && count < TAIL_DOCS) {
-        chars += sources[count].length
-        count++
-        if (chars >= TAIL_CHARS) break
-    }
-    return count
-}
-
-/** Identity, not content: comparing two histories by value would read every document per frame. */
-private class History(val sources: List<String>)
-
-private val history = MutableStateFlow(History(emptyList())).also { latest ->
-    CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-        // A newer frame restarts the walk; finished documents are already cached, so it only skips them.
-        latest.collectLatest { next ->
-            for (source in next.sources) {
-                if (cachedPreparedMarkdown(source) != null) continue
-                rememberParses(prepareMarkdown(source))
-                yield()
+/**
+ * A mounted list owns only its visible entries and one viewport ahead in the reading direction.
+ * The real flattened entries already include the reader's fold choices. Ignore pixel movement,
+ * cancel obsolete work on direction/viewport changes and pause the whole walk on hidden pages.
+ */
+@Composable
+internal fun WarmTranscriptViewport(state: LazyListState, entries: () -> List<TimelineEntry>) {
+    val shown = visualWorkActive()
+    LaunchedEffect(state, shown) {
+        if (!shown) return@LaunchedEffect
+        snapshotFlow {
+            val visible = state.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull()
+            val last = visible.lastOrNull()
+            if (first == null || last == null) null
+            else Triple(first.index..last.index, state.lastScrolledForward, first.key to last.key)
+        }.collectLatest { viewport ->
+            if (viewport == null) return@collectLatest
+            val (range, forward) = viewport
+            val current = entries()
+            val count = range.last - range.first + 1
+            val ahead = if (forward) (range.last + 1)..(range.last + count) else (range.first - 1) downTo (range.first - count)
+            withContext(Dispatchers.Default) { // compose-pitfalls: allow prefetch runs outside row composition
+                for (index in range + ahead) {
+                    val document = when (val entry = current.getOrNull(index)) {
+                        is TimelineEntry.Row -> (entry.row as? TimelineRow.Single)?.document()
+                        is TimelineEntry.ProcessChild -> entry.item.processDocument(entry.row.turnActive)
+                        else -> null
+                    } ?: continue
+                    // The presenter owns live prefixes. An old viewport must not replace a newer one.
+                    if (!document.streaming) document.prepare { isActive }
+                    yield()
+                }
             }
         }
     }
@@ -90,6 +102,3 @@ private val history = MutableStateFlow(History(emptyList())).also { latest ->
 
 private const val TAIL_DOCS = 24
 private const val TAIL_CHARS = 12_000
-
-/** Below the cache's 256, so one transcript's warmup never evicts its own tail. */
-private const val WARM_DOCS = 192

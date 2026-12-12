@@ -1,14 +1,12 @@
-package riffet.ui.theme
+package riffet.ui.settings.appearance
 
-import androidx.compose.foundation.Canvas
+import riffet.ui.theme.AppearanceSlot
+import riffet.ui.theme.LocalAppearanceResources
+import riffet.ui.theme.localizedAppearanceTitle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
@@ -20,7 +18,7 @@ import riffet_mobile.shared.generated.resources.*
 
 /** The installed appearance resources, one choice row per slot. Picking a colour theme is the gallery's job; the palette row here only names a server-provided override. */
 @Composable
-fun AppearanceResourcesPicker() {
+internal fun AppearanceResourcesPicker() {
     val state = LocalAppearanceResources.current ?: return
     val catalog = state.catalog
     val effective = state.effective
@@ -67,16 +65,3 @@ fun AppearanceResourcesPicker() {
 }
 
 private const val DEFAULT_CHOICE = "default"
-
-/** Background is a passive visual layer; the caller decides its workbench/source placement. */
-@Composable
-fun AppearanceBackdrop(modifier: Modifier = Modifier) {
-    val state = LocalAppearanceResources.current ?: return
-    val image = state.background ?: return
-    val contribution = state.effective.background ?: return
-    val opacity = contribution.opacity.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)?.toFloat() ?: 1f
-    if (contribution.fit == "tile") {
-        val brush = remember(image) { ShaderBrush(ImageShader(image, TileMode.Repeated, TileMode.Repeated)) }
-        Canvas(modifier.alpha(opacity)) { drawRect(brush) }
-    } else Image(image, contentDescription = null, modifier = modifier.alpha(opacity), contentScale = ContentScale.Crop)
-}

@@ -77,7 +77,7 @@ import riffet.ui.theme.ThemeEntry
 import riffet.ui.theme.ThemeSwatch
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetMotion
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.terminal.TerminalBenchScreen
 import riffet.ui.settings.appearance.AppearancePage
 import riffet.ui.plugins.mainPage

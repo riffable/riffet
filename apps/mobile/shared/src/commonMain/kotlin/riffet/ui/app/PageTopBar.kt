@@ -336,6 +336,6 @@ internal fun PageMoreAction(items: @Composable ColumnScope.(close: () -> Unit) -
 @Composable
 internal fun PageBarProgress() {
     Box(Modifier.size(LocalInterfaceStyle.current.metrics.controlHeight), contentAlignment = Alignment.Center) {
-        riffet.ui.timeline.Spinner(size = 18.dp)
+        riffet.ui.design.Spinner(size = 18.dp)
     }
 }

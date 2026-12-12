@@ -100,7 +100,7 @@ import riffet.ui.theme.oklch
 import riffet.ui.theme.toOklab
 import riffet.ui.theme.toOklch
 import riffet.ui.timeline.StatusDot
-import riffet.ui.timeline.rememberReducedMotion
+import riffet.ui.theme.rememberReducedMotion
 import riffet_mobile.shared.generated.resources.*
 
 /*

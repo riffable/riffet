@@ -1,6 +1,8 @@
 package riffet.cache
 
 import kotlin.coroutines.CoroutineContext
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -53,7 +55,11 @@ data class TimelineMeta(
     val accessedAt: Long,
     /** An older cache without this flag can vouch for the latest page only with a resume cursor. */
     val hasAfter: Boolean = lastSeq == null,
+    /** Identity of a full rewrite. Appends retain it and advance [ops]. */
+    val logId: String? = null,
 )
+
+private val TimelineMeta.revision: String? get() = logId?.let { "$it:$ops" }
 
 /** [sizes] holds each row's wire size (its JSON), read off its log line, so the window need not encode it again. */
 class CachedTimeline(val meta: TimelineMeta, val rows: List<TimelineRow>, internal val sizes: List<Int>? = null)
@@ -113,6 +119,8 @@ class TimelineCache(
 
     /** Lanes whose `accessedAt` moved by a read but is not on disk yet; the next save writes them. */
     private val touched = mutableSetOf<String>()
+    // Only logs read or successfully written in this instance can be appended or searched.
+    private val verified = mutableSetOf<String>()
 
     /** Conversations deleted on the server: a save still in flight for one writes nothing. */
     private val deleted = mutableSetOf<String>()
@@ -144,7 +152,8 @@ class TimelineCache(
         val changed = snapshot.changed
         var appended: String? = null
         var appendedOps = 0
-        if (previous != null && previous.version == TIMELINE_FORMAT && previous.generation == snapshot.generation && changed != null && !trimmed) {
+        var appendedBytes = 0
+        if (key in verified && previous?.logId != null && previous.version == TIMELINE_FORMAT && previous.generation == snapshot.generation && changed != null && !trimmed) {
             val byKey = HashMap<String, String>(rows.size)
             for (row in rows) if (row.key in changed) byKey[row.key] = lines.line(row)
             appended = buildString {
@@ -154,7 +163,8 @@ class TimelineCache(
                     appendedOps += 1
                 }
             }
-            val grown = previous.logBytes + appended.length
+            appendedBytes = appended.encodeToByteArray().size
+            val grown = previous.logBytes + appendedBytes
             // Mostly superseded lines: rewrite it whole rather than replay them on every open.
             if (grown > 2 * previous.compactBytes + COMPACT_SLACK_BYTES || previous.ops + appendedOps > 3 * rows.size + COMPACT_SLACK_OPS) appended = null
         }
@@ -162,16 +172,20 @@ class TimelineCache(
         val ops: Int
         val logBytes: Long
         val compactBytes: Long
-        if (appended != null && previous != null) {
+        val logId: String
+        verified.remove(key)
+        if (appended != null && previous?.logId != null) {
+            logId = previous.logId
             if (appended.isNotEmpty()) files.append(path, appended)
             ops = previous.ops + appendedOps
-            logBytes = previous.logBytes + appended.length
+            logBytes = previous.logBytes + appendedBytes
             compactBytes = previous.compactBytes
         } else {
-            val text = lines.text(rows)
+            logId = newLogId()
+            val text = lines.text(rows, logId)
             files.write(path, text)
             ops = rows.size
-            logBytes = text.length.toLong()
+            logBytes = files.size(path)
             compactBytes = logBytes
         }
         val meta = TimelineMeta(
@@ -183,6 +197,7 @@ class TimelineCache(
             hasAfter = snapshot.hasAfter,
             rows = rows.size,
             ops = ops,
+            logId = logId,
             logBytes = logBytes,
             compactBytes = compactBytes,
             activity = snapshot.activity ?: previous?.activity,
@@ -192,6 +207,7 @@ class TimelineCache(
             accessedAt = time,
         )
         writeMeta(key, meta)
+        verified += key
         if (snapshot.lane == MAIN_LANE && (appended == null || appended.isNotEmpty())) markPending(snapshot.sessionId)
         evict(keep = key)
         writeTouched()
@@ -212,6 +228,7 @@ class TimelineCache(
         files.deleteTree(root)
         metas = mutableMapOf()
         touched.clear()
+        verified.clear()
         if (index != null) {
             pending.clear()
             pending[CLEAR_INDEX] = ++changes
@@ -219,41 +236,78 @@ class TimelineCache(
         }
     }
 
-    /** The newest stored messages matching [query]; empty without an index. */
+    /** A hit can outlive its transcript, or even the process that replaced the transcript. */
     suspend fun search(query: String, limit: Int = SEARCH_LIMIT, sessionId: String? = null): List<IndexHit> {
         val index = index ?: return emptyList()
-        return indexed { withContext(io) { runCatching { index.search(query, limit, sessionId) }.getOrNull().orEmpty() } } ?: emptyList()
+        val (hits, versions) = indexed {
+            withContext(io) { runCatching { index.search(query, limit, sessionId) to index.versions() }.getOrNull() }
+        } ?: return emptyList()
+        val current = mutableSetOf<String>()
+        for (id in hits.map { it.sessionId }.distinct()) {
+            val key = laneKey(id, MAIN_LANE)
+            locked {
+                val meta = metas()[key]
+                // A torn rewrite changes the header and a torn append changes the length.
+                // Do not parse entire transcripts under the cache lock for an FTS query.
+                val matches = meta?.logId != null && meta.revision == versions[id] &&
+                    (key in verified || (files.size(logPath(key)) == meta.logBytes && files.hasPrefix(logPath(key), logHeader(meta.logId))))
+                if (matches) {
+                    verified += key
+                    current += id
+                } else if (id !in pending) markPending(id)
+            }
+        }
+        return locked {
+            hits.filter { hit ->
+                hit.sessionId in current && metas()[laneKey(hit.sessionId, MAIN_LANE)]?.revision == versions[hit.sessionId]
+            }
+        }
     }
 
-    /** Marks the stored main lanes the index does not know; [indexPending] then fills them in. */
+    /** Repair missed saves AND missed deletes after a crash before the deferred index pass. */
     suspend fun indexMissing() {
         val index = index ?: return
-        val known = indexed { withContext(io) { runCatching { index.sessions() }.getOrNull() } } ?: return
-        locked { metas().values.filter { it.lane == MAIN_LANE && it.sessionId !in known }.forEach { markPending(it.sessionId) } }
+        val known = indexed { withContext(io) { runCatching { index.versions() }.getOrNull() } } ?: return
+        locked {
+            val main = metas().values.filter { it.lane == MAIN_LANE }.associateBy { it.sessionId }
+            for ((id, meta) in main) if (meta.revision == null || known[id] != meta.revision) markPending(id)
+            for (id in known.keys - main.keys) markPending(id)
+        }
     }
 
-    /** Brings the index up to the stored main lanes, one at a time; only reading a log takes the cache's lock. */
+    /** Decode outside the cache lock. Only the revision we actually indexed can retire its work. */
     suspend fun indexPending() {
         val index = index ?: return
         while (true) {
-            val (id, change, log) = locked {
+            val (id, change, source) = locked {
                 val (id, change) = pending.entries.firstOrNull()?.toPair() ?: return@locked null
                 val key = laneKey(id, MAIN_LANE)
-                Triple(id, change, if (id != CLEAR_INDEX && metas()[key] != null) files.read(logPath(key)) else null)
+                Triple(id, change, metas()[key]?.let { it to files.read(logPath(key)) })
             } ?: return
-            // Decoded outside the cache's lock: a long log takes a while, and opening a session waits on that lock.
-            val rows = log?.let { withContext(io) { replay(it).rows } }
-            indexed {
+            val meta = source?.first
+            val decoded = source?.second?.let { withContext(io) { replay(it) } }
+            if (meta != null && (decoded == null || !decoded.matches(meta))) {
+                // Loading repairs torn logs, upgrades old logs or forgets a missing file.
+                load(id)
+                continue
+            }
+            val done = indexed {
                 withContext(io) {
-                    runCatching {
+                    try {
                         when {
                             id == CLEAR_INDEX -> index.clear()
-                            rows == null -> index.forget(id)
-                            else -> index.replace(id, rowIndexEntries(id, rows))
+                            decoded == null -> index.forget(id)
+                            else -> index.replaceVersioned(id, rowIndexEntries(id, decoded.rows), checkNotNull(meta?.revision))
                         }
+                        true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
                     }
                 }
-            } ?: return
+            }
+            if (done != true) return
             locked { if (pending[id] == change) pending.remove(id) }
         }
     }
@@ -291,28 +345,40 @@ class TimelineCache(
         val rows = capped(replayed.rows, lines) { row -> lines.length(row) }
         // An interrupted append can leave a well-formed log and a newer meta. Its operation
         // count still matches, but the stored row count does not; that cursor must not skip rows.
-        val exact = meta.version == TIMELINE_FORMAT && replayed.clean && replayed.ops == meta.ops && rows.size == meta.rows
+        val exact = replayed.matches(meta)
         val trimmed = rows.size < replayed.rows.size
         val read = if (!exact || trimmed) {
             // Rewritten clean; a replay the meta cannot vouch for keeps its rows but not its seq.
-            val rewritten = lines.text(rows)
+            val logId = newLogId()
+            val rewritten = lines.text(rows, logId)
+            verified.remove(key)
             files.write(logPath(key), rewritten)
+            val bytes = files.size(logPath(key))
             meta.copy(
                 version = TIMELINE_FORMAT,
+                logId = logId,
                 lastSeq = meta.lastSeq.takeIf { exact },
+                hasAfter = !exact || meta.hasAfter,
+                context = meta.context.takeIf { exact },
+                activity = meta.activity.takeIf { exact },
+                outline = meta.outline.takeIf { exact },
                 hasBefore = meta.hasBefore || trimmed,
                 rows = rows.size,
                 ops = rows.size,
-                logBytes = rewritten.length.toLong(),
-                compactBytes = rewritten.length.toLong(),
+                logBytes = bytes,
+                compactBytes = bytes,
                 accessedAt = now(),
-            ).also { writeMeta(key, it) }
+            ).also {
+                writeMeta(key, it)
+                if (lane == MAIN_LANE) markPending(sessionId)
+            }
         } else {
             meta.copy(accessedAt = now()).also {
                 metas()[key] = it
                 touched += key
             }
         }
+        verified += key
         return CachedTimeline(read, rows, rows.map { row -> lines.length(row) - LINE_FRAME })
     }
 
@@ -384,6 +450,7 @@ class TimelineCache(
         files.delete(logPath(key))
         files.delete(metaPath(key))
         touched -= key
+        verified -= key
         if (meta?.lane == MAIN_LANE) markPending(meta.sessionId)
     }
 
@@ -405,23 +472,34 @@ class TimelineCache(
 
 /** One line of a lane's log: a row as it now stands, or a key that left the lane. */
 @Serializable
-private class TimelineOp(val row: TimelineRow? = null, val delete: String? = null)
+private class TimelineOp(val row: TimelineRow? = null, val delete: String? = null, val id: String? = null)
+
+private fun newLogId() = Random.nextBytes(16).toHexString()
+private fun logHeader(id: String) = RiffetJson.instance.encodeToString(TimelineOp.serializer(), TimelineOp(id = id)) + "\n"
 
 /** [lines] is each row's line as the log holds it, without its newline: rewriting or measuring it needs no encode. */
-private class Replay(val rows: List<TimelineRow>, val lines: Map<String, String>, val ops: Int, val clean: Boolean)
+private class Replay(val rows: List<TimelineRow>, val lines: Map<String, String>, val ops: Int, val clean: Boolean, val id: String?) {
+    fun matches(meta: TimelineMeta): Boolean = meta.version == TIMELINE_FORMAT && id != null && id == meta.logId &&
+        clean && ops == meta.ops && rows.size == meta.rows
+}
 
 /** The rows a log leaves, in `pos` order; a torn or unreadable line ends it. */
 private fun replay(text: String): Replay {
     val rows = LinkedHashMap<String, TimelineRow>()
     val lines = HashMap<String, String>()
     var ops = 0
-    var clean = true
+    var clean = text.endsWith('\n')
+    var id: String? = null
     for (line in text.lineSequence()) {
         if (line.isBlank()) continue
         val op = runCatching { RiffetJson.instance.decodeFromString(TimelineOp.serializer(), line) }.getOrNull()
         if (op == null) {
             clean = false
             break
+        }
+        if (op.id != null && id == null && ops == 0) {
+            id = op.id
+            continue
         }
         ops += 1
         op.row?.let {
@@ -433,7 +511,7 @@ private fun replay(text: String): Replay {
             lines.remove(it)
         }
     }
-    return Replay(rows.values.sortedBy { it.pos }, lines, ops, clean)
+    return Replay(rows.values.sortedBy { it.pos }, lines, ops, clean, id)
 }
 
 /** Log lines by row key: the ones read from the log ([known], without their newline), others encoded once asked for. */
@@ -445,9 +523,12 @@ private class Lines(private val known: Map<String, String> = emptyMap()) {
     }
 
     /** [line]'s length, without building it for a known one. */
-    fun length(row: TimelineRow): Int = known[row.key]?.let { it.length + 1 } ?: line(row).length
+    fun length(row: TimelineRow): Int = known[row.key]?.let { it.encodeToByteArray().size + 1 } ?: line(row).encodeToByteArray().size
 
-    fun text(rows: List<TimelineRow>): String = buildString { for (row in rows) append(line(row)) }
+    fun text(rows: List<TimelineRow>, id: String): String = buildString {
+        append(logHeader(id))
+        for (row in rows) append(line(row))
+    }
 }
 
 /** What a log line adds to a row's wire size: `{"row":` before it, `}` and the newline after. */
@@ -470,7 +551,8 @@ private fun laneKey(sessionId: String, lane: SyncLane): String = safeName(if (la
 
 // Version 1 could persist a cursor ahead of its rows after a cancelled overlapping write.
 // Keep its rows for offline display, but force a fresh snapshot before trusting its cursor.
-private const val TIMELINE_FORMAT = 2
+// Version 3 binds equal-sized rewrites to their metadata with a log id.
+private const val TIMELINE_FORMAT = 3
 private const val LOG_SUFFIX = ".log"
 private const val META_SUFFIX = ".meta"
 private const val MAX_LANES = 300

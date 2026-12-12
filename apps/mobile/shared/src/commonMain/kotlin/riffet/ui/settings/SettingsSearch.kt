@@ -19,7 +19,7 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.shared.NativeFeature
 import riffet.shared.appIconSupported
 import riffet.shared.supported
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.platform.VerificationAvailability

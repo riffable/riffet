@@ -40,6 +40,13 @@ class RiffetConnection(
     var baseUrl: String? = null
         private set
 
+    /** The host prunes device records only after a successful read or durable pairing change. */
+    var onDeviceBindingsChanged: ((Set<String>) -> Unit)? = null
+
+    private fun publishBindings(state: PairedServices) {
+        onDeviceBindingsChanged?.invoke(state.servers.mapTo(mutableSetOf()) { it.deviceBinding() })
+    }
+
     @Throws(Exception::class)
     suspend fun hasStoredToken(): Boolean = pairingChanges.withLock {
         val state = tokens.pairings()
@@ -83,6 +90,7 @@ class RiffetConnection(
     @Throws(Exception::class)
     suspend fun restore(): RiffetApi? = pairingChanges.withLock {
         val state = tokens.pairings()
+        publishBindings(state)
         state.applyRoutes()
         if (state.servers.any { it.tlsFingerprint == null || (presentsDeviceCertificate && !it.certificateBound) }) background.launch { securePairings() }
         state.servers.firstOrNull { it.origin == state.activeOrigin }?.let { connect(it.baseUrl) }
@@ -352,6 +360,7 @@ class RiffetConnection(
             withContext(NonCancellable) {
                 val next = state.copy(activeOrigin = origin, servers = state.servers.filterNot { it.origin == origin } + saved)
                 tokens.savePairings(next.encoded())
+                publishBindings(next)
                 next.applyRoutes()
                 connect(target.baseUrl)
             }
@@ -370,6 +379,7 @@ class RiffetConnection(
                 servers = state.servers.filterNot { it.origin == origin },
             )
             tokens.savePairings(next.encoded())
+            publishBindings(next)
             next.applyRoutes()
             if (baseUrl?.let(::serverOrigin) == origin) {
                 api = null

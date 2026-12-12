@@ -10,6 +10,20 @@
 const KIB = 1024;
 const MIB = 1024 * KIB;
 
+/** Mobile client work retained while consumers are busy. Counts also bound tiny or empty items. */
+export const CLIENT_WORK_BUDGET = {
+  fileCacheBytes: 8 * MIB,
+  fileCacheEntries: 96,
+  /** Per request, in UTF-16 units, matching the terminal service MAX_INPUT_CHARS. */
+  terminalInputChars: 128 * KIB,
+  terminalInputBytes: 256 * KIB,
+  terminalInputEntries: 512,
+  logQueueBytes: 512 * KIB,
+  logLineBytes: 16 * KIB,
+  concurrentDownloads: 3,
+  queuedDownloads: 12,
+} as const;
+
 /** Transcript rows one lane keeps in memory (docs/SYNC-V3.md 预算); past either cap the rows farthest from the reader go. */
 export const LANE_WINDOW = {
   mac: { rows: 1_500, bytes: 6 * MIB },

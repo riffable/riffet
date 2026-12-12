@@ -1,5 +1,6 @@
 package riffet.ui.app
 
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.gesture.swallowTouches
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box

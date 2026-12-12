@@ -162,6 +162,32 @@ class NativeSessionCreationRecoveryTest {
         } finally { first.clear(); http.close() }
     }
 
+    @Test fun draftRestartOnlyReusesAnIdenticalFrozenRequestAtTheOriginalTarget() = runTest {
+        val files = InMemoryLocalFiles()
+        val client = HttpClient(MockEngine { error("no POST during preparation") })
+        val api = RiffetApi(client, server)
+        fun store() = SessionStore(api, backgroundScope, creationOutbox = NativeSessionCreationOutbox(files, server))
+        suspend fun prepare(store: SessionStore, draftId: String = "home", prompt: String = "same", model: String = "first") =
+            store.prepareDraftCreation(draftId, "", null, "p", prompt, emptyList(), NativeBackendId.CODEX, null,
+                model, null, null, emptyList(), null, null, null)
+        val first = store()
+        val saved = prepare(first)
+        first.clear()
+        val restored = store()
+        try {
+            assertEquals(saved, prepare(restored))
+            assertNotEquals(saved.id, prepare(restored, draftId = "external:home").id)
+            assertNotEquals(saved.id, prepare(restored, prompt = "edited").id)
+            assertNotEquals(saved.id, prepare(restored, model = "changed").id)
+            api.locator.locateOne("p", "peer")
+            assertFailsWith<kotlinx.coroutines.CancellationException> { restored.createPreparedSession(saved) }
+            assertEquals(saved, restored.pendingCreation(saved.id))
+            api.locator.forgetServer("peer")
+            restored.finishDraftCreation(saved)
+            assertNotEquals(saved.id, prepare(restored).id)
+        } finally { restored.clear(); client.close() }
+    }
+
     @Test fun acknowledgementFailureLeavesTheOriginalRequestAvailable() = runTest {
         val backing = InMemoryLocalFiles()
         val files = object : LocalFiles by backing { override fun delete(path: String) = Unit }

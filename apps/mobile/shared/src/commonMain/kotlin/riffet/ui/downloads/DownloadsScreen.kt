@@ -178,7 +178,7 @@ fun DownloadsScreen(
                                     DownloadRow(
                                         item = item,
                                         projectName = projectName(item.projectId),
-                                        canRetry = api != null,
+                                        canRetry = item.canRetryOn(api),
                                         onOpen = {
                                             if (!openDownload(item)) message = openFailedMessage
                                         },
@@ -200,7 +200,7 @@ fun DownloadsScreen(
         }
     }
 
-    deleting?.takeIf { riffet.ui.app.LocalPageActive.current }?.let { item ->
+    deleting?.takeIf { riffet.ui.theme.LocalPageActive.current }?.let { item ->
         ConfirmDialog(
             title = stringResource(Res.string.confirm_delete_file_title, if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name),
             message = stringResource(Res.string.confirm_delete_file_message),

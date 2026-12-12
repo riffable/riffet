@@ -116,6 +116,7 @@ class RiffetNotifier(private val rawContext: Context) {
 
     /** [interaction] as the conversation's alert; null still says that something is waiting. */
     fun postInteraction(store: SessionStore, session: Session, interaction: NativeInteraction?, origin: String) {
+        if (!RiffetHost.isCurrentStore(store) || RiffetHost.isReading(store, session.id)) return
         val project = store.list.value.projects.firstOrNull { it.id == session.projectId }?.name
         post(tag(origin, session.id), ALERT_ID) { interactionNotification(project, session, interaction, origin) }
         waiting += origin to session.id
@@ -161,6 +162,7 @@ class RiffetNotifier(private val rawContext: Context) {
     }
 
     private fun postTurn(store: SessionStore, session: Session, outcomeId: Int, detail: String?, origin: String) {
+        if (!RiffetHost.isCurrentStore(store) || RiffetHost.isReading(store, session.id)) return
         val project = store.list.value.projects.firstOrNull { it.id == session.projectId }?.name
         post(tag(origin, session.id), ALERT_ID) {
             val outcome = context.getString(outcomeId)

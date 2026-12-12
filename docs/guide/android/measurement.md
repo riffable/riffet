@@ -1,0 +1,114 @@
+# Android 性能工程与持续验证
+
+[返回 Android 架构](../android-architecture.md) · 调研基线 `e9828f8f` · 2026-12-12
+
+**测量先检查样本是否有效。** 首次评审只测过未配对启动。本次增加已配对有缓存场景、可重放的帧统计和 FrameTimeline 采集。通过线沿用 [Android 流畅度规范](../android-performance.md)，新的探索目标单独列出。
+
+### 已配对真机对照
+
+2026-12-12，SM-S9360、Android 15、120 Hz、开启无障碍，使用同一测试入口和已有本机副本。两版都安装 benchmark，ART 编译模式为 speed。服务端装入 1,505 个合成会话，长会话 260 轮。按原版、改造版的顺序测量。先各做 20 次强停后启动，另用 3 次强停后启动固定滚动实验的起点。每次滑动持续 420 ms。前后均用新版脚本回放原始帧。
+
+| 观测 | 改造前 | 改造后 |
+|---|---:|---:|
+| 冷启动 TotalTime 中位数 / p95 / 最大值（ms） | 95.5 / 102 / 102 | 97 / 100 / 100 |
+| 列表滑动三次，完整帧中位数 / p95 / 最大值（ms） | 8.82 / 10.70 / 19.17 | 8.01 / 10.47 / 29.04 |
+| 深链打开长会话一次，最慢帧（ms） | 23.95 | 28.33 |
+| 会话滑动三次，完整帧中位数 / p95 / 最大值（ms） | 12.23 / 15.42 / 23.91 | 11.01 / 13.46 / 19.94 |
+| 场景结束时 PSS（KiB） | 262,924 | 233,666 |
+
+- 冷启动 20 次均为 COLD，满足 400 ms 的首屏预算。启动中位数增加 1.5 ms，首帧到能够输入的时间仍缺样本。打开会话的 62 帧里两版各有 2 帧超过系统截止时间，单帧均在 50 ms 内。最慢帧不能用作点击到可操作的总时长。
+- 列表超时帧为 6/309 和 9/305，长会话为 6/294 和 4/292。每组三次滑动均另有 3 条完成时间早于起点的记录，超时率留空。分位数合并各次完整帧计算，最大值保留。列表最慢帧升高，长会话中位数仍超过 8.33 ms。短测结束时的 PSS 从 256.8 MiB 降到 228.2 MiB，全天稳态仍需测量。
+- 冷启动可用 `pnpm perf:android startup 20 --json` 复测。帧从 `adb shell dumpsys gfxinfo io.github.riffable.android.benchmark framestats` 获取，保留 Flags 和五个时间列即可重放。发布前按 §4 补齐交错重复、多设备、真实流式负载和发布优化构建。
+
+### 断网、重启和草稿
+
+停止隔离测试服务并确认端口不可达。强停 App 后做三次冷启动，TotalTime 分别为 91、96、96 ms。进入列表仍显示 1,505 个会话，深链能打开长会话的本机正文，输入框显示离线状态。此前的集成包另验证了首页草稿、外部链接预填、切页再返回的路径，原草稿文本保留。未在真机触发真实 Agent 或付费任务。
+
+### 长会话中的 WebView
+
+短距离滑动没有经过需要启动 Chromium 的行。另从长会话底部向上翻 12 次，每次手势 420 ms，间隔约 800 ms。最初在触摸移动期间看到 `WebViewChromium.init`，同一主线程帧耗时 163.71 ms。由此补了预览挂载条件和下面两次独立冷进程对照。
+
+| 同一设备，同一 Mermaid 图表 | 只在可见且停稳时创建 | 停稳后异步启动再创建 |
+|---|---:|---:|
+| 最后一次抬手到 WebViewChromium.init 开始 | 506 ms | 575 ms |
+| WebViewChromium.init | 54.83 ms | 13.86 ms |
+| 主线程最慢 doFrame | 202.49 ms | 138.89 ms |
+| 图层最长 actual frame | 222.36 ms | 158.63 ms |
+| benchmark APK 字节 | 13,705,120 | 13,721,665 |
+
+两次都显示出完整图表。保留了 [AndroidX WebKit 的异步启动接口](https://developer.android.com/develop/ui/views/layout/webapps/optimize-webview-startup)。依赖只进入 Android，版本 1.18.0，Apache-2.0。页面复用现有失败提示，公式失败时回退到原文。退出页面后回调只能更新原占位的本地状态。初始化和挂载分别检查可见性与滚动状态。
+
+**首个图表仍有长帧。** 异步版本在创建视图前另有 44.7 ms 的主线程 Chromium 启动切片。最慢帧包含 102.09 ms 的 Compose 应用变更和约 36 ms 的布局绘制。后续要分别量出视图绑定、HTML 传递和首绘开销。两组诊断追踪都记录到 12 次按下，环形缓冲区未覆盖，Perfetto 另报 4 和 5 个丢弃数据块。各一次追踪只用于定位，不能据此推断稳定收益或全程掉帧率。
+
+## 1. 评审时的测量能力
+
+| 观测 | 能回答的问题 | 缺口与修正 |
+|---|---|---|
+| [benchmark 构建](../../../apps/mobile/androidApp/build.gradle.kts)、[R8 配置](../../../apps/mobile/androidApp/benchmark-rules.pro) | 可做同配置前后对照和方法采样。 | 关闭了混淆和优化。与用户安装的 release 代码布局可能不同。保留诊断构建，验证发布收益时另用相同优化、仅开放 profileable 的受控构建。 |
+| `am start -W` | SM-S9360、Android 15、开启无障碍、ART speed，下发冷启动命令得到 107、93、85 ms。 | 只到未配对引导首屏。缺少恢复列表、进入会话和允许输入的时刻。强制预编译条件下也无法量出应用 Baseline Profile 的边际收益。 |
+| [OpenTrace](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/Trace.kt) | 从非重拨打开到 [Timeline](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/Timeline.kt) 观察到条目并等待一次帧回调。 | 一个全局标记，固定 cookie。连续打开会结束上一次，空会话没有首行。改用访问级标识和完成、空、失败、取消结果。帧回调与实际呈现分别记录。 |
+| [性能脚本](../../../scripts/android-perf.mjs#L39-L60) | gfxinfo 最近每帧的总耗时、主线程局部耗时和可用截止时间。 | 无效样本可能输出 0。长场景会丢开头。短场景保留原始帧、分母和缺失项。 |
+| [追踪脚本](../../../scripts/android-frame-trace.mjs) | 采集 ftrace 和进程数据，统计主线程顶层 doFrame，按整数毫秒列出超过 16、32、100 ms 的次数。 | 当前未请求 FrameTimeline 数据源。不能用这三档判断 120 Hz 超时，也不能推断 GPU 何时交付。 |
+| [MetricsReporter](../../../apps/mobile/androidApp/src/main/kotlin/riffet/android/MetricsReporter.kt)、[ClientPerf](../../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/ClientPerf.kt) | 前台每 5 分钟采总 PSS、Java 堆和登记缓存。共享投影可以通过 sink 计时。 | 短时峰值、后台和频繁切换可能漏采。Android 未找到设置 ClientPerf.sink 的生产路径，`client.present` 不能假定已有读数。 |
+
+### 脚本回放
+
+分别将下列三组 CSV 交给 `node scripts/android-perf.mjs frames report case --stdin --json`。第 2、3 组均为 Flags=1，整帧 40 ms，脚本中的主线程区间 2 ms。它们是解析器输入，未使用真机计时。
+
+```text
+Flags,IntendedVsync,FrameCompleted,HandleInputStart,SyncQueued,FrameDeadline,
+
+Flags,IntendedVsync,FrameCompleted,HandleInputStart,SyncQueued,
+1,1000000,41000000,1000000,3000000,
+
+Flags,IntendedVsync,FrameCompleted,HandleInputStart,SyncQueued,FrameDeadline,
+1,1000000,41000000,1000000,3000000,17666667,
+```
+
+| 输入 | 当前输出 | 进入持续验证的判定 |
+|---|---|---|
+| 只有表头 | 0 帧，统计为 null，退出码 2 | 交互场景无效。静止场景另需证明确实观测到有效窗口与完整时间段。 |
+| 没有 FrameDeadline | 1 帧，缺失 1，超时数与比例为 null | 保留整帧数据，截止时间缺失。超时率不可用。 |
+| 有 FrameDeadline | 1 帧，超时 1 | 有效，保留非零 Flags 和原始时间。 |
+
+判定器先核对进程、窗口、采样覆盖和时序合法性，再计算分位数。输出总帧数、有效截止时间帧数、超时数、缺失数、整帧 p50/p95/p99/max。截止时间缺失时不把该帧计为达标，缺少必需证据的整次实验标为待重测。不要把不同口径混入同一趋势。
+
+## 2. 用一条真实路径校准
+
+以「点开已有会话，看到缓存正文，开始输入，远端追平」为第一个实验。每次打开用独立短期编号关联各阶段。只在诊断构建记录，排除配对信息、服务器地址、消息、项目路径和持久标识。
+
+1. 记录点击、控制器接收、发起磁盘读取、应用缓存、投影完成、第一帧可见、输入可用、首次追平。输入可用和网络追平是两个独立里程碑。已打开列表、空状态、离线可读、必须配对和拒绝访问分别统计。成功口径不能把错误页算作快速恢复。
+2. 沿用 `riffet.cache.load`、`riffet.sync.restore`、`riffet.sync.build`、`riffet.markdown.prepare` 和 `riffet.timeline.layout`。跨挂起阶段使用成对的异步区间，取消也要结束。为 `client.present` 接入可关闭的本地计时，统计正文重算次数、解析输入字符、队列字节峰值、重拨与缓存命中。测速完毕移除观察者。
+3. [Android 启动指标](https://developer.android.com/topic/performance/vitals/launch-time) 区分首帧 TTID 和可交互 TTFD。对启动目标，Android Activity 的 Compose 宿主已接入 [ReportDrawnWhen](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)。恢复结束后，列表有缓存、已加载、报错或不可达时可以绘制。这个信号与会话输入就绪时间分别记录。应用内后续切页单独计时。
+4. [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline) 要求 Android 12 及以上。追踪脚本已启用下面的数据源。采集后先查应用和目标图层有无记录，再对照 expected 与 actual、渲染线程和调度情况。按显示帧、图层和进程区分样本，避免多窗口重复计数。较低 API 单独保留可用的 gfxinfo 与系统跟踪。
+
+```text
+data_sources { config { name: "android.surfaceflinger.frametimeline" } }
+```
+
+可用以下 SQL 检查数据源和图层覆盖。它只列记录数，禁止直接当作掉帧率。
+
+```sql
+select p.name, a.layer_name, a.jank_type, count(*) as samples
+from actual_frame_timeline_slice a
+join process p using (upid)
+where p.name = 'io.github.riffable.android.benchmark' and a.dur > 0
+group by p.name, a.layer_name, a.jank_type
+```
+
+## 3. 工具选型与采用条件
+
+| 工具和上游证据 | 先做的实验 | 何时进入常规流程 |
+|---|---|---|
+| [Now in Android StartupBenchmark](https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/benchmarks/src/main/kotlin/com/google/samples/apps/nowinandroid/startup/StartupBenchmark.kt) 每个编译模式冷启动 20 次并等待内容。 | 先在同一优化包、同样数据下用 [Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview) 试验启动与滚动。收集 StartupTimingMetric、FrameTimingMetric 和 trace。 | 用固定场景重跑能稳定定位同一瓶颈再引入测试模块。该模块只做性能旅程，不扩张为 UI 样式测试。 |
+| [Baseline Profile](https://developer.android.com/topic/performance/baselineprofiles/measure-baselineprofile) 影响设备端编译。[Startup Profile](https://developer.android.com/topic/performance/startupprofiles/overview) 影响构建期 DEX 布局。 | 同包比较 None、Partial 禁用与要求 Profile、Full，记录预热次数。再固定编译条件，对照是否应用 Startup Profile 的两份构建。 | 观察有缓存和无缓存的启动、首次进入会话、包体和构建耗时。每次只变一个因素，收益超出重复实验波动才保留。 |
+| [Compose 编译器报告](https://developer.android.com/develop/ui/compose/performance/stability/diagnose) 与 [强跳过机制](https://developer.android.com/develop/ui/compose/performance/stability/strongskipping) | 只在分析构建输出报告。先用 trace 定位组合，再检查参数稳定性、对象身份和读状态的层级。 | 用重组次数、整帧及交互延迟验收。禁止仅为改善报告给可变对象标记 Immutable。 |
+| [JankStats](https://developer.android.com/topic/performance/jankstats) 可按 Window 附加当前场景。 | 确认离线实验缺少的上下文后再试。只标记页面类别、滚动、输入法、流式和窗口模式。对照启停采集的成本。 | 只保留聚合数据，不自动上传。它的卡顿判定和系统帧截止时间分别报告。 |
+| [LeakCanary](https://square.github.io/leakcanary/fundamentals-how-leakcanary-works/) 与 [Android 内存分析](https://developer.android.com/topic/performance/memory) | 先看总 PSS、缓存和存活实例，出现持续增长再用独立调试构建观察旧 Activity、store、Presenter 和 WebView 的引用链。 | 堆转储只用合成数据并限制访问，分析结束清理。转储会暂停进程，不和帧测量一起跑。 |
+
+## 4. 发布前要看到的证据
+
+- **每次改动**运行现有检查，选择对应的[场景](../android-performance.md#4-场景回归清单)。使用相同 APK 变体、设备、系统、刷新率、温度范围、数据和网络条件。记录提交、设备档位、无障碍状态、编译模式、有效样本和失败数。
+- **受控设备**分别覆盖低内存 60 Hz 和高刷新率真机，开启与关闭无障碍各跑一组。开机后稳定再测，基线与候选交替运行，热降频和无效数据单列。固定 1500 个会话、260 轮长转录、至少两个活跃会话。离线恢复、键盘、快滑、双窗格另分场景。
+- **初次建立基线**先用相同版本做重复对照，测出噪声。启动专项每模式 20 次，报告中位数、p95 和原始值。滑动目标若要从现行 5% 向 1% 收紧，每组先收集至少 1000 个有有效截止时间的交互帧，跨多次旅程报告分布。1% 是探索目标，三次启动或单批 120 帧都不足以证明达成。
+- **持续集成**先按 [Android CI 指引](https://developer.android.com/topic/performance/benchmarking/benchmarking-in-ci) 保存指标、设备上下文和脱敏 trace 的受限引用。样本不足显示未测。先观察，待相同版本重复对照稳定后，才按设备与场景拦截可复现的退步。当前 [移动 CI](../../../.github/workflows/ci-mobile.yml) 只负责编译应用，尚未启用该门槛。

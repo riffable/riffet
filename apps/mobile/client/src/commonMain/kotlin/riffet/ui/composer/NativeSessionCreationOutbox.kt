@@ -17,6 +17,8 @@ data class PendingSessionCreation(
     val createdAt: String,
     /** Target linked peer id (`docs/SERVER-LINKS.md`); null targets the entry server. */
     val targetServerId: String? = null,
+    /** Draft namespace for Android recovery. Absent when the host keeps its own pending pointer. */
+    val draftId: String? = null,
 ) {
     val id: String get() = body.clientSessionId
 }
@@ -26,9 +28,22 @@ class NativeSessionCreationOutbox(private val files: LocalFiles, serverUrl: Stri
     private val server = serverUrl.trimEnd('/').lowercase()
     private val root = "pending-creations/${safeName(server)}"
 
-    fun persist(body: NativeSessionCreateInput, targetServerId: String? = null): PendingSessionCreation {
+    fun persist(body: NativeSessionCreateInput, targetServerId: String? = null): PendingSessionCreation =
+        persist(body, targetServerId, null)
+
+    /** Serialized on outboxIO. Only an identical frozen request can recover a previous command. */
+    internal fun persist(body: NativeSessionCreateInput, targetServerId: String?, draftId: String?): PendingSessionCreation {
         require(body.clientSessionId.isNotBlank() && body.initialMessage?.commandId?.isNotBlank() == true)
-        val request = PendingSessionCreation(server, body, isoUtcNow(), targetServerId?.takeIf { it.isNotEmpty() })
+        val target = targetServerId?.takeIf { it.isNotEmpty() }
+        if (draftId != null) {
+            val message = requireNotNull(body.initialMessage)
+            list().firstOrNull { old ->
+                val original = old.body.initialMessage ?: return@firstOrNull false
+                old.draftId == draftId && old.targetServerId == target &&
+                    old.body == body.copy(clientSessionId = old.id, initialMessage = message.copy(commandId = original.commandId))
+            }?.let { return it }
+        }
+        val request = PendingSessionCreation(server, body, isoUtcNow(), target, draftId)
         files.write(path(request.id), RiffetJson.instance.encodeToString(request))
         return request
     }

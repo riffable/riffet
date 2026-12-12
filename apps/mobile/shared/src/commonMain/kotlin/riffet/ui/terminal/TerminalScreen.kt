@@ -195,7 +195,7 @@ internal fun TerminalScreen(
             try {
                 val lease = connection.acquirePasteLease()
                 val files = readClipboardAttachments()
-                if (files.isEmpty()) clipboard.getText()?.text?.let { connection.paste(it) }
+                if (files.isEmpty()) clipboard.getText()?.text?.let { connection.pasteClipboardText(it, lease) }
                 else {
                     val result = connection.pasteAttachments(files, newClientId(), lease)
                     if (result.status != "completed") attachmentError = unknownPaste
@@ -321,14 +321,14 @@ internal fun TerminalScreen(
                         )
                     }
                 }
-                (attachmentError ?: notice)?.let { Text(it, style = typography.caption, color = colors.danger, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                (notice ?: attachmentError)?.let { Text(it, style = typography.caption, color = colors.danger, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
             }
         },
         bottomBar = if (link !is TerminalLink.Exited && link != TerminalLink.Unauthenticated) ({
             Column(Modifier.fillMaxWidth().snackbarBottomBar()) {
                 if (!materialBackdropEnabled) HorizontalDivider(color = colors.line)
                 if (lineInput) LineInput(onSend = { text, submit -> input.paste(text, submit) })
-                if (!riffet.ui.app.LocalRiffetWindowInfo.current.physicalKeyboard) TerminalKeyBar(
+                if (!riffet.ui.design.LocalRiffetWindowInfo.current.physicalKeyboard) TerminalKeyBar(
                     controller = input,
                     onToggleKeyboard = { if (keyboardOpen) closeKeyboard() else openKeyboard() },
                     moreOpen = moreOpen,
@@ -427,7 +427,7 @@ internal fun TerminalScreen(
 
 /** 整行输入: a visible field for long prompts, voice input and keyboards that compose whole phrases. */
 @Composable
-private fun LineInput(onSend: (text: String, submit: Boolean) -> Unit) {
+private fun LineInput(onSend: (text: String, submit: Boolean) -> Boolean) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     var text by remember { mutableStateOf("") }
@@ -440,9 +440,9 @@ private fun LineInput(onSend: (text: String, submit: Boolean) -> Unit) {
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(6.dp))
-        SettingsButton(text = stringResource(Res.string.timeline_terminal_insert), enabled = text.isNotEmpty(), onClick = { onSend(text, false); text = "" })
+        SettingsButton(text = stringResource(Res.string.timeline_terminal_insert), enabled = text.isNotEmpty(), onClick = { if (onSend(text, false)) text = "" })
         Spacer(Modifier.width(6.dp))
-        SettingsButton(text = stringResource(Res.string.timeline_terminal_send), primary = true, onClick = { onSend(text, true); text = "" })
+        SettingsButton(text = stringResource(Res.string.timeline_terminal_send), primary = true, onClick = { if (onSend(text, true)) text = "" })
     }
 }
 

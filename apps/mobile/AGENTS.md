@@ -2,6 +2,10 @@
 
 补充根目录 [AGENTS.md](../../AGENTS.md)，那里的「改界面」同样适用。Android 的设计规范在 [Android](../../docs/design/system/android.md)：组件对照、页面与浮层、各风格的取值和迁移顺序；iPhone 的在 [iOS](../../docs/design/system/ios.md)；架构说明在 [docs/MOBILE.md](../../docs/MOBILE.md)。
 
+## Android 架构
+
+Android 和它使用的共享代码按 [Android 架构](../../docs/guide/android-architecture.md) 演进。新增状态或异步工作先按 §4 确认归属。切服后重新进入同一地址、弹栈后重新打开同一会话，都要区分新旧实例。装载期订阅跟随 store 释放，页面回调还要核对本次访问。新增功能按 §6 选择落点，验收按 §7–8。
+
 ## 界面
 
 - 新的二级页面、浮层和面板先按 [移动端页面](../../docs/design/system/mobile.md) 定页面类型（目录、详情、编辑、设置分类、选择面板、弹窗、面板），再写代码。行里不放和标题同名的按钮；搜索、添加和低频工具进顶栏。

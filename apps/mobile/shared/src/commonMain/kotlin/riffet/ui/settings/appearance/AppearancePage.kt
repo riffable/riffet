@@ -42,7 +42,6 @@ import riffet.ui.settings.SettingsNavigationRow
 import riffet.ui.settings.SettingsPage
 import riffet.ui.settings.SettingsSearchTarget
 import riffet.ui.settings.SettingsSwitchRow
-import riffet.ui.theme.AppearanceResourcesPicker
 import riffet.ui.theme.AppearanceSlot
 import riffet.ui.theme.LocalAppearanceResources
 import riffet.ui.theme.LocalRiffetColors

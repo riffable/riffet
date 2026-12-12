@@ -10,6 +10,9 @@ package riffet.cache
 interface LocalFiles {
     fun read(path: String): String?
 
+    /** Check the identity of a compacted log without replaying every matching transcript. */
+    fun hasPrefix(path: String, prefix: String): Boolean = read(path)?.startsWith(prefix) == true
+
     /** Replaces the file as a whole: a reader sees the old content or the new, never a mix. */
     fun write(path: String, text: String)
 
@@ -56,7 +59,7 @@ class InMemoryLocalFiles : LocalFiles {
         return files.keys.filter { it.startsWith(prefix) && '/' !in it.removePrefix(prefix) }.map { it.removePrefix(prefix) }
     }
 
-    override fun size(path: String): Long = files[path]?.length?.toLong() ?: 0
+    override fun size(path: String): Long = files[path]?.toString()?.encodeToByteArray()?.size?.toLong() ?: 0
 }
 
 /** This host's storage. Android keeps it in the app's no-backup directory; see the platform files. */

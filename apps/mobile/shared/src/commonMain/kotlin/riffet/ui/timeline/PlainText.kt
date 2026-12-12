@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import riffet.shared.LocalNativeFeatures
 import riffet.shared.NativeFeature
 import riffet.ui.theme.LocalRiffetMotion
@@ -314,35 +315,21 @@ internal fun PlainText(
     codeStyle: TextStyle,
     modifier: Modifier = Modifier,
     streaming: Boolean = false,
+    row: MarkdownRow? = null,
 ) {
     val normalised = remember(text) { normaliseNewlines(text) }
-    val target = remember(normalised, streaming) {
-        if (streaming) splitStreamingMarkdown(normalised).settled else normalised
-    }
-    // The presenter parses each settled prefix before publishing the frame that carries it
-    // (`prepareTranscriptMarkdown`), so it is read here, in the same frame; a miss is parsed off the
-    // UI thread below, and until it lands the row keeps the markdown it already had.
-    var parsed by remember { mutableStateOf(cachedPreparedMarkdown(target)) }
-    val ready = remember(target) { cachedPreparedMarkdown(target) } ?: parsed
-    if (!streaming && ready == null) {
-        // Selection wraps the smallest unit that still lets a whole message be selected: this
-        // row's own text tree (prose, headings, tables and code blocks alike), never the
-        // `LazyColumn`, whose lazy composition a container above it is known to break.
-        SelectableText(modifier = modifier) {
-            MarkdownBody(text = text, color = color, style = style, codeStyle = codeStyle)
+    val stream = row.takeIf { streaming }
+    val cached = remember(normalised, stream) { MarkdownCache.get(normalised, stream) }
+    var parsed by remember(row) { mutableStateOf(cached) }
+    LaunchedEffect(normalised, stream) {
+        parsed = cached ?: withContext(Dispatchers.Default) { // compose-pitfalls: allow the previous matching prefix stays visible
+            MarkdownCache.prepare(normalised, row, streaming, active = { isActive })
         }
-        return
     }
-    LaunchedEffect(target) {
-        if (target.isBlank() || parsed?.source == target) return@LaunchedEffect
-        // Kept as the fallback for the next prefix, should that one miss.
-        cachedPreparedMarkdown(target)?.let { parsed = it; return@LaunchedEffect }
-        val next = withContext(Dispatchers.Default) { prepareMarkdown(target) } // compose-pitfalls: allow — a miss of the presenter's warmup
-        rememberParses(next)
-        parsed = next
-    }
-    val shown = ready?.takeIf { normalised.startsWith(it.source) }
-    val rest = if (shown == null) normalised else normalised.substring(shown.source.length)
+    val ready = cached ?: parsed
+    val exact = ready?.takeIf { it.text == normalised }
+    val shown = if (exact != null) exact.prepared else ready?.prepared?.takeIf { normalised.startsWith(it.source) }
+    val rest = exact?.tail ?: normalised.substring(shown?.source?.length ?: 0)
     // One container over both halves, so a message can be selected across a paragraph boundary
     // that happens to be the streaming cut. See the non-streaming branch above for the scope.
     SelectableText(modifier = modifier) {

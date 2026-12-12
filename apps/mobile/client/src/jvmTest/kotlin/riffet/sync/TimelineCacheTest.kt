@@ -1,5 +1,8 @@
 package riffet.sync
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
@@ -7,7 +10,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import riffet.cache.FileTranscriptIndex
 import riffet.cache.InMemoryLocalFiles
+import riffet.cache.ListCache
 import riffet.cache.SyncWindow
 import riffet.cache.TimelineCache
 import riffet.cache.TimelineMeta
@@ -39,11 +44,84 @@ class TimelineCacheTest {
         cache.save(TimelineSnapshot("s1", generation = "g1", lastSeq = 3, hasBefore = true, rows = listOf(a, b, c)))
         val b2 = decoded(row("b", 2, 4, text = "b2"))
         cache.save(TimelineSnapshot("s1", generation = "g1", lastSeq = 4, hasBefore = true, rows = listOf(a, b2), changed = setOf("b"), deleted = setOf("c")))
-        assertEquals(5, files.read(log("s1"))!!.lines().count { it.isNotBlank() })
+        assertEquals(6, files.read(log("s1"))!!.lines().count { it.isNotBlank() })
         val stored = assertNotNull(TimelineCache(files, url, io = EmptyCoroutineContext).load("s1"))
         assertEquals(listOf(a, b2), stored.rows)
         assertEquals(4L, stored.meta.lastSeq)
         assertTrue(stored.meta.hasBefore)
+    }
+
+    @Test
+    fun aFullRewriteWithEqualCountsCannotUseThePreviousGenerationsCursor(): Unit = runBlocking {
+        val cache = cache()
+        cache.save(TimelineSnapshot("s1", generation = "g1", lastSeq = 10, hasBefore = false, rows = listOf(decoded(row("a", 1, 10)))))
+        val before = files.read(meta("s1"))!!
+        cache.save(TimelineSnapshot("s1", generation = "g2", lastSeq = 1, hasBefore = false, rows = listOf(decoded(row("a", 1, 1)))))
+        files.write(meta("s1"), before)
+        val stored = assertNotNull(cache().load("s1"))
+        assertEquals(1L, stored.rows.single().seq)
+        assertNull(stored.meta.lastSeq)
+        assertNull(cache().load("s1")?.meta?.lastSeq)
+    }
+
+    @Test
+    fun restartRepairsStaleAndOrphanedSearchResultsBeforeServingThem(): Unit = runBlocking {
+        fun open() = TimelineCache(files, url, io = EmptyCoroutineContext, index = FileTranscriptIndex(files, url))
+        val original = open()
+        original.save(TimelineSnapshot("s1", generation = "g", lastSeq = 1, hasBefore = false, rows = listOf(decoded(row("a", 1, 1, "alpha")))))
+        original.indexPending()
+        assertEquals(1, original.search("alpha").size)
+        original.save(TimelineSnapshot("s1", generation = "g", lastSeq = 2, hasBefore = false, rows = listOf(decoded(row("a", 1, 2, "bravo"))), changed = setOf("a")))
+        // Kill the process after each change, before its deferred indexing job.
+        val reopened = open()
+        assertTrue(reopened.search("alpha").isEmpty())
+        reopened.indexMissing()
+        reopened.indexPending()
+        assertEquals(1, reopened.search("bravo").size)
+        reopened.forgetSession("s1")
+        val afterDelete = open()
+        assertTrue(afterDelete.search("bravo").isEmpty())
+        afterDelete.indexMissing()
+        afterDelete.indexPending()
+        assertTrue(FileTranscriptIndex(files, url).sessions().isEmpty())
+    }
+
+    @Test
+    fun multibyteLogWritesAndAppendsCountUtf8Bytes(): Unit = runBlocking {
+        val cache = cache()
+        for (seq in 1L..2L) {
+            val answer = decoded(row("a", 1, seq, "汉🦆".repeat(1000)))
+            cache.save(TimelineSnapshot("s1", generation = "g1", lastSeq = seq, hasBefore = false, rows = listOf(answer), changed = setOf("a")))
+            assertEquals(files.read(log("s1"))!!.encodeToByteArray().size.toLong(), cache.meta("s1")?.logBytes)
+            assertEquals(seq, cache().load("s1")?.meta?.lastSeq)
+        }
+    }
+
+    @Test
+    fun linkedListWaitsForPreviousStoresFinalWrite(): Unit = runBlocking {
+        val previous = CompletableDeferred<Unit>()
+        val next = ListCache(files, url, io = EmptyCoroutineContext, previousWrites = previous).forPeer("peer")
+        val load = async(start = CoroutineStart.UNDISPATCHED) { next.loadList() }
+        assertTrue(!load.isCompleted)
+        ListCache(files, url, io = EmptyCoroutineContext).forPeer("peer").saveList(emptyList(), emptyList(), null, serverId = "peer")
+        previous.complete(Unit)
+        assertEquals("peer", load.await()?.serverId)
+    }
+
+    @Test
+    fun relinkingCannotRaceAnOldPeersDelayedClear(): Unit = runBlocking {
+        val previous = CompletableDeferred<Unit>()
+        val root = ListCache(files, url, io = EmptyCoroutineContext, previousWrites = previous)
+        val old = root.forPeer("peer")
+        val clearing = async(start = CoroutineStart.UNDISPATCHED) { old.retire(forget = true) }
+        val next = root.forPeer("peer", clearing)
+        val load = async(start = CoroutineStart.UNDISPATCHED) { next.loadList() }
+        assertTrue(!load.isCompleted)
+        ListCache(files, url, io = EmptyCoroutineContext).forPeer("peer").saveList(emptyList(), emptyList(), null, serverId = "old")
+        previous.complete(Unit)
+        assertNull(load.await())
+        next.saveList(emptyList(), emptyList(), null, serverId = "new")
+        assertEquals("new", root.forPeer("peer").loadList()?.serverId)
     }
 
     @Test
@@ -80,7 +158,7 @@ class TimelineCacheTest {
 
         val stored = assertNotNull(cache().load("s1"))
         assertEquals(listOf(answer), stored.rows)
-        assertEquals(2, stored.meta.version)
+        assertEquals(3, stored.meta.version)
         assertNull(stored.meta.lastSeq)
     }
 
@@ -105,7 +183,7 @@ class TimelineCacheTest {
         val one = (1L..3L).map { decoded(row("r$it", it, it, text = "y".repeat(200))) }
         val size = RiffetJson.instance.encodeToString(TimelineRow.serializer(), one[0]).length + 10
         // Room for two lanes of three rows each.
-        val cache = cache(budget = 2L * 3 * size + 50)
+        val cache = cache(budget = 2L * 3 * size + 100)
         for (id in listOf("s1", "s2")) cache.save(TimelineSnapshot(id, generation = "g1", lastSeq = 3, hasBefore = false, rows = one))
         assertNotNull(cache.load("s1"))
         cache.save(TimelineSnapshot("s3", generation = "g1", lastSeq = 3, hasBefore = false, rows = one))

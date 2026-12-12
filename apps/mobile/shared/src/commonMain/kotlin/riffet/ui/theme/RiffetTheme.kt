@@ -44,7 +44,6 @@ import riffet.theme.riffetCodeTheme
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetPressIndication
 import riffet.ui.design.riffetSurfaces
-import riffet.ui.timeline.rememberReducedMotion
 
 /**
  * The Compose face of the generated design tokens (`riffet.theme`, produced by

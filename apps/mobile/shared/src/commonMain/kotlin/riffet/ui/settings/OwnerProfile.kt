@@ -72,7 +72,7 @@ import riffet.shared.removeOwnerAvatar
 import riffet.shared.restoreOwnerAvatar
 import riffet.shared.updateOwnerName
 import riffet.shared.uploadOwnerAvatar
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.OwnerAvatar
 import riffet.ui.icons.Icon

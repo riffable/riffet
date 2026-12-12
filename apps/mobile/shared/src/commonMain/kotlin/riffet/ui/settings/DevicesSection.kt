@@ -40,7 +40,7 @@ import riffet.shared.RiffetApi
 import riffet.shared.RiffetHttpException
 import riffet.shared.deviceAdbStatus
 import riffet.shared.grantDeviceAdb
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.design.Group
 import riffet.ui.design.GroupFootnote
 import riffet.ui.design.GroupRow

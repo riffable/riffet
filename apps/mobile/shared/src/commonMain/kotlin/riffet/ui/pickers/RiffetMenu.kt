@@ -106,11 +106,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import riffet.ui.app.LocalRiffetWindowInfo
+import riffet.ui.design.LocalRiffetWindowInfo
 import riffet.ui.app.PageBackHandler
 import riffet.ui.app.traceFirstDraw
 import riffet.ui.focus.rememberKeyboardUpWhen
-import riffet.ui.app.RiffetWindowInfo
+import riffet.ui.design.RiffetWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp

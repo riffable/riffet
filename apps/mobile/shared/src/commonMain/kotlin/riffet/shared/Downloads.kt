@@ -17,6 +17,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import riffet.contracts.CLIENT_WORK_BUDGET_CONCURRENT_DOWNLOADS
+import riffet.contracts.CLIENT_WORK_BUDGET_QUEUED_DOWNLOADS
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -84,6 +90,7 @@ internal const val APK_MIME_TYPE = "application/vnd.android.package-archive"
  * The stable marker a download row carries when the process died mid-transfer. The UI renders it in
  * the current language; older rows may still hold the Chinese text, which the UI maps too.
  */
+internal const val DOWNLOAD_QUEUE_FULL = "download.queueFull"
 internal const val INTERRUPTED_DOWNLOAD_ERROR = "download.interrupted"
 
 /** Older download records may have the server's generic binary/ZIP MIME type. */
@@ -122,7 +129,15 @@ data class DownloadItem(
     val attachmentId: String? = null,
     /** A team member's `files/` entry: [path] is inside that folder, and [projectId] is empty. */
     val memberId: String? = null,
-)
+    val origin: String? = null,
+    val serverId: String? = null,
+) {
+    /** Never reinterpret an old unscoped path on the currently selected machine. */
+    fun canRetryOn(api: RiffetApi?): Boolean {
+        if (api == null || origin == null || serverOrigin(api.baseUrl) != origin) return false
+        return (api.targetServerId ?: api.serverOf(attachmentId ?: projectId)) == serverId
+    }
+}
 
 /** What the in-app notice says when a download starts or ends. */
 data class DownloadEvent(val item: DownloadItem)
@@ -141,6 +156,9 @@ class DownloadCenter internal constructor(
 
     /** Started from the UI, cancelled from [deleteFile]'s background coroutine too: changed only by compare-and-set. */
     private val jobs = MutableStateFlow(Jobs())
+    private val historyWrite = Mutex()
+    private val transfers = Semaphore(CLIENT_WORK_BUDGET_CONCURRENT_DOWNLOADS)
+    private val admitted = Semaphore(CLIENT_WORK_BUDGET_CONCURRENT_DOWNLOADS + CLIENT_WORK_BUDGET_QUEUED_DOWNLOADS)
 
     private val _items = MutableStateFlow(restore())
     /** Newest first. */
@@ -161,15 +179,16 @@ class DownloadCenter internal constructor(
     private fun start(
         api: RiffetApi, projectId: String, path: String, attachmentId: String?, name: String?, memberId: String? = null,
     ) {
-        val id = when {
+        val origin = serverOrigin(api.baseUrl) ?: return
+        val owner = api.targetServerId ?: api.serverOf(attachmentId ?: projectId)
+        val target = api.forServer(owner)
+        val id = "$origin\u0000${owner.orEmpty()}\u0000" + when {
             attachmentId != null -> "attachment\u0000$attachmentId"
             memberId != null -> "member\u0000$memberId\u0000$path"
             else -> "$projectId\u0000$path"
         }
-        lateinit var item: DownloadItem
-        val job = scope.launch(start = CoroutineStart.LAZY) { run(api, item) }
-        val run = claim(id, job) ?: return
-        item = DownloadItem(
+        if (jobs.value.byId[id]?.job?.let { !it.isCancelled && !it.isCompleted } == true) return
+        val request = DownloadItem(
             id = id,
             projectId = projectId,
             path = path,
@@ -177,10 +196,26 @@ class DownloadCenter internal constructor(
             name = name ?: path.substringAfterLast('/'),
             state = DownloadState.RUNNING,
             startedAt = platformNowMillis(),
-            run = run,
             attachmentId = attachmentId,
             memberId = memberId,
+            origin = origin,
+            serverId = owner,
         )
+        if (!admitted.tryAcquire()) {
+            _events.tryEmit(DownloadEvent(request.copy(state = DownloadState.FAILED, error = DOWNLOAD_QUEUE_FULL)))
+            return
+        }
+        lateinit var item: DownloadItem
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            persistHistory()
+            transfers.withPermit {
+                currentCoroutineContext().ensureActive()
+                run(target, item)
+            }
+        }
+        job.invokeOnCompletion { admitted.release() }
+        val run = claim(id, job) ?: return
+        item = request.copy(run = run)
         _items.update { list ->
             listOf(item) + list.mapNotNull {
                 when {
@@ -212,7 +247,16 @@ class DownloadCenter internal constructor(
     }
 
     /** Starts [item] again, from the beginning. */
-    fun retry(api: RiffetApi, item: DownloadItem) = start(api, item.projectId, item.path, item.attachmentId, item.name, item.memberId)
+    fun retry(api: RiffetApi, item: DownloadItem) {
+        if (item.canRetryOn(api)) start(api, item.projectId, item.path, item.attachmentId, item.name, item.memberId)
+    }
+
+    fun cancelFor(origin: String, serverId: String? = null) {
+        for (item in _items.value) {
+            if (item.state != DownloadState.RUNNING || item.origin != origin || serverId != null && item.serverId != serverId) continue
+            jobs.value.byId[item.id]?.takeIf { it.run == item.run }?.job?.cancel()
+        }
+    }
 
     fun cancel(id: String) {
         jobs.value.byId[id]?.job?.cancel()
@@ -303,19 +347,34 @@ class DownloadCenter internal constructor(
     }
 
     private fun finish(id: String, run: Long, transform: (DownloadItem) -> DownloadItem) {
-        val next = change { list ->
+        change({ list ->
             list.map { if (it.id == id && it.run == run && it.state == DownloadState.RUNNING) transform(it).copy(finishedAt = platformNowMillis()) else it }
-        }
-        next.firstOrNull { it.id == id && it.run == run }?.let { _events.tryEmit(DownloadEvent(it)) }
+        }, afterWrite = {
+            _items.value.firstOrNull { it.id == id && it.run == run }?.let { _events.tryEmit(DownloadEvent(it)) }
+        })
     }
 
     /** A change worth keeping: written through, newest [HISTORY_LIMIT] rows. */
-    private fun change(transform: (List<DownloadItem>) -> List<DownloadItem>): List<DownloadItem> {
-        val next = _items.updateAndGet { transform(it).take(HISTORY_LIMIT) }
-        preferences?.let { stored ->
-            runCatching { stored.setString(PREFERENCE_KEY, RiffetJson.instance.encodeToString(ListSerializer(DownloadItem.serializer()), next)) }
+    private fun change(transform: (List<DownloadItem>) -> List<DownloadItem>) = change(transform, null)
+
+    private fun change(transform: (List<DownloadItem>) -> List<DownloadItem>, afterWrite: (() -> Unit)?) {
+        _items.update { previous ->
+            var finished = 0
+            transform(previous).filter { it.state == DownloadState.RUNNING || ++finished <= HISTORY_LIMIT }
         }
-        return next
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            persistHistory()
+            afterWrite?.invoke()
+        }
+    }
+
+    // Concurrent transfers can finish in any order. Sample inside the lock so an older
+    // completion cannot overwrite a later save or restore a record deleted by the user.
+    private suspend fun persistHistory() {
+        val stored = preferences ?: return
+        historyWrite.withLock {
+            runCatching { stored.setString(PREFERENCE_KEY, RiffetJson.instance.encodeToString(ListSerializer(DownloadItem.serializer()), _items.value)) }
+        }
     }
 
     private fun restore(): List<DownloadItem> {
@@ -324,14 +383,6 @@ class DownloadCenter internal constructor(
             ?: return emptyList()
         // Nothing survives the process that ran it.
         return stored.map { if (it.state == DownloadState.RUNNING) it.copy(state = DownloadState.FAILED, error = INTERRUPTED_DOWNLOAD_ERROR) else it }
-    }
-
-    private fun MutableStateFlow<List<DownloadItem>>.updateAndGet(transform: (List<DownloadItem>) -> List<DownloadItem>): List<DownloadItem> {
-        while (true) {
-            val current = value
-            val next = transform(current)
-            if (compareAndSet(current, next)) return next
-        }
     }
 
     private class Running(val run: Long, val job: Job)

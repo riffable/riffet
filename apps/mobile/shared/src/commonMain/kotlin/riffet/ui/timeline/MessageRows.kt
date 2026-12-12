@@ -341,6 +341,7 @@ internal fun AssistantRow(
     Column(Modifier.fillMaxWidth()) {
         PlainText(
             text = item.text,
+            row = MarkdownRow(item),
             color = colors.fg,
             style = TimelineTheme.prose.body,
             codeStyle = TimelineTheme.prose.code,
@@ -409,6 +410,7 @@ internal fun ThoughtRow(item: TimelineItem.Thought, streaming: Boolean = false) 
     if (item.channel == ReasoningChannel.NARRATION) {
         PlainText(
             text = item.text,
+            row = MarkdownRow(item),
             color = colors.fg2,
             style = TimelineTheme.prose.body,
             codeStyle = TimelineTheme.prose.code,
@@ -455,6 +457,7 @@ internal fun ThoughtRow(item: TimelineItem.Thought, streaming: Boolean = false) 
     ) {
         PlainText(
             text = item.text,
+            row = MarkdownRow(item),
             color = colors.fg2,
             style = type.bodySmall,
             codeStyle = type.codeSmall,

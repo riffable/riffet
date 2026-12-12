@@ -2,6 +2,7 @@ package riffet.cache
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -42,12 +43,17 @@ class ListCache(
     private val serverUrl: String,
     private val io: CoroutineContext = Dispatchers.IO,
     private val now: () -> Long = ::platformNowMillis,
+    private val previousWrites: Job? = null,
 ) {
     private val path = "servers/${safeName(serverUrl.trimEnd('/').lowercase())}/list.json"
     private val mutex = Mutex()
 
     /** A separate device copy for one linked peer reached through this entry server. */
-    fun forPeer(peerId: String): ListCache = ListCache(files, "${serverUrl.trimEnd('/')}#peer:$peerId", io, now)
+    fun forPeer(peerId: String): ListCache = forPeer(peerId, null)
+
+    // A retiring instance first waits for its own predecessor, including a previous store.
+    internal fun forPeer(peerId: String, retiring: Job?): ListCache =
+        ListCache(files, "${serverUrl.trimEnd('/')}#peer:$peerId", io, now, retiring ?: previousWrites)
 
     suspend fun loadList(): CachedList? = locked {
         files.read(path)?.let { text -> runCatching { RiffetJson.instance.decodeFromString<CachedList>(text) }.getOrNull() }
@@ -64,9 +70,15 @@ class ListCache(
         files.write(path, RiffetJson.instance.encodeToString(CachedList(projects, sessions, settings, now(), teamMembers, serverId, servers)))
     }
 
-    suspend fun clear() = locked { files.delete(path) }
+    suspend fun clear() = retire(forget = true)
 
-    private suspend fun <T> locked(block: () -> T): T = withContext(io) { mutex.withLock { block() } }
+    /** Drain a blocking save already inside this instance's lock, even when keeping its copy. */
+    internal suspend fun retire(forget: Boolean) = locked<Unit> { if (forget) files.delete(path) }
+
+    private suspend fun <T> locked(block: () -> T): T {
+        previousWrites?.join()
+        return withContext(io) { mutex.withLock { block() } }
+    }
 }
 
 /** A readable, filesystem-safe name that still cannot collide: the sanitised text plus a hash. */

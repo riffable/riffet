@@ -1,4 +1,4 @@
-package riffet.ui.files
+package riffet.ui.preview
 
 import riffet.ui.gesture.riffetHorizontalScroll
 import android.graphics.Bitmap
@@ -51,7 +51,7 @@ import riffet.shared.DownloadWriter
 import riffet.shared.RiffetApi
 import riffet.shared.downloadAttachment
 import riffet.shared.downloadFile
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID

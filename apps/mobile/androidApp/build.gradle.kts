@@ -115,6 +115,10 @@ androidComponents.onVariants { variant ->
 
 dependencies {
     implementation(project(":shared"))
+    implementation(project(":client"))
+    implementation(project(":contracts"))
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)

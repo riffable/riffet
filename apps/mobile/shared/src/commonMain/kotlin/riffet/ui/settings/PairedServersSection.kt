@@ -40,7 +40,7 @@ import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 
 /** Also used before a connection exists, so an old pairing never requires a new code. */
 @Composable

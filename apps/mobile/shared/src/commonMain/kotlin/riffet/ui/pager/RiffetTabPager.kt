@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import riffet.shared.PageAnimation
 import riffet.ui.gesture.horizontalSwipeChild
 import riffet.ui.theme.LocalRiffetPageMotion
-import riffet.ui.timeline.rememberReducedMotion
+import riffet.ui.theme.rememberReducedMotion
 import kotlin.math.abs
 
 /*

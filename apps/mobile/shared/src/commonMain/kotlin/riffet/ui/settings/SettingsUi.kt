@@ -246,7 +246,7 @@ internal fun SettingsActionRow(
     GroupRow(
         title = title, leading = leading,
         titleColor = if (danger) colors.danger else colors.accent,
-        trailing = if (busy) ({ riffet.ui.timeline.Spinner(size = 16.dp) }) else null,
+        trailing = if (busy) ({ riffet.ui.design.Spinner(size = 16.dp) }) else null,
         enabled = enabled && !busy, onClick = onClick, modifier = Modifier.settingsSearchAnchor(title),
     )
 }

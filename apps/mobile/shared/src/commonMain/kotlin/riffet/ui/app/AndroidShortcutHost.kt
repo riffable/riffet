@@ -1,5 +1,6 @@
 package riffet.ui.app
 
+import riffet.ui.theme.LocalPageActive
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState

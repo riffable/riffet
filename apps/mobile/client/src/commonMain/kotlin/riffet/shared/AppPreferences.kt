@@ -61,6 +61,9 @@ interface AppPreferences {
     /** A plain string slot; `null` removes the key. */
     fun string(key: String): String?
     fun setString(key: String, value: String?)
+
+    /** Wait for pending draft writes before acknowledging a durable session creation. */
+    suspend fun flush(): Boolean = true
 }
 
 /** The web's `KEYS.project` / `KEYS.session`: the workbench reopens where the reader left it. */

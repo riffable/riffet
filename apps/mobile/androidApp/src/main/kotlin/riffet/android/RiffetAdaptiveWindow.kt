@@ -18,9 +18,9 @@ import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowMetricsCalculator
 import riffet.ui.app.AndroidShortcutHost
 import riffet.ui.app.LocalAndroidShortcutHost
-import riffet.ui.app.LocalRiffetWindowInfo
-import riffet.ui.app.RiffetWindowFold
-import riffet.ui.app.RiffetWindowInfo
+import riffet.ui.design.LocalRiffetWindowInfo
+import riffet.ui.design.RiffetWindowFold
+import riffet.ui.design.RiffetWindowInfo
 
 /** Activity-local collection: no retained Activity or subscription after the host stops. */
 @Composable

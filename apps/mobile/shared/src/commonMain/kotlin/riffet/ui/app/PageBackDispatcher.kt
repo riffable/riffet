@@ -1,5 +1,7 @@
 package riffet.ui.app
 
+import riffet.ui.theme.LocalPageActive
+import riffet.ui.theme.LocalPageInView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -9,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.backhandler.BackHandler
 
@@ -53,11 +54,6 @@ internal class PageBackDispatcher {
 }
 
 internal val LocalPageBackDispatcher = staticCompositionLocalOf<PageBackDispatcher?> { null }
-// Flips on every push and pop: only its readers recompose, not the whole covered page.
-internal val LocalPageActive = compositionLocalOf { true }
-// On screen without being active: a tab sliding in or out under the finger. Its glass stays live, so
-// the bar over it already blurs the page arriving instead of catching up once the pages settle.
-internal val LocalPageInView = compositionLocalOf { false }
 
 /** Whether this page's glass sources record: only what is on screen feeds the bars above it. */
 internal val pageShowsGlass: Boolean

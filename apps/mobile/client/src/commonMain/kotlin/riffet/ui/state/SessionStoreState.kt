@@ -62,6 +62,8 @@ class SessionListPresentation internal constructor(
     val criticalSessionRevision: Long = 0L,
     val waitingSessionIds: Set<String> = emptySet(),
     private val sessionsById: Map<String, Session> = emptyMap(),
+    val activeSessions: List<Session> = emptyList(),
+    val badges: riffet.shared.WaitingCounts = riffet.shared.WaitingCounts(0, 0),
 ) {
     fun sessionById(sessionId: String): Session? = sessionsById[sessionId]
 

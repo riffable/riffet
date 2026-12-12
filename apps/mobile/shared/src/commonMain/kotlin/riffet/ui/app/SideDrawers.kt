@@ -1,5 +1,10 @@
 package riffet.ui.app
 
+import riffet.ui.design.LocalRiffetWindowInfo
+import riffet.ui.design.largestSegment
+import riffet.ui.design.separatingFold
+import riffet.ui.design.trackForFolds
+import riffet.ui.theme.LocalPageActive
 import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.CubicBezierEasing

@@ -11,8 +11,7 @@ import riffet.shared.RiffetAndroid
  * storage pressure, so offline reading survives; the cache enforces its own size budget instead.
  */
 actual fun createLocalFiles(): LocalFiles =
-    runCatching { DirectoryLocalFiles(File(RiffetAndroid.requireContext().noBackupFilesDir, "riffet-cache")) }
-        .getOrElse { InMemoryLocalFiles() }
+    DirectoryLocalFiles(File(RiffetAndroid.requireContext().noBackupFilesDir, "riffet-cache"))
 
 actual fun createLogFiles(): LocalFiles = createLocalFiles()
 
@@ -21,6 +20,22 @@ private class DirectoryLocalFiles(private val root: File) : LocalFiles {
     private fun file(path: String): File = File(root, path)
 
     override fun read(path: String): String? = file(path).takeIf { it.isFile }?.readText()
+
+    override fun hasPrefix(path: String, prefix: String): Boolean {
+        val target = file(path)
+        if (!target.isFile) return false
+        val expected = prefix.encodeToByteArray()
+        return target.inputStream().use { input ->
+            val bytes = ByteArray(expected.size)
+            var offset = 0
+            while (offset < bytes.size) {
+                val n = input.read(bytes, offset, bytes.size - offset)
+                if (n <= 0) return@use false
+                offset += n
+            }
+            expected.contentEquals(bytes)
+        }
+    }
 
     override fun write(path: String, text: String) {
         val target = file(path)

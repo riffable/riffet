@@ -26,7 +26,7 @@ import riffet.ui.settings.SettingsFootnote
 import riffet.ui.settings.SettingsGroup
 import riffet.ui.settings.SettingsPage
 import riffet.ui.settings.SettingsValueRow
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.app.PageStack
 import riffet.ui.theme.rememberVisualHostResumed
 import riffet.ui.design.AlertDialog
@@ -123,7 +123,7 @@ import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.timeline.CodeBlock
 import riffet.ui.timeline.DiffBlock
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.timeline.formatDateTime
 
 /*

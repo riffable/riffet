@@ -4,6 +4,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import riffet.shared.SyncQueueBudget
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,7 +24,7 @@ class CollectBoundedTest {
                 emit(it)
             }
         }
-        val overflowed = source.collectBounded(4) { seen += it; delay(1) }
+        val overflowed = source.collectBounded(SyncQueueBudget(4)) { seen += it; delay(1) }
         assertTrue(overflowed)
         assertTrue(seen.size >= 5, "the paced frames were applied: $seen")
         assertEquals((0 until seen.size).toList(), seen)
@@ -33,7 +34,7 @@ class CollectBoundedTest {
     @Test
     fun aQueueOverItsByteCeilingOverflows() = runTest {
         val seen = mutableListOf<Int>()
-        val overflowed = flow { repeat(100) { emit(it) } }.collectBounded(64, maxBytes = 10, weigh = { 4 }) { seen += it; delay(1) }
+        val overflowed = flow { repeat(100) { emit(it) } }.collectBounded(SyncQueueBudget(64, maxBytes = 10), weigh = { 4 }) { seen += it; delay(1) }
         assertTrue(overflowed)
         assertEquals((0 until seen.size).toList(), seen)
     }
@@ -41,7 +42,7 @@ class CollectBoundedTest {
     @Test
     fun aFlowThatFitsIsDeliveredWholeAndInOrder() = runTest {
         val seen = mutableListOf<Int>()
-        assertEquals(false, flowOf(1, 2, 3).collectBounded(4) { seen += it; delay(1) })
+        assertEquals(false, flowOf(1, 2, 3).collectBounded(SyncQueueBudget(4)) { seen += it; delay(1) })
         assertEquals(listOf(1, 2, 3), seen)
     }
 
@@ -49,7 +50,7 @@ class CollectBoundedTest {
     fun anErrorArrivesAfterTheFramesBeforeIt() = runTest {
         val seen = mutableListOf<Int>()
         assertFailsWith<IllegalStateException> {
-            flow { emit(1); emit(2); error("boom") }.collectBounded(4) { seen += it }
+            flow { emit(1); emit(2); error("boom") }.collectBounded(SyncQueueBudget(4)) { seen += it }
         }
         assertEquals(listOf(1, 2), seen)
     }

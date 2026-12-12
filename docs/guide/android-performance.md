@@ -41,7 +41,7 @@
 
 ### 2.3 滚动时暂缓普通刷新和重量级视图创建
 
-WebView、视频、地图这类视图的创建和加载都在主线程上有固定开销。在列表里，它们等列表停止滚动（`LocalListSettled`）再创建，之前显示同尺寸的占位；同类视图共用的大资源只取一次。
+WebView、视频、地图这类视图的创建和加载都在主线程上有固定开销。在列表里，它们等列表停止滚动（`LocalListSettled`）再创建，之前显示同尺寸的占位；同类视图共用的大资源只取一次。公式和图表通过 `SettledPreview` 在真正创建前核对占位是否进入窗口、页面是否活动以及列表是否停稳。文档下载期间可能又开始滑动。视图创建后保留到行释放。
 
 会话列表和转录各自读取 `LazyListState.isScrollInProgress`，与 `LocalListSettled` 的判定一致。手指拖动或惯性滚动期间，列表保留已显示的快照，数据源继续接收更新。停下时即使没有新事件，也要提交最新快照。首次数据、审批和提问的出现或变化、失败与中断，以及用户的发送、停止、筛选和定位都直接更新。会话页的等待提示和交互卡直接订阅会话状态。
 
@@ -114,6 +114,7 @@ benchmark 是 release 的代码（R8 收缩、不可调试），用仓库的 deb
 
 ```bash
 pnpm perf:android seed /tmp/riffet-perf --server http://127.0.0.1:4399   # 造会话（默认 1500 个）、项目、图片并导入
+pnpm perf:android startup 20 --json  # 每轮强停所选测试包并重新启动
 pnpm perf:android frames reset
 # 操作 App
 pnpm perf:android frames report 转录快滑
@@ -123,9 +124,10 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 - `seed` 写的是 Claude Code 的转录文件，服务端以 `CLAUDE_CONFIG_DIR=<目录>/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR` 启动，`--no-auth`，不碰正式服务。不调用任何 Agent。往某个转录文件追加行，服务端会实时读到，可以模拟进行中的会话。
 - 数据用真实规模：会话列表上千条（`--sessions`），至少两个会话在运行。
 - 每个场景量两遍：没有无障碍服务，和开着一个无障碍服务（如系统的「无障碍菜单」，用户手机上常见的是 GKD 这类自动化工具）。开着时 Compose 每次变化都重算语义树，输入时约占主线程四分之一。
-- `frames` 读 `dumpsys gfxinfo` 最后 120 帧，报整帧和主线程两列。帧数超过 120 的场景拆开量，或用 `pnpm trace:android` 看 Perfetto 的 FrameTimeline。
+- `startup` 只记录 `am start -W` 返回成功且为 COLD 的 TotalTime，任一轮无效时整组失败。中位数取中间值，偶数个取中间两值的平均，p95 取从小到大第 ⌈0.95 × 样本数⌉ 个值。启动前固定配对、缓存和编译状态，另测可操作时间。
+- `frames` 读 `dumpsys gfxinfo` 最后 120 帧，报整帧和主线程两列。交互场景没有帧时重测。用 `frames report 场景 --stdin --json` 回放原始 framestats。无完整帧时退出码为 2。存在未完成帧或缺少有效截止时间时超时率为 null，单列有效帧分母。长场景拆开量，或在 Android 12 及以上另行采集 [Perfetto FrameTimeline](android/measurement.md#2-用一条真实路径校准)。
 - `profile` 用 simpleperf 的 `cpu-clock`（模拟器没有硬件计数器），按包含时间列出 App 的帧。看到某个函数占比高，再用 `simpleperf report --symbols '<名字>' -g callee` 看调用方。
-- 需要完整时间线时用 `pnpm trace:android`（Perfetto），把包名作为第二个参数传 benchmark 包。
+- 用 `pnpm trace:android 10 io.github.riffable.android.benchmark` 定位主线程阻塞。脚本分别查询主线程 `doFrame` 和 FrameTimeline 的卡顿类型。缺少后者时查看原始 trace，保留缺测标记。找不到完整的主线程帧，或追踪缓冲区已覆盖旧记录时，脚本以 2 退出。缩短时间后再测。
 
 ## 4. 场景回归清单
 
@@ -158,14 +160,14 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
-- §2.4：`TimelinePresenter` 把输出速率放在输入里，速率每变一次就重新呈现整份转录（在后台线程上）；列表静止时会话页也随之重组。输入框也随每次车道更新重组。速率应单独成流。
-- §2.1：文件预览按 `\n` 切分整份文本在主线程上（`FilesPanel.kt` 的 `TextPreview`）；1 MB 日志打开时单帧约 17 ms，快滑时测量占主线程大头（行宽变化引起整列重测）。
+- §2.3 首次显示 Mermaid 图表时，已等列表停稳并异步启动 WebView。真机仍观察到主线程 138.89 ms 长帧，包含创建视图和首绘，见[长会话追踪](android/measurement.md#长会话中的-webview)。
+
 - §2.2：斜杠菜单、项目选择面板、助理面板、配置选择器用 `Column + verticalScroll` 一次组合全部条目（`SlashMenu.kt`、`ProjectPickerSheet.kt`、`AssistantSheets.kt`、`ConfigPickers.kt`、`ToolsPicker.kt`）。
 - §2.1：`CodeBlock` 与 `CodeLines` 在组合里高亮，上限 20 万字符（`TimelinePrimitives.kt`、`SyntaxHighlight.kt` 的 `MAX_HIGHLIGHT_CHARS`）。
 - §2.8：服务端截断 diff 时旧文本先用完 16 KB 预算，新文本被截成空（`apps/server/src/timeline/budget.ts` 的 `clipped`），折叠行上的增删统计在读者打开前是错的；Web 与 iPhone 同样受影响。
 - §2.5：统计页的图表动画每帧在组合里重采样所有曲线（`StatsCharts.kt` 的 `rememberMorphedTracks`）。
 - 冷启动没有应用自己的 Baseline Profile，只有依赖库自带的。
 - §1：键盘起落时会话页每帧随 `WindowInsets.ime` 重新测量整页（`forceMeasure`、输入框的 `notifyFocusedRect`），模拟器上键盘起落 4 次主线程约 420 ms。改成平移而不是改尺寸是结构改动，未做。
-- §2.1：会话列表的增量合并（`SessionLists.readSessionDelta`、`mergeDelta`）和 `SessionListState.equals` 在主线程上，列表更新时约占一成。要移到后台得先定 store 的线程归属。
+- §2.1：入口与对端的增量合并已迁到后台。`SessionListState.equals` 仍在发布线程上，需单独测量列表变更时的开销。
 - §2.1：打开会话的首帧主要是可见行的首次组合（`TimelineEntryView`、`MarkdownDocument`），模拟器上约 150 ms 主线程，真机上 94–105 ms 一帧。
 - §3.2：开着无障碍服务时，语义树的比对和边界更新（`checkForSemanticsChanges`、`boundsUpdatesEventLoop`）占主线程 12–27%；减少隐藏页语义节点的尝试没有可测的收益。

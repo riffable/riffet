@@ -26,6 +26,7 @@ import riffet.core.isUncertainRun
 import riffet.core.isWithdrawn
 import riffet.core.steerFellBack
 import riffet.core.turnEnd
+import riffet.i18n.L10n
 import riffet.ui.timeline.deliveryErrorDetails
 import riffet.ui.timeline.deliveryLabel
 import kotlin.test.Test
@@ -103,7 +104,14 @@ class RunStandingParityTest {
 
     @Test
     fun everyDifferenceIsAnException() {
-        val found = differences().toSet()
+        // STANDING_EXCEPTIONS records delivery labels in the source locale.
+        val previous = L10n.locale
+        val found = try {
+            L10n.locale = "zh-Hans"
+            differences().toSet()
+        } finally {
+            L10n.locale = previous
+        }
         val declared = exceptions.map { it.key }
         assertEquals(declared.size, declared.toSet().size, "an exception is listed twice")
         val unexplained = found - declared.toSet()

@@ -28,10 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.app.AdaptiveModalViewport
-import riffet.ui.app.LocalRiffetWindowInfo
-import riffet.ui.app.adaptiveDialogProperties
-import riffet.ui.app.hasSeparatingFold
 import riffet.ui.focus.rememberKeyboardHandoff
 import riffet_mobile.shared.generated.resources.*
 

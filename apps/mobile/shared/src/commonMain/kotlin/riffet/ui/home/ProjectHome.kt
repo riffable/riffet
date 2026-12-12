@@ -33,7 +33,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.heightIn
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import riffet.ui.composer.ComposerDraft
 import riffet.ui.composer.LocalComposerDrafts
+import riffet.ui.composer.LocalCreationScope
 import riffet.ui.composer.rememberComposerDictation
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -67,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,7 +77,7 @@ import androidx.compose.runtime.IntState
 import androidx.compose.ui.graphics.vector.ImageVector
 import riffet.shared.createShellTerminal
 import riffet.shared.PrewarmBody
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.shared.terminals
 import riffet.contracts.TerminalState
 import riffet.contracts.TerminalKind
@@ -94,6 +96,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.isActive
+import riffet.shared.RiffetHttpException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -606,12 +611,14 @@ private fun HomeContent(
 
     val draftId = assistant?.member?.let { "member:${it.id}" } ?: if (assistant != null) ASSISTANT_DRAFT_ID else HOME_DRAFT_ID
     val drafts = LocalComposerDrafts.current
-    val draft = remember(drafts) { drafts?.draftFor(draftId) ?: ComposerDraft() }
+    val draft = remember(drafts, draftId) { drafts?.draftFor(draftId) ?: ComposerDraft() }
+    val visit = remember(store, draft, target?.id, activeServerId, pageActive) { Any() }
+    val currentVisit by rememberUpdatedState(visit)
     var text by draft.text
     var attachments by draft.attachments
     var references by draft.references
     SideEffect { drafts?.save(draftId, draft) }
-    DisposableEffect(drafts) {
+    DisposableEffect(drafts, draftId) {
         onDispose { drafts?.save(draftId, draft) }
     }
     val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -625,8 +632,10 @@ private fun HomeContent(
     }
     var thumbnails by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var uploading by remember { mutableStateOf(false) }
-    var creating by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val creationScope = LocalCreationScope.current ?: scope
+    var creating by draft.creating
+    var creationError by draft.creationError
+    var error by remember(draft) { mutableStateOf<String?>(null) }
     // The project's running shell if it has one, as the iPhone's terminal page opens; otherwise a new one.
     fun openShell() {
         val client = targetApi ?: return
@@ -757,59 +766,78 @@ private fun HomeContent(
         val prompt = text.trim()
         if (prompt.isEmpty() || creating || uploading || serverUnavailableReason != null) return
         creating = true
+        creationError = null
         error = null
         prewarm.sent()
-        scope.launch {
+        val unchanged = draft.captureRevision()
+        val submittedText = text
+        val submittedFiles = attachments
+        val submittedReferences = references
+        val agent = config.agent
+        val profile = config.profileId
+        val model = config.model
+        // Freeze picks and input before dispatch. Repeating this submission after restart uses the
+        // saved session and command ids. A new prompt or a different project owns a different request.
+        fun stillHere() = scope.isActive && pageActive && visit === currentVisit
+        creationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val member = assistant?.member
-                // For a member / assistant composer, omit `toolGroups` unless the user edited them here so
-                // the server authoritatively applies the member's configured defaults.
-                val submitToolGroups = when {
-                    !phonesShown -> null
-                    isMemberComposer -> pickedTools.takeIf { memberToolGroupsEdited }
-                    else -> pickedTools
-                }
-                val session = if (member != null) store.createMemberSession(
-                    agentMemberId = member.id,
+                drafts?.save(draftId, draft)
+                val request = store.prepareDraftCreation(
+                    draftId = if (drafts?.temporary == true) "external:$draftId" else draftId,
+                    serverId = activeServerId,
+                    agentMemberId = member?.id,
                     projectId = project.id,
                     prompt = prompt,
-                    attachments = attachments,
+                    attachments = submittedFiles,
                     backendId = config.backendId,
-                    backendProfileId = config.profileId,
-                    model = config.model,
+                    backendProfileId = profile,
+                    model = model,
                     mode = config.mode,
                     approval = config.approval,
-                    context = references,
-                    agentId = config.agent,
-                    toolGroups = submitToolGroups,
-                    extensionsOff = extensionsOff.takeIf { extensions != null && it.isNotEmpty() },
-                ) else store.createSession(
-                    projectId = project.id,
-                    prompt = prompt,
-                    attachments = attachments,
-                    backendId = config.backendId,
-                    backendProfileId = config.profileId,
-                    model = config.model,
-                    mode = config.mode,
-                    approval = config.approval,
-                    context = references,
-                    agentId = config.agent,
-                    toolGroups = submitToolGroups,
+                    context = submittedReferences,
+                    agentId = agent,
+                    toolGroups = pickedTools.takeIf { phonesShown && (!isMemberComposer || memberToolGroupsEdited) },
                     extensionsOff = extensionsOff.takeIf { extensions != null && it.isNotEmpty() },
                 )
-                text = ""
-                attachments = emptyList()
-                references = emptyList()
-                thumbnails = emptyMap()
-                config.clearTransientPicks()
+                val session = try {
+                    store.createPreparedSession(request)
+                } catch (failure: RiffetHttpException) {
+                    if (failure.creationRejectedBeforeAcceptance) store.finishDraftCreation(request)
+                    throw failure
+                }
+                val clear = unchanged()
+                if (clear) {
+                    text = ""
+                    attachments = emptyList()
+                    references = emptyList()
+                }
+                val settled = draft.captureRevision()
                 drafts?.save(draftId, draft)
-                assistant?.onStarted?.invoke(config.agent, config.profileId, config.model)
-                onOpenSession(session)
+                if (drafts?.flush() == false) {
+                    // The receipt exists but its request must survive until the draft is durable.
+                    // Restore the original input for an idempotent retry unless the user has typed.
+                    if (clear && settled()) {
+                        text = submittedText
+                        attachments = submittedFiles
+                        references = submittedReferences
+                        drafts.save(draftId, draft)
+                    }
+                    error(getString(Res.string.session_create_session_failed))
+                }
+                store.finishDraftCreation(request)
+                if (stillHere() && clear && settled()) {
+                    thumbnails = emptyMap()
+                    config.clearTransientPicks()
+                    assistant?.onStarted?.invoke(agent, profile, model)
+                    onOpenSession(session)
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Throwable) {
-                prewarm.sendFailed()
-                error = failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.session_create_session_failed)
+                if (stillHere()) prewarm.sendFailed()
+                if (unchanged() || stillHere()) {
+                    creationError = failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.session_create_session_failed)
+                }
             } finally {
                 creating = false
             }
@@ -843,10 +871,11 @@ private fun HomeContent(
     val roster = riffet.ui.agents.LocalAgentRoster.current
     val agentName = config.backends.firstOrNull { it.agent == config.agent }?.label?.takeIf { it.isNotBlank() } ?: roster.label(config.agent)
     val agentIcon = riffet.ui.agents.rememberAgentVector(config.agent, activeServerId)
-    val noticeText = error
+    val composerError = error ?: creationError
+    val noticeText = composerError
         ?: serverUnavailableReason?.let { activeServerName?.let { name -> "$name · $it" } ?: it }
         ?: if (target == null && activeServerName != null) L10n.uiText("servers.needDirectory", activeServerName) else null
-    val noticeColor = if (error != null || serverUnavailableReason != null) colors.danger else colors.fg3
+    val noticeColor = if (composerError != null || serverUnavailableReason != null) colors.danger else colors.fg3
     val sameServerSessions = remember(list.sessions, list.objectServers, activeServerId) {
         list.sessions.filter { (list.objectServers[it.id].orEmpty()) == activeServerId }
     }
@@ -954,7 +983,7 @@ private fun HomeContent(
                     // In the 团队 tab's dock the card itself runs on behind the bar, so it stands right on it.
                     .padding(top = metrics.controlInset / 2, bottom = bottomPadding + if (riffet.ui.app.LocalTabDockMerge.current != null) 0.dp else metrics.controlInset / 2),
             ) {
-                if (error != null) Text(text = error.orEmpty(), style = typography.caption, color = colors.danger,
+                if (composerError != null) Text(text = composerError, style = typography.caption, color = colors.danger,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
                 formSlot()
             }

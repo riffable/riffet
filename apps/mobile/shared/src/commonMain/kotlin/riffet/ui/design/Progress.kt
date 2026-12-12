@@ -21,11 +21,23 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.rememberVisualWorkVisibility
 import riffet.ui.theme.visualWorkActive
 import riffet.ui.theme.visualWorkVisibility
 import kotlinx.coroutines.delay
 import riffet.contracts.ANDROID_INDICATOR_STEP_MS
+
+/** Compact accent indicator shared by pages, previews, and the transcript. */
+@Composable
+internal fun Spinner(size: Dp = 14.dp) {
+    RiffetProgressIndicator(
+        modifier = Modifier.size(size),
+        color = LocalRiffetColors.current.accent,
+        strokeWidth = 1.5.dp,
+    )
+}
 
 /** Indeterminate progress rendered by the resolved progress backend. */
 @Composable

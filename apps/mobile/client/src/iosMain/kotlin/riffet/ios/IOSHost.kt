@@ -238,7 +238,7 @@ class IOSHost {
         val child = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + failures)
         storeScope = child
         // The search index belongs to the conversations' device copy.
-        val lists = ListCache(createLocalFiles(), api.baseUrl)
+        val lists = ListCache(createLocalFiles(), api.baseUrl, previousWrites = cacheFinalizer)
         cache = lists
         val lanes = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl), previousWrites = cacheFinalizer)
         timelines = lanes

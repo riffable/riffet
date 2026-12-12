@@ -29,9 +29,9 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import riffet.ui.timeline.motionDuration
+import riffet.ui.theme.motionDuration
 import riffet.ui.theme.LocalRiffetMotion
-import riffet.ui.timeline.rememberReducedMotion
+import riffet.ui.theme.rememberReducedMotion
 
 private const val KEYBOARD_REPORT_MS = 300L
 internal const val KEYBOARD_HANDOFF_MS = 1000L
@@ -125,8 +125,8 @@ internal fun Modifier.keyboardPadding(keyboardLeaving: Boolean = false): Modifie
     // A covered page out of view (the tabs under an open conversation) keeps the room it last gave the keyboard and
     // stops reading the inset: following it re-measured every covered page on each frame of the keyboard's motion.
     // It reads the keyboard again as soon as it shows, a back swipe included.
-    val active = riffet.ui.app.LocalPageActive.current
-    val inView = riffet.ui.app.LocalPageInView.current
+    val active = riffet.ui.theme.LocalPageActive.current
+    val inView = riffet.ui.theme.LocalPageInView.current
     val following = active || inView
     val held = remember { IntArray(1) }
     onConsumedWindowInsetsChanged { consumed = it }
