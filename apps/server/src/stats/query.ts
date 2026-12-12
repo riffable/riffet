@@ -625,6 +625,22 @@ export class StatsQuery {
   }
 }
 
+/** Run totals already include attributed subagents. Keep missing and partly estimated usage out of billing. */
+export function measuredRun(db: DatabaseSync, sessionId: string, runId: string) {
+  const row = db.prepare('SELECT * FROM run_facts WHERE session_id=? AND run_id=?').get(sessionId, runId) as unknown as RunFactRow | undefined;
+  if (!row) return {};
+  const usage = {
+    ...(row.input_tokens !== null ? { input: row.input_tokens } : {}),
+    ...(row.output_tokens !== null ? { output: row.output_tokens } : {}),
+    ...(row.cache_read_tokens !== null ? { cacheRead: row.cache_read_tokens } : {}),
+    ...(row.cache_write_tokens !== null ? { cacheWrite: row.cache_write_tokens } : {}),
+  };
+  return {
+    ...(row.model_resolved ? { model: row.model_resolved } : {}),
+    ...(!row.estimated_output_tokens && Object.keys(usage).length ? { usage } : {}),
+  };
+}
+
 /**
  * One conversation's model requests for its trace (docs/TRACE.md), oldest first: the newest `limit` of them,
  * and whether there were more. Suppressed steps (counted again under another observation) are left out.

@@ -27,6 +27,9 @@ export const pluginCapability = {
 /** A client that lists this draws the subpage a `link` item opens; without it the server turns such a link into a row. */
 export const PLUGIN_CAPABILITY_SUBPAGE = 'page.subpage';
 export const PLUGIN_CAPABILITY_APPROVAL = 'approval';
+export const PLUGIN_CAPABILITY_PROGRESS = 'ui.progress';
+export const PLUGIN_CAPABILITY_MODEL_PICKER = 'ui.modelPicker';
+export const PLUGIN_CAPABILITY_CONTROLS = 'ui.controls';
 export const PLUGIN_CAPABILITY_ICON_PATHS = 'icon.paths';
 
 /** The names a client may list: every renderer, location, page kind, menu, result kind and client. `bridge.*` names are per host and listed below. */
@@ -39,6 +42,9 @@ export const PLUGIN_CAPABILITY_NAMES: readonly string[] = [
   ...PLUGIN_COMMAND_RESULT_KINDS.map(pluginCapability.commandResult),
   PLUGIN_CAPABILITY_APPROVAL,
   PLUGIN_CAPABILITY_ICON_PATHS,
+  PLUGIN_CAPABILITY_CONTROLS,
+  PLUGIN_CAPABILITY_MODEL_PICKER,
+  PLUGIN_CAPABILITY_PROGRESS,
   ...PLUGIN_CLIENT_NAMES.map(pluginCapability.client),
 ];
 
@@ -67,6 +73,9 @@ const WEB: readonly string[] = [
   ...PLUGIN_COMMAND_RESULT_KINDS.map(pluginCapability.commandResult),
   PLUGIN_CAPABILITY_APPROVAL,
   pluginCapability.client('web'),
+  PLUGIN_CAPABILITY_CONTROLS,
+  PLUGIN_CAPABILITY_MODEL_PICKER,
+  PLUGIN_CAPABILITY_PROGRESS,
   ...WEB_BRIDGE,
 ];
 

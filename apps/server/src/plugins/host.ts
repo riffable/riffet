@@ -41,6 +41,7 @@ export function createPluginHost(id: PluginManifest['id'], options: {
   completeModel?: (request: Parameters<NonNullable<PluginHost['models']>['complete']>[0], uses: readonly ModelUseDeclaration[]) => Promise<string>;
   /** `host.models.stream`, given the plugin's own declared model uses; absent for an isolated installed package. */
   streamModel?: (request: Parameters<NonNullable<NonNullable<PluginHost['models']>['stream']>>[0], uses: readonly ModelUseDeclaration[]) => Promise<string>;
+  modelTargets?: Pick<NonNullable<PluginHost['models']>, 'listTargets' | 'generate'>;
   /** The model uses this plugin declares: `use` may name these only. */
   ownModelUses?: readonly ModelUseDeclaration[];
   /** Notifies mounted views of this plugin that cached query data changed. */
@@ -129,6 +130,7 @@ export function createPluginHost(id: PluginManifest['id'], options: {
     ...(options.code && options.ownsAgentTools ? { code: options.code } : {}),
     ...(options.completeModel ? { models: {
       complete: request => options.completeModel!(request, options.ownModelUses ?? []),
+      ...options.modelTargets,
       ...(options.streamModel ? { stream: request => options.streamModel!(request, options.ownModelUses ?? []) } : {}),
     } } : {}),
     ...(options.emitAssistantEvent && options.ownAssistantEvents?.length ? { assistant: {

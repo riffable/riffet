@@ -69,6 +69,9 @@
 | `command.menu.<菜单>` `command.result.<种类>` | 命令能出现在哪个菜单、能显示哪种结果 |
 | `approval` | 能列出并处理插件审批 |
 | `icon.paths` | 能画规范化后的图标路径（§4.3） |
+| `ui.progress` | Web 隔离视图可用工作台的进度条和状态点 |
+| `ui.modelPicker` | Web 隔离页可用工作台的模型菜单，目录由插件传入 |
+| `ui.controls` | Web 在隔离页内提供[工作台组件](system/plugins.md#4-组件) |
 | `bridge.*` | 能承载代码视图的桥接方法，只有承载 L3 的客户端声明 |
 
 服务端的处理：

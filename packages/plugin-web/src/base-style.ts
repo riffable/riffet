@@ -19,16 +19,18 @@ const FOCUS = 'color-mix(in srgb,var(--accent) 50%,transparent)';
 const TEXT_FIELD = 'input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color],[type=button],[type=submit],[type=reset],[type=image])';
 const PUSH_BUTTON = 'button,input[type=button],input[type=submit],input[type=reset]';
 
-export const PLUGIN_BASE_STYLE: string = [
-  // Tokens.
-  ':root{'
+/** With ui.controls, the workbench stylesheet supplies the element defaults instead. */
+export const PLUGIN_STYLE_TOKENS: string = ':root{'
     + '--riffet-space-1:4px;--riffet-space-2:8px;--riffet-space-3:12px;--riffet-space-4:16px;--riffet-space-5:24px;'
     + '--riffet-radius-control:8px;--riffet-radius-container:10px;--riffet-radius-card:12px;'
     + '--riffet-font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI","Helvetica Neue",sans-serif;'
     + '--riffet-font-mono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,Consolas,"PingFang SC",monospace;'
     + '--riffet-text-reading:calc(14px*var(--text-scale,1));--riffet-leading-reading:calc(23px*var(--text-scale,1));--riffet-text-ui:calc(13px*var(--text-scale,1));--riffet-leading-ui:calc(20px*var(--text-scale,1));--riffet-text-small:calc(12px*var(--text-scale,1));--riffet-leading-small:calc(16px*var(--text-scale,1));'
     + '--riffet-control-height:32px;--riffet-border-width:1px;'
-    + `--riffet-focus-ring:${FOCUS}}`,
+    + `--riffet-focus-ring:${FOCUS}}`;
+
+export const PLUGIN_BASE_STYLE: string = [
+  PLUGIN_STYLE_TOKENS,
   // Elements.
   ':where(html,body){margin:0;height:100%}',
   ':where(body){background:var(--bg);color:var(--fg);font:var(--riffet-text-ui)/var(--riffet-leading-ui) var(--riffet-font-sans);-webkit-font-smoothing:antialiased}',

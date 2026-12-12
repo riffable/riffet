@@ -30,6 +30,7 @@ import type { NativeMessageBody } from './routes/deps.js';
 import { SERVER_FORWARD_ROUTE } from './routes/links.js';
 import type { SessionDeletion } from './session-deletion.js';
 import type { SettingsService } from './settings/index.js';
+import { measuredRun } from './stats/query.js';
 import type { Store } from './store.js';
 import type { TranscriptIngest } from './sync/ingest.js';
 import type { TimelineService } from './timeline/service.js';
@@ -240,7 +241,9 @@ async function awaitPluginAgentRun(
     status: settled.state,
     answer,
     ...(settled.error ? { error: settled.error } : {}),
+    ...(settled.native?.resolvedConfig?.model ? { model: settled.native.resolvedConfig.model } : {}),
   };
+  try { Object.assign(result, measuredRun(store.db, sessionId, run.id)); } catch { /* Metrics are optional. */ }
   report({ sessionId, runId: settled.id, status: result.status, answer, stepCount: final.stepCount });
   return result;
 }
@@ -263,8 +266,15 @@ export function createPluginAgentHostFactory(deps: {
       id: entry.backendId,
       label: entry.label,
       available: entry.available,
+      ...(entry.capabilities.consultPermission ? { consultPermission: entry.capabilities.consultPermission } : {}),
+      supportsStopOnAbort: entry.capabilities.supportsInterrupt,
       ...(entry.defaultModel ? { defaultModel: entry.defaultModel } : {}),
     })),
+    listModels: async (backendId, projectId) => {
+      const project = projectId ? store.getProject(projectId) : undefined;
+      if (project?.system || project?.archivedAt) throw new AppError('PROJECT_NOT_FOUND', 'Choose an active project', 404);
+      return (await nativeBackends.catalog.entry(backendId, project)).models;
+    },
     listMembers: () => team.list().map((member) => {
       const mainSessionId = memberMain(member.id);
       return {
@@ -287,6 +297,9 @@ export function createPluginAgentHostFactory(deps: {
       const prompt = typeof request.prompt === 'string' ? request.prompt.trim() : '';
       if (!prompt) throw new AppError('INVALID_INPUT', 'prompt is required');
       const target = request.target ?? {};
+      const stopOnAbort = request.stopOnAbort === true;
+      if (stopOnAbort && target.sessionId) throw new AppError('INVALID_INPUT', 'stopOnAbort requires a new conversation');
+      if (request.signal?.aborted) throw new AppError('PLUGIN_AGENT_ABORTED', 'Agent run wait aborted', 499);
       const commandId = request.commandId?.trim() || randomUUID();
       const input = { text: prompt, attachmentIds: [], context: [] };
       let run: Run;
@@ -312,11 +325,23 @@ export function createPluginAgentHostFactory(deps: {
           ...(target.approval ? { approval: target.approval } : {}),
           ...(target.title ? { title: target.title } : {}),
         });
-        const created = store.createNativeSubmission(randomUUID(), { ...sessionInput, origin: { kind: 'plugin', pluginId } }, commandId, input);
+        if (request.signal?.aborted) throw new AppError('PLUGIN_AGENT_ABORTED', 'Agent run wait aborted', 499);
+        const created = store.createNativeSubmission(randomUUID(), { ...sessionInput, origin: { kind: 'plugin', pluginId }, ...(request.listed === false ? { listed: false } : {}) }, commandId, input);
         run = created.run;
       }
 
-      return awaitPluginAgentRun(deps, run, request);
+      try {
+        return await awaitPluginAgentRun(deps, run, request);
+      } catch (error) {
+        if (stopOnAbort && error instanceof AppError && (error.code === 'PLUGIN_AGENT_ABORTED' || error.code === 'PLUGIN_AGENT_TIMEOUT')) {
+          // Never issue a session-wide stop: another input can have started while the observer was detaching.
+          const stopped = await deps.dispatch.interrupt(run.sessionId, { requestId: randomUUID(), commandId }).catch(() => undefined);
+          if (stopped?.id !== run.id || store.listActiveRuns(run.sessionId).some(active => active.id === run.id)) {
+            throw new AppError('PLUGIN_AGENT_STOP_UNCONFIRMED', 'Check the original conversation before retrying', 409, { sessionId: run.sessionId, runId: run.id });
+          }
+        }
+        throw error;
+      }
     },
   });
 }

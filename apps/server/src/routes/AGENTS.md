@@ -31,6 +31,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 外部行为
 
+- 插件会话的 `PATCH listed: false` 要原样保留 false，其他来源仍按原规则清除显式加入列表的标志。
 - `GET /api/terminals` 和 `/api/bootstrap` 的终端字段共用 `terminal.listSnapshot()`，只列活跃终端，排除预热终端。已退出记录仍可按 id 读取。
 - 外部输入是 Web、Mac、iOS、Android 客户端的 HTTP、SSE 与 WebSocket 请求，以及带 `?features=` 的 EventSource（不能设头）。
 - `POST /api/sessions/:id/native/runtime-control` 遇到 `discard-pending-config` 时在会话锁内校验配置 revision，恢复存下的原设置并返回会话记录。其他动作继续交给驱动。

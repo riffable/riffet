@@ -370,11 +370,11 @@ export function setPinOrder(deps: RouteDeps, sessionIds: unknown): { sessions: R
 export async function patchSession(deps: RouteDeps, id: string, body: SessionPatch) {
   const {store,terminal,sessionLock,nativeBackends,dispatch,sessionCommands,renameNative}=deps;
   const patch:Record<string,unknown>={};
-  store.getSession(id);
+  const session=store.getSession(id);
   if(body.archived!==undefined&&typeof body.archived!=='boolean')throw new AppError('INVALID_ARCHIVED','archived must be a boolean');
   if(body.pinned!==undefined&&typeof body.pinned!=='boolean')throw new AppError('INVALID_PINNED','pinned must be a boolean');
   if(body.listed!==undefined&&typeof body.listed!=='boolean')throw new AppError('INVALID_LISTED','listed must be a boolean');
-  if(body.listed!==undefined)patch.listed=body.listed?true:undefined;
+  if(body.listed!==undefined)patch.listed=session.origin?.kind==='plugin'?body.listed:body.listed||undefined;
   if(body.title!==undefined){patch.title=requireString(body.title,'title',200);patch.titleSource='user';}
   if(body.tags!==undefined)patch.tags=tags(body.tags);
   if(body.toolGroups!==undefined){

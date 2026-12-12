@@ -4,7 +4,7 @@ import { Dialog as Primitive } from 'radix-ui';
 import { IconX } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY } from '@/lib/use-media-query';
-import { OverlayOpenContext, OverlayScopeContext, useClosingSnapshot, useOverlayState } from '@/lib/overlay-navigation';
+import { ModalDialogContext, OverlayOpenContext, OverlayScopeContext, useClosingSnapshot, useOverlayState } from '@/lib/overlay-navigation';
 import { keepTypingFocus } from './focus-return';
 
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [role="button"], [role="menuitem"], [role="option"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"]';
@@ -24,8 +24,6 @@ function isTextField(element: HTMLElement): boolean {
   return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement || element.getAttribute('contenteditable') === 'true';
 }
 
-/** Whether a descendant sits inside a mounted modal `DialogContent`, whose `RemoveScroll` blocks scrolling in portalled non-modal popovers. */
-export const ModalDialogContext = React.createContext(false);
 const DialogModalPropContext = React.createContext(true);
 
 export function Dialog({ open, defaultOpen, onOpenChange, onBack, modal = true, routeManaged, ...props }: React.ComponentProps<typeof Primitive.Root> & { onBack?: () => void; routeManaged?: boolean }) {

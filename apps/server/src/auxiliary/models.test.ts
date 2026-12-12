@@ -11,7 +11,7 @@ import { DshBackendAdapter } from '../backends/dsh/index.js';
 import { provideModelSources } from '../backends/shared/model-source.js';
 import type { CodexAppServerClient, CodexAppServerOptions } from '../backends/shared/codex-app-server.js';
 import { complete, GatewayHttpError, streamChat } from './gateway.js';
-import { clearAuxiliaryAuthCache, completeForPlugin, listAuxiliaryModels, profileModelEndpoint, resolveAuxiliaryModel } from './models.js';
+import { clearAuxiliaryAuthCache, completeForPlugin, listAuxiliaryModels, pluginModelTargets, profileModelEndpoint, resolveAuxiliaryModel } from './models.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -27,6 +27,30 @@ const chosen = { backendId: 'claude' as const, profileId: 'p', model: 'translati
 const profiles = () => [{ id: 'p', name: 'Gateway', config: { apiEndpoint: 'https://gateway.example', apiKey: 'k' } }] as never;
 const uses = [{ id: 'acme.tr/translation', title: { en: 'Translation' }, fallback: 'chat' as const }, { id: 'acme.tr/strict', title: { en: 'Strict' } }];
 const error = (code: string, message: string, status: number, details?: unknown) => new AppError(code, message, status, details);
+
+describe('host.models.generate', () => {
+  it('binds to the selected profile, meters cache hits once, and rejects stale targets without sending prompts', async () => {
+    const config = { apiEndpoint: 'https://gateway.example', apiKey: 'test-credential', enabledModels: ['base'] };
+    const targets = pluginModelTargets(id => id === 'codex' ? [{ id: 'profile', name: 'Example', config }] as never : [], vi.fn(), error);
+    const [choice] = await targets.listTargets();
+    expect(choice).toMatchObject({ model: 'base', backendId: 'codex' });
+    expect(JSON.stringify(choice)).not.toContain(config.apiKey);
+    const send = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response([
+      'data: {"type":"response.output_text.delta","delta":"Done"}',
+      'data: {"type":"response.completed","response":{"model":"base-v2","usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":3},"output_tokens":8}}}',
+      '',
+    ].join('\n\n')));
+    const request = { targetId: choice!.id, system: 'system', content: 'input', effort: 'high', maxOutputTokens: 128 };
+    await expect(targets.generate(request)).resolves.toEqual({ text: 'Done', model: 'base-v2', usage: { input: 7, cacheRead: 3, output: 8 } });
+    const body = JSON.parse(String(send.mock.calls[0]![1]?.body));
+    expect(body.reasoning).toEqual({ effort: 'high' });
+    expect(body.tools).toBeUndefined();
+    await expect(targets.generate({ ...request, effort: 'unknown' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    config.enabledModels = [];
+    await expect(targets.generate(request)).rejects.toMatchObject({ code: 'PLUGIN_MODEL_UNAVAILABLE' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('host.models.complete', () => {
   it('runs a declared use on its own choice, else its fallback, and refuses a use the plugin does not declare', async () => {

@@ -138,7 +138,7 @@ export interface Session {
   pinnedAt?: string;
   /** Pin order, smaller first. */
   pinRank?: number;
-  /** Explicitly kept in the main session list even while its calling conversation is still active. */
+  /** True keeps a call listed while its caller is active. False hides an unpinned plugin-owned background session. */
   listed?: boolean;
   /** Set when the workbench opened this conversation on someone's behalf rather than from the composer. */
   origin?: SessionOrigin;

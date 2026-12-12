@@ -27,7 +27,7 @@ import { Auth, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } fro
 import { AppError } from './errors.js';
 import { agree, lifecycleOf } from './store/run-lifecycle.js';
 import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, linkOrigin, runStateIs, startAppMaintenance } from './app-wiring.js';
-import { clearAuxiliaryAuthCache, completeForPlugin, resolveAuxiliaryModel, streamForPlugin, type GatewayProfiles } from './auxiliary/models.js';
+import { clearAuxiliaryAuthCache, completeForPlugin, pluginModelTargets, resolveAuxiliaryModel, streamForPlugin, type GatewayProfiles } from './auxiliary/models.js';
 import { AuxiliaryStats } from './stats/auxiliary.js';
 import { PlanFileWriter } from './native/plan-files.js';
 import { TerminalService } from './terminal/index.js';
@@ -324,6 +324,7 @@ export async function createApp(options: AppOptions = {}) {
     opened:approval=>{void push.approval(approval).catch(()=>undefined);}});
   const plugins=new PluginRegistry({stateDir,serverPorts:()=>{const address=listening?.();return [...(options.port?[options.port]:[]),...(address&&typeof address==='object'&&'port' in address&&typeof address.port==='number'?[address.port]:[])];},...(options.plugins?{plugins:options.plugins}:{}),invalidateModelCatalogs:()=>{clearAuxiliaryAuthCache();nativeBackends.catalog.invalidateModelCatalogs();},savedModelSources:()=>settings.savedModelSources(),agentProfiles:backendId=>isNativeBackendId(backendId)?settings.agentProfiles(backendId):[],agentBackendProvided:(id:string):boolean=>isNativeBackendId(id)&&backendRegistry.isCore(id),versionInUse:(pluginId:string,version:string):boolean=>{try{return tasks.usesPluginVersion(pluginId,version);}catch{return true;}},runningTasks:(pluginId:string):number=>{try{return tasks.runningCount(pluginId);}catch{return 0;}},startTask:(input):ReturnType<TaskService['start']>=>tasks.start(input),
     // docs/PLUGIN_ARCHITECTURE.md「模型用途」: a completion on the model chosen for the use, else its fallback (`default` or `chat`).
+    modelTargets:pluginModelTargets(backendId=>nativeBackends.catalog.gatewayProfiles(backendId),recordAuxiliaryCall,(code,message,status)=>new AppError(code,message,status)),
     completeModel:(request,uses):Promise<string>=>completeForPlugin(request,uses,{default:()=>settings.getSettings().auxiliaryModels?.default,chat:()=>settings.getSettings().auxiliaryModels?.chat,use:id=>settings.getSettings().pluginModels?.[id]},(backendId):ReturnType<GatewayProfiles>=>nativeBackends.catalog.gatewayProfiles(backendId),{error:(code,message,status,details)=>new AppError(code,message,status,details),record:recordAuxiliaryCall}),
     streamModel:(request,uses):Promise<string>=>streamForPlugin(request,uses,{default:()=>settings.getSettings().auxiliaryModels?.default,chat:()=>settings.getSettings().auxiliaryModels?.chat,use:id=>settings.getSettings().pluginModels?.[id]},(backendId):ReturnType<GatewayProfiles>=>nativeBackends.catalog.gatewayProfiles(backendId),{error:(code,message,status,details)=>new AppError(code,message,status,details),record:recordAuxiliaryCall}),
     // docs/ASSISTANT.md §7.3: an event of an in-process plugin starts the runs of the delegations subscribed to its topic.
@@ -331,6 +332,7 @@ export async function createApp(options: AppOptions = {}) {
     approvals:{request:(pluginId,request)=>pluginApprovals.request(pluginId,request),withdraw:(pluginId,id)=>pluginApprovals.withdraw(pluginId,id)},
     agents:pluginId=>({
       listBackends:async()=>{if(!pluginAgentsRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return pluginAgentsRef(pluginId).listBackends();},
+      listModels:async(backendId,projectId)=>{if(!pluginAgentsRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return pluginAgentsRef(pluginId).listModels?.(backendId,projectId)??[];},
       listMembers:()=>pluginAgentsRef?pluginAgentsRef(pluginId).listMembers():[],
       listProjects:()=>pluginAgentsRef?pluginAgentsRef(pluginId).listProjects():[],
       run:request=>{if(!pluginAgentsRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return pluginAgentsRef(pluginId).run(request);},

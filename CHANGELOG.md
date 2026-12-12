@@ -11,10 +11,14 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Android reads only the selected conversation’s cache on open and prepares recent messages first in long conversations.
 - Android pauses conversation prefetch and search indexing between steps while you interact or scroll, and reduces background work when the device heats up.
 - On Android, the home screen can open with a built-in theme before the custom theme library loads. A selected custom theme still opens from the offline cache.
+- Plugins can keep background Agent runs out of the sidebar and completion notifications while retaining their transcripts.
 - Tap a static Mermaid diagram in an Android conversation to zoom in. The transcript displays it as an image to reduce pauses while scrolling. Tall and animated diagrams keep their live preview.
 - On Android, the conversation list and settings load in smaller steps while off screen. Background tab loading pauses while you type or use a side panel.
+- Web plugins can now use the conversation model picker to search across providers and set reasoning effort in one menu.
+- Installed web plugins can use the same menus, checkboxes, tabs and grouped lists as the workbench.
 - Android reuses the diagram renderer when switching between source and preview in a conversation. If you start scrolling while a diagram loads, it waits until scrolling stops before drawing for the first time.
 - Android keeps space for diagrams while they load, so nearby messages stay in place.
+- Trusted plugins can now offer an HTTP model picker, report usage for individual requests, and stop their own newly started Agent turn on cancellation.
 - Long code blocks open faster on Android. Syntax colors appear as you scroll, and the full code is available to copy immediately.
 - On Windows, set up Riffet in Ubuntu on WSL 2, open it from the Start menu, and paste File Explorer paths when adding projects.
 - On Android, scrolling to a diagram in a long conversation pauses less when the diagram first appears.

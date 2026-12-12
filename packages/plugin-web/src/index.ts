@@ -17,7 +17,7 @@ import type { AppSettings, AppSettingsUpdate, GitLineChange, GitStatus, ModelInf
 export * from './bridge.js';
 export { satisfies as satisfiesHostApi } from './compat.js';
 // The base stylesheet the host writes into an isolated view's page.
-export { PLUGIN_BASE_STYLE, PLUGIN_BASE_STYLE_VERSION, PLUGIN_FOCUS_SCRIPT } from './base-style.js';
+export { PLUGIN_BASE_STYLE, PLUGIN_STYLE_TOKENS, PLUGIN_BASE_STYLE_VERSION, PLUGIN_FOCUS_SCRIPT } from './base-style.js';
 
 /* ------------------------------------------------------------------ views */
 

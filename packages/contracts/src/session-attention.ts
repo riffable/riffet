@@ -4,6 +4,10 @@
  */
 import type { Session } from './index.js';
 
+export function isUnlistedPluginSession(session: { origin?: { kind?: string }; listed?: boolean; pinnedAt?: string }): boolean {
+  return session.origin?.kind === 'plugin' && session.listed === false && !session.pinnedAt;
+}
+
 type AttentionFields = Pick<Session, 'state' | 'archivedAt' | 'createdAt' | 'lastActivityAt' | 'seenActivityAt'>;
 
 function instant(value: string | undefined): number {
