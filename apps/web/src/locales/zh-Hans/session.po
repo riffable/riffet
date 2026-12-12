@@ -653,6 +653,10 @@ msgstr "先出方案，确认后再动手"
 msgid "先确认现状和未完成的部分，然后继续完成它"
 msgstr "先确认现状和未完成的部分，然后继续完成它"
 
+#: src/app/session/conversationRules.ts
+msgid "全局"
+msgstr "全局"
+
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "全屏"
 msgstr "全屏"
@@ -1233,6 +1237,10 @@ msgstr "对比 {comparingCount} 个模型"
 msgid "对话"
 msgstr "对话"
 
+#: src/app/session/ToolsPicker.tsx
+msgid "对话规则"
+msgstr "对话规则"
+
 #: src/app/session/Timeline.tsx
 msgid "导出为图片"
 msgstr "导出为图片"
@@ -1655,6 +1663,18 @@ msgstr "把 <0>{0}</0> 合并进原项目。"
 #: src/app/session/ComposerPickers.tsx
 msgid "指令"
 msgstr "指令"
+
+#: src/app/session/conversationRules.ts
+msgid "指定来源"
+msgstr "指定来源"
+
+#: src/app/session/conversationRules.ts
+msgid "指定目录"
+msgstr "指定目录"
+
+#: src/app/session/conversationRules.ts
+msgid "指定配置"
+msgstr "指定配置"
 
 #: src/app/session/HoldToTalk.tsx
 msgid "按住 说话"
@@ -2575,6 +2595,10 @@ msgstr "等待确认"
 #: src/app/session/Attempts.tsx
 msgid "等这个尝试完成后再采用"
 msgstr "等这个尝试完成后再采用"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "管理规则…"
+msgstr "管理规则…"
 
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "粘贴只读参考片段"

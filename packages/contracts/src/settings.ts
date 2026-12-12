@@ -2,6 +2,7 @@ import type { NativeBackendId } from './agent-ids.js';
 import type { AssistantJob } from './session.js';
 import type { WorkItemStatus } from './work-items.js';
 import type { TitleRule } from './title-rules.js';
+import type { ConversationRule } from './conversation-rules.js';
 import type { TerminalProfile, TerminalServerSettings } from './terminal.js';
 
 /** What a message's `{name}` placeholders are filled with. */
@@ -112,6 +113,8 @@ export interface AppSettings {
   voiceInput?: VoiceInputSettings;
   /** 会话标题规则 (docs/SESSION-TITLES.md), in order; the first that matches a conversation names it. */
   titleRules?: TitleRule[];
+  /** 对话规则: workbench-managed instructions injected per condition across Agent CLIs. */
+  conversationRules?: ConversationRule[];
   /** Server-local terminal launch configuration (default shell, shell integration, profiles). */
   terminal?: TerminalServerSettings;
 }

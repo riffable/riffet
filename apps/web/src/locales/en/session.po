@@ -653,6 +653,10 @@ msgstr "Plan first, then act after you confirm"
 msgid "先确认现状和未完成的部分，然后继续完成它"
 msgstr "First check the current state and what's unfinished, then continue the work"
 
+#: src/app/session/conversationRules.ts
+msgid "全局"
+msgstr "Global"
+
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "全屏"
 msgstr "Fullscreen"
@@ -1233,6 +1237,10 @@ msgstr "Compare {comparingCount} models"
 msgid "对话"
 msgstr "Conversation"
 
+#: src/app/session/ToolsPicker.tsx
+msgid "对话规则"
+msgstr "Conversation rules"
+
 #: src/app/session/Timeline.tsx
 msgid "导出为图片"
 msgstr "Export as image"
@@ -1655,6 +1663,18 @@ msgstr "Merge <0>{0}</0> into the original project."
 #: src/app/session/ComposerPickers.tsx
 msgid "指令"
 msgstr "Instructions"
+
+#: src/app/session/conversationRules.ts
+msgid "指定来源"
+msgstr "Matching origins"
+
+#: src/app/session/conversationRules.ts
+msgid "指定目录"
+msgstr "Matching directories"
+
+#: src/app/session/conversationRules.ts
+msgid "指定配置"
+msgstr "Matching profiles"
 
 #: src/app/session/HoldToTalk.tsx
 msgid "按住 说话"
@@ -2575,6 +2595,10 @@ msgstr "Waiting for confirmation"
 #: src/app/session/Attempts.tsx
 msgid "等这个尝试完成后再采用"
 msgstr "Wait for this attempt to finish before adopting"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "管理规则…"
+msgstr "Manage rules…"
 
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "粘贴只读参考片段"

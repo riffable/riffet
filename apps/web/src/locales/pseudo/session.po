@@ -653,6 +653,10 @@ msgstr ""
 msgid "先确认现状和未完成的部分，然后继续完成它"
 msgstr ""
 
+#: src/app/session/conversationRules.ts
+msgid "全局"
+msgstr ""
+
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "全屏"
 msgstr ""
@@ -1233,6 +1237,10 @@ msgstr ""
 msgid "对话"
 msgstr ""
 
+#: src/app/session/ToolsPicker.tsx
+msgid "对话规则"
+msgstr ""
+
 #: src/app/session/Timeline.tsx
 msgid "导出为图片"
 msgstr ""
@@ -1654,6 +1662,18 @@ msgstr ""
 
 #: src/app/session/ComposerPickers.tsx
 msgid "指令"
+msgstr ""
+
+#: src/app/session/conversationRules.ts
+msgid "指定来源"
+msgstr ""
+
+#: src/app/session/conversationRules.ts
+msgid "指定目录"
+msgstr ""
+
+#: src/app/session/conversationRules.ts
+msgid "指定配置"
 msgstr ""
 
 #: src/app/session/HoldToTalk.tsx
@@ -2574,6 +2594,10 @@ msgstr ""
 
 #: src/app/session/Attempts.tsx
 msgid "等这个尝试完成后再采用"
+msgstr ""
+
+#: src/app/session/ToolsPicker.tsx
+msgid "管理规则…"
 msgstr ""
 
 #: src/app/model-chat/ModelChatContextTab.tsx

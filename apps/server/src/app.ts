@@ -31,6 +31,8 @@ import { AuxiliaryStats } from './stats/auxiliary.js';
 import { PlanFileWriter } from './native/plan-files.js';
 import { TerminalService } from './terminal/index.js';
 import { TitleService } from './titles/service.js';
+import { ConversationRulesService } from './conversation-rules/service.js';
+import { backendIdOf } from './session-identity.js';
 import { WorkspaceService } from './workspace/index.js';
 import { GitService } from './git/index.js';
 import { instanceSettingsRead, instanceSettingCommand } from './settings/assistant.js';
@@ -394,11 +396,16 @@ export async function createApp(options: AppOptions = {}) {
   teamRef=team;
   const assistantStanding=new AssistantStanding({store,home:()=>assistantHome??=ensureAssistantHome(stateDir,assistantProject(store,stateDir).cwd),team:()=>team,
     compacting:sessionId=>consolidation?.compacting(sessionId)});
+  let nativeBackendsRef:NativeBackendService|undefined;
+  const conversationRules=new ConversationRulesService({store,settings,resolveProfile:session=>{
+    try{return nativeBackendsRef?.catalog.validateProfile(backendIdOf(session),session.backendProfileId);}catch{return undefined;}
+  }});
   const nativeBackends:NativeBackendService=new NativeBackendService({store,terminal,workspace,runtime:sessionLock,registry:backendRegistry,stats,
     defaultProfileId:backendId=>settings.getSettings().nativeBackendDefaults?.[backendId]?.profileId,
     profiles:{get:backendId=>settings.getNativeBackendProfiles(backendId),getConfig:(backendId,profileId)=>settings.getNativeBackendProfileConfig(backendId,profileId)},
-    riffetMcp, standing:assistantStanding, prepareContextInput:async run=>{const input=await contextReferences.render(run);return agentCallsRef?await agentCallsRef.render(run,input):input;},
+    riffetMcp, standing:assistantStanding, prepareContextInput:async run=>{const input=await contextReferences.render(run);const withCalls=agentCallsRef?await agentCallsRef.render(run,input):input;return conversationRules.render(run,withCalls);}, conversationRulesText:sessionId=>conversationRules.activeBlock(sessionId),
   });
+  nativeBackendsRef=nativeBackends;
   // A plugin's Agent backends are registered while it is enabled and withdrawn when it is not; evaluated by `refreshWithin` below.
   const pluginBackends=new PluginBackends({plugins,registry:backendRegistry,service:nativeBackends,workspaceObserver:workspaceObserver(stateDir)});
   pluginBackends.start();
@@ -668,7 +675,7 @@ export async function createApp(options: AppOptions = {}) {
   registerAgentCallRoutes(app,{store,agentCalls});
   // One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md).
   sessionMessagesRef=new SessionMessageService({store,directory:()=>assistantRef,deliver:(sessionId,text,commandId)=>orchestration.deliver(sessionId,text,commandId),takesTools:async session=>Boolean((await nativeBackends.capabilities(session)).supportsRiffetTools)});
-  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids)questions.forget(id);}},agentCalls,riffetMcp,planFiles,
+  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids)questions.forget(id);}},agentCalls,conversationRules,riffetMcp,planFiles,
     onCleanupError:(sessionId,error)=>app.log.warn({err:error,sessionId},'deleted conversation file cleanup failed; retrying on next start')});
   deletionRef=deletion;
   // Seat conversations outlive a restart with their discussion; one no seat holds (its discussion is gone, or it was

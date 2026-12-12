@@ -205,6 +205,17 @@ export class ClaudeHookRoutes {
         await this.deps.watch.refreshScreenState();
       }
     }
+    if (payload.source === 'compact' && payload.agent_id === undefined) {
+      const rulesText = this.deps.host.conversationRulesText?.(this.deps.session().id);
+      if (rulesText) {
+        return {
+          hookSpecificOutput: {
+            hookEventName: 'SessionStart',
+            additionalContext: rulesText,
+          },
+        };
+      }
+    }
     return {};
   }
 

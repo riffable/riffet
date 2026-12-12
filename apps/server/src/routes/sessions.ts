@@ -12,6 +12,7 @@ import { withoutQuickChats } from '../chat/quick-chat.js';
 import { clientSupportsFeature, requireBackendVisibleToClient, projectVisibleToClient, requireSessionVisibleToClient, sessionVisibleToClient, visibleSessionsForClient } from '../native/client-features.js';
 import { assertTaskWorkspaceAvailable, taskWorkspaceRequestDigest } from '../task-workspaces/index.js';
 import { requirePairedDevices, toolGroupList } from '../riffet-mcp/groups.js';
+import { launchExtensionsOff } from '../../../../packages/contracts/src/index.js';
 import { applicableExtensionsOff, extensionsOffList } from '../extensions/toggles.js';
 import type { PreparedSessionReference } from '../context-references/service.js';
 import { registerDiscussionRoutes } from '../chat/discussions.js';
@@ -395,7 +396,11 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
   // The tools and extensions of a conversation are read when its CLI launches. A backend that relaunches an idle CLI for a
   // pending launch change (as for a model switch) is told there is one; a running turn is never interrupted.
   const launched=store.getSession(id) as unknown as Record<string,unknown>;
-  const launchChanged=['toolGroups','extensionsOff'].some(key=>key in patch&&JSON.stringify(patch[key]??[])!==JSON.stringify(launched[key]??[]));
+  const launchChanged=['toolGroups','extensionsOff'].some(key=>{
+    const nextValue=key==='extensionsOff'?launchExtensionsOff(patch.extensionsOff as readonly string[]|undefined):patch[key];
+    const prevValue=key==='extensionsOff'?launchExtensionsOff(launched.extensionsOff as readonly string[]|undefined):launched[key];
+    return key in patch&&JSON.stringify(nextValue??[])!==JSON.stringify(prevValue??[]);
+  });
   const relaunchesItself=Boolean(nativeBackends.registry.require(backendIdOf(store.getSession(id))).traits?.relaunchesForPendingConfig);
   if(launchChanged&&launched.terminalId&&relaunchesItself)patch.configPending=true;
   // Any other backend keeps its running CLI, and an app-server keeps the thread loaded with the tools it was

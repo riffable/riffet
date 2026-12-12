@@ -84,6 +84,7 @@ struct WebSettingsRow: Identifiable {
     @MainActor static var all: [WebSettingsRow] {
         [
             WebSettingsRow(section: "titles", title: String(localized: "标题规则"), symbol: "pencil.line", group: .behavior),
+            WebSettingsRow(section: "rules", title: String(localized: "对话规则"), symbol: "list.bullet.rectangle", group: .behavior),
             WebSettingsRow(section: "interaction", title: String(localized: "语音输入"), symbol: "mic", group: .behavior),
         ]
     }

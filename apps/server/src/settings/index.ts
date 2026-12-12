@@ -10,6 +10,7 @@ import { AUXILIARY_MODEL_BACKENDS } from '../auxiliary/gateway.js';
 import { CursorSettingsCompat, type StoredCursorCli } from './cursor-compat.js';
 
 import { atomicWritePrivateFile, readPrivateSettingsFile, validateApiKey, withHint } from './private-file.js';
+import { validateConversationRules } from './conversation-rules.js';
 import { validateTitleRules } from './title-rules.js';
 
 /** The retired 个人助理 settings that became the `default` member's own fields (`AgentTeamDeps.legacyAssistant`). */
@@ -445,7 +446,7 @@ export class SettingsService {
   }
 
   private validateSettings(values: Record<string, unknown>): AppSettings {
-    const known = new Set(['editorCommand', 'defaultModel', 'defaultMode', 'defaultBackendId', 'nativeBackendDefaults', 'notifications', 'allowOutsideRead', 'allowInsecureChat', 'composerEnterBehavior', 'composerRunningBehavior', 'composerSendLater', 'sessionView', 'auxiliaryModels', 'pluginModels', 'idleReclaimMinutes', 'maxAgentMemoryMb', 'maxLiveAgents', 'quickChat', 'assistant', 'workItems', 'cursorCli', 'taskWorkspaceRoot', 'sidebarPinned', 'teamMemberOrder', 'voiceInput', 'titleRules', 'terminal']);
+    const known = new Set(['editorCommand', 'defaultModel', 'defaultMode', 'defaultBackendId', 'nativeBackendDefaults', 'notifications', 'allowOutsideRead', 'allowInsecureChat', 'composerEnterBehavior', 'composerRunningBehavior', 'composerSendLater', 'sessionView', 'auxiliaryModels', 'pluginModels', 'idleReclaimMinutes', 'maxAgentMemoryMb', 'maxLiveAgents', 'quickChat', 'assistant', 'workItems', 'cursorCli', 'taskWorkspaceRoot', 'sidebarPinned', 'teamMemberOrder', 'voiceInput', 'titleRules', 'conversationRules', 'terminal']);
     for (const key of Object.keys(values)) if (!known.has(key)) throw new AppError('INVALID_SETTINGS', `Unknown setting: ${key}`);
     const result: AppSettings = {};
     if (values.taskWorkspaceRoot !== undefined && values.taskWorkspaceRoot !== null && values.taskWorkspaceRoot !== '') {
@@ -585,6 +586,10 @@ export class SettingsService {
     if (values.titleRules !== undefined && values.titleRules !== null) {
       const rules = validateTitleRules(values.titleRules);
       if (rules.length) result.titleRules = rules;
+    }
+    if (values.conversationRules !== undefined && values.conversationRules !== null) {
+      const rules = validateConversationRules(values.conversationRules);
+      if (rules.length) result.conversationRules = rules;
     }
     if (values.terminal !== undefined) {
       const terminal = validateTerminalSettings(values.terminal);

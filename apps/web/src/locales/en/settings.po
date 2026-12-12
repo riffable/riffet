@@ -17,6 +17,14 @@ msgstr " · 5xx {0}"
 msgid " · 建议 ≥ {0}:1"
 msgstr " · Recommended ≥ {0}:1"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "- 首轮回复先用 1 句话说明排查或修改计划，再开始调用工具。\n"
+"- 阶段切换（检索完成准备修改、修改完成准备验证）或拿到关键结论时，用 2～3 句同步已确认事实与下一步动作。\n"
+"- 连续静默调用工具不超过 3 轮；第 4 轮前先输出 1～2 句说明当前线索。"
+msgstr "- Open with a 1-sentence plan before calling tools.\n"
+"- Share 2–3 sentences of confirmed findings and next steps when switching phases or reaching key conclusions.\n"
+"- Never run more than 3 silent tool turns in a row; post a brief progress update before the 4th."
+
 #: src/app/settings/ServiceCharts.tsx
 msgid "，"
 msgstr ", "
@@ -151,6 +159,11 @@ msgstr "{0} can operate this server"
 msgid "{0} 条"
 msgstr "{0}"
 
+#. placeholder {0}: matched.length
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "{0} 条生效"
+msgstr "{0} active"
+
 #. placeholder {0}: endpoint?.name
 #: src/app/settings/WebhooksSection.tsx
 msgid "{0} 的投递记录"
@@ -160,6 +173,12 @@ msgstr "Deliveries to {0}"
 #: src/app/design/android/StylesChapter.tsx
 msgid "{0} 种界面风格共用一套组件：数值决定尺寸与动效，配方决定每类组件画成哪种形态。颜色由主题决定，与风格无关。"
 msgstr "{0} interface styles share one set of components: values set sizes and motion, recipes set which form each kind of component takes. Colour comes from the theme, not the style."
+
+#. placeholder {0}: cleanLabel(effectiveModel)
+#. placeholder {0}: provider.name
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "{0} 规则"
+msgstr "{0} rule"
 
 #. placeholder {0}: MAC.terminal.min
 #: src/app/design/mac/WindowChapter.tsx
@@ -180,6 +199,10 @@ msgstr "{0} (unavailable in the provider)"
 msgid "{age}读取"
 msgstr "Checked {age}"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "{charCount}/{CONVERSATION_RULE_CONTENT_MAX} 字 · ~{estTokens} tokens"
+msgstr "{charCount}/{CONVERSATION_RULE_CONTENT_MAX} chars · ~{estTokens} tokens"
+
 #: src/app/settings/ProviderUsage.tsx
 msgid "{clock} 重置"
 msgstr "Resets {clock}"
@@ -195,6 +218,10 @@ msgstr "Resets {date}"
 #: src/app/settings/QuickChatSection.tsx
 msgid "{days} 天"
 msgstr "{days, plural, one {# day} other {# days}}"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "{hitCount} 个会话"
+msgstr "{hitCount} sessions"
 
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "{keep} · 不可用"
@@ -834,6 +861,7 @@ msgstr "Last freed up {0} · {1} → {2} · took {3}"
 msgid "上次释放未完成（{0}）：{1}"
 msgstr "The last attempt to free up space did not finish ({0}): {1}"
 
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "上移"
 msgstr "Move up"
@@ -862,6 +890,7 @@ msgstr "Shift of the page below"
 msgid "下次启动时释放"
 msgstr "Free up at next start"
 
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "下移"
 msgstr "Move down"
@@ -1045,13 +1074,8 @@ msgid "两种读法：A 是「做出来的东西」，E 是「判断它好不好
 msgstr "Two readings: A is \"what gets built\", E is \"judging whether it is good\". Next round, answer each other's framing."
 
 #: src/app/design/engineering/PluginsChapter.tsx
-#: src/app/settings/TitleRulesSection.tsx
 msgid "个人助理"
 msgstr "Assistant"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "个人助理空闲时生效；去掉后记忆保留"
-msgstr "Takes effect when the assistant is idle; its memory stays after removal"
 
 #: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/settings/settingsSections.ts
@@ -1212,7 +1236,7 @@ msgstr "QR code"
 msgid "互联"
 msgstr "Server links"
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgid "互联的服务器"
 msgstr "Linked server"
 
@@ -1224,7 +1248,7 @@ msgstr "The five styles are dispatched by name once, in themePreset(); component
 msgid "五种风格的数值、配方与缩样"
 msgstr "Values, recipes and miniatures of the five styles"
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgctxt "session-origin"
 msgid "交接"
 msgstr "Handoff"
@@ -1283,6 +1307,15 @@ msgstr "Saved only on this server"
 msgid "仅保存在这台设备"
 msgstr "Saved on this device only"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "仅团队成员"
+msgstr "Team members only"
+
+#. placeholder {0}: TEAM_BUDGET.globalUserProfileChars
+#: src/app/settings/AssistantSettingsSection.tsx
+msgid "仅团队成员只读，最多 {0} 字；跨 Agent 的通用指令可配置在「对话规则」"
+msgstr "Read-only for team members, up to {0} characters; configure cross-agent instructions under Conversation rules"
+
 #: src/app/design/foundations/AccessibilityChapter.tsx
 msgid "仅图标"
 msgstr "Icon only"
@@ -1326,6 +1359,10 @@ msgstr "Move to More"
 #: src/app/design/mac/OverlayChapter.tsx
 msgid "从工作台的控件执行操作或选一个命令"
 msgstr "Run an action from a workbench control or pick a command"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "从模板添加"
+msgstr "From template"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "代理"
@@ -1577,6 +1614,10 @@ msgstr "e.g. Company gateway"
 msgid "例如：iOS 构建机"
 msgstr "e.g. iOS build Mac"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "例如：汇报阶段性进展"
+msgstr "e.g. Share progress updates"
+
 #: src/app/settings/LinksSection.tsx
 msgid "例如在 Mac 上运行并开启此项后，就能在 devbox 的网页里选择 Mac 目录；远端被控制时也会波及本机"
 msgstr "For example, running on a Mac with this on lets devbox's web app pick Mac folders; anyone who controls the remote machine can also operate this one"
@@ -1647,7 +1688,7 @@ msgstr "Sidebar row height"
 msgid "侧栏默认宽"
 msgstr "Default sidebar width"
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgid "侧边聊天"
 msgstr "Side chat"
 
@@ -1673,6 +1714,7 @@ msgstr "Side panel"
 #: src/app/settings/AssistantSettingsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/PushKeySection.tsx
@@ -1893,6 +1935,10 @@ msgstr "Burden of proof first: show that web-first wins on both cost and reach f
 msgid "先确认焦点是在关闭时丢失，还是在打开时没有记录触发元素。"
 msgstr "First confirm whether focus is lost on close, or the trigger element was never recorded on open."
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "先给结论，再给必要依据；不写寒暄和重复复述。"
+msgstr "Lead with the conclusion, followed by essential evidence; skip pleasantries and repetition."
+
 #: src/app/design/components/InputsChapter.tsx
 msgid "先跑类型检查，再提交。"
 msgstr "Run the type check, then commit."
@@ -1962,6 +2008,7 @@ msgstr "Select all on this page"
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SearchChapter.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "全部"
 msgstr "All"
@@ -1970,6 +2017,10 @@ msgstr "All"
 #: src/app/settings/ProviderModelList.tsx
 msgid "全部 {0} 个"
 msgstr "All {0}"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "全部 Agent"
+msgstr "All Agents"
 
 #: src/app/design/components/DisplayChapter.tsx
 msgid "全部后端"
@@ -1983,16 +2034,26 @@ msgstr "Reply to everything"
 msgid "全部恢复默认"
 msgstr "Reset all"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "全部提供商"
+msgstr "All providers"
+
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "全部放行"
 msgstr "Run everything"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgctxt "session-origin"
+msgid "全部来源"
+msgstr "All origins"
 
 #: src/app/settings/TitleRulesSection.tsx
 msgid "全部标题"
 msgstr "All titles"
 
 #: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 msgid "全部模型"
 msgstr "All models"
 
@@ -2223,6 +2284,10 @@ msgstr "Recent calls ({0})"
 msgid "最高 {0}%"
 msgstr "At most {0}%"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "写入希望 Agent 遵守的工作习惯或模型补充指令…"
+msgstr "Write working habits or model-specific instructions for agents to follow…"
+
 #: src/app/design/mac/StylesChapter.tsx
 msgid "写成 Web 变量名的数值在生成时从样式表读出，Mac 跟着 Web 变。颜色由主题决定。"
 msgstr "Values written as web variable names are read from the stylesheet at generation, so the Mac follows the web. Colour comes from the theme."
@@ -2288,7 +2353,7 @@ msgstr "Layers, platforms and styles"
 msgid "分层、生成与检查"
 msgstr "Layers, generation and checks"
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgid "分支"
 msgstr "Branch"
 
@@ -2491,6 +2556,7 @@ msgstr "Undo after delete"
 msgid "删除后无法恢复"
 msgstr "This cannot be undone"
 
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "删除规则"
 msgstr "Delete rule"
@@ -2542,6 +2608,10 @@ msgstr "Already taken by the previous command"
 #: src/app/settings/LinksSection.tsx
 msgid "前往开启"
 msgstr "Turn on there"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "副本"
+msgstr "copy"
 
 #. placeholder {0}: formatNumber(status.quota.remaining)
 #. placeholder {0}: formatQuotaAmount(status.dailyQuota.remaining)
@@ -2896,6 +2966,7 @@ msgctxt "settings-cancel-action"
 msgid "取消"
 msgstr "Cancel"
 
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgctxt "tasks-cancel-action"
 msgid "取消"
@@ -3164,6 +3235,7 @@ msgstr "Two states of the same colour differ by filled and hollow; the pulse mar
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/foundations/AccessibilityChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/ProfileSection.tsx
 #: src/app/settings/TerminalSettingsSection.tsx
 #: src/app/settings/ThemeEditor.tsx
@@ -3191,6 +3263,10 @@ msgstr "Running in background"
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "否"
 msgstr "No"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "含团队成员"
+msgstr "Includes team members"
 
 #: src/app/settings/TitleRulesSection.tsx
 msgid "含手动命名"
@@ -3227,6 +3303,11 @@ msgstr "Enable"
 msgid "启用机器人"
 msgstr "Enable the bot"
 
+#. placeholder {0}: rule.name
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "启用规则 {0}"
+msgstr "Enable rule {0}"
+
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "呈现方式"
 msgstr "Presentation"
@@ -3238,6 +3319,10 @@ msgstr "Tells the user what happened. Split by duration: tooltip follows the poi
 #: src/app/design/patterns/ListsChapter.tsx
 msgid "周三"
 msgstr "Wed"
+
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "命中当前提供商或默认模型的跨 Agent 指令"
+msgstr "Cross-agent instructions matching this provider or default model"
 
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/settings/channels/BotDetail.tsx
@@ -3347,8 +3432,14 @@ msgstr "The team has only two front-end engineers"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/settings/AgentModelField.tsx
+#: src/app/settings/ConversationRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgid "团队成员"
 msgstr "Team members"
+
+#: src/app/settings/AssistantSettingsSection.tsx
+msgid "团队成员空闲时生效；去掉后记忆保留"
+msgstr "Applies when the team member is idle; memory is kept if removed"
 
 #: src/app/settings/SettingsSidebar.tsx
 msgid "固定侧边栏"
@@ -3661,6 +3752,7 @@ msgid "备注"
 msgstr "Note"
 
 #: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 msgid "复制"
 msgstr "Copy"
 
@@ -3862,8 +3954,8 @@ msgid "它所在的会话"
 msgstr "its session"
 
 #: src/app/settings/AssistantSettingsSection.tsx
-msgid "它的文件夹会删除，可以从个人助理目录的提交历史找回"
-msgstr "Its folder is deleted; the assistant directory's commit history keeps it"
+msgid "它的文件夹会删除，可以从成员目录的提交历史找回"
+msgstr "Its folder will be removed; you can recover it from the member directory's commit history"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "安全记录"
@@ -4027,6 +4119,11 @@ msgstr "Conversation and its panels"
 msgid "对话内导航"
 msgstr "In-conversation navigation"
 
+#: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/settingsSections.ts
+msgid "对话规则"
+msgstr "Conversation rules"
+
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "对象列表，每行进入二级页"
 msgstr "List of objects, each row opens a second-level page"
@@ -4119,7 +4216,7 @@ msgstr "Not checked yet"
 msgid "尚未检测到运行环境。"
 msgstr "No runtime environment detected yet."
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgid "尝试"
 msgstr "Attempts"
 
@@ -4327,6 +4424,7 @@ msgid "已停止"
 msgstr "Stopped"
 
 #: src/app/settings/ChannelsSection.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 msgid "已停用"
 msgstr "Disabled"
 
@@ -4346,6 +4444,7 @@ msgstr "Switched to Codex"
 msgid "已删除的项目"
 msgstr "Deleted projects"
 
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "已删除规则"
 msgstr "Rule deleted"
@@ -4526,6 +4625,11 @@ msgstr "Selected"
 #: src/app/settings/ProviderModelList.tsx
 msgid "已选 {0} / {1} 个"
 msgstr "{0} of {1} selected"
+
+#. placeholder {0}: draft.profiles.length
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "已选 {0} 个提供商"
+msgstr "{0} providers selected"
 
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "市场"
@@ -4801,9 +4905,18 @@ msgstr "The current value is shown in the text beside it."
 msgid "当前值只打勾，不填充"
 msgstr "The current value gets a check, no fill"
 
+#. placeholder {0}: preview.count
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "当前匹配 {0} 个活跃会话"
+msgstr "Matches {0} active conversations"
+
 #: src/app/settings/UpdateSection.tsx
 msgid "当前是开发构建"
 msgstr "This is a development build"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "当前暂无匹配的活跃会话"
+msgstr "No matching active conversations"
 
 #: src/app/settings/PreferencesSections.tsx
 msgid "当前服务器"
@@ -5098,10 +5211,9 @@ msgstr "All sessions"
 msgid "所有可交互的组件从同一套状态里取；组件只列自己有的。"
 msgstr "All interactive components draw from the same set of states; a component lists only the ones it has."
 
-#. placeholder {0}: TEAM_BUDGET.globalUserProfileChars
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "所有成员只读，最多 {0} 字"
-msgstr "Read-only to every member, up to {0} characters"
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "所有普通会话"
+msgstr "All standard conversations"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "所有聊天"
@@ -5123,7 +5235,7 @@ msgstr "Hand-written sizes, radii, layers, colours, and loops without a stated r
 msgid "手动填写"
 msgstr "Enter manually"
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgid "手动新建"
 msgstr "Started by you"
 
@@ -5372,6 +5484,10 @@ msgstr "Pressed opacity"
 msgid "按下组合键"
 msgstr "Press keys"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "按从上到下顺序拼接注入；保存在这台服务器，不改动各 Agent 的原生配置文件"
+msgstr "Injected in top-to-bottom order; saved on this server without modifying any agent's native config files"
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "按住 说话"
 msgstr "Hold to talk"
@@ -5383,6 +5499,10 @@ msgstr "Split by document type: CRDTs for long text and lists, server arbitratio
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "按标题或内容找会话"
 msgstr "Find conversations by title or content"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "按模型、Agent 或项目自动注入工作偏好，跨 CLI 生效，不改动各 Agent 原生配置。"
+msgstr "Automatically inject working preferences by model, agent, or project across CLIs without editing native agent configs."
 
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "按模板写规范"
@@ -5536,6 +5656,7 @@ msgid "提交时保存"
 msgstr "Save on submit"
 
 #: src/app/design/surfaces/NewSessionChapter.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 msgid "提供商"
 msgstr "Provider"
 
@@ -5563,8 +5684,8 @@ msgstr "Tooltips use the system ones"
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SearchChapter.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 #: src/app/settings/StorageSection.tsx
-#: src/app/settings/TitleRulesSection.tsx
 msgid "插件"
 msgstr "Plugins"
 
@@ -5656,6 +5777,14 @@ msgstr "Search"
 msgid "搜索图标"
 msgstr "Search icons"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "搜索或输入模型"
+msgstr "Search or enter model"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "搜索或输入通配符，如 *gemini*"
+msgstr "Search or enter wildcard, e.g. *gemini*"
+
 #: src/app/design/patterns/SearchChapter.tsx
 msgid "搜索扩展"
 msgstr "Search extensions"
@@ -5700,6 +5829,7 @@ msgstr "Fills the settings row; one more item will not fit."
 #: src/app/design/components/FeedbackChapter.tsx
 #: src/app/design/patterns/ConfirmChapter.tsx
 #: src/app/design/patterns/FeedbackChapter.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "撤销"
 msgstr "Undo"
@@ -5739,6 +5869,10 @@ msgstr "Instructions"
 #: src/app/settings/settingsSections.ts
 msgid "支持"
 msgstr "Support"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "支持通配符 *；留空不限模型"
+msgstr "Supports * wildcards; leave blank for all models"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "收到第一条消息"
@@ -6045,6 +6179,10 @@ msgstr "New session"
 msgid "新建会话时"
 msgstr "When creating a session"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "新建对话规则"
+msgstr "New conversation rule"
+
 #: src/app/settings/TitleRulesSection.tsx
 msgid "新建标题规则"
 msgstr "New title rule"
@@ -6127,6 +6265,10 @@ msgstr "Couldn't save the name"
 msgid "无法保存头像"
 msgstr "Couldn't save the avatar"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "无法保存对话规则"
+msgstr "Could not save conversation rules"
+
 #: src/app/settings/PushKeySection.tsx
 msgid "无法保存推送密钥"
 msgstr "Couldn't save the push key"
@@ -6193,6 +6335,10 @@ msgstr "Couldn't delete"
 msgid "无法删除主题"
 msgstr "Couldn't delete the theme"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "无法删除对话规则"
+msgstr "Could not delete conversation rule"
+
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "无法删除提供商"
 msgstr "Couldn't delete the provider"
@@ -6225,6 +6371,10 @@ msgstr "Could not cancel freeing up space"
 msgid "无法处理申请"
 msgstr "Could not handle the request"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "无法复制对话规则"
+msgstr "Could not duplicate conversation rule"
+
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "无法复制链接"
 msgstr "Couldn't copy the link"
@@ -6245,6 +6395,10 @@ msgstr "Could not start the scan"
 #: src/app/settings/channels/BotDetail.tsx
 msgid "无法忽略"
 msgstr "Couldn't dismiss"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "无法恢复对话规则"
+msgstr "Could not restore conversation rule"
 
 #: src/app/settings/TitleRulesSection.tsx
 msgid "无法恢复标题规则"
@@ -6548,6 +6702,10 @@ msgstr "Show line numbers"
 msgid "晚风"
 msgstr "Breeze"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "普通会话"
+msgstr "Standard sessions"
+
 #: src/app/settings/ThemeCanvas.tsx
 msgid "晴空"
 msgstr "Sky"
@@ -6555,6 +6713,10 @@ msgstr "Sky"
 #: src/app/settings/DefaultApprovalSetting.tsx
 msgid "暂不支持选择"
 msgstr "Selection isn't supported yet"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "暂无已发现的模型"
+msgstr "No discovered models yet"
 
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "暂无数据"
@@ -6595,6 +6757,7 @@ msgstr "More"
 #: src/app/design/foundations/SpaceChapter.tsx
 #: src/app/design/patterns/ListsChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 #: src/app/settings/WebhooksSection.tsx
@@ -6880,8 +7043,8 @@ msgid "术语"
 msgstr "Terminology"
 
 #: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/RuleConditionFields.tsx
 #: src/app/settings/settingsSections.ts
-#: src/app/settings/TitleRulesSection.tsx
 msgid "机器人"
 msgstr "Bots"
 
@@ -6908,6 +7071,7 @@ msgid "权限模式"
 msgstr "Permission mode"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "来源"
 msgstr "Source"
@@ -7243,10 +7407,16 @@ msgstr "Summarize the changes.\n"
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/CardSettings.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/settingsSections.ts
 #: src/app/settings/VoiceInputSection.tsx
 msgid "模型"
 msgstr "Model"
+
+#. placeholder {0}: models.join(', ')
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "模型 {0}"
+msgstr "Models {0}"
 
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "模型与工具名"
@@ -7267,8 +7437,8 @@ msgid "模型对话"
 msgstr "Model Chat"
 
 #: src/app/settings/WorkItemSettingsSection.tsx
-msgid "模型对话和个人助理除外"
-msgstr "Excludes Model Chat and Assistant"
+msgid "模型对话和团队成员除外"
+msgstr "Excludes model chats and team members"
 
 #: src/app/settings/SessionViewSection.tsx
 msgid "模型按钮"
@@ -7508,6 +7678,14 @@ msgstr "Horizontal padding"
 msgid "永不"
 msgstr "Never"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "汇报阶段性进展"
+msgstr "Share progress updates"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "汇报阶段性进展（Gemini）"
+msgstr "Share progress updates (Gemini)"
+
 #: src/app/design/components/InputsChapter.tsx
 msgid "沙盒"
 msgstr "Sandbox"
@@ -7721,6 +7899,7 @@ msgstr "Mixed text, punctuation, truncation, wrapping"
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/ChannelsSection.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/ProviderModelList.tsx
 #: src/app/settings/TerminalSettingsSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
@@ -7734,6 +7913,11 @@ msgstr "Add {onlyProvider} bot"
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "添加 {platform} 机器人"
 msgstr "Add {platform} bot"
+
+#. placeholder {0}: modelQuery.trim()
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "添加「{0}」"
+msgstr "Add \"{0}\""
 
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "添加按键"
@@ -7752,6 +7936,11 @@ msgstr "Add server"
 msgid "添加机器人"
 msgstr "Add bot"
 
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "添加模型规则"
+msgstr "Add model rule"
+
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "添加规则"
 msgstr "Add rule"
@@ -7768,7 +7957,7 @@ msgstr "Add this project?"
 msgid "添加项目"
 msgstr "Add project"
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgid "添加项目目录"
 msgstr "Add a project folder"
 
@@ -7788,6 +7977,7 @@ msgstr "Clear"
 #: src/app/settings/AuxiliaryModelsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/RulesFields.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/SupportSections.tsx
 msgid "清除"
 msgstr "Clear"
@@ -8105,7 +8295,7 @@ msgstr "Sign in"
 msgid "盖在内容之上的表面。菜单与弹出层锚定在触发点，弹窗居中，手机上菜单与小弹窗改从底部升起。"
 msgstr "A surface above the content. Menus and popovers anchor to the trigger and dialogs are centered; on phones, menus and small dialogs rise from the bottom instead."
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgid "目录"
 msgstr "Folder"
 
@@ -8578,6 +8768,14 @@ msgstr "Signing secret"
 msgid "简体中文"
 msgstr "Simplified Chinese"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "简洁直接回复"
+msgstr "Concise and direct replies"
+
+#: src/app/settings/AssistantSettingsSection.tsx
+msgid "管理对话规则"
+msgstr "Manage conversation rules"
+
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SearchChapter.tsx
 msgid "类型"
@@ -8862,6 +9060,7 @@ msgid "缓慢淡入淡出"
 msgstr "Slow fade"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "编辑"
@@ -8889,6 +9088,10 @@ msgstr "Editor"
 #: src/app/settings/PreferencesSections.tsx
 msgid "编辑器命令"
 msgstr "Editor command"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "编辑对话规则"
+msgstr "Edit conversation rule"
 
 #: src/app/settings/LinksSection.tsx
 msgid "编辑服务器"
@@ -9008,8 +9211,8 @@ msgstr "Auto (WebGL)"
 #: src/app/design/mac/TypeChapter.tsx
 #: src/app/design/mac/WindowChapter.tsx
 #: src/app/design/patterns/PagesChapter.tsx
+#: src/app/settings/RuleConditionFields.tsx
 #: src/app/settings/ThemeEditor.tsx
-#: src/app/settings/TitleRulesSection.tsx
 msgid "自动化"
 msgstr "Automations"
 
@@ -9244,9 +9447,17 @@ msgstr "Rules"
 msgid "规则先于实现：先改规范，再改代码。"
 msgstr "Rules come before implementation: change the spec, then the code."
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "规则内容"
+msgstr "Rule content"
+
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 msgid "规则拦截"
 msgstr "Blocked by rule"
+
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "规则较长，将在首轮与规则变更时占用较多上下文。"
+msgstr "This rule is long and will use significant context on the first turn or when rules change."
 
 #: src/app/design/overview/SystemChapter.tsx
 msgid "规范从小到大分四层，每层只用前面的层。平台和风格是另外两条轴，换写法与取值，不换分层。"
@@ -9614,7 +9825,7 @@ msgstr "Who draws"
 msgid "调整{0}的顺序"
 msgstr "Reorder {0}"
 
-#: src/app/settings/TitleRulesSection.tsx
+#: src/app/settings/RuleConditionFields.tsx
 msgctxt "session-origin"
 msgid "调用"
 msgstr "Call"
@@ -10010,6 +10221,10 @@ msgstr "No one yet"
 msgid "还没有完成的请求"
 msgstr "No completed requests yet"
 
+#: src/app/settings/ConversationRulesSection.tsx
+msgid "还没有对话规则"
+msgstr "No conversation rules yet"
+
 #: src/app/settings/WebhooksSection.tsx
 msgid "还没有投递"
 msgstr "No deliveries yet"
@@ -10220,6 +10435,7 @@ msgstr "Sign out"
 msgid "适用"
 msgstr "Applies to"
 
+#: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
 msgid "适用于"
 msgstr "Applies to"

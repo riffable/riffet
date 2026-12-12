@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconHistory, IconLaptop, IconLink, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
-import { AGENT_CALL_TOOL_GROUP, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
+import { AGENT_CALL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -22,6 +22,7 @@ import { cleanLabel, cn, relativeTime } from '@/lib/utils';
 import { sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { ApprovalPicker, ApprovalSummary } from './session/ApprovalPicker';
 import { PROJECTLESS_PICK_SCOPE, ToolsPicker, lastToolGroups, offersExtensionToggles, offersRiffetTools, phoneGroup, rememberToolGroups, useControllablePhones, useExtensionsOffered, useLinkableServers, usePluginToolGroups } from './session/ToolsPicker';
+import { useMatchedConversationRules } from './session/conversationRules';
 import type { AgentMentionSource } from './session/agentMentions';
 import { AgentLogo } from '@/components/AgentLogo';
 import { BackendPicker } from './session/BackendPicker';
@@ -270,6 +271,32 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const extensionsOff = extensionsOffPick.scope === extensionScope ? extensionsOffPick.off : NO_EXTENSIONS_OFF;
   const extensionPick = extensionToggles && project ? { backendId, ...(activeProfileId ? { profileId: activeProfileId } : {}), projectId: project.id, toggles: extensionToggles, off: extensionsOff, onChange: (next: string[]) => setExtensionsOffPick({ scope: extensionScope, off: next }) } : undefined;
   const extensionsOffered = useExtensionsOffered(extensionPick);
+  const { nav } = useStores();
+  const projectList = useLists((state) => state.projects);
+  const ruleContext = useMemo(() => {
+    const originProject = project?.worktree ? projectList.find((item) => item.id === project.worktree?.originProjectId) : undefined;
+    const effectiveModel = defaultModel ? parseSelection(defaultModel).model || defaultModel : undefined;
+    return {
+      ...(project ? { project } : {}),
+      ...(originProject ? { originProject } : {}),
+      ...(effectiveModel ? { effectiveModel } : {}),
+    };
+  }, [project, projectList, defaultModel]);
+  const selectedModelForRules = !quickChat ? parseSelection(selection || defaultModel).model || selection || defaultModel : undefined;
+  const { matched: matchedRules } = useMatchedConversationRules(
+    settings.conversationRules,
+    {
+      backendId,
+      backendProfileId: activeProfileId,
+      model: selectedModelForRules || undefined,
+      agentMemberId: member?.id,
+    },
+    ruleContext,
+    !quickChat && !activeServerId,
+  );
+  const rulesPick = useMemo(() => (matchedRules.length > 0
+    ? { items: matchedRules, off: extensionsOff, onChange: (next: string[]) => setExtensionsOffPick({ scope: extensionScope, off: next }), onManage: () => nav.openSettings('rules') }
+    : undefined), [matchedRules, extensionsOff, extensionScope, nav]);
   // Prefer the grouped copy: right after a provider switch it already holds the new provider's
   // models, while the single-profile catalog is still a request behind.
   const activeCatalog = grouped?.find((entry) => entry.profile.id === activeProfileId)?.models ?? catalog;
@@ -630,7 +657,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             disabled={busy || !capabilities.supportsPermissionSelection}
           />
         ) : undefined}
-        toolsPicker={toolsOffered || extensionsOffered ? <ToolsPicker value={pickedToolGroups} onChange={changeToolGroups} extensions={extensionPick} agents={callsOffered} servers={!activeServerId} disabled={busy} onError={onError} /> : undefined}
+        toolsPicker={toolsOffered || extensionsOffered || matchedRules.length > 0 ? <ToolsPicker value={pickedToolGroups} onChange={changeToolGroups} extensions={extensionPick} rules={rulesPick} agents={callsOffered} servers={!activeServerId} disabled={busy} onError={onError} /> : undefined}
         statusChips={quickChat && modelChatConfig ? (() => {
           const protocol = inferModelProtocol(submitSelection || model);
           const chips = collectNonDefaultChips(modelChatConfig, protocol, {
@@ -787,7 +814,8 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             ? parseSelection(submitSelection).model
             : submitSelection;
           const sendToolGroups = toolsOffered && (!member || memberToolGroupsEdited);
-          return submit({ ...(project?.id ? { projectId: project.id } : { projectless: true }), prompt, attachments, context, mode: quickChat ? 'agent' : mode, ...(effectiveModel ? { model: effectiveModel } : {}), ...(quickChat ? { backendId: 'chat', backendProfileId: null, ...(chatPatch ? { chatConfig: chatPatch } : {}) } : { approval }), ...(sendToolGroups ? { toolGroups: pickedToolGroups } : {}), ...(extensionPick && extensionsOff.length ? { extensionsOff } : {}), ...(member ? { agentMemberId: member.id } : {}) });
+          const sendExtensionsOff = !quickChat ? extensionsOff.filter((item) => Boolean(extensionPick) || item.startsWith(RULE_OFF_PREFIX)) : [];
+          return submit({ ...(project?.id ? { projectId: project.id } : { projectless: true }), prompt, attachments, context, mode: quickChat ? 'agent' : mode, ...(effectiveModel ? { model: effectiveModel } : {}), ...(quickChat ? { backendId: 'chat', backendProfileId: null, ...(chatPatch ? { chatConfig: chatPatch } : {}) } : { approval }), ...(sendToolGroups ? { toolGroups: pickedToolGroups } : {}), ...(sendExtensionsOff.length ? { extensionsOff: sendExtensionsOff } : {}), ...(member ? { agentMemberId: member.id } : {}) });
         }}
         onError={onError}
       />
