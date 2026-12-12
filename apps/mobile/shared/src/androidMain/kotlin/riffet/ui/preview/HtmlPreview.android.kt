@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.viewinterop.AndroidView
 import riffet.ui.design.RiffetMaterialPlatformView
@@ -119,71 +120,93 @@ private class GeneratedPreview(private val document: PreviewDocument.Generated) 
     )
 }
 
+@Composable
+internal actual fun PlatformHtmlPreview(
+    document: PreviewDocument,
+    modifier: Modifier,
+    onError: (String) -> Unit,
+    onOpenDiagram: ((ImageBitmap, String) -> Unit)?,
+) {
+    if (document is PreviewDocument.Generated && document.diagramSource != null && onOpenDiagram != null) {
+        DiagramPreview(document, modifier, onError, onOpenDiagram)
+    } else {
+        HtmlView(document, modifier, onError)
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal actual fun PlatformHtmlPreview(document: PreviewDocument, modifier: Modifier, onError: (String) -> Unit) {
+internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (String) -> Unit, picture: DiagramPicture? = null) {
     val reportError by rememberUpdatedState(onError)
     val page = remember(document) { (document as? PreviewDocument.Generated)?.let(::GeneratedPreview) }
     val currentPage by rememberUpdatedState(page)
+    val currentPicture by rememberUpdatedState(picture)
     val settled = LocalListSettled.current
-    SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) { AndroidView(
-        modifier = if (page == null) modifier else modifier.drawWithContent {
-            if (page.canDraw(settled)) drawContent()
-        },
-        factory = { context ->
-            WebView(context).apply {
-                // A wrap-content WebView gives the full-height srcdoc frame a zero CSS viewport.
-                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                setBackgroundColor(Color.TRANSPARENT)
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.domStorageEnabled = false
-                settings.javaScriptCanOpenWindowsAutomatically = false
-                settings.setSupportMultipleWindows(false)
-                settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
-                webViewClient = object : WebViewClient() {
-                    override fun onPageCommitVisible(view: WebView, url: String) {
-                        currentPage?.takeIf { it.url == url }?.committed = true
-                    }
-
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        request.url.scheme != "about" || request.url.schemeSpecificPart.substringBefore('#') !in setOf("blank", "srcdoc")
-
-                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                        val url = request.url
-                        if (url.scheme in setOf("about", "data", "blob")) return null
-                        val local = currentPage
-                        if (local != null && request.isForMainFrame && request.method == "GET" && url.toString() == local.url) {
-                            return local.response()
+    SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) {
+        LaunchedEffect(picture) { picture?.render() }
+        AndroidView(
+            modifier = if (page == null) modifier else modifier.drawWithContent {
+                if (picture?.waiting != true && picture?.bitmap == null && page.canDraw(settled)) drawContent()
+            },
+            factory = { context ->
+                WebView(context).apply {
+                    // A wrap-content WebView gives the full-height srcdoc frame a zero CSS viewport.
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    setBackgroundColor(Color.TRANSPARENT)
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.domStorageEnabled = false
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    settings.setSupportMultipleWindows(false)
+                    settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            if (currentPage?.url == url) currentPicture?.receive(view)
                         }
-                        if (local == null && url.scheme == "https" && url.host?.lowercase() in previewHosts && url.port in setOf(-1, 443) && url.userInfo == null) return null
-                        return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                    }
 
-                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame && (currentPage == null || request.url.toString() == currentPage?.url)) {
-                            reportError(error.description.toString())
+                        override fun onPageCommitVisible(view: WebView, url: String) {
+                            currentPage?.takeIf { it.url == url }?.committed = true
+                        }
+
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                            request.url.scheme != "about" || request.url.schemeSpecificPart.substringBefore('#') !in setOf("blank", "srcdoc")
+
+                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                            val url = request.url
+                            if (url.scheme in setOf("about", "data", "blob")) return null
+                            val local = currentPage
+                            if (local != null && request.isForMainFrame && request.method == "GET" && url.toString() == local.url) {
+                                return local.response()
+                            }
+                            if (local == null && url.scheme == "https" && url.host?.lowercase() in previewHosts && url.port in setOf(-1, 443) && url.userInfo == null) return null
+                            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                        }
+
+                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                            if (request.isForMainFrame && (currentPage == null || request.url.toString() == currentPage?.url)) {
+                                reportError(error.description.toString())
+                            }
                         }
                     }
                 }
-            }
-        },
-        update = { view ->
-            if (view.tag !== document) {
-                view.tag = document
-                view.settings.javaScriptEnabled = document.interactive
-                when (document) {
-                    is PreviewDocument.Generated -> view.loadUrl(checkNotNull(page).url)
-                    is PreviewDocument.Inline -> view.loadDataWithBaseURL(null, document.html, "text/html", "utf-8", null)
+            },
+            update = { view ->
+                if (view.tag !== document) {
+                    view.tag = document
+                    view.settings.javaScriptEnabled = document.interactive
+                    when (document) {
+                        is PreviewDocument.Generated -> view.loadUrl(checkNotNull(page).url)
+                        is PreviewDocument.Inline -> view.loadDataWithBaseURL(null, document.html, "text/html", "utf-8", null)
+                    }
                 }
-            }
-        },
-        onRelease = { view ->
-            view.stopLoading()
-            view.destroy()
-        },
-    ) }
+            },
+            onRelease = { view ->
+                view.stopLoading()
+                view.destroy()
+            },
+        )
+    }
 }
 
 private fun Uri.isSiteOf(origin: Uri?): Boolean =

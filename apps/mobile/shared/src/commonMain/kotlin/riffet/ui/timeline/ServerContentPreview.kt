@@ -123,7 +123,7 @@ internal object RendererShells {
     }
 }
 
-/** Authenticated bytes, an opaque sandbox, no bridge, no host origin or network privileges. */
+/** The sandbox has no bridge, host origin or network access. Only the local parent can return a diagram image. */
 @Composable
 internal fun ServerContentPreview(path: String, source: String? = null, language: String? = null, modifier: Modifier = Modifier, parameters: List<Pair<String, String>> = emptyList()) {
     val scope = LocalImageScope.current
@@ -151,7 +151,10 @@ internal fun ServerContentPreview(path: String, source: String? = null, language
                 withContext(Dispatchers.Default) { // compose-pitfalls: allow source encoding and HTML keep the same preview bounds
                     val fragment = (theme + listOf("source" to source, "language" to language)).joinToString("&") { (key, value) -> "${key.encodeURLParameter()}=${value.encodeURLParameter()}" }
                     val encoded = RiffetJson.instance.encodeToString("#" + fragment).replace("<", "\\u003c")
-                    htmlPreviewDocument("<script>location.hash=$encoded;</script>", interactive = true, generated = true, renderer = shell)
+                    htmlPreviewDocument(
+                        "<script>location.hash=$encoded;</script>", interactive = true, generated = true, renderer = shell,
+                        diagramSource = source.takeIf { path == "/mermaid" && language in diagramLanguages },
+                    )
                 }
             } else {
                 val page = fetchServerPreview(path, parameters + theme + ("render" to "preview"))
@@ -167,7 +170,7 @@ internal fun ServerContentPreview(path: String, source: String? = null, language
             Text(error, color = colors.fg3)
             SettingsButton(stringResource(Res.string.timeline_retry), onClick = { retry++ })
         }
-        content != null -> PlatformHtmlPreview(content, modifier, onError = { failure = it })
+        content != null -> PlatformHtmlPreview(content, modifier, onError = { failure = it }, onOpenDiagram = rememberOpenDiagram())
         else -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
     }
 }

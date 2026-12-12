@@ -25,8 +25,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -115,70 +113,67 @@ class RiffetActivity : RiffetLocalizedActivity() {
         // A recreated Activity gets its launch intent again; only a fresh launch is a request.
         if (savedInstanceState == null) openRequested(intent)
         setContent {
-            RiffetAdaptiveWindow(this, shortcuts) {
-                val installed by RiffetHost.installed.collectAsState()
-                val restoring by RiffetHost.restoring.collectAsState()
-                val navigation = RiffetHost.navigation
-                // A cached, empty or failed list can all be acted on. Never wait for network catch-up.
-                var ready by remember(installed) { mutableStateOf(installed == null) }
-                LaunchedEffect(installed) {
-                    installed?.store?.listPresentation?.first { presentation ->
-                        val list = presentation.list
-                        list.loaded || list.sessions.isNotEmpty() || list.error != null || list.unreachable
-                    }
-                    ready = true
+            val installed by RiffetHost.installed.collectAsState()
+            val restoring by RiffetHost.restoring.collectAsState()
+            val navigation = RiffetHost.navigation
+            // A cached, empty or failed list can all be acted on. Never wait for network catch-up.
+            var ready by remember(installed) { mutableStateOf(installed == null) }
+            LaunchedEffect(installed) {
+                installed?.store?.listPresentation?.first { presentation ->
+                    val list = presentation.list
+                    list.loaded || list.sessions.isNotEmpty() || list.error != null || list.unreachable
                 }
-                ReportDrawnWhen { !restoring && ready }
-
-                // The deepest visible page owns back. Open sheets/drawers take precedence; title-bar,
-                // app swipe and system back all use the same target and unsaved/in-flight guard.
-                PredictiveBackHandler(enabled = navigation.canGoBack) { swipes ->
-                    navigation.beginBackGesture()
-                    try {
-                        swipes.collect { event ->
-                            if (NativeFeatures.shared.isOn(NativeFeature.PREDICTIVE_BACK)) {
-                                navigation.updateBackGesture(event.progress, event.swipeEdge == BackEventCompat.EDGE_LEFT)
-                            }
+                ready = true
+            }
+            ReportDrawnWhen { !restoring && ready }
+            if (restoring) {
+                // The starting window already has the theme's background. Resolve the full
+                // palette only if the delayed progress mark actually becomes visible.
+                var slow by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { delay(SLOW_RESTORE_MILLIS); slow = true }
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AnimatedVisibility(visible = slow, enter = fadeIn()) {
+                        RiffetTheme {
+                            val colors = LocalRiffetColors.current
+                            LiveBrandMark(fg = colors.fg, accent = colors.accent, style = LiveBrandStyle.Run, modifier = Modifier.size(48.dp))
                         }
-                        navigation.finishBackGesture()
-                    } finally {
-                        navigation.cancelBackGesture()
                     }
                 }
-
-                RiffetTheme {
-                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        if (restoring) {
-                            // A restore is usually over within a few frames: a spinner shown at once only
-                            // flashes. It fades in if the restore is still going after a moment.
-                            var slow by remember { mutableStateOf(false) }
-                            LaunchedEffect(Unit) { delay(SLOW_RESTORE_MILLIS); slow = true }
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                AnimatedVisibility(visible = slow, enter = fadeIn()) {
-                                    val colors = LocalRiffetColors.current
-                                    LiveBrandMark(fg = colors.fg, accent = colors.accent, style = LiveBrandStyle.Run, modifier = Modifier.size(48.dp))
+            } else {
+                RiffetAdaptiveWindow(this, shortcuts) {
+                    // The deepest visible page owns back. Open sheets/drawers take precedence; title-bar,
+                    // app swipe and system back all use the same target and unsaved/in-flight guard.
+                    PredictiveBackHandler(enabled = navigation.canGoBack) { swipes ->
+                        navigation.beginBackGesture()
+                        try {
+                            swipes.collect { event ->
+                                if (NativeFeatures.shared.isOn(NativeFeature.PREDICTIVE_BACK)) {
+                                    navigation.updateBackGesture(event.progress, event.swipeEdge == BackEventCompat.EDGE_LEFT)
                                 }
                             }
-                        } else {
-                            RiffetApp(
-                                installed = installed,
-                                connection = RiffetHost.connection,
-                                connectionScope = RiffetHost.connectionScope,
-                                // A successful pairing lands exactly where a successful restore does:
-                                // a fresh SessionStore over the newly issued device token.
-                                onPaired = RiffetHost::install,
-                                onDisconnected = RiffetHost::uninstall,
-                                navigation = navigation,
-                                drafts = RiffetHost.drafts,
-                                hasSavedPairing = RiffetHost.hasSavedPairing,
-                                deviceAppearance = RiffetDevice.appearance,
-                                requestNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { answered ->
-                                    notificationAnswered = answered
-                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else null,
-                            )
+                            navigation.finishBackGesture()
+                        } finally {
+                            navigation.cancelBackGesture()
                         }
                     }
+                    // RiffetApp owns the workbench theme and its system bars.
+                    RiffetApp(
+                        installed = installed,
+                        connection = RiffetHost.connection,
+                        connectionScope = RiffetHost.connectionScope,
+                        // A successful pairing lands exactly where a successful restore does:
+                        // a fresh SessionStore over the newly issued device token.
+                        onPaired = RiffetHost::install,
+                        onDisconnected = RiffetHost::uninstall,
+                        navigation = navigation,
+                        drafts = RiffetHost.drafts,
+                        hasSavedPairing = RiffetHost.hasSavedPairing,
+                        deviceAppearance = RiffetDevice.appearance,
+                        requestNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { answered ->
+                            notificationAnswered = answered
+                            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else null,
+                    )
                 }
             }
         }

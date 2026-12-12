@@ -35,6 +35,9 @@ Android 应用壳：进程与前台服务、通知、系统入口、无障碍与
 
 ## 排障
 
+- 启动时 `RiffetApp` 已负责主题和系统栏。恢复过程中沿用启动窗口背景，慢恢复才给进度标志提供主题。首帧时间和 `ReportDrawnWhen` 分开核对，后者仍要等待配对恢复和列表可用。
+- 默认 benchmark 与 release 使用同一套 R8 优化。采样需要可读调用栈时另加 `-Priffet.benchmark.readableStacks=true`，记录构建模式，性能对照两组保持一致。
+
 - 后台收不到完成通知：看 `RiffetSyncService` 是否因无进行中回合而停止，以及系统电池限制。
 - 切网络后连接停在旧状态：看 `RiffetHost` 的网络回调与 `:client` 的重连。
 - 系统返回键在某页无效、页面左上角的返回却能用：`adb shell dumpsys activity activities` 看任务里是不是有两条 `RiffetActivity`/`MainActivity` 记录。
