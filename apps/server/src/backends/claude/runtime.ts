@@ -157,15 +157,15 @@ export class ClaudeSessionRuntime {
       session: () => this.session,
       emit: message => this.emit(message),
     });
+    // Adopted terminals have no launch record in this process. All screen walks use the same version probe.
+    const cliVersion = async (terminalId?: string) => terminalId && terminalId !== this.binding.terminalId ? undefined
+      : this.binding.cliVersion ?? (await runHelp(executableOf(this.binding.profile)).catch(() => undefined))?.parsed.text;
     this.composer = new ComposerDriver({
       terminal: host.terminal,
       surfaceReader: this.surfaceReader,
       sessionId: () => this.session.id,
       assertExpectedStop: (stop, terminalId, allowEnded) => this.stops.assertExpectedStop(stop, terminalId, allowEnded),
-      // Edges of the screen walk are enabled by the CLI's version: the one this binding launched, or for a terminal
-      // adopted after a restart the executable's, as `untestedVersion` reads it.
-      cliVersion: async terminalId => terminalId && terminalId !== this.binding.terminalId ? undefined
-        : this.binding.cliVersion ?? (await runHelp(executableOf(this.binding.profile)).catch(() => undefined))?.parsed.text,
+      cliVersion,
       // The CLI stops background tasks one row at a time but the request is for all of them, and each stop is proved by
       // the transcript's own report (`stops.ts#stopBackground`). What has to hold before the key is the stop's target.
       fenceBackgroundStop: async (terminal, _label, expectedStop) => {
@@ -189,6 +189,10 @@ export class ClaudeSessionRuntime {
       dispatchSignal: (signal, status) => { this.dispatchSignal(signal, status); },
       refreshTranscript: () => this.reads.refreshTranscript(),
       refreshScreenState: () => this.watch.refreshScreenState(),
+      permissionTerminal: async () => {
+        const id = this.binding.terminalId;
+        return id && isVerifiedCliVersion(CLAUDE_CLI_VERSIONS, await cliVersion(id)) ? id : undefined;
+      },
       clearQuestionHookDue: toolUseId => { this.watch.questionAsked(toolUseId); },
       respondScreenDialog: (response, fingerprint) => this.watch.respondScreenDialog(response, fingerprint),
     });
@@ -951,6 +955,19 @@ export class ClaudeSessionRuntime {
   canReleaseAfterLaterTurn(run: Run): Promise<boolean> { return this.watch.canReleaseAfterLaterTurn(run); }
   afterScreenAnswer(screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined { return this.watch.afterScreenAnswer(screen, terminal); }
   endorsesDialog(dialog: NativeInteraction): boolean { return this.watch.endorsesDialog(dialog); }
+
+  screenDialogHandoff(request: NativeInteraction, dialog: NativeInteraction): (() => boolean) | undefined {
+    if (!this.binding.isLive() || this.binding.terminalId !== dialog.terminalId) return;
+    const pending = this.interactions.permissionForDialog(request, dialog);
+    if (!pending) return;
+    return () => {
+      if (this.disposed || !this.binding.isLive() || this.binding.terminalId !== dialog.terminalId
+        || this.current.interaction !== request || this.interactions.permissionForDialog(request, dialog) !== pending) return false;
+      this.setScreenAttention(true);
+      this.interactions.releaseToScreen(pending);
+      return true;
+    };
+  }
   /** The screen read in flight and the two reads the tests drive by hand. */
   get screenDialogTask(): Promise<void> | undefined { return this.watch.screenDialogTask; }
   refreshScreenState(): Promise<void> { return this.watch.refreshScreenState(); }

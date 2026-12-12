@@ -142,6 +142,10 @@ describe('native choice dialog parser', () => {
       '3. No, and ask again next time',
       '4. Yes, but ask again next time',
     ]);
+    // Blocking future reads and asking next time must remain distinct, even in compact clients.
+    expect(parsed?.interaction.actions.map(action => action.shortLabel ?? action.label))
+      .toEqual(parsed?.interaction.options.map(option => option.label));
+    expect(parsed?.interaction.actions.some(action => action.tone)).toBe(false);
     expect(parsed?.focus).toBe(0);
     expect(parsed?.interaction.message).toContain('Read(/tmp/tw-shot/beliefs_crop.png)');
   });

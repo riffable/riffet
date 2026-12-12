@@ -61,6 +61,7 @@ export class NativeInteractions {
       while (this.observed.size > 128) this.observed.delete(this.observed.keys().next().value!);
     }
     parsed.interaction.id = identity.token;
+    parsed.interaction.transport = 'terminal';
     return parsed;
   }
 
@@ -103,7 +104,7 @@ export class NativeInteractions {
     return (await this.read(await this.captureScreen(info), info))?.interaction ?? null;
   }
 
-  respond(session: Session, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup): Promise<NativeInteractionResult> {
+  respond(session: Session, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup, release?: () => boolean): Promise<NativeInteractionResult> {
     if (session.kind !== 'native' || !session.terminalId || session.archivedAt) throw new AppError('TERMINAL_NOT_RUNNING', 'This conversation has no running CLI', 409);
     if (!input || ![input.requestId, input.interactionId, input.revision, input.action].every(value => typeof value === 'string' && value.length > 0 && value.length <= 200)) throw new AppError('INVALID_INTERACTION', 'The interaction request is invalid', 400, undefined, { reason: 'request' });
     if (input.selectedIds !== undefined && (!Array.isArray(input.selectedIds) || input.selectedIds.length > 100 || input.selectedIds.some(value => typeof value !== 'string' || value.length > 100))) throw new AppError('INVALID_INTERACTION', 'The selected options are invalid', 400, undefined, { reason: 'selection' });
@@ -117,7 +118,7 @@ export class NativeInteractions {
       if (this.requests.size >= 256) throw new AppError('INTERACTION_BUSY', 'Too many interaction requests; try again shortly', 429);
     }
     const record = { payload, done: false, evictable: false, promise: Promise.resolve<NativeInteractionResult>({ status: 'uncertain' }) };
-    record.promise = this.execute(session.terminalId, input, guard, followup).then(result => { record.evictable = result.status !== 'uncertain'; return result; }, error => {
+    record.promise = this.execute(session.terminalId, input, guard, followup, release).then(result => { record.evictable = result.status !== 'uncertain'; return result; }, error => {
       // `execute` only rejects before it starts mutating the TUI (busy, stale revision, invalid
       // action, etc.). Those failures are safe to retry with the same idempotency key; keeping
       // the rejected promise would make a transient TERMINAL_INTERACTION_BUSY permanent.
@@ -129,7 +130,7 @@ export class NativeInteractions {
     return record.promise;
   }
 
-  private async execute(terminalId: string, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup): Promise<NativeInteractionResult> {
+  private async execute(terminalId: string, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup, release?: () => boolean): Promise<NativeInteractionResult> {
     return this.terminal.withInteraction(terminalId, async control => {
       this.active.add(terminalId);
       try {
@@ -210,7 +211,9 @@ export class NativeInteractions {
             if (!other) await move(current.rows.findIndex(row => selected.has(row.id)));
           } else if (optionId !== undefined) {
             const target = current.rows.findIndex(row => row.id === optionId);
-            if (target < 0) throw stale();
+            // Release only after checking the live menu and selection. move() reads the same dialog
+            // again after the release, before the first key, even when it already has focus.
+            if (target < 0 || (release && !release())) throw stale();
             await move(target);
           }
           current = await readSame();

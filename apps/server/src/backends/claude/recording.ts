@@ -23,6 +23,7 @@ import { rowsOf } from '../../journal/ingest-contract.js';
 import { Journal, laneKey, type JournalRow } from '../../journal/journal.js';
 import { TranscriptIngest } from '../../sync/ingest.js';
 import { stable, stableRows } from '../shared/recording.js';
+import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { ClaudeBackendAdapter } from './index.js';
 import { STOP_KEY } from './stops.js';
 import { cellWidth, claudeComposerBounds } from '../../adapters/cli/claude-code.js';
@@ -518,7 +519,13 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
       terminals.screen = event.text;
     } else if (event.kind === 'respond') {
       const card = adapter.interaction(host, structuredClone(session));
-      if (card) {
+      if (card && event.action.startsWith('option:')) {
+        // The tape supplies the CLI's subsequent frames. Replay the handoff, not a second protocol answer.
+        const menu = parseDialog(terminals.shown(), terminals.get())?.interaction;
+        if (!menu?.actions.some(action => action.id === event.action && action.tone === 'primary')
+          || !adapter.screenDialogHandoff(session, card, menu)?.()) throw new Error('Recorded approval does not match the native menu');
+        responded += 1;
+      } else if (card) {
         responded += 1;
         await adapter.respond(host, structuredClone(session), profile, { interactionId: card.id, revision: card.revision, requestId: `recording-answer-${responded}`, action: event.action });
       }

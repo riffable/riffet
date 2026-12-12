@@ -66,8 +66,9 @@ export function interactionCategory(interaction: NativeInteraction | undefined):
   const submit = interaction.actions.find(action => SELECTING.has(action.id));
   const plain = (action: { id: string } | undefined): PushAnswer | undefined => action && { action: action.id };
   if (interaction.kind === 'permission' && !selecting) {
-    const allow = interaction.actions.find(action => action.tone === 'primary') ?? interaction.actions.find(action => action.tone !== 'danger');
-    const deny = interaction.actions.find(action => action.tone === 'danger');
+    // A neutral row can grant persistent access or block future calls. Neither fits a one-tap Allow.
+    const allow = interaction.actions.find(action => action.tone === 'primary' && !action.detail);
+    const deny = interaction.actions.find(action => action.tone === 'danger' && !action.detail);
     if (allow && deny && allow !== deny) return { category: 'riffet.permission', answers: { 'riffet.allow': plain(allow)!, 'riffet.deny': plain(deny)! } };
   }
   if (interaction.kind === 'plan') {

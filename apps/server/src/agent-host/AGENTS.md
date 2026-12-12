@@ -23,9 +23,11 @@ verify:
 - 对话框的 id 每次观察用服务进程内的盐加随机数重发，对外不暴露 CLI 原始 id（`interactions.ts#NativeInteractions`）。应答在终端锁内复核 id 与 revision，不一致抛 `NATIVE_INTERACTION_STALE`；策略或协议变化不拿终端锁，由 `NativeInteractionGuard` 在写入边界再判一次。
 - 「Other」类输入按每个可见字符比较，只有终端折行处的空白允许歧义（`interaction-screen.ts#matchesOtherValue`）。放宽会让答案写进错的选项。
 - 画面里没有对话框是否等于 CLI 回到提示符，由驱动通过 `interactions.ts#NativeInteractionsOptions` 的 `settledScreen` 声明；不声明就等对话框连续消失几次读数。核心不要再套用某个 Agent 的页脚规则。
-- 权限类对话框里纯 Yes 标为主要、No 标为危险，客户端据此显示批准与拒绝（`interaction-choice.ts#parseChoiceDialog`）；记住规则的选项留在详情里。
+- 权限类对话框只给单独的 Yes 和 No 标记 `primary` 和 `danger`，客户端据此提供快捷批准与拒绝（`interaction-choice.ts#permissionTone`）。
 
 ## 外部行为
+
+- 附带条件的权限选项保留整句，不给短标签或快捷操作。以 `No,` 开头的两项可能分别禁止今后读取和下次再问。
 
 - 应答后，共享解析器给下一张可应答的卡分配新 id，并重新核对驱动是否认可。换页时遇到未识别画面，由声明了 `afterScreenAnswer` 的驱动确认后继页面或输入框；连续捕获到相同的未识别画面只会得到未确认回执。重放同一请求复用回执。
 

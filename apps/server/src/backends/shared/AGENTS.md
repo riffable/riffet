@@ -31,7 +31,7 @@ verify:
 - `cli-trust.ts#ensureClaudeWorkspaceTrust` 写的是 CLI 自己的配置，键用内核解析过的 cwd（`canonicalCwd`），对已验证版本且经 `apiKeyHelper` 鉴权的全新 `configDir` 同时补写 `hasCompletedOnboarding: true`；`RIFFET_CLI_TRUST=0` 关闭。`cli-trust.ts#codexTrustArgs` 用内联 TOML 表 `-c projects={"<cwd>"={trust_level="trusted"}}`，避免 Codex 0.177+ 的 `-c` 键校验按 `.` 拆分含点号的路径（如 `.worktrees`、`.cache`）导致 TUI 退出。hook 信任始终由 CLI 自己决定。
 - `command-actions.ts#commandActions` 要么整条命令都认得，要么返回 undefined：有一段不是读取、搜索或列目录（写文件、未知程序、替换、heredoc），整条按原样显示，不把写操作标成「读取」。
 - `installed-env.ts` 拒绝能改变 shell 启动方式的环境变量（`SHELLOPTS`、`BASHOPTS`、`PS4`），它们会在命令之前执行代码。
-- `terminal-dialogs.ts` 只在没有协议层交互时补位，且只在有浏览器订阅时轮询；协议交互优先。
+- `terminal-dialogs.ts#TerminalDialogObserver.select` 统一决定状态推送、主动查询和提交使用哪张卡。默认保留驱动请求，只有驱动通过 `screenDialogHandoff` 核对为同一请求时才交给完整的终端菜单。只在有订阅时轮询，驱动可在发布前主动刷新。
 
 ## 外部行为
 

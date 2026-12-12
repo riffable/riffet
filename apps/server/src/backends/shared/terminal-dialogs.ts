@@ -1,8 +1,7 @@
 import type {
   NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, Session,
 } from '../../../../../packages/contracts/src/index.js';
-import { NativeInteractions, type NativeInteractionGuard, type ScreenAnswerFollowup } from '../../agent-host/interactions.js';
-import type { TerminalService } from '../../terminal/service.js';
+import { NativeInteractions, type DialogTerminal, type NativeInteractionGuard, type ScreenAnswerFollowup } from '../../agent-host/interactions.js';
 
 /**
  * Terminal dialogs for sessions whose driver owns the conversation.
@@ -13,7 +12,7 @@ import type { TerminalService } from '../../terminal/service.js';
  * recognized dialog into the same interaction shape the web already renders, and answers it by
  * driving the CLI's own keys.
  *
- * A protocol interaction always wins: this only fills the gap where the driver reports none.
+ * A driver's request wins unless that driver can hand this very decision to the visible menu.
  */
 
 /**
@@ -32,7 +31,11 @@ export class TerminalDialogObserver {
    * recognized by shape alone is also what a suggestion or a quoted option list looks like, and a card
    * for one that is not waiting can never be answered.
    */
-  constructor(private readonly terminal: TerminalService, private readonly endorses?: (session: Session, dialog: NativeInteraction) => boolean) {
+  constructor(
+    private readonly terminal: DialogTerminal,
+    private readonly endorses?: (session: Session, dialog: NativeInteraction) => boolean,
+    private readonly handoff?: (session: Session, request: NativeInteraction, dialog: NativeInteraction) => (() => boolean) | undefined,
+  ) {
     this.interactions = new NativeInteractions(terminal);
   }
 
@@ -67,11 +70,18 @@ export class TerminalDialogObserver {
     return dialog;
   }
 
-  /** Put the remembered dialog into a driver status, unless the driver has one of its own. */
-  merge(session: Session, status: NativeStatus): NativeStatus {
-    if (status.interaction) return status;
+  /** Status, direct reads and submissions must agree on both the card and its answer route. */
+  select(session: Session, request?: NativeInteraction): { interaction?: NativeInteraction; release?: () => boolean } {
+    if (request && !this.handoff) return { interaction: request };
     const dialog = this.cachedDialog(session);
-    return dialog ? { ...status, phase: 'attention', interaction: dialog } : status;
+    if (!request) return { interaction: dialog };
+    const release = dialog && this.handoff?.(session, request, dialog);
+    return release ? { interaction: dialog, release } : { interaction: request };
+  }
+
+  merge(session: Session, status: NativeStatus): NativeStatus {
+    const { interaction } = this.select(session, status.interaction);
+    return interaction && interaction !== status.interaction ? { ...status, phase: 'attention', interaction } : status;
   }
 
   /**
@@ -90,8 +100,8 @@ export class TerminalDialogObserver {
     return dialog;
   }
 
-  respond(session: Session, response: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup): Promise<NativeInteractionResult> {
-    return this.interactions.respond(session, response, guard, followup);
+  respond(session: Session, response: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup, release?: () => boolean): Promise<NativeInteractionResult> {
+    return this.interactions.respond(session, response, guard, followup, release);
   }
 
   /**

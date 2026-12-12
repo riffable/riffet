@@ -1,3 +1,4 @@
+import { isAbsolute, relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
@@ -7,7 +8,6 @@ import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { activeTurnOf, type ClaudeSessionState, type ClaudeSignal } from './session-state.js';
 import { string, asRecord, pause } from './launch.js';
-import { suggestionActions } from './permission-suggestions.js';
 
 const MAX_INTERACTION_TEXT = 4000;
 const ACK_TIMEOUT_MS = 4000;
@@ -34,8 +34,8 @@ export interface PendingInteraction {
   toolInput: Record<string, unknown>;
   interaction: NativeInteraction;
   questions?: ClaudeQuestion[];
-  /** The CLI's own offers behind the `suggestion:<n>` actions, as received; a response can only pick one of these. */
-  suggestions?: Map<string, Record<string, unknown>>;
+  /** Verified terminal bound to this hook when the permission was published. */
+  permissionTerminalId?: string;
   questionIndex: number;
   revision: number;
   answers: Record<string, string>;
@@ -87,6 +87,7 @@ export interface ClaudeInteractionsDeps {
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): void;
   refreshTranscript(): Promise<void>;
   refreshScreenState(): Promise<void>;
+  permissionTerminal(): Promise<string | undefined>;
   /** The screen group's note that an AskUserQuestion call still awaits its PermissionRequest hook. */
   clearQuestionHookDue(toolUseId: string): void;
   /** Answering a dialog the CLI drew itself belongs to the screen group. */
@@ -131,6 +132,32 @@ export class ClaudeInteractions {
     while (this.announcedToolUses.size > 256) this.announcedToolUses.delete(this.announcedToolUses.keys().next().value!);
   }
 
+  /** The screen has no tool_use_id. Require one open call with this exact preview, even during parallel tool use. */
+  permissionForDialog(request: NativeInteraction, dialog: NativeInteraction): PendingInteraction | undefined {
+    if (request.kind !== 'permission' || dialog.kind !== 'permission' || !request.requestId || !dialog.message) return;
+    const pending = this.pending.get(request.requestId);
+    if (!pending?.permissionTerminalId || pending.permissionTerminalId !== dialog.terminalId
+      || pending.interaction !== request || pending.candidate || this.pending.size !== 1) return;
+    const preview = dialog.message.split('\n');
+    const matches = this.deps.transcript().openToolUses().filter(({ name, input }) => {
+      const target = string(input.command ?? input.file_path ?? input.path ?? input.url);
+      if (!target) return false;
+      if (preview.includes(`${name}(${target})`)) return true;
+      if (name === 'Bash') return preview.includes('Bash command') && preview.includes(target);
+      // File edits put the project-relative path just below the heading, before the diff.
+      if (input.file_path !== target || (name !== 'Write' && name !== 'Edit' && name !== 'MultiEdit')) return false;
+      const path = isAbsolute(target) ? relative(this.deps.project.cwd, target) : target;
+      return preview[1] === path || preview[1] === target;
+    });
+    return matches.length === 1 && matches[0]!.id === pending.toolUseId ? pending : undefined;
+  }
+
+  /** The shared terminal responder takes over. Returning no decision leaves the actual menu in Claude's hands. */
+  releaseToScreen(pending: PendingInteraction): void {
+    pending.resolveHook({});
+    this.removePendingInteraction(pending, false);
+  }
+
   async respond(response: NativeInteractionResponse): Promise<NativeInteractionResult> {
     if (typeof response.requestId !== 'string' || !response.requestId || response.requestId.length > 200 || /[\0\r\n]/.test(response.requestId)) {
       throw new AppError('INVALID_INTERACTION_REQUEST_ID', 'Interaction request id is invalid');
@@ -154,8 +181,7 @@ export class ClaudeInteractions {
     }
     if (pending.terminalSettled) return { status: 'uncertain', message: 'Claude already resolved this native interaction. Sync the current request.' };
     if (pending.kind === 'question') return this.respondQuestion(pending, response);
-    const suggested = pending.suggestions?.get(response.action);
-    const behavior = response.action === 'allow' || suggested ? 'allow' : response.action === 'deny' ? 'deny' : undefined;
+    const behavior = response.action === 'allow' || response.action === 'deny' ? response.action : undefined;
     if (!behavior) throw new AppError('INVALID_NATIVE_INTERACTION', 'Choose one of the actions this Claude permission request offers');
     const reason = response.otherText?.slice(0, 1000);
     // An allow that carries `updatedInput` is checked again against the CLI's own rules, even unchanged, and a
@@ -165,7 +191,7 @@ export class ClaudeInteractions {
     const output = {
       hookSpecificOutput: {
         hookEventName: 'PermissionRequest',
-        decision: { behavior, ...input, ...(suggested ? { updatedPermissions: [suggested] } : {}), ...(reason ? { message: reason } : {}) },
+        decision: { behavior, ...input, ...(reason ? { message: reason } : {}) },
       },
     };
     this.stageCandidate(pending, response, fingerprint, output, 'Claude is still confirming the permission decision.');
@@ -318,14 +344,14 @@ export class ClaudeInteractions {
       if (ids.size !== 1) return {};
       toolUseId = [...ids][0];
     }
-    const offered = plan ? [] : suggestionActions(payload.permission_suggestions);
+    // PermissionRequest describes a one-call decision. permission_suggestions are settings
+    // updates, not the menu the CLI offers (it can omit, combine or add choices).
     const interaction: NativeInteraction = {
       id: `claude-permission:${requestId}`, revision: '1', transport: 'protocol', requestId,
-      request: { toolName, toolInput, permissionSuggestions: payload.permission_suggestions },
+      request: { toolName, toolInput },
       kind: plan ? 'plan' : 'permission', title: plan ? 'Review Claude’s plan' : `${toolName} needs permission`, ...(preview ? { message: preview } : {}),
       options: [], actions: [
         { id: 'allow', label: 'Allow', tone: 'primary' },
-        ...offered.map(({ action }) => action),
         { id: 'deny', label: 'Deny', tone: 'danger' },
       ],
     };
@@ -333,7 +359,6 @@ export class ClaudeInteractions {
       kind: 'permission', nativeRequestId: requestId,
       ...(toolUseId ? { toolUseId } : {}),
       toolName, toolInput, interaction, abortSignal: signal, mainThread: payload.agent_id === undefined,
-      ...(offered.length ? { suggestions: new Map(offered.map(({ action, update }) => [action.id, update])) } : {}),
     });
   }
 
@@ -450,8 +475,16 @@ export class ClaudeInteractions {
       // The card is the last thing to reach a client: the text, the thinking and the earlier tool results in
       // front of it are read from the transcript and delivered first. Claude Code writes the rows of the
       // call a moment after its hooks run, so the tail is awaited until the call itself is in it.
-      void this.settleTranscriptTail(input.toolUseId).then(() => {
-        if (this.deps.isDisposed() || this.pending.get(input.nativeRequestId) !== pending) return;
+      void this.settleTranscriptTail(input.toolUseId).then(async () => {
+        const live = () => !this.deps.isDisposed() && this.pending.get(input.nativeRequestId) === pending;
+        if (!live()) return;
+        if (pending.interaction.kind === 'permission' && pending.mainThread) {
+          const terminalId = await this.deps.permissionTerminal();
+          if (!live()) return;
+          pending.permissionTerminalId = terminalId;
+          if (terminalId) await this.deps.host.refreshScreenDialog?.(this.deps.session().id).catch(() => undefined);
+          if (!live()) return;
+        }
         this.deps.dispatchSignal({ type: 'attention', requestId: input.nativeRequestId, mainThread: pending.mainThread !== false }, { ...this.deps.status(), interaction: pending.interaction });
       });
     });

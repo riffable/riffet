@@ -24,6 +24,8 @@ verify:
 
 ## 外部行为
 
+- 权限通知只在同时有明确的单次允许和拒绝动作时给出快捷按钮。带授权详情或只有中性选项时打开会话查看原文（`push/service.ts#interactionCategory`）。
+
 - 本模块不直接解析外部输入：Agent CLI 归 `backends/` 下各模块，tmux 归 `terminal/`，HTTP 与 WebSocket 契约归 `routes/`。
 - 持久状态在数据目录（默认 `~/.local/share/riffet`）的 SQLite 文件里，打开方式在 `sqlite-storage.ts`。
 
