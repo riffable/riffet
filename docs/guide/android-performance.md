@@ -30,8 +30,9 @@
 
 解析、diff、语法高亮、转义、解压、UTF-8 解码、图片解码都随输入变大。它们放在 `Dispatchers.Default` 上做，或在 presenter 的 `prepare` 钩子里做；组合阶段只读结果。小输入可以同步算，但要有明确的阈值常量。
 
-- 图表预览每块都在主线程上把 5 MB 的渲染页解码、转义四遍、再交给 WebView：快速滑过时单帧 120–218 ms。改为后台解码、单遍转义，并按引擎缓存转义后的渲染页（`ServerContentPreview.kt` 的 `RendererShells`）。
+- 图表预览原先每块都在主线程上把 5 MB 的渲染页解码、转义四遍、再交给 WebView：快速滑过时单帧 120–218 ms。改为后台解码、单遍转义，并按引擎缓存转义后的渲染页（`ServerContentPreview.kt` 的 `RendererShells`）。
 - 编辑的 diff（最多 120 万格的 LCS）和逐行高亮在组合里算：超过 `SYNC_DIFF_CHARS` 的改到后台，先占住块的高度（`DiffBlock.kt`）。
+- 代码围栏沿用每块 24 行的分段。超过 `SYNC_HIGHLIGHT_CHARS` 的片段在后台高亮。对多块代码，主线程先排版原文，再给视口命中的块及相邻块应用颜色。已着色的块在本次组合内保留样式。复制、选择和滚动范围始终使用完整正文。
 
 ### 2.2 能变大的内容只组合可见的部分
 
@@ -41,7 +42,7 @@
 
 ### 2.3 滚动时暂缓普通刷新和重量级视图创建
 
-WebView、视频、地图这类视图的创建和加载都在主线程上有固定开销。在列表里，它们等列表停止滚动（`LocalListSettled`）再创建，之前显示同尺寸的占位；同类视图共用的大资源只取一次。公式和图表通过 `SettledPreview` 在真正创建前核对占位是否进入窗口、页面是否活动以及列表是否停稳。文档下载期间可能又开始滑动。视图创建后保留到行释放。
+WebView、视频、地图这类视图的创建和加载都在主线程上有固定开销。在列表里，它们等列表停止滚动（`LocalListSettled`）再创建，之前显示同尺寸的占位；同类视图共用的大资源只取一次。公式和图表通过 `SettledPreview` 在真正创建前核对占位是否进入窗口、页面是否活动以及列表是否停稳。文档下载期间可能又开始滑动。视图创建后保留到行释放。生成页在主文档提交后才绘制，回调只确认主文档，图表是否完整仍要实测。WebView 在树内时让 Haze 来源停用，保持占位高度与修饰符顺序。
 
 会话列表和转录各自读取 `LazyListState.isScrollInProgress`，与 `LocalListSettled` 的判定一致。手指拖动或惯性滚动期间，列表保留已显示的快照，数据源继续接收更新。停下时即使没有新事件，也要提交最新快照。首次数据、审批和提问的出现或变化、失败与中断，以及用户的发送、停止、筛选和定位都直接更新。会话页的等待提示和交互卡直接订阅会话状态。
 
@@ -128,6 +129,7 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 - `frames` 读 `dumpsys gfxinfo` 最后 120 帧，报整帧和主线程两列。交互场景没有帧时重测。用 `frames report 场景 --stdin --json` 回放原始 framestats。无完整帧时退出码为 2。存在未完成帧或缺少有效截止时间时超时率为 null，单列有效帧分母。长场景拆开量，或在 Android 12 及以上另行采集 [Perfetto FrameTimeline](android/measurement.md#2-用一条真实路径校准)。
 - `profile` 用 simpleperf 的 `cpu-clock`（模拟器没有硬件计数器），按包含时间列出 App 的帧。看到某个函数占比高，再用 `simpleperf report --symbols '<名字>' -g callee` 看调用方。
 - 用 `pnpm trace:android 10 io.github.riffable.android.benchmark` 定位主线程阻塞。脚本分别查询主线程 `doFrame` 和 FrameTimeline 的卡顿类型。缺少后者时查看原始 trace，保留缺测标记。找不到完整的主线程帧，或追踪缓冲区已覆盖旧记录时，脚本以 2 退出。缩短时间后再测。
+- 用 `pnpm trace:android --replay 本地文件.pftrace` 回放已有记录。输出最长的五次主线程 `postAndWait` 及其与同进程渲染工作的重叠时间，单位为毫秒。按时间区间关联，上一帧的绘制也可能挡住这一帧。列之间存在嵌套，不能相加。空值表示没有记录到对应切片。
 
 ## 4. 场景回归清单
 
@@ -160,10 +162,9 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
-- §2.3 首次显示 Mermaid 图表时，已等列表停稳并异步启动 WebView。将生成页正文交给 WebView 请求线程后，在首次停留图表的对照中仍观察到主线程 63.21 ms 长帧，包含视图创建与首绘。见[图表复测](android/measurement.md#复测图表文档传递)。
+- §2.3 首次显示 Mermaid 图表时，创建 WebView 与首次文档绘制已拆开。真机仍观察到 76.99 ms 的主线程等待，其中 72.82 ms 与 WebView Vulkan 绘制重叠。见[渲染线程复测](android/measurement.md#对齐主线程等待和-webview-绘制)。
 
 - §2.2：斜杠菜单、项目选择面板、助理面板、配置选择器用 `Column + verticalScroll` 一次组合全部条目（`SlashMenu.kt`、`ProjectPickerSheet.kt`、`AssistantSheets.kt`、`ConfigPickers.kt`、`ToolsPicker.kt`）。
-- §2.1：`CodeBlock` 与 `CodeLines` 在组合里高亮，上限 20 万字符（`TimelinePrimitives.kt`、`SyntaxHighlight.kt` 的 `MAX_HIGHLIGHT_CHARS`）。
 - §2.8：服务端截断 diff 时旧文本先用完 16 KB 预算，新文本被截成空（`apps/server/src/timeline/budget.ts` 的 `clipped`），折叠行上的增删统计在读者打开前是错的；Web 与 iPhone 同样受影响。
 - §2.5：统计页的图表动画每帧在组合里重采样所有曲线（`StatsCharts.kt` 的 `rememberMorphedTracks`）。
 - 冷启动没有应用自己的 Baseline Profile，只有依赖库自带的。
