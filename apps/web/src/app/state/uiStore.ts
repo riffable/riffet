@@ -86,6 +86,16 @@ export type ProviderSettingsTarget =
   | { kind: 'edit'; backendId: NativeBackendId; profileId: string; token: number }
   | { kind: 'add'; backendId?: NativeBackendId; modelSource: string; token: number };
 
+/** A prefilled rule draft requested when opening 设置 › 行为 › 对话规则 (e.g. from 模型提供商). */
+export interface RuleSettingsTarget {
+  name?: string;
+  content?: string;
+  models?: string[];
+  agents?: NativeBackendId[];
+  profiles?: string[];
+  token: number;
+}
+
 export interface UiState {
   sidebarCollapsed: boolean;
   mobileSidebar: boolean;
@@ -118,6 +128,8 @@ export interface UiState {
   selectedTerminalId: string;
   /** A provider to open or pre-select for creation when 设置 › 模型提供商 mounts. */
   pendingProviderTarget?: ProviderSettingsTarget;
+  /** A rule draft to pre-fill when 设置 › 行为 › 对话规则 mounts. */
+  pendingRuleTarget?: RuleSettingsTarget;
   paletteOpen: boolean;
   searchOpen: boolean;
   /** Initial query/mode when opening ⌘K search from another surface (e.g. sidebar filter). */
@@ -171,6 +183,7 @@ export function createUiStore() {
   });
   let previewToken = 0;
   let providerTargetToken = 0;
+  let ruleTargetToken = 0;
   let searchToken = 0;
   let floatSaved = '';
   /**
@@ -312,6 +325,13 @@ export function createUiStore() {
     },
     clearProviderTarget(token?: number) {
       store.set((current) => token === undefined || current.pendingProviderTarget?.token === token ? { pendingProviderTarget: undefined } : current);
+    },
+    setRuleTarget(target: Omit<RuleSettingsTarget, 'token'>) {
+      ruleTargetToken += 1;
+      store.set({ pendingRuleTarget: { ...target, token: ruleTargetToken } });
+    },
+    clearRuleTarget(token?: number) {
+      store.set((current) => token === undefined || current.pendingRuleTarget?.token === token ? { pendingRuleTarget: undefined } : current);
     },
   };
   return { ...store, ...actions };

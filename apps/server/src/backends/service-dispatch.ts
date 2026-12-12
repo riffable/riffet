@@ -1,8 +1,9 @@
 import type { NativeSteerSubmission } from './types.js';
-import type {
-  ModelInfo, NativeActivity, NativeBackendId, NativeInteraction, NativeInteractionResponse,
-  NativeInteractionResult, NativeRunConfig, NativeRunInput, NativeStopRequest, Project,
-  Run, Session, TerminalInfo,
+import {
+  launchExtensionsOff,
+  type ModelInfo, type NativeActivity, type NativeBackendId, type NativeInteraction, type NativeInteractionResponse,
+  type NativeInteractionResult, type NativeRunConfig, type NativeRunInput, type NativeStopRequest, type Project,
+  type Run, type Session, type TerminalInfo,
 } from '../../../../packages/contracts/src/index.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
 import { AppError } from '../errors.js';
@@ -372,7 +373,7 @@ export function discardPendingConfig(deps: DispatchDeps, session: Session): Sess
   const base = deps.store.pendingNativeConfigBase(session);
   if (!base) throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The previous settings are no longer available', 409);
   const { toolGroups, extensionsOff, model, mode, approval, backendProfileId } = base;
-  const configPending = JSON.stringify([toolGroups, extensionsOff]) !== JSON.stringify([session.toolGroups, session.extensionsOff]);
+  const configPending = JSON.stringify([toolGroups, launchExtensionsOff(extensionsOff)]) !== JSON.stringify([session.toolGroups, launchExtensionsOff(session.extensionsOff)]);
   const selection = { model, mode, approval, backendProfileId };
   const { driver, profile } = deps.resolveSync({ ...session, ...selection });
   const updated = deps.store.bumpConfig(session.id, { ...selection, configPending });

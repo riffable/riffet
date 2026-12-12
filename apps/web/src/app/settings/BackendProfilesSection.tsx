@@ -12,7 +12,7 @@ import { flushSync } from 'react-dom';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { AppSettings, PluginAction, ModelContextWindows, ModelInfo, ModelInputModalities, ModelSourceDescriptor, NativeBackendId, NativeBackendProfileSettings, NativeBackendProfileSettingsUpdate, NativeModelApiProtocol, NativeModelSource, PluginDescriptor } from '@contracts';
+import { matchConversationRules, type AppSettings, type PluginAction, type ModelContextWindows, type ModelInfo, type ModelInputModalities, type ModelSourceDescriptor, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeModelApiProtocol, type NativeModelSource, type PluginDescriptor } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconCpu, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -205,7 +205,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     cursor: { placeholder: 'https://gateway.example.com', hint: t`需兼容 Cursor 接口` },
   };
   // Writes to the per-backend defaults go through the settings store's queue, which builds each one from the latest defaults.
-  const { nav, settings: settingsStore } = useStores();
+  const { nav, ui, settings: settingsStore } = useStores();
   // Only the Agents the server offers now: one whose plugin is off is not listed.
   const offered = useCatalog((state) => state.backends);
   const ids = useMemo(() => offered.filter((entry) => entry.backendId !== 'chat').map((entry) => entry.backendId), [offered]);
@@ -680,6 +680,35 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                           />
                         </div>
                       </SettingsRow>
+
+                      {(() => {
+                        const effectiveModel = draftModel || undefined;
+                        const matched = matchConversationRules(
+                          settings.conversationRules,
+                          { backendId, backendProfileId: provider.id, ...(effectiveModel ? { model: effectiveModel } : {}) },
+                          { ...(effectiveModel ? { effectiveModel } : {}) },
+                        );
+                        return (
+                          <SettingsLinkRow
+                            title={t`对话规则`}
+                            description={t`命中当前提供商或默认模型的跨 Agent 指令`}
+                            value={matched.length > 0 ? t`${matched.length} 条生效` : t`添加模型规则`}
+                            disabled={busy}
+                            onClick={() => void (async () => {
+                              if (!await leave()) return;
+                              if (matched.length === 0) {
+                                ui.setRuleTarget({
+                                  name: effectiveModel ? t`${cleanLabel(effectiveModel)} 规则` : t`${provider.name} 规则`,
+                                  agents: [backendId],
+                                  profiles: [provider.id],
+                                  ...(effectiveModel ? { models: [effectiveModel] } : {}),
+                                });
+                              }
+                              nav.openSettings('rules');
+                            })()}
+                          />
+                        );
+                      })()}
 
                       <div className="flex items-center gap-2 py-3">
                         {provider.id === defaultProviderId

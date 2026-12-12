@@ -1,4 +1,4 @@
-import type { Session, TerminalAppearance } from '../../../../../packages/contracts/src/index.js';
+import { launchExtensionsOff, type Session, type TerminalAppearance } from '../../../../../packages/contracts/src/index.js';
 import { publicScopeOf } from '../../session-audience.js';
 import type { NativeBackendHost } from '../types.js';
 
@@ -28,7 +28,7 @@ export function sessionLaunchInput(host: NativeBackendHost, session: Session): S
     approval: session.approval,
     appearance: session.terminalAppearance,
     tools: host.riffetMcp?.signature?.(session.id) ?? '',
-    extensionsOff: session.extensionsOff,
+    extensionsOff: launchExtensionsOff(session.extensionsOff),
     agentMemberId: session.agentMemberId,
     publicAudience: publicScopeOf(session),
   };

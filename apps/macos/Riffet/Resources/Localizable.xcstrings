@@ -24467,6 +24467,16 @@
         }
       }
     },
+    "对话规则": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation rules"
+          }
+        }
+      }
+    },
     "标题规则": {
       "localizations": {
         "en": {

@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconDatabase, IconFileCog, IconGauge, IconHardDriveDownload, IconImage, IconInfo, IconKeyboard, IconLaptop, IconLayers, IconLink, IconMessageSquareText, IconMessagesSquare, IconPanelLeft, IconPanelRight, IconPencilLine, IconSend, IconServer, IconSettings2, IconSmartphone, IconSparkles, IconSquareArrowOutUpRight, IconSquareKanban, IconSun, IconSwatchBook, IconTerminal, IconUser, IconWebhook, IconWrapText } from '@/components/icons';
+import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconDatabase, IconFileCog, IconGauge, IconHardDriveDownload, IconImage, IconInfo, IconKeyboard, IconLaptop, IconLayers, IconLink, IconListChecks, IconMessageSquareText, IconMessagesSquare, IconPanelLeft, IconPanelRight, IconPencilLine, IconSend, IconServer, IconSettings2, IconSmartphone, IconSparkles, IconSquareArrowOutUpRight, IconSquareKanban, IconSun, IconSwatchBook, IconTerminal, IconUser, IconWebhook, IconWrapText } from '@/components/icons';
 
 /**
  * Shared by the settings navigation and command palette. `appearance` is the theme page: the
@@ -9,7 +9,7 @@ import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconD
  * a plugin contributes is named by its view id (`<pluginId>/<name>`). `design` opens the
  * standalone design-system page (`/design`) and closes Settings.
  */
-export type SettingsSection = 'profile' | 'general' | 'appearance' | 'typography' | 'sidebar' | 'tabs' | 'views' | 'session-view' | 'terminal' | 'appicon' | 'design' | 'interaction' | 'shortcuts' | 'notifications' | 'titles' | 'files' | 'backends' | 'providers' | 'integrations' | 'auxiliary' | 'quickchat' | 'assistant' | 'workitems' | 'connection' | 'shares' | 'devices' | 'links' | 'webhooks' | 'channels' | 'service' | 'storage' | 'backup' | 'diagnostics' | 'about' | PluginSettingsSection;
+export type SettingsSection = 'profile' | 'general' | 'appearance' | 'typography' | 'sidebar' | 'tabs' | 'views' | 'session-view' | 'terminal' | 'appicon' | 'design' | 'interaction' | 'shortcuts' | 'notifications' | 'titles' | 'rules' | 'files' | 'backends' | 'providers' | 'integrations' | 'auxiliary' | 'quickchat' | 'assistant' | 'workitems' | 'connection' | 'shares' | 'devices' | 'links' | 'webhooks' | 'channels' | 'service' | 'storage' | 'backup' | 'diagnostics' | 'about' | PluginSettingsSection;
 export type PluginSettingsSection = `${string}/${string}`;
 
 /** The navigation's groups. 个人资料 and 通用设置 stand alone at the top, untitled; the others are titled. */
@@ -65,6 +65,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'shortcuts', label: msg`快捷键`, group: 'behavior', icon: IconKeyboard, keywords: 'shortcuts keybinding hotkey 改键 组合键' }, // i18n-ignore
   { id: 'notifications', label: msg`通知`, group: 'behavior', icon: IconActivity, keywords: 'notifications alert push desktop 桌面通知 推送 提醒' }, // i18n-ignore
   { id: 'titles', label: msg`会话标题`, group: 'behavior', icon: IconPencilLine, keywords: 'title rules naming auto 自动命名 标题规则' }, // i18n-ignore
+  { id: 'rules', label: msg`对话规则`, group: 'behavior', icon: IconListChecks, keywords: 'conversation rules instructions prompt gemini model behavior 对话规则 指令 提示词 模型' }, // i18n-ignore
   { id: 'files', label: msg`文件与编辑器`, group: 'behavior', icon: IconFileCog, keywords: 'files editor directory workspace 外部编辑器 无项目目录 工作区' }, // i18n-ignore
   { id: 'assistant', label: msg({ message: '团队', context: 'settings-section' }), group: 'features', icon: IconBot, keywords: 'team members user profile packs USER.md 成员 关于我 能力包' }, // i18n-ignore
   { id: 'workitems', label: msg`任务看板`, group: 'features', icon: IconSquareKanban, keywords: 'tasks workitems board verify kanban 任务 核验 看板' }, // i18n-ignore

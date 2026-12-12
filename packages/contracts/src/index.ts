@@ -58,6 +58,7 @@ export type { NativeBackendProfileFields } from './backends.js';
 export * from './settings.js';
 export * from './webhooks.js';
 export * from './title-rules.js';
+export * from './conversation-rules.js';
 export * from './shortcuts.js';
 export type * from './stats.js';
 export type * from './folder-favorites.js';

@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/utils';
+import { useStores } from '../state/stores';
 import { SettingsGroup, SettingsRow } from './SettingsLayout';
 import { Tip } from '@/components/ui/tooltip';
 
@@ -16,6 +17,7 @@ import { Tip } from '@/components/ui/tooltip';
  */
 export function AssistantSettingsSection() {
   const { t } = useLingui();
+  const { nav } = useStores();
   const [profile, setProfile] = useState<string>();
   const [profileBaseline, setProfileBaseline] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
@@ -42,7 +44,7 @@ export function AssistantSettingsSection() {
 
   // A pack of Riffet's can be added again; one the owner put there is gone with its folder, so that one asks first.
   const togglePack = async (pack: AssistantPack, on: boolean) => {
-    if (!on && !pack.builtIn && !await confirmDialog({ title: t`去掉「${pack.title}」？`, detail: t`它的文件夹会删除，可以从个人助理目录的提交历史找回`, confirmLabel: t`去掉`, destructive: true })) return;
+    if (!on && !pack.builtIn && !await confirmDialog({ title: t`去掉「${pack.title}」？`, detail: t`它的文件夹会删除，可以从成员目录的提交历史找回`, confirmLabel: t`去掉`, destructive: true })) return;
     setPackBusy(pack.id);
     try { setPacks((on ? await api.addAssistantPack(pack.id) : await api.removeAssistantPack(pack.id)).packs); }
     catch (error) { toast.error(errorMessage(error, t`无法保存`)); }
@@ -51,7 +53,11 @@ export function AssistantSettingsSection() {
 
   const length = profile?.trim().length ?? 0;
   return <div className="flex flex-col gap-6">
-    <SettingsGroup title={t`关于我（USER.md）`} note={t`所有成员只读，最多 ${TEAM_BUDGET.globalUserProfileChars} 字`}>
+    <SettingsGroup
+      title={t`关于我（USER.md）`}
+      note={t`仅团队成员只读，最多 ${TEAM_BUDGET.globalUserProfileChars} 字；跨 Agent 的通用指令可配置在「对话规则」`}
+      action={<Button size="xs" variant="ghost" onClick={() => nav.openSettings('rules')}><Trans>管理对话规则</Trans></Button>}
+    >
       <div className="flex flex-col gap-2 py-3">
         <Textarea
           value={profile ?? ''}
@@ -69,7 +75,7 @@ export function AssistantSettingsSection() {
         </div>
       </div>
     </SettingsGroup>
-    {packs && packs.length > 0 && <SettingsGroup title={t`能力包`} note={t`个人助理空闲时生效；去掉后记忆保留`}>
+    {packs && packs.length > 0 && <SettingsGroup title={t`能力包`} note={t`团队成员空闲时生效；去掉后记忆保留`}>
       {packs.map((pack) => (
         <SettingsRow key={pack.id} title={pack.title} description={pack.description}>
           {pack.providedBy

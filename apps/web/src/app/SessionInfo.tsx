@@ -1,8 +1,8 @@
-import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react/macro';
-import type { AssistantRunSummary, NativeModelFallback, Session } from '@contracts';
+import { activeConversationRules, type AssistantRunSummary, type NativeModelFallback, type Session } from '@contracts';
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconFolder, IconGitCompare, IconFileText, IconMessageSquareText, IconRepeat, IconSettings2, IconSquareKanban, IconTerminal, IconTriangleAlert } from '@/components/icons';
 import { ActionBar, ActionBarButton } from '@/components/ui/action-bar';
 import { Badge, Spinner, StatusDot } from '@/components/ui/controls';
@@ -11,6 +11,7 @@ import { AgentLogo } from '@/components/AgentLogo';
 import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
 import { api, type ProjectRecord } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
+import { serverOfObject } from '@/lib/server-routing';
 import { copyText } from '@/lib/files';
 import { useFeedbackPulse } from '@/lib/feedback';
 import { displayModelLabel } from '@/lib/models';
@@ -22,7 +23,7 @@ import { CallSessionIcon, callSessionStatus, sortCalledSessions, useCallStatusLa
 import { compactTokens } from './session/Composer';
 import { runHasInspectableDetail, runIsActive, runStatusTone, runTimestamp, useRunStateLabel } from './session/MemberBackgroundRuns';
 import type { ContextUsage } from './session/model';
-import { useLists, useStores, useWorkItems } from './state/stores';
+import { useLists, useSettings, useStores, useWorkItems } from './state/stores';
 import { useServerBadge } from './useServerLabel';
 import type { AssistantSetupState } from './work-items/AssistantSetup';
 import { useStatusLabel } from './work-items/parts';
@@ -226,6 +227,24 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
   const activityAt = sessionActivityAt(session);
   const activity = timeAgo(activityAt);
   const server = useServerBadge(session.id);
+  const { nav } = useStores();
+  const projects = useLists((state) => state.projects);
+  const nativeBackendDefaults = useSettings((state) => state.nativeBackendDefaults);
+  const conversationRules = useSettings((state) => state.conversationRules);
+  const activeRules = useMemo(() => {
+    if (quickChat || serverOfObject(session.id) || !conversationRules?.length) return [];
+    const originProject = project?.worktree ? projects.find((item) => item.id === project.worktree?.originProjectId) : undefined;
+    const effectiveModel = nativeBackendDefaults?.[backend]?.model;
+    return activeConversationRules(
+      conversationRules,
+      { ...session, backendId: backend },
+      {
+        ...(project ? { project } : {}),
+        ...(originProject ? { originProject } : {}),
+        ...(effectiveModel ? { effectiveModel } : {}),
+      },
+    );
+  }, [quickChat, session, backend, conversationRules, project, projects, nativeBackendDefaults]);
   const fallbackModel = modelFallback ? displayModelLabel(modelFallback.model) : undefined;
   const fallbackOriginal = modelFallback?.originalModel ? displayModelLabel(modelFallback.originalModel) : (model ? displayModelLabel(model) : undefined);
   const facts: [label: string, value: ReactNode][] = [
@@ -243,6 +262,16 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
       <span key="model" className="flex min-w-0 flex-wrap items-baseline gap-x-1.5"><span className="min-w-0 break-words font-mono text-xs">{model}</span>{modelDetail && <span className="min-w-0 text-xs text-fg-3">{modelDetail}</span>}</span>
     )] as [string, ReactNode]] : []),
     ...(session.approval && !quickChat ? [[t`权限`, approval || session.approval] as [string, ReactNode]] : []),
+    ...(activeRules.length > 0 ? [[t`规则`, (
+      <button
+        key="rules"
+        type="button"
+        onClick={go(() => nav.openSettings('rules'))}
+        className="-mx-1 flex min-w-0 flex-wrap items-center gap-1 rounded-control px-1 text-left text-xs text-fg-2 hover:bg-hover"
+      >
+        <span className="min-w-0 break-words">{activeRules.map((rule) => rule.name).join(' · ')}</span>
+      </button>
+    )] as [string, ReactNode]] : []),
     // The phone's composer carries the context ring; its sheet skips the row.
     ...(head && usage && usage.size > 0 ? [[t`上下文用量`, <ContextValue key="usage" usage={usage} />] as [string, ReactNode]] : []),
     ...(project && !quickChat ? [[t`目录`, <CopyValue key="cwd" value={project.cwd} display={<>{projectName && <span className="font-sans text-fg">{projectName} </span>}<span className="text-fg-3">{tildePath(project.cwd)}</span></>} label={t`目录`} />] as [string, ReactNode]] : []),

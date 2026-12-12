@@ -3261,6 +3261,10 @@ msgstr ""
 msgid "覆盖保存"
 msgstr ""
 
+#: src/app/SessionInfo.tsx
+msgid "规则"
+msgstr ""
+
 #: src/app/team/MemberMemory.tsx
 msgid "记下的事"
 msgstr ""

@@ -46,6 +46,7 @@ const WorkItemSettingsSection = lazy(() => import('./WorkItemSettingsSection').t
 const AssistantSettingsSection = lazy(() => import('./AssistantSettingsSection').then((module) => ({ default: module.AssistantSettingsSection })));
 const QuickChatSection = lazy(() => import('./QuickChatSection').then((module) => ({ default: module.QuickChatSection })));
 const TitleRulesSection = lazy(() => import('./TitleRulesSection').then((module) => ({ default: module.TitleRulesSection })));
+const ConversationRulesSection = lazy(() => import('./ConversationRulesSection').then((module) => ({ default: module.ConversationRulesSection })));
 const ServiceStatusSection = lazy(() => import('./ServiceStatusSection').then((module) => ({ default: module.ServiceStatusSection })));
 const StorageSection = lazy(() => import('./StorageSection').then((module) => ({ default: module.StorageSection })));
 const sectionFallback = <div className="flex justify-center py-10"><Spinner /></div>;
@@ -209,6 +210,7 @@ function SettingsSectionBody({
         <VoiceInputSection settings={settings} onSaved={onSettingsChanged} onError={onError} onOpenPlugin={(id) => void onOpenPluginDetails(id)} />
       </div>}
       {section === 'titles' && <Suspense fallback={sectionFallback}><TitleRulesSection settings={settings} onSaved={onSettingsChanged} onError={onError} /></Suspense>}
+      {section === 'rules' && <Suspense fallback={sectionFallback}><ConversationRulesSection settings={settings} onSaved={onSettingsChanged} onError={onError} /></Suspense>}
       {section === 'files' && <FilesSettingsSection settings={settings} onSaved={onSettingsChanged} onError={onError} onDirtyChange={onFilesDirtyChange} onBusyChange={onBusyChange} />}
       {section === 'connection' && <ConnectionSection onLogout={onLogout} onOpenShares={() => void onSelectSection('shares')} />}
       {section === 'shares' && <SharesSection />}

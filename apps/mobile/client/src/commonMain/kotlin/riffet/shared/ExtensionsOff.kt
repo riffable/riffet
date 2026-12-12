@@ -14,11 +14,14 @@ import riffet.contracts.NativeBackendId
 object ExtensionsOff {
     const val MCP_PREFIX = "mcp:"
     const val SKILL_PREFIX = "skill:"
+    const val RULE_PREFIX = "rule:"
     private const val OWN_MCP = "riffet"
 
     fun mcp(name: String): String = MCP_PREFIX + name
 
     fun skill(name: String): String = SKILL_PREFIX + name
+
+    fun rule(id: String): String = RULE_PREFIX + id
 
     /** [value] without repeats, unknown shapes, and the `riffet` MCP. */
     fun clean(value: List<String>?): List<String> = value.orEmpty().filter(::valid).distinct()
@@ -26,6 +29,7 @@ object ExtensionsOff {
     private fun valid(item: String): Boolean = when {
         item.startsWith(MCP_PREFIX) -> item.length > MCP_PREFIX.length && item != mcp(OWN_MCP)
         item.startsWith(SKILL_PREFIX) -> item.length > SKILL_PREFIX.length
+        item.startsWith(RULE_PREFIX) -> item.length > RULE_PREFIX.length
         else -> false
     }
 

@@ -225,6 +225,8 @@ export interface NativeBackendHost {
   riffetMcp?: NativeRiffetMcpHost;
   /** What a standing conversation launches with and is told between turns (docs/ASSISTANT.md §4); absent in a bare test host. */
   standing?: NativeStandingHost;
+  /** Active workbench conversation rules block for post-compaction reinforcement; absent in a bare test host. */
+  conversationRulesText?(sessionId: string): string | undefined;
 }
 
 /**

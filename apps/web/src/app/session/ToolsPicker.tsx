@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { AGENT_CALL_TOOL_GROUP, SESSION_MESSAGE_TOOL_GROUP, TOOL_PICKER_BUDGET, type DeviceInfo, type LoadedExtensions, type NativeBackendId, type PluginDescriptor, type ServerInfo, type ToolGroupId } from '@contracts';
+import { AGENT_CALL_TOOL_GROUP, RULE_OFF_PREFIX, SESSION_MESSAGE_TOOL_GROUP, TOOL_PICKER_BUDGET, type DeviceInfo, type LoadedExtensions, type NativeBackendId, type PluginDescriptor, type ServerInfo, type ToolGroupId } from '@contracts';
 import type { IconComponent } from '@riffet/plugin-web';
-import { IconBot, IconCircleAlert, IconLaptop, IconMessagesSquare, IconPuzzle, IconRotateCw, IconServer, IconSmartphone, IconSparkle, IconWrench } from '@/components/icons';
+import { IconBot, IconCircleAlert, IconLaptop, IconListChecks, IconMessagesSquare, IconPuzzle, IconRotateCw, IconServer, IconSettings2, IconSmartphone, IconSparkle, IconWrench } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
@@ -23,6 +23,7 @@ const SERVER_PICK_KEY = 'riffet.tool-groups.servers';
 export const PROJECTLESS_PICK_SCOPE = '(projectless)';
 const DEVICE_PREFIX = 'device:';
 const SERVER_PREFIX = 'server:';
+const RULE_PREFIX = RULE_OFF_PREFIX;
 
 /** Whether a backend can have the tools injected at all; the picker is not offered otherwise. */
 export const offersRiffetTools = (capabilities?: { supportsRiffetTools?: boolean }) => capabilities?.supportsRiffetTools === true;
@@ -270,11 +271,24 @@ function extensionRows(listed: readonly string[] | undefined, off: readonly stri
  */
 export const ToolsPickerInMenu = createContext(false);
 
+export interface RulePickItem {
+  id: string;
+  name: string;
+  reason: string;
+}
+
+export interface RulePick {
+  items: readonly RulePickItem[];
+  off: readonly string[];
+  onChange: (next: string[]) => void;
+  onManage?: () => void;
+}
+
 /**
  * The plugin tools (the browser) and phones a conversation's agent may use (a phone's consent lives on the
  * phone, never here), and the MCP servers and skills it keeps. Riffet's own tools need no pick.
  */
-export function ToolsPicker({ value, onChange, extensions, agents, servers: allowServers = false, disabled, footnote, onError }: {
+export function ToolsPicker({ value, onChange, extensions, rules, agents, servers: allowServers = false, disabled, footnote, ruleFootnote, onError }: {
   value: readonly string[];
   onChange: (next: ToolGroupId[]) => void;
   /** The conversation's Agent can call other Agents (docs/AGENT-CALLS.md): offers letting it call any of them. */
@@ -283,16 +297,20 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
   servers?: boolean;
   /** Absent when the backend cannot switch extensions or the conversation has no project to read them from. */
   extensions?: ExtensionPick;
+  /** Workbench conversation rules matching the current session context. */
+  rules?: RulePick;
   disabled?: boolean;
   /** Shown under the rows once something is switched, for a change the running CLI does not have yet. */
   footnote?: string;
+  /** Shown under the rows when only conversation rules changed. */
+  ruleFootnote?: string;
   onError?: (message: string) => void;
 }) {
   const { t } = useLingui();
   const inMenu = useContext(ToolsPickerInMenu);
   const [open, setOpen] = useState(false);
-  // Whether something was switched since the menu opened; the footnote is about that change.
-  const [changed, setChanged] = useState(false);
+  // Whether launch settings vs rule-only settings changed since opening; drives the footnote shown.
+  const [changedKind, setChangedKind] = useState<'none' | 'rules' | 'launch'>('none');
   const picked = pickedGroups(value);
   const { phones } = useControllablePhones(value);
   const pluginGroups = usePluginToolGroups(value);
@@ -317,15 +335,25 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
     onChange(on ? [...kept, group] : kept);
   };
 
-  const off = extensions?.off ?? [];
+  const off = extensions?.off ?? rules?.off ?? [];
   const toggleExtension = (item: string, on: boolean) => {
     if (!extensions) return;
     extensions.onChange(on ? off.filter((entry) => entry !== item) : off.includes(item) ? [...off] : [...off, item]);
   };
+  const toggleRule = (id: string, on: boolean) => {
+    if (!rules) return;
+    const item = `${RULE_PREFIX}${id}`;
+    rules.onChange(on ? off.filter((entry) => entry !== item) : off.includes(item) ? [...off] : [...off, item]);
+  };
   const mcpRows = extensions?.toggles.mcp ? extensionRows(loaded.data?.mcp.map((entry) => entry.name), off, MCP_PREFIX) : [];
   const skillRows = extensions?.toggles.skills ? extensionRows(loaded.data?.skills.map((entry) => entry.name), off, SKILL_PREFIX) : [];
+  const ruleRows = rules?.items ?? [];
   const toolCount = new Map(loaded.data?.mcp.map((entry) => [entry.name, entry.tools] as const));
-  const offCount = off.filter((item) => (extensions?.toggles.mcp && item.startsWith(MCP_PREFIX)) || (extensions?.toggles.skills && item.startsWith(SKILL_PREFIX))).length;
+  const offCount = off.filter((item) => (
+    (extensions?.toggles.mcp && item.startsWith(MCP_PREFIX))
+    || (extensions?.toggles.skills && item.startsWith(SKILL_PREFIX))
+    || (ruleRows.some((rule) => `${RULE_PREFIX}${rule.id}` === item))
+  )).length;
 
   const label = t`技能与工具`;
   const rows = phones.map((device) => ({ id: phoneGroup(device.id), name: t`控制 ${device.name}`, offline: !device.online, icon: device.platform === 'mac' ? IconLaptop : IconSmartphone }));
@@ -342,9 +370,9 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
     + picked.filter((id) => pluginGroups.available.includes(id) || (agents && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP))).length;
   const n = offCount;
   // With switches and nothing changed, everything installed is on: 默认, not 未开启.
-  const summary = [count ? t`${count} 项` : '', offCount ? t`已关 ${n}` : ''].filter(Boolean).join(' · ') || (extensions ? t`默认` : t`未开启`);
-  const checkboxRow = (key: string, Icon: IconComponent, checked: boolean, name: string, onCheckedChange: (on: boolean) => void, trailing?: ReactNode) => (
-    <DropdownMenuCheckboxItem key={key} checked={checked} textValue={name} onCheckedChange={(on) => { setChanged(true); onCheckedChange(on); }} onSelect={(event) => event.preventDefault()}>
+  const summary = [count ? t`${count} 项` : '', offCount ? t`已关 ${n}` : ''].filter(Boolean).join(' · ') || (extensions || ruleRows.length ? t`默认` : t`未开启`);
+  const checkboxRow = (key: string, Icon: IconComponent, checked: boolean, name: string, onCheckedChange: (on: boolean) => void, trailing?: ReactNode, kind: 'launch' | 'rules' = 'launch') => (
+    <DropdownMenuCheckboxItem key={key} checked={checked} textValue={name} onCheckedChange={(on) => { setChangedKind((current) => current === 'launch' || kind === 'launch' ? 'launch' : 'rules'); onCheckedChange(on); }} onSelect={(event) => event.preventDefault()}>
       <Icon />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       {trailing}
@@ -375,7 +403,29 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
       }),
     },
     { key: 'skills', title: t`Skills`, rows: skillRows.map((name) => checkboxRow(`${SKILL_PREFIX}${name}`, IconSparkle, !off.includes(`${SKILL_PREFIX}${name}`), name, (on) => toggleExtension(`${SKILL_PREFIX}${name}`, !on))) },
+    {
+      key: 'rules',
+      title: t`对话规则`,
+      rows: ruleRows.length > 0 ? [
+        ...ruleRows.map((rule) => checkboxRow(
+          `${RULE_PREFIX}${rule.id}`,
+          IconListChecks,
+          !off.includes(`${RULE_PREFIX}${rule.id}`),
+          rule.name,
+          (on) => toggleRule(rule.id, !on),
+          note(rule.reason),
+          'rules',
+        )),
+        ...(rules?.onManage ? [
+          <DropdownMenuItem key="rules:manage" onSelect={() => rules.onManage?.()}>
+            <IconSettings2 />
+            <span className="text-fg-2">{t`管理规则…`}</span>
+          </DropdownMenuItem>,
+        ] : []),
+      ] : [],
+    },
   ].filter((section) => section.rows.length > 0);
+  const shownFootnote = changedKind === 'launch' ? footnote : changedKind === 'rules' ? ruleFootnote : undefined;
   const items = (
     <>
       {sections.map((section, index) => (
@@ -395,12 +445,12 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
           <span className="shrink-0 text-xs">{t`重试`}</span>
         </DropdownMenuItem>
       )}
-      {footnote && changed && (
+      {shownFootnote && (
         <>
           <DropdownMenuSeparator />
           <div className="flex items-start gap-2 px-3 py-2 text-xs text-fg-3 md:px-2 md:py-1.5 [&_svg]:mt-px [&_svg]:size-3.5 [&_svg]:shrink-0">
             <IconRotateCw />
-            <span>{footnote}</span>
+            <span>{shownFootnote}</span>
           </div>
         </>
       )}
@@ -409,13 +459,13 @@ export function ToolsPicker({ value, onChange, extensions, agents, servers: allo
   if (inMenu) {
     // Says what is on only when something differs from the default.
     return (
-      <MenuSub icon={<IconPuzzle />} label={label} value={count || offCount ? summary : undefined} disabled={disabled} onOpenChange={(next) => { setOpen(next); if (next) { setChanged(false); load(); } }} className="w-[min(22rem,calc(100vw-24px))]">
+      <MenuSub icon={<IconPuzzle />} label={label} value={count || offCount ? summary : undefined} disabled={disabled} onOpenChange={(next) => { setOpen(next); if (next) { setChangedKind('none'); load(); } }} className="w-[min(22rem,calc(100vw-24px))]">
         {items}
       </MenuSub>
     );
   }
   return (
-    <DropdownMenu open={open} onOpenChange={(next) => { setOpen(next); if (next) { setChanged(false); load(); } }}>
+    <DropdownMenu open={open} onOpenChange={(next) => { setOpen(next); if (next) { setChangedKind('none'); load(); } }}>
       <Tip label={label}>
         <DropdownMenuTrigger
           aria-label={label}

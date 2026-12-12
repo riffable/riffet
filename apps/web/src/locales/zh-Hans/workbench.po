@@ -3261,6 +3261,10 @@ msgstr "要增加或更正，直接告诉「{displayName}」"
 msgid "覆盖保存"
 msgstr "覆盖保存"
 
+#: src/app/SessionInfo.tsx
+msgid "规则"
+msgstr "规则"
+
 #: src/app/team/MemberMemory.tsx
 msgid "记下的事"
 msgstr "记下的事"

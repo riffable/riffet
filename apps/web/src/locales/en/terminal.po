@@ -97,6 +97,10 @@ msgstr "Next match"
 msgid "下一条消息生效"
 msgstr "Applies on next message"
 
+#: src/app/terminal/nativeComposerControls.tsx
+msgid "下条消息生效"
+msgstr "Applies on the next message"
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "下次启动时生效"
 msgstr "Applies on next start"

@@ -97,6 +97,7 @@ export interface NativeBackendServiceOptions {
   /** Standing conversations (docs/ASSISTANT.md §4), handed to drivers through the host. */
   standing?: NativeStandingHost;
   prepareContextInput?: (run: Run) => Promise<NativeRunInput>;
+  conversationRulesText?: (sessionId: string) => string | undefined;
 }
 
 /** Routes native operations to provider adapters and owns their watches and run write fence. */
@@ -187,6 +188,7 @@ export class NativeBackendService {
       withSessionLock: (sessionId, operation) => options.runtime.withSession(sessionId, () => Promise.resolve(operation())),
       ...(options.riffetMcp ? { riffetMcp: options.riffetMcp } : {}),
       ...(options.standing ? { standing: options.standing } : {}),
+      ...(options.conversationRulesText ? { conversationRulesText: options.conversationRulesText } : {}),
       withDetachedSessionLock: (sessionId, operation) => options.runtime.withDetachedSession(sessionId, () => Promise.resolve(operation())),
     };
     this.catalog = new BackendCatalog(options.registry, this.host, { profiles: options.profiles, defaultProfileId: options.defaultProfileId }, session => this.resolveSync(session).profile);

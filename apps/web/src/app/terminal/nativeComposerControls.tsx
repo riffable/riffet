@@ -13,8 +13,9 @@ import { modelUsageAliases, type Choice } from '../session/model';
 import { ModelPicker, type ModelProviderChoices } from '../session/ModelPicker';
 import { ApprovalPicker, ApprovalSummary } from '../session/ApprovalPicker';
 import { PROJECTLESS_PICK_SCOPE, ToolsPicker, offersExtensionToggles, offersRiffetTools, rememberServerGroups, serverGroups, useControllablePhones, useExtensionsOffered, useLinkableServers, usePluginToolGroups } from '../session/ToolsPicker';
+import { useMatchedConversationRules } from '../session/conversationRules';
 import type { AgentMentionSource } from '../session/agentMentions';
-import { useCatalog, useLists, useStores } from '../state/stores';
+import { useCatalog, useLists, useSettings, useStores } from '../state/stores';
 
 const NO_TOOL_GROUPS: ToolGroupId[] = [];
 const NO_EXTENSIONS_OFF: string[] = [];
@@ -286,7 +287,29 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   // A called conversation cannot call further (docs/AGENT-CALLS.md §3).
   const callsOffered = session.origin?.kind !== 'call' && offersRiffetTools(backendCapabilities);
   const serverId = serverOfObject(session.id) ?? serverOfObject(session.projectId);
-  const { catalog: catalogStore } = useStores();
+  const { catalog: catalogStore, nav } = useStores();
+  const projects = useLists((state) => state.projects);
+  const nativeBackendDefaults = useSettings((state) => state.nativeBackendDefaults);
+  const conversationRules = useSettings((state) => state.conversationRules);
+  const ruleContext = useMemo(() => {
+    const project = projects.find((item) => item.id === session.projectId);
+    const originProject = project?.worktree ? projects.find((item) => item.id === project.worktree?.originProjectId) : undefined;
+    const effectiveModel = nativeBackendDefaults?.[backendId]?.model;
+    return {
+      ...(project ? { project } : {}),
+      ...(originProject ? { originProject } : {}),
+      ...(effectiveModel ? { effectiveModel } : {}),
+    };
+  }, [projects, session.projectId, nativeBackendDefaults, backendId]);
+  const { matched: matchedRules } = useMatchedConversationRules(
+    conversationRules,
+    { ...session, backendId },
+    ruleContext,
+    !archived && !remoteSession,
+  );
+  const rulesPick = useMemo(() => (matchedRules.length > 0
+    ? { items: matchedRules, off: extensionsOffValue, onChange: changeExtensionsOff, onManage: () => nav.openSettings('rules') }
+    : undefined), [matchedRules, extensionsOffValue, changeExtensionsOff, nav]);
   const catalogBackends = useCatalog((state) => serverId ? state.remoteBackends[serverId] : state.backends);
   useEffect(() => {
     if (callsOffered && serverId) void catalogStore.loadRemote(serverId);
@@ -296,9 +319,9 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
     () => callsOffered && catalogBackends ? { projectId: session.projectId, serverId, backends: catalogBackends, members: teamMembers, ...(session.agentMemberId ? { currentMemberId: session.agentMemberId } : {}) } : undefined,
     [callsOffered, session.projectId, serverId, catalogBackends, teamMembers, session.agentMemberId],
   );
-  const toolsPicker = useMemo(() => (!archived && (phonesOffered || extensionsOffered || callsOffered)
-    ? <ToolsPicker value={toolGroupsValue} onChange={changeToolGroups} extensions={extensionPick} agents={callsOffered} servers={!remoteSession} onError={onError} footnote={toolsFootnote} />
-    : undefined), [archived, phonesOffered, extensionsOffered, callsOffered, extensionPick, remoteSession, toolGroupsValue, changeToolGroups, onError, toolsFootnote]);
+  const toolsPicker = useMemo(() => (!archived && (phonesOffered || extensionsOffered || callsOffered || matchedRules.length > 0)
+    ? <ToolsPicker value={toolGroupsValue} onChange={changeToolGroups} extensions={extensionPick} rules={rulesPick} agents={callsOffered} servers={!remoteSession} onError={onError} footnote={toolsFootnote} ruleFootnote={session.terminalId || session.nativeSessionId ? t`下条消息生效` : undefined} />
+    : undefined), [archived, phonesOffered, extensionsOffered, callsOffered, matchedRules.length, extensionPick, rulesPick, remoteSession, toolGroupsValue, changeToolGroups, onError, toolsFootnote, session.terminalId, session.nativeSessionId, t]);
   const modelPicker = useMemo(() => (backendCapabilities?.supportsModelSelection
     ? <NativeModelPicker session={session} serverId={serverId} catalog={catalog} continuations={continuations} profiles={profiles} providerLabel={providerLabel} modelFallback={modelFallback} loading={catalogLoading && !catalog.length} refreshing={catalogLoading} catalogError={catalogError} disabled={pickersBlocked} {...(pickerBlocked ? { blockedReason: pickerBlocked } : {})} onError={onError} onSessionChanged={onSessionChanged} onSwitchingChange={onSwitchingModel} onRememberModel={onRememberModel} refreshCatalog={onRetryCatalog} />
     : undefined), [backendCapabilities?.supportsModelSelection, session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, pickersBlocked, pickerBlocked, onError, onSessionChanged, onSwitchingModel, onRememberModel, onRetryCatalog]);
