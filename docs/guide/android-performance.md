@@ -160,7 +160,7 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
-- §2.3 首次显示 Mermaid 图表时，已等列表停稳并异步启动 WebView。真机仍观察到主线程 138.89 ms 长帧，包含创建视图和首绘，见[长会话追踪](android/measurement.md#长会话中的-webview)。
+- §2.3 首次显示 Mermaid 图表时，已等列表停稳并异步启动 WebView。将生成页正文交给 WebView 请求线程后，在首次停留图表的对照中仍观察到主线程 63.21 ms 长帧，包含视图创建与首绘。见[图表复测](android/measurement.md#复测图表文档传递)。
 
 - §2.2：斜杠菜单、项目选择面板、助理面板、配置选择器用 `Column + verticalScroll` 一次组合全部条目（`SlashMenu.kt`、`ProjectPickerSheet.kt`、`AssistantSheets.kt`、`ConfigPickers.kt`、`ToolsPicker.kt`）。
 - §2.1：`CodeBlock` 与 `CodeLines` 在组合里高亮，上限 20 万字符（`TimelinePrimitives.kt`、`SyntaxHighlight.kt` 的 `MAX_HIGHLIGHT_CHARS`）。

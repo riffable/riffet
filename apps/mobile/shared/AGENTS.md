@@ -40,7 +40,7 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 
 ## 排障
 
-- 转录滑过公式或图表时出现长帧，查 `WebViewChromium.init` 是否落在手势内。文档准备完成后仍要经 `SettledPreview` 核对窗口可见性和滚动状态，避免预取行直接创建 WebView。
+- 转录滑过公式或图表时出现长帧，查 `WebViewChromium.init` 是否落在手势内。文档准备完成后仍要经 `SettledPreview` 核对窗口可见性和滚动状态，避免预取行直接创建 WebView。生成的图表页只把短地址交给主线程，正文在 WebView 请求线程编码。只响应当前文档的主框架 GET，子框架保留原来的 sandbox 和 CSP。
 
 - Codex 的 `sandbox:/…` 文件链接由 `src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt#markdownLinkTarget` 提取绝对路径，再按会话项目打开。`sandbox://主机/…` 不交给系统打开。
 - 子树被意外重建或行高在稳定后变化：按 `apps/mobile/AGENTS.md` 的排查方法打开 `RiffetLifecycle` 日志。
