@@ -76,7 +76,7 @@
         "approval-allow": { "status": "pass" },
         "approval-cancel": { "status": "pass" },
         "question-answer": { "status": "pass" },
-        "mode-switch": { "status": "not-applicable", "note": "supportsModeSelection is false for codex flavor" },
+        "mode-switch": { "status": "pass" },
         "steer-valid": { "status": "pass" },
         "steer-stale": { "status": "pass" },
         "busy-queue": { "status": "pass" },

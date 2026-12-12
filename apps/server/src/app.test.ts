@@ -2102,7 +2102,7 @@ describe('app route surface after ACP removal', () => {
     expect(emptyModelSession.statusCode).toBe(200);
     expect(emptyModelSession.json()).toMatchObject({ backendId: 'codex', backendProfileId: 'team', model: 'team-model' });
 
-    const unsupportedMode = await call('POST', '/api/sessions', { projectId, kind: 'native', backendId: 'codex', backendProfileId: 'team', mode: 'plan' });
+    const unsupportedMode = await call('POST', '/api/sessions', { projectId, kind: 'native', backendId: 'claude', mode: 'plan' });
     expect(unsupportedMode.statusCode).toBe(400);
     expect((unsupportedMode.json() as { error: { code: string } }).error.code).toBe('NATIVE_MODE_UNSUPPORTED');
     const traex = await call('POST', '/api/sessions', { projectId, kind: 'native', backendId: 'traex' });
