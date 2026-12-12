@@ -28,6 +28,8 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -48,6 +50,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalDensity
@@ -1276,11 +1279,16 @@ internal fun Workbench(
                     if (!covering) SmallWindowHome(store, list.sessions, onOpenSession = openSession)
                 } else CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !overTabs)) {
                     val activeTabs = riffet.ui.theme.visualWorkActive()
-                    LaunchedEffect(activeTabs, tabPager) {
+                    val ime = WindowInsets.ime
+                    val density = LocalDensity.current
+                    LaunchedEffect(activeTabs, tabPager, ime, density) {
                         if (!activeTabs) return@LaunchedEffect
                         while (warmRadius < HomeTab.entries.lastIndex) {
                             delay(riffet.contracts.ANDROID_TAB_WARM_INTERVAL_MS.toLong())
-                            androidx.compose.runtime.snapshotFlow { tabPager.isScrollInProgress }.first { !it }
+                            androidx.compose.runtime.snapshotFlow {
+                                !tabPager.isScrollInProgress && !navigation.drawerOpen &&
+                                    !navigation.detailsOpen && ime.getBottom(density) == 0
+                            }.first { it }
                             warmRadius++
                         }
                     }
@@ -1333,6 +1341,7 @@ internal fun Workbench(
                                     derivedStateOf { kotlin.math.abs(tabPager.currentPage + tabPager.currentPageOffsetFraction - page) < 1f }
                                 }
                                 Box(Modifier.fillMaxSize().padding(tabInsets)
+                                    .drawWithContent { if (inView) drawContent() }
                                     .focusProperties { canFocus = active.value }
                                     .semantics { if (!active.value) hideFromAccessibility() }) {
                                     CompositionLocalProvider(LocalPageActive provides active.value, LocalPageInView provides (!coveredOrHidden.value && inView)) {

@@ -95,7 +95,7 @@ debug 构建可调试，代码大多解释执行，帧时是 release 的数倍�
 
 ### 2.11 隐藏的页面不跟着变
 
-工作台启动时，页签按 `ANDROID_TAB_WARM_INTERVAL_MS` 逐步扩大保留范围。预热在工作台可见、窗口获得焦点且横向滚动停止后推进。已预热的标签页和压在下面的页面保持组合（返回时不重建），所以它们读的高频状态要在看不见时停下：列表这类每秒变几次的流用 `collectAsStateWhileShown`（`VisualWork.kt`），看不见时最多每 `ANDROID_HIDDEN_LIST_REFRESH_MS` 取一次，回到可见时立即取最新；在布局阶段读 insets 的修饰符，页面不活跃时保持上一次的值（`KeyboardPadding.kt`）。交给子组件的修饰符要在输入不变时保持同一个实例，`layout {}` 每次调用都是新的，会让接收方无法跳过重组（`SystemBarsCover.kt`）。
+工作台启动时，页签按 `ANDROID_TAB_WARM_INTERVAL_MS` 逐步扩大保留范围。工作台可见、窗口获得焦点、横向滚动停止且键盘和侧栏收起后才扩大范围。未露出的会话列表逐帧扩大首屏测量高度，设置按分组排版。页签进入视口或被选中就展示全部内容，随后保持完整布局。预热进度和滚动位置一同保存。已预热的标签页和压在下面的页面保持组合（返回时不重建），所以它们读的高频状态要在看不见时停下：列表这类每秒变几次的流用 `collectAsStateWhileShown`（`VisualWork.kt`），看不见时最多每 `ANDROID_HIDDEN_LIST_REFRESH_MS` 取一次，回到可见时立即取最新；在布局阶段读 insets 的修饰符，页面不活跃时保持上一次的值（`KeyboardPadding.kt`）。交给子组件的修饰符要在输入不变时保持同一个实例，`layout {}` 每次调用都是新的，会让接收方无法跳过重组（`SystemBarsCover.kt`）。
 
 - 会话里每 0.25 秒一次列表更新：隐藏的会话列表和新会话页每次都重组，主线程 377 ms / 8 秒；改后 150 ms。列表可见时 1088 ms、32 帧超过 8 ms，改后 538 ms、1 帧。
 
@@ -165,7 +165,7 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
-- §2.3 静态 Mermaid 成图后释放 WebView，首次使用仍有 Chromium 主线程初始化开销。交互预览与图表回退路径仍会触发 WebView 硬件绘制。低端机冷启动与隐藏页签预热仍超过预算。见[分场景复测](android/measurement.md#静态图表与启动复测)。
+- §2.3 静态 Mermaid 成图后释放 WebView，首次使用仍有 Chromium 主线程初始化开销。交互预览与图表回退路径仍会触发 WebView 硬件绘制。低端机冷启动与隐藏页签预热仍超过预算。见[图表复测](android/measurement.md#静态图表与启动复测)和[首帧与页签预热](android/measurement.md#首帧与页签预热)。
 
 - §2.2：斜杠菜单、项目选择面板、助理面板、配置选择器用 `Column + verticalScroll` 一次组合全部条目（`SlashMenu.kt`、`ProjectPickerSheet.kt`、`AssistantSheets.kt`、`ConfigPickers.kt`、`ToolsPicker.kt`）。
 - §2.8：服务端截断 diff 时旧文本先用完 16 KB 预算，新文本被截成空（`apps/server/src/timeline/budget.ts` 的 `clipped`），折叠行上的增删统计在读者打开前是错的；Web 与 iPhone 同样受影响。

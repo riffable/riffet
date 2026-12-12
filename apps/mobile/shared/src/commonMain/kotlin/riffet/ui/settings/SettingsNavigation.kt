@@ -3,6 +3,7 @@ package riffet.ui.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import riffet.ui.theme.rememberTabWarmup
 import androidx.compose.ui.graphics.vector.ImageVector
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -123,7 +124,9 @@ internal fun SectionList(
         ?: themes.firstOrNull { it.id == themeId }?.name ?: themes.first().name
     val deviceAllowed by DeviceControl.allowed.collectAsState()
     val hasTeam = riffet.ui.app.LocalHasTeam.current
-    SettingsSection.entries.filter { it.available }.groupBy { it.group }.forEach { (group, sections) ->
+    val groups = SettingsSection.entries.filter { it.available }.groupBy { it.group }
+    val ready = rememberTabWarmup(groups.size, immediate = tablet || openChoice != null)
+    groups.entries.take(ready).forEach { (group, sections) ->
         val title = stringResource(group.title)
         val serverLabel = server.takeIf { group.server && connected && it.isNotEmpty() }
         val rows: @Composable () -> Unit = {

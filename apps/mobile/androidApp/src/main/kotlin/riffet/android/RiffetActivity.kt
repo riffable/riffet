@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import androidx.core.view.WindowCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -131,8 +132,9 @@ class RiffetActivity : RiffetLocalizedActivity() {
                 // palette only if the delayed progress mark actually becomes visible.
                 var slow by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { delay(SLOW_RESTORE_MILLIS); slow = true }
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AnimatedVisibility(visible = slow, enter = fadeIn()) {
+                if (slow) Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val visible = remember { MutableTransitionState(false).apply { targetState = true } }
+                    AnimatedVisibility(visibleState = visible, enter = fadeIn()) {
                         RiffetTheme {
                             val colors = LocalRiffetColors.current
                             LiveBrandMark(fg = colors.fg, accent = colors.accent, style = LiveBrandStyle.Run, modifier = Modifier.size(48.dp))

@@ -73,10 +73,12 @@ fun sessionListContent(
     openSessionId: String? = null,
 ): SessionListContent {
     val archived = filter == SessionFilter.ARCHIVED
-    val live = sidebarOwners(projects, sessions, showArchived = false).keys
-    val owner = sidebarOwners(projects, sessions, showArchived = true)
+    // Both layouts already exclude archived projects and sessions in the normal view.
+    // Only the archive needs to subtract live rows, and only a project scope needs owners.
+    val exclude = if (archived) sidebarOwners(projects, sessions, showArchived = false).keys else emptySet()
+    val owner = if (scope != null) sidebarOwners(projects, sessions, showArchived = true) else emptyMap()
     fun keep(session: Session): Boolean =
-        (session.id in live) != archived &&
+        session.id !in exclude &&
             (scope == null || owner[session.id] == scope) &&
             when (filter) {
                 SessionFilter.RUNNING -> isActiveSession(session)

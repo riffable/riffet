@@ -21,7 +21,7 @@ import androidx.compose.runtime.setValue
 import riffet.ui.design.riffetMaterialSource
 import riffet.ui.design.RiffetMaterialSourceContent
 import riffet.ui.app.LocalTabContentBottomPadding
-import riffet.ui.theme.LocalPageActive
+import riffet.ui.theme.warmTabViewport
 
 import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.animation.AnimatedVisibility
@@ -164,6 +164,7 @@ import riffet_mobile.shared.generated.resources.*
 import riffet.ui.design.agentMarkTint
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+
 import riffet.ui.design.SearchReveal
 import riffet.ui.design.rememberScrollSnapshot
 import riffet.ui.design.rememberSearchRevealState
@@ -701,7 +702,8 @@ fun SessionList(
             RiffetMaterialSourceContent {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().nestedScroll(searchReveal.connection)
+                    // Sidebar and search can open directly at a saved row.
+                    modifier = Modifier.fillMaxSize().warmTabViewport(immediate = sidebar || searchActive).nestedScroll(searchReveal.connection)
                         .riffetMaterialSource(key = listState, enabled = riffet.ui.app.pageShowsGlass),
                     contentPadding = PaddingValues(top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + designMetrics.controlInset + LocalTabContentBottomPadding.current),
                 ) {

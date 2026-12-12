@@ -41,6 +41,8 @@ class RiffetNotifier(private val rawContext: Context) {
     private class Posted(val recordedAt: Long, val expiresAt: Long?, val render: () -> Notification.Builder)
     private val posted = mutableMapOf<Pair<String, Int>, Posted>()
 
+    private var channelLocales = context.resources.configuration.locales
+
     init {
         refreshChannels()
         // Downloads report on their own in-app page now; drop the channel older builds created.
@@ -66,7 +68,12 @@ class RiffetNotifier(private val rawContext: Context) {
     /** Refresh only notifications still visible, preserving their timestamps and expiration. */
     @Synchronized
     fun refreshLanguage() {
-        refreshChannels()
+        val locales = context.resources.configuration.locales
+        if (locales != channelLocales) {
+            refreshChannels()
+            channelLocales = locales
+        }
+        if (posted.isEmpty()) return
         val visible = manager.activeNotifications.associateBy { it.tag to it.id }
         val now = SystemClock.elapsedRealtime()
         // A just-enqueued notification may not be visible yet; the application retries once.
