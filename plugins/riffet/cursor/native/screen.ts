@@ -113,7 +113,10 @@ function statusLine(tail: readonly string[]): number {
   if (error >= 2 && WORKSPACE_LINE.test(tail[error - 1]!) && !/^\s*→/.test(tail[error - 2]!)
     && tail.slice(Math.max(0, error - 8), error - 2).some(line => PROMPT_BAR.test(line))) return error - 2;
   for (let index = tail.length - 2; index >= 0; index -= 1) {
-    if (WORKSPACE_LINE.test(tail[index + 1]!) && !/^\s*→/.test(tail[index]!)) return index;
+    // A real workspace footer never sits above the live `→` prompt bar (e.g. a wrapped `/compact`
+    // or `/path` line in the transcript above a slash command menu).
+    if (WORKSPACE_LINE.test(tail[index + 1]!) && !/^\s*→/.test(tail[index]!)
+      && !tail.slice(index + 2).some(line => PROMPT_BAR.test(line))) return index;
   }
   return -1;
 }
@@ -206,9 +209,9 @@ function layout(grid: CellGrid): CursorLayout {
   if (cached) return cached;
   const tail = tailRows(grid);
   const lines = tail.map(row => row.text);
-  const status = statusLine(lines);
   const exitArmed = EXIT_HINT.test(lines.at(-1) ?? '');
-  const menu = status < 0 && !exitArmed ? commandMenu(lines) : -1;
+  const menu = !exitArmed ? commandMenu(lines) : -1;
+  const status = menu >= 0 ? -1 : statusLine(lines);
   const afterComposer = exitArmed ? tail.length - 1 : menu >= 0 ? menu : status;
   const floor = Math.max(0, afterComposer - 6);
   const bar = afterComposer < 0 ? -1 : tail.slice(floor, afterComposer).findLastIndex(row => PROMPT_BAR.test(row.text));

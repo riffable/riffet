@@ -773,6 +773,24 @@ describe('screen status', () => {
     const menu = readLegacyCursorSurface(['  earlier output', '', '  → /summarize', '', '', '   → /summarize                Summarize the conversation to reduce context', '     /sdk                      Guide users building apps'].join('\n'));
     expect(menu.state).toEqual({ phase: 'idle', footer: false });
     expect(menu.barLines).toEqual(['  → /summarize']);
+    expect(menu.selectedCommand).toBe('/summarize');
+    // Transcript prose wrapping onto a `/...` or `~` line above the prompt must not shadow the command menu as a workspace footer.
+    const menuAfterSlashProse = readLegacyCursorSurface([
+      '  • 验证：全通；含新增 Claude',
+      '    /compact 在途推帧 + 心跳自愈用例',
+      '  │ 当前本机运行中的服务端仍是旧产物',
+      '',
+      '  → /summarize',
+      '',
+      '',
+      '   → /summarize                Summarize the conversation to reduce context',
+      '     /sdk                      Guide users building apps',
+    ].join('\n'));
+    expect(menuAfterSlashProse.state).toEqual({ phase: 'idle', footer: false });
+    expect(menuAfterSlashProse.barLines).toEqual(['  → /summarize']);
+    expect(menuAfterSlashProse.selectedCommand).toBe('/summarize');
+    // Even without a command menu, a `/...` prose line above the prompt bar is never a workspace footer.
+    expect(parseScreen(['  earlier output', '    /compact note', '  → fix the tests'].join('\n'))).toEqual({ phase: 'attention', footer: false });
     // One command-like line under an ordinary draft is not the menu.
     expect(parseScreen(['  → fix the tests', '', '     /sdk                      Guide users building apps'].join('\n'))).toEqual({ phase: 'attention', footer: false });
     // The box a skipped shell approval opens has the prompt bar's arrow and busy hint but no footer.
