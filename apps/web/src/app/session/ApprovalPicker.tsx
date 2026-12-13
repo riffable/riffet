@@ -155,11 +155,11 @@ export function PermissionGlyph({ tier, iconStyle, className, ...props }: SVGPro
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.25}
+      strokeWidth={1.5}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      className={cn('lucide shrink-0', className)}
+      className={cn('shrink-0', className)}
       {...props}
     >
       {GLYPH_PATHS[resolved][tier]}

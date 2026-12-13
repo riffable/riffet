@@ -1,5 +1,16 @@
-import type { LucideIcon, LucideProps } from 'lucide-react';
-import { ArrowRight, Check, QrCode, ChevronDown, CircleAlert, CircleCheck, Info, LoaderCircle, RefreshCw, RotateCcw, TriangleAlert, X } from 'lucide-react';
+import { createElement, type SVGProps } from 'react';
+import Alert02Icon from '@hugeicons/core-free-icons/Alert02Icon';
+import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
+import ArrowRight02Icon from '@hugeicons/core-free-icons/ArrowRight02Icon';
+import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
+import CheckmarkCircle02Icon from '@hugeicons/core-free-icons/CheckmarkCircle02Icon';
+import ChevronDownIcon from '@hugeicons/core-free-icons/ChevronDownIcon';
+import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
+import Loading02Icon from '@hugeicons/core-free-icons/Loading02Icon';
+import QrCodeIcon from '@hugeicons/core-free-icons/QrCodeIcon';
+import RefreshCwIcon from '@hugeicons/core-free-icons/RefreshCwIcon';
+import RotateCcwIcon from '@hugeicons/core-free-icons/RotateCcwIcon';
+import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
 
 /**
  * The icon wrappers, and the few glyphs the page needs before the workbench chunk arrives: the
@@ -7,43 +18,66 @@ import { ArrowRight, Check, QrCode, ChevronDown, CircleAlert, CircleCheck, Info,
  * Everything else lives in `icons.tsx`, which re-exports these, so it loads with the workbench.
  * A glyph from there used by one of these early modules pulls that whole file back into the entry.
  */
-export type IconProps = LucideProps;
+export type IconProps = SVGProps<SVGSVGElement> & {
+  size?: string | number | undefined;
+};
 
-/**
- * The drawn stroke, in screen pixels at every size: `.lucide *` in index.css sets
- * `vector-effect: non-scaling-stroke`, so a 14px glyph and a 20px one carry the same line as the
- * text beside them instead of a line that thins as the glyph shrinks.
- */
-const STROKE_WIDTH = 1.1;
+/** Hugeicons' `[tag, attrs][]` node list on a 24×24 grid. */
+export type IconGlyph = readonly (readonly [string, Readonly<Record<string, string | number>>])[];
 
-/**
- * Wraps a lucide glyph. Deliberately sets no `size`/inline width or height: call sites size
- * icons with Tailwind (`size-*` / `[&_svg]:size-*`). Only strokeWidth has a default, and it
- * stays overridable per call site.
- */
-export function icon(Lucide: LucideIcon) {
-  return function Icon({ strokeWidth = STROKE_WIDTH, ...props }: IconProps) {
-    return <Lucide strokeWidth={strokeWidth} {...props} />;
+function renderGlyph(glyph: IconGlyph, strokeWidth: string | number | undefined) {
+  return glyph.map(([tag, attrs], index) => {
+    const key = attrs.key ?? index;
+    if (strokeWidth === undefined || (attrs.stroke === undefined && attrs.strokeWidth === undefined)) {
+      return createElement(tag, { ...attrs, key });
+    }
+    return createElement(tag, { ...attrs, key, strokeWidth });
+  });
+}
+
+function makeIcon(glyph: IconGlyph, defaultFill: string) {
+  return function Icon({ size, strokeWidth, fill = defaultFill, 'aria-hidden': ariaHidden, ...props }: IconProps) {
+    const labelled = Boolean(props['aria-label'] || props['aria-labelledby']);
+    const hidden = ariaHidden ?? (labelled ? undefined : true);
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width={size ?? 24}
+        height={size ?? 24}
+        viewBox="0 0 24 24"
+        fill={fill}
+        aria-hidden={hidden}
+        {...props}
+      >
+        {renderGlyph(glyph, strokeWidth)}
+      </svg>
+    );
   };
+}
+
+/**
+ * Wraps a Hugeicons glyph with its native 1.5 stroke on a 24×24 viewBox.
+ * Call sites size icons with Tailwind (`size-*` / `[&_svg]:size-*`); `strokeWidth` stays overridable.
+ */
+export function icon(glyph: IconGlyph) {
+  return makeIcon(glyph, 'none');
 }
 
 /** The same outline, filled in: something is on (saved, starred, fast) or it is a transport control (play, stop). */
-export function filled(Lucide: LucideIcon) {
-  return function Icon({ strokeWidth = STROKE_WIDTH, ...props }: IconProps) {
-    return <Lucide strokeWidth={strokeWidth} fill="currentColor" {...props} />;
-  };
+export function filled(glyph: IconGlyph) {
+  return makeIcon(glyph, 'currentColor');
 }
 
-export const IconArrowRight = icon(ArrowRight);
-export const IconCheck = icon(Check);
-export const IconChevronDown = icon(ChevronDown);
-export const IconCircleAlert = icon(CircleAlert);
-export const IconCircleCheck = icon(CircleCheck);
-export const IconInfo = icon(Info);
-export const IconLoaderCircle = icon(LoaderCircle);
-export const IconRefreshCw = icon(RefreshCw);
-export const IconRotateCcw = icon(RotateCcw);
-export const IconTriangleAlert = icon(TriangleAlert);
-export const IconX = icon(X);
+export const IconArrowRight = icon(ArrowRight02Icon);
+export const IconCheck = icon(Tick02Icon);
+export const IconChevronDown = icon(ChevronDownIcon);
+export const IconCircleAlert = icon(AlertCircleIcon);
+export const IconCircleCheck = icon(CheckmarkCircle02Icon);
+export const IconInfo = icon(InformationCircleIcon);
+export const IconLoaderCircle = icon(Loading02Icon);
+export const IconRefreshCw = icon(RefreshCwIcon);
+export const IconRotateCcw = icon(RotateCcwIcon);
+export const IconTriangleAlert = icon(Alert02Icon);
+export const IconX = icon(Cancel01Icon);
 /** Pairing by QR code; here because the sign-in screen offers it. */
-export const IconQrCode = icon(QrCode);
+export const IconQrCode = icon(QrCodeIcon);

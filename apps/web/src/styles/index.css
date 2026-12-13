@@ -1047,11 +1047,6 @@ html:root {
   #root {
     height: 100%;
   }
-  /* Icons keep one drawn stroke at every size (see `icons-base.tsx`): the width is in screen
-     pixels, so a small glyph is not a thinner one. */
-  .lucide * {
-    vector-effect: non-scaling-stroke;
-  }
   html {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;

@@ -383,8 +383,8 @@ msgid "5xx 服务器"
 msgstr "5xx server errors"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.1px 恒定描边。"
-msgstr "7 distinct semantic tiers across 4 selectable styles, defaulting to Shield, with a constant 1.1px stroke."
+msgid "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，24 格 1.5 描边。"
+msgstr "7 distinct semantic tiers across 4 selectable styles, defaulting to Shield, with a 1.5 stroke on a 24 grid."
 
 #: src/app/settings/StorageSection.tsx
 msgid "7 天未活动的会话清空，打开时重建"
@@ -2692,8 +2692,8 @@ msgid "半选"
 msgstr "Indeterminate"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "单一图形族 Lucide，单一线宽：描边 1.1px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。"
-msgstr "One family, Lucide, and one stroke: 1.1px, held constant at every size by non-scaling-stroke. Colour is inherited from the text of the row."
+msgid "单一图形族 Hugeicons，24 格原生 1.5 描边；颜色继承所在行的文字色。"
+msgstr "One family, Hugeicons, with its native 1.5 stroke on a 24 grid. Colour is inherited from the text of the row."
 
 #: src/app/design/android/StylesChapter.tsx
 msgid "单位 dp。读自 mobile-styles.ts，与生成到 Kotlin 的是同一份；各风格取值相同的行颜色变淡。主题可以在上下限内覆盖。"
@@ -8258,8 +8258,8 @@ msgid "界面"
 msgstr "Interface"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.1px。"
-msgstr "The interface uses 12, 14, 16 and 18. At larger sizes the stroke stays 1.1px."
+msgid "界面使用 12、14、16、18 四档，描边随 24 格等比缩放。"
+msgstr "The interface uses 12, 14, 16 and 18, with strokes scaling proportionally on the 24 grid."
 
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/settings/AppearanceSections.tsx

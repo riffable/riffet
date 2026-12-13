@@ -7,7 +7,7 @@ import { pluginIcon } from './icons';
 
 /**
  * The icon a plugin view declares as `icon.svg` (`VIEW_ICON_ROUTE`). Only the geometry is kept, from a short list
- * of shapes and attributes, and drawn as a 24×24 outline with the app's own stroke (`.lucide`, 1.25px at any size)
+ * of shapes and attributes, and drawn as a 24×24 outline with the app's own native stroke (1.5 on a 24 grid)
  * in the text colour: the file is never inserted as markup, and a plugin's glyph sits among the app's own.
  * Outlines are kept in local storage so the sidebar draws them on the first frame; the server revalidates them.
  */
@@ -114,7 +114,7 @@ export function viewIcon(view: { id: string; icon: PluginIconName; iconSvg?: boo
       // Until the first read answers, an empty glyph holds the slot so the fallback does not flash.
       if (shapes === null) return <Fallback className={className} />;
       return (
-        <svg xmlns="http://www.w3.org/2000/svg" width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cn('lucide', className)}>
+        <svg xmlns="http://www.w3.org/2000/svg" width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cn(className)}>
           {shapes?.map(([tag, attributes], index) => createElement(tag, { key: index, ...attributes }))}
         </svg>
       );

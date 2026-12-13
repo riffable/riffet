@@ -381,7 +381,7 @@ msgid "5xx 服务器"
 msgstr ""
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.1px 恒定描边。"
+msgid "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，24 格 1.5 描边。"
 msgstr ""
 
 #: src/app/settings/StorageSection.tsx
@@ -2690,7 +2690,7 @@ msgid "半选"
 msgstr ""
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "单一图形族 Lucide，单一线宽：描边 1.1px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。"
+msgid "单一图形族 Hugeicons，24 格原生 1.5 描边；颜色继承所在行的文字色。"
 msgstr ""
 
 #: src/app/design/android/StylesChapter.tsx
@@ -8254,7 +8254,7 @@ msgid "界面"
 msgstr ""
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.1px。"
+msgid "界面使用 12、14、16、18 四档，描边随 24 格等比缩放。"
 msgstr ""
 
 #: src/app/design/mac/StylesChapter.tsx

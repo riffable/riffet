@@ -42,6 +42,9 @@ importers:
       '@fontsource-variable/jetbrains-mono':
         specifier: 5.3.0
         version: 5.3.0
+      '@hugeicons/core-free-icons':
+        specifier: 4.5.0
+        version: 4.5.0
       '@larksuiteoapi/node-sdk':
         specifier: 1.77.0
         version: 1.77.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
@@ -114,9 +117,6 @@ importers:
       katex:
         specifier: 0.19.1
         version: 0.19.1
-      lucide-react:
-        specifier: 0.522.0
-        version: 0.522.0(react@19.3.1)
       mermaid:
         specifier: 12.3.0
         version: 12.3.0
@@ -250,6 +250,9 @@ importers:
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
+      lucide-react:
+        specifier: 0.522.0
+        version: 0.522.0(react@19.3.1)
       node-pty:
         specifier: 1.2.0-beta.15
         version: 1.2.0-beta.15
@@ -779,6 +782,9 @@ packages:
 
   '@fontsource-variable/jetbrains-mono@5.3.0':
     resolution: {integrity: sha512-F32xpS2NsGYoQi2ADSkKTgpJj7ozajsGgDJ8woTnqjmIB+dxDIqImjl4pXZVEExu8UFZ2ndhmX18EBS/hdz3Lw==}
+
+  '@hugeicons/core-free-icons@4.5.0':
+    resolution: {integrity: sha512-rtYzoqplxsB+pY9FRMkSb3CC8wCQkI8yNcBv4b1323SyYbQHpghK4hn4Mg7RxvA8hPtDka0aPXnyz/iZRzCn9w==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -4991,6 +4997,8 @@ snapshots:
   '@fontsource-variable/inter@5.3.0': {}
 
   '@fontsource-variable/jetbrains-mono@5.3.0': {}
+
+  '@hugeicons/core-free-icons@4.5.0': {}
 
   '@iconify/types@2.0.0': {}
 

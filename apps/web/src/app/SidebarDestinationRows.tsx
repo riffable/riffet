@@ -95,7 +95,7 @@ export function SidebarDestinationRows({ offered, saved, save, destinationOf, on
   const draggable = !mobile && fine && save !== undefined;
   const moreActive = more.some((id) => destinationOf(id).active);
   const row = sidebarNavRow(mobile);
-  const icon = cn('shrink-0', mobile ? 'size-4 text-fg-2' : 'size-[15px]');
+  const icon = cn('shrink-0 size-4', mobile && 'text-fg-2');
   const orderKey = pinned.join('\u0000');
   const offeredKey = offered.join('\u0000');
 
@@ -687,7 +687,7 @@ export function SidebarDestinationRows({ offered, saved, save, destinationOf, on
           floating.dimmed && 'opacity-75',
         )}
       >
-        <Icon className="size-[15px] shrink-0" />
+        <Icon className="size-4 shrink-0" />
         <span className="truncate">{label}</span>
         {trailing}
       </div>,

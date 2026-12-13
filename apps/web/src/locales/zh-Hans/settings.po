@@ -383,8 +383,8 @@ msgid "5xx 服务器"
 msgstr "5xx 服务器"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.1px 恒定描边。"
-msgstr "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.1px 恒定描边。"
+msgid "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，24 格 1.5 描边。"
+msgstr "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，24 格 1.5 描边。"
 
 #: src/app/settings/StorageSection.tsx
 msgid "7 天未活动的会话清空，打开时重建"
@@ -2692,8 +2692,8 @@ msgid "半选"
 msgstr "半选"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "单一图形族 Lucide，单一线宽：描边 1.1px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。"
-msgstr "单一图形族 Lucide，单一线宽：描边 1.1px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。"
+msgid "单一图形族 Hugeicons，24 格原生 1.5 描边；颜色继承所在行的文字色。"
+msgstr "单一图形族 Hugeicons，24 格原生 1.5 描边；颜色继承所在行的文字色。"
 
 #: src/app/design/android/StylesChapter.tsx
 msgid "单位 dp。读自 mobile-styles.ts，与生成到 Kotlin 的是同一份；各风格取值相同的行颜色变淡。主题可以在上下限内覆盖。"
@@ -8258,8 +8258,8 @@ msgid "界面"
 msgstr "界面"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.1px。"
-msgstr "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.1px。"
+msgid "界面使用 12、14、16、18 四档，描边随 24 格等比缩放。"
+msgstr "界面使用 12、14、16、18 四档，描边随 24 格等比缩放。"
 
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/settings/AppearanceSections.tsx

@@ -974,7 +974,7 @@ export function Sidebar(props: Props) {
           </button>
         ) : (
           <button type="button" onClick={props.onNewSession} disabled={!canStartSession} className={cn(sidebarNavRow(false), 'disabled:opacity-50')}>
-            <IconSquarePen className="size-[15px] shrink-0" /><Trans context="workbench-sidebar-new-action">新会话</Trans>
+            <IconSquarePen className="size-4 shrink-0" /><Trans context="workbench-sidebar-new-action">新会话</Trans>
           </button>
         )}
         <SidebarDestinationRows mobile={mobile} saved={saved} save={canEdit ? save : undefined} offered={offeredIds}
