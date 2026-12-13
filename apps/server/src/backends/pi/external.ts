@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { isDescendantOf, listProcesses, tokenizeArgs, type ProcessEntry } from '@riffet/plugin-api/kit';
 import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
+import { details, mapProcesses, nativeProcessAvailable, snapshot } from '../../process/index.js';
 import { isPlaceholderTitle } from '../../session-title.js';
 import type {
   ExternalHolder,
@@ -257,6 +258,50 @@ export async function collectOwnPiPanePids(host: NativeBackendHost, extraPids?: 
   return pids;
 }
 
+const PI_INTERPRETERS = ['MainThread', 'node', 'nodejs', 'bun', 'deno', 'sh', 'bash', 'zsh', 'python', 'python3'] as const;
+
+function quoteArg(arg: string): string {
+  const dq = '"';
+  const sq = "'";
+  if (!arg || !(/\s/.test(arg) || arg.includes(dq) || arg.includes(sq))) return arg;
+  if (!arg.includes(dq)) return dq + arg + dq;
+  if (!arg.includes(sq)) return sq + arg + sq;
+  return arg.split(dq).map(part => dq + part + dq).join(sq + dq + sq);
+}
+
+/**
+ * Scans running processes for candidate `pi` CLIs using the native process snapshot when available,
+ * reading argv only for `pi` / configured executable / script interpreters while keeping every row's
+ * `(pid, ppid)` so `isDescendantOf` ancestry checks remain complete.
+ */
+export async function scanPiProcesses(executable?: string): Promise<ProcessEntry[]> {
+  if (!nativeProcessAvailable) return listProcesses();
+  const table = await snapshot();
+  if (!table) return [];
+  const names = ['pi'];
+  if (executable && !executable.startsWith('shell:')) {
+    const base = basename(executable);
+    if (base && !names.includes(base)) names.push(base);
+  }
+  const rows = [...table.rows.values()];
+  const candidates = rows.filter(row => row.pid !== process.pid
+    && row.name.length > 0
+    && (names.some(name => row.name.startsWith(name) || name.startsWith(row.name))
+      || PI_INTERPRETERS.some(interp => row.name === interp || row.name.startsWith(interp))));
+  const argvByPid = new Map<number, string>();
+  await mapProcesses(candidates, async row => {
+    const info = await details(row, ['argv']);
+    if (info?.argv?.length) {
+      argvByPid.set(row.pid, info.argv.filter(arg => arg.length > 0).map(quoteArg).join(' '));
+    }
+  });
+  return rows.map((row): ProcessEntry => ({
+    pid: row.pid,
+    ppid: row.ppid,
+    args: argvByPid.get(row.pid) ?? '',
+  }));
+}
+
 export class PiExternalSessions {
   private readonly entryCache = new Map<string, CachedPiSession>();
 
@@ -270,8 +315,8 @@ export class PiExternalSessions {
     options: { includeNonInteractive: boolean; limit: number; signal: AbortSignal },
   ): Promise<ExternalSessionEntry[]> {
     const sessionsRoot = join(piProfileAgentDir(profile), 'sessions');
-    const [files, processes] = await Promise.all([collectSessionFiles(sessionsRoot), listProcesses()]);
     const configured = typeof profile.config.executable === 'string' ? profile.config.executable : undefined;
+    const [files, processes] = await Promise.all([collectSessionFiles(sessionsRoot), scanPiProcesses(configured)]);
     const holders = piHoldersFromProcesses(processes, ownPids, configured);
 
     const results: ExternalSessionEntry[] = [];
@@ -317,8 +362,8 @@ export class PiExternalSessions {
   }
 
   async holder(profile: NativeBackendProfileConfig, ownPids: ReadonlySet<number>, nativeSessionId: string): Promise<ExternalHolder | undefined> {
-    const processes = await listProcesses();
     const configured = typeof profile.config.executable === 'string' ? profile.config.executable : undefined;
+    const processes = await scanPiProcesses(configured);
     return piHoldersFromProcesses(processes, ownPids, configured).get(nativeSessionId);
   }
 

@@ -430,7 +430,7 @@ data class ServiceProcess(
     val name: String,
     /** Truncated, with arguments that look like secrets masked. */
     val command: String,
-    /** Share of one core, as `ps` reports it. */
+    /** Share of one core, from the native process snapshot. */
     val cpuPercent: Double,
     val rssBytes: Long,
     val elapsedSec: Double,

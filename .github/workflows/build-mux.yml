@@ -151,6 +151,7 @@ jobs:
         env:
           RIFFET_PROCESS_ARCH: ${{ matrix.expected_arch == 'x86_64' && 'x64' || 'arm64' }}
           RIFFET_PROCESS_DIST: ${{ runner.temp }}/out
+          RIFFET_TASK_STATIC: ${{ startsWith(matrix.platform, 'linux-') && '1' || '' }}
           MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: |
           set -euo pipefail
@@ -159,18 +160,19 @@ jobs:
             node crates/riffet-process/smoke.cjs "$RUNNER_TEMP/out"
           fi
           if [[ "${{ matrix.platform }}" == linux-* ]]; then
-            docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/out:/out" rust:alpine sh -ec '
+            docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/out:/out" rust:1-alpine3.21 sh -ec '
               apk add --no-cache nodejs-dev nodejs musl-dev gcc
               mkdir /build
               cd /build
               mkdir -p scripts crates/riffet-process
               cp /src/scripts/build-process.mjs scripts/
               cd /src/crates/riffet-process
-              cp -r Cargo.* src build.rs binding.c smoke.cjs /build/crates/riffet-process/
+              cp -r Cargo.* src build.rs binding.c port.c smoke.cjs /build/crates/riffet-process/
               cd /build
-              RIFFET_PROCESS_DIST=/out node scripts/build-process.mjs
+              RIFFET_PROCESS_DIST=/out node scripts/build-process.mjs --force
               node crates/riffet-process/smoke.cjs /out'
           fi
+          rm -f "$RUNNER_TEMP/out"/*.meta.json
 
       - name: Build riffet-mux (${{ matrix.platform }})
         shell: bash
@@ -193,44 +195,72 @@ jobs:
           cp "target/${{ matrix.rust_target }}/release/riffet-mux" "$out"
           chmod 755 "$out"
 
-      - name: Verify macOS binary (slice, zero non-system dylibs, ad-hoc codesign)
+      - name: Verify macOS binaries (slice, zero non-system dylibs, ad-hoc codesign)
         if: startsWith(matrix.platform, 'darwin-')
         shell: bash
         run: |
           set -euo pipefail
-          bin="$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}"
-          lipo -archs "$bin" | grep -qw "${{ matrix.expected_arch }}"
-          leftover="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/)' || true)"
-          if [ -n "$leftover" ]; then
-            echo "::error::Unexpected non-system dylib dependencies in $bin: $leftover"
-            exit 1
-          fi
-          codesign --force --sign - "$bin"
-          codesign --verify --strict --verbose=2 "$bin"
+          for name in \
+            "riffet-mux-${{ matrix.platform }}" \
+            "riffet-task-${{ matrix.platform }}" \
+            "riffet-process-${{ matrix.platform }}.node"; do
+            bin="$RUNNER_TEMP/out/$name"
+            test -s "$bin" || { echo "::error::Missing artifact $bin"; exit 1; }
+            chmod 755 "$bin"
+            lipo -archs "$bin" | grep -qw "${{ matrix.expected_arch }}"
+            leftover="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/)' || true)"
+            if [ -n "$leftover" ]; then
+              echo "::error::Unexpected non-system dylib dependencies in $bin: $leftover"
+              exit 1
+            fi
+            codesign --force --sign - "$bin"
+            codesign --verify --strict --verbose=2 "$bin"
+          done
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            "$bin" version || "$bin" --version
+            "$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}" version || "$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}" --version
           fi
 
-      - name: Verify Linux static musl binary (zero missing dylibs + glibc & alpine containers)
+      - name: Verify Linux static musl binaries (zero missing dylibs + glibc & alpine containers)
         if: startsWith(matrix.platform, 'linux-')
         shell: bash
         run: |
           set -euo pipefail
           bin="$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}"
-          file "$bin"
-          if readelf -d "$bin" 2>/dev/null | grep -q '(NEEDED)'; then
-            echo "::error::$bin has dynamic NEEDED entries; expected static musl binary:"
-            readelf -d "$bin"
-            exit 1
-          fi
-          if ldd "$bin" 2>&1 | grep -qi 'not found'; then
-            echo "::error::$bin has missing shared libraries:"
-            ldd "$bin" || true
-            exit 1
-          fi
+          task_bin="$RUNNER_TEMP/out/riffet-task-${{ matrix.platform }}"
+          node_addon="$RUNNER_TEMP/out/riffet-process-${{ matrix.platform }}.node"
+          for static_bin in "$bin" "$task_bin"; do
+            file "$static_bin"
+            if readelf -d "$static_bin" 2>/dev/null | grep -q '(NEEDED)'; then
+              echo "::error::$static_bin has dynamic NEEDED entries; expected static musl binary:"
+              readelf -d "$static_bin"
+              exit 1
+            fi
+            if ldd "$static_bin" 2>&1 | grep -qi 'not found'; then
+              echo "::error::$static_bin has missing shared libraries:"
+              ldd "$static_bin" || true
+              exit 1
+            fi
+          done
+          glibc_max="$({ readelf --version-info "$node_addon" 2>/dev/null | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' || true; } | sort -Vu | tail -n 1)"
+          echo "GLIBC max version for $(basename "$node_addon"): ${glibc_max:-none}"
           "$bin" version || "$bin" --version
           docker run --rm -v "$RUNNER_TEMP/out:/mux:ro" debian:bookworm-slim sh -c "/mux/riffet-mux-${{ matrix.platform }} version || /mux/riffet-mux-${{ matrix.platform }} --version"
           docker run --rm -v "$RUNNER_TEMP/out:/mux:ro" alpine:3.21 sh -c "/mux/riffet-mux-${{ matrix.platform }} version || /mux/riffet-mux-${{ matrix.platform }} --version"
+          for image in debian:bookworm-slim alpine:3.21; do
+            set +e
+            task_out="$(docker run --rm -v "$RUNNER_TEMP/out:/mux:ro" "$image" sh -c "/mux/riffet-task-${{ matrix.platform }} 2>&1")"
+            task_rc=$?
+            set -e
+            echo "[$image] riffet-task-${{ matrix.platform }} exit=$task_rc: $task_out"
+            if [ "$task_rc" -ne 0 ] && [ "$task_rc" -ne 1 ] && [ "$task_rc" -ne 2 ]; then
+              echo "::error::riffet-task-${{ matrix.platform }} failed to execute in $image (exit $task_rc): $task_out"
+              exit 1
+            fi
+            if printf '%s\n' "$task_out" | grep -qiE 'not found|no such file|error while loading shared libraries|exec format error'; then
+              echo "::error::riffet-task-${{ matrix.platform }} loader error in $image: $task_out"
+              exit 1
+            fi
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -248,11 +278,15 @@ jobs:
           path: dist
           pattern: riffet-mux-*
           merge-multiple: true
-      - name: Verify all 4 platform binaries and generate SHA256SUMS
+      - name: Verify all 16 platform artifacts and generate SHA256SUMS
         working-directory: dist
         run: |
           set -euo pipefail
-          for target in riffet-mux-darwin-arm64 riffet-mux-darwin-x64 riffet-mux-linux-x64 riffet-mux-linux-arm64; do
+          rm -f *.meta.json
+          for target in \
+            riffet-mux-darwin-arm64 riffet-mux-darwin-x64 riffet-mux-linux-x64 riffet-mux-linux-arm64 \
+            riffet-task-darwin-arm64 riffet-task-darwin-x64 riffet-task-linux-x64 riffet-task-linux-arm64 riffet-task-linux-x64-musl riffet-task-linux-arm64-musl \
+            riffet-process-darwin-arm64.node riffet-process-darwin-x64.node riffet-process-linux-x64.node riffet-process-linux-arm64.node riffet-process-linux-x64-musl.node riffet-process-linux-arm64-musl.node; do
             test -s "$target" || { echo "::error::Missing artifact $target"; exit 1; }
             chmod 755 "$target"
           done

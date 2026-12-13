@@ -1,18 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1376 912" width="1376" height="912" role="img" aria-label="Riffet runtime view" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1376 966" width="1376" height="966" role="img" aria-label="Riffet runtime view" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', sans-serif">
 <style>.m{font-family:ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace}</style>
-<rect width="1376" height="912" fill="#ffffff"/>
+<rect width="1376" height="966" fill="#ffffff"/>
 <g transform="translate(22 19) scale(0.92)"><path d="M8.77 6.2Q6.51 6.56 5.15 8.55L7.76 8.17Q5.43 9.17 4.26 11.65L6.94 10.68Q4.72 12.24 3.82 15.1L6.42 13.42Z" fill="#3867f0" stroke="#3867f0" stroke-width="0.6" stroke-linejoin="round"/><path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8ZM11.5 8.2a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z" fill="#15171a" fill-rule="evenodd"/><path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8Z" fill="none" stroke="#15171a" stroke-width="1" stroke-linejoin="round"/></g>
 <text x="50" y="37" font-size="14" fill="#15171a"><tspan font-weight="600">Riffet</tspan><tspan dx="8" fill="#4c5158">Runtime view</tspan></text>
-<text x="1352" y="37" font-size="10" font-weight="400" fill="#6e737b" text-anchor="end" class="m">fig. 7 · processes, files, interfaces · riffet 0.13.0 · Node.js ≥ 22.21</text>
+<text x="1352" y="37" font-size="10" font-weight="400" fill="#6e737b" text-anchor="end" class="m">fig. 7 · processes, files, interfaces · riffet 0.14.0 · Node.js ≥ 22.21</text>
 <path d="M24 54L1352 54" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<rect x="416" y="68" width="936" height="722" rx="12" fill="#f4f2ee" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<rect x="416" y="68" width="936" height="776" rx="12" fill="#f4f2ee" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="432" y="88" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">HOST</tspan><tspan dx="8" class="m" font-size="10">macOS | Linux · one OS user</tspan></text>
-<rect x="432" y="98" width="476" height="593" rx="8" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<rect x="432" y="98" width="476" height="647" rx="8" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="444" y="119" font-size="13" font-weight="600" fill="#15171a" text-anchor="start" class="m">riffet serve</text>
 <text x="896" y="119" font-size="10" font-weight="400" fill="#6e737b" text-anchor="end" class="m">Node.js · Fastify 5 · HTTP/1.1 + TLS · 127.0.0.1:4337</text>
 <path d="M432 128L908 128" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M582 128L582 691" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M758 128L758 691" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M582 128L582 745" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M758 128L758 745" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <text x="444" y="143.5" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">NETWORK-FACING</tspan></text>
 <text x="594" y="143.5" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">KERNEL</tspan></text>
 <text x="770" y="143.5" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">PROCESS-FACING</tspan></text>
@@ -70,6 +70,9 @@
 <rect x="764" y="637" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
 <text x="773" y="653.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">hook-server.ts</text>
 <text x="773" y="666.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">plugin-api kit</text>
+<rect x="764" y="691" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
+<text x="773" y="707.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">tasks/process.ts</text>
+<text x="773" y="720.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">features</text>
 <text x="594" y="174" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">native/</text>
 <text x="594" y="187" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">run queue · admission · dispatch</text>
 <text x="594" y="206" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">journal/</text>
@@ -90,14 +93,15 @@
 <text x="594" y="447" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">previews/  extensions/  …</text>
 <path d="M582 464L758 464" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <text x="594" y="481.5" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">KIT · BASE</tspan></text>
-<text x="594" y="499" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">backends/shared/  adapters/</text>
-<text x="594" y="513" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">auth.ts  pairing.ts  exec.ts</text>
-<path d="M582 530L758 530" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<text x="594" y="547.5" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">WORKER THREADS</tspan></text>
-<text x="594" y="567" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet-exec</text>
-<text x="594" y="580" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">tmux, ps, lsof, pgrep off the loop</text>
-<text x="594" y="600" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet-wal</text>
-<text x="594" y="613" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">WAL checkpoint</text>
+<text x="594" y="499" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">backends/shared/ adapters/</text>
+<text x="594" y="513" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">process/ (N-API) · exec</text>
+<text x="594" y="527" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">auth · pairing · access</text>
+<path d="M582 544L758 544" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="594" y="561.5" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">WORKER THREADS</tspan></text>
+<text x="594" y="581" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet-exec</text>
+<text x="594" y="594" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">tmux, git &amp; legacy fallbacks</text>
+<text x="594" y="614" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet-wal</text>
+<text x="594" y="627" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">WAL checkpoint</text>
 <rect x="16" y="110" width="208" height="252" rx="10" fill="none" stroke="rgb(21 23 26 / 0.34)" stroke-width="1" stroke-dasharray="4 3"/>
 <text x="26" y="127" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">CLIENTS</tspan></text>
 <rect x="24" y="138" width="192" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
@@ -227,6 +231,9 @@
 <rect x="1118" y="637" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="1128" y="653.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">hook-cli.mjs</text>
 <text x="1128" y="667" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">per claude hook event · fails open</text>
+<rect x="1118" y="691" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<text x="1128" y="707.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">riffet-task</text>
+<text x="1128" y="721" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">detached host · FIFO · cgroup</text>
 <path d="M908 542L1118 542" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1113 538.5L1118 542L1113 545.5" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1118 554L908 554" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
@@ -241,47 +248,53 @@
 <path d="M913 652.5L908 656L913 659.5" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <text x="918" y="649" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">HTTP</tspan><tspan dx="6" fill="#4c5158">POST /hook on 127.0.0.1</tspan></text>
 <text x="918" y="671" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start" class="m">ephemeral port · Bearer</text>
-<path d="M460 691L460 730" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M456.5 725L460 730L463.5 725" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M456.5 696L460 691L463.5 696" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<text x="472" y="714" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">node:sqlite · fs</text>
-<text x="908" y="714" font-size="9.5" fill="#6e737b" text-anchor="end"><tspan font-weight="600" letter-spacing="0.08em">FILES</tspan></text>
-<rect x="432" y="730" width="232" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
-<text x="442" y="749.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">workbench.db · journal.db</text>
-<text x="442" y="763" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">derived.db · blobs/ · SQLite WAL</text>
-<rect x="676" y="730" width="232" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
-<text x="686" y="749.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">~/.local/share/riffet/</text>
-<text x="686" y="763" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">devices.json · daemon.json · server.log</text>
-<rect x="928" y="730" width="178" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
-<text x="938" y="749.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">project working trees</text>
-<text x="938" y="763" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">cwd of each CLI · git</text>
-<rect x="1118" y="730" width="200" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
-<text x="1128" y="749.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">CLI-owned state</text>
-<text x="1128" y="763" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">~/.claude · ~/.codex · ~/.cursor</text>
+<path d="M908 704L1118 704" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M1113 700.5L1118 704L1113 707.5" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M1118 716L908 716" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M913 712.5L908 716L913 719.5" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="918" y="697.5" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">FIFO</tspan><tspan dx="6" fill="#4c5158">release · cancel</tspan></text>
+<text x="918" y="730" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">FIFO/file</tspan><tspan dx="6" fill="#4c5158">wake · exit record</tspan></text>
+<path d="M460 745L460 784" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M456.5 779L460 784L463.5 779" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M456.5 750L460 745L463.5 750" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="472" y="768" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">node:sqlite · fs</text>
+<text x="908" y="768" font-size="9.5" fill="#6e737b" text-anchor="end"><tspan font-weight="600" letter-spacing="0.08em">FILES</tspan></text>
+<rect x="432" y="784" width="232" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<text x="442" y="803.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">workbench.db · journal.db</text>
+<text x="442" y="817" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">derived.db · blobs/ · SQLite WAL</text>
+<rect x="676" y="784" width="232" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<text x="686" y="803.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">~/.local/share/riffet/</text>
+<text x="686" y="817" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">devices.json · daemon.json · server.log</text>
+<rect x="928" y="784" width="178" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<text x="938" y="803.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">project working trees</text>
+<text x="938" y="817" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">cwd of each CLI · git</text>
+<rect x="1118" y="784" width="200" height="44" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<text x="1128" y="803.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">CLI-owned state</text>
+<text x="1128" y="817" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">~/.claude · ~/.codex · ~/.cursor</text>
 <path d="M1318 170L1335 170" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1318 224L1335 224" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1318 278L1335 278" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1318 332L1335 332" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1318 386L1335 386" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1318 440L1335 440" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M1335 170L1335 810" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M1331.5 805L1335 810L1338.5 805" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<rect x="1118" y="810" width="234" height="40" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
-<text x="1128" y="827.5" font-size="12" font-weight="600" fill="#15171a" text-anchor="start">Model provider APIs</text>
-<text x="1128" y="841" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">HTTPS · credentials held by each CLI</text>
-<path d="M24 830L50 830" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M45 826.5L50 830L45 833.5" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<text x="58" y="833.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">request: initiator → responder</text>
-<path d="M234 830L260 830" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M255 826.5L260 830L255 833.5" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<text x="268" y="833.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">stream or read: direction of data</text>
-<rect x="452" y="823" width="26" height="14" rx="4" fill="none" stroke="rgb(21 23 26 / 0.34)" stroke-width="1" stroke-dasharray="4 3"/>
-<text x="486" y="833.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">boundary</text>
-<rect x="548" y="823" width="26" height="14" rx="3" fill="#f4f2ee" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
-<text x="582" y="833.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">module and its layer</text>
-<rect x="696" y="823" width="26" height="14" rx="3" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
-<text x="730" y="833.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">process, file or remote system</text>
-<text x="24" y="864" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">riffet serve multiplexes HTTP/1.1 and TLS on one port (127.0.0.1 by default); a reverse proxy can also terminate TLS.</text>
-<text x="24" y="880" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">Imports inside the server go one way: surfaces → features | drivers → kit → kernel (wire→engine→fact) → base.</text>
-<text x="24" y="896" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">RiffetKit is the KMP :client module built as a static framework: session state, cache, Ktor transport, SSE.</text>
+<path d="M1335 170L1335 864" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M1331.5 859L1335 864L1338.5 859" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="1118" y="864" width="234" height="40" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<text x="1128" y="881.5" font-size="12" font-weight="600" fill="#15171a" text-anchor="start">Model provider APIs</text>
+<text x="1128" y="895" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">HTTPS · credentials held by each CLI</text>
+<path d="M24 884L50 884" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M45 880.5L50 884L45 887.5" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="58" y="887.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">request: initiator → responder</text>
+<path d="M234 884L260 884" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M255 880.5L260 884L255 887.5" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="268" y="887.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">stream or read: direction of data</text>
+<rect x="452" y="877" width="26" height="14" rx="4" fill="none" stroke="rgb(21 23 26 / 0.34)" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="486" y="887.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">boundary</text>
+<rect x="548" y="877" width="26" height="14" rx="3" fill="#f4f2ee" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<text x="582" y="887.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">module and its layer</text>
+<rect x="696" y="877" width="26" height="14" rx="3" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
+<text x="730" y="887.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">process, file or remote system</text>
+<text x="24" y="918" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">riffet serve multiplexes HTTP/1.1 and TLS on one port (127.0.0.1 by default); a reverse proxy can also terminate TLS.</text>
+<text x="24" y="934" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">Imports inside the server go one way: surfaces → features | drivers → kit → kernel (wire→engine→fact) → base.</text>
+<text x="24" y="950" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">RiffetKit is the KMP :client module built as a static framework: session state, cache, Ktor transport, SSE.</text>
 </svg>

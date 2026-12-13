@@ -2,6 +2,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <mach/mach.h>
+#include <signal.h>
 #include <string.h>
 #include <libproc.h>
 #include <sys/proc_info.h>
@@ -28,8 +29,10 @@ _Static_assert(sizeof(audit_token_t) == 32, "unexpected audit token size");
 int riffet_pin(int pid, unsigned char out[32]) {
     if (!proc_signal_with_audittoken) return ENOTSUP;
     mach_port_t name = MACH_PORT_NULL;
-    if (task_name_for_pid(mach_task_self(), pid, &name) != KERN_SUCCESS || !MACH_PORT_VALID(name))
+    if (task_name_for_pid(mach_task_self(), pid, &name) != KERN_SUCCESS || !MACH_PORT_VALID(name)) {
+        if (pid > 0 && kill(pid, 0) < 0 && errno == ESRCH) return ESRCH;
         return EPERM;
+    }
 
     audit_token_t token;
     mach_msg_type_number_t count = TASK_AUDIT_TOKEN_COUNT;

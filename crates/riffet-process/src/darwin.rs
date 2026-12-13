@@ -2,8 +2,9 @@ use crate::{invalid, Row};
 use std::{
     io,
     mem::{size_of, zeroed},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     sync::OnceLock,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub fn pids(limit: usize) -> io::Result<Vec<i32>> {
@@ -60,6 +61,21 @@ fn scope() -> io::Result<&'static str> {
     let boot = std::str::from_utf8(&bytes[..len - 1]).map_err(|_| invalid())?;
     Ok(BOOT.get_or_init(|| boot.into()))
 }
+#[allow(deprecated)]
+fn timebase() -> io::Result<(u32, u32)> {
+    static TIMEBASE: OnceLock<libc::mach_timebase_info> = OnceLock::new();
+    let tb = match TIMEBASE.get() {
+        Some(tb) => tb,
+        None => {
+            let mut tb = unsafe { zeroed::<libc::mach_timebase_info>() };
+            if unsafe { libc::mach_timebase_info(&mut tb) } != 0 || tb.denom == 0 {
+                return Err(invalid());
+            }
+            TIMEBASE.get_or_init(|| tb)
+        }
+    };
+    Ok((tb.numer, tb.denom))
+}
 fn text(data: &[libc::c_char]) -> String {
     let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), data.len()) };
     String::from_utf8_lossy(bytes.split(|b| *b == 0).next().unwrap_or_default()).into_owned()
@@ -77,13 +93,9 @@ pub fn row(pid: i32) -> io::Result<Option<Row>> {
         return Err(invalid());
     }
     let t = all.ptinfo;
-    let mut timebase = unsafe { zeroed::<libc::mach_timebase_info>() };
-    if unsafe { libc::mach_timebase_info(&mut timebase) } != 0 || timebase.denom == 0 {
-        return Err(invalid());
-    }
-    let seconds = (t.pti_total_user as f64 + t.pti_total_system as f64) * timebase.numer as f64
-        / timebase.denom as f64
-        / 1e9;
+    let (numer, denom) = timebase()?;
+    let seconds =
+        (t.pti_total_user as f64 + t.pti_total_system as f64) * numer as f64 / denom as f64 / 1e9;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| invalid())?
@@ -120,6 +132,26 @@ pub fn cwd(pid: i32) -> io::Result<String> {
         return Err(invalid());
     }
     Ok(path)
+}
+
+pub fn exe(pid: i32) -> io::Result<String> {
+    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if n <= 0 {
+        let err = io::Error::last_os_error();
+        return Err(if err.raw_os_error().is_some_and(|code| code != 0) {
+            err
+        } else {
+            invalid()
+        });
+    }
+    let len = n as usize;
+    if len >= buf.len() {
+        return Err(invalid());
+    }
+    std::str::from_utf8(&buf[..len])
+        .map(str::to_owned)
+        .map_err(|_| invalid())
 }
 
 fn procargs(pid: i32, limit: usize) -> io::Result<Vec<u8>> {
@@ -243,6 +275,113 @@ pub fn signal(handle: &Handle, sig: i32) -> bool {
         && unsafe { riffet_signal(handle.token.as_ptr(), sig) == 0 }
 }
 
+pub fn wait_exit(pid: i32, expected_start: &str, timeout_ms: u32) -> io::Result<bool> {
+    if pid <= 0 {
+        return Err(invalid());
+    }
+    let raw_kq = unsafe { libc::kqueue() };
+    if raw_kq < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let kq = unsafe { OwnedFd::from_raw_fd(raw_kq) };
+    let _ = unsafe { libc::fcntl(kq.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+
+    let change = libc::kevent {
+        ident: pid as usize,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    loop {
+        let res = unsafe {
+            libc::kevent(
+                kq.as_raw_fd(),
+                &change,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        if res < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            if err.raw_os_error() == Some(libc::ESRCH) {
+                return Ok(true);
+            }
+            return Err(err);
+        }
+        break;
+    }
+
+    match row(pid) {
+        Ok(Some(r)) if r.start != expected_start => return Ok(true),
+        Ok(Some(_)) => {}
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ESRCH | libc::ENOENT)) => {
+            return Ok(true);
+        }
+        other => {
+            // Re-check whether the process exited between kevent registration and row() read.
+            let zero = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            let mut ev = unsafe { zeroed::<libc::kevent>() };
+            if unsafe { libc::kevent(kq.as_raw_fd(), std::ptr::null(), 0, &mut ev, 1, &zero) } > 0
+                && (ev.flags & libc::EV_ERROR == 0 || ev.data as i32 == libc::ESRCH)
+            {
+                return Ok(true);
+            }
+            if unsafe { libc::kill(pid, 0) } < 0
+                && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+            {
+                return Ok(true);
+            }
+            return Err(match other {
+                Err(e) => e,
+                Ok(None) => io::ErrorKind::PermissionDenied.into(),
+                Ok(Some(_)) => unreachable!(),
+            });
+        }
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.into());
+    let mut event = unsafe { zeroed::<libc::kevent>() };
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let ts = libc::timespec {
+            tv_sec: remaining.as_secs() as libc::time_t,
+            tv_nsec: remaining.subsec_nanos() as libc::c_long,
+        };
+        let res = unsafe { libc::kevent(kq.as_raw_fd(), std::ptr::null(), 0, &mut event, 1, &ts) };
+        if res < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        if res > 0 {
+            let flags = event.flags;
+            if flags & libc::EV_ERROR != 0 {
+                let code = event.data as i32;
+                if code == libc::ESRCH {
+                    return Ok(true);
+                }
+                return Err(io::Error::from_raw_os_error(code));
+            }
+            return Ok(true);
+        }
+        if remaining.is_zero() || Instant::now() >= deadline {
+            return Ok(false);
+        }
+    }
+}
+
 pub struct Listeners(u16);
 impl Listeners {
     pub fn new(port: u16, _limit: usize) -> io::Result<Self> {
@@ -256,31 +395,55 @@ impl Listeners {
         extern "C" {
             fn riffet_port(pid: i32, fd: i32) -> i32;
         }
+        let entry_size = size_of::<libc::proc_fdinfo>();
         let mut fds: Vec<libc::proc_fdinfo> = Vec::new();
-        let n =
-            unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
-        if n <= 0 {
+        let mut filled = false;
+        for _ in 0..3 {
+            let n = unsafe {
+                libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0)
+            };
+            if n < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if n == 0 {
+                return Ok(Vec::new());
+            }
+            let needed = n as usize / entry_size;
+            if needed > limit {
+                return Err(invalid());
+            }
+            let count = needed.saturating_add(32).min(limit.saturating_add(1));
+            let bytes = count
+                .checked_mul(entry_size)
+                .and_then(|b| i32::try_from(b).ok())
+                .ok_or_else(invalid)?;
+            fds.clear();
+            fds.reserve(count);
+            let n = unsafe {
+                libc::proc_pidinfo(
+                    pid,
+                    libc::PROC_PIDLISTFDS,
+                    0,
+                    fds.as_mut_ptr().cast(),
+                    bytes,
+                )
+            };
+            if n < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if n == 0 {
+                return Ok(Vec::new());
+            }
+            if n >= bytes {
+                continue;
+            }
+            unsafe { fds.set_len(n as usize / entry_size) };
+            filled = true;
+            break;
+        }
+        if !filled {
             return Err(invalid());
         }
-        let count = n as usize / size_of::<libc::proc_fdinfo>() + 1;
-        if count > limit {
-            return Err(invalid());
-        }
-        fds.reserve(count);
-        let bytes = (count * size_of::<libc::proc_fdinfo>()) as i32;
-        let n = unsafe {
-            libc::proc_pidinfo(
-                pid,
-                libc::PROC_PIDLISTFDS,
-                0,
-                fds.as_mut_ptr().cast(),
-                bytes,
-            )
-        };
-        if n <= 0 || n >= bytes {
-            return Err(invalid());
-        }
-        unsafe { fds.set_len(n as usize / size_of::<libc::proc_fdinfo>()) };
         let mut ports = Vec::new();
         for fd in fds {
             if fd.proc_fdtype as i32 != libc::PROX_FDTYPE_SOCKET {

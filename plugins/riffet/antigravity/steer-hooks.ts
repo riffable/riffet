@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { NativeHookServer, runProcess } from '@riffet/plugin-api/kit';
+import { isDescendantProcess, NativeHookServer, runProcess } from '@riffet/plugin-api/kit';
 import { installCapture, readJson, writeJson } from './bridge.js';
 import type { PreparedAgySession } from './config.js';
 import { agyRecord, type AgyRecord } from './protocol.js';
@@ -81,6 +81,9 @@ export class AgySteerHookServer {
 /** The stable hook script can also be invoked by an old CLI. Only the current pane's agy may consume a steer. */
 export async function isAgyHookProcess(pid: unknown, agyPid: number, signal?: AbortSignal): Promise<boolean> {
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 || pid === agyPid || agyPid <= 1) return false;
+  if (signal?.aborted) return false;
+  const native = await isDescendantProcess(pid, agyPid, 1500);
+  if (native !== undefined) return signal?.aborted ? false : native;
   const ps = await runProcess('/bin/ps', ['-A', '-o', 'pid=,ppid='], {
     cwd: '/', signal, timeoutMs: 1500, maxOutputBytes: 1024 * 1024,
   });

@@ -14,7 +14,7 @@ import type { NativeAppServerRuntime } from '../backends/types.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
 import { appServerCredentialDirs, sweepWorkbenchAppServers, type WorkbenchAppServer } from '../backends/shared/app-server-daemons.js';
 import { appServerOwner } from '../backends/shared/codex-app-server.js';
-import { agentMemory, memoryPressure, type AgentProcessRoots, type MemoryPressure } from './agent-processes.js';
+import { agentMemoryBreakdown, memoryPressure, type AgentProcessRoots, type MemoryPressure } from './agent-processes.js';
 
 /** A tmux session with no record behind it is this old before it counts as stray: creating one saves its record after. */
 const ORPHAN_GRACE_MS = AGENT_PROCESS_BUDGET.orphanGraceMinutes * 60_000;
@@ -199,16 +199,22 @@ export class AgentReclaimer {
     for (const id of [...this.usage.keys()]) if (!liveIds.has(id)) { this.usage.delete(id); this.dirty = true; }
 
     const roots = new Map(live.map(entry => [entry.session.id, { ...(entry.terminal && panePids.has(entry.terminal.id) ? { panePid: panePids.get(entry.terminal.id)! } : {}), ...(entry.appServer ? { appServerPgid: entry.appServer.pgid } : {}) }]));
-    const [memory, pressure] = await Promise.all([
-      this.deps.memory?.(roots).catch(() => new Map<string, number>()) ?? agentMemory(roots, table),
+    const [memoryResult, pressure] = await Promise.all([
+      this.deps.memory
+        ? this.deps.memory(roots).catch(() => new Map<string, number>()).then(exclusive => ({
+            exclusive,
+            sharedBytes: 0,
+            totalBytes: undefined as number | undefined,
+          }))
+        : Promise.resolve(agentMemoryBreakdown(roots, table)),
       (this.deps.pressure ?? memoryPressure)().catch((): MemoryPressure => 'normal'),
     ]);
-    for (const entry of live) entry.rssBytes = memory.get(entry.session.id) ?? 0;
+    for (const entry of live) entry.rssBytes = memoryResult.exclusive.get(entry.session.id) ?? 0;
 
     const { idleMs, memoryLimit } = this.limits(pressure);
     const picked = new Set<LiveAgent>();
     if (idleMs) for (const entry of live) if (!entry.retainedBy.length && now - entry.lastUsed >= idleMs) picked.add(entry);
-    const total = live.reduce((sum, entry) => sum + entry.rssBytes, 0);
+    const total = memoryResult.totalBytes ?? live.reduce((sum, entry) => sum + entry.rssBytes, 0);
     if (memoryLimit) {
       let remaining = total - [...picked].reduce((sum, entry) => sum + entry.rssBytes, 0);
       for (const entry of [...live].sort((a, b) => a.lastUsed - b.lastUsed)) {
@@ -228,7 +234,7 @@ export class AgentReclaimer {
     if (reclaimed.length) this.deps.log('reclaimed idle agent CLIs', { sessions: reclaimed, live: kept.length, memoryBytes: total, pressure });
     this.last = {
       checkedAt: new Date(now).toISOString(), idleMinutes: Math.round(idleMs / 60_000), memoryLimitBytes: memoryLimit, pressure,
-      memoryBytes: kept.reduce((sum, entry) => sum + entry.rssBytes, 0),
+      memoryBytes: kept.reduce((sum, entry) => sum + entry.rssBytes, 0) + (kept.length > 0 ? memoryResult.sharedBytes : 0),
       agents: kept.map((entry): AgentProcessUsage => ({
         sessionId: entry.session.id, ...(entry.terminal ? { terminalId: entry.terminal.id } : {}), rssBytes: entry.rssBytes,
         lastUsedAt: new Date(entry.lastUsed).toISOString(), retainedBy: entry.retainedBy,

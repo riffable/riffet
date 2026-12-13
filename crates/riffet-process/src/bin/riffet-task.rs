@@ -191,15 +191,32 @@ fn supervise(
         }
         if fds[1].revents != 0 {
             let mut input = [0; TOKEN_BYTES];
-            if cancel.read(&mut input)? == token.len()
-                && input == token
-                && !requested
-                // A reaped leader cannot authorise a PGID signal. Its pinned
-                // cgroup can still be stopped after the grace period.
-                && ((primary.is_none() && signal(group, libc::SIGTERM)) || scope.is_some())
-            {
-                requested = true;
-                deadline = Some(Instant::now() + grace);
+            match cancel.read(&mut input) {
+                Ok(n) if n == token.len() && input == token && !requested => {
+                    if primary.is_none() {
+                        if signal(group, libc::SIGTERM) {
+                            requested = true;
+                            deadline = Some(Instant::now() + grace);
+                        } else if scope.is_some() {
+                            // The leader's process group is already gone, so no SIGTERM was delivered.
+                            // Stop any remaining cgroup descendants immediately.
+                            requested = true;
+                            deadline = Some(Instant::now());
+                        }
+                    } else if scope.is_some() {
+                        // A reaped leader cannot authorise a PGID signal, and no SIGTERM was sent.
+                        // Stop its pinned cgroup immediately instead of waiting out the full grace period.
+                        requested = true;
+                        deadline = Some(Instant::now());
+                    }
+                }
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => return Err(e),
             }
         }
     }

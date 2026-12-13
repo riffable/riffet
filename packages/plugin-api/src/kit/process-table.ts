@@ -11,6 +11,19 @@ export interface ProcessEntry {
   readonly args: string;
 }
 
+export interface NativeProcessTableProvider {
+  listProcesses(timeoutMs: number): Promise<ProcessEntry[] | undefined>;
+  listChildren(ppid: number, timeoutMs: number): Promise<number[] | undefined>;
+  isDescendant(pid: number, ancestorPid: number, timeoutMs: number): Promise<boolean | undefined>;
+}
+
+let nativeProvider: NativeProcessTableProvider | undefined;
+
+/** Registers (or clears) a native process-table provider used before shelling out to `ps`/`pgrep`. */
+export function setProcessTableProvider(provider: NativeProcessTableProvider | undefined): void {
+  nativeProvider = provider;
+}
+
 /** Splits a `ps` argument string into tokens while respecting simple single/double quotes. */
 export function tokenizeArgs(args: string): string[] {
   const tokens: string[] = [];
@@ -72,10 +85,17 @@ export function parsePsOutput(stdout: string): ProcessEntry[] {
 }
 
 /**
- * Lists running processes on POSIX platforms via `ps -axwwo pid=,ppid=,args=`.
+ * Lists running processes via the registered native process-table provider when available,
+ * falling back to `ps -axwwo pid=,ppid=,args=` on POSIX platforms.
  * Returns an empty list on Windows or if `ps` fails or times out.
  */
 export async function listProcesses(timeoutMs = DEFAULT_PS_TIMEOUT_MS): Promise<ProcessEntry[]> {
+  if (nativeProvider) {
+    try {
+      const native = await nativeProvider.listProcesses(timeoutMs);
+      if (Array.isArray(native)) return native;
+    } catch { /* fall back to ps */ }
+  }
   if (process.platform === 'win32') return [];
   try {
     const { stdout } = await execFileAsync('ps', ['-axwwo', 'pid=,ppid=,args='], {
@@ -85,5 +105,29 @@ export async function listProcesses(timeoutMs = DEFAULT_PS_TIMEOUT_MS): Promise<
     return parsePsOutput(stdout);
   } catch {
     return [];
+  }
+}
+
+/** Lists direct child PIDs of `ppid` via the registered native provider, or `undefined` if unavailable. */
+export async function listProcessChildren(ppid: number, timeoutMs = DEFAULT_PS_TIMEOUT_MS): Promise<number[] | undefined> {
+  if (!nativeProvider) return undefined;
+  try {
+    return await nativeProvider.listChildren(ppid, timeoutMs);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Checks whether `pid` is a descendant of `ancestorPid` via the registered native provider, or `undefined` if unavailable. */
+export async function isDescendantProcess(
+  pid: number,
+  ancestorPid: number,
+  timeoutMs = DEFAULT_PS_TIMEOUT_MS,
+): Promise<boolean | undefined> {
+  if (!nativeProvider) return undefined;
+  try {
+    return await nativeProvider.isDescendant(pid, ancestorPid, timeoutMs);
+  } catch {
+    return undefined;
   }
 }

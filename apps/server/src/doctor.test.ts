@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { surfaceFrameFromString, type SurfaceReading } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
-import { compatSignalChecks, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
+import { compatSignalChecks, runtimeProcessCheck, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
 import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal, recordSurfaceUnknown } from './compat-signals.js';
 import { cliVersionStatus, versionAtLeast } from './backends/shared/cli-version.js';
 import { readSurfaceDriftSamples } from './surface-drift.js';
@@ -202,5 +202,71 @@ describe('doctor', () => {
       fix: 'Reinstall Riffet with bundled riffet-mux binaries, or set RIFFET_MUX.',
     });
     expect(bothMissing.find(check => check.id === 'tmux')?.status).toBe('fail');
+  });
+
+  it('reports ok, stale, missing task host, and unavailable native queries in runtimeProcessCheck', () => {
+    const okLinux = runtimeProcessCheck({
+      processReady: true,
+      info: { nativeAvailable: true, taskHostInstalled: true, canTerminate: true, stale: false, origin: 'source' },
+      platform: 'linux',
+    });
+    expect(okLinux).toEqual({
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'ok',
+      detail: 'native queries available, task host installed, pidfd control, source',
+    });
+
+    const okDarwin = runtimeProcessCheck({
+      processReady: true,
+      info: { nativeAvailable: true, taskHostInstalled: true, canTerminate: true, stale: false },
+      platform: 'darwin',
+    });
+    expect(okDarwin).toEqual({
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'ok',
+      detail: 'native queries available, task host installed, audit token control',
+    });
+
+    const stale = runtimeProcessCheck({
+      processReady: true,
+      info: { nativeAvailable: true, taskHostInstalled: true, canTerminate: true, stale: true, origin: 'source' },
+      platform: 'linux',
+    });
+    expect(stale).toMatchObject({
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      fix: 'Run pnpm build:process to rebuild riffet-process from the updated source.',
+    });
+    expect(stale.detail).toContain('stale: crates/riffet-process/ changed since this binary was built');
+
+    const missingTaskHost = runtimeProcessCheck({
+      processReady: true,
+      info: { nativeAvailable: true, taskHostInstalled: false, canTerminate: true, stale: false },
+      platform: 'linux',
+    });
+    expect(missingTaskHost).toMatchObject({
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      fix: 'Reinstall Riffet or run pnpm build:process in a source checkout.',
+    });
+    expect(missingTaskHost.detail).toContain('task host missing');
+
+    const unavailable = runtimeProcessCheck({
+      processReady: false,
+      info: { nativeAvailable: false, taskHostInstalled: true, canTerminate: false, stale: false },
+      platform: 'linux',
+    });
+    expect(unavailable).toMatchObject({
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      fix: 'Reinstall Riffet or run pnpm build:process in a source checkout.',
+    });
+    expect(unavailable.detail).toContain('native queries unavailable');
+    expect(unavailable.detail).toContain('host control only');
   });
 });

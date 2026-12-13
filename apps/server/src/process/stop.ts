@@ -1,6 +1,16 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
-import { canTerminateInstance, mapProcesses, probe, ProcessControls, type ProcessRow } from './index.js';
+import {
+  canTerminateInstance,
+  mapProcesses,
+  nativeProcessAvailable,
+  probe,
+  ProcessControls,
+  waitExit,
+  type ProcessRow,
+} from './index.js';
+
+const WAIT_EXIT_SLICE_MS = 250;
 
 /** Only the instances captured while the owner still held them. A new member never inherits an old stop. */
 export async function stopInstances(
@@ -9,6 +19,7 @@ export async function stopInstances(
 ): Promise<boolean> {
   if (!rows.length || rows.some(row => row.pid <= 1 || row.pid === process.pid)) return false;
   let pending = rows;
+  let useWaitExit = nativeProcessAvailable;
   const exited = async (timeoutMs: number) => {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
@@ -20,6 +31,23 @@ export async function stopInstances(
       if (!pending.length) return true;
       const remaining = deadline - Date.now();
       if (remaining <= 0) return false;
+      if (useWaitExit && pending.length === 1) {
+        const sliceMs = Math.min(remaining, WAIT_EXIT_SLICE_MS);
+        const startedAt = Date.now();
+        const result = await waitExit(pending[0]!, sliceMs);
+        if (result === undefined) {
+          // Older binary, unavailable, or concurrent waitExit cap reached: fall back to polling.
+          useWaitExit = false;
+        } else if (result === 'exited') {
+          pending = [];
+          return true;
+        } else {
+          if (Date.now() >= deadline || Date.now() - startedAt >= Math.min(sliceMs, SERVER_BUDGET.processExitPollMs)) {
+            continue;
+          }
+          useWaitExit = false;
+        }
+      }
       // This can be a standalone CLI's last operation after its detached launcher has exited.
       await sleep(Math.min(remaining, SERVER_BUDGET.processExitPollMs));
     }

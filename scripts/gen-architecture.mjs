@@ -103,13 +103,13 @@ const RELEASE = `riffet ${manifest.version} · Node.js ${manifest.engines.node.r
 function runtime(mode) {
   const c = PALETTES[mode];
   const p = pen(c);
-  const [W, H] = [1376, 912];
+  const [W, H] = [1376, 966];
   p.titleBlock(W, 'Runtime view', `fig. 7 · processes, files, interfaces · ${RELEASE}`);
 
   const row = at => 170 + at * 54;
   const LEFT = { x: 24, w: 192 };
-  const HOST = { x: 416, y: 68, w: 936, h: 722 };
-  const SERVER = { x: 432, y: 98, w: 476, h: 593 };
+  const HOST = { x: 416, y: 68, w: 936, h: 776 };
+  const SERVER = { x: 432, y: 98, w: 476, h: 647 };
   const STRIP = 150;
   const PROC = { x: 1118, w: 200 };
   const LANE = 1335;
@@ -134,7 +134,7 @@ function runtime(mode) {
     .forEach(([at, name, layer]) => cellAt(SERVER.x, at, name, layer));
   [[0, 'backends/claude', 'driver'], [1, 'riffet/cursor · agy', 'drivers · built-in plugins'], [2, 'backends/codex', 'driver · flavor traex'], [3, 'riffet/droid', 'driver · built-in plugin'],
     [4, 'backends/pi', 'driver'], [5, 'backends/dsh', 'driver'], [6, 'backends/chat', 'driver'], [7, 'plugins-host/', 'features'],
-    [8, 'riffet-mcp/', 'features'], [9, 'hook-server.ts', 'plugin-api kit']]
+    [8, 'riffet-mcp/', 'features'], [9, 'hook-server.ts', 'plugin-api kit'], [10, 'tasks/process.ts', 'features']]
     .forEach(([at, name, layer]) => cellAt(CORE_R, at, name, layer));
 
   // Kernel column.
@@ -152,12 +152,12 @@ function runtime(mode) {
     lines.forEach((line, at) => p.text(cx, top + 35 + at * 14, line, { size: 10, fill: c.fg2, mono: true }));
   };
   section(370, 'FEATURES', ['orchestration/  tasks/', 'stats/  search/  shares/', 'git/  workspace/  plugins/', 'previews/  extensions/  …']);
-  section(464, 'KIT · BASE', ['backends/shared/  adapters/', 'auth.ts  pairing.ts  exec.ts']);
-  p.path(`M${CORE_L} 530L${CORE_R} 530`, c.hair);
-  p.label(cx, 547.5, 'WORKER THREADS');
-  [['riffet-exec', 'tmux, ps, lsof, pgrep off the loop'], ['riffet-wal', 'WAL checkpoint']].forEach(([name, role], at) => {
-    p.text(cx, 567 + at * 33, name, { size: 10.5, weight: 500, mono: true });
-    p.text(cx, 580 + at * 33, role, { size: 9.5, fill: c.fg3 });
+  section(464, 'KIT · BASE', ['backends/shared/ adapters/', 'process/ (N-API) · exec', 'auth · pairing · access']);
+  p.path(`M${CORE_L} 544L${CORE_R} 544`, c.hair);
+  p.label(cx, 561.5, 'WORKER THREADS');
+  [['riffet-exec', 'tmux, git & legacy fallbacks'], ['riffet-wal', 'WAL checkpoint']].forEach(([name, role], at) => {
+    p.text(cx, 581 + at * 33, name, { size: 10.5, weight: 500, mono: true });
+    p.text(cx, 594 + at * 33, role, { size: 9.5, fill: c.fg3 });
   });
 
   // Clients.
@@ -225,9 +225,11 @@ function runtime(mode) {
   proc(7, 'plugin runtime', 'child · Seatbelt / bwrap');
   proc(8, 'riffet-mcp.mjs', 'MCP on stdio · spawned by the CLI');
   proc(9, 'hook-cli.mjs', 'per claude hook event · fails open');
+  proc(10, 'riffet-task', 'detached host · FIFO · cgroup');
   duplex(7, ['stdin', 'JSON lines · protocol 1'], ['stdout', 'JSON lines']);
   inbound(8, ['HTTP', 'POST /api/riffet-mcp'], 'Bearer wkm_… per conversation');
   inbound(9, ['HTTP', 'POST /hook on 127.0.0.1'], 'ephemeral port · Bearer');
+  duplex(10, ['FIFO', 'release · cancel'], ['FIFO/file', 'wake · exit record']);
 
   // Files.
   const FILES = SERVER.y + SERVER.h + 39;
@@ -430,7 +432,7 @@ function system(mode) {
   // Around the core.
   unit(SIDE.left, 286, SIDE.w, 118, { title: 'Automation', path: 'orchestration/', does: ['Issues commands without a person:', 'schedules, tasks, hand-offs.'], has: ['Task · Automation', 'wake-up · handoff · review'] });
   p.edge(SIDE.left + SIDE.w, 345, 276, 345, c.ink);
-  unit(SIDE.left, 420, SIDE.w, 262, { title: 'Platform', path: 'store.ts · …', does: ['Runs the server on one machine', 'with no external service.'], has: ['Store: 3 SQLite DBs + blobs', 'settings', 'process execution', 'worker threads', 'service lifecycle', 'diagnostics · update'] });
+  unit(SIDE.left, 420, SIDE.w, 262, { title: 'Platform', path: 'store.ts · process/', does: ['Runs the server on one machine', 'with no external service.'], has: ['Store: 3 SQLite DBs + blobs', 'settings', 'riffet-process · riffet-task', 'worker threads', 'service lifecycle', 'diagnostics · update'] });
   unit(SIDE.right, 286, SIDE.w, 118, { title: 'Workspace', path: 'workspace/ · git/', does: ['Serves the directories agents', 'work in.'], has: ['Project · files · git', 'working tree · preview'] });
   unit(SIDE.right, 420, SIDE.w, 118, { title: 'Derived views', path: 'stats/ · …', does: ['Read models built from the', 'journal as it grows.'], has: ['usage · search index · title', 'summary · share · push'] });
   p.edge(924, 494, SIDE.right, 494, c.blue);
@@ -533,10 +535,10 @@ function agentIntegration(mode) {
 
   // Mechanisms.
   p.rect(24, 526, 1152, 116, { fill: c.host, stroke: c.hair, r: 9 });
-  p.label(40, 548, 'SHARED MECHANISMS', 'backends/shared · terminal/ · agent-host/ · riffet-mcp/');
+  p.label(40, 548, 'SHARED MECHANISMS', 'backends/shared · terminal/ · process/ · agent-host/ · riffet-mcp/');
   [
     ['Terminal host', ['riffet-mux or tmux: panes', 'for TUIs and for user shells']],
-    ['Process and RPC', ['child and detached processes;', 'JSON-RPC and JSONL framing']],
+    ['Process and RPC', ['riffet-process identity/control;', 'JSON-RPC and JSONL framing']],
     ['Hook bridge', ['CLI hooks posted to a loopback', 'listener; fails open']],
     ['Tool bridge', ['MCP server the CLI spawns; tools', 'call back with a per-session key']],
     ['Interaction', ['permission prompts and questions', 'as one model, protocol or screen']],
@@ -714,7 +716,7 @@ function layers(mode) {
   band(STACK.x, top(4), STACK.w, 'kernel-wire', 'open', 'delivery and sync wiring over facts and engines', 'sync · native · auxiliary');
   band(STACK.x, top(5), STACK.w, 'kernel-engine', 'open', 'stateful engines and driver seam; names no concrete backend', 'timeline · terminal · agent-host · backends/*.ts');
   band(STACK.x, top(6), STACK.w, 'kernel-fact', 'open', 'durable facts and settings; never reaches up', 'store.ts · store/ · settings · journal');
-  band(STACK.x, top(7), STACK.w, 'base', 'open', 'knows nothing of sessions', 'errors · environment · exec · auth · access · links · pairing · metrics · …');
+  band(STACK.x, top(7), STACK.w, 'base', 'open', 'knows nothing of sessions', 'errors · environment · process · exec · auth · access · links · pairing · metrics · …');
   p.edge(STACK.x + STACK.w + 22, top(0), STACK.x + STACK.w + 22, top(7) + 52, c.ink);
 
   // Rules.

@@ -15,6 +15,8 @@ import { CodexAppServer } from '../backends/shared/codex-app-server.js';
 import { TranscriptIngest } from '../sync/ingest.js';
 import type { NativeStatus, Session } from '../../../../packages/contracts/src/index.js';
 import { Store } from '../store.js';
+import type { ProcessRow, ProcessSnapshot } from '../process/index.js';
+import { agentMemory, agentMemoryBreakdown, type AgentProcessRoots } from './agent-processes.js';
 import { AgentReclaimer, type AgentReclaimDeps } from './reclaim.js';
 
 vi.mock('../backends/shared/app-server-daemons.js', async importOriginal => ({
@@ -299,5 +301,124 @@ server.listen(listen.slice('unix://'.length));
     expect((await reclaimer.tick(NOW)).reclaimed).toEqual([session.id]);
     expect(stopped).toEqual([terminalId]);
     expect(disposed).toEqual([session.id]);
+  });
+});
+
+function makeSnapshot(
+  specs: Array<{ pid: number; ppid: number; pgid?: number; rssBytes: number; name?: string }>,
+  complete = true,
+): ProcessSnapshot {
+  const rows = new Map<number, ProcessRow>();
+  const children = new Map<number, number[]>();
+  const groups = new Map<number, number[]>();
+  for (const spec of specs) {
+    const pgid = spec.pgid ?? spec.pid;
+    rows.set(spec.pid, {
+      pid: spec.pid,
+      ppid: spec.ppid,
+      pgid,
+      uid: 1000,
+      start: `v1:linux:boot:pid:[1]:${spec.pid}`,
+      startSec: 1_700_000_000,
+      name: spec.name ?? 'node',
+      rssBytes: spec.rssBytes,
+      cpuSeconds: 0,
+      elapsedSec: 10,
+    });
+    if (spec.ppid > 0 && spec.ppid !== spec.pid) {
+      const list = children.get(spec.ppid);
+      if (list) list.push(spec.pid);
+      else children.set(spec.ppid, [spec.pid]);
+    }
+    const members = groups.get(pgid);
+    if (members) members.push(spec.pid);
+    else groups.set(pgid, [spec.pid]);
+  }
+  return { rows, children, groups, complete, sampledAt: NOW };
+}
+
+describe('agentMemoryBreakdown & agentMemory', () => {
+  it('sums exclusive process trees across panes, children, and app-server process groups', () => {
+    const table = makeSnapshot([
+      { pid: 100, ppid: 1, pgid: 100, rssBytes: 10 * 1024 },
+      { pid: 101, ppid: 100, pgid: 100, rssBytes: 20 * 1024 },
+      { pid: 102, ppid: 101, pgid: 100, rssBytes: 30 * 1024 },
+      { pid: 200, ppid: 1, pgid: 200, rssBytes: 40 * 1024 },
+      { pid: 201, ppid: 200, pgid: 200, rssBytes: 50 * 1024 },
+    ]);
+    const roots = new Map<string, AgentProcessRoots>([
+      ['s1', { panePid: 100 }],
+      ['s2', { appServerPgid: 200 }],
+    ]);
+    const breakdown = agentMemoryBreakdown(roots, table);
+    expect(breakdown.exclusive.get('s1')).toBe(60 * 1024);
+    expect(breakdown.exclusive.get('s2')).toBe(90 * 1024);
+    expect(breakdown.sharedBytes).toBe(0);
+    expect(breakdown.sharedPids.size).toBe(0);
+    expect(breakdown.totalBytes).toBe(150 * 1024);
+    expect(agentMemory(roots, table)).toEqual(breakdown.exclusive);
+  });
+
+  it('attributes shared app-server groups and shared children once, independent of Map insertion order', () => {
+    const table = makeSnapshot([
+      { pid: 100, ppid: 1, pgid: 100, rssBytes: 100 },
+      { pid: 101, ppid: 100, pgid: 100, rssBytes: 50 },
+      { pid: 300, ppid: 1, pgid: 300, rssBytes: 80 },
+      // Shared app-server group + child
+      { pid: 200, ppid: 1, pgid: 200, rssBytes: 400 },
+      { pid: 201, ppid: 200, pgid: 200, rssBytes: 120 },
+    ]);
+    const orderAB = new Map<string, AgentProcessRoots>([
+      ['A', { panePid: 100, appServerPgid: 200 }],
+      ['B', { panePid: 300, appServerPgid: 200 }],
+    ]);
+    const orderBA = new Map<string, AgentProcessRoots>([
+      ['B', { panePid: 300, appServerPgid: 200 }],
+      ['A', { panePid: 100, appServerPgid: 200 }],
+    ]);
+
+    const ab = agentMemoryBreakdown(orderAB, table);
+    const ba = agentMemoryBreakdown(orderBA, table);
+
+    expect(ab.exclusive.get('A')).toBe(150);
+    expect(ab.exclusive.get('B')).toBe(80);
+    expect(ab.sharedBytes).toBe(520);
+    expect(ab.totalBytes).toBe(750);
+    expect(new Set(ab.sharedPids.get(200))).toEqual(new Set(['A', 'B']));
+    expect(new Set(ab.sharedPids.get(201))).toEqual(new Set(['A', 'B']));
+
+    // Reversed Map insertion order yields identical exclusive, sharedBytes, and totalBytes.
+    expect(ba.exclusive.get('A')).toBe(150);
+    expect(ba.exclusive.get('B')).toBe(80);
+    expect(ba.sharedBytes).toBe(520);
+    expect(ba.totalBytes).toBe(750);
+    expect(agentMemory(orderAB, table).get('A')).toBe(agentMemory(orderBA, table).get('A'));
+    expect(agentMemory(orderAB, table).get('B')).toBe(agentMemory(orderBA, table).get('B'));
+
+    // Also test a shared child PID without a shared appServerPgid (one pane nested under another).
+    const nested = new Map<string, AgentProcessRoots>([
+      ['parent', { panePid: 100 }],
+      ['child', { panePid: 101 }],
+    ]);
+    const nestedBreakdown = agentMemoryBreakdown(nested, table);
+    expect(nestedBreakdown.exclusive.get('parent')).toBe(100);
+    expect(nestedBreakdown.exclusive.get('child')).toBe(0);
+    expect(nestedBreakdown.sharedBytes).toBe(50);
+    expect(nestedBreakdown.totalBytes).toBe(150);
+    expect(new Set(nestedBreakdown.sharedPids.get(101))).toEqual(new Set(['parent', 'child']));
+  });
+
+  it('returns empty maps and zero totals when snapshot is undefined or incomplete', () => {
+    const roots = new Map<string, AgentProcessRoots>([['s1', { panePid: 100 }]]);
+    const partial = makeSnapshot([{ pid: 100, ppid: 1, rssBytes: 1024 }], false);
+
+    for (const table of [undefined, partial]) {
+      const breakdown = agentMemoryBreakdown(roots, table);
+      expect(breakdown.exclusive.size).toBe(0);
+      expect(breakdown.sharedBytes).toBe(0);
+      expect(breakdown.sharedPids.size).toBe(0);
+      expect(breakdown.totalBytes).toBe(0);
+      expect(agentMemory(roots, table).size).toBe(0);
+    }
   });
 });

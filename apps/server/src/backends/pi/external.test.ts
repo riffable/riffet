@@ -1,10 +1,11 @@
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
 import type { NativeBackendProfileConfig } from '../types.js';
-import { PiExternalSessions, parsePsOutput, piHoldersFromProcesses } from './external.js';
+import { PiExternalSessions, parsePsOutput, piHoldersFromProcesses, scanPiProcesses } from './external.js';
 
 const tempDirs: string[] = [];
 const makeTempDir = () => {
@@ -104,5 +105,25 @@ describe('PiExternalSessions', () => {
     expect(term.spec.cwd).toBe(cwd);
     expect(term.spec.args).toContain('--session');
     expect(term.spec.args).toContain(file);
+  });
+
+  it.skipIf(process.platform === 'win32')('discovers live pi processes via scanPiProcesses and preserves ancestry for ownPids', async () => {
+    const root = makeTempDir();
+    const fakePi = join(root, 'pi');
+    writeFileSync(fakePi, 'setInterval(() => {}, 1000);\n', 'utf8');
+    const sessionId = 'pi-native-scan-test';
+    const child = spawn(process.execPath, [fakePi, '--session', sessionId], { stdio: 'ignore' });
+    try {
+      expect(child.pid).toBeGreaterThan(0);
+      const processes = await scanPiProcesses(fakePi);
+      expect(processes.some(entry => entry.pid === child.pid)).toBe(true);
+      const holdersAsExternal = piHoldersFromProcesses(processes, new Set(), fakePi);
+      expect(holdersAsExternal.get(sessionId)).toEqual({ pid: child.pid, ours: false });
+      const holdersAsOurs = piHoldersFromProcesses(processes, new Set([process.pid]), fakePi);
+      expect(holdersAsOurs.get(sessionId)).toEqual({ pid: child.pid, ours: true });
+    } finally {
+      child.kill('SIGKILL');
+      await new Promise<void>(resolve => { child.once('exit', () => resolve()); });
+    }
   });
 });

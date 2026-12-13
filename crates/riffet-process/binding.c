@@ -36,17 +36,35 @@ static napi_value query(napi_env env, napi_callback_info info) {
     napi_value input, name, promise;
     size_t count = 1, len;
     if (napi_get_cb_info(env, info, &count, &input, NULL, NULL) != napi_ok || !count ||
-        napi_get_value_string_utf8(env, input, NULL, 0, &len) != napi_ok) return NULL;
+        napi_get_value_string_utf8(env, input, NULL, 0, &len) != napi_ok) {
+        napi_throw_type_error(env, "ERR_INVALID_ARG_TYPE", "Expected JSON request string");
+        return NULL;
+    }
     struct request *req = calloc(1, sizeof *req + len + 1);
-    if (!req) return NULL;
-    if (napi_get_value_string_utf8(env, input, req->input, len + 1, &len) != napi_ok ||
-        napi_create_promise(env, &req->result, &promise) != napi_ok ||
-        napi_create_string_utf8(env, "riffet-process", NAPI_AUTO_LENGTH, &name) != napi_ok ||
+    if (!req) {
+        napi_throw_error(env, "ERR_MEMORY_ALLOCATION_FAILED", "Out of memory");
+        return NULL;
+    }
+    if (napi_get_value_string_utf8(env, input, req->input, len + 1, &len) != napi_ok) {
+        free(req);
+        napi_throw_type_error(env, "ERR_INVALID_ARG_TYPE", "Expected JSON request string");
+        return NULL;
+    }
+    if (napi_create_promise(env, &req->result, &promise) != napi_ok) {
+        free(req);
+        napi_throw_error(env, NULL, "Failed to create promise");
+        return NULL;
+    }
+    if (napi_create_string_utf8(env, "riffet-process", NAPI_AUTO_LENGTH, &name) != napi_ok ||
         napi_create_async_work(env, NULL, name, execute, finish, req, &req->work) != napi_ok ||
         napi_queue_async_work(env, req->work) != napi_ok) {
+        napi_value undef;
+        if (napi_get_undefined(env, &undef) == napi_ok) {
+            napi_resolve_deferred(env, req->result, undef);
+        }
         if (req->work) napi_delete_async_work(env, req->work);
         free(req);
-        return NULL;
+        return promise;
     }
     return promise;
 }

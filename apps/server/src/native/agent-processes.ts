@@ -4,30 +4,76 @@ import { macMemoryPressure, type ProcessSnapshot } from '../process/index.js';
 /** The roots of one conversation's processes: its CLI's pane process, its app-server's process group. */
 export interface AgentProcessRoots { panePid?: number; appServerPgid?: number }
 
+/** Order-independent resident memory attribution separating per-conversation exclusive trees from shared processes. */
+export interface AgentMemoryBreakdown<K> {
+  exclusive: Map<K, number>;
+  sharedBytes: number;
+  sharedPids: Map<number, K[]>;
+  totalBytes: number;
+}
+
 /**
- * Resident memory of each conversation's processes, by the key `roots` gives them: the whole tree
- * under its pane process, plus every member of its app-server's process group and their trees. A
- * process counted under one key is not counted again. Do not base memory reclamation on a partial tree.
+ * Computes order-independent resident memory attribution across conversations:
+ * - Processes reachable from exactly one conversation count toward its `exclusive` bytes (what reclaiming it frees).
+ * - Processes reachable from multiple conversations count once toward `sharedBytes` and `sharedPids`, never charged
+ *   to an arbitrary first conversation in map iteration order.
+ * - `totalBytes` is the exact sum of every reachable process counted once (`sum(exclusive) + sharedBytes`).
+ * Returns empty / zero totals when the snapshot is missing or incomplete.
  */
-export function agentMemory<K>(roots: ReadonlyMap<K, AgentProcessRoots>, table: ProcessSnapshot | undefined): Map<K, number> {
-  const result = new Map<K, number>();
-  if (!table?.complete) return result;
+export function agentMemoryBreakdown<K>(
+  roots: ReadonlyMap<K, AgentProcessRoots>,
+  table: ProcessSnapshot | undefined,
+): AgentMemoryBreakdown<K> {
+  const exclusive = new Map<K, number>();
+  const sharedPids = new Map<number, K[]>();
+  if (!table?.complete) return { exclusive, sharedBytes: 0, sharedPids, totalBytes: 0 };
+
   const { rows, children, groups } = table;
-  const counted = new Set<number>();
+  const ownersByPid = new Map<number, K[]>();
+
   for (const [key, { panePid, appServerPgid }] of roots) {
-    let total = 0;
-    const pending = [...(panePid ? [panePid] : []), ...(appServerPgid ? groups.get(appServerPgid) ?? [] : [])];
+    exclusive.set(key, 0);
+    const seen = new Set<number>();
+    const pending = [
+      ...(panePid ? [panePid] : []),
+      ...(appServerPgid ? groups.get(appServerPgid) ?? [] : []),
+    ];
     while (pending.length) {
       const pid = pending.pop()!;
-      const row = rows.get(pid);
-      if (!row || counted.has(pid)) continue;
-      counted.add(pid);
-      total += row.rssBytes;
-      pending.push(...children.get(pid) ?? []);
+      if (seen.has(pid) || !rows.has(pid)) continue;
+      seen.add(pid);
+      const owners = ownersByPid.get(pid);
+      if (owners) owners.push(key);
+      else ownersByPid.set(pid, [key]);
+      const kids = children.get(pid);
+      if (kids) pending.push(...kids);
     }
-    result.set(key, total);
   }
-  return result;
+
+  let sharedBytes = 0;
+  let totalBytes = 0;
+  for (const [pid, owners] of ownersByPid) {
+    const bytes = rows.get(pid)?.rssBytes ?? 0;
+    totalBytes += bytes;
+    if (owners.length === 1) {
+      const owner = owners[0]!;
+      exclusive.set(owner, (exclusive.get(owner) ?? 0) + bytes);
+    } else {
+      sharedBytes += bytes;
+      sharedPids.set(pid, owners);
+    }
+  }
+
+  return { exclusive, sharedBytes, sharedPids, totalBytes };
+}
+
+/**
+ * Exclusive resident memory of each conversation's processes, by the key `roots` gives them: the whole tree
+ * under its pane process, plus every member of its app-server's process group and their trees, excluding
+ * processes shared with another conversation. Do not base memory reclamation on a partial tree.
+ */
+export function agentMemory<K>(roots: ReadonlyMap<K, AgentProcessRoots>, table: ProcessSnapshot | undefined): Map<K, number> {
+  return agentMemoryBreakdown(roots, table).exclusive;
 }
 
 export type MemoryPressure = 'normal' | 'warning' | 'critical';

@@ -4,14 +4,14 @@ Linux 和 macOS 服务端使用 [Rust 进程库](../crates/riffet-process/src/li
 
 ## 当前实现与验证
 
-- 在源码目录运行 `pnpm build:process`，需要 Rust、C 编译器和 Node 开发头文件。非标准安装可设置 NODE_INCLUDE_DIR。开发和生产构建都会准备二进制。发布包在 bin/process 下带对应架构的任务宿主和原生模块。启动后用 `riffet doctor --json` 查看 riffet-process 的查询、任务宿主与控制能力。
-- [查询层](../apps/server/src/process/index.ts) 在后台执行原生查询，同时到达的同用户进程表查询共享一次采集，各自保留截止时间。Linux 用 procfs 和 pidfd，macOS 用 libproc 和 sysctl。监控展示自身进程树、终端和已验证的 App Server。CPU 首样显示进程启动以来的均值，后续按同一实例的相邻样本计算。
-- 监控列表为可停止实例保留短期引用。Linux 使用 pidfd，macOS 从任务端口取得审核令牌并探测按令牌发送信号的能力。停止时复核归属、启动标识和进程组。引用有数量、时限和服务生命周期上限。权限或系统能力不足时关闭该实例的停止操作。旧客户端缺少实例标识时服务端拒绝请求。终端和后台任务由各自宿主控制。
+- 在源码目录运行 `pnpm build:process`，需要 Rust、C 编译器和 Node 开发头文件。非标准安装可设置 NODE_INCLUDE_DIR。开发和生产构建都会准备二进制并写入 `.meta.json` 源码哈希，源码过期时由 `riffet doctor` 检出。发布包在 bin/process 下带对应架构的任务宿主和原生模块。启动后用 `riffet doctor --json` 查看 riffet-process 的查询、任务宿主与控制能力。
+- [查询层](../apps/server/src/process/index.ts) 在后台执行原生查询，同时到达的同用户进程表查询共享一次采集，各自保留截止时间；`details` 支持按需读取 `argv`、`cwd` 与 `exe`。Linux 用 procfs 和 pidfd，macOS 用 libproc 和 sysctl。监控展示自身进程树、终端和已验证的 App Server。CPU 首样显示进程启动以来的均值，后续按同一实例的相邻样本计算。Agent 内存统计按独占与共享进程拆分（`agentMemoryBreakdown`），避免 `agentMemory` 结果受会话遍历顺序影响。
+- 监控列表为可停止实例保留短期引用。Linux 使用 pidfd，macOS 从任务端口取得审核令牌并探测按令牌发送信号的能力。停止时复核归属、启动标识和进程组。引用在 JS 与 Rust 两侧均设数量与 TTL 上限（Rust 侧兜底回收超时未释放的引用），并随服务生命周期释放。权限或系统能力不足时关闭该实例的停止操作。旧客户端缺少实例标识时服务端拒绝请求。终端和后台任务由各自宿主控制。
 - [任务恢复](TASKS.md) 已实现放行前登记、独立任务组、日志直写、退出记录、取消与重启接管。私有 FIFO 分别用于退出唤醒和取消，取消核对启动凭据、宿主身份和文件身份。宿主在组外，只有宿主收取子进程结果。健康任务无逐任务定期扫描。源码缺任务宿主时保留 sh 兼容启动，服务重启后不能凭旧 PGID 自动取消。
-- Mux 在未收取退出结果时保留重连入口，远程交互 Shell 用 [pty-stdio](../crates/riffet-mux/src/cli/pty_stdio.rs)。Codex 和 Antigravity 核验 127.0.0.1 的监听归属。插件只能查询已绑定终端中核实的唯一 CLI。源码升级在未加载绑定时保留旧版 ps 和 lsof 路径。
+- Mux 在未收取退出结果时保留重连入口，远程交互 Shell 用 [pty-stdio](../crates/riffet-mux/src/cli/pty_stdio.rs)。Codex 和 Antigravity 核验 127.0.0.1 的监听归属。插件只能查询已绑定终端中核实的唯一 CLI；`@riffet/plugin-api/kit` 提供原生进程表桥接，收口 Pi、Cursor、Antigravity 与 Droid 的外部会话及祖先探测，未加载原生模块时回退 `ps` 与 `pgrep`。源码升级在未加载绑定时保留旧版 ps 和 lsof 路径。
 - 任务默认跟踪主命令。提供方设置 `TaskPlan.completion = 'tree'` 时，Linux 宿主在放行前将命令移入独占的 cgroup v2 子组，等子组清空后才收尾。服务端需配置 `RIFFET_TASK_CGROUP_ROOT`，委派条件见[任务文档](TASKS.md)。条件不足时拒绝启动。宿主丢失后，服务端只凭原组已清空或系统已重启的证据解除互斥，保留未知退出结果。
-- [实例停止](../apps/server/src/process/stop.ts) 在宽限期前取得引用，TERM 与 KILL 使用相同引用。Codex 和 TRAE 启动器已被回收时，按原组号找到的候选后代还需匹配本次启动的随机标记。插件只在直属组长尚未被回收时发送组信号。插件工具明确中止时立即强停，超时或输出超限时先发送 TERM。
-- **待办**。macOS arm64、x64 交叉编译检查已通过。真机的权限、签名、监听归属、实例停止、重启恢复和性能留待验证。24 小时长稳测试正在运行。共享进程单独统计、完整事件订阅、升级回滚与跨平台性能对照仍需按 §5 验收。
+- [实例停止](../apps/server/src/process/stop.ts) 在宽限期前取得引用，TERM 与 KILL 使用相同引用，并通过 `waitExit`（Linux `pidfd` + `poll`，macOS `kqueue NOTE_EXIT`）按实例等待退出以减少 `stopInstances` 的轮询。Codex 和 TRAE 启动器已被回收时，按原组号找到的候选后代还需匹配本次启动的随机标记。插件只在直属组长尚未被回收时发送组信号。插件工具明确中止时立即强停，超时或输出超限时先发送 TERM。
+- **待办**。macOS arm64、x64 交叉编译检查已通过，真机的权限、签名、监听归属、实例停止、重启恢复与性能留待验证。需基于最新二进制完成一轮完整无中断的 24 小时长稳测试。除按实例等待的 `waitExit` 外的持久推送式事件订阅、批量扫描迁入专用线程（隔离 libuv 线程池）与进程层观测指标、无法核实而持续持锁任务的手动解除跟踪交互、升级回滚以及与 `sysinfo` / `psutil` 的跨平台性能对照仍需按 §5 验收。
 
 ### 本机实测
 
@@ -104,7 +104,7 @@ Linux x64，Node 24.20.0，发布构建。独立 PID 命名空间内有 10,000 �
 
 ## 2. 一套事实，多个使用方
 
-由 app.ts 创建本机进程查询服务，在服务关闭时释放。接口放在 apps/server/src/process/，在 [分层表](../scripts/check-layers.mjs#L81) 登记为 base。任务、终端和后端继续各自拥有业务状态，进程层只返回事实和受限的操作结果。
+本机进程查询层采用模块级按需加载的原生绑定，各控制使用方独立持有 `ProcessControls`，在服务关闭时显式调用 `ProcessControls.close()` 释放内核引用。接口放在 apps/server/src/process/，在 [分层表](../scripts/check-layers.mjs#L81) 登记为 base。任务、终端和后端继续各自拥有业务状态，进程层只返回事实和受限的操作结果。
 
 | 核对结果 | 所需证据 | 使用方动作 |
 | --- | --- | --- |
@@ -123,7 +123,7 @@ Linux x64，Node 24.20.0，发布构建。独立 PID 命名空间内有 10,000 �
 
 **实现选择**
 
-- Rust 共享库放在 crates/riffet-process，先复用 Mux 的 [proc_info.rs](../crates/riffet-mux/src/proc_info.rs) 和 libc。Mux 直接链接，Node 通过 [Node-API 异步接口](https://nodejs.org/api/n-api.html#napi_create_async_work) 调用。扫描在后台线程执行，限制并发，主线程只接收所需结果。进程库不链接终端渲染库。
+- Rust 进程库放在 crates/riffet-process，Node 通过 [Node-API 异步接口](https://nodejs.org/api/n-api.html#napi_create_async_work) 调用。扫描在后台线程执行，限制并发，主线程只接收所需结果。进程库不链接终端渲染库。`riffet-mux` 保留独立的极简 [proc_info.rs](../crates/riffet-mux/src/proc_info.rs)（MIT 许可、静态 musl 构建，不引入 `port.c` 的 Mach 审核令牌符号），不直接链接 `riffet-process`。
 - Linux 从 [/proc 的 stat](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html) 取原始启动 tick，结合本次系统启动标识和 PID 命名空间。macOS 使用 [libproc 对应的 XNU 结构](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h) 取启动秒和微秒、父进程、进程组与资源数据。原始值无损保存，时间展示单独转换。主机重启使旧控制凭据失效。
 - 任务沿用现有 SQLite JSON，新增带版本的实例信息。旧任务的本地时间字符串和 Claude 的 UTC procStart 分开兼容。秒级文本只辅助识别，禁止拿它给旧 PID 补发强停。旧记录无法比较时继续等原退出文件。保留外部 CLI 原有格式。
 - 发布先验证 macOS、Linux 的 x64 和 arm64，Linux 按 Node 实际加载环境验证 glibc 和 musl。复用 Mux 的构建与校验流程，同步修改共享源码哈希、开发构建检测、CI 触发范围和发布清单。加载失败时保留已托管事件和退出文件，无法核实的能力返回明确原因。Windows 保留现状。
@@ -148,7 +148,7 @@ Linux x64，Node 24.20.0，发布构建。独立 PID 命名空间内有 10,000 �
 ### 资源与排障
 
 - 每个会话列出直接进程、托管组和共享服务。共享进程只计一次，归属有歧义时单列，避免由遍历顺序决定回收哪一个会话。先保留 [现有 RSS 预算](../apps/server/src/native/reclaim.ts#L198)，缺样本时显示未知。Linux 可单列 cgroup CPU、内存、内存压力和 OOM 计数。组内存含不同类型的内存，不能直接套用原有 RSS 阈值。
-- CPU 按同一实例的累计 CPU 时间差除以单调时钟经过时间，一核满载为 100%，多核允许超过 100%。首次采样、重启或计数倒退返回未知。短命后代优先使用宿主退出时的资源统计或内核组累计值，避免与同时采集的树重复相加。
+- CPU 首样按进程启动以来的累计均值（`cpuSeconds / elapsedSec`）展示，后续按同一实例相邻样本的累计 CPU 时间差除以单调时钟经过时间计算，一核满载为 100%，多核允许超过 100%；样本缺失或计数倒退时返回未知（监控快照回退为累计均值）。短命后代优先使用宿主退出时的资源统计或内核组累计值，避免与同时采集的树重复相加。
 - 现有诊断入口展示所有者、能力范围、最近一次核实、未知原因与持续时间、最近一次停止请求和真实退出依据。区分收到信号、内核报告 OOM、服务断联和原因未定。无确证时不把 SIGKILL 归因于 OOM。
 - 指标只按平台、操作、结果、失败原因等有限维度汇总，记录排队与执行耗时、扫描合并率、过期结果、观察缺口、拒绝控制、未确认退出和恢复用时。单实例记录随任务保留策略清理。诊断样本脱敏，不保留环境、完整 argv、凭据、控制令牌或原始 socket 数据。
 

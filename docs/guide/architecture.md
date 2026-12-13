@@ -65,7 +65,7 @@
 
 - 驱动契约按能力分组；成组的可选能力放在可选对象上，后端不提供就不设该属性。
 - 接入模式有三种：终端驱动（TUI 运行在 `riffet-mux` 或 `tmux` 窗格，读转录文件与 hook）、协议驱动（CLI 自带机器接口）、进程内（无 CLI，服务端调用模型网关）。
-- 驱动共用的机制在 `apps/server/src/backends/shared`、`apps/server/src/terminal`、`apps/server/src/agent-host` 与 `apps/server/src/riffet-mcp`。
+- 驱动共用的机制在 `apps/server/src/backends/shared`、`apps/server/src/terminal`、`apps/server/src/process`、`apps/server/src/agent-host` 与 `apps/server/src/riffet-mcp`。
 
 ### 4. Access 与客户端
 
@@ -118,6 +118,7 @@
 
 - `riffet serve` 默认绑定 `127.0.0.1`，主端口通过首字节嗅探同时承接明文 HTTP/1.1 与自签名 TLS（`apps/server/src/access/tls.ts#acceptTlsOnSamePort`，用于原生端证书钉扎与 mTLS）；公网远程访问也可由反向代理终结 TLS，见 [remote-access.md](remote-access.md)。
 - 每个驱动的写通道与读通道画成一对箭头；`riffet-mcp.mjs` 与 `hook-cli.mjs` 由 CLI 启动并回连服务端。
+- 进程观测与实例控制由 `apps/server/src/process` 加载原生 N-API 模块 `riffet-process`，后台任务由独立宿主 `riffet-task` 托管，见 [RIFFET-PROCESS.md](../RIFFET-PROCESS.md) 与 [TASKS.md](../TASKS.md)。
 - 部署与运维见 [operations.md](operations.md)。
 
 ## 代码结构
@@ -130,7 +131,7 @@
 
 | 层（rank） | 模块 | 职责 |
 | --- | --- | --- |
-| `base` (0) | `errors`、`environment`、`auth`、`access`、`links`、`metrics`、`prompts` 等 | 不知道会话 |
+| `base` (0) | `errors`、`environment`、`process`、`auth`、`access`、`links`、`metrics`、`prompts` 等 | 不知道会话 |
 | `kernel-fact` (1) | `store.ts`、`store`、`settings`、`journal` | 持久化事实与配置，不向上感知折叠或投递 |
 | `kernel-engine` (2) | `timeline`、`terminal`、`agent-host`、`backends/*.ts`（驱动接缝） | 有状态引擎与驱动契约，不出现具体后端 |
 | `kernel-wire` (3) | `sync`、`native`（投递）、`auxiliary` | 基于事实与引擎的编排、投递与同步接线 |

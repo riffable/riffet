@@ -26,7 +26,7 @@ const timer = setTimeout(() => finish(), 4500);
 function finish(out) {
   if (done) return;
   done = true;
-  if (child) {
+  if (child && child.exitCode === null && child.signalCode === null && child.pid) {
     try {
       process.kill(-child.pid, 'SIGKILL');
     } catch {

@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentSessionView } from '@riffet/plugin-api/experimental/agent';
+import { listProcessChildren } from '@riffet/plugin-api/kit';
 import { ChatReader, type ChatMeta } from './chat-store.js';
 import { CHAT_STORE, openPaths, tryExec, workingChat } from './open-stores.js';
 import { OPEN_STORES_GRACE_MS, SCAN_INTERVAL_MS, type Watch } from './watch.js';
@@ -84,7 +85,10 @@ export async function chatCreatedAt(dir: string, id: string): Promise<number | u
  */
 export async function openChats(pane: number | undefined, dir: string, readPaths = openPaths): Promise<string[]> {
   if (!pane) return [];
-  const children = (await tryExec('pgrep', ['-P', String(pane)]))?.split('\n').flatMap((line) => (Number(line.trim()) > 0 ? [Number(line.trim())] : [])) ?? [];
+  const nativeChildren = await listProcessChildren(pane);
+  const children = nativeChildren
+    ?? (await tryExec('pgrep', ['-P', String(pane)]))?.split('\n').flatMap((line) => (Number(line.trim()) > 0 ? [Number(line.trim())] : []))
+    ?? [];
   const canonicalDir = await realpath(dir).catch(() => undefined);
   const canonicalRoots = new Map<string, Promise<string | undefined>>();
   const chats = new Set<string>();

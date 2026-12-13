@@ -80,6 +80,19 @@ fingerprint() {
     echo "$NODE_VERSION"
     echo "bundle-mux=$BUNDLE_MUX"
     [[ -n "$MUX_BIN" ]] && echo "mux=$MUX_VERSION" && stat -L -f '%m %z' "$MUX_BIN" 2>/dev/null
+    echo "process-prebuilt=${RIFFET_PROCESS_PREBUILT:-}"
+    if [[ -n "${RIFFET_PROCESS_PREBUILT:-}" ]]; then
+      for f in "$RIFFET_PROCESS_PREBUILT/riffet-task-darwin-$ARCH" "$RIFFET_PROCESS_PREBUILT/riffet-process-darwin-$ARCH.node"; do
+        if [[ -e "$f" ]]; then
+          stat -L -f '%m %z %N' "$f" 2>/dev/null || true
+        fi
+      done
+    fi
+    for f in "$REPO"/bin/process/riffet-task-darwin-"$ARCH"* "$REPO"/bin/process/riffet-process-darwin-"$ARCH"*; do
+      if [[ -e "$f" ]]; then
+        stat -L -f '%m %z %N' "$f" 2>/dev/null || true
+      fi
+    done
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
@@ -112,8 +125,25 @@ rm -rf "$OUT"
 mkdir -p "$OUT/bin" "$OUT/dist" "$CACHE"
 
 mkdir -p "$OUT/bin/process"
-cp "$REPO/bin/process/riffet-task-darwin-$ARCH" "$REPO/bin/process/riffet-process-darwin-$ARCH.node" "$OUT/bin/process/"
-chmod 755 "$OUT/bin/process/riffet-task-darwin-$ARCH"
+PROCESS_TASK="$REPO/bin/process/riffet-task-darwin-$ARCH"
+PROCESS_ADDON="$REPO/bin/process/riffet-process-darwin-$ARCH.node"
+for bin in "$PROCESS_TASK" "$PROCESS_ADDON"; do
+  if [[ ! -f "$bin" ]]; then
+    echo "error: native process binary is missing at $bin (run \`pnpm build:process\` or set RIFFET_PROCESS_PREBUILT)" >&2
+    exit 1
+  fi
+  if ! lipo -archs "$bin" 2>/dev/null | grep -qw "$ARCH"; then
+    echo "error: native process binary at $bin does not contain $ARCH slice" >&2
+    exit 1
+  fi
+  leftover="$(list_non_system_deps "$bin")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: native process binary at $bin links non-system dylibs: $leftover" >&2
+    exit 1
+  fi
+done
+cp "$PROCESS_TASK" "$PROCESS_ADDON" "$OUT/bin/process/"
+chmod 755 "$OUT/bin/process/riffet-task-darwin-$ARCH" "$OUT/bin/process/riffet-process-darwin-$ARCH.node"
 
 # Official runtime, verified against the release's SHASUMS256.txt.
 TARBALL="node-$NODE_VERSION-darwin-$ARCH.tar.xz"
@@ -272,6 +302,6 @@ find "$OUT/node_modules" -name '*.md' -not -iname 'licen[cs]e*' -not -iname 'not
 node "$REPO/scripts/build-info.mjs" --verify "$RIFFET_BUILD_INFO_FILE"
 # Keep the frozen record with the payload so bundle-server can verify both identities.
 cp "$RIFFET_BUILD_INFO_FILE" "$OUT/RiffetBuildInfo.json"
-echo "$CURRENT" > "$STAMP"
+fingerprint > "$STAMP"
 
 echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION${MUX_VERSION:+, $MUX_VERSION})"

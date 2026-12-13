@@ -3,7 +3,7 @@ import { SHARE_ENV, Worker } from 'node:worker_threads';
 import { SERVER_BUDGET } from '../../../packages/contracts/src/budgets.js';
 
 /**
- * One-shot commands (`tmux`, `ps`, `lsof`, `pgrep`) run from a worker thread, so creating the process and
+ * One-shot commands (`tmux`, `riffet-mux`, `git`, and legacy fallback commands) run from a worker thread, so creating the process and
  * killing one that timed out never hold the server's event loop. Both are synchronous calls in the thread
  * that makes them: stall profiles of the served daemon showed them as its largest single block (seconds per
  * half minute, a single `kill` over two seconds), and a blocked loop is what turns a delivery's short wait

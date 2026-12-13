@@ -1,4 +1,4 @@
-import { canTerminateInstance, nativeProcessAvailable, probe, taskHostBinary } from './process/index.js';
+import { probe, processBinaryInfo, type ProcessBinaryInfo } from './process/index.js';
 import { constants as fsConstants, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -351,6 +351,48 @@ export function runtimeTerminalChecks(input: {
   return checks;
 }
 
+/** Process observation and task-host check for the Runtime section, including source-checkout staleness. */
+export function runtimeProcessCheck(input: {
+  processReady: boolean;
+  info?: ProcessBinaryInfo;
+  platform?: NodeJS.Platform;
+}): DoctorCheck {
+  const info = input.info ?? processBinaryInfo();
+  const platform = input.platform ?? process.platform;
+  const parts = [
+    input.processReady ? 'native queries available' : 'native queries unavailable',
+    info.taskHostInstalled ? 'task host installed' : 'task host missing',
+    info.canTerminate
+      ? (platform === 'darwin' ? 'audit token control' : 'pidfd control')
+      : 'host control only',
+  ];
+  if (info.origin) parts.push(info.origin);
+  if (!input.processReady || !info.taskHostInstalled) {
+    return {
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      detail: parts.join(', '),
+      fix: 'Reinstall Riffet or run pnpm build:process in a source checkout.',
+    };
+  }
+  if (info.stale) {
+    return {
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      detail: `${parts.join(', ')} (stale: crates/riffet-process/ changed since this binary was built)`,
+      fix: 'Run pnpm build:process to rebuild riffet-process from the updated source.',
+    };
+  }
+  return {
+    id: 'riffet-process',
+    label: 'riffet-process',
+    status: 'ok',
+    detail: parts.join(', '),
+  };
+}
+
 function wslChecks(): DoctorCheck[] {
   if (!inWsl()) return [];
   const distro = process.env.WSL_DISTRO_NAME || 'Linux';
@@ -376,15 +418,9 @@ export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Stora
 export async function doctorChecks(input: { stateDir: string; host: string; port: string; settings: SettingsService; machine: DoctorMachineReport; daemon?: { host: string; port: number } }): Promise<DoctorSection[]> {
   const { agents, others } = await pluginChecks(input.stateDir, input.settings);
   const core = await backendChecks(input.settings);
-  const processReady = nativeProcessAvailable && (await probe(process.pid)).kind === 'found';
-  const processCheck: DoctorCheck = {
-    id: 'riffet-process', label: 'riffet-process',
-    status: processReady && taskHostBinary() ? 'ok' : 'warn',
-    detail: [processReady ? 'native queries available' : 'native queries unavailable',
-      taskHostBinary() ? 'task host installed' : 'task host missing',
-      canTerminateInstance ? (process.platform === 'darwin' ? 'audit token control' : 'pidfd control') : 'host control only'].join(', '),
-    ...(!processReady || !taskHostBinary() ? { fix: 'Reinstall Riffet or run pnpm build:process in a source checkout.' } : {}),
-  };
+  const processInfo = processBinaryInfo();
+  const processReady = processInfo.nativeAvailable && (await probe(process.pid)).kind === 'found';
+  const processCheck = runtimeProcessCheck({ processReady, info: processInfo });
   const terminalChecks = runtimeTerminalChecks({
     machine: input.machine,
     hasLegacyTmuxSocket: existsSync(join(input.stateDir, 'tmux.sock')),
