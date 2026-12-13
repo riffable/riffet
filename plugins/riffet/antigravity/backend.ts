@@ -11,6 +11,7 @@ import {
   samePath,
   scanSkillRoots,
   stripTerminalSequences,
+  verifyTerminalInputRelease,
   versionAtLeast,
 } from '@riffet/plugin-api/kit';
 import {
@@ -367,14 +368,14 @@ export class AntigravityBackend implements AgentBackend {
   }
 
   canReleaseInput(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean> {
-    return this.checkInputRelease(host, context, run, false);
+    return this.verifyRelease(host, context, run, false);
   }
 
   canReleaseAfterLaterTurn(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean> {
-    return this.checkInputRelease(host, context, run, true);
+    return this.verifyRelease(host, context, run, true);
   }
 
-  private async checkInputRelease(
+  private async verifyRelease(
     host: AgentHost,
     context: AgentContext,
     run: AgentRunRef,
@@ -462,52 +463,44 @@ export class AntigravityBackend implements AgentBackend {
         if (requireLaterTurn || snap) return false;
       }
 
-      const terminal = await host.terminals.get(session.terminalId);
-      const terminalView = host.view.terminal?.(session.terminalId);
       // Opening and closing the terminal drawer bumps epoch, so verify current binding and live process ownership instead.
-      if (
-        !terminal ||
-        terminal.state === 'exited' ||
-        (terminalView?.sessionId && terminalView.sessionId !== session.id) ||
-        (terminalView?.projectId && terminalView.projectId !== session.projectId) ||
-        (requireLaterTurn && terminal.ownerId)
-      ) {
-        return false;
-      }
-      await owned(runtime);
-      const { reading } = await runtime.surface.read({ expectedEpoch: terminal.epoch });
-      if (!readyComposer(reading)) return false;
-      if (host.dialogs.isResponding?.(session.terminalId)) return false;
-      if (await host.dialogs.current?.(sessionId)) return false;
-
-      // Re-verify terminal epoch, live ownership, session binding, and idle state after screen capture.
-      await owned(runtime);
-      const latestTerminal = await host.terminals.get(session.terminalId);
-      const latestTerminalView = host.view.terminal?.(session.terminalId);
-      if (
-        !latestTerminal ||
-        latestTerminal.state === 'exited' ||
-        latestTerminal.epoch !== terminal.epoch ||
-        (latestTerminalView?.sessionId && latestTerminalView.sessionId !== session.id) ||
-        (latestTerminalView?.projectId && latestTerminalView.projectId !== session.projectId) ||
-        (requireLaterTurn && latestTerminal.ownerId)
-      ) {
-        return false;
-      }
-      const latestSession = host.view.session(sessionId);
-      const latestStatus = await nativeStatus(runtime);
-      return Boolean(
-        latestSession &&
-          !latestSession.archivedAt &&
-          latestSession.terminalId === session.terminalId &&
-          latestSession.nativeSessionId === session.nativeSessionId &&
-          !runtime.stopped &&
-          !runtime.conflict &&
-          runtime.status.phase === 'idle' &&
-          !runtime.status.activeTurn &&
-          !runtime.status.interaction &&
-          idle(runtime, latestStatus),
-      );
+      const terminalId = session.terminalId;
+      return await verifyTerminalInputRelease({
+        terminals: host.terminals,
+        terminalId,
+        requireUnowned: requireLaterTurn,
+        matchesTerminal: () => {
+          const view = host.view.terminal?.(terminalId);
+          return (!view?.sessionId || view.sessionId === session.id)
+            && (!view?.projectId || view.projectId === session.projectId);
+        },
+        verify: async terminal => {
+          await owned(runtime);
+          const { reading } = await runtime.surface.read({ expectedEpoch: terminal.epoch });
+          if (!readyComposer(reading)) return false;
+          if (host.dialogs.isResponding?.(terminalId)) return false;
+          if (await host.dialogs.current?.(sessionId)) return false;
+          // Re-verify live process ownership before confirming terminal epoch and session binding.
+          await owned(runtime);
+          return true;
+        },
+        postVerify: async () => {
+          const latestSession = host.view.session(sessionId);
+          const latestStatus = await nativeStatus(runtime);
+          return Boolean(
+            latestSession &&
+              !latestSession.archivedAt &&
+              latestSession.terminalId === terminalId &&
+              latestSession.nativeSessionId === session.nativeSessionId &&
+              !runtime.stopped &&
+              !runtime.conflict &&
+              runtime.status.phase === 'idle' &&
+              !runtime.status.activeTurn &&
+              !runtime.status.interaction &&
+              idle(runtime, latestStatus),
+          );
+        },
+      });
     } catch {
       return false;
     }

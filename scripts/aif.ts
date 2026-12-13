@@ -5,7 +5,7 @@
  *   pnpm aif modules                    list the declared modules
  *   pnpm aif context [path...]          rules, co-change hits, recordings and verify commands for the scope
  *   pnpm verify [path...] [--dry-run]   run the module, global and related checks for the scope
- *   pnpm check:modules [--update]       validate declarations, anchors and the file size ratchet
+ *   pnpm check:modules [--update]       validate declarations, anchors, doc-token and file-size ratchets
  *   pnpm aif commits <base>..<head>     CI: fix commits without `Missed:` fail (warn before MISSED_REQUIRED_FROM); warn without recordings
  *   pnpm aif hooks                      install the commit-msg hook that refuses a fix commit without `Missed:`
  *   pnpm aif coupling [--days 90]       file pairs in different modules that change together without importing each other
@@ -16,14 +16,12 @@
  * directory minus deeper modules. The scope is the paths given, else the working tree's changes (which
  * may include other sessions' edits in a shared checkout: pass paths to narrow it).
  *
- * File sizes (docs/guide/aif.md §5.1 & §10): a non-test hand-written source file in a module that
- * is not in scripts/aif-baseline.json may not pass LINE_LIMIT (error); a file already recorded in
- * `lines` emits a warning when growing past its baseline rather than failing CI (split by hotspot,
- * not ad-hoc baseline bumps); a file under `exempt` fails if it passes its declared `limit`.
- * `--update` lowers entries and drops the ones back under the limit; `--update --add <path>` also
- * records <path> at its current size. Generated source files (`.generated.` or top-of-file
- * `Generated ... Do not edit` banner) are excluded from the hand-written line ratchet and covered
- * by their `gen:*:check` scripts instead.
+ * Ratchets (docs/guide/aif.md §5.1 & §10):
+ * - File sizes: unlisted non-test hand-written source files may not pass LINE_LIMIT (error); files in
+ *   `lines` warn up to `+BASELINE_GRACE` and error beyond it; `exempt` files error past their `limit`.
+ * - Module doc tokens: unlisted module `AGENTS.md` bodies may not pass DOC_TOKEN_LIMIT (error); docs in
+ *   `docTokens` warn up to `+DOC_TOKEN_GRACE` and error beyond it.
+ * - `--update` lowers entries and drops those back under limit; `--update --add <path>` records <path>.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -31,371 +29,123 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, normalize, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import {
+  CONTEXT_TOKENS,
+  compressLead,
+  extractKeyAnchors,
+  formatContext,
+  packModuleContext,
+  tokens,
+  type ContextModule,
+  type TouchedModule,
+} from './aif-context.js';
+import {
+  defaultUsagePath,
+  findStaleAnchorFiles,
+  readSessionEditedFiles,
+  readWorkbenchToolMetrics,
+  recordUsage,
+  resolveActiveSessionId,
+  resolveWorkbenchDbPath,
+  summarizeUsageRetirement,
+  type RetirementSummary,
+  type UsageEntry,
+  type UsageStore,
+  type WorkbenchToolMetrics,
+} from './aif-runtime.js';
+import {
+  BASELINE_GRACE,
+  DOC_TOKEN_GRACE,
+  DOC_TOKEN_LIMIT,
+  LINE_LIMIT,
+  SIMPLIFICATION_REMINDER,
+  SOURCE,
+  TEST,
+  TESTING_HELPER,
+  countEffectiveLines,
+  evaluateDocTokens,
+  evaluateFileSizes,
+  findAsyncWaitHotspots,
+  findPatchOnlyGrowthHotspots,
+  findSiblingDuplicateHelpers,
+  isGeneratedSource,
+  scanScaffoldingInventory,
+  simplificationReminderFor,
+  type AsyncWaitHotspot,
+  type Baseline,
+  type PatchGrowthHotspot,
+  type ReportCommit,
+  type ScaffoldingItem,
+  type SiblingDuplicate,
+} from './aif-signals.js';
+
+export {
+  BASELINE_GRACE,
+  CONTEXT_TOKENS,
+  DOC_TOKEN_GRACE,
+  DOC_TOKEN_LIMIT,
+  LINE_LIMIT,
+  SIMPLIFICATION_REMINDER,
+  compressLead,
+  countEffectiveLines,
+  defaultUsagePath,
+  evaluateDocTokens,
+  evaluateFileSizes,
+  extractKeyAnchors,
+  findAsyncWaitHotspots,
+  findPatchOnlyGrowthHotspots,
+  findSiblingDuplicateHelpers,
+  findStaleAnchorFiles,
+  formatContext,
+  isGeneratedSource,
+  packModuleContext,
+  readSessionEditedFiles,
+  readWorkbenchToolMetrics,
+  recordUsage,
+  resolveActiveSessionId,
+  resolveWorkbenchDbPath,
+  scanScaffoldingInventory,
+  simplificationReminderFor,
+  summarizeUsageRetirement,
+  tokens,
+};
+export type {
+  AsyncWaitHotspot,
+  Baseline,
+  ContextModule,
+  PatchGrowthHotspot,
+  ReportCommit,
+  RetirementSummary,
+  ScaffoldingItem,
+  SiblingDuplicate,
+  TouchedModule,
+  UsageEntry,
+  UsageStore,
+  WorkbenchToolMetrics,
+};
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const baselinePath = join(root, 'scripts/aif-baseline.json');
-const LINE_LIMIT = 1000;
 const BODY_LIMIT = 80;
-const CONTEXT_TOKENS = 2000;
 const SECTIONS = ['职责', '入口', '不变量', '外部行为', '排障'];
 const MISSED = ['context', 'co-change', 'external', 'invariant', 'cross-platform', 'logic'];
 /** Fix commits authored from this day on must carry `Missed:`; CI only warns about older ones, which cannot be reworded once pushed. */
 const MISSED_REQUIRED_FROM = '2026-11-21';
-const SOURCE = /\.(ts|tsx|mts|mjs|swift|kt)$/;
-const TEST = /(\.test\.|\.spec\.|\/test\/|Test\.kt$|Tests?\.swift$|\/fixtures\/)/;
-const TESTING_HELPER = /\/testing\//;
-const GENERATED_NAME = /\.generated\./;
-const GENERATED_HEADER = /\b(?:generated\s+by|do\s+not\s+edit(?:\s+by\s+hand)?|auto-generated)\b/i;
-
-/** High-complexity zones where `aif context` appends the §5.1.2 simplification reminder. */
-const HIGH_COMPLEXITY_ZONES = /(?:^|\/)(?:backends|plugins\/riffet|native|terminal|timeline|web\/src\/app\/session)\//;
-export const SIMPLIFICATION_REMINDER = '减法核对：先查同族共用层与上游信号；新增特判/定时器/过渡层前确认能否删旧逻辑（docs/guide/aif.md §5.1.2）';
-
-/** Returns the §5.1.2 simplification reminder when non-test source files touch high-complexity zones. */
-export function simplificationReminderFor(files: readonly string[]): string | null {
-  return files.some((file) => SOURCE.test(file) && !TEST.test(file) && HIGH_COMPLEXITY_ZONES.test(file))
-    ? SIMPLIFICATION_REMINDER
-    : null;
-}
-
-/** Standard lifecycle/interface entrypoints excluded from cross-sibling duplicate helper detection. */
-const GENERIC_HELPER_NAMES = new Set([
-  'create', 'send', 'stop', 'poll', 'start', 'close', 'dispose', 'pause', 'read', 'write',
-  'reset', 'parse', 'format', 'normalize', 'render', 'init', 'ready', 'load', 'save', 'build',
-  'run', 'check', 'main', 'index', 'default', 'register', 'activate', 'deactivate', 'probe',
-  'status', 'config', 'launch', 'connect', 'disconnect', 'destroy', 'cleanup', 'handler',
-  'resolve', 'match', 'trim', 'compact', 'sha', 'sleep', 'doctorChecks', 'activatePlugin',
-]);
-
-const CONTROL_KEYWORDS = new Set([
-  'if', 'for', 'while', 'switch', 'catch', 'return', 'constructor', 'super', 'await', 'typeof',
-  'function', 'class', 'new', 'delete', 'throw', 'else', 'try', 'finally', 'case', 'default',
-  'export', 'import', 'get', 'set',
-]);
-
-export interface SiblingDuplicate {
-  name: string;
-  siblings: string[];
-  files: string[];
-  maxBodyLines: number;
-}
-
-export interface AsyncWaitHotspot {
-  file: string;
-  count: number;
-  breakdown: Record<string, number>;
-}
-
-export interface ReportCommit {
-  sha: string;
-  subject: string;
-  body: string;
-  files: { file: string; added: number; removed: number }[];
-}
-
-export interface PatchGrowthHotspot {
-  file: string;
-  fixes: number;
-  added: number;
-  removed: number;
-}
-
-export interface ScaffoldingItem {
-  label: string;
-  total: number;
-  fileCount: number;
-  topFiles: { file: string; count: number }[];
-}
-
-function siblingGroupOf(file: string): string | null {
-  const match = /^(apps\/server\/src\/backends\/[^/]+|plugins\/riffet\/[^/]+)\//.exec(file);
-  if (!match || match[1] === 'apps/server/src/backends/shared') return null;
-  return match[1]!;
-}
-
-/** Estimates the line span of a function/method body starting at `startIdx`, skipping parameter-type braces. */
-function estimateBodyLines(lines: readonly string[], startIdx: number): number {
-  let parenDepth = 0;
-  let seenParen = false;
-  let braceDepth = 0;
-  let inBody = false;
-  const limit = Math.min(lines.length, startIdx + 250);
-  for (let i = startIdx; i < limit; i++) {
-    const line = lines[i]!;
-    for (const ch of line) {
-      if (!inBody) {
-        if (ch === '(') { parenDepth++; seenParen = true; }
-        else if (ch === ')' && parenDepth > 0) parenDepth--;
-        else if (ch === '{' && (!seenParen || parenDepth === 0)) { inBody = true; braceDepth = 1; }
-      } else if (ch === '{') {
-        braceDepth++;
-      } else if (ch === '}') {
-        braceDepth--;
-        if (braceDepth <= 0) return i - startIdx + 1;
-      }
-    }
-    if (!inBody && (!seenParen || parenDepth === 0) && line.trimEnd().endsWith(';')) return i - startIdx + 1;
-  }
-  return 1;
-}
-
-/**
- * Finds non-generic helper function names duplicated across >= 2 sibling backends/plugins
- * (`apps/server/src/backends/<name>/` excluding `shared/`, and `plugins/riffet/<name>/`).
- * A candidate must appear as a standalone `function` or `const` arrow in at least one sibling
- * (class methods in other siblings are matched too, while interface-only methods are filtered out).
- */
-export function findSiblingDuplicateHelpers(
-  sources: ReadonlyArray<{ file: string; text: string }>,
-  options: { ignoredNames?: ReadonlySet<string>; minNameLength?: number; minSiblings?: number } = {},
-): SiblingDuplicate[] {
-  const ignored = options.ignoredNames;
-  const minNameLength = options.minNameLength ?? 8;
-  const minSiblings = options.minSiblings ?? 2;
-  const standaloneNames = new Set<string>();
-  const defs = new Map<string, Map<string, { file: string; bodyLines: number }>>();
-
-  for (const { file, text } of sources) {
-    if (!/\.(ts|tsx|mts)$/.test(file) || file.endsWith('.d.ts') || TEST.test(file) || TESTING_HELPER.test(file)) continue;
-    if (isGeneratedSource(file, text)) continue;
-    const sibling = siblingGroupOf(file);
-    if (!sibling) continue;
-    const lines = text.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!;
-      let match = /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*[<(]/.exec(line);
-      let isStandalone = Boolean(match);
-      if (!match) {
-        match = /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=>|function\b)/.exec(line);
-        isStandalone = Boolean(match);
-      }
-      if (!match) {
-        const method = /^\s{2}(?:(?:public|private|protected)\s+)?(?:static\s+)?(?:async\s+)?([a-z][A-Za-z0-9_$]*)\s*\(/.exec(line);
-        if (method && !/[=;]$/.test(line.trim())) match = method;
-      }
-      if (!match) continue;
-      const name = match[1]!;
-      if (CONTROL_KEYWORDS.has(name) || GENERIC_HELPER_NAMES.has(name) || ignored?.has(name)) continue;
-      if (name.length < minNameLength || !/[A-Z_]/.test(name.slice(1))) continue;
-      if (isStandalone) standaloneNames.add(name);
-      let perSibling = defs.get(name);
-      if (!perSibling) { perSibling = new Map(); defs.set(name, perSibling); }
-      const bodyLines = estimateBodyLines(lines, i);
-      const prev = perSibling.get(sibling);
-      if (!prev || bodyLines > prev.bodyLines) perSibling.set(sibling, { file, bodyLines });
-    }
-  }
-
-  return [...defs]
-    .filter(([name, perSibling]) => standaloneNames.has(name) && perSibling.size >= minSiblings)
-    .map(([name, perSibling]) => {
-      const entries = [...perSibling.entries()].sort(([a], [b]) => a.localeCompare(b));
-      return {
-        name,
-        siblings: entries.map(([sibling]) => sibling),
-        files: entries.map(([, entry]) => entry.file),
-        maxBodyLines: Math.max(...entries.map(([, entry]) => entry.bodyLines)),
-      };
-    })
-    .sort((a, b) => b.siblings.length - a.siblings.length || b.maxBodyLines - a.maxBodyLines || a.name.localeCompare(b.name));
-}
-
-const ASYNC_WAIT_PATTERNS: ReadonlyArray<{ key: string; pattern: RegExp }> = [
-  { key: 'setTimeout', pattern: /\bsetTimeout\b/g },
-  { key: 'setInterval', pattern: /\bsetInterval\b/g },
-  { key: 'waitFor', pattern: /\bwaitFor\s*\(/g },
-  { key: 'rAF', pattern: /\brequestAnimationFrame\b/g },
-  { key: 'MutationObserver', pattern: /\bMutationObserver\b/g },
-];
-
-/**
- * Flags non-test TS source files with a high concentration of timer, polling, rAF or MutationObserver calls.
- * Comment-only lines are skipped to reduce doc-comment noise.
- */
-export function findAsyncWaitHotspots(
-  sources: ReadonlyArray<{ file: string; text: string }>,
-  options: { minCount?: number; limit?: number } = {},
-): AsyncWaitHotspot[] {
-  const minCount = options.minCount ?? 6;
-  const limit = options.limit ?? 10;
-  const hotspots: AsyncWaitHotspot[] = [];
-
-  for (const { file, text } of sources) {
-    if (!/\.(ts|tsx|mts)$/.test(file) || file.endsWith('.d.ts') || TEST.test(file) || TESTING_HELPER.test(file)) continue;
-    if (isGeneratedSource(file, text)) continue;
-    const code = text.split('\n').filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line)).join('\n');
-    const breakdown: Record<string, number> = {};
-    let count = 0;
-    for (const { key, pattern } of ASYNC_WAIT_PATTERNS) {
-      const hits = code.match(pattern)?.length ?? 0;
-      if (hits > 0) {
-        breakdown[key] = hits;
-        count += hits;
-      }
-    }
-    if (count >= minCount) hotspots.push({ file, count, breakdown });
-  }
-
-  return hotspots.sort((a, b) => b.count - a.count || a.file.localeCompare(b.file)).slice(0, limit);
-}
-
-/**
- * Finds non-test source files touched by >= `minFixes` fix commits in the window whose cumulative fix diff
- * adds at least `minAdded` lines and at least `minRatio` times as many lines as it removes ("patch-only growth").
- */
-export function findPatchOnlyGrowthHotspots(
-  commits: ReadonlyArray<Pick<ReportCommit, 'subject' | 'files'>>,
-  options: { minFixes?: number; minAdded?: number; minRatio?: number; limit?: number; existingFiles?: ReadonlySet<string> } = {},
-): PatchGrowthHotspot[] {
-  const minFixes = options.minFixes ?? 3;
-  const minAdded = options.minAdded ?? 80;
-  const minRatio = options.minRatio ?? 2;
-  const limit = options.limit ?? 15;
-  const stats = new Map<string, { fixes: number; added: number; removed: number }>();
-
-  for (const commit of commits) {
-    if (!/^fix[(!:]/.test(commit.subject)) continue;
-    const seen = new Set<string>();
-    for (const entry of commit.files) {
-      const { file } = entry;
-      if (!SOURCE.test(file) || file.endsWith('.d.ts') || TEST.test(file) || TESTING_HELPER.test(file)) continue;
-      if (options.existingFiles && !options.existingFiles.has(file)) continue;
-      const cur = stats.get(file) ?? { fixes: 0, added: 0, removed: 0 };
-      if (!seen.has(file)) { cur.fixes += 1; seen.add(file); }
-      cur.added += entry.added;
-      cur.removed += entry.removed;
-      stats.set(file, cur);
-    }
-  }
-
-  return [...stats]
-    .map(([file, entry]) => ({ file, ...entry }))
-    .filter((row) => row.fixes >= minFixes && row.added >= minAdded && row.added >= minRatio * row.removed)
-    .sort((a, b) => (b.added - b.removed) - (a.added - a.removed) || b.fixes - a.fixes || a.file.localeCompare(b.file))
-    .slice(0, limit);
-}
-
-const SCAFFOLDING_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
-  { label: '`agree(`', pattern: /\bagree\s*\(/g },
-  { label: '`@deprecated`', pattern: /@deprecated\b/g },
-  { label: '`// legacy`', pattern: /\/\/[^\n]*\blegacy\b/gi },
-  { label: '`TODO / FIXME`', pattern: /\/\/[^\n]*\b(?:TODO|FIXME)\b/g },
-];
-
-/** Counts transitional scaffolding markers across non-test, non-generated source files. */
-export function scanScaffoldingInventory(
-  sources: ReadonlyArray<{ file: string; text: string }>,
-  options: { topN?: number } = {},
-): ScaffoldingItem[] {
-  const topN = options.topN ?? 5;
-  const eligible = sources.filter(
-    ({ file, text }) =>
-      file !== 'scripts/aif.ts' &&
-      SOURCE.test(file) &&
-      !file.endsWith('.d.ts') &&
-      !TEST.test(file) &&
-      !TESTING_HELPER.test(file) &&
-      !isGeneratedSource(file, text),
-  );
-
-  return SCAFFOLDING_PATTERNS.map(({ label, pattern }) => {
-    let total = 0;
-    const perFile: { file: string; count: number }[] = [];
-    for (const { file, text } of eligible) {
-      const count = text.match(pattern)?.length ?? 0;
-      if (count > 0) {
-        total += count;
-        perFile.push({ file, count });
-      }
-    }
-    perFile.sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
-    return { label, total, fileCount: perFile.length, topFiles: perFile.slice(0, topN) };
-  });
-}
 
 /** Deduces backend/plugin interface method names so duplicate-helper scanning excludes contract overrides. */
 function contractMethodNames(): Set<string> {
   const names = new Set<string>();
-  for (const file of ['packages/plugin-api/src/agent.ts', 'packages/plugin-api/src/index.ts', 'apps/server/src/backends/types.ts']) {
+  for (const file of [
+    'packages/plugin-api/src/agent.ts',
+    'packages/plugin-api/src/index.ts',
+    'packages/plugin-api/src/kit/surface.ts',
+    'apps/server/src/backends/types.ts',
+  ]) {
     const abs = join(root, file);
     if (!existsSync(abs)) continue;
     for (const match of readFileSync(abs, 'utf8').matchAll(/^\s+([a-z][A-Za-z0-9_$]*)\??\s*(?:<[^>]*>)?\s*\(/gm)) names.add(match[1]!);
   }
   return names;
-}
-
-/** Returns true for generated source files covered by `gen:*:check` rather than the hand-written size ratchet. */
-export function isGeneratedSource(file: string, content: string): boolean {
-  if (GENERATED_NAME.test(file)) return true;
-  const head = content.split('\n', 6).join('\n');
-  return GENERATED_HEADER.test(head);
-}
-
-const PACKAGE_LINE = /^package\s+[\w.]+;?$/;
-const IMPORT_START = /^(?:@(?:testable|_exported)\s+)?(?:(?:public|internal|private|fileprivate)\s+)?import\s+(?:type\s+)?(?:[\w*{]|['"])/;
-const SINGLE_MODULE_IMPORT = /^(?:@(?:testable|_exported)\s+)?(?:(?:public|internal|private|fileprivate)\s+)?import\s+(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?[\w.*]+(?:\s+as\s+\w+)?\s*;?$/;
-
-/**
- * Counts effective code lines in TS/JS, Swift, and Kotlin source files, excluding:
- * - blank / whitespace-only lines
- * - line comments (`// ...`) and block comments (`/* ... *\/`, including nested blocks)
- * - `import` declarations (single- and multi-line) and Kotlin `package` headers
- *
- * Keeps comments, readable formatting, and clean imports free from penalizing the 1000-line ratchet.
- */
-export function countEffectiveLines(content: string): number {
-  const lines = content.split('\n');
-  let count = 0;
-  let blockDepth = 0;
-  let inTemplate = false;
-  let inImport = false;
-  for (const raw of lines) {
-    const startedInTemplate = inTemplate;
-    let code = '';
-    let quote: '"' | "'" | null = null;
-    for (let i = 0; i < raw.length; i++) {
-      const ch = raw[i]!;
-      const next = raw[i + 1];
-      if (blockDepth > 0) {
-        if (ch === '/' && next === '*') { blockDepth++; i++; }
-        else if (ch === '*' && next === '/') { blockDepth--; i++; }
-        continue;
-      }
-      if (inTemplate) {
-        code += ch;
-        if (ch === '\\' && next !== undefined) { code += next; i++; }
-        else if (ch === '`') inTemplate = false;
-        continue;
-      }
-      if (quote) {
-        code += ch;
-        if (ch === '\\' && next !== undefined) { code += next; i++; }
-        else if (ch === quote) quote = null;
-        continue;
-      }
-      if (ch === '/' && next === '/') break;
-      if (ch === '/' && next === '*') { blockDepth = 1; i++; continue; }
-      if (ch === '"' || ch === "'") { quote = ch; code += ch; continue; }
-      if (ch === '`') { inTemplate = true; code += ch; continue; }
-      code += ch;
-    }
-    const trimmed = code.trim();
-    if (!trimmed) continue;
-    if (!startedInTemplate && !inTemplate) {
-      if (inImport) {
-        if (/\bfrom\s*['"]/.test(trimmed) || trimmed.endsWith(';')) inImport = false;
-        continue;
-      }
-      if (PACKAGE_LINE.test(trimmed)) continue;
-      if (IMPORT_START.test(trimmed)) {
-        const done = /\bfrom\s*['"]/.test(trimmed) || /^import\s+['"]/.test(trimmed) || SINGLE_MODULE_IMPORT.test(trimmed);
-        if (!done) inImport = true;
-        continue;
-      }
-    }
-    count++;
-  }
-  return count;
 }
 
 /** Trees where every source file must belong to a module (docs/guide/aif.md §5.1); more join as they are declared. */
@@ -409,6 +159,7 @@ const COVERED = [
   'plugins/',
   'apps/macos/Riffet/',
   'apps/mobile/',
+  'scripts/',
 ];
 
 /**
@@ -461,13 +212,8 @@ function deliveryBackends(files: string[]): string[] {
 }
 
 type CoChange = { when: string; with: string[]; reason: string };
-type Module = {
-  id: string;
-  dir: string;
-  doc: string;
-  body: string;
+type Module = ContextModule & {
   bodyStart: number;
-  verify: string[];
   coChange: CoChange[];
   recordings?: string;
 };
@@ -536,7 +282,7 @@ function serverLayers(): [string, string[]][] {
   try { return literal ? JSON.parse(literal.replace(/'/g, '"').replace(/,(\s*\])/g, '$1')) : []; } catch { return []; }
 }
 
-/** The layer of a server module directory: an exact entry, then a `dir/*` entry, then the nearest enclosing entry. */
+/** The layer of a server module directory: an exact entry, then a single-level wildcard entry, then the nearest enclosing entry. */
 function layerOf(dir: string, layers = serverLayers()): string | undefined {
   const prefix = 'apps/server/src/';
   if (!dir.startsWith(prefix)) return undefined;
@@ -653,14 +399,26 @@ function scope(paths: string[]): { files: string[]; note?: string } {
   }
   // -z: paths are verbatim (no quoting or escapes); a rename is followed by its original path, kept too.
   const fields = git('status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0');
-  const files: string[] = [];
+  const dirtyFiles: string[] = [];
   for (let at = 0; at < fields.length; at++) {
     const entry = fields[at]!;
     if (entry.length < 4) continue;
-    files.push(entry.slice(3));
-    if (/^[RC]/.test(entry)) files.push(fields[++at]!);
+    dirtyFiles.push(entry.slice(3));
+    if (/^[RC]/.test(entry)) dirtyFiles.push(fields[++at]!);
   }
-  return { files, note: '范围取自工作区的全部改动，可能包含其他会话的修改；传入路径可以缩小范围。' };
+  if (!dirtyFiles.length) return { files: [] };
+  const sessionId = resolveActiveSessionId();
+  if (sessionId) {
+    const dirtySet = new Set(dirtyFiles);
+    const sessionFiles = readSessionEditedFiles(sessionId, root).filter((file) => dirtySet.has(file));
+    if (sessionFiles.length) {
+      return {
+        files: sessionFiles,
+        note: `范围取自当前 Riffet 会话（${sessionId.slice(0, 8)}）的未提交编辑文件；若还通过 Bash 改了其他文件，传入路径可补齐。`,
+      };
+    }
+  }
+  return { files: dirtyFiles, note: '范围取自工作区的全部改动，可能包含其他会话的修改；传入路径可以缩小范围。' };
 }
 
 /** Lines changed in `file` against HEAD, plus hunk headers; the whole file when it is new. */
@@ -702,74 +460,62 @@ function recordingSummary(module: Module): string | null {
   return `录制数据：${dir}/ — ${[...cells].map(([channel, versions]) => `${channel} ${[...versions].sort().join(', ')}`).join('；')}`;
 }
 
-/** A rough token count: CJK characters count one each, the rest one per four characters. */
-const tokens = (text: string) => {
-  const cjk = text.match(/[\u3000-\u9fff\uff00-\uffef]/g)?.length ?? 0;
-  return cjk + Math.ceil((text.length - cjk) / 4);
-};
-
 function context(paths: string[]) {
   const { modules, problems } = loadModules();
   if (problems.length) fail(problems);
   const { files, note } = scope(paths);
   if (!files.length) return console.log('范围内没有文件。');
   const docs = new Set(tracked().filter((file) => file.endsWith('AGENTS.md')));
-  const touched = new Map<Module, string[]>();
+  const touchedMap = new Map<Module, string[]>();
   const guides = new Set<string>();
   for (const file of files) {
     const module = moduleOf(modules, file);
-    if (module) touched.set(module, [...(touched.get(module) ?? []), file]);
+    if (module) touchedMap.set(module, [...(touchedMap.get(module) ?? []), file]);
     // Directory guides and enclosing modules' docs are named, not printed: the module itself is printed in full.
     for (const guide of guidesFor(file, docs)) if (guide !== module?.doc) guides.add(guide);
   }
+  for (const [module] of touchedMap) guides.delete(module.doc);
   const hits = coChangeHits(modules, files);
-  const out: string[] = [];
-  if (note) out.push(`> ${note}`, '');
-  for (const [module] of touched) guides.delete(module.doc);
-  if (guides.size) out.push(`目录规则与上级模块（开工前读）：${[...guides].join('、')}`, '');
-  const full = [...touched].map(([module, own]) => [`# ${module.id}（${module.doc}，范围内 ${own.length} 个文件）`, module.body.trim(), recordingSummary(module), module.verify.length ? `验证：${module.verify.join('；')}` : null].filter(Boolean).join('\n\n'));
-  // Under token pressure, shrink in steps and keep 入口 (landing spots) and 不变量 (state ownership) longest:
-  // those two in full with the rest as bullet leads; every bullet as a lead; only those two as leads; headings.
-  const PRIORITY = new Set(['入口', '不变量']);
-  const lead = (line: string) => line.replace(/^(\s*-\s[^：:。]{0,60}).*$/, '$1…');
-  const shrink = (module: Module, own: string[], keep: (section: string) => 'full' | 'lead' | 'drop') => {
-    let section = '';
-    const kept: string[] = [];
-    for (const line of module.body.split('\n')) {
-      const heading = /^##\s+(.+?)\s*$/.exec(line);
-      if (heading) { section = heading[1]!; kept.push(line); continue; }
-      if (!/^\s*-\s/.test(line)) continue;
-      const mode = keep(section);
-      if (mode !== 'drop') kept.push(mode === 'full' ? line : lead(line));
-    }
-    return [
-      `# ${module.id}（${module.doc}，范围内 ${own.length} 个文件）`,
-      ...kept,
-      recordingSummary(module),
-      module.verify.length ? `验证：${module.verify.join('；')}` : null,
-    ].filter(Boolean).join('\n');
-  };
-  const levels: ((section: string) => 'full' | 'lead' | 'drop')[] = [
-    (section) => (PRIORITY.has(section) ? 'full' : 'lead'),
-    () => 'lead',
-    (section) => (PRIORITY.has(section) ? 'lead' : 'drop'),
-    () => 'drop',
-  ];
-  const shrunk = levels.map((keep) => [...touched].map(([module, own]) => shrink(module, own, keep)));
+  recordUsage({
+    modules: [...touchedMap.keys()].map((module) => module.id),
+    coChanges: hits.map(({ module, rule }) => `${module.id}:${rule.when}`),
+  });
   const tail: string[] = [];
   for (const { module, rule, missing } of hits) tail.push(`同改：改了 \`${rule.when}\`（${module.id}），还没动 ${missing.map((path) => `\`${path}\``).join('、')}。${rule.reason}`);
+  const commitTsCache = new Map<string, number | null>();
+  const lastCommitUnix = (repoPath: string): number | null => {
+    if (commitTsCache.has(repoPath)) return commitTsCache.get(repoPath)!;
+    try {
+      const raw = git('log', '-1', '--format=%ct', '--', repoPath).trim();
+      const ts = raw ? Number(raw) : null;
+      const value = ts !== null && Number.isFinite(ts) ? ts : null;
+      commitTsCache.set(repoPath, value);
+      return value;
+    } catch {
+      commitTsCache.set(repoPath, null);
+      return null;
+    }
+  };
+  const staleParts: string[] = [];
+  for (const [module] of touchedMap) {
+    const anchoredFiles = bodyAnchors(module.body)
+      .map((ref) => anchor(ref, module.dir).path)
+      .filter((path) => SOURCE.test(path) && existsSync(join(root, path)));
+    const stale = findStaleAnchorFiles(module.doc, anchoredFiles, lastCommitUnix, 3);
+    if (stale.length) staleParts.push(`${module.id}: ${stale.map((file) => `\`${file}\``).join('、')}`);
+  }
+  if (staleParts.length) tail.push(`锚点已改动待复核（§5.3）：${staleParts.join('；')}。`);
   const reminder = simplificationReminderFor(files);
   if (reminder) tail.push(reminder);
   const unowned = files.filter((file) => SOURCE.test(file) && !moduleOf(modules, file));
   if (unowned.length) tail.push(`未归属模块的源文件 ${unowned.length} 个（模块尚未覆盖，按目录规则处理）。`);
-  // The cap covers everything printed; the co-change and coverage lines are kept, the module text shrinks.
-  const budget = CONTEXT_TOKENS - tokens([...out, ...tail].join('\n'));
-  const candidates = [full, ...shrunk].map((parts) => parts.join('\n\n'));
-  const bodyText = candidates.find((text) => tokens(text) <= budget);
-  out.push(bodyText ?? candidates.at(-1)!);
-  if (bodyText !== full.join('\n\n')) out.push('', `（模块说明超过 ${CONTEXT_TOKENS} token，已缩短；全文见模块文档。）`);
-  if (tail.length) out.push('', ...tail);
-  console.log(out.join('\n').trim());
+
+  const touched: TouchedModule[] = [...touchedMap].map(([module, own]) => ({
+    module,
+    own,
+    recordingSummary: recordingSummary(module),
+  }));
+  console.log(formatContext({ touched, note, guides: [...guides], tail, budget: CONTEXT_TOKENS }));
 }
 
 function verify(args: string[]) {
@@ -805,6 +551,7 @@ function verify(args: string[]) {
     }
   }
   if (dryRun) return console.log(commands.join('\n'));
+  if (hits.length) recordUsage({ coChanges: hits.map(({ module, rule }) => `${module.id}:${rule.when}`) });
   const failed: string[] = [];
   for (const command of commands) {
     console.log(`\n$ ${command}`);
@@ -825,51 +572,22 @@ function diffLineStats(file: string): { added: number; removed: number } | null 
   } catch { return null; }
 }
 
-/**
- * Evaluates file line counts against the AIF 2.0 ratchet (docs/guide/aif.md §5.1 & §10):
- * - New/unlisted files passing `limit` fail (`errors`).
- * - Exempt files passing their declared `exempt.limit` fail (`errors`).
- * - Existing baseline files growing past `baseline.lines[file]` warn (`warnings`), not fail.
- */
-export function evaluateFileSizes(
-  sizes: ReadonlyMap<string, number>,
-  baseline: Baseline,
-  options: { limit?: number; update?: boolean; added?: ReadonlySet<string> } = {},
-): { errors: string[]; warnings: string[] } {
-  const limit = options.limit ?? LINE_LIMIT;
-  const update = options.update ?? false;
-  const added = options.added ?? new Set<string>();
-  const errors: string[] = [];
-  const warnings: string[] = [];
-  for (const [file, lines] of sizes) {
-    const exempt = baseline.exempt[file];
-    const recorded = baseline.lines[file];
-    if (exempt) {
-      if (lines > exempt.limit) errors.push(`${file}: ${lines} lines, its exemption allows ${exempt.limit}`);
-    } else if (recorded !== undefined) {
-      if (lines > recorded && !(update && added.has(file))) {
-        warnings.push(`${file}: ${lines} lines, ${lines - recorded} past its baseline of ${recorded} (split by hotspot or land new behavior in a dedicated owner)`);
-      }
-    } else if (lines > limit && !(update && added.has(file))) {
-      errors.push(`${file}: ${lines} lines, the limit for a file not in scripts/aif-baseline.json is ${limit}`);
-    }
-  }
-  return { errors, warnings };
-}
-
 function check(args: string[]) {
   const update = args.includes('--update');
   const added = new Set(args.flatMap((arg, at, all) => (arg === '--add' && all[at + 1] ? [all[at + 1]] : [])));
   const files = tracked();
   const { modules, problems } = loadModules(files);
   const ids = new Map<string, string>();
+  const docTokenCounts = new Map<string, number>();
   for (const module of modules) {
     if (ids.has(module.id)) problems.push(`${module.doc}: module id ${module.id} is also declared in ${ids.get(module.id)}`);
     ids.set(module.id, module.doc);
     const headings = [...module.body.matchAll(/^##\s+(.+?)\s*$/gm)].map((match) => match[1]);
     if (headings.join('|') !== SECTIONS.join('|')) problems.push(`${module.doc}: sections must be exactly ## ${SECTIONS.join(' / ## ')} in that order (found: ${headings.join(', ') || 'none'})`);
-    const bodyLines = module.body.trim().split('\n').length;
+    const bodyText = module.body.trim();
+    const bodyLines = bodyText.split('\n').length;
     if (bodyLines > BODY_LIMIT) problems.push(`${module.doc}: body is ${bodyLines} lines, the limit is ${BODY_LIMIT}`);
+    docTokenCounts.set(module.doc, tokens(bodyText));
     for (const ref of bodyAnchors(module.body)) {
       const problem = anchorProblem(ref, module.dir);
       if (problem) problems.push(`${module.doc}: ${problem}`);
@@ -903,19 +621,31 @@ function check(args: string[]) {
     if (isGeneratedSource(file, text)) continue;
     sizes.set(file, countEffectiveLines(text));
   }
-  const { errors: over, warnings } = evaluateFileSizes(sizes, baseline, { update, added });
+  const { errors: sizeErrors, warnings: sizeWarnings } = evaluateFileSizes(sizes, baseline, { update, added });
+  const { errors: docErrors, warnings: docWarnings } = evaluateDocTokens(docTokenCounts, baseline, { update, added });
   if (update) {
-    const next: Record<string, number> = {};
+    const nextLines: Record<string, number> = {};
     for (const [file, allowed] of Object.entries(baseline.lines)) {
       const lines = sizes.get(file);
-      if (lines !== undefined && lines > LINE_LIMIT) next[file] = added.has(file) ? lines : Math.min(allowed, lines);
+      if (lines !== undefined && lines > LINE_LIMIT) nextLines[file] = added.has(file) ? lines : Math.min(allowed, lines);
     }
-    for (const file of added) if ((sizes.get(file) ?? 0) > LINE_LIMIT) next[file] = sizes.get(file)!;
-    const exempt = Object.keys(baseline.exempt).length ? { exempt: baseline.exempt } : {};
-    writeFileSync(baselinePath, `${JSON.stringify({ lines: Object.fromEntries(Object.entries(next).sort()), ...exempt }, null, 2)}\n`);
+    for (const file of added) if ((sizes.get(file) ?? 0) > LINE_LIMIT) nextLines[file] = sizes.get(file)!;
+
+    const nextDocTokens: Record<string, number> = {};
+    for (const [doc, allowed] of Object.entries(baseline.docTokens ?? {})) {
+      const count = docTokenCounts.get(doc);
+      if (count !== undefined && count > DOC_TOKEN_LIMIT) nextDocTokens[doc] = added.has(doc) ? count : Math.min(allowed, count);
+    }
+    for (const doc of added) if ((docTokenCounts.get(doc) ?? 0) > DOC_TOKEN_LIMIT) nextDocTokens[doc] = docTokenCounts.get(doc)!;
+
+    const payload: Record<string, unknown> = { lines: Object.fromEntries(Object.entries(nextLines).sort()) };
+    if (Object.keys(baseline.exempt).length) payload.exempt = baseline.exempt;
+    if (Object.keys(nextDocTokens).length) payload.docTokens = Object.fromEntries(Object.entries(nextDocTokens).sort());
+    writeFileSync(baselinePath, `${JSON.stringify(payload, null, 2)}\n`);
   }
+  const warnings = [...sizeWarnings, ...docWarnings];
   for (const warning of warnings) console.warn(`warning: ${warning}`);
-  problems.push(...over);
+  problems.push(...sizeErrors, ...docErrors);
   if (problems.length) {
     console.error(`modules: ${problems.length} problem(s)`);
     fail(problems);
@@ -1016,17 +746,28 @@ function importsOf(file: string): Set<string> {
 
 /**
  * Change coupling (docs/guide/aif.md §5.2): source files in different modules (or areas outside the
- * modules) changed by the same commits while neither imports the other. Commits touching more than
- * 30 source files are left out: a sweep says nothing about a pair.
+ * modules) changed by the same commits while neither imports the other. Generated files and tests
+ * (including KMP `commonTest` / `androidUnitTest` / etc.) are excluded, and commits touching > 30
+ * source files are left out: a sweep says nothing about a pair.
  */
 function couplingRows(days: number) {
   const { modules } = loadModules();
   const ownerOf = (file: string) => moduleOf(modules, file)?.id ?? file.split('/').slice(0, file.startsWith('apps/') ? 2 : 1).join('/');
+  const generatedCache = new Map<string, boolean>();
+  const isGenerated = (file: string): boolean => {
+    const cached = generatedCache.get(file);
+    if (cached !== undefined) return cached;
+    const generated = isGeneratedSource(file, readFileSync(join(root, file), 'utf8'));
+    generatedCache.set(file, generated);
+    return generated;
+  };
   const log = git('log', `--since=${days}.days`, '--no-merges', '--format=@@%h', '--name-only');
   const changes = new Map<string, number>();
   const pairs = new Map<string, number>();
   for (const block of log.split('@@').slice(1)) {
-    const files = [...new Set(block.split('\n').slice(1).filter((file) => SOURCE.test(file) && !TEST.test(file) && existsSync(join(root, file))))];
+    const files = [...new Set(
+      block.split('\n').slice(1).filter((file) => SOURCE.test(file) && !TEST.test(file) && existsSync(join(root, file)) && !isGenerated(file)),
+    )];
     if (files.length < 2 || files.length > 30) continue;
     for (const file of files) changes.set(file, (changes.get(file) ?? 0) + 1);
     for (let a = 0; a < files.length; a++) for (let b = a + 1; b < files.length; b++) {
@@ -1056,18 +797,15 @@ function coupling(args: string[]) {
   console.log(`\n${COUPLING_HINT}`);
 }
 
-interface Baseline { lines: Record<string, number>; exempt: Record<string, { limit: number; reason: string }> }
 function readBaseline(): Baseline {
   const read = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) as Partial<Baseline> : {};
-  return { lines: read.lines ?? {}, exempt: read.exempt ?? {} };
+  return {
+    lines: read.lines ?? {},
+    exempt: read.exempt ?? {},
+    ...(read.docTokens ? { docTokens: read.docTokens } : {}),
+  };
 }
 
-/**
- * Whether size goes with rework here, per language, so LINE_LIMIT stays a measured line rather than a
- * guess: for files changed at least three times in the window, the share of fix commits by size bucket.
- * It is a correlation (the large files are also the central ones), read as a trend. Then the hotspots,
- * changes × lines, which decide what to split, and the exemptions with their reasons.
- */
 /** Non-test source files changed at least three times in the window, with their size and fix count. */
 function churn(days: number) {
   const log = git('log', `--since=${days}.days`, '--no-merges', '--format=@@%s', '--name-only');
@@ -1223,13 +961,13 @@ function report(args: string[]) {
   const sourceTexts = [...existingSourceFiles]
     .filter((file) => !file.endsWith('.d.ts') && !TEST.test(file) && !TESTING_HELPER.test(file))
     .map((file) => ({ file, text: readFileSync(join(root, file), 'utf8') }));
-  const siblingDups = findSiblingDuplicateHelpers(sourceTexts, { ignoredNames: contractMethodNames() });
+  const siblingDups = findSiblingDuplicateHelpers(sourceTexts, { ignoredNames: contractMethodNames(), minBodyLines: 10 });
   const asyncWaitHotspots = findAsyncWaitHotspots(sourceTexts);
   const patchGrowthHotspots = findPatchOnlyGrowthHotspots(commitsIn, { existingFiles: existingSourceFiles });
   const scaffolding = scanScaffoldingInventory(sourceTexts);
 
   out.push('', '## 复杂度与重复信号', '', '用于周报分诊与重构排期，不设综合分、不阻塞合入（§5.1.2）。');
-  out.push('', `### 同族重复函数候选（跨 ≥ 2 个后端/插件，共 ${siblingDups.length} 项，前 20）`, '');
+  out.push('', `### 同族重复函数候选（跨 ≥ 2 个后端/插件且函数体 ≥ 10 行，共 ${siblingDups.length} 项，前 20）`, '');
   if (siblingDups.length) {
     out.push('| 函数 | 同族数 | 最大行数 | 位置 |', '|---|---:|---:|---|');
     for (const dup of siblingDups.slice(0, 20)) out.push(`| \`${dup.name}\` | ${dup.siblings.length} | ${dup.maxBodyLines} | ${dup.files.join('，')} |`);
@@ -1269,7 +1007,48 @@ function report(args: string[]) {
   out.push('', '## 豁免（复核原因是否仍成立）', '');
   for (const [file, entry] of Object.entries(baseline.exempt)) out.push(`- ${file}（上限 ${entry.limit}）：${entry.reason}`);
   if (!Object.keys(baseline.exempt).length) out.push('（无）');
-  out.push('', '首次编辑前调用数与验证失败数要等 `tool_calls` 记录目标路径（§2、阶段 2），本报告暂不含。');
+
+  // Local workbench.db tool_calls metrics (§2 / AIF 3.0) and rule usage retirement (§5.7).
+  const toolMetrics = readWorkbenchToolMetrics(days, root, (file) => moduleOf(modules, file)?.id);
+  out.push('', '## 会话工具指标（本机 workbench.db，§2）', '');
+  if (toolMetrics) {
+    const pathPct = toolMetrics.totalCalls ? ((toolMetrics.callsWithPath / toolMetrics.totalCalls) * 100).toFixed(0) : '0';
+    const med = toolMetrics.medianCallsBeforeEdit !== null ? toolMetrics.medianCallsBeforeEdit.toFixed(1) : '—';
+    const avg = toolMetrics.avgCallsBeforeEdit !== null ? toolMetrics.avgCallsBeforeEdit.toFixed(1) : '—';
+    out.push(
+      `近 ${days} 天：总工具调用 ${toolMetrics.totalCalls} 次，失败 ${toolMetrics.failedCalls} 次，含目标路径 ${toolMetrics.callsWithPath} 次（${pathPct}%）；含编辑回合 ${toolMetrics.runsWithEdits} 个，首次编辑前调用数中位数 ${med}、均值 ${avg}。`,
+    );
+    if (toolMetrics.perModule.length) {
+      out.push('', '| 模块 | 含编辑回合 | 首次编辑前调用（中位数） | 失败调用 |', '|---|---:|---:|---:|');
+      for (const row of toolMetrics.perModule.slice(0, 15)) {
+        out.push(`| ${row.moduleId} | ${row.runsWithEdits} | ${row.medianCallsBeforeEdit.toFixed(1)} | ${row.failedCalls} |`);
+      }
+    }
+  } else {
+    out.push('本机未发现含 `target_path` / `kind` 列的 `workbench.db` 近期工具调用记录（服务升级重启并运行会话后自动累计）。');
+  }
+
+  const allCoChangeKeys = modules.flatMap((module) => module.coChange.map((rule) => `${module.id}:${rule.when}`));
+  const retirement = summarizeUsageRetirement(modules.map((module) => module.id), allCoChangeKeys);
+  out.push('', '## 规则触发与退役候选（§5.7）', '');
+  if (retirement) {
+    out.push(`本地已追踪 ${retirement.trackingDays} 天：模块触发记录 ${retirement.trackedModules}/${modules.length}，同改规则触发记录 ${retirement.trackedCoChanges}/${allCoChangeKeys.length}。`);
+    if (retirement.topCoChanges.length) {
+      out.push('', '高频触发同改规则（可评估从结构上消除）：');
+      for (const item of retirement.topCoChanges) out.push(`- \`${item.key}\`：${item.count} 次（最近 ${item.lastSeen}）`);
+    }
+    if (retirement.staleModules.length || retirement.staleCoChanges.length) {
+      out.push('', '180 天未触发的退役候选：');
+      if (retirement.staleModules.length) out.push(`- 模块：${retirement.staleModules.join('、')}`);
+      if (retirement.staleCoChanges.length) out.push(`- 同改规则：${retirement.staleCoChanges.join('、')}`);
+    } else if (retirement.trackingDays < 180) {
+      out.push('', '追踪尚不足 180 天，暂无待退役项。');
+    } else {
+      out.push('', '暂无超过 180 天未触发的退役候选。');
+    }
+  } else {
+    out.push('尚无本地触发计数（运行 `pnpm aif context` 或 `pnpm verify` 后自动在 `~/.local/share/riffet/aif/usage.json` 累计）。');
+  }
 
   const dir = outArg ? resolve(outArg) : join(homedir(), '.local/share/riffet/aif');
   mkdirSync(dir, { recursive: true });

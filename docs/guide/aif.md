@@ -151,11 +151,11 @@ co-change:
 
 `check:modules` 检查：
 
-- 声明合法：`module` 唯一，正文恰好是上述五节且不超过 80 行，`verify` 引用的脚本和路径存在；
+- 声明合法：`module` 唯一，正文恰好是上述五节、不超过 80 行且不超过 2500 token（`scripts/aif-signals.ts#DOC_TOKEN_LIMIT`；历史超限模块文档记在 `scripts/aif-baseline.json` 的 `docTokens`，超出基线 `+500` token 以内警告、超过 `+500` 直接拦下，`--update` 只减不增），`verify` 引用的脚本和路径存在；
 - 锚点存在：正文和 `co-change` 中的 `文件#符号` 指向的文件存在、符号出现在文件里；正文里反引号括起的源文件路径和以 `/` 结尾的目录也必须存在；
 - 否定锚点：任意 Markdown 里，一条「未实现」「尚未实施」「待建设」的说法可以在同一行末尾带 HTML 注释 `<!-- absent: 文件#符号 -->`（`文件` 单独也可，多个引用用空格分隔，路径写法与上一条相同，要写仓库根起的路径）。引用指向实现后会出现的文件或符号；`check:modules` 发现它已存在时报错「文档称未实现，但 X 已存在，更新这条说法」，符号判断与正向锚点共用 `anchorProblem`。只在实现后必然出现某个可预期的文件或导出符号时才写，落点说不准就不写；
-- 单文件行数：不在基线里的手写源文件不超过 1000 个有效代码行（`scripts/aif.ts#countEffectiveLines`：排除空行、单行/块级注释与 `import`/`package` 声明，不含测试、录制数据与由 `gen:*` 生成的文件），超过就拦下（error）。现存超限记在 `scripts/aif-baseline.json`：历史基线文件继续增长时由 `check:modules` 与 `verify` 给出警告（warning），不直接阻塞提交，避免在无关功能里被迫手调基线；拆分按 `pnpm aif sizes` 热点排期推进，基线仍只减不增（`--update` 降低基线、删掉回到 1000 行以下的项，`--update --add <路径>` 登记存量超限文件）。有意保持较大的文件（内聚的状态机、协议定义、预算声明表）记在同一文件的 `exempt`，写明上限与原因，超过上限直接拦下（error）。生成文件由文件名前缀/后缀（`.generated.`）或文件头声明自动排除，改由对应 `gen:*:check` 校验。拆分只沿真实边界：状态归属、无状态计算、对外协议，不为凑数新建模块。1000 来自经验，`aif sizes` 按语言重算文件大小与修复比例的关系，用来复核这条线（见 §10）。Swift 与 Kotlin 目前看不出大小与修复比例的关系，1000 对它们只拦新增的大文件、不作拆分依据；某种语言的曲线若出现稳定的拐点，再给它单独的线；
-- 覆盖：`scripts/aif.ts` 的 `COVERED` 列出的目录里，每个手写源文件都属于某个模块：服务端（阶段 1）、Web 与 `packages/*/src`（2026-12-02）、内置插件、Mac 的 `apps/macos/Riffet/` 与 `apps/mobile/`（2026-12-03）。各端的根模块（如 `apps/server/src/AGENTS.md`、`apps/macos/Riffet/AGENTS.md`、`plugins/AGENTS.md`）承接没有自己文档的目录；修复集中的目录各有模块文档。`apps/macos/AGENTS.md`、`apps/mobile/AGENTS.md` 是目录规则，不是模块，`aif context` 把它们列为上级规则；
+- 单文件行数：不在基线里的手写源文件不超过 1000 个有效代码行（`scripts/aif-signals.ts#countEffectiveLines`：排除空行、单行/块级注释与 `import`/`package` 声明，不含测试、KMP `*Test/` 测试集、录制数据与由 `gen:*` 生成的文件），超过就拦下（error）。现存超限记在 `scripts/aif-baseline.json`：历史基线文件增长在 `+100` 有效行宽限内由 `check:modules` 与 `verify` 给出警告（warning），超过基线 `+100` 有效行（`scripts/aif-signals.ts#BASELINE_GRACE`）直接拦下（error），防止核心大文件无上限膨胀；拆分按 `pnpm aif sizes` 热点排期推进，基线仍只减不增（`--update` 降低基线、删掉回到 1000 行以下的项，`--update --add <路径>` 登记存量超限文件）。有意保持较大的文件（内聚的状态机、协议定义、预算声明表）记在同一文件的 `exempt`，写明上限与原因，超过上限直接拦下（error）。生成文件由文件名前缀/后缀（`.generated.`）或文件头声明自动排除，改由对应 `gen:*:check` 校验。拆分只沿真实边界：状态归属、无状态计算、对外协议，不为凑数新建模块。1000 来自经验，`aif sizes` 按语言重算文件大小与修复比例的关系，用来复核这条线（见 §10）。Swift 与 Kotlin 目前看不出大小与修复比例的关系，1000 对它们只拦新增的大文件、不作拆分依据；某种语言的曲线若出现稳定的拐点，再给它单独的线；
+- 覆盖：`scripts/aif.ts` 的 `COVERED` 列出的目录里，每个手写源文件都属于某个模块：服务端（阶段 1）、Web 与 `packages/*/src`（2026-12-02）、内置插件、Mac 的 `apps/macos/Riffet/` 与 `apps/mobile/`（2026-12-03）、`scripts/`（2026-12-13）。各端的根模块（如 `apps/server/src/AGENTS.md`、`apps/macos/Riffet/AGENTS.md`、`plugins/AGENTS.md`、`scripts/AGENTS.md`）承接没有自己文档的目录；修复集中的目录各有模块文档。`apps/macos/AGENTS.md`、`apps/mobile/AGENTS.md` 是目录规则，不是模块，`aif context` 把它们列为上级规则；
 - 依赖边界：服务端六层继续由 `scripts/check-layers.mjs` 的 `LAYERS` 约束；2.0 起 `check:layers` 同时解析 Web 的 `@/` 与工作区别名，并守住首批三类边界：`packages/` 不反向引用 `apps/`；Web 底层（`components/ui`、`sync`、`lib`、`workspaceStore`）不回引页面与壳层；已开缝模块只经公开入口使用（`check-layers.mjs` 的 `SEAMS`：`lib/api/*` 只经 `lib/api.ts`，`app/terminal/` 以外只有 `app/workbenchSession.tsx#renderWorkbenchSession` 能装配 `NativeSession`）。新开一条缝时，在同一改动里把它登记进 `SEAMS`。
 
 ### 5.1.1 AIF 2.0：架构角色、落点与设计前置
@@ -280,7 +280,7 @@ rollout 通道：同一次录制里 CLI 写下的 rollout 文件，按解析器�
 
 **两条命令**：
 
-- `pnpm aif context [路径…]`：输出范围内的目录规则、模块文档正文、录制数据的覆盖（通道与 CLI 版本）、验证命令、命中的同改规则，以及未归属模块的源文件数。全部输出不超过约 2000 token：超出时模块正文依次缩短为条目列表、只留小节标题，同改提醒始终保留。未复核的条目（§5.3）与跨端位置在阶段 2、3 加入；
+- `pnpm aif context [路径…]`：输出范围内的目录规则、模块文档正文、录制数据的覆盖（通道与 CLI 版本）、验证命令、命中的同改规则，以及未归属模块的源文件数。全部输出不超过约 2000 token（`scripts/aif-context.ts#packModuleContext`）：超出预算时省略空节标题、按改动范围命中路径优先保留相关条目、压缩条目时避开反引号边界并保留最多 2 个关键 `file#symbol` 或路径锚点，同改提醒与减法核对始终保留。未复核的条目（§5.3）与跨端位置在阶段 2、3 加入；
 - `pnpm verify [路径…]`：运行范围内模块的 `verify`、命中的全局检查，以及 `vitest related` 选出的测试，`--dry-run` 只列出命令。CI 继续跑全量。全局检查的路径对应关系目前集中在 `scripts/aif.ts` 的 `GLOBAL_CHECKS`，取代了根 `AGENTS.md` 里的对照表；生成物检查不手写，从每个 `gen:*:check` 的脚本推导：脚本本身、它在 `scripts/` 里传递引用的文件、它引用的整个包，以及脚本里写明的仓库路径（输入与输出），改动命中其中之一就运行。
 
 根 `AGENTS.md` 要求：开始修改前运行 `aif context`，提交前运行 `verify`。
@@ -376,6 +376,15 @@ AIF 2.0 进展（2026-12-03）：
 AIF 2.1 进展（2026-12-11）：
 - 已完成：§5.1.2 整理四类复杂度退化模式，设计前置升级为「四句核对」并扩展触发条件；`aif report` 新增 `## 复杂度与重复信号` 四项零依赖推导信号；`aif context` 命中高复杂度区域时在 2000 token 预算内输出一行减法核对提醒；根 `AGENTS.md` 同步更新为四句核对。
 
+AIF 2.2 进展（2026-12-13）：
+- 已完成：模块文档新增 token 预算棘轮（`DOC_TOKEN_LIMIT = 2500`、基线宽限 `+500`，记入 `scripts/aif-baseline.json` 的 `docTokens`），补齐 80 行上限挡不住单行长段堆砌的盲区；瘦身 Top 5 超重模块 `AGENTS.md`（`claude`、`native`、`cursor`、`codex`、`workspace` 全部压至 2400 token 以内）并为 `plugins.cursor`、`plugins.antigravity` 补挂 `recordings: fixtures`；PR 模板同步为 2.1 四句核对；`aif context` 拆分到 `scripts/aif-context.ts`，超预算时省略空节、按当前改动路径优先排序并保真保留关键锚点且不截断反引号；`evaluateFileSizes` 增加 `+100` 有效行阶梯上限（宽限内警告、超出报错）；`aif report` 同族重复函数扫描提高到 `minBodyLines: 10` 并按 `同族数 × 行数` 排序，契约白名单纳入 `packages/plugin-api/src/kit/surface.ts`，`coupling` 排除生成文件与 KMP `*Test/` 测试集；`scripts/` 纳入 `COVERED` 并补充 `scripts/AGENTS.md`，`scripts/aif.ts` 拆分为 `aif.ts`、`aif-context.ts`、`aif-signals.ts`、`aif-runtime.ts`；锁定 `scripts/layers-baseline.json` 中 5 对已下降的越层基线；下沉 4 个后端/插件重复的防 TOCTOU 终端释放校验到 `packages/plugin-api/src/kit/surface-release.ts#verifyTerminalInputRelease`。
+
+AIF 3.0 进展（2026-12-13，运行时主动闭环）：
+- 已完成：
+  - **工具调用路径埋点与会话级范围**：`apps/server/src/stats/schema.ts` 为 `tool_calls` 无版本号增量加列 `kind` 与 `target_path`，`apps/server/src/stats/ledger.ts` 从 `locations`、`content` diff 与 `rawInput` 提取并在 `tool_call_update` 中保留/补全，`apps/server/src/stats/query.ts` 提供 `sessionEditedPaths` 与 `aifToolMetrics`；`scripts/aif-runtime.ts` 通过 `RIFFET_SESSION_ID` 或 `RIFFET_MCP_CREDENTIAL_FILE` 读取本会话改动文件，使 `aif context` / `verify` 不再串入多会话工作区改动，并在 `aif report` 输出本机「首次编辑前调用数」与模块明细。
+  - **通用会话内主动注入**：`apps/server/src/backends/shared/module-context.ts#ModuleContextInjector` 在服务端 `kit` 层（`apps/server/src/backends/shared/`）实现仓库无关的向上查找 `AGENTS.md`（含 `module:` frontmatter）、按文件相关性裁剪（≤ 500 token）、`(sessionId, agentId, module)` 去重与 mtime 缓存，已接入 `apps/server/src/backends/claude/hook-routes.ts` 的 `PreToolUse`（压缩 `SessionStart` 与 `SessionEnd` 自动重置，可通过 `RIFFET_DISABLE_AIF_HOOK_INJECT=1` 关闭）。
+  - **锚点未复核与规则生命周期闭环**：`aif context` 自动提示晚于模块文档改动的锚点文件（§5.3）；`aif context` / `verify` 在 `~/.local/share/riffet/aif/usage.json` 累计模块与同改规则触发次数，`aif report` 汇总高频同改规则与 180 天未触发退役候选（§5.7）。
+
 阶段 0 顺延的两项：rollout 文件里有完整的系统指令和用户自己的全局指令，入库前要按解析器实际读取的记录类型做白名单，不能只做文本替换；hook 通道由 `observation.ts` 在启动 CLI 时挂载，录制需要同时运行它的 hook 服务。两项都放到阶段 1。
 
 ## 8. 参考的开源实践
@@ -417,18 +426,25 @@ AIF 2.1 进展（2026-12-11）：
 | 2026-12-03 | 公开入口登记在 `check-layers.mjs` 的 `SEAMS`，首批两条；Review 信号由 `aif report` 产出，`Missed:` 聚集按「最近 3 个已归因 fix 同类」判定，多宿主只看同一端 | 与 `LAYERS` 一样，边界只声明一处；按累计次数判定时，早期大模块的每一类都会超过阈值，信号失去区分度；服务端与客户端在一个 feat 里一起改是正常的跨端功能 |
 | 2026-12-11 | AIF 2.1：新增四句核对的「减法与上游核对」，同族重复/定时器堆叠/只增不减 fix/过渡脚手架落入 `aif report` 与 `aif context` 提醒，不设为 CI 拦截或综合分 | 四类退化各有合法例外（如真实终端适配与过渡期观测），设为 CI 硬拦截会带来高误报和绕过；由代码与 git 历史直接推导并在周报与开工上下文暴露，既零依赖又维持 §9「拦截靠确定性检查、趋势靠报告分诊」的原则 |
 | 2026-12-11 | 单文件 1000 行阈值改为统计有效代码行（`countEffectiveLines`，排除空行、注释与 `import`/`package` 声明） | 物理行数把空行、注释与多行 `import` 计入预算，容易诱使 agent 删注释或压缩排版来凑行数；按有效代码行统计只约束真实逻辑体量 |
+| 2026-12-13 | AIF 2.2：基线文件增长改为 `+100` 有效行阶梯上限（宽限内警告、超出报错），并为模块 `AGENTS.md` 正文引入 `2500` token / `+500` 宽限棘轮（`docTokens`） | 纯警告无法阻止历史基线文件连续膨胀超过 +200 行；仅限 80 行也拦不住把几千字压成单行长段导致 `aif context` 被撑爆。阶梯宽限既避免无关改动被迫当场大拆，又给膨胀设下硬天花板 |
+| 2026-12-13 | `aif context` 省略空节、按改动范围优先保留命中条目并做反引号/锚点保真截断；`aif report` 同族重复提高到 `≥ 10` 行，`coupling` 排除生成物与 KMP `*Test/` | 旧截断按 60 字符硬切会切碎 `` `file#symbol` `` 并留下空小节标题浪费预算；短 helper、生成契约文件（如 `Budgets.kt`）与 `commonTest/` 夹具会淹没周报里的真实信号 |
+| 2026-12-13 | `scripts/` 纳入 `COVERED` 并新增 `scripts/AGENTS.md`；`scripts/aif.ts` 按职责拆出 `scripts/aif-context.ts`、`scripts/aif-signals.ts` 与 `scripts/aif-runtime.ts` | 工程脚本本身也会超限和漂移，治理工具应遵守与业务代码相同的模块归属与 1000 有效行边界 |
+| 2026-12-13 | AIF 3.0：在 `stats` 的 `tool_calls` 增量记录 `kind` 与 `target_path`，在 `backends/shared/` 提供仓库无关的 `ModuleContextInjector` 接入 Claude `PreToolUse`，并在 `aif` 接入本机 `workbench.db` 指标、§5.3 锚点未复核提示与 §5.7 本地触发退役计数 | 2.x 仍依赖 agent 自觉跑命令且缺乏理解成本度量；把上下文注入与路径统计做到运行时，同时保持对任意仓库通用、无额外依赖、不向公开仓库写入本地数据 |
 
 ## 11. 对现有文件的改动
 
 | 文件 | 改动 |
 |---|---|
 | `AGENTS.md` | 已改：「命令」一节的对照表换成 `aif context` 与 `verify`；新增 fix 尾注要求；预热键的提醒改为指向 `SessionLaunchInput` |
-| `scripts/aif.ts`、`scripts/aif-baseline.json` | 已加：模块、上下文、验证、检查、提交归因 |
+| `scripts/aif.ts`、`scripts/aif-context.ts`、`scripts/aif-signals.ts`、`scripts/aif-runtime.ts`、`scripts/aif-baseline.json`、`scripts/AGENTS.md` | 已加：模块、上下文打包、信号与棘轮评估、运行时指标与触发计数、验证、检查、提交归因与 `scripts/` 模块文档 |
+| `apps/server/src/stats/schema.ts`、`ledger.ts`、`query.ts` | 已改：`tool_calls` 增量加列 `kind` / `target_path`，提供会话改动文件列表与首次编辑前调用数查询 |
+| `apps/server/src/backends/shared/module-context.ts`、`apps/server/src/backends/claude/hook-routes.ts` | 已加/改：仓库无关模块上下文发现与每会话单次自动注入（`PreToolUse`） |
+| `packages/plugin-api/src/kit/surface-release.ts` | 已加：跨后端/插件共用的防 TOCTOU 终端释放校验 `verifyTerminalInputRelease` |
 | `scripts/record.ts`、`apps/server/src/backends/codex/recording.ts` | 已加：录制入口、录制与回放 |
 | `apps/server/src/backends/codex/AGENTS.md`、`recordings.test.ts`、`fixtures/` | 已加：首个模块文档、回放测试与录制数据 |
 | `.github/workflows/verify.yml` | 已加 `check:modules` |
 | `.github/workflows/ci.yml` | 已加：新提交的 fix 尾注与录制数据警告 |
 | `package.json` | 已加 `check:modules`、`aif`、`verify`、`record` 脚本 |
 | `scripts/check-layers.mjs` | 层级只在 `LAYERS` 声明（见 §10）；2.0 起加 Web 与公共包边界和 `SEAMS` |
-| `.github/pull_request_template.md` | 已加：触发设计前置时的三句核对 |
+| `.github/pull_request_template.md` | 已改：同步为 AIF 2.1 四句核对（含减法与上游核对） |
 | `docs/guide/architecture.md` | 已改：开发视图与分层一节链接到本文，同步 Web 与公共包边界 |

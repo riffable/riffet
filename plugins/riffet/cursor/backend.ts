@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeActivity, NativeInteractionResponse, NativeSlashItem, NativeTurnTarget } from '@contracts';
-import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, type AwakeClock } from '@riffet/plugin-api/kit';
+import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, verifyTerminalInputRelease, type AwakeClock } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentActivityLedger, type AgentAvailability, type AgentBackend, type AgentCapabilities, type AgentCommandRequest, type AgentConfigurePatch, type AgentContext,
   type AgentControlMessage, type AgentDelivery, type AgentDispatchHold, type AgentDiscussionRequest, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentInterruptOutcome, type AgentLaunchSpec, type AgentModelQuery, type AgentOpenOptions, type AgentPrewarmRequest,
@@ -964,7 +964,7 @@ export class CursorBackend implements AgentBackend {
    * offer "Continue" when an unconfirmed prompt was genuinely dropped.
    */
   canReleaseInput(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean> {
-    return this.checkInputRelease(host, context, run, false);
+    return this.verifyRelease(host, context, run, false);
   }
 
   /**
@@ -972,7 +972,7 @@ export class CursorBackend implements AgentBackend {
    * later, distinct, completed Cursor turn in the same chat after `run` was sent.
    */
   canReleaseAfterLaterTurn(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean> {
-    return this.checkInputRelease(host, context, run, true);
+    return this.verifyRelease(host, context, run, true);
   }
 
   async withdrawUnconfirmedInput(host: AgentHost, context: AgentContext, run: AgentRunRef, beforeWrite: () => void): Promise<boolean> {
@@ -997,7 +997,7 @@ export class CursorBackend implements AgentBackend {
     return false;
   }
 
-  private async checkInputRelease(host: AgentHost, context: AgentContext, run: AgentRunRef, requireLaterTurn: boolean): Promise<boolean> {
+  private async verifyRelease(host: AgentHost, context: AgentContext, run: AgentRunRef, requireLaterTurn: boolean): Promise<boolean> {
     try {
       const { native, steering, port, live, receipts } = this.parts(host, context.profile);
       const sessionId = context.session.id;
@@ -1044,40 +1044,43 @@ export class CursorBackend implements AgentBackend {
         source instanceof CursorTranscriptSource && (terminalSteer
           ? !requireLaterTurn && source.canReleaseTerminalSteer(run, stopped) : source.canReleaseInput(w, later)));
       if (releasable !== true) return false;
-      const terminalView = port.findTerminal(terminalId);
-      if (!terminalView || terminalView.kind !== 'cursor' || terminalView.sessionId !== session.id
-        || terminalView.projectId !== session.projectId || terminalView.state === 'exited') return false;
-      const terminal = await host.terminals.get(terminalId);
-      if (!terminal || terminal.state === 'exited' || ((requireLaterTurn || terminalSteer) && terminal.ownerId)) return false;
-      const frame = await captureCursorPane(host.terminals, terminal, true);
-      if (!frame || terminalSteer && !cursorTerminalSteerIdle(frame)) return false;
-      const surface = inspectCursorSurface(frame);
-      const { state: parsed, controls } = surface;
-      if (!parsed.footer || parsed.phase !== (busyRelease ? 'busy' : 'idle') || parsed.subview) return false;
-      if (controls.exitArmed || controls.followUps || (!busyRelease && controls.stoppable)) return false;
-      if (busyRelease && surface.followUpTray.kind !== 'absent') return false;
-      if (!cursorComposerEmpty(surface)) return false;
-      if (await port.dialogs.current(sessionId)) return false;
-      // Re-verify terminal epoch, ownership, session binding, and screen/turn state after capture.
-      const checked = await host.terminals.get(terminalId);
-      const checkedView = port.findTerminal(terminalId);
-      if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited'
-        || ((requireLaterTurn || terminalSteer) && checked.ownerId)
-        || !checkedView || checkedView.kind !== 'cursor' || checkedView.sessionId !== session.id
-        || checkedView.projectId !== session.projectId || checkedView.state === 'exited') return false;
-      const latest = port.getSession(sessionId);
-      const latestStatus = this.status(host, context);
-      const liveAfter = live.read(chatId);
-      if (!busyRelease && liveAfter && !liveAfter.sealed) return false;
-      if ((requireLaterTurn || terminalSteer) && (liveAfter?.turn !== liveBefore?.turn || (!busyRelease && liveAfter?.step !== liveBefore?.step))) return false;
-      if (terminalSteer && !await host.transcript.withSource(sessionId, source =>
-        source instanceof CursorTranscriptSource && source.canReleaseTerminalSteer(run, stopped))) return false;
-      const latestSteerTurn = steering.activeTurn(latest);
-      return !latest.archivedAt && latest.terminalId === terminalId && latest.nativeSessionId === chatId
-        && latestStatus.phase === (busyRelease ? 'busy' : 'idle') && (busyRelease || !latestStatus.activeTurn) && !latestStatus.interaction
-        && !latestStatus.activity?.background && !latestStatus.activity?.compacting
-        && (busyRelease ? (!latestSteerTurn || latestSteerTurn.nativeSessionId === chatId) : !latestSteerTurn)
-        && !port.dialogs.isResponding(terminalId);
+      return await verifyTerminalInputRelease({
+        terminals: host.terminals,
+        terminalId,
+        requireUnowned: requireLaterTurn || terminalSteer,
+        matchesTerminal: () => {
+          const view = port.findTerminal(terminalId);
+          return Boolean(view && view.kind === 'cursor' && view.sessionId === session.id
+            && view.projectId === session.projectId && view.state !== 'exited');
+        },
+        verify: async terminal => {
+          const frame = await captureCursorPane(host.terminals, terminal, true);
+          if (!frame || terminalSteer && !cursorTerminalSteerIdle(frame)) return false;
+          const surface = inspectCursorSurface(frame);
+          const { state: parsed, controls } = surface;
+          if (!parsed.footer || parsed.phase !== (busyRelease ? 'busy' : 'idle') || parsed.subview) return false;
+          if (controls.exitArmed || controls.followUps || (!busyRelease && controls.stoppable)) return false;
+          if (busyRelease && surface.followUpTray.kind !== 'absent') return false;
+          if (!cursorComposerEmpty(surface)) return false;
+          if (await port.dialogs.current(sessionId)) return false;
+          return true;
+        },
+        postVerify: async () => {
+          const latest = port.getSession(sessionId);
+          const latestStatus = this.status(host, context);
+          const liveAfter = live.read(chatId);
+          if (!busyRelease && liveAfter && !liveAfter.sealed) return false;
+          if ((requireLaterTurn || terminalSteer) && (liveAfter?.turn !== liveBefore?.turn || (!busyRelease && liveAfter?.step !== liveBefore?.step))) return false;
+          if (terminalSteer && !await host.transcript.withSource(sessionId, source =>
+            source instanceof CursorTranscriptSource && source.canReleaseTerminalSteer(run, stopped))) return false;
+          const latestSteerTurn = steering.activeTurn(latest);
+          return !latest.archivedAt && latest.terminalId === terminalId && latest.nativeSessionId === chatId
+            && latestStatus.phase === (busyRelease ? 'busy' : 'idle') && (busyRelease || !latestStatus.activeTurn) && !latestStatus.interaction
+            && !latestStatus.activity?.background && !latestStatus.activity?.compacting
+            && (busyRelease ? (!latestSteerTurn || latestSteerTurn.nativeSessionId === chatId) : !latestSteerTurn)
+            && !port.dialogs.isResponding(terminalId);
+        },
+      });
     } catch { return false; }
   }
 

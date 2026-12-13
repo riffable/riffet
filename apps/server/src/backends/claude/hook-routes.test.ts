@@ -15,7 +15,7 @@ afterEach(() => {
   else process.env.TMPDIR = originalTmpdir;
 });
 
-function createHookRoutes(configDir: string, nativeSessionId: string) {
+function createHookRoutes(configDir: string, nativeSessionId: string, projectCwd = '/tmp/repo') {
   const setFile = vi.fn();
   const openGate = vi.fn();
   const refreshTranscript = vi.fn(async () => undefined);
@@ -30,10 +30,10 @@ function createHookRoutes(configDir: string, nativeSessionId: string) {
     },
     changes: undefined,
     host: {},
-    interactions: {},
+    interactions: { announceToolUse: vi.fn(), confirmHookInteraction: vi.fn() },
     nativeSessionId,
     observer: undefined,
-    project: { id: 'proj-1', name: 'repo', cwd: '/tmp/repo' },
+    project: { id: 'proj-1', name: 'repo', cwd: projectCwd },
     reads: { refreshTranscript },
     readyGate: {
       open: () => { opened = true; openGate(); },
@@ -42,16 +42,16 @@ function createHookRoutes(configDir: string, nativeSessionId: string) {
     sends: {},
     steerTools: new Set<string>(),
     steering: {},
-    stops: {},
+    stops: { endJournalTurn: vi.fn(async () => undefined) },
     transcript: { setFile },
-    watch: { screenDialogTask: undefined, refreshScreenState },
+    watch: { screenDialogTask: undefined, refreshScreenState, questionAnnounced: vi.fn() },
     adoptClear: async () => undefined,
     disposed: () => false,
     nativeTurn: () => undefined,
     session: () => session,
     state: () => ({ process: 'starting', mainTurn: { phase: 'idle' } }),
     status: () => ({ phase: 'starting' }),
-    dispatchSignal: vi.fn(),
+    dispatchSignal: vi.fn(() => ({ ended: undefined })),
     emit: vi.fn(),
     finishSteering: vi.fn(),
     markTurnOutput: vi.fn(),
@@ -153,5 +153,140 @@ describe('Claude hook routes and path canonicalization', () => {
     const escaped = join(tasksDir, 'escape.output');
     symlinkSync(outside, escaped);
     await expect(readTaskOutputTail(join(logicalTmp, 'claude-1000', '-repo', 'sess', 'tasks', 'escape.output'))).resolves.toBeUndefined();
+  });
+});
+
+describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
+  it('injects module context once per module on PreToolUse and resets on compact and SessionEnd', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'riffet-claude-aif-'));
+    dirs.push(repo);
+    const configDir = join(repo, '.claude');
+    const modDir = join(repo, 'src', 'payments');
+    mkdirSync(join(configDir, 'projects'), { recursive: true });
+    mkdirSync(modDir, { recursive: true });
+
+    writeFileSync(join(modDir, 'AGENTS.md'), [
+      '---',
+      'module: payments.core',
+      'co-change:',
+      '  - when: charge.ts#createCharge',
+      '    with:',
+      '      - src/audit/log.ts',
+      '    reason: 扣款逻辑变更需同步审计日志',
+      '---',
+      '## 入口',
+      '- `charge.ts#createCharge`：扣款入口。',
+      '## 不变量',
+      '- 扣款必须使用幂等键。',
+    ].join('\n'));
+    const chargeFile = join(modDir, 'charge.ts');
+    const refundFile = join(modDir, 'refund.ts');
+    writeFileSync(chargeFile, 'export function createCharge() {}\n');
+    writeFileSync(refundFile, 'export function refund() {}\n');
+
+    const nativeSessionId = '33333333-3333-4333-8333-333333333333';
+    const { routes } = createHookRoutes(configDir, nativeSessionId, repo);
+
+    // First Edit in module injects PreToolUse additionalContext.
+    const first = await routes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: nativeSessionId,
+      cwd: repo,
+      tool_name: 'Edit',
+      tool_use_id: 'tool-1',
+      tool_input: { file_path: chargeFile },
+    }, 'd-aif-1', new AbortController().signal);
+
+    expect(first).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        additionalContext: expect.stringContaining('[AIF module: payments.core (src/payments/AGENTS.md)]'),
+      },
+    });
+    const firstCtx = (first as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
+    expect(firstCtx).toContain('扣款必须使用幂等键');
+    expect(firstCtx).toContain('`src/audit/log.ts`');
+
+    // Second Read in the same module is deduplicated.
+    const second = await routes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: nativeSessionId,
+      cwd: repo,
+      tool_name: 'Read',
+      tool_use_id: 'tool-2',
+      tool_input: { file_path: refundFile },
+    }, 'd-aif-2', new AbortController().signal);
+    expect(second).toEqual({});
+
+    // A subagent receives its own once-per-module injection, then deduplicates.
+    const subagentFirst = await routes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: nativeSessionId,
+      agent_id: 'sub-1',
+      cwd: repo,
+      tool_name: 'Read',
+      tool_use_id: 'tool-3',
+      tool_input: { file_path: refundFile },
+    }, 'd-aif-3', new AbortController().signal);
+    expect(subagentFirst).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        additionalContext: expect.stringContaining('[AIF module: payments.core'),
+      },
+    });
+
+    // Compaction SessionStart resets dedup so the next file tool injects again.
+    await routes.handleHook({
+      hook_event_name: 'SessionStart',
+      session_id: nativeSessionId,
+      source: 'compact',
+    }, 'd-aif-4', new AbortController().signal);
+
+    const afterCompact = await routes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: nativeSessionId,
+      cwd: repo,
+      tool_name: 'Edit',
+      tool_use_id: 'tool-4',
+      tool_input: { file_path: 'src/payments/refund.ts' },
+    }, 'd-aif-5', new AbortController().signal);
+    expect(afterCompact).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        additionalContext: expect.stringContaining('[AIF module: payments.core'),
+      },
+    });
+
+    // SessionEnd also resets dedup.
+    await routes.handleHook({
+      hook_event_name: 'SessionEnd',
+      session_id: nativeSessionId,
+    }, 'd-aif-6', new AbortController().signal);
+
+    const afterEnd = await routes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: nativeSessionId,
+      cwd: repo,
+      tool_name: 'Write',
+      tool_use_id: 'tool-5',
+      tool_input: { file_path: join(modDir, 'new-handler.ts') },
+    }, 'd-aif-7', new AbortController().signal);
+    expect(afterEnd).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        additionalContext: expect.stringContaining('[AIF module: payments.core'),
+      },
+    });
+
+    // Non-file tools (Bash) return empty reply.
+    const bash = await routes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: nativeSessionId,
+      cwd: repo,
+      tool_name: 'Bash',
+      tool_use_id: 'tool-6',
+      tool_input: { command: 'ls' },
+    }, 'd-aif-8', new AbortController().signal);
+    expect(bash).toEqual({});
   });
 });

@@ -1,5 +1,6 @@
 ---
 module: plugins.antigravity
+recordings: fixtures
 verify:
   - pnpm check:plugins
   - npx vitest run plugins/riffet/antigravity
@@ -20,7 +21,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - 提交输入后补按回车，只在原生证据（实时轨迹多出用户步骤或离开空闲、状态行报告忙碌或待确认）都显示 agy 还没收下、且最后一条边框线下没有编号选项（`composer.ts#choiceOpen`）时才按；画面上「输入框还留着这条」不够（`send.ts#inputTaken`）。agy 收下输入后会把这条回显在两条边框线之间，读起来像输入框里还有；模型回得快时，工具确认在第一次回车后约 180 ms 弹在下面，原生状态比画面晚到 200 ms 以上，补按的回车会选中「1. Yes」（1.5.22、1.5.23）。
 - 输入撤回（`send.ts#withdrawBeforeSubmit`）只允许在首次按下 Enter **之前**（图片/文本粘贴未确认，且确认前台空闲、无额外附件残留、未产生对话且 composer 为空或经清空后静止无变动）。清空前核对草稿属于这次粘贴，然后才退回 `NATIVE_INPUT_NOT_TAKEN`；一旦按过 Enter 绝不撤回。
 - 清空 Antigravity composer（`composer.ts#wipeComposer`）严禁发送 `C-c`（`agy 1.5.18` 连按两次 `C-c` 会直接退出），须在交互锁下先校验 `composer.ts#editableComposer`，再逐轮发送 `C-u`、`C-k`、`BSpace`。
-- 只读恢复核对（`backend.ts#checkInputRelease`）不能因终端抽屉开关导致的 `epoch` 递增而永久拒收；改为在屏读前后核对进程归属（`runtime.ts#owned`）、当前终端 `epoch` 与会话绑定，且首轮未绑定 `nativeSessionId` 时同样可基于启动 nonce 核对放行。
+- 只读恢复核对（`backend.ts#verifyRelease`）不能因终端抽屉开关导致的 `epoch` 递增而永久拒收；改为在屏读前后核对进程归属（`runtime.ts#owned`）、当前终端 `epoch` 与会话绑定，且首轮未绑定 `nativeSessionId` 时同样可基于启动 nonce 核对放行。
 
 ## 外部行为
 
@@ -49,7 +50,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - Auto 下工作区编辑仍逐次审批时，在该次启动的 `agy.log` 查 `auto mode is unavailable, falling back to default`。它确认 agy 已回退到 Agent；状态行可能省略默认模式。工作模式回退只归这次启动，保存的模式供下次启动使用。用 `pnpm record antigravity auto-mode-fallback < agy.log` 录制这两条脱敏诊断。
 
 - 压缩或子 Agent 转录缺失：排查 `transcript.ts#AntigravityTranscriptSource` 并运行 `npx vitest run plugins/riffet/antigravity`。
-- 首条消息卡在 `uncertain` 且「检查状态」/停止/删除终端死锁：依次核对 `backend.ts#checkInputRelease`、`control.ts#interrupt`（区分终端已退出、首轮未绑定原生会话且空闲可清空与真实未确认提交）及 `send.ts#withdrawBeforeSubmit`。
+- 首条消息卡在 `uncertain` 且「检查状态」/停止/删除终端死锁：依次核对 `backend.ts#verifyRelease`、`control.ts#interrupt`（区分终端已退出、首轮未绑定原生会话且空闲可清空与真实未确认提交）及 `send.ts#withdrawBeforeSubmit`。
 - agy 的原生状态报 `idle` 时，反馈问卷、菜单或草稿仍可能占住终端。`poll.ts` 在这三种情况下提示打开终端。终端结构或焦点持续 8 秒无法判定时，也会发布 `phase: 'attention'` 和 `requiredAction: { reason: 'terminal', target: 'terminal' }`。输入框恢复空闲后，轮询撤回提示并唤醒派发器。
 - Linux 等环境下 `$HOME` 或 `stateDir` 祖先目录为符号链接导致首次发送即报 `AGY_NOT_RUNNING`：`AntigravityBackend` 构造与插件激活时须先将 `stateDir` 规范化为物理路径，否则 `lifecycle.ts#readSavedLaunch` 经 `bridge.ts#safeDirectory` 校验祖先软链时会被拒绝并静默返回 `undefined`。
 - 空输入框无 placeholder 时（如 `accept-edits` 模式），`riffet-mux` 会裁掉行尾默认样式空白，`rowText` 仅含 `">"` 而硬件光标在列 2；`composer.ts#locateComposer` 须按单元格列位（`>` 后预留一列空白）而非 `rowText` 正则长度计算 `input.left`，否则 `SurfaceTracker` 会因 `cursorX !== input.left` 将空输入误判为 `foreignDraft` 并卡在「等待终端操作」。

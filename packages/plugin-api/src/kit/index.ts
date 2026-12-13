@@ -34,6 +34,7 @@ export * from './surface-draft.js';
 export * from './surface-drift.js';
 export * from './surface-grid.js';
 export * from './surface-navigation.js';
+export * from './surface-release.js';
 export * from './surface-session.js';
 export * from './surface-trace.js';
 export * from './surface.js';

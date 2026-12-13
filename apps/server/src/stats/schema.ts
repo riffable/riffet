@@ -100,6 +100,8 @@ export const STATS_SCHEMA = `
     tool_name TEXT NOT NULL,
     failed INTEGER NOT NULL DEFAULT 0,
     at INTEGER NOT NULL,
+    kind TEXT,
+    target_path TEXT,
     PRIMARY KEY (session_id, tool_call_id));
   CREATE INDEX IF NOT EXISTS tool_calls_at ON tool_calls(at);
   CREATE INDEX IF NOT EXISTS tool_calls_run ON tool_calls(run_id);
@@ -155,6 +157,10 @@ export function ensureStatsSchema(db: DatabaseSync): void {
   if (!facts.has('speed_estimated_output_tokens')) db.exec('ALTER TABLE run_facts ADD COLUMN speed_estimated_output_tokens INTEGER');
   const auxCols = new Set((db.prepare('PRAGMA table_info(auxiliary_calls)').all() as Array<{ name: string }>).map(column => column.name));
   if (!auxCols.has('detail')) db.exec('ALTER TABLE auxiliary_calls ADD COLUMN detail TEXT');
+  const toolCols = new Set((db.prepare('PRAGMA table_info(tool_calls)').all() as Array<{ name: string }>).map(column => column.name));
+  if (!toolCols.has('kind')) db.exec('ALTER TABLE tool_calls ADD COLUMN kind TEXT');
+  if (!toolCols.has('target_path')) db.exec('ALTER TABLE tool_calls ADD COLUMN target_path TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS tool_calls_session_kind ON tool_calls(session_id, kind)');
 }
 
 /**
@@ -197,4 +203,5 @@ export interface RunFactRow {
 export interface ToolCallRow {
   session_id: string; tool_call_id: string; run_id: string | null; backend_id: string;
   tool_name: string; failed: 0 | 1; at: number;
+  kind: string | null; target_path: string | null;
 }

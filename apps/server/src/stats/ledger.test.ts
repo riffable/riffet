@@ -7,6 +7,7 @@ import type { UsageObservation } from './types.js';
 import { Store } from '../store.js';
 import { StatsLedger } from './ledger.js';
 import { StatsQuery, type ResolvedFilter } from './query.js';
+import { ensureStatsSchema } from './schema.js';
 import { seedNativeRun, seedRun } from '../store/testing.js';
 
 const stores: Store[] = [];
@@ -477,5 +478,115 @@ describe('StatsLedger', () => {
        ORDER BY at`,
     ).all(session.id) as Array<{ detail?: string }>;
     expect(plan.map(row => row.detail ?? '').join('\n')).toContain('usage_steps_session_agent_at');
+  });
+
+  it('migrates a legacy tool_calls table missing kind and target_path columns without losing rows', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec(`
+        CREATE TABLE tool_calls (
+          session_id TEXT NOT NULL,
+          tool_call_id TEXT NOT NULL,
+          run_id TEXT,
+          backend_id TEXT NOT NULL,
+          tool_name TEXT NOT NULL,
+          failed INTEGER NOT NULL DEFAULT 0,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (session_id, tool_call_id)
+        );
+      `);
+      db.prepare('INSERT INTO tool_calls(session_id,tool_call_id,run_id,backend_id,tool_name,failed,at) VALUES(?,?,?,?,?,?,?)')
+        .run('s1', 'tc1', 'r1', 'claude', 'Read', 0, 1_000);
+
+      ensureStatsSchema(db);
+      ensureStatsSchema(db); // idempotent
+
+      const cols = new Set((db.prepare('PRAGMA table_info(tool_calls)').all() as Array<{ name: string }>).map(col => col.name));
+      expect(cols.has('kind')).toBe(true);
+      expect(cols.has('target_path')).toBe(true);
+      const indexRow = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='tool_calls_session_kind'").get() as { sql?: string } | undefined;
+      expect(indexRow?.sql).toContain('tool_calls(session_id, kind)');
+      const legacyRow = db.prepare('SELECT * FROM tool_calls WHERE tool_call_id=?').get('tc1') as Record<string, unknown>;
+      expect(legacyRow).toMatchObject({ session_id: 's1', tool_name: 'Read', kind: null, target_path: null });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('extracts kind and target_path across locations, content diffs, and rawInput, and preserves/backfills on tool_call_update', () => {
+    const { store, session } = setup();
+    const ledger = new StatsLedger(store);
+    const event = (type: 'tool_call' | 'tool_call_update', data: Record<string, unknown>, at = '2026-10-01T00:00:00.000Z') => ({
+      sequence: 1, sessionId: session.id, type, data, createdAt: at, nativeId: `${type}-${Math.random()}`,
+    });
+
+    // 1. locations takes precedence over content and rawInput; first non-empty location path wins
+    ledger.observeEvents(session.id, [
+      event('tool_call', {
+        toolCallId: 't-loc', toolName: 'fileChange', kind: 'edit',
+        locations: [{ path: '  ' }, { path: '/repo/first.ts' }, { path: '/repo/second.ts' }],
+        content: [{ type: 'diff', path: '/repo/from-diff.ts' }],
+        rawInput: { file_path: '/repo/from-input.ts' },
+      }),
+      // update omits kind and locations -> both preserved
+      event('tool_call_update', { toolCallId: 't-loc', status: 'completed' }),
+    ]);
+
+    // 2. rawInput.file_path + inferred edit kind from toolName
+    ledger.observeEvents(session.id, [
+      event('tool_call', { toolCallId: 't-edit', toolName: 'Edit', rawInput: { file_path: '  /repo/a.ts  ' } }),
+      event('tool_call_update', { toolCallId: 't-edit', status: 'completed' }),
+    ]);
+
+    // 3. rawInput.TargetFile + inferred edit kind from replace_file_content
+    ledger.observeEvents(session.id, [
+      event('tool_call', { toolCallId: 't-target', toolName: 'replace_file_content', rawInput: { TargetFile: '/repo/b.ts' } }),
+    ]);
+
+    // 4. content diff block when locations absent + inferred edit kind
+    ledger.observeEvents(session.id, [
+      event('tool_call', {
+        toolCallId: 't-diff', toolName: 'custom_patch',
+        content: [{ type: 'content', content: { type: 'text', text: 'ok' } }, { type: 'diff', path: '/repo/diff.ts' }],
+      }),
+    ]);
+
+    // 5. tool_call_update backfills target_path from observed diff while preserving existing non-null kind ('execute')
+    ledger.observeEvents(session.id, [
+      event('tool_call', { toolCallId: 't-bash', toolName: 'Bash', kind: 'execute', rawInput: { command: 'echo hi > out.ts' } }),
+      event('tool_call_update', {
+        toolCallId: 't-bash', status: 'completed',
+        content: [{ type: 'diff', path: '/repo/out.ts', observed: true }],
+      }),
+    ]);
+
+    // 6. tool_call_update upgrades null kind to 'edit' and backfills target_path when observed diff appears
+    ledger.observeEvents(session.id, [
+      event('tool_call', { toolCallId: 't-upgrade', toolName: 'Bash', rawInput: { command: 'sed -i s/a/b/ f.ts' } }),
+      event('tool_call_update', {
+        toolCallId: 't-upgrade', status: 'completed',
+        content: [{ type: 'diff', path: '/repo/f.ts', observed: true }],
+      }),
+    ]);
+
+    // 7. overly long target_path is capped at 512 chars
+    const longPath = `/repo/${'x'.repeat(600)}`;
+    ledger.observeEvents(session.id, [
+      event('tool_call', { toolCallId: 't-long', toolName: 'Read', kind: 'read', rawInput: { file_path: longPath } }),
+    ]);
+
+    const rows = Object.fromEntries(
+      (store.db.prepare('SELECT tool_call_id, kind, target_path FROM tool_calls').all() as Array<{ tool_call_id: string; kind: string | null; target_path: string | null }>)
+        .map(row => [row.tool_call_id, { kind: row.kind, target_path: row.target_path }]),
+    );
+    expect(rows['t-loc']).toEqual({ kind: 'edit', target_path: '/repo/first.ts' });
+    expect(rows['t-edit']).toEqual({ kind: 'edit', target_path: '/repo/a.ts' });
+    expect(rows['t-target']).toEqual({ kind: 'edit', target_path: '/repo/b.ts' });
+    expect(rows['t-diff']).toEqual({ kind: 'edit', target_path: '/repo/diff.ts' });
+    expect(rows['t-bash']).toEqual({ kind: 'execute', target_path: '/repo/out.ts' });
+    expect(rows['t-upgrade']).toEqual({ kind: 'edit', target_path: '/repo/f.ts' });
+    expect(rows['t-long']?.kind).toBe('read');
+    expect(rows['t-long']?.target_path).toHaveLength(512);
+    expect(rows['t-long']?.target_path).toBe(longPath.slice(0, 512));
   });
 });

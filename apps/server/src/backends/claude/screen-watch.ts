@@ -5,7 +5,7 @@ import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import { awakeClock, hashSurfaceZone, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { awakeClock, hashSurfaceZone, verifyTerminalInputRelease, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { claudeSurface } from '../../adapters/cli/claude-code.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
@@ -305,18 +305,19 @@ export class ClaudeScreenWatch {
 
   /** Passive safety check: neither acquiring an observer nor reading the composer submits input. */
   canReleaseInput(run: Run): Promise<boolean> {
-    return this.checkInputRelease(run, false);
+    return this.verifyRelease(run, false);
   }
 
   /** Automatic release check: requires the same idle/empty-composer proof plus a strictly later completed turn. */
   canReleaseAfterLaterTurn(run: Run): Promise<boolean> {
-    return this.checkInputRelease(run, true);
+    return this.verifyRelease(run, true);
   }
 
-  private async checkInputRelease(run: Run, requireLaterTurn: boolean): Promise<boolean> {
+  private async verifyRelease(run: Run, requireLaterTurn: boolean): Promise<boolean> {
     await this.deps.binding.refreshTerminalStatus(true);
     await this.deps.reads.refreshTranscript();
-    if (!this.deps.host.transcript) return false;
+    const transcript = this.deps.host.transcript;
+    if (!transcript) return false;
     const current = this.deps.host.getSession(this.deps.session().id);
     const terminalId = this.deps.binding.terminalId;
     const binding = run.native;
@@ -327,44 +328,48 @@ export class ClaudeScreenWatch {
       writeInProgress: Boolean(this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping),
       backgroundCount: this.deps.reads.activities().filter(isLiveActivity).length });
     if (!decision.allow) return false;
+    let pendingScreen: ClaudeScreenWatch['releaseScreen'];
     // The epoch the send was bound to is not asked for: every reader who opens the terminal to look moves it, which is
     // what an unconfirmed send asks them to do. What is proven here is the terminal now, so it only has to hold still.
-    const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
-    if (!terminal || terminal.kind !== 'native' || terminal.sessionId !== current.id || terminal.projectId !== current.projectId
-      || terminal.state === 'exited' || (requireLaterTurn && terminal.ownerId)) return false;
-    const pendingScreen = this.releaseScreen;
-    const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
-    if (requireLaterTurn && !frame && !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.binding.terminalId === terminalId) {
-      const previous = this.releaseScreen;
-      if (previous?.runId !== run.id || previous.terminalId !== terminalId || previous.epoch !== terminal.epoch) {
-        this.releaseScreen = { runId: run.id, terminalId, epoch: terminal.epoch, state: 'waiting' };
-      } else if (previous.state === 'notified') this.releaseScreen = { ...previous, state: 'waiting_after_notification' };
-    }
-    if (!frame || this.deps.stops.interrupting || this.deps.stops.stopping) return false;
-    const surface = this.inspect(frame, terminal, { observe: !requireLaterTurn });
-    // The manual check advances the same proof as the observer/Stop. It never ends a turn from one frame.
-    const converged = !requireLaterTurn && await this.convergeMainTurn(terminal, frame, surface) === 'interrupted';
-    const releaseSurface = converged && surface.reason === 'ambiguous_status'
-      ? { ...surface, foreground: 'ready' as const } : surface;
-    if (!admit({ op: 'release_input', stage: 'screen', surface: releaseSurface }).allow) return false;
-    const transcriptReady = await this.deps.host.transcript.withSource(this.deps.session().id, async (source, writer) => {
-      if (!(source instanceof ClaudeTranscriptSource) || (writer.scratch ?? writer).cursor === null) return false;
-      if (source.activeTurn(writer) !== undefined) return false;
-      return requireLaterTurn ? await source.hasLaterCompletedTurn(writer, run) : true;
+    return verifyTerminalInputRelease({
+      terminals: this.deps.host.terminal,
+      terminalId,
+      requireUnowned: requireLaterTurn,
+      matchesTerminal: terminal => terminal.kind === 'native' && terminal.sessionId === current.id && terminal.projectId === current.projectId,
+      verify: async terminal => {
+        pendingScreen = this.releaseScreen;
+        const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
+        if (requireLaterTurn && !frame && !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.binding.terminalId === terminalId) {
+          const previous = this.releaseScreen;
+          if (previous?.runId !== run.id || previous.terminalId !== terminalId || previous.epoch !== terminal.epoch) {
+            this.releaseScreen = { runId: run.id, terminalId, epoch: terminal.epoch, state: 'waiting' };
+          } else if (previous.state === 'notified') this.releaseScreen = { ...previous, state: 'waiting_after_notification' };
+        }
+        if (!frame || this.deps.stops.interrupting || this.deps.stops.stopping) return false;
+        const surface = this.inspect(frame, terminal, { observe: !requireLaterTurn });
+        // The manual check advances the same proof as the observer/Stop. It never ends a turn from one frame.
+        const converged = !requireLaterTurn && await this.convergeMainTurn(terminal, frame, surface) === 'interrupted';
+        const releaseSurface = converged && surface.reason === 'ambiguous_status'
+          ? { ...surface, foreground: 'ready' as const } : surface;
+        if (!admit({ op: 'release_input', stage: 'screen', surface: releaseSurface }).allow) return false;
+        const transcriptReady = await transcript.withSource(this.deps.session().id, async (source, writer) => {
+          if (!(source instanceof ClaudeTranscriptSource) || (writer.scratch ?? writer).cursor === null) return false;
+          if (source.activeTurn(writer) !== undefined) return false;
+          return requireLaterTurn ? await source.hasLaterCompletedTurn(writer, run) : true;
+        });
+        return transcriptReady === true;
+      },
+      postVerify: () => {
+        const latest = this.deps.host.getSession(this.deps.session().id);
+        const ready = !this.deps.disposed() && !this.deps.binding.terminalExited
+          && admit({ op: 'release_input', stage: 'state', interactionPending: this.deps.interactions.hasPending(),
+            writeInProgress: Boolean(this.deps.sends.pendingSend) }).allow
+          && this.deps.state().mainTurn.kind === 'idle'
+          && latest.terminalId === terminalId && latest.nativeSessionId === this.deps.nativeSessionId;
+        if (ready && requireLaterTurn && this.releaseScreen === pendingScreen) this.releaseScreen = undefined;
+        return ready;
+      },
     });
-    if (transcriptReady !== true) return false;
-    const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
-    if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited' || checked.kind !== 'native'
-      || checked.sessionId !== current.id || checked.projectId !== current.projectId
-      || (requireLaterTurn && checked.ownerId)) return false;
-    const latest = this.deps.host.getSession(this.deps.session().id);
-    const ready = !this.deps.disposed() && !this.deps.binding.terminalExited
-      && admit({ op: 'release_input', stage: 'state', interactionPending: this.deps.interactions.hasPending(),
-        writeInProgress: Boolean(this.deps.sends.pendingSend) }).allow
-      && this.deps.state().mainTurn.kind === 'idle'
-      && latest.terminalId === terminalId && latest.nativeSessionId === this.deps.nativeSessionId;
-    if (ready && requireLaterTurn && this.releaseScreen === pendingScreen) this.releaseScreen = undefined;
-    return ready;
   }
 
   /**

@@ -2,7 +2,7 @@
 
 For a workbench feature, note the owner question it answers, the existing or new assistant capability, and which conversations may use it.
 
-If the change adds a second writer to existing state, a second layout or presentation mode, cross-server target selection, a new persisted or async lifecycle, or a new assumption about a CLI, hook or SQLite schema, answer in three lines ([AIF §5.1.1](../docs/guide/aif.md)): the `file#symbol` it reuses; who owns the new state and when it is released; the existing scenario or replay that verifies it.
+If the change adds a second writer to existing state, a second layout or presentation mode, cross-server target selection, a new persisted or async lifecycle, a new assumption about a CLI, hook or SQLite schema, a second sibling implementation, a retry/polling/timer/regex fallback window, or a transitional dual-write/bridge layer, answer in four lines ([AIF §5.1.1–§5.1.2](../docs/guide/aif.md)): the `file#symbol` it reuses; who owns the new state and when it is released; the existing scenario or replay that verifies it; whether an upstream deterministic signal or shared sibling layer can replace downstream fallbacks, timers, or special cases, and which old path was removed (or its exit condition).
 
 ## Checks
 

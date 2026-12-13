@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { GROK_RUNTIME_BUDGET } from '@contracts';
 import type { NativeStatus } from '@contracts';
 import type { AgentContext, AgentHost, AgentRunRef } from '@riffet/plugin-api/experimental/agent';
-import { samePathSync } from '@riffet/plugin-api/kit';
+import { samePathSync, verifyTerminalInputRelease } from '@riffet/plugin-api/kit';
 import { readHookDrops, TurnLog, type HookEvent } from './bridge.js';
 import { grokComposerEmpty, GrokSurfaceReader, idleScreen, normalizeGrokDraft, type GrokScreen, type GrokSurface } from './screen.js';
 import { userRowNativeId } from './turns.js';
@@ -317,23 +317,28 @@ export async function checkInputRelease(
   if (!session || session.archivedAt || session.terminalHold || session.terminalId !== runtime.launch.terminalId) return false;
   const nativeSessionId = session.nativeSessionId ?? runtime.launch.nativeSessionId;
   if (run.nativeSessionId && run.nativeSessionId !== nativeSessionId) return false;
-  const terminal = await host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
-  if (!terminal || terminal.state === 'exited' || (requireLaterTurn && terminal.ownerId)) return false;
-  await drain(hub, runtime);
-  if (runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId)) return false;
-  if (requireLaterTurn) {
-    const anchor = run.dispatchAt ?? run.inputSentAt;
-    if (anchor === undefined || !runtime.log.hasCompletedAfter(nativeSessionId, anchor)) return false;
-  }
-  const frame = await runtime.surface.capture(host.terminals, terminal, { fresh: true }).catch(() => undefined);
-  if (!frame || frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated) return false;
-  const surface = runtime.surface.inspect(frame, terminal, { observe: false, nativeTurnOpen: false });
-  if (surface.reading.foreground !== 'ready' || !grokComposerEmpty(surface) || surface.state.approval || surface.state.trust || surface.state.queued) {
-    return false;
-  }
-  const checked = await host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
-  if (!checked || checked.state === 'exited' || checked.epoch !== terminal.epoch || (requireLaterTurn && checked.ownerId)) return false;
-  return !runtime.stopped && !runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId);
+  return verifyTerminalInputRelease({
+    terminals: host.terminals,
+    terminalId: runtime.launch.terminalId,
+    requireUnowned: requireLaterTurn,
+    verify: async terminal => {
+      await drain(hub, runtime);
+      if (runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId)) return false;
+      if (requireLaterTurn) {
+        const anchor = run.dispatchAt ?? run.inputSentAt;
+        if (anchor === undefined || !runtime.log.hasCompletedAfter(nativeSessionId, anchor)) return false;
+      }
+      const frame = await runtime.surface.capture(host.terminals, terminal, { fresh: true }).catch(() => undefined);
+      if (!frame || frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated) return false;
+      const surface = runtime.surface.inspect(frame, terminal, { observe: false, nativeTurnOpen: false });
+      return surface.reading.foreground === 'ready'
+        && grokComposerEmpty(surface)
+        && !surface.state.approval
+        && !surface.state.trust
+        && !surface.state.queued;
+    },
+    postVerify: () => !runtime.stopped && !runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId),
+  });
 }
 
 function wakePoll(hub: Hub, runtime: Runtime): void {

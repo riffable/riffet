@@ -1,14 +1,29 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import {
+  compressLead,
   countEffectiveLines,
+  evaluateDocTokens,
   evaluateFileSizes,
   findAsyncWaitHotspots,
   findPatchOnlyGrowthHotspots,
   findSiblingDuplicateHelpers,
+  findStaleAnchorFiles,
+  formatContext,
   isGeneratedSource,
+  packModuleContext,
+  readSessionEditedFiles,
+  readWorkbenchToolMetrics,
+  recordUsage,
+  resolveActiveSessionId,
   scanScaffoldingInventory,
   SIMPLIFICATION_REMINDER,
   simplificationReminderFor,
+  summarizeUsageRetirement,
+  tokens,
 } from '../scripts/aif.js';
 
 describe('aif size ratchet & generated source filter', () => {
@@ -37,6 +52,55 @@ describe('aif size ratchet & generated source filter', () => {
     expect(result.errors.some((msg) => msg.includes('agent.ts'))).toBe(true);
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain('Workbench.tsx');
+  });
+
+  it('enforces the +100 stepped grace ceiling on baseline files', () => {
+    const baseline = {
+      lines: {
+        'apps/mobile/shared/src/commonMain/kotlin/riffet/ui/composer/Composer.kt': 1200,
+        'apps/mobile/shared/src/commonMain/kotlin/riffet/ui/session/SessionScreen.kt': 1200,
+      },
+      exempt: {},
+    };
+    const sizes = new Map<string, number>([
+      // Exactly +100: still a warning
+      ['apps/mobile/shared/src/commonMain/kotlin/riffet/ui/composer/Composer.kt', 1300],
+      // +101: exceeds grace ceiling → error
+      ['apps/mobile/shared/src/commonMain/kotlin/riffet/ui/session/SessionScreen.kt', 1301],
+    ]);
+
+    const result = evaluateFileSizes(sizes, baseline);
+
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('Composer.kt');
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain('SessionScreen.kt');
+    expect(result.errors[0]).toContain('+100 grace ceiling');
+  });
+
+  it('enforces the module doc token budget ratchet (2500 limit, +500 baseline grace)', () => {
+    const baseline = {
+      lines: {},
+      exempt: {},
+      docTokens: {
+        'apps/server/src/AGENTS.md': 4000,
+        'apps/server/src/terminal/AGENTS.md': 3500,
+      },
+    };
+    const counts = new Map<string, number>([
+      ['scripts/AGENTS.md', 900],
+      ['apps/web/src/AGENTS.md', 2501],
+      ['apps/server/src/AGENTS.md', 4500],
+      ['apps/server/src/terminal/AGENTS.md', 4001],
+    ]);
+
+    const result = evaluateDocTokens(counts, baseline);
+
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('apps/server/src/AGENTS.md');
+    expect(result.errors).toHaveLength(2);
+    expect(result.errors.some((msg) => msg.includes('apps/web/src/AGENTS.md'))).toBe(true);
+    expect(result.errors.some((msg) => msg.includes('apps/server/src/terminal/AGENTS.md'))).toBe(true);
   });
 
   it('excludes generated files by banner or suffix without hiding hand-written theme wrappers', () => {
@@ -234,5 +298,331 @@ describe('aif 2.1 complexity & duplication signals', () => {
     expect(simplificationReminderFor(['apps/server/src/backends/claude/composer.test.ts'])).toBeNull();
     expect(simplificationReminderFor(['docs/guide/aif.md'])).toBeNull();
     expect(simplificationReminderFor(['apps/server/src/routes/health.ts'])).toBeNull();
+    expect(simplificationReminderFor(['apps/mobile/core/src/commonTest/kotlin/riffet/core/ContractFixtures.kt'])).toBeNull();
+  });
+
+  it('filters short sibling helpers when minBodyLines is set and excludes KMP commonTest files from signals', () => {
+    const longBody = Array.from({ length: 10 }, (_, idx) => `  const step${idx} = ${idx};`).join('\n');
+    const sources = [
+      {
+        file: 'apps/server/src/backends/claude/composer.ts',
+        text: `export function tinyHelper(x: string) {\n  return x;\n}\nexport function heavyPasteCheck(x: string) {\n${longBody}\n  return x;\n}\n`,
+      },
+      {
+        file: 'plugins/riffet/antigravity/composer.ts',
+        text: `export function tinyHelper(x: string) {\n  return x;\n}\nexport function heavyPasteCheck(x: string) {\n${longBody}\n  return x;\n}\n`,
+      },
+      {
+        file: 'apps/mobile/core/src/commonTest/kotlin/riffet/core/ContractFixtures.kt',
+        text: '// TODO: fixture only\n// legacy mock\n',
+      },
+    ];
+
+    const dups = findSiblingDuplicateHelpers(sources, { minBodyLines: 10 });
+    expect(dups.map((d) => d.name)).toEqual(['heavyPasteCheck']);
+
+    const scaffolding = scanScaffoldingInventory(sources);
+    expect(scaffolding.every((item) => item.total === 0)).toBe(true);
+  });
+});
+
+describe('aif 2.2 context packing & anchor-preserving truncation', () => {
+  it('never breaks inside backticked anchors and preserves up to 2 key anchors in leads', () => {
+    const boundaryLine =
+      '- 这是一条超过六十字符并在反引号边界附近可能被截断的说明 `apps/server/src/backends/claude/composer.ts#scrollTail` 后面还有很多补充解释和历史背景文字。';
+    const lead1 = compressLead(boundaryLine);
+    expect((lead1.match(/`/g)?.length ?? 0) % 2).toBe(0);
+    expect(lead1).toContain('`apps/server/src/backends/claude/composer.ts#scrollTail`');
+
+    const lateAnchorsLine =
+      '- 当首次启动服务端建立 TLS 连接并校验客户端证书失败时会出现连接反复中断然后才需要检查 `access/tls.ts#acceptTlsOnSamePort` 与 `links/identity.ts#makeSerial` 以及 `links/wire.ts#respond`。';
+    const lead2 = compressLead(lateAnchorsLine);
+    expect((lead2.match(/`/g)?.length ?? 0) % 2).toBe(0);
+    expect(lead2).toContain('`access/tls.ts#acceptTlsOnSamePort`');
+    expect(lead2).toContain('`links/identity.ts#makeSerial`');
+    expect(lead2).not.toContain('`links/wire.ts#respond`');
+  });
+
+  it('omits empty sections and prioritizes scope-matching bullets under token pressure', () => {
+    const filler = Array.from(
+      { length: 12 },
+      (_, idx) =>
+        `- 无关条目 ${idx}：这是一段很长的排障背景描述用于把上下文撑爆预算以触发逐级缩短机制，涉及 \`other/file${idx}.ts#helper${idx}\` 的内部状态与重试策略。`,
+    ).join('\n');
+    const body = [
+      '## 职责',
+      '',
+      '服务端根模块。',
+      '',
+      '## 入口',
+      '',
+      '- `app.ts#createApp`：组装全部服务并注入依赖。',
+      '',
+      '## 不变量',
+      '',
+      '- 无关不变量：这是一段非常长的全局不变量描述用来占据预算空间，涉及 `store/run-machine.ts#advance` 的生命周期状态迁移规则。',
+      '- 目标不变量：证书序列号必须为正整数最短 DER 编码，修改 `links/identity.ts#makeSerial` 时不得去掉首字节掩码。',
+      '',
+      '## 外部行为',
+      '',
+      '## 排障',
+      '',
+      filler,
+      '- 证书生成报 OpenSSL `illegal padding`：检查 `links/identity.ts` 的序列号编码，并在握手失败时核对 `links/wire.ts#respond`。',
+    ].join('\n');
+
+    const touched = [
+      {
+        module: {
+          id: 'server',
+          dir: 'apps/server/src',
+          doc: 'apps/server/src/AGENTS.md',
+          body,
+          verify: ['pnpm check:layers'],
+        },
+        own: ['apps/server/src/links/identity.ts'],
+      },
+    ];
+
+    // Tight budget forces shrinking and dropping non-matching bullets.
+    const packed = packModuleContext(touched, 220);
+    expect(packed.truncated).toBe(true);
+    expect(tokens(packed.text)).toBeLessThanOrEqual(220);
+    // Empty section `## 外部行为` and dropped sections must never leave empty headings behind.
+    expect(packed.text).not.toContain('## 外部行为');
+    expect(packed.text).not.toMatch(/^## .+\n(?=## |验证：|$)/m);
+    // Scope-matching bullets (`links/identity.ts`) survive ahead of non-matching bullets.
+    expect(packed.text).toContain('`links/identity.ts#makeSerial`');
+    expect(packed.text).toContain('`links/identity.ts`');
+    // Every emitted line has balanced backticks.
+    for (const line of packed.text.split('\n')) {
+      expect((line.match(/`/g)?.length ?? 0) % 2).toBe(0);
+    }
+
+    const formatted = formatContext({ touched, budget: 260 });
+    expect(formatted).toContain('（模块说明超过 260 token，已缩短；全文见模块文档。）');
+    expect(formatted).not.toContain('## 外部行为');
+  });
+});
+
+describe('aif 3.0 runtime telemetry, stale anchors & rule retirement', () => {
+  it('resolves session id from RIFFET_SESSION_ID or RIFFET_MCP_CREDENTIAL_FILE', () => {
+    expect(resolveActiveSessionId({ RIFFET_SESSION_ID: 'sess-explicit' })).toBe('sess-explicit');
+    expect(
+      resolveActiveSessionId({ RIFFET_MCP_CREDENTIAL_FILE: '/tmp/state/riffet-mcp/sess-from-mcp/credential.json' }),
+    ).toBe('sess-from-mcp');
+    expect(resolveActiveSessionId({})).toBeUndefined();
+  });
+
+  it('reads session edited files and first-edit tool metrics from workbench.db', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aif-runtime-test-'));
+    const dbPath = join(dir, 'workbench.db');
+    const repoRoot = '/repo/riffet';
+    try {
+      const db = new DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE tool_calls (
+          session_id TEXT NOT NULL,
+          tool_call_id TEXT NOT NULL,
+          run_id TEXT,
+          backend_id TEXT NOT NULL,
+          tool_name TEXT NOT NULL,
+          kind TEXT,
+          target_path TEXT,
+          failed INTEGER NOT NULL DEFAULT 0,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (session_id, tool_call_id)
+        );
+      `);
+      const now = Date.now();
+      const insert = db.prepare(
+        'INSERT INTO tool_calls(session_id,tool_call_id,run_id,backend_id,tool_name,kind,target_path,failed,at) VALUES(?,?,?,?,?,?,?,?,?)',
+      );
+      // Run 1: 2 reads then 1 edit inside repo + 1 outside repo
+      insert.run('s1', 'c1', 'r1', 'claude', 'Read', 'read', '/repo/riffet/apps/server/src/app.ts', 0, now - 5000);
+      insert.run('s1', 'c2', 'r1', 'claude', 'Read', 'read', '/repo/riffet/apps/server/src/routes/health.ts', 0, now - 4000);
+      insert.run('s1', 'c3', 'r1', 'claude', 'Edit', 'edit', '/repo/riffet/apps/server/src/app.ts', 0, now - 3000);
+      insert.run('s1', 'c4', 'r1', 'claude', 'Edit', 'edit', '/outside/other.ts', 0, now - 2500);
+      // Run 2: 4 calls (1 failed) then edit
+      insert.run('s1', 'c5', 'r2', 'claude', 'Read', 'read', '/repo/riffet/apps/server/src/app.ts', 0, now - 2000);
+      insert.run('s1', 'c6', 'r2', 'claude', 'Bash', 'execute', null, 1, now - 1800);
+      insert.run('s1', 'c7', 'r2', 'claude', 'Read', 'read', '/repo/riffet/apps/server/src/app.ts', 0, now - 1600);
+      insert.run('s1', 'c8', 'r2', 'claude', 'Read', 'read', '/repo/riffet/apps/server/src/app.ts', 0, now - 1400);
+      insert.run('s1', 'c9', 'r2', 'claude', 'Edit', 'edit', '/repo/riffet/apps/server/src/app.ts', 0, now - 1000);
+      db.close();
+
+      expect(readSessionEditedFiles('s1', repoRoot, dbPath)).toEqual(['apps/server/src/app.ts']);
+
+      const metrics = readWorkbenchToolMetrics(
+        30,
+        repoRoot,
+        (rel) => (rel.startsWith('apps/server/src/') ? 'server' : undefined),
+        { dbPath, nowMs: now },
+      );
+      expect(metrics).not.toBeNull();
+      expect(metrics!.runsWithEdits).toBe(2);
+      expect(metrics!.medianCallsBeforeEdit).toBe(3);
+      expect(metrics!.avgCallsBeforeEdit).toBe(3);
+      expect(metrics!.totalCalls).toBe(9);
+      expect(metrics!.failedCalls).toBe(1);
+      expect(metrics!.callsWithPath).toBe(8);
+      expect(metrics!.perModule).toEqual([
+        { moduleId: 'server', runsWithEdits: 2, medianCallsBeforeEdit: 3, failedCalls: 0 },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks usage counts and flags rules untouched for >= 180 days as retirement candidates', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aif-usage-test-'));
+    const usagePath = join(dir, 'usage.json');
+    try {
+      const day0 = Date.parse('2026-01-01T00:00:00.000Z');
+      const day200 = day0 + 200 * 86_400_000;
+      recordUsage(
+        { modules: ['server', 'web'], coChanges: ['server:foo.ts#bar'] },
+        { usagePath, nowIso: new Date(day0).toISOString() },
+      );
+      recordUsage(
+        { modules: ['server'] },
+        { usagePath, nowIso: new Date(day200 - 5 * 86_400_000).toISOString() },
+      );
+
+      const summary = summarizeUsageRetirement(
+        ['server', 'web', 'mobile'],
+        ['server:foo.ts#bar', 'web:baz.ts'],
+        { usagePath, nowMs: day200, staleDays: 180 },
+      );
+      expect(summary).not.toBeNull();
+      expect(summary!.trackingDays).toBe(200);
+      expect(summary!.staleModules).toEqual(['mobile', 'web']);
+      expect(summary!.staleCoChanges).toEqual(['server:foo.ts#bar', 'web:baz.ts']);
+      expect(summary!.topCoChanges[0]?.key).toBe('server:foo.ts#bar');
+      expect(summary!.topCoChanges[0]?.count).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('detects anchored source files modified after their module doc (§5.3)', () => {
+    const timestamps: Record<string, number> = {
+      'apps/server/src/native/AGENTS.md': 1000,
+      'apps/server/src/native/dispatch.ts': 1200,
+      'apps/server/src/native/lane.ts': 900,
+      'apps/server/src/native/session-actor.ts': 1500,
+    };
+    const stale = findStaleAnchorFiles(
+      'apps/server/src/native/AGENTS.md',
+      [
+        'apps/server/src/native/dispatch.ts',
+        'apps/server/src/native/lane.ts',
+        'apps/server/src/native/dispatch.ts',
+        'apps/server/src/native/session-actor.ts',
+      ],
+      (file) => timestamps[file] ?? null,
+    );
+    expect(stale).toEqual([
+      'apps/server/src/native/dispatch.ts',
+      'apps/server/src/native/session-actor.ts',
+    ]);
+  });
+
+  it('orders session edits by MAX(at), canonicalizes symlinks, and filters workbench metrics by project cwd', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aif-runtime-edge-'));
+    const realRepo = join(dir, 'real-repo');
+    const linkRepo = join(dir, 'link-repo');
+    const otherRepo = join(dir, 'other-repo');
+    mkdirSync(join(realRepo, 'apps/server/src'), { recursive: true });
+    mkdirSync(otherRepo, { recursive: true });
+    symlinkSync(realRepo, linkRepo);
+    const dbPath = join(dir, 'workbench.db');
+    try {
+      const db = new DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE projects (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+        CREATE TABLE sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL);
+        CREATE TABLE tool_calls (
+          session_id TEXT NOT NULL,
+          tool_call_id TEXT NOT NULL,
+          run_id TEXT,
+          backend_id TEXT NOT NULL,
+          tool_name TEXT NOT NULL,
+          kind TEXT,
+          target_path TEXT,
+          failed INTEGER NOT NULL DEFAULT 0,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (session_id, tool_call_id)
+        );
+      `);
+      db.prepare('INSERT INTO projects(id, json) VALUES(?, ?)').run('p-main', JSON.stringify({ cwd: linkRepo }));
+      db.prepare('INSERT INTO projects(id, json) VALUES(?, ?)').run('p-other', JSON.stringify({ cwd: otherRepo }));
+      db.prepare('INSERT INTO sessions(id, project_id) VALUES(?, ?)').run('s-main', 'p-main');
+      db.prepare('INSERT INTO sessions(id, project_id) VALUES(?, ?)').run('s-other', 'p-other');
+
+      const now = Date.now();
+      const insert = db.prepare(
+        'INSERT INTO tool_calls(session_id,tool_call_id,run_id,backend_id,tool_name,kind,target_path,failed,at) VALUES(?,?,?,?,?,?,?,?,?)',
+      );
+      // Edited via symlink path: a.ts at t-300, b.ts at t-200, a.ts again at t-100 -> a.ts must come first.
+      insert.run('s-main', 'c1', 'r1', 'claude', 'Edit', 'edit', join(linkRepo, 'apps/server/src/a.ts'), 0, now - 300);
+      insert.run('s-main', 'c2', 'r1', 'claude', 'Edit', 'edit', join(linkRepo, 'apps/server/src/b.ts'), 0, now - 200);
+      insert.run('s-main', 'c3', 'r1', 'claude', 'Edit', 'edit', join(linkRepo, 'apps/server/src/a.ts'), 0, now - 100);
+      // Foreign project calls (including relative path) must be excluded from metrics.
+      insert.run('s-other', 'o1', 'ro1', 'claude', 'Read', 'read', 'apps/server/src/a.ts', 1, now - 250);
+      insert.run('s-other', 'o2', 'ro1', 'claude', 'Edit', 'edit', join(otherRepo, 'x.ts'), 0, now - 150);
+      db.close();
+
+      expect(readSessionEditedFiles('s-main', realRepo, dbPath)).toEqual([
+        'apps/server/src/a.ts',
+        'apps/server/src/b.ts',
+      ]);
+
+      const metrics = readWorkbenchToolMetrics(
+        30,
+        realRepo,
+        (rel) => (rel.startsWith('apps/server/src/') ? 'server' : undefined),
+        { dbPath, nowMs: now },
+      );
+      expect(metrics).not.toBeNull();
+      expect(metrics!.totalCalls).toBe(3);
+      expect(metrics!.failedCalls).toBe(0);
+      expect(metrics!.runsWithEdits).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('excludes deleted modules and malformed entries in summarizeUsageRetirement', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aif-usage-malformed-'));
+    const usagePath = join(dir, 'usage.json');
+    try {
+      writeFileSync(
+        usagePath,
+        JSON.stringify({
+          startedAt: '2026-01-01T00:00:00.000Z',
+          modules: {
+            server: { count: 2, lastSeen: '2026-01-02T00:00:00.000Z' },
+            deleted_mod: { count: 5, lastSeen: '2026-01-02T00:00:00.000Z' },
+            broken: { count: 'nope' },
+          },
+          coChanges: {
+            'server:a.ts': { count: 3, lastSeen: '2026-01-02T00:00:00.000Z' },
+            'old:gone.ts': { count: 9, lastSeen: '2026-01-02T00:00:00.000Z' },
+            'server:bad.ts': null,
+          },
+        }),
+      );
+      const summary = summarizeUsageRetirement(['server'], ['server:a.ts'], {
+        usagePath,
+        nowMs: Date.parse('2026-01-10T00:00:00.000Z'),
+      });
+      expect(summary).not.toBeNull();
+      expect(summary!.trackedModules).toBe(1);
+      expect(summary!.trackedCoChanges).toBe(1);
+      expect(summary!.topCoChanges).toEqual([{ key: 'server:a.ts', count: 3, lastSeen: '2026-01-02' }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
