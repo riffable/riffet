@@ -1,8 +1,11 @@
 import { GROK_RUNTIME_BUDGET } from '@contracts';
-import { materializeAttachment, waitFor, wipeOwnedComposer } from '@riffet/plugin-api/kit';
+import {
+  materializeAttachment, stageAndSubmitComposer, waitFor, wipeOwnedComposer,
+  type ComposerTxControl,
+} from '@riffet/plugin-api/kit';
 import type { AgentDelivery, AgentHost, AgentSendRequest, AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
 import { attach, changed, drain, watch, type Hub, type Runtime } from './runtime.js';
-import { grokComposerEmpty, grokDraftOwnedPrefix, grokPasteMatches } from './screen.js';
+import { GROK_DRAFT_CODEC, grokComposerEmpty, grokDraftOwnedPrefix, type GrokSurface } from './screen.js';
 
 /** Commands that change the conversation or leave the CLI; they run in the terminal. */
 const TERMINAL_COMMANDS = new Set(['clear', 'new', 'exit', 'quit', 'resume', 'model', 'm', 'logout', 'login']);
@@ -51,13 +54,15 @@ async function ready(hub: Hub, host: AgentHost, request: AgentSendRequest): Prom
   return found;
 }
 
-/** Only clears a verified partial paste of our own input before Enter was ever pressed. */
-async function wipeOwnedPaste(
+/** Clears an owned draft after a pre-Enter stop interrupted staging (Enter was never pressed). */
+async function wipeAfterPreEnterInterrupt(
+  hub: Hub,
   runtime: Runtime,
   host: AgentHost,
   control: AgentTerminalControl,
   binding: { id: string; epoch: number },
   expectedText: string,
+  wake?: (notify: () => void) => () => void,
 ): Promise<boolean> {
   const { cleared } = await wipeOwnedComposer({
     control,
@@ -68,6 +73,12 @@ async function wipeOwnedPaste(
     isEmpty: grokComposerEmpty,
     mayErase: surface => grokDraftOwnedPrefix(surface, expectedText),
     draftText: surface => surface.reading.draftText,
+    abortCheck: async () => {
+      await drain(hub, runtime);
+      return runtime.log.open().length > 0;
+    },
+    wake,
+    forbidCtrlC: true,
     maxRounds: MAX_WIPE_ROUNDS,
   });
   return cleared;
@@ -92,54 +103,134 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
     if (!session || session.terminalId !== terminal.id || terminal.state === 'exited') {
       throw host.error('GROK_IDENTITY_CONFLICT', 'The Grok Build terminal changed', 409);
     }
-    const beforeFrame = await runtime.surface.capture(host.terminals, terminal, { control });
-    const before = runtime.surface.inspect(beforeFrame, terminal, { observe: false });
-    if (before.reading.foreground !== 'ready' || !grokComposerEmpty(before) || before.state.approval || before.state.trust || runtime.log.open().length) {
+
+    const surfaceWake = runtime.surface.createWake(host.terminals, terminal.id, {
+      mode: 'sync_or_quiet',
+      quietMs: 30,
+      maxIntervalMs: 80,
+      deltaOnly: true,
+    });
+    const sessionWake = watch(hub, sessionId);
+    const wake = (notify: () => void) => {
+      const stopSurface = surfaceWake?.(notify);
+      const stopSession = sessionWake(notify);
+      return () => {
+        stopSurface?.();
+        stopSession();
+      };
+    };
+
+    let lastSurface: GrokSurface | undefined;
+    let mark: { prompts: number; at: number } | undefined;
+    let interruptedBeforeEnter = false;
+
+    const txControl: ComposerTxControl = {
+      paste: (value, submit) => control.paste(value, submit),
+      keys: async keys => {
+        if (keys.includes('Enter')) {
+          if (runtime.interruptSeq !== stopSeq) {
+            interruptedBeforeEnter = true;
+            throw new Error('interrupted before enter');
+          }
+          mark = { prompts: runtime.prompts, at: Date.now() };
+          runtime.pending = mark;
+        }
+        await control.keys(keys);
+      },
+    };
+
+    const result = await stageAndSubmitComposer({
+      control: txControl,
+      read: async expectedOwnedText => {
+        const frame = await runtime.surface.capture(host.terminals, terminal, { control });
+        const surface = runtime.surface.inspect(frame, terminal, {
+          observe: false,
+          ...(expectedOwnedText !== undefined ? { expectedOwnedText } : {}),
+        });
+        lastSurface = surface;
+        return { frame, reading: surface.reading };
+      },
+      text,
+      codec: GROK_DRAFT_CODEC,
+      wake,
+      canStart: (_frame, reading) => {
+        const surface = lastSurface!;
+        return reading.foreground === 'ready'
+          && grokComposerEmpty(surface)
+          && !surface.state.approval
+          && !surface.state.trust
+          && runtime.log.open().length === 0;
+      },
+      commitFence: async () => {
+        await host.commitDispatchFence(request.runId, {
+          nativeSessionId: runtime.launch.nativeSessionId,
+          terminal: { id: terminal.id, epoch: terminal.epoch },
+          renderedText: text,
+          resolvedConfig: { ...request.config },
+        });
+      },
+      abortCheck: () => runtime.interruptSeq !== stopSeq,
+      stageTimeoutMs: PASTE_WAIT_MS,
+      stageIntervalMs: POLL_MS,
+      wipe: {
+        maxRounds: MAX_WIPE_ROUNDS,
+        canWithdraw: async () => {
+          await drain(hub, runtime);
+          return runtime.log.open().length === 0;
+        },
+      },
+      submit: {
+        mode: 'single',
+        confirmTimeoutMs: SUBMIT_WAIT_MS,
+        confirmIntervalMs: POLL_MS,
+        isTaken: async () => {
+          if (runtime.interruptSeq !== stopSeq) return true;
+          await drain(hub, runtime);
+          if (mark && runtime.prompts > mark.prompts) return true;
+          const surface = lastSurface;
+          return Boolean(surface && (surface.state.busy || surface.state.queued || grokComposerEmpty(surface)));
+        },
+      },
+    });
+
+    if (result.status === 'submitted') return;
+
+    if (result.status === 'blocked') {
+      const interactionRequired = result.reason === 'foreign_draft'
+        || result.reason === 'password_input'
+        || result.reading.keyboard === 'dialog'
+        || result.reading.draft === 'foreignDraft'
+        || Boolean(lastSurface?.state.approval || lastSurface?.state.trust);
       throw host.error(
-        before.state.approval || before.state.trust || before.reading.draft === 'foreignDraft' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
-        'Grok Build is not ready for input', 409,
+        interactionRequired ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
+        'Grok Build is not ready for input',
+        409,
       );
     }
-    await host.commitDispatchFence(request.runId, {
-      nativeSessionId: runtime.launch.nativeSessionId,
-      terminal: { id: terminal.id, epoch: terminal.epoch },
-      renderedText: text,
-      resolvedConfig: { ...request.config },
-    });
-    // After the fence nothing is resent: an error leaves the pane as it is and the hooks decide what happened.
-    await control.paste(text, false);
-    const pasted = await waitFor(async () => {
-      if (runtime.interruptSeq !== stopSeq) return 'interrupted';
-      const frame = await runtime.surface.capture(host.terminals, terminal, { control });
-      const surface = runtime.surface.inspect(frame, terminal, { observe: false, expectedOwnedText: text });
-      return grokPasteMatches(surface, text) ? surface : false;
-    }, { timeoutMs: PASTE_WAIT_MS, intervalMs: POLL_MS });
-    if (!pasted || pasted === 'interrupted') {
-      const cleared = await wipeOwnedPaste(runtime, host, control, terminal, text).catch(() => false);
-      if (cleared && runtime.log.open().length === 0) {
-        throw host.error('NATIVE_INPUT_NOT_TAKEN', 'Grok Build did not show the full pasted input; the draft was cleared without submitting', 409);
+
+    if (result.status === 'withdrawn' && result.reason === 'stage_aborted') {
+      if (result.clean && runtime.log.open().length === 0) {
+        throw host.error('NATIVE_INPUT_NOT_TAKEN', 'Grok Build send was stopped before submitting', 409);
       }
-      throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build did not take the pasted input', 409);
+      throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build send was interrupted before submission could be confirmed', 409);
     }
-    if (runtime.interruptSeq !== stopSeq) {
-      const cleared = await wipeOwnedPaste(runtime, host, control, terminal, text).catch(() => false);
+
+    if ((result.status === 'withdrawn' && result.reason === 'withdraw_aborted') || interruptedBeforeEnter) {
+      const cleared = await wipeAfterPreEnterInterrupt(hub, runtime, host, control, terminal, text, surfaceWake).catch(() => false);
       if (cleared && runtime.log.open().length === 0) {
         throw host.error('NATIVE_INPUT_NOT_TAKEN', 'Grok Build send was stopped before submitting', 409);
       }
       throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build send was interrupted before submission could be confirmed', 409);
     }
-    const mark = { prompts: runtime.prompts, at: Date.now() };
-    runtime.pending = mark;
-    await control.keys(['Enter']);
-    const submitted = await waitFor(async () => {
-      if (runtime.interruptSeq !== stopSeq) return true;
-      await drain(hub, runtime);
-      if (runtime.prompts > mark.prompts) return true;
-      const frame = await runtime.surface.capture(host.terminals, terminal, { control });
-      const surface = runtime.surface.inspect(frame, terminal, { observe: false, expectedOwnedText: text });
-      return surface.state.busy || surface.state.queued || grokComposerEmpty(surface);
-    }, { timeoutMs: SUBMIT_WAIT_MS, intervalMs: POLL_MS });
-    if (!submitted) throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build did not confirm the submitted input', 409);
+
+    if (result.status === 'withdrawn') {
+      if (result.clean && runtime.log.open().length === 0) {
+        throw host.error('NATIVE_INPUT_NOT_TAKEN', 'Grok Build did not show the full pasted input; the draft was cleared without submitting', 409);
+      }
+      throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build did not take the pasted input', 409);
+    }
+
+    throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build did not confirm the submitted input', 409);
   });
   changed(hub, runtime);
   return { state: 'submitted' };

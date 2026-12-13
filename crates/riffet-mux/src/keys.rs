@@ -225,6 +225,13 @@ fn parse_key_spec(spec: &str) -> Option<ParsedKey> {
     }
 }
 
+/// Returns `true` if `spec` is a recognized named terminal key, valid modifier chord
+/// (e.g. `C-c`, `S-Tab`, `M-x`), or single character — and `false` for empty strings or
+/// arbitrary multi-character plaintext literals that `encode_key` forwards as raw UTF-8 bytes.
+pub fn is_known_key_spec(spec: &str) -> bool {
+    parse_key_spec(spec).is_some()
+}
+
 /// Encode a single tmux/riffet key name (or literal text) using `ghostty_key_encoder`
 /// synchronized with the terminal's live DECCKM / Kitty / modifyOtherKeys modes.
 pub fn encode_key(vt: &mut VtEngine, spec: &str) -> Result<Vec<u8>, String> {

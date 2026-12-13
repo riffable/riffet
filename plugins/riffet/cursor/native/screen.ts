@@ -1,7 +1,8 @@
 import type { NativeStatus } from '@contracts';
 import {
-  AppError, promptInputLeft, readSurface, rowBand, surfaceFrameFromString, type CellGrid, type SurfaceComposer,
-  type SurfaceReading, type SurfaceTracker, type TerminalSurfaceFrame, type TuiSurfaceProfile,
+  AppError, promptInputLeft, readSurface, rowBand, surfaceFrameFromString, SurfaceSession, type CellGrid,
+  type SurfaceBinding, type SurfaceComposer, type SurfaceReading, type SurfaceTracker, type SurfaceWatchOptions,
+  type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 import { readCursorFollowUpTray, summarizeCursorFollowUps, type CursorFollowUpTray, type FollowUps } from './follow-ups.js';
@@ -302,7 +303,7 @@ export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: Surf
     : readSurface(frame, CURSOR_SURFACE_PROFILE, context);
   const phase = reading.foreground === 'ready' ? 'idle' : reading.foreground === 'busy' ? 'busy' : 'attention';
   const { grid } = frame;
-  if (frame.truncated || grid.truncated || frame.paneInMode || frame.paneDead || frame.alternateScreen
+  if (frame.truncated || grid.truncated || frame.paneInMode || frame.paneDead || frame.passwordInput || frame.alternateScreen
     || reading.reason === 'geometry_unknown' || reading.reason === 'stale_frame') {
     return { reading, state: { phase: 'attention', footer: false }, controls: { exitArmed: false, stoppable: false }, login: false, feedback: false, followUpTray: { kind: 'unknown' } };
   }
@@ -340,40 +341,51 @@ export function cursorComposerEmpty(surface: CursorSurface): boolean {
     && (surface.reading.draft === 'empty' || surface.reading.draft === 'placeholder');
 }
 
-type Binding = { id: string; epoch: number };
+const SURFACE_SESSION_OPTIONS = {
+  allowPlainPlaceholder: true,
+  staleError: () => new AppError('TERMINAL_INTERACTION_STALE', 'The terminal changed during the interaction', 409),
+} as const;
+
+const terminalSessions = new WeakMap<AgentTerminals, SurfaceSession>();
+const controlSession = new SurfaceSession({}, CURSOR_SURFACE_PROFILE, SURFACE_SESSION_OPTIONS);
+
+function cursorSurfaceSession(terminals: AgentTerminals): SurfaceSession {
+  let session = terminalSessions.get(terminals);
+  if (!session) {
+    session = new SurfaceSession(terminals, CURSOR_SURFACE_PROFILE, SURFACE_SESSION_OPTIONS);
+    terminalSessions.set(terminals, session);
+  }
+  return session;
+}
 
 let legacyFrameId = 0;
 
-function legacyFrame(text: string, binding?: Binding): TerminalSurfaceFrame {
+function legacyFrame(text: string): TerminalSurfaceFrame {
   return surfaceFrameFromString(text, {
     styleAvailable: /\x1b\[[0-9;:]*m/.test(text),
-    terminalId: binding?.id, epoch: binding?.epoch, capturedAt: Date.now(), frameId: ++legacyFrameId,
+    capturedAt: Date.now(), frameId: ++legacyFrameId,
   });
 }
 
+/** Returns a `waitFor`-compatible wake callback backed by `watchSurface` when the host exposes it. */
+export function createCursorSurfaceWake(
+  terminals: AgentTerminals,
+  terminalId: string,
+  options?: SurfaceWatchOptions,
+): ((notify: () => void) => () => void) | undefined {
+  return cursorSurfaceSession(terminals).createWake(terminalId, options);
+}
+
 /** Legacy hosts may omit atomic capture. A failed atomic capture carries no usable input evidence. */
-export async function captureCursorPane(terminals: AgentTerminals, binding: Binding, fresh = false): Promise<TerminalSurfaceFrame | undefined> {
-  if (terminals.surfaceFrame) {
-    const frame = await terminals.surfaceFrame(binding.id, { fresh });
-    return frame?.terminalId === binding.id && frame.epoch === binding.epoch ? frame : undefined;
-  }
-  const text = await terminals.screen(binding.id, { fresh, styled: true });
-  return text === undefined ? undefined : legacyFrame(text, binding);
+export async function captureCursorPane(terminals: AgentTerminals, binding: SurfaceBinding, fresh = false): Promise<TerminalSurfaceFrame | undefined> {
+  return cursorSurfaceSession(terminals).capture(binding, { fresh });
 }
 
-export async function captureCursorControl(control: AgentTerminalControl, binding: Binding): Promise<TerminalSurfaceFrame | undefined> {
-  if (control.surfaceFrame) {
-    const frame = await control.surfaceFrame();
-    if (frame && (frame.terminalId !== binding.id || frame.epoch !== binding.epoch)) {
-      throw new AppError('TERMINAL_INTERACTION_STALE', 'The terminal changed during the interaction', 409);
-    }
-    return frame;
-  }
-  const text = await control.screen({ styled: true });
-  return text === undefined ? undefined : legacyFrame(text, binding);
+export async function captureCursorControl(control: AgentTerminalControl, binding: SurfaceBinding): Promise<TerminalSurfaceFrame | undefined> {
+  return controlSession.capture(binding, { control, throwOnStale: true });
 }
 
-export async function readCursorControl(control: AgentTerminalControl, binding: Binding, tracker?: SurfaceTracker): Promise<CursorSurface | undefined> {
+export async function readCursorControl(control: AgentTerminalControl, binding: SurfaceBinding, tracker?: SurfaceTracker): Promise<CursorSurface | undefined> {
   const frame = await captureCursorControl(control, binding);
   return frame && inspectCursorSurface(frame, tracker);
 }

@@ -69,8 +69,11 @@ const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const sendDiagnostic = (reading: SurfaceReading, extra?: string) =>
   `keyboard=${reading.keyboard}, draft=${reading.draft}, composerChars=${reading.draftText?.length ?? 0}${extra ? `, ${extra}` : ''}`;
 
+type SurfaceWake = ((notify: () => void) => () => void) | undefined;
+
 const holdsText = (binding: CapturedComposer, text: string, hasImages: boolean) => {
-  const { reading } = binding;
+  const { frame, reading } = binding;
+  if (frame?.syncActive === true) return false;
   return editableComposer(reading) && (reading.draft === 'ownedDraft'
     || (reading.draftText !== undefined && composerHolds(reading.draftText, text, hasImages, binding)));
 };
@@ -86,6 +89,7 @@ async function withdrawBeforeSubmit(
   attempted: string,
   imagePath: boolean,
   hasImages = false,
+  wake?: SurfaceWake,
 ): Promise<'confirmed'> {
   const forText = imagePath ? undefined : attempted;
   const reason = imagePath ? 'Antigravity has not confirmed the image attachment' : 'Antigravity has not confirmed the pasted input';
@@ -110,7 +114,7 @@ async function withdrawBeforeSubmit(
     return current.reading;
   };
   if (!emptyComposer(surface.reading)) {
-    const wiped = await wipeComposer(control, readComposer, abortCheck, eraseOwnedPaste(attempted, imagePath));
+    const wiped = await wipeComposer(control, readComposer, abortCheck, eraseOwnedPaste(attempted, imagePath), { wake });
     if (wiped.aborted || !wiped.cleared) {
       unconfirmed((await read()).reading, wiped.aborted ? 'taken-during-wipe' : 'wipe-incomplete');
     }
@@ -141,6 +145,7 @@ async function pasteImages(
   expectedId: string,
   initial: PreparedComposer,
   images: string[],
+  wake?: SurfaceWake,
 ): Promise<PreparedComposer> {
   let prepared = initial;
   for (const path of images) {
@@ -150,12 +155,13 @@ async function pasteImages(
     await control.paste(path, false);
     const attached = await waitFor(async () => {
       const { frame, reading } = await read();
+      if (frame?.syncActive === true) return false;
       const marks = imageMarks(frame);
       return marks && marks !== prepared.marks && (emptyComposer(reading) || imageOnlyDraft(reading))
         ? { marks, draft: reading.draftText } : false;
-    }, { timeoutMs: PASTE_IMAGE_WAIT_MS, intervalMs: PASTE_POLL_MS });
+    }, { timeoutMs: PASTE_IMAGE_WAIT_MS, intervalMs: PASTE_POLL_MS, wake });
     if (!attached) {
-      await withdrawBeforeSubmit(host, control, read, runtime, users, expectedId, initial.marks, path, true);
+      await withdrawBeforeSubmit(host, control, read, runtime, users, expectedId, initial.marks, path, true, false, wake);
       throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity did not retain the prepared image', 409);
     }
     prepared = attached;
@@ -174,6 +180,7 @@ async function pasteText(
   prepared: PreparedComposer,
   text: string,
   hasImages: boolean,
+  wake?: SurfaceWake,
 ): Promise<void> {
   if (!text) return;
   if (!stillPrepared(await read(), prepared)) {
@@ -182,12 +189,12 @@ async function pasteText(
   await control.paste(text, false);
   const observed = await waitFor(
     async () => holdsText(await read(text), text, hasImages),
-    { timeoutMs: PASTE_TEXT_WAIT_MS, intervalMs: PASTE_POLL_MS },
+    { timeoutMs: PASTE_TEXT_WAIT_MS, intervalMs: PASTE_POLL_MS, wake },
   );
   if (!observed) {
     await withdrawBeforeSubmit(
       host, control, read, runtime, users, expectedId, beforeAll,
-      text, false, hasImages,
+      text, false, hasImages, wake,
     );
   }
 }
@@ -222,6 +229,7 @@ async function submitComposer(
   text: string,
   hasImages: boolean,
   prepared: PreparedComposer,
+  wake?: SurfaceWake,
 ): Promise<void> {
   if (await inputTaken(runtime, users, expectedId) !== false || runtime.stopped || runtime.conflict) {
     throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed the conversation before submitting', 409);
@@ -235,35 +243,42 @@ async function submitComposer(
     throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity did not retain the prepared input before submitting', 409);
   }
 
+  let enterFrameId = binding.frame.frameId;
   await control.keys(['Enter']);
-  let lastFrameId = binding.frame.frameId;
-  await pause(SUBMIT_RECHECK_MS);
+  let lastEnterAt = Date.now();
   let presses = 0;
   const settled = await waitFor<'confirmed' | 'unconfirmed'>(async () => {
     const taken = await inputTaken(runtime, users, expectedId);
     if (taken === true) return 'confirmed';
+    if (runtime.stopped || runtime.conflict) return 'unconfirmed';
     const { frame, reading } = await read();
-    if (!frame || frame.frameId <= lastFrameId) return false;
-    lastFrameId = frame.frameId;
+    if (!frame || frame.frameId <= enterFrameId) return false;
+    if (frame.syncActive === true) return false;
+    if (frame.passwordInput || reading.reason === 'password_input') return 'unconfirmed';
     if (choiceOpen(frame, reading) || (emptyComposer(reading) && (!hasImages || imageMarks(frame) !== media))) return 'confirmed';
+    // Never resend Enter earlier than SUBMIT_RESEND_POLL_MS after the previous Enter, even when woken rapidly.
+    if (Date.now() - lastEnterAt < SUBMIT_RESEND_POLL_MS) return false;
     if (taken !== false || !editableComposer(reading) || reading.draftText !== draft
       || (hasImages && imageMarks(frame) !== media)) return false;
     if (presses >= SUBMIT_RESEND_LIMIT) return 'unconfirmed';
+    enterFrameId = frame.frameId;
     presses += 1;
     try {
       await control.keys(['Enter']);
     } catch {
       return 'unconfirmed'; // The pane may have received the key before the write failed.
     }
-    await pause(SUBMIT_RECHECK_MS);
+    lastEnterAt = Date.now();
     return false;
   }, {
     timeoutMs: SUBMIT_RESEND_WINDOW_MS,
-    intervalMs: SUBMIT_RESEND_POLL_MS,
+    intervalMs: SUBMIT_RECHECK_MS,
+    wake,
+    maxStallAllowanceMs: 0,
   });
   if (settled === 'confirmed' || await inputTaken(runtime, users, expectedId) === true) return;
   const final = await read();
-  if (final.frame && final.frame.frameId > lastFrameId && (choiceOpen(final.frame, final.reading)
+  if (final.frame && final.frame.frameId > enterFrameId && (choiceOpen(final.frame, final.reading)
     || (emptyComposer(final.reading) && (!hasImages || imageMarks(final.frame) !== media)))) return;
   throw host.error(
     'AGY_INPUT_UNCONFIRMED',
@@ -459,7 +474,8 @@ async function dispatch(
     },
   });
   // No fallback send: any error after the fence is reconciled from native USER_INPUT records.
-  const prepared = await pasteImages(host, control, read, runtime, users, expectedId, initial, images);
-  await pasteText(host, control, read, runtime, users, expectedId, initial.marks, prepared, text, images.length > 0);
-  await submitComposer(host, control, read, runtime, users, expectedId, text, images.length > 0, prepared);
+  const wake = runtime.surface.createWake({ mode: 'sync_or_quiet', quietMs: 30, maxIntervalMs: 80, deltaOnly: true });
+  const prepared = await pasteImages(host, control, read, runtime, users, expectedId, initial, images, wake);
+  await pasteText(host, control, read, runtime, users, expectedId, initial.marks, prepared, text, images.length > 0, wake);
+  await submitComposer(host, control, read, runtime, users, expectedId, text, images.length > 0, prepared, wake);
 }

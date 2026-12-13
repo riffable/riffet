@@ -64,4 +64,55 @@ describe('surface drift projection', () => {
     expect(again?.id).toBe(first?.id);
     expect(other?.id).not.toBe(first?.id);
   });
+
+  it('accepts plugin agent ids and projects op, stage, modes, and password_input without altering layout id', () => {
+    const baseFrame = surfaceFrameFromString('❯ ', {
+      cols: 80,
+      styleAvailable: true,
+      passwordInput: true,
+      modes: { bracketedPaste: false, applicationCursor: false, focusReporting: false, kittyKeyboardFlags: 0 },
+    });
+    const passwordReading: SurfaceReading = { ...reading, keyboard: 'terminal_blocker', reason: 'password_input' };
+    const grokMeta = {
+      backendId: 'riffet.grok',
+      profileId: 'riffet.grok',
+      cliVersion: '2.0.15',
+      op: 'paste' as const,
+      stage: 'precheck_guard',
+    };
+    const sample = redactSurfaceDriftSample(baseFrame, passwordReading, grokMeta)!;
+    expect(sample).toMatchObject({
+      backendId: 'riffet.grok',
+      profileId: 'riffet.grok',
+      cliVersion: '2.0.15',
+      reason: 'password_input',
+      op: 'paste',
+      stage: 'precheck_guard',
+      modes: { bracketedPaste: false, passwordInput: true },
+    });
+    expect(parseSurfaceDriftSample({ ...JSON.parse(JSON.stringify(sample)), extra: 'drop-me' })).toEqual(sample);
+
+    // Same layout without op/stage/modes produces the exact same layout fingerprint id.
+    const plainFrame = surfaceFrameFromString('❯ ', { cols: 80, styleAvailable: true });
+    const withoutContext = redactSurfaceDriftSample(plainFrame, reading, {
+      backendId: 'riffet.grok',
+      profileId: 'riffet.grok',
+    })!;
+    expect(withoutContext.id).toBe(sample.id);
+    expect(withoutContext.op).toBeUndefined();
+    expect(withoutContext.stage).toBeUndefined();
+    expect(withoutContext.modes).toBeUndefined();
+
+    // Arbitrary well-formed plugin agent ids are accepted; unsafe stage values are dropped.
+    const vendorSample = redactSurfaceDriftSample(plainFrame, reading, {
+      backendId: 'vendor.agent',
+      profileId: 'vendor.agent',
+      op: 'enter',
+      stage: '/secret/path/leak',
+    })!;
+    expect(vendorSample.backendId).toBe('vendor.agent');
+    expect(vendorSample.op).toBe('enter');
+    expect(vendorSample.stage).toBeUndefined();
+    expect(JSON.stringify(vendorSample)).not.toContain('/secret/path/leak');
+  });
 });

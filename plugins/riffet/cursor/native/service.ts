@@ -7,7 +7,7 @@ import type { CursorPort } from '../host-port.js';
 import { strictInputHandle } from './strict-input-handle.js';
 import { workspaceChatsDir } from './chat-store.js';
 import { readJobLog } from './job-log.js';
-import { captureCursorPane, cursorComposerEmpty, readCursorControl } from './screen.js';
+import { captureCursorPane, createCursorSurfaceWake, cursorComposerEmpty, readCursorControl } from './screen.js';
 import { cursorTerminalSteerIdle } from './steer-surface.js';
 import { normalizeNativeModelSelection } from './model-catalog.js';
 import type { CursorParameterizedModel } from './model-parameters.js';
@@ -19,7 +19,10 @@ import {
   STATE_SWEEP_MS, stateForPhase, jobPayload, latestTranscriptActivity, type Listener, type ParentTranscriptBatch,
 } from './watch.js';
 import { openPaths } from './open-stores.js';
-import { assertNotWaitingForLogin, clearComposerInput, clearRestoredDraft, leaveSubview, restoredDraftMatches, waitForPrompt, writePrompt } from './input-delivery.js';
+import {
+  assertNotWaitingForLogin, clearComposerInput, clearRestoredDraft, CURSOR_INTERACTION_WATCH_OPTIONS,
+  leaveSubview, restoredDraftMatches, waitForPrompt, writePrompt,
+} from './input-delivery.js';
 import { confirmInterrupt, type InterruptOptions } from './interrupt.js';
 import { stopTask, type TaskTarget } from './task-stop.js';
 import { CursorModelCache } from './model-cache.js';
@@ -41,6 +44,14 @@ export type { NativeTurnObserver, SettledCursorTurn } from './turn-observer.js';
 
 /** How many left chats a conversation keeps readable (the same as a new topic's). */
 const MAX_PREVIOUS_CHATS = 8;
+/** Minimum spacing between event-driven surface wake ticks on a watch. */
+const SURFACE_WAKE_COOLDOWN_MS = 80;
+const WATCH_SURFACE_OPTIONS = {
+  mode: 'sync_or_quiet',
+  quietMs: 80,
+  maxIntervalMs: 300,
+  deltaOnly: true,
+} as const;
 
 export interface NativeServiceOptions {
   configDir: string;
@@ -314,16 +325,56 @@ export class NativeService {
     return this.pollMs;
   }
 
-  private scheduleWatchTick(watch: Watch): void {
+  private scheduleWatchTick(watch: Watch, overrideDelayMs?: number): void {
     if (watch.closed) return;
+    const pollDelay = this.nextWatchPollMs(watch);
+    const delay = overrideDelayMs !== undefined ? Math.min(pollDelay, overrideDelayMs) : pollDelay;
+    if (overrideDelayMs === undefined && watch.surfaceWakeScheduled && watch.timer) return;
     if (watch.timer) { clearTimeout(watch.timer); watch.timer = undefined; }
-    const delay = this.nextWatchPollMs(watch);
+    watch.surfaceWakeScheduled = overrideDelayMs !== undefined && delay < pollDelay;
     watch.timer = setTimeout(() => {
       watch.timer = undefined;
+      watch.surfaceWakeScheduled = false;
       if (watch.closed) return;
       void this.tick(watch).finally(() => this.scheduleWatchTick(watch));
     }, delay);
     watch.timer.unref();
+  }
+
+  private syncSurfaceWatch(watch: Watch, terminalId: string): void {
+    const watchSurface = this.port.terminals.watchSurface;
+    if (!watchSurface) return;
+    if (watch.surfaceTerminalId === terminalId && watch.surfaceUnwatch) return;
+    watch.detachSurfaceWatch();
+    let attaching = true;
+    watch.surfaceTerminalId = terminalId;
+    watch.surfaceUnwatch = watchSurface.call(
+      this.port.terminals,
+      terminalId,
+      () => {
+        if (attaching) return;
+        this.onSurfaceChanged(watch);
+      },
+      WATCH_SURFACE_OPTIONS,
+    );
+    attaching = false;
+  }
+
+  private onSurfaceChanged(watch: Watch): void {
+    if (watch.closed || this.configs.restarting(watch.sessionId)) return;
+    if (watch.ticking) {
+      watch.surfaceDirty = true;
+      return;
+    }
+    this.scheduleSurfaceWake(watch);
+  }
+
+  private scheduleSurfaceWake(watch: Watch): void {
+    if (watch.closed || watch.surfaceWakeScheduled || this.configs.restarting(watch.sessionId)) return;
+    const minSpacing = Math.min(this.pollMs, SURFACE_WAKE_COOLDOWN_MS);
+    const targetDelay = Math.max(0, minSpacing - (Date.now() - watch.lastTickAt));
+    if (watch.timer && targetDelay >= this.nextWatchPollMs(watch)) return;
+    this.scheduleWatchTick(watch, targetDelay);
   }
 
   private keepPassiveWatch(watch: Watch, ms = 30_000): void {
@@ -465,6 +516,7 @@ export class NativeService {
       const control = strictInputHandle(raw);
       const info = await this.port.terminals.get(session.terminalId!);
       const read = () => readCursorControl(control, info, tracker);
+      const wake = createCursorSurfaceWake(this.port.terminals, info.id, CURSOR_INTERACTION_WATCH_OPTIONS);
       const initialSurface = await read();
       const unproven = () => new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The Cursor tray input is still unconfirmed', 409);
       const empty = async () => {
@@ -475,7 +527,7 @@ export class NativeService {
       if (info.ownerId && initialSurface && !cursorComposerEmpty(initialSurface)) {
         throw new AppError('CLI_BUSY', 'The terminal is currently controlled in the browser; release control or clear the draft first', 409);
       }
-      const surface = proveFallback ? initialSurface : await leaveSubview(control, read, initialSurface);
+      const surface = proveFallback ? initialSurface : await leaveSubview(control, read, initialSurface, wake);
       const interaction = await this.port.dialogs.current(session.id);
       if (interaction) throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection first', 409);
       if (surface?.state.phase !== 'idle') {
@@ -486,7 +538,7 @@ export class NativeService {
       const current = this.port.getSession(session.id);
       this.refreshTurnIdentity(current);
       if (this.turns.hasOpenTurn(current, this.turns.activeLiveTurn(current))) throw new AppError('CLI_BUSY', 'The CLI still has an active turn; the message stays queued', 409);
-      if (!proveFallback && !await clearComposerInput(control, read, surface)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; the message stays queued', 409);
+      if (!proveFallback && !await clearComposerInput(control, read, surface, undefined, wake)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; the message stays queued', 409);
       const target = await this.deliveryTarget(session.id, info);
       if (proveFallback && (!await proveFallback(target) || !await empty())) throw unproven();
       await beforeWrite(target);
@@ -500,7 +552,7 @@ export class NativeService {
           watch.submittedInput = { runId: owner, terminalId: info.id, epoch: info.epoch, nativeSessionId: target.chatId, text };
         }
       }
-      await writePrompt(control, read, text);
+      await writePrompt(control, read, text, wake);
       if (watch && /^\/clear(?:\s|$)/.test(text.trim())) watch.clearedAt = Date.now();
     });
   }
@@ -538,7 +590,8 @@ export class NativeService {
   /** Ends one background shell or subagent through the CLI's own task list (`task-stop.ts`). */
   async stopTask(session: AgentSessionView, target: TaskTarget): Promise<void> {
     if (!session.terminalId) throw new AppError('CLI_NOT_RUNNING', 'The CLI is not running', 409);
-    await stopTask(this.port, session.id, session.terminalId, target);
+    const version = session.nativeSessionId ? this.options.live?.read(session.nativeSessionId)?.build : undefined;
+    await stopTask(this.port, session.id, session.terminalId, target, version);
   }
 
   /** Why the latest model list for this project came back empty, if it did. */
@@ -614,6 +667,7 @@ export class NativeService {
     watch.subagents.clear();
     watch.jobs.clear();
     watch.booted = undefined;
+    watch.detachSurfaceWatch();
     watch.surface.reset();
     watch.surfaceUnknownSince = undefined;
     watch.surfaceDriftReported = false;
@@ -734,10 +788,13 @@ export class NativeService {
       /* Polling is best-effort; the next tick retries. */
     } finally {
       watch.ticking = false;
+      const dirty = watch.surfaceDirty;
+      watch.surfaceDirty = false;
       const resolve = watch.resolveTick;
       watch.resolveTick = undefined;
       watch.tickPromise = undefined;
       resolve?.();
+      if (dirty && !watch.closed) this.scheduleSurfaceWake(watch);
     }
   }
 
@@ -752,6 +809,7 @@ export class NativeService {
     let observedApproval: ApprovalMode | undefined;
     const info = session.terminalId && !session.archivedAt ? this.port.findTerminal(session.terminalId) : undefined;
     if (info && info.state !== 'exited') {
+      this.syncSurfaceWatch(watch, info.id);
       if (watch.booting?.terminalId !== info.id || watch.booting.epoch !== info.epoch) {
         if (watch.booting?.terminalId !== info.id) watch.booted = undefined;
         watch.surface.reset();
@@ -775,6 +833,7 @@ export class NativeService {
       session = current;
       const latestTerminal = this.port.findTerminal(info.id);
       if (!latestTerminal || latestTerminal.state === 'exited') {
+        watch.detachSurfaceWatch();
         watch.idleTurn = undefined;
         watch.booting = undefined;
         this.configs.endBoot(session.id);
@@ -793,6 +852,7 @@ export class NativeService {
         startupNoticeLevel = reading.noticeLevel;
       }
     } else {
+      watch.detachSurfaceWatch();
       watch.booting = undefined;
       this.configs.endBoot(session.id);
     }
@@ -857,12 +917,13 @@ export class NativeService {
       const control = strictInputHandle(raw);
       const terminal = await this.port.terminals.get(pane.terminalId);
       const read = () => readCursorControl(control, terminal);
+      const wake = createCursorSurfaceWake(this.port.terminals, pane.terminalId, CURSOR_INTERACTION_WATCH_OPTIONS);
       const surface = await read();
       if (!surface || (paneError !== undefined && surface.state.error !== paneError) || !restoredDraftMatches(surface, submitted, leased) || !stillOwned()) return;
       matched = true;
       cleared = await clearRestoredDraft(control, read, surface, submitted, () => {
         if (!stillOwned()) throw new AppError('CLI_BUSY', 'The terminal owner changed', 409);
-      }, leased);
+      }, leased, wake);
       if (cleared) { watch.clearedFailedDraft = run.id; watch.failedDraftBlocked = undefined; }
     }).catch(() => undefined);
     if (!cleared && matched && stillOwned()) watch.failedDraftBlocked = run.id;

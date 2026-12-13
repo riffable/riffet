@@ -1,6 +1,6 @@
 use crate::allocator;
 use crate::ffi::{
-    GHOSTTY_FORMATTER_FORMAT_PLAIN, GHOSTTY_FORMATTER_FORMAT_VT,
+    GHOSTTY_FORMATTER_FORMAT_PLAIN, GHOSTTY_FORMATTER_FORMAT_VT, GHOSTTY_MODE_BRACKETED_PASTE,
     GHOSTTY_TERMINAL_SCREEN_ALTERNATE, GHOSTTY_TERMINAL_SCREEN_PRIMARY,
 };
 use crate::keys;
@@ -60,6 +60,7 @@ const MAX_WATCH_QUIET_MS: u64 = 5_000;
 const DEFAULT_WATCH_MAX_INTERVAL_MS: u64 = 250;
 const MIN_WATCH_MAX_INTERVAL_MS: u64 = 16;
 const MAX_WATCH_MAX_INTERVAL_MS: u64 = 5_000;
+const MAX_WATCH_ROWS_FROM_BOTTOM: u64 = 500;
 const MAX_SCROLLBACK_RANGE_ROWS: u64 = 5_000;
 const DEFAULT_SEARCH_MAX_MATCHES: u64 = 500;
 const MAX_SEARCH_MATCHES: u64 = 5_000;
@@ -175,8 +176,47 @@ impl AsciicastRecorder {
         self.write_event(elapsed, "r", &dim);
     }
 
+    fn record_keys(&mut self, keys: &[String], password_input: bool) {
+        if self.truncated || keys.is_empty() {
+            return;
+        }
+        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let data = if password_input {
+            json!(["<redacted>"]).to_string()
+        } else {
+            let sanitized: Vec<String> = keys.iter().map(|k| sanitize_recorded_key(k)).collect();
+            match serde_json::to_string(&sanitized) {
+                Ok(s) => s,
+                Err(_) => return,
+            }
+        };
+        self.write_event(elapsed, "k", &data);
+    }
+
+    fn record_paste(&mut self, bytes: usize, lines: usize, bracketed: bool) {
+        if self.truncated {
+            return;
+        }
+        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let data = json!({
+            "bytes": bytes,
+            "lines": lines,
+            "bracketed": bracketed,
+        })
+        .to_string();
+        self.write_event(elapsed, "p", &data);
+    }
+
     fn flush(&mut self) {
         let _ = self.file.flush();
+    }
+}
+
+fn sanitize_recorded_key(spec: &str) -> String {
+    if spec.is_empty() || keys::is_known_key_spec(spec) {
+        spec.to_string()
+    } else {
+        format!("<text:{}>", spec.chars().count())
     }
 }
 
@@ -213,6 +253,31 @@ enum SurfaceWatchMode {
     QuietOnly,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SurfaceWatchMeta {
+    cursor_x: u16,
+    cursor_y: u16,
+    cursor_visible: bool,
+    alternate_screen: bool,
+    modes: surface::SurfaceModes,
+    password_input: bool,
+    pane_dead: bool,
+    cursor_visual_style: &'static str,
+}
+
+fn surface_watch_meta(frame: &surface::SurfaceFrame) -> SurfaceWatchMeta {
+    SurfaceWatchMeta {
+        cursor_x: frame.cursor_x,
+        cursor_y: frame.cursor_y,
+        cursor_visible: frame.cursor_visible,
+        alternate_screen: frame.alternate_screen,
+        modes: frame.modes,
+        password_input: frame.password_input,
+        pane_dead: frame.pane_dead,
+        cursor_visual_style: frame.cursor_visual_style,
+    }
+}
+
 struct SurfaceWatchConfig {
     mode: SurfaceWatchMode,
     quiet_ms: u64,
@@ -220,8 +285,11 @@ struct SurfaceWatchConfig {
     delta_only: bool,
     overscan_above: u16,
     overscan_below: u16,
+    watch_rows_from_bottom: u16,
     last_pushed_rev: u64,
     last_pushed_epoch: u64,
+    last_pushed_meta: Option<SurfaceWatchMeta>,
+    baseline_stale: bool,
     last_push_at: Option<Instant>,
     dirty_since: Option<Instant>,
 }
@@ -856,6 +924,7 @@ impl MuxHost {
             None => Err("terminal not created".into()),
         };
         if let Ok(ref mut frame) = result {
+            frame.surface_epoch = self.surface_epoch;
             frame.password_input |= self.tracked_password_input;
             self.last_delta_clean_rev = Some(rev);
             self.last_delta_clean_epoch = self.surface_epoch;
@@ -880,12 +949,16 @@ impl MuxHost {
                 continue;
             };
             let overscan = (watch.overscan_above, watch.overscan_below);
-            let can_delta = watch.delta_only
-                && self.last_delta_clean_rev == Some(watch.last_pushed_rev)
+            let clean_base_matches = self.last_delta_clean_rev == Some(watch.last_pushed_rev)
                 && self.last_delta_clean_epoch == watch.last_pushed_epoch
                 && self.last_delta_clean_epoch == cur_epoch
                 && self.last_delta_overscan == overscan;
-            if can_delta {
+            let can_delta = watch.delta_only && !watch.baseline_stale && clean_base_matches;
+            let can_check_roi_skip = watch.delta_only
+                && watch.watch_rows_from_bottom > 0
+                && watch.last_pushed_meta.is_some()
+                && clean_base_matches;
+            if can_delta || can_check_roi_skip {
                 delta_targets.push((idx, reason));
             } else {
                 full_groups.entry(overscan).or_default().push((idx, reason));
@@ -896,7 +969,47 @@ impl MuxHost {
         if !delta_targets.is_empty() {
             let (oa, ob) = self.last_delta_overscan;
             if let Ok(frame) = self.capture_surface_frame_internal(true, oa, ob) {
+                let frame_meta = surface_watch_meta(&frame);
                 for (idx, reason) in delta_targets {
+                    let (skip, baseline_stale, overscan) = self.clients[idx]
+                        .surface_watch
+                        .as_ref()
+                        .map(|watch| {
+                            let overscan = (watch.overscan_above, watch.overscan_below);
+                            if watch.watch_rows_from_bottom == 0
+                                || !(frame.delta && frame.dirty == "partial")
+                                || frame.rows_data.is_empty()
+                                || watch.last_pushed_meta != Some(frame_meta)
+                            {
+                                return (false, watch.baseline_stale, overscan);
+                            }
+                            let cutoff = frame.rows.saturating_sub(watch.watch_rows_from_bottom);
+                            let all_above_roi = frame.rows_data.iter().all(|row| {
+                                row.viewport_y
+                                    .and_then(|vy| u16::try_from(vy).ok())
+                                    .map(|y| y < cutoff)
+                                    .unwrap_or(false)
+                            });
+                            (all_above_roi, watch.baseline_stale, overscan)
+                        })
+                        .unwrap_or((false, false, (oa, ob)));
+
+                    if skip {
+                        if let Some(ref mut watch) = self.clients[idx].surface_watch {
+                            watch.baseline_stale = true;
+                            watch.last_pushed_rev = cur_rev;
+                            watch.last_pushed_epoch = cur_epoch;
+                            watch.last_push_at = Some(now);
+                            watch.dirty_since = None;
+                        }
+                        continue;
+                    }
+
+                    if frame.delta && baseline_stale {
+                        full_groups.entry(overscan).or_default().push((idx, reason));
+                        continue;
+                    }
+
                     let ev = Frame::evt_json(&json!({
                         "event": "surface_frame",
                         "reason": reason,
@@ -906,8 +1019,12 @@ impl MuxHost {
                     if let Some(ref mut watch) = self.clients[idx].surface_watch {
                         watch.last_pushed_rev = cur_rev;
                         watch.last_pushed_epoch = cur_epoch;
+                        watch.last_pushed_meta = Some(frame_meta);
                         watch.last_push_at = Some(now);
                         watch.dirty_since = None;
+                        if !frame.delta {
+                            watch.baseline_stale = false;
+                        }
                     }
                 }
             }
@@ -915,6 +1032,7 @@ impl MuxHost {
 
         for ((oa, ob), group) in full_groups {
             if let Ok(frame) = self.capture_surface_frame_internal(false, oa, ob) {
+                let frame_meta = surface_watch_meta(&frame);
                 for (idx, reason) in group {
                     let ev = Frame::evt_json(&json!({
                         "event": "surface_frame",
@@ -925,8 +1043,10 @@ impl MuxHost {
                     if let Some(ref mut watch) = self.clients[idx].surface_watch {
                         watch.last_pushed_rev = cur_rev;
                         watch.last_pushed_epoch = cur_epoch;
+                        watch.last_pushed_meta = Some(frame_meta);
                         watch.last_push_at = Some(now);
                         watch.dirty_since = None;
+                        watch.baseline_stale = false;
                     }
                 }
             }
@@ -2277,6 +2397,46 @@ impl MuxHost {
                     self.clients[client_idx].enqueue_control(&reply);
                     return;
                 }
+                if self.refresh_password_input() {
+                    self.broadcast_meta_event();
+                }
+                let require_bracketed_paste = req
+                    .get("requireBracketedPaste")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let expect_surface_epoch = req.get("expectSurfaceEpoch").and_then(|v| v.as_u64());
+                if let Some(expected) = expect_surface_epoch {
+                    if expected != self.surface_epoch {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({
+                                "ok": false,
+                                "code": "SURFACE_EPOCH_MISMATCH",
+                                "error": "Surface epoch changed before paste",
+                                "surfaceEpoch": self.surface_epoch,
+                            }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                }
+                let bracketed_active = self
+                    .vt
+                    .as_ref()
+                    .map(|v| v.get_mode(GHOSTTY_MODE_BRACKETED_PASTE))
+                    .unwrap_or(false);
+                if require_bracketed_paste && !bracketed_active {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({
+                            "ok": false,
+                            "code": "PASTE_MODE_INACTIVE",
+                            "error": "Terminal does not have bracketed paste mode (?2004) enabled",
+                        }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
                 let text = req.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let encoded = match self.vt {
                     Some(ref mut vt) => match vt.paste(text) {
@@ -2314,10 +2474,22 @@ impl MuxHost {
                 if n > 0 {
                     self.note_activity();
                 }
+                if let Some(ref mut rec) = self.recorder {
+                    let lines = text.lines().count().max(usize::from(!text.is_empty()));
+                    rec.record_paste(text.len(), lines, bracketed_active);
+                }
                 if self.refresh_password_input() {
                     self.broadcast_meta_event();
                 }
-                let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
+                let reply = Frame::res_json(
+                    req_id,
+                    &json!({
+                        "ok": true,
+                        "bytesWritten": n,
+                        "outputRevision": self.output_revision,
+                        "surfaceEpoch": self.surface_epoch,
+                    }),
+                );
                 self.clients[client_idx].enqueue_control(&reply);
             }
 
@@ -2329,6 +2501,25 @@ impl MuxHost {
                     );
                     self.clients[client_idx].enqueue_control(&reply);
                     return;
+                }
+                if self.refresh_password_input() {
+                    self.broadcast_meta_event();
+                }
+                let expect_surface_epoch = req.get("expectSurfaceEpoch").and_then(|v| v.as_u64());
+                if let Some(expected) = expect_surface_epoch {
+                    if expected != self.surface_epoch {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({
+                                "ok": false,
+                                "code": "SURFACE_EPOCH_MISMATCH",
+                                "error": "Surface epoch changed before send_keys",
+                                "surfaceEpoch": self.surface_epoch,
+                            }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
                 }
                 let keys_list: Vec<String> = req
                     .get("keys")
@@ -2375,10 +2566,21 @@ impl MuxHost {
                 if n > 0 {
                     self.note_activity();
                 }
+                if let Some(ref mut rec) = self.recorder {
+                    rec.record_keys(&keys_list, self.tracked_password_input);
+                }
                 if self.refresh_password_input() {
                     self.broadcast_meta_event();
                 }
-                let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
+                let reply = Frame::res_json(
+                    req_id,
+                    &json!({
+                        "ok": true,
+                        "bytesWritten": n,
+                        "outputRevision": self.output_revision,
+                        "surfaceEpoch": self.surface_epoch,
+                    }),
+                );
                 self.clients[client_idx].enqueue_control(&reply);
             }
 
@@ -2501,6 +2703,7 @@ impl MuxHost {
                             "ok": true,
                             "unchanged": true,
                             "outputRevision": self.output_revision,
+                            "surfaceEpoch": self.surface_epoch,
                             "quietMs": self.quiet_ms(),
                         }),
                     );
@@ -2564,6 +2767,11 @@ impl MuxHost {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(0)
                     .min(MAX_OVERSCAN_ROWS) as u16;
+                let watch_rows_from_bottom = req
+                    .get("watchRowsFromBottom")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(MAX_WATCH_ROWS_FROM_BOTTOM) as u16;
 
                 self.clients[client_idx].surface_watch = Some(SurfaceWatchConfig {
                     mode,
@@ -2572,8 +2780,11 @@ impl MuxHost {
                     delta_only,
                     overscan_above,
                     overscan_below,
+                    watch_rows_from_bottom,
                     last_pushed_rev: self.output_revision,
                     last_pushed_epoch: self.surface_epoch,
+                    last_pushed_meta: None,
+                    baseline_stale: true,
                     last_push_at: None,
                     dirty_since: None,
                 });

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { readSurface, surfaceFrameFromString, type SurfaceStringOptions } from '@riffet/plugin-api/kit';
-import { ANTIGRAVITY_SURFACE_PROFILE, composerHolds, editableComposer, emptyComposer, wipeComposer } from './composer.js';
+import { matchesDraftCodec, readSurface, surfaceFrameFromString, type CellGrid, type CellGridRow, type SurfaceStringOptions } from '@riffet/plugin-api/kit';
+import { AGY_DRAFT_CODEC, ANTIGRAVITY_SURFACE_PROFILE, composerHolds, editableComposer, emptyComposer, wipeComposer } from './composer.js';
 
 const read = (screen: string, options: Partial<SurfaceStringOptions> = {}, expectedOwnedText?: string) =>
   readSurface(surfaceFrameFromString(screen, { styleAvailable: false, ...options }), ANTIGRAVITY_SURFACE_PROFILE, {
@@ -170,4 +170,37 @@ it('uses the physical insertion point and preserves a user draft even when it re
   expect(read(`${rule}\n>\n${rule}`, { cursorVisible: true, cursorY: 1, cursorX: 3 })).toMatchObject({
     keyboard: 'main_composer', foreground: 'ready', draft: 'foreignDraft', draftText: '',
   });
+});
+
+it('honors native softWrapped rows via matchGridWrappedRows in composerHolds and AGY_DRAFT_CODEC', () => {
+  const narrowRule = '─'.repeat(12);
+  const screen = `${narrowRule}\n> abcdefghij\n  kl\n${narrowRule}`;
+  const base = surfaceFrameFromString(screen, {
+    cols: 12,
+    rows: 4,
+    cursorVisible: true,
+    cursorX: 4,
+    cursorY: 2,
+    styleAvailable: false,
+  });
+  const grid: CellGrid = {
+    cols: base.grid.cols,
+    rows: base.grid.rows,
+    styleAvailable: base.grid.styleAvailable,
+    truncated: base.grid.truncated,
+    row(y): CellGridRow | undefined {
+      const inner = base.grid.row(y);
+      return inner ? { ...inner, softWrapped: y === 1 } : undefined;
+    },
+    cell: (x, y) => base.grid.cell(x, y),
+    rowText: y => base.grid.rowText(y),
+    styledRuns: y => base.grid.styledRuns(y),
+    plainText: () => base.grid.plainText(),
+  };
+  const frame = { ...base, grid };
+  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
+  expect(composerHolds(reading.draftText ?? '', 'abcdefghijkl', false, { frame, reading })).toBe(true);
+  expect(composerHolds(reading.draftText ?? '', 'abcdefghij\nkl', false, { frame, reading })).toBe(false);
+  expect(matchesDraftCodec(frame, reading, 'abcdefghijkl', AGY_DRAFT_CODEC)).toBe(true);
+  expect(matchesDraftCodec(frame, reading, 'abcdefghij\nkl', AGY_DRAFT_CODEC)).toBe(false);
 });

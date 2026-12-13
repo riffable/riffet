@@ -3,10 +3,14 @@ use crate::protocol::{
     KIND_INPUT_BYTES, KIND_RES_JSON, MAX_FRAME_PAYLOAD,
 };
 use crate::server::{run_serve, write_file_atomic_0600, ServeConfig};
+use crate::surface;
+use crate::vt::{
+    AppearanceConfig, VtEngine, DEFAULT_SCROLLBACK_MAX_BYTES, DEFAULT_SCROLLBACK_MAX_LINES,
+};
 use crate::{MUX_BUILD_HASH, MUX_VERSION, PROTOCOL_VERSION, VT_VERSION};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -197,6 +201,7 @@ pub fn run_cli<I: IntoIterator<Item = String>>(args: I) -> i32 {
         "search" => cmd_search(&args[2..]),
         "snapshot" => cmd_snapshot(&args[2..]),
         "record" => cmd_record(&args[2..]),
+        "replay" => cmd_replay(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             0
@@ -221,7 +226,8 @@ fn print_usage() {
          \x20 riffet-mux inspect --socket <sockPath> [--json]\n\
          \x20 riffet-mux search --socket <sockPath> <needle> [--max N] [--json]\n\
          \x20 riffet-mux snapshot --socket <sockPath> --out <file>\n\
-         \x20 riffet-mux record --socket <sockPath> --out <file> [--max-bytes N] [--no-seed]"
+         \x20 riffet-mux record --socket <sockPath> --out <file> [--max-bytes N] [--no-seed]\n\
+         \x20 riffet-mux replay --trace <path> [--cols N] [--rows M] [--at-actions]"
     );
 }
 
@@ -1610,5 +1616,322 @@ fn print_stop_recording_summary(resp: &Value) -> i32 {
         "recording saved to {} ({} bytes, {} events, truncated={})",
         path, bytes, events, truncated
     );
+    0
+}
+
+fn capture_replay_frame(
+    vt: &mut VtEngine,
+    output_revision: u64,
+    surface_epoch: u64,
+    captured_at_ms: u64,
+    last_output_at_ms: u64,
+) -> Result<surface::SurfaceFrame, String> {
+    let quiet_ms = captured_at_ms.saturating_sub(last_output_at_ms);
+    let mut frame = surface::capture_surface_frame_with_opts(
+        vt,
+        surface::SurfaceCaptureOpts::default(),
+        false,
+        output_revision,
+        captured_at_ms,
+        last_output_at_ms,
+        quiet_ms,
+    )?;
+    frame.surface_epoch = surface_epoch;
+    Ok(frame)
+}
+
+fn cmd_replay(args: &[String]) -> i32 {
+    let mut trace_path: Option<PathBuf> = None;
+    let mut cols_override: Option<u16> = None;
+    let mut rows_override: Option<u16> = None;
+    let mut at_actions = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--trace" => {
+                if i + 1 >= args.len() {
+                    eprintln!("replay: --trace requires a path");
+                    return 2;
+                }
+                trace_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--cols" => {
+                if i + 1 >= args.len() {
+                    eprintln!("replay: --cols requires a positive integer");
+                    return 2;
+                }
+                match args[i + 1].parse::<u16>() {
+                    Ok(n) if (1..=1000).contains(&n) => cols_override = Some(n),
+                    _ => {
+                        eprintln!("invalid --cols (expected 1..=1000): {}", args[i + 1]);
+                        return 2;
+                    }
+                }
+                i += 2;
+            }
+            "--rows" => {
+                if i + 1 >= args.len() {
+                    eprintln!("replay: --rows requires a positive integer");
+                    return 2;
+                }
+                match args[i + 1].parse::<u16>() {
+                    Ok(n) if (1..=1000).contains(&n) => rows_override = Some(n),
+                    _ => {
+                        eprintln!("invalid --rows (expected 1..=1000): {}", args[i + 1]);
+                        return 2;
+                    }
+                }
+                i += 2;
+            }
+            "--at-actions" => {
+                at_actions = true;
+                i += 1;
+            }
+            other => {
+                eprintln!("unknown option for replay: {}", other);
+                return 2;
+            }
+        }
+    }
+
+    let Some(path) = trace_path else {
+        eprintln!("replay requires --trace <path>");
+        return 2;
+    };
+
+    let file = match fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("replay: failed to open {}: {}", path.display(), e);
+            return 1;
+        }
+    };
+    let reader = BufReader::new(file);
+    let mut lines = reader.lines().enumerate();
+
+    let header: Value = loop {
+        match lines.next() {
+            Some((idx, Ok(line))) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                match serde_json::from_str::<Value>(trimmed) {
+                    Ok(v) if v.is_object() => break v,
+                    Ok(_) => {
+                        eprintln!(
+                            "replay line {}: expected asciicast v2 JSON object header",
+                            idx + 1
+                        );
+                        return 1;
+                    }
+                    Err(e) => {
+                        eprintln!("replay line {}: invalid header JSON: {}", idx + 1, e);
+                        return 1;
+                    }
+                }
+            }
+            Some((idx, Err(e))) => {
+                eprintln!("replay line {}: read error: {}", idx + 1, e);
+                return 1;
+            }
+            None => {
+                eprintln!("replay: trace file is empty: {}", path.display());
+                return 1;
+            }
+        }
+    };
+
+    if header.get("version").and_then(|v| v.as_u64()) != Some(2) {
+        eprintln!(
+            "replay: unsupported asciicast header version (expected 2): {}",
+            header
+        );
+        return 1;
+    }
+
+    let header_cols = header
+        .get("width")
+        .and_then(|v| v.as_u64())
+        .filter(|&n| n > 0)
+        .map(|n| n.clamp(1, 1000) as u16)
+        .unwrap_or(80);
+    let header_rows = header
+        .get("height")
+        .and_then(|v| v.as_u64())
+        .filter(|&n| n > 0)
+        .map(|n| n.clamp(1, 1000) as u16)
+        .unwrap_or(24);
+    let cols = cols_override.unwrap_or(header_cols);
+    let rows = rows_override.unwrap_or(header_rows);
+
+    let mut vt = match VtEngine::new(
+        cols,
+        rows,
+        DEFAULT_SCROLLBACK_MAX_BYTES,
+        DEFAULT_SCROLLBACK_MAX_LINES,
+        AppearanceConfig::default(),
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("replay: failed to initialize VT engine: {}", e);
+            return 1;
+        }
+    };
+
+    let mut output_revision: u64 = 0;
+    let mut surface_epoch: u64 = 0;
+    let mut last_ts: f64 = 0.0;
+    let mut last_ts_ms: u64 = 0;
+
+    let mut stdout = io::stdout().lock();
+
+    for (idx, line_res) in lines {
+        let line_num = idx + 1;
+        let line = match line_res {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("replay line {}: read error: {}", line_num, e);
+                return 1;
+            }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parsed: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("replay line {}: invalid event JSON: {}", line_num, e);
+                return 1;
+            }
+        };
+        let Some(arr) = parsed.as_array() else {
+            eprintln!("replay line {}: expected JSON array event", line_num);
+            return 1;
+        };
+        if arr.len() < 3 {
+            eprintln!(
+                "replay line {}: expected [ts, kind, data] array of length >= 3",
+                line_num
+            );
+            return 1;
+        }
+        let Some(ts) = arr[0].as_f64().filter(|t| t.is_finite()) else {
+            eprintln!("replay line {}: invalid event timestamp", line_num);
+            return 1;
+        };
+        let Some(kind) = arr[1].as_str() else {
+            eprintln!("replay line {}: event kind must be a string", line_num);
+            return 1;
+        };
+        let Some(data) = arr[2].as_str() else {
+            eprintln!("replay line {}: event data must be a string", line_num);
+            return 1;
+        };
+
+        let clamped_ts = ts.max(0.0);
+        let ts_ms = (clamped_ts * 1000.0).round() as u64;
+        last_ts = clamped_ts;
+
+        match kind {
+            "o" => {
+                vt.vt_write(data.as_bytes());
+                let _ = vt.take_pty_replies();
+                output_revision = output_revision.saturating_add(1);
+                last_ts_ms = ts_ms;
+            }
+            "r" => {
+                let Some((c_str, r_str)) = data.split_once('x').or_else(|| data.split_once('X'))
+                else {
+                    eprintln!(
+                        "replay line {}: invalid resize dimensions {:?}",
+                        line_num, data
+                    );
+                    return 1;
+                };
+                let (Ok(new_cols), Ok(new_rows)) =
+                    (c_str.trim().parse::<u16>(), r_str.trim().parse::<u16>())
+                else {
+                    eprintln!(
+                        "replay line {}: invalid resize dimensions {:?}",
+                        line_num, data
+                    );
+                    return 1;
+                };
+                if new_cols == 0 || new_rows == 0 {
+                    eprintln!(
+                        "replay line {}: resize dimensions must be positive: {:?}",
+                        line_num, data
+                    );
+                    return 1;
+                }
+                if let Err(e) = vt.resize(new_cols.min(1000), new_rows.min(1000), None, None) {
+                    eprintln!("replay line {}: resize failed: {}", line_num, e);
+                    return 1;
+                }
+                let _ = vt.take_pty_replies();
+                surface_epoch = surface_epoch.saturating_add(1);
+            }
+            "k" | "p" | "m" => {
+                if at_actions {
+                    let frame = match capture_replay_frame(
+                        &mut vt,
+                        output_revision,
+                        surface_epoch,
+                        ts_ms,
+                        last_ts_ms,
+                    ) {
+                        Ok(f) => f,
+                        Err(e) => {
+                            eprintln!("replay line {}: capture_surface_frame failed: {}", line_num, e);
+                            return 1;
+                        }
+                    };
+                    let rec = json!({
+                        "event": kind,
+                        "ts": clamped_ts,
+                        "data": data,
+                        "frame": frame,
+                    });
+                    if let Err(e) = writeln!(stdout, "{}", rec) {
+                        eprintln!("replay: stdout write failed: {}", e);
+                        return 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let end_ts_ms = (last_ts * 1000.0).round() as u64;
+    let end_frame = match capture_replay_frame(
+        &mut vt,
+        output_revision,
+        surface_epoch,
+        end_ts_ms,
+        last_ts_ms,
+    ) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("replay: final capture_surface_frame failed: {}", e);
+            return 1;
+        }
+    };
+    let end_rec = json!({
+        "event": "end",
+        "ts": last_ts,
+        "frame": end_frame,
+    });
+    if let Err(e) = writeln!(stdout, "{}", end_rec) {
+        eprintln!("replay: stdout write failed: {}", e);
+        return 1;
+    }
+    if let Err(e) = stdout.flush() {
+        eprintln!("replay: stdout flush failed: {}", e);
+        return 1;
+    }
     0
 }

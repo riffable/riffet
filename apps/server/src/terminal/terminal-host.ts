@@ -11,7 +11,7 @@ import { terminalColorFgBg } from './appearance.js';
 import { sendKeysLines, tmuxTooOld, TMUX_MIN_VERSION } from './control.js';
 import { normalizeTerminalKeys } from './key-names.js';
 import { tmuxArgument } from './launch-args.js';
-import type { MuxHost, MuxReadTextMode } from './mux-host.js';
+import type { MuxHost, MuxPasteOptions, MuxReadTextMode, MuxSendKeysOptions } from './mux-host.js';
 import { claimTmuxServerCommands } from './orphans.js';
 import { OuterTerminalState } from './protocol-state.js';
 import {
@@ -73,10 +73,10 @@ export interface TerminalHost {
   writeInput(runtime: TerminalRuntime, bytes: Buffer): void;
 
   /** Sends normalized terminal keys (e.g. `['Enter']`, `['C-c']`). */
-  sendKeys(id: string, keys: readonly string[]): Promise<void>;
+  sendKeys(id: string, keys: readonly string[], options?: MuxSendKeysOptions): Promise<void>;
 
   /** Stages (if needed) and pastes a pre-sanitized payload into the pane. */
-  pastePayload(id: string, payload: string, hooks?: TerminalHostPasteHooks): Promise<void>;
+  pastePayload(id: string, payload: string, hooks?: TerminalHostPasteHooks, options?: MuxPasteOptions): Promise<void>;
 
   /** Reads visible or scrollback text from the pane without attaching. */
   captureText(
@@ -189,14 +189,14 @@ export class MuxTerminalHost implements TerminalHost {
     runtime.mux?.writeInput(bytes);
   }
 
-  async sendKeys(id: string, keys: readonly string[]): Promise<void> {
+  async sendKeys(id: string, keys: readonly string[], options?: MuxSendKeysOptions): Promise<void> {
     if (!keys.length) return;
-    await this.deps.muxHost.sendKeys(id, keys);
+    await this.deps.muxHost.sendKeys(id, keys, options);
   }
 
-  async pastePayload(id: string, payload: string, hooks?: TerminalHostPasteHooks): Promise<void> {
+  async pastePayload(id: string, payload: string, hooks?: TerminalHostPasteHooks, options?: MuxPasteOptions): Promise<void> {
     hooks?.beforeWrite?.();
-    await this.deps.muxHost.paste(id, payload);
+    await this.deps.muxHost.paste(id, payload, options);
   }
 
   captureText(

@@ -31,6 +31,17 @@ export interface CellGridRow {
   readonly geometryUnknown?: boolean;
   /** True when this physical row soft-wrapped onto the following row (natively reported by riffet-mux). */
   readonly softWrapped?: boolean;
+  /** Native physical row identity reported by the terminal host, used to separate scroll growth from in-place updates. */
+  readonly rowId?: string;
+  /** True when the terminal host marked this physical row repainted in the latest update. */
+  readonly dirty?: boolean;
+}
+
+export interface TerminalSurfaceModes {
+  readonly bracketedPaste: boolean;
+  readonly applicationCursor: boolean;
+  readonly focusReporting: boolean;
+  readonly kittyKeyboardFlags: number;
 }
 
 export interface CellGrid {
@@ -68,6 +79,9 @@ export interface TerminalSurfaceFrame {
   readonly grid: CellGrid;
   readonly dirty?: 'none' | 'partial' | 'full';
   readonly passwordInput?: boolean;
+  readonly surfaceEpoch?: number;
+  readonly syncActive?: boolean;
+  readonly modes?: TerminalSurfaceModes;
   readonly cursorVisualStyle?: 'bar' | 'block' | 'underline' | 'block_hollow';
   readonly overscanAbove?: number;
   readonly overscanBelow?: number;

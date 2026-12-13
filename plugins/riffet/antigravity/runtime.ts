@@ -33,6 +33,9 @@ export interface Runtime {
   terminalBlocked?: boolean;
   surface: AgySurfaceReader;
   surfaceEscalationSince?: number;
+  surfaceUnwatch?: () => void;
+  surfaceWake?: ReturnType<typeof setTimeout>;
+  surfaceWakePending?: boolean;
   failure?: string;
   ownershipMisses?: number;
   cancelling?: boolean;
@@ -140,10 +143,16 @@ export function detach(hub: Hub, id: string): void {
   const runtime = hub.runtimes.get(id);
   if (!runtime) return;
   runtime.stopped = true;
+  runtime.surfaceWakePending = false;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
   hub.steerHooks.unbind(id, runtime.launch.nonce);
   clearTimeout(runtime.timer);
   clearTimeout(runtime.frameWake);
+  clearTimeout(runtime.surfaceWake);
+  runtime.surfaceWake = undefined;
+  runtime.surfaceUnwatch?.();
+  runtime.surfaceUnwatch = undefined;
+  runtime.surface.dispose();
   runtime.stream?.abort();
   (runtime.rpc as { close?: () => void } | undefined)?.close?.();
   runtime.rpc = undefined;

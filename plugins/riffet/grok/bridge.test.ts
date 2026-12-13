@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppError, surfaceFrameFromString, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { HOOK_SCRIPT, TurnLog, installHookScript, readHookDrops } from './bridge.js';
-import { attach, drain, type Hub } from './runtime.js';
+import { attach, detach, drain, requestInterrupt, type Hub } from './runtime.js';
+import { send } from './send.js';
 import { userRowNativeId } from './turns.js';
 
 const run = promisify(execFile);
@@ -135,5 +137,147 @@ describe('turn outcomes and receipts', () => {
     const runtime = await attach(hub, host as never, 's1');
     expect(runtime).toBeDefined();
     clearTimeout(runtime!.timer);
+  });
+
+  it('wakes polling via watchSurface, reports surface drift, and unsubscribes on detach', async () => {
+    const root = await temp();
+    const dir = join(root, 'sessions', 's1', 'hooks');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(root, 'sessions', 's1', 'launch.json'), JSON.stringify({
+      terminalId: 't1', epoch: 1, nonce: NONCE, marker: 'm', nativeSessionId: SID, home: root, dropDir: dir, startedAt: 0,
+    }));
+    const idle = '  ╭──╮\n  │ ❯                      │\n  ╰── claude-opus-5-5 ─╯\n\n  Shift+Tab:mode  │  Ctrl+x:shortcuts      [unified]';
+    let screen = idle;
+    let paneInMode = false;
+    let capturedAt = 10_000;
+    let frameId = 0;
+    const listeners = new Set<(frame: TerminalSurfaceFrame, reason?: string) => void>();
+    const unwatchSpy = vi.fn();
+    const reportSurfaceDrift = vi.fn();
+    const mkFrame = () => surfaceFrameFromString(screen, {
+      styleAvailable: false, terminalId: 't1', paneId: '%1', epoch: 1, frameId: ++frameId, capturedAt, paneInMode,
+    });
+    const host = {
+      view: { session: () => ({ id: 's1', nativeSessionId: SID, terminalId: 't1' }), terminal: () => ({ state: 'running' }) },
+      runs: { find: async () => [] },
+      emitEvent: () => {},
+      emit: () => {},
+      reportSurfaceDrift,
+      transcript: { wake: () => {}, endTurn: async () => {} },
+      terminals: {
+        get: async () => ({ id: 't1', state: 'running', epoch: 1 }),
+        screen: async () => screen,
+        surfaceFrame: async () => mkFrame(),
+        watchSurface: (_id: string, listener: (frame: TerminalSurfaceFrame, reason?: string) => void) => {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); unwatchSpy(); };
+        },
+      },
+    };
+    const hub: Hub = { stateDir: root, closed: false, runtimes: new Map(), attaching: new Map(), opening: new Map(), logs: new Map(), watchers: new Map() };
+    const runtime = (await attach(hub, host as never, 's1'))!;
+    expect(runtime.status.phase).toBe('idle');
+    expect(listeners.size).toBe(1);
+
+    // Push a surface event: poll wakes immediately without waiting for idlePollMs, then escalates drift after 8s.
+    paneInMode = true;
+    for (const listener of listeners) listener(mkFrame(), 'quiet');
+    await new Promise(resolve => setTimeout(resolve, 25));
+    expect(reportSurfaceDrift).not.toHaveBeenCalled();
+
+    capturedAt += 8_000;
+    for (const listener of listeners) listener(mkFrame(), 'quiet');
+    await new Promise(resolve => setTimeout(resolve, 25));
+    expect(reportSurfaceDrift).toHaveBeenCalledTimes(1);
+    expect(runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+
+    detach(hub, 's1');
+    expect(unwatchSpy).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('stages, withdraws partial pastes without C-c, and submits via stageAndSubmitComposer with watchSurface wake', async () => {
+    const root = await temp();
+    const dir = join(root, 'sessions', 's1', 'hooks');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(root, 'sessions', 's1', 'launch.json'), JSON.stringify({
+      terminalId: 't1', epoch: 1, nonce: NONCE, marker: 'm', nativeSessionId: SID, home: root, dropDir: dir, startedAt: 0,
+    }));
+    const frameOf = (draft: string, frameId: number) => surfaceFrameFromString(
+      `  ╭────────────────────────╮\n  │ ❯ ${draft.padEnd(20, ' ')} │\n  ╰── claude-opus-5-5 ─────╯\n\n  Shift+Tab:mode  │  Ctrl+x:shortcuts      [unified]`,
+      { styleAvailable: false, terminalId: 't1', paneId: '%1', epoch: 1, frameId, capturedAt: Date.now() },
+    );
+    let draft = '';
+    let frameId = 0;
+    const listeners = new Set<(frame: TerminalSurfaceFrame, reason?: string) => void>();
+    const push = () => {
+      const f = frameOf(draft, ++frameId);
+      for (const listener of listeners) listener(f, 'sync');
+    };
+    const pressed: string[][] = [];
+    const commitDispatchFence = vi.fn(async () => {});
+    const host = {
+      error: (code: string, message: string, status: number) => new AppError(code, message, status),
+      view: { session: () => ({ id: 's1', nativeSessionId: SID, terminalId: 't1' }), terminal: () => ({ state: 'running' }) },
+      runs: { find: async () => [] },
+      emitEvent: () => {},
+      emit: () => {},
+      commitDispatchFence,
+      readAttachment: vi.fn(),
+      transcript: { wake: () => {}, endTurn: async () => {} },
+      terminals: {
+        get: async () => ({ id: 't1', state: 'running', epoch: 1 }),
+        screen: async () => undefined,
+        surfaceFrame: async () => frameOf(draft, ++frameId),
+        watchSurface: (_id: string, listener: (frame: TerminalSurfaceFrame, reason?: string) => void) => {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        },
+        interact: async (_id: string, fn: (control: any) => Promise<void>) => fn({
+          surfaceFrame: async () => frameOf(draft, ++frameId),
+          screen: async () => undefined,
+          paste: async (text: string) => {
+            if (text === 'stop-me') {
+              draft = 'stop';
+              push();
+              setTimeout(() => requestInterrupt(hub, 's1'), 10);
+              return;
+            }
+            draft = text;
+            setTimeout(push, 10);
+          },
+          keys: async (keys: string[]) => {
+            pressed.push(keys);
+            if (keys.includes('C-u') || keys.includes('Enter')) {
+              draft = '';
+              setTimeout(push, 10);
+            }
+          },
+        }),
+      },
+    };
+    const hub: Hub = { stateDir: root, closed: false, runtimes: new Map(), attaching: new Map(), opening: new Map(), logs: new Map(), watchers: new Map() };
+    const req = (text: string) => ({
+      context: { session: { id: 's1' } },
+      runId: 'run-1',
+      commandId: 'cmd-1',
+      input: { text, context: [], attachmentIds: [] },
+      config: {},
+    });
+
+    // 1. Pre-Enter interrupt cleans partial owned draft without C-c or Enter and throws NATIVE_INPUT_NOT_TAKEN.
+    await expect(send(hub, host as never, req('stop-me') as never)).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+    expect(pressed.flat()).not.toContain('Enter');
+    expect(pressed.flat()).not.toContain('C-c');
+    expect(pressed.flat()).toContain('C-u');
+
+    // 2. Normal send stages and confirms quickly via watchSurface wake.
+    pressed.length = 0;
+    await expect(send(hub, host as never, req('hello grok') as never)).resolves.toEqual({ state: 'submitted' });
+    expect(pressed).toEqual([['Enter']]);
+    expect(hub.runtimes.get('s1')?.pending).toBeDefined();
+
+    detach(hub, 's1');
+    expect(listeners.size).toBe(0);
   });
 });

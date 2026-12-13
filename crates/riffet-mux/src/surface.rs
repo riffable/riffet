@@ -49,6 +49,15 @@ pub struct SurfaceRow {
     pub dirty: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurfaceModes {
+    pub bracketed_paste: bool,
+    pub application_cursor: bool,
+    pub focus_reporting: bool,
+    pub kitty_keyboard_flags: u8,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SurfaceFrame {
@@ -60,6 +69,7 @@ pub struct SurfaceFrame {
     pub alternate_screen: bool,
     pub pane_dead: bool,
     pub output_revision: u64,
+    pub surface_epoch: u64,
     pub captured_at_ms: u64,
     pub last_output_at_ms: u64,
     pub quiet_ms: u64,
@@ -69,6 +79,7 @@ pub struct SurfaceFrame {
     pub delta: bool,
     pub password_input: bool,
     pub cursor_visual_style: &'static str,
+    pub modes: SurfaceModes,
     pub overscan_above: u16,
     pub overscan_below: u16,
     pub rows_data: Vec<SurfaceRow>,
@@ -535,6 +546,12 @@ pub fn capture_surface_frame_with_opts(
     let cursor_y = vt.cursor_y();
     let alternate_screen = vt.is_alternate_screen();
     let sync_active = vt.sync_active();
+    let modes = SurfaceModes {
+        bracketed_paste: vt.get_mode(GHOSTTY_MODE_BRACKETED_PASTE),
+        application_cursor: vt.get_mode(GHOSTTY_MODE_CURSOR_KEYS),
+        focus_reporting: vt.get_mode(GHOSTTY_MODE_FOCUS_EVENT),
+        kitty_keyboard_flags: vt.kitty_keyboard_flags(),
+    };
 
     let dirty = dirty_str(dirty_code);
     let mut grapheme_buf = [0u8; 64];
@@ -602,6 +619,7 @@ pub fn capture_surface_frame_with_opts(
         alternate_screen,
         pane_dead,
         output_revision,
+        surface_epoch: 0,
         captured_at_ms,
         last_output_at_ms,
         quiet_ms,
@@ -611,6 +629,7 @@ pub fn capture_surface_frame_with_opts(
         delta,
         password_input,
         cursor_visual_style: cursor_visual_style_str(visual_style),
+        modes,
         overscan_above: actual_overscan.above,
         overscan_below: actual_overscan.below,
         rows_data,

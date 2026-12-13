@@ -1,8 +1,10 @@
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 import {
   AppError, borderColumns, lastRowMatching, promptInputLeft, readSurface, redactSensitiveText, rowBand,
-  stripTerminalSequences, surfaceFrameFromString, SurfaceTracker,
-  type CellGrid, type SurfaceComposer, type SurfaceReading, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
+  stripTerminalSequences, surfaceFrameFromString, SurfaceSession,
+  type CellGrid, type DraftCodec, type SurfaceComposer, type SurfaceControlPort, type SurfaceReading,
+  type SurfaceTerminalPort, type SurfaceTracker, type SurfaceWatchOptions, type SurfaceWatchSubscriptionOptions,
+  type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 
 /** What a Grok Build pane shows (docs/GROK.md §2 "TUI"). */
@@ -190,32 +192,31 @@ function compact(text: string): string {
   return text.replace(/\s+/g, '');
 }
 
-/** Whether the visible composer draft proves `expectedText` was pasted completely. */
-export function grokPasteMatches(surface: GrokSurface, expectedText: string): boolean {
-  const { reading } = surface;
-  if (reading.keyboard !== 'main_composer') return false;
-  if (reading.draft === 'ownedDraft') return true;
-  if (reading.draft !== 'foreignDraft' || !reading.draftText) return false;
-  const shown = reading.draftText.trimEnd();
+function matchGrokPasteChip(draftText: string, expectedText: string): boolean {
+  if (!normalizeGrokDraft(expectedText)) return false;
+  const chip = PASTE_CHIP.exec(draftText.trim());
+  if (!chip) return false;
+  if (chip[1]) {
+    const lines = expectedText.replace(/\r\n?/g, '\n').split('\n').length;
+    return Number(chip[1]) === lines;
+  }
+  const shownValue = Number(chip[2]);
+  const unit = (chip[3] ?? '').toUpperCase();
+  const bytes = Buffer.byteLength(expectedText, 'utf8');
+  if (unit === 'B') return Math.abs(shownValue - bytes) <= 1;
+  const div1024 = unit === 'MB' ? 1024 * 1024 : 1024;
+  const div1000 = unit === 'MB' ? 1000 * 1000 : 1000;
+  const lo = Math.min(bytes / div1024, bytes / div1000);
+  const hi = Math.max(bytes / div1024, bytes / div1000);
+  return shownValue >= Math.floor(lo) - 1 && shownValue <= Math.ceil(hi) + 1;
+}
+
+function matchGrokScrolledOrCompact(draftText: string, expectedText: string): boolean {
+  const shown = draftText.trimEnd();
   const expected = normalizeGrokDraft(expectedText);
   if (!expected) return false;
   if (shown === expected) return true;
-  const chip = PASTE_CHIP.exec(shown.trim());
-  if (chip) {
-    if (chip[1]) {
-      const lines = expectedText.replace(/\r\n?/g, '\n').split('\n').length;
-      return Number(chip[1]) === lines;
-    }
-    const shownValue = Number(chip[2]);
-    const unit = (chip[3] ?? '').toUpperCase();
-    const bytes = Buffer.byteLength(expectedText, 'utf8');
-    if (unit === 'B') return Math.abs(shownValue - bytes) <= 1;
-    const div1024 = unit === 'MB' ? 1024 * 1024 : 1024;
-    const div1000 = unit === 'MB' ? 1000 * 1000 : 1000;
-    const lo = Math.min(bytes / div1024, bytes / div1000);
-    const hi = Math.max(bytes / div1024, bytes / div1000);
-    return shownValue >= Math.floor(lo) - 1 && shownValue <= Math.ceil(hi) + 1;
-  }
+  if (PASTE_CHIP.test(shown.trim())) return false;
   const flatShown = compact(shown);
   const flatExpected = compact(expected);
   if (!flatShown) return false;
@@ -223,22 +224,43 @@ export function grokPasteMatches(surface: GrokSurface, expectedText: string): bo
   // Long single-line or multi-line pastes scroll inside Grok's fixed-height composer box:
   // match when the visible scrolled rows form a substantial suffix of the expected text.
   const lines = shown.split('\n');
-  if (lines.length >= 2 && flatShown.length >= 32 && flatExpected.endsWith(flatShown)) return true;
-  return false;
+  return lines.length >= 2 && flatShown.length >= 32 && flatExpected.endsWith(flatShown);
+}
+
+function isGrokOwnedPrefix(reading: SurfaceReading, draftText: string, expectedText: string): boolean {
+  if (reading.keyboard !== 'main_composer') return false;
+  if (reading.draft === 'empty' || reading.draft === 'placeholder') return true;
+  if (reading.draft === 'ownedDraft') return true;
+  if (reading.draft !== 'foreignDraft') return false;
+  const shown = draftText.trim();
+  if (!shown) return false;
+  if (PASTE_CHIP.test(shown)) return matchGrokPasteChip(shown, expectedText);
+  const flatShown = compact(shown);
+  const flatExpected = compact(normalizeGrokDraft(expectedText));
+  return Boolean(flatShown) && (flatExpected.startsWith(flatShown) || flatExpected.endsWith(flatShown));
+}
+
+export const GROK_DRAFT_CODEC: DraftCodec = {
+  normalize: normalizeGrokDraft,
+  matchChip: (draftText, expectedText) => matchGrokPasteChip(draftText, expectedText),
+  matchCustom: (_frame, reading, expectedText) =>
+    reading.draftText !== undefined && matchGrokScrolledOrCompact(reading.draftText, expectedText),
+  isOwnedPrefix: (draftText, attemptedText, _frame, reading) => isGrokOwnedPrefix(reading, draftText, attemptedText),
+};
+
+/** Whether the visible composer draft proves `expectedText` was pasted completely. */
+export function grokPasteMatches(surface: GrokSurface, expectedText: string): boolean {
+  const { reading } = surface;
+  if (reading.keyboard !== 'main_composer') return false;
+  if (reading.draft === 'ownedDraft') return true;
+  if (reading.draft !== 'foreignDraft' || !reading.draftText) return false;
+  return matchGrokPasteChip(reading.draftText, expectedText)
+    || matchGrokScrolledOrCompact(reading.draftText, expectedText);
 }
 
 /** Whether the composer only holds empty space or a prefix/fragment of our own attempted paste (never foreign text). */
 export function grokDraftOwnedPrefix(surface: GrokSurface, expectedText: string): boolean {
-  const { reading } = surface;
-  if (reading.keyboard !== 'main_composer') return false;
-  if (reading.draft === 'empty' || reading.draft === 'placeholder') return true;
-  if (reading.draft === 'ownedDraft') return true;
-  if (reading.draft !== 'foreignDraft' || !reading.draftText) return false;
-  const shown = reading.draftText.trim();
-  if (PASTE_CHIP.test(shown)) return grokPasteMatches(surface, expectedText);
-  const flatShown = compact(shown);
-  const flatExpected = compact(normalizeGrokDraft(expectedText));
-  return Boolean(flatShown) && (flatExpected.startsWith(flatShown) || flatExpected.endsWith(flatShown));
+  return isGrokOwnedPrefix(surface.reading, surface.reading.draftText ?? '', expectedText);
 }
 
 export function grokComposerEmpty(surface: GrokSurface): boolean {
@@ -246,20 +268,7 @@ export function grokComposerEmpty(surface: GrokSurface): boolean {
     && (surface.reading.draft === 'empty' || surface.reading.draft === 'placeholder');
 }
 
-export function inspectGrokSurface(
-  frame: TerminalSurfaceFrame,
-  tracker?: SurfaceTracker,
-  observe = false,
-  options: { nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
-): GrokSurface {
-  const context = {
-    nativeTurnOpen: options.nativeTurnOpen ?? false,
-    expectedOwnedText: options.expectedOwnedText !== undefined ? normalizeGrokDraft(options.expectedOwnedText) : undefined,
-    allowPlainPlaceholder: true,
-  };
-  const reading = tracker
-    ? (observe ? tracker.observe(frame, context) : tracker.readCurrent(frame, context))
-    : readSurface(frame, GROK_SURFACE_PROFILE, context);
+function buildGrokSurface(frame: TerminalSurfaceFrame, reading: SurfaceReading): GrokSurface {
   const plain = frame.grid.plainText();
   const lines = plain.split('\n');
   const approval = lines.some(line => APPROVAL.test(line));
@@ -282,21 +291,55 @@ export function inspectGrokSurface(
   };
 }
 
+export function inspectGrokSurface(
+  frame: TerminalSurfaceFrame,
+  tracker?: SurfaceTracker,
+  observe = false,
+  options: { nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
+): GrokSurface {
+  const context = {
+    nativeTurnOpen: options.nativeTurnOpen ?? false,
+    expectedOwnedText: options.expectedOwnedText !== undefined ? normalizeGrokDraft(options.expectedOwnedText) : undefined,
+    allowPlainPlaceholder: true,
+  };
+  const reading = tracker
+    ? (observe ? tracker.observe(frame, context) : tracker.readCurrent(frame, context))
+    : readSurface(frame, GROK_SURFACE_PROFILE, context);
+  return buildGrokSurface(frame, reading);
+}
+
 type Binding = { id: string; epoch: number };
 
-/** Reads one Grok Build pane with atomic TerminalSurfaceFrame captures and SurfaceTracker holds. */
-export class GrokSurfaceReader {
-  private readonly tracker = new SurfaceTracker(GROK_SURFACE_PROFILE);
-  private fallbackFrameId = 0;
+const EMPTY_PORT: SurfaceTerminalPort = {};
+const MISSING_CONTROL: SurfaceControlPort = { screen: async () => undefined };
+const MISSING_READING: SurfaceReading = {
+  zones: {}, keyboard: 'unknown', foreground: 'unknown', background: 'unknown',
+  draft: 'unknown', reason: 'missing_composer', escalationReady: false,
+};
+const MISSING_STATE: GrokScreen = { ready: false, busy: false, approval: false, queued: false, trust: false };
 
-  private fallbackFrame(raw: string, binding: Binding): TerminalSurfaceFrame {
-    return surfaceFrameFromString(raw, {
-      styleAvailable: /\x1b\[[0-9:;]*m/.test(raw),
-      terminalId: binding.id,
-      paneId: binding.id,
-      epoch: binding.epoch,
-      frameId: ++this.fallbackFrameId,
-      capturedAt: Date.now(),
+/** Reads one Grok Build pane with atomic TerminalSurfaceFrame captures, watchSurface events, and SurfaceSession holds. */
+export class GrokSurfaceReader {
+  private port: SurfaceTerminalPort;
+  private readonly session: SurfaceSession;
+
+  constructor(terminals?: AgentTerminals) {
+    this.port = terminals ?? EMPTY_PORT;
+    const reader = this;
+    const delegatingPort: SurfaceTerminalPort = {
+      get surfaceFrame() {
+        return reader.port.surfaceFrame?.bind(reader.port);
+      },
+      get watchSurface() {
+        return reader.port.watchSurface?.bind(reader.port);
+      },
+      get screen() {
+        return reader.port.screen?.bind(reader.port);
+      },
+    };
+    this.session = new SurfaceSession(delegatingPort, GROK_SURFACE_PROFILE, {
+      allowPlainPlaceholder: true,
+      staleError: () => new AppError('TERMINAL_INTERACTION_STALE', 'The Grok Build terminal changed during the interaction', 409),
     });
   }
 
@@ -305,22 +348,12 @@ export class GrokSurfaceReader {
     binding: Binding,
     options: { fresh?: boolean; control?: AgentTerminalControl } = {},
   ): Promise<TerminalSurfaceFrame | undefined> {
-    const { fresh = true, control } = options;
-    if (control?.surfaceFrame) {
-      const frame = await control.surfaceFrame();
-      if (frame && (frame.terminalId !== binding.id || frame.epoch !== binding.epoch)) {
-        throw new AppError('TERMINAL_INTERACTION_STALE', 'The Grok Build terminal changed during the interaction', 409);
-      }
-      return frame;
-    }
-    if (!control && terminals.surfaceFrame) {
-      const frame = await terminals.surfaceFrame(binding.id, { fresh });
-      return frame?.terminalId === binding.id && frame.epoch === binding.epoch ? frame : undefined;
-    }
-    const raw = control
-      ? await control.screen({ styled: true })
-      : await terminals.screen(binding.id, { fresh, styled: true });
-    return raw === undefined ? undefined : this.fallbackFrame(raw, binding);
+    this.port = terminals;
+    return this.session.capture(binding, {
+      fresh: options.fresh ?? true,
+      control: options.control,
+      throwOnStale: Boolean(options.control),
+    });
   }
 
   inspect(
@@ -329,16 +362,51 @@ export class GrokSurfaceReader {
     options: { observe?: boolean; nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
   ): GrokSurface {
     if (!frame) {
-      const reading = options.observe
-        ? this.tracker.observeMissing(binding.id, binding.epoch, Date.now())
-        : { zones: {}, keyboard: 'unknown' as const, foreground: 'unknown' as const, background: 'unknown' as const, draft: 'unknown' as const, reason: 'missing_composer' as const, escalationReady: false };
-      return { reading, retrying: false, state: { ready: false, busy: false, approval: false, queued: false, trust: false } };
+      return { reading: MISSING_READING, retrying: false, state: MISSING_STATE };
     }
-    return inspectGrokSurface(frame, this.tracker, options.observe ?? false, options);
+    const expectedOwnedText = options.expectedOwnedText !== undefined
+      ? normalizeGrokDraft(options.expectedOwnedText)
+      : undefined;
+    const { reading } = this.session.resolve(frame, binding, {
+      observe: options.observe ?? false,
+      nativeTurnOpen: options.nativeTurnOpen ?? false,
+      ...(expectedOwnedText !== undefined ? { expectedOwnedText } : {}),
+      allowPlainPlaceholder: true,
+    });
+    return buildGrokSurface(frame, reading);
+  }
+
+  /** Records a missing capture on the underlying SurfaceSession tracker so unknown holds escalate on schedule. */
+  async observeMissing(binding: Binding): Promise<GrokSurface> {
+    const { reading } = await this.session.read(binding, { observe: true, control: MISSING_CONTROL });
+    return { reading, retrying: false, state: MISSING_STATE };
+  }
+
+  createWake(
+    terminals: AgentTerminals,
+    terminalId: string,
+    options?: SurfaceWatchOptions,
+  ): ((notify: () => void) => () => void) | undefined {
+    this.port = terminals;
+    return this.session.createWake(terminalId, options);
+  }
+
+  watch(
+    terminals: AgentTerminals,
+    terminalId: string,
+    listener: (frame: TerminalSurfaceFrame, reason?: string) => void,
+    options?: SurfaceWatchSubscriptionOptions,
+  ): () => void {
+    this.port = terminals;
+    return this.session.watch(terminalId, listener, options);
   }
 
   reset(): void {
-    this.tracker.reset();
+    this.session.reset();
+  }
+
+  dispose(): void {
+    this.session.dispose();
   }
 }
 

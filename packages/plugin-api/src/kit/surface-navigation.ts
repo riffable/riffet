@@ -28,6 +28,12 @@ export interface SurfaceNavigationEdge<Node extends string> {
   readonly confirm?: (from: SurfaceNavigationState<Node>, to: SurfaceNavigationState<Node>) => boolean;
   /** This navigation edge may be used to return to a previously verified starting point. */
   readonly rollback?: boolean;
+  /** Optional text staged via bracketed paste and verified before pressing `key` (requires `options.paste`). */
+  readonly stageText?: {
+    readonly text: string;
+    readonly verify: (frame: TerminalSurfaceFrame) => boolean;
+    readonly clearKeys?: readonly string[];
+  };
 }
 
 export interface SurfaceNavigationGraph<Node extends string> {
@@ -49,6 +55,10 @@ export interface SurfaceNavigationOptions<Node extends string> {
   /** Supply fresh captures and single-key writes from the caller's terminal interaction lock. */
   capture(): Promise<TerminalSurfaceFrame | undefined>;
   press(key: string): Promise<void>;
+  /** Optional bracketed paste writer for edges carrying `stageText`. */
+  readonly paste?: (text: string) => Promise<void>;
+  /** Optional event-driven frame watch (e.g. `watchSurface`) used to wake redraw observation immediately. */
+  readonly watch?: (listener: (frame: TerminalSurfaceFrame) => void) => () => void;
   validate?(state: SurfaceNavigationState<Node>, frame: TerminalSurfaceFrame): void | Promise<void>;
   /** Apply the caller's write guard. The engine then recaptures and rechecks the exact focused label. */
   beforeCommit?(state: SurfaceNavigationState<Node>, frame: TerminalSurfaceFrame): void | Promise<void>;
@@ -80,7 +90,7 @@ export function verifiedSurfaceEdges<Node extends string>(graph: SurfaceNavigati
 }
 
 export function readSurfaceNode<Node extends string>(graph: SurfaceNavigationGraph<Node>, frame: TerminalSurfaceFrame): SurfaceNavigationState<Node> | undefined {
-  if (frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated
+  if (frame.paneDead || frame.paneInMode || frame.passwordInput || frame.truncated || frame.grid.truncated
     || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) return undefined;
   let found: SurfaceNavigationState<Node> | undefined;
   for (const node of Object.keys(graph.nodes) as Node[]) {
@@ -137,6 +147,7 @@ async function observeRedraw<Node extends string>(options: SurfaceNavigationOpti
   state: SurfaceNavigationState<Node>, committing: boolean) {
   let latest: { frame: TerminalSurfaceFrame; state?: SurfaceNavigationState<Node> } | undefined;
   let previousSignature: string | undefined;
+  const wake = options.watch ? (notify: () => void) => options.watch!(() => notify()) : undefined;
   const redraw = await waitFor(async () => {
     const frame = await options.capture();
     if (!frame || frame.frameId <= (latest?.frame ?? before).frameId) return;
@@ -151,12 +162,41 @@ async function observeRedraw<Node extends string>(options: SurfaceNavigationOpti
     const stableRecognition = latest?.frame.coverage === frame.coverage && observed === previousSignature;
     latest = { frame, state: match };
     previousSignature = observed;
+    if (frame.syncActive === true) return undefined;
     const revisionsAvailable = frame.coverage === 'continuous' && frame.outputRevision !== undefined && before.outputRevision !== undefined;
     const settledRevision = revisionsAvailable && frame.outputRevision !== before.outputRevision && (frame.quietMs ?? 0) >= (options.quietMs ?? 80);
     if (settledRevision || (recognitionChanged && stableRecognition && (match || !revisionsAvailable))) return latest;
     return undefined;
-  }, { timeoutMs: options.timeoutMs ?? 1800, intervalMs: options.intervalMs ?? 40, maxStallAllowanceMs: 0 });
+  }, { timeoutMs: options.timeoutMs ?? 1800, intervalMs: options.intervalMs ?? 40, wake, maxStallAllowanceMs: 0 });
   return { redraw, latest };
+}
+
+async function stageEdgeText<Node extends string>(
+  options: SurfaceNavigationOptions<Node>,
+  before: TerminalSurfaceFrame,
+  stage: NonNullable<SurfaceNavigationEdge<Node>['stageText']>,
+): Promise<{ status: 'ok'; frame: TerminalSurfaceFrame } | { status: 'binding_changed' | 'redraw_timeout' | 'write_failed'; frame?: TerminalSurfaceFrame; error?: unknown }> {
+  try {
+    if (stage.clearKeys) {
+      for (const key of stage.clearKeys) await options.press(key);
+    }
+    await options.paste!(stage.text);
+  } catch (error) {
+    return { status: 'write_failed', frame: before, error };
+  }
+  const wake = options.watch ? (notify: () => void) => options.watch!(() => notify()) : undefined;
+  let latest: TerminalSurfaceFrame = before;
+  const verified = await waitFor<{ frame: TerminalSurfaceFrame; changedBinding?: true }>(async () => {
+    const frame = await options.capture();
+    if (!frame || frame.frameId <= latest.frameId) return undefined;
+    if (!sameBinding(before, frame)) return { frame, changedBinding: true };
+    latest = frame;
+    if (frame.syncActive === true) return undefined;
+    return stage.verify(frame) ? { frame } : undefined;
+  }, { timeoutMs: options.timeoutMs ?? 1800, intervalMs: options.intervalMs ?? 40, wake, maxStallAllowanceMs: 0 });
+  if (!verified) return { status: 'redraw_timeout', frame: latest };
+  if (verified.changedBinding) return { status: 'binding_changed', frame: verified.frame };
+  return { status: 'ok', frame: verified.frame };
 }
 
 /** Execute a shortest verified route, reading and checking the terminal around every single key. */
@@ -239,7 +279,22 @@ export async function navigateSurface<Node extends string>(options: SurfaceNavig
       catch (error) { return { ...position, status: 'stopped', reason: 'validation_failed', edge: edge.id, error }; }
     }
     allowRollback = false;
-    const source = position.frame!;
+    let source = position.frame!;
+    if (edge.stageText) {
+      if (!options.paste) return stop({ ...position, status: 'terminal_required', reason: 'no_verified_path' });
+      const staged = await stageEdgeText(options, source, edge.stageText);
+      if (staged.status !== 'ok') {
+        position = { ...position, frame: staged.frame ?? source };
+        return {
+          ...position,
+          status: committing ? 'unconfirmed' : 'stopped',
+          reason: staged.status,
+          edge: edge.id,
+          ...(staged.error !== undefined ? { error: staged.error } : {}),
+        };
+      }
+      source = staged.frame;
+    }
     try { await options.press(edge.key); }
     catch (error) { return { ...position, status: committing ? 'unconfirmed' : 'stopped', reason: 'write_failed', edge: edge.id, error }; }
     const { redraw, latest } = await observeRedraw(options, source, state, committing);

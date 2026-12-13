@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  borderColumns, hashSurfaceZone, lastRowMatching, promptInputLeft, readSurface, rowBand, surfaceFrameFromString, SurfaceTracker,
-  UNKNOWN_ESCALATION_MS, type SurfaceStringOptions, type TuiSurfaceProfile,
+  borderColumns, hashSurfaceZone, hasRowIdentity, lastRowMatching, promptInputLeft, readSurface, rowBand,
+  surfaceFrameFromString, SurfaceTracker, UNKNOWN_ESCALATION_MS, type SurfaceStringOptions, type TuiSurfaceProfile,
 } from './surface.js';
-import type { TerminalSurfaceFrame } from './surface-grid.js';
+import type { CellGrid, CellGridRow, TerminalSurfaceFrame } from './surface-grid.js';
 
 const rule = '─────────────────────';
 const idle = { nativeTurnOpen: false };
@@ -104,6 +104,9 @@ describe('TUI surface', () => {
       keyboard: 'terminal_blocker', reason: 'terminal_blocker', draft: 'unknown',
     });
     expect(readSurface(frame('', '', { paneDead: true }), profile).reason).toBe('pane_dead');
+    expect(readSurface(frame('', '', { passwordInput: true }), profile)).toMatchObject({
+      keyboard: 'terminal_blocker', reason: 'password_input', foreground: 'unknown', draft: 'unknown',
+    });
     expect(readSurface(frame('', '', { alternateScreen: true }), { ...profile, supportedBuffers: ['normal'] })).toMatchObject({
       keyboard: 'unknown', reason: 'alt_screen',
     });
@@ -353,6 +356,85 @@ describe('SurfaceTracker', () => {
     const splitB = surfaceFrameFromString('left text | diff B', { styleAvailable: false, cols: 20, rows: 1 }).grid;
     const leftZone = { left: 0, right: 10, top: 0, bottom: 1 };
     expect(hashSurfaceZone(splitA, leftZone)).toBe(hashSurfaceZone(splitB, leftZone));
+  });
+
+  it('uses native rowId and dirty flags to distinguish status_activity from output_growth', () => {
+    const withRowMeta = (
+      base: TerminalSurfaceFrame,
+      rowIds: readonly string[],
+      dirtyRows: ReadonlySet<number> = new Set(),
+    ): TerminalSurfaceFrame => {
+      const grid: CellGrid = {
+        cols: base.grid.cols,
+        rows: base.grid.rows,
+        styleAvailable: base.grid.styleAvailable,
+        truncated: base.grid.truncated,
+        row(y): CellGridRow | undefined {
+          const inner = base.grid.row(y);
+          if (!inner) return undefined;
+          const rowId = rowIds[y];
+          return {
+            ...inner,
+            ...(rowId !== undefined ? { rowId } : {}),
+            dirty: dirtyRows.has(y),
+          };
+        },
+        cell: (x, y) => base.grid.cell(x, y),
+        rowText: y => base.grid.rowText(y),
+        styledRuns: y => base.grid.styledRuns(y),
+        plainText: () => base.grid.plainText(),
+      };
+      return { ...base, grid };
+    };
+
+    const baseIds = ['t0', 's0', 's1', 'c0', 'c1', 'c2', 'f0', 'f1', 'f2', 'f3'];
+    const tracker = new SurfaceTracker(profile);
+
+    // 1. Initial frame establishes row identity.
+    const f1 = withRowMeta(at(0, '⠋ Thinking (1s)'), baseIds);
+    expect(hasRowIdentity(f1.grid)).toBe(true);
+    expect(hasRowIdentity(at(0, 'Thinking').grid)).toBe(false);
+    expect(tracker.observe(f1).foreground).toBe('ready');
+
+    // 2. Identical status rowId with animating spinner glyph & timer -> status_activity.
+    const f2 = withRowMeta(at(100, '⠙ Thinking (2s)'), baseIds, new Set([2]));
+    expect(tracker.observe(f2)).toMatchObject({ foreground: 'busy', reason: 'status_activity' });
+
+    // 3. Redundant full-screen repaint (dirty=true, same text & style) must NOT false-positive as busy.
+    const f3 = withRowMeta(at(200, '⠙ Thinking (2s)'), baseIds, new Set([2]));
+    expect(tracker.observe(f3)).toMatchObject({ foreground: 'ready', reason: undefined });
+
+    // 4. Replacing a spinner with unrelated ambiguous prose on the same rowId stays unknown (settle path), not status_activity.
+    const f4 = withRowMeta(at(300, '  Settling final answer'), baseIds, new Set([2]));
+    expect(tracker.observe(f4)).toMatchObject({ foreground: 'unknown', reason: 'ambiguous_status' });
+
+    // 5. Preserved prior rowId ('s0') followed by a newly appended rowId ('s2') with unrelated text -> output_growth.
+    const scrolledIds = ['t1', 's0', 's2', 'c0', 'c1', 'c2', 'f0', 'f1', 'f2', 'f3'];
+    const f5 = withRowMeta(at(400, 'Brand new line'), scrolledIds);
+    expect(tracker.observe(f5)).toMatchObject({ foreground: 'busy', reason: 'output_growth' });
+
+    // 6. Full-screen clear replacing every rowId with a settled prose frame must NOT false-positive as output_growth.
+    const replacedIds = ['n0', 'n1', 'n2', 'c0', 'c1', 'c2', 'f0', 'f1', 'f2', 'f3'];
+    const f6 = withRowMeta(at(500, '  Fresh screen prose'), replacedIds);
+    expect(tracker.observe(f6)).toMatchObject({ foreground: 'unknown', reason: 'ambiguous_status' });
+
+    // 7. Fast scroll replacing every status rowId while spinner animates -> still detects status_activity.
+    const fastScrollIds = ['x0', 'x1', 'x2', 'c0', 'c1', 'c2', 'f0', 'f1', 'f2', 'f3'];
+    const fastScrollIds2 = ['y0', 'y1', 'y2', 'c0', 'c1', 'c2', 'f0', 'f1', 'f2', 'f3'];
+    tracker.observe(withRowMeta(at(550, '⠋ Thinking (1s)'), fastScrollIds));
+    expect(tracker.observe(withRowMeta(at(580, '⠙ Thinking (2s)'), fastScrollIds2))).toMatchObject({ foreground: 'busy', reason: 'status_activity' });
+
+    // 8. Same rowIds, but transcript row grows in place -> output_growth.
+    const transcriptFrame = (capturedAt: number, transcriptLine: string) => {
+      const raw = [transcriptLine, '', 'Idle status', rule, '❯ ', rule, 'Background tasks', '', '', ''].join('\n');
+      const base = surfaceFrameFromString(raw, {
+        cols: 72, styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 4,
+        capturedAt, frameId: capturedAt + 1,
+      });
+      return withRowMeta(base, scrolledIds);
+    };
+    tracker.observe(transcriptFrame(600, 'Hello'));
+    expect(tracker.observe(transcriptFrame(700, 'Hello world'))).toMatchObject({ foreground: 'busy', reason: 'output_growth' });
   });
 });
 

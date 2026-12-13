@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import { samePromptText } from '@contracts';
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 import {
-  SurfaceTracker, lastRowMatching, matchScrolledTailOffset, matchWrappedRows, promptInputLeft, rowBand,
-  surfaceFrameFromString, wipeOwnedComposer,
-  type CellGrid, type SurfaceComposer, type SurfaceReading, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
+  SurfaceSession, lastRowMatching, matchGridWrappedRows, matchScrolledTailOffset, matchWrappedRows, promptInputLeft,
+  rowBand, wipeOwnedComposer,
+  type CellGrid, type DraftCodec, type SurfaceBinding, type SurfaceComposer, type SurfaceControlPort,
+  type SurfaceReading, type SurfaceWatchOptions, type SurfaceWatchSubscriptionOptions, type SurfaceZone,
+  type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 
 export const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -119,11 +121,20 @@ export const emptyComposer = (reading: SurfaceReading) =>
 
 export const readyComposer = (reading: SurfaceReading) => reading.foreground === 'ready' && emptyComposer(reading);
 
-export class AgySurfaceReader {
-  private readonly tracker = new SurfaceTracker(ANTIGRAVITY_SURFACE_PROFILE);
-  private fallbackFrameId = 0;
+const MISSING_CONTROL: SurfaceControlPort = { screen: async () => undefined };
+const MISSING_READING: SurfaceReading = {
+  zones: {}, keyboard: 'unknown', foreground: 'unknown', background: 'unknown', draft: 'unknown',
+  reason: 'missing_composer', escalationReady: false,
+};
 
-  constructor(private readonly terminals: AgentTerminals, private readonly terminalId: string) {}
+export class AgySurfaceReader {
+  private readonly session: SurfaceSession;
+
+  constructor(private readonly terminals: AgentTerminals, private readonly terminalId: string) {
+    this.session = new SurfaceSession(terminals, ANTIGRAVITY_SURFACE_PROFILE, {
+      allowPlainPlaceholder: true,
+    });
+  }
 
   async read(
     options: {
@@ -137,32 +148,55 @@ export class AgySurfaceReader {
     const { terminals, terminalId } = this;
     const { control, observe, expectedEpoch, expectedOwnedText, expectedPane } = options;
     const terminal = await terminals.get(terminalId).catch(() => undefined);
-    let frame: TerminalSurfaceFrame | undefined;
-    if (terminal && terminal.id === terminalId && (expectedEpoch === undefined || terminal.epoch === expectedEpoch)) {
-      const atomic = control ? control.surfaceFrame?.() : terminals.surfaceFrame?.(terminalId, { fresh: true });
-      if (atomic) frame = await atomic.catch(() => undefined);
-      else {
-        const capture = { fresh: true, styled: true };
-        const raw = await (control ? control.screen(capture) : terminals.screen?.(terminalId, capture))?.catch(() => undefined);
-        if (raw !== undefined) frame = surfaceFrameFromString(raw, {
-          styleAvailable: /\x1b\[[0-9;:]*m/.test(raw), terminalId, paneId: terminalId, epoch: terminal.epoch,
-          frameId: ++this.fallbackFrameId, capturedAt: Date.now(),
-        });
-      }
-      if (frame?.terminalId !== terminalId || frame?.epoch !== terminal.epoch
-        || (expectedPane && (expectedPane.paneId !== frame.paneId || expectedPane.streamId !== frame.streamId))) frame = undefined;
+    if (!terminal || terminal.id !== terminalId) {
+      return { reading: MISSING_READING };
     }
-    const context = { nativeTurnOpen: false, expectedOwnedText, allowPlainPlaceholder: true };
-    if (frame) return { frame, reading: observe ? this.tracker.observe(frame, context) : this.tracker.readCurrent(frame, context) };
-    return {
-      reading: observe && terminal
-        ? this.tracker.observeMissing(terminalId, terminal.epoch, Date.now())
-        : { zones: {}, keyboard: 'unknown', foreground: 'unknown', background: 'unknown', draft: 'unknown',
-            reason: 'missing_composer', escalationReady: false },
+    if (expectedEpoch !== undefined && terminal.epoch !== expectedEpoch) {
+      return observe
+        ? this.session.read({ id: terminalId, epoch: terminal.epoch }, { observe: true, control: MISSING_CONTROL })
+        : { reading: MISSING_READING };
+    }
+    const binding: SurfaceBinding = {
+      id: terminalId,
+      epoch: terminal.epoch,
+      ...(expectedPane ? {
+        paneId: expectedPane.paneId,
+        ...(expectedPane.streamId !== undefined ? { streamId: expectedPane.streamId } : {}),
+      } : {}),
     };
+    try {
+      const result = await this.session.read(binding, {
+        fresh: true,
+        control,
+        observe,
+        expectedOwnedText,
+        allowPlainPlaceholder: true,
+      });
+      if (result.frame && expectedPane && result.frame.streamId !== expectedPane.streamId) {
+        return { reading: MISSING_READING };
+      }
+      return result;
+    } catch {
+      return observe
+        ? this.session.read({ id: terminalId, epoch: terminal.epoch }, { observe: true, control: MISSING_CONTROL })
+        : { reading: MISSING_READING };
+    }
   }
 
-  reset(): void { this.tracker.reset(); }
+  createWake(options?: SurfaceWatchOptions): ((notify: () => void) => () => void) | undefined {
+    return this.session.createWake(this.terminalId, options);
+  }
+
+  watch(
+    onFrame: (frame: TerminalSurfaceFrame, reason?: string) => void,
+    options?: SurfaceWatchSubscriptionOptions,
+  ): () => void {
+    return this.session.watch(this.terminalId, onFrame, options);
+  }
+
+  reset(): void { this.session.reset(); }
+
+  dispose(): void { this.session.dispose(); }
 }
 
 type WipeControl = Pick<AgentTerminalControl, 'keys'>;
@@ -175,6 +209,7 @@ export async function wipeComposer(
   read: () => Promise<SurfaceReading>,
   abortCheck?: () => Promise<boolean> | boolean,
   mayErase: (reading: SurfaceReading) => boolean = editableComposer,
+  options?: { wake?: (notify: () => void) => () => void; afterKeyWaitMs?: number },
 ): Promise<{ cleared: boolean; aborted: boolean }> {
   return wipeOwnedComposer({
     control,
@@ -184,6 +219,9 @@ export async function wipeComposer(
     abortCheck,
     maxRounds: MAX_WIPE_ROUNDS,
     keyPauseMs: WIPE_KEY_PAUSE_MS,
+    forbidCtrlC: true,
+    ...(options?.wake ? { wake: options.wake } : {}),
+    ...(options?.afterKeyWaitMs !== undefined ? { afterKeyWaitMs: options.afterKeyWaitMs } : {}),
   });
 }
 
@@ -219,6 +257,59 @@ export function eraseOwnedPaste(attempted: string, imagePath: boolean): (reading
   };
 }
 
+const normalizeAgyDraft = (text: string): string =>
+  text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
+
+function matchAgyPasteChip(rendered: string, expectedText: string): boolean {
+  const chip = PASTE_CHIP.exec(rendered);
+  if (!chip) return false;
+  const lines = expectedText.split(/\r?\n/).length;
+  return chip[1] ? Number(chip[1]) === lines : [expectedText.length, [...expectedText].length].includes(Number(chip[2]));
+}
+
+function matchAgyScrolledTail(
+  visible: readonly string[],
+  trimmedExpected: string,
+  frame: TerminalSurfaceFrame | undefined,
+  reading: SurfaceReading,
+): boolean {
+  const hidden = HIDDEN_ROWS.exec(visible[0] ?? '');
+  if (!hidden || !frame) return false;
+  const zone = reading.zones.composer;
+  if (!frame.cursorVisible || !zone || frame.cursorY !== zone.input.bottom - 1) return false;
+  for (let x = frame.cursorX; x < zone.input.right; x++) {
+    const cell = frame.grid.cell(x, frame.cursorY);
+    if (cell?.continuation || cell?.char.trim()) return false;
+  }
+  // Agy renders the count above a tail viewport whose height is half the pane.
+  const tail = visible.slice(1);
+  const skipped = Number(hidden[1]);
+  if (tail.length !== Math.floor(frame.rows / 2) || tail.join('').trim().length < 16) return false;
+  const offset = matchScrolledTailOffset(tail, trimmedExpected);
+  return offset !== undefined && offset >= skipped;
+}
+
+export const AGY_DRAFT_CODEC: DraftCodec = {
+  normalize: normalizeAgyDraft,
+  matchChip: (draftText, expectedText) => matchAgyPasteChip(withoutImageMarks(draftText), expectedText),
+  matchCustom: (frame, reading, expectedText) => {
+    const draftText = reading.draftText;
+    if (draftText === undefined) return false;
+    const trimmed = expectedText.trimEnd();
+    const rendered = withoutImageMarks(draftText);
+    const visible = rendered.split('\n');
+    if (rendered !== draftText && matchWrappedRows(visible, trimmed)) return true;
+    return matchAgyScrolledTail(visible, trimmed, frame, reading);
+  },
+  isOwnedPrefix: (draftText, attemptedText, _frame, reading) => {
+    if (!editableComposer(reading)) return false;
+    if (reading.draft === 'empty' || reading.draft === 'placeholder') return true;
+    const current = compact(draftText);
+    const expected = compact(attemptedText);
+    return Boolean(current && expected && expected.startsWith(current));
+  },
+};
+
 /**
  * Whether the composer holds `text`. agy collapses a multi-line or long paste into one
  * `[Pasted text #N +L lines]` / `[Pasted text #N C chars]` chip (1.5.7); its USER_INPUT record
@@ -227,30 +318,16 @@ export function eraseOwnedPaste(attempted: string, imagePath: boolean): (reading
 export const composerHolds = (composer: string, text: string, hasImages = false,
   binding?: { frame?: TerminalSurfaceFrame; reading: SurfaceReading }): boolean => {
   const rendered = hasImages ? withoutImageMarks(composer) : composer;
-  const chip = PASTE_CHIP.exec(rendered);
-  if (chip) {
-    const lines = text.split(/\r?\n/).length;
-    return chip[1] ? Number(chip[1]) === lines : [text.length, [...text].length].includes(Number(chip[2]));
-  }
-  const expected = text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
-  const trimmed = expected.trimEnd();
+  if (matchAgyPasteChip(rendered, text)) return true;
+  const trimmed = normalizeAgyDraft(text).trimEnd();
   const visible = rendered.split('\n');
-  if (matchWrappedRows(visible, trimmed)) return true;
-  const hidden = HIDDEN_ROWS.exec(visible[0] ?? '');
-  if (hidden && binding) {
-    const { frame, reading: { zones: { composer: zone } } } = binding;
-    if (!frame?.cursorVisible || !zone || frame.cursorY !== zone.input.bottom - 1) return false;
-    for (let x = frame.cursorX; x < zone.input.right; x++) {
-      const cell = frame.grid.cell(x, frame.cursorY);
-      if (cell?.continuation || cell?.char.trim()) return false;
-    }
-    // Agy renders the count above a tail viewport whose height is half the pane.
-    const tail = visible.slice(1);
-    const skipped = Number(hidden[1]);
-    if (tail.length !== Math.floor(frame.rows / 2) || tail.join('').trim().length < 16) return false;
-    const offset = matchScrolledTailOffset(tail, trimmed);
-    if (offset !== undefined && offset >= skipped) return true;
+  const canUseGrid = (!hasImages || rendered === composer) && Boolean(binding?.frame && binding.reading.zones.composer);
+  if (canUseGrid) {
+    if (matchGridWrappedRows(binding!.frame!.grid, binding!.reading.zones.composer!, trimmed)) return true;
+  } else if (matchWrappedRows(visible, trimmed)) {
+    return true;
   }
+  if (binding) return matchAgyScrolledTail(visible, trimmed, binding.frame, binding.reading);
   return false;
 };
 

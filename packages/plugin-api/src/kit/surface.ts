@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { awakeClock, type AwakeClock } from './awake-clock.js';
-import { decodeSurfaceGrid, type Cell, type CellGrid, type TerminalSurfaceFrame } from './surface-grid.js';
+import { decodeSurfaceGrid, type Cell, type CellGrid, type TerminalSurfaceFrame, type TerminalSurfaceModes } from './surface-grid.js';
 import { stripTerminalSequences } from './terminal-text.js';
 
 export type KeyboardOwner = 'main_composer' | 'subagent_composer' | 'footer' | 'dialog' | 'terminal_blocker' | 'unknown';
 export type DraftKind = 'empty' | 'placeholder' | 'ownedDraft' | 'foreignDraft' | 'unknown';
 export type SurfaceReason =
-  | 'pane_dead' | 'terminal_blocker' | 'alt_screen' | 'geometry_unknown' | 'stale_frame'
+  | 'pane_dead' | 'terminal_blocker' | 'password_input' | 'alt_screen' | 'geometry_unknown' | 'stale_frame'
   | 'missing_composer' | 'focus_unknown' | 'focus_conflict' | 'footer' | 'dialog' | 'subagent_composer'
   | 'foreground_busy' | 'foreground_unknown' | 'ambiguous_status' | 'status_activity' | 'output_growth';
 
@@ -256,6 +256,7 @@ function unresolved(reason: SurfaceReason, keyboard: KeyboardOwner = 'unknown', 
 export function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProfile, context = IDLE_CONTEXT): SurfaceReading {
   if (frame.paneDead) return unresolved('pane_dead', 'terminal_blocker');
   if (frame.paneInMode) return unresolved('terminal_blocker', 'terminal_blocker');
+  if (frame.passwordInput) return unresolved('password_input', 'terminal_blocker');
   if (!profile.supportedBuffers.includes(frame.alternateScreen ? 'alternate' : 'normal')) return unresolved('alt_screen');
   const { grid } = frame;
   if (frame.truncated || grid.truncated || grid.cols !== frame.cols || grid.rows !== frame.rows) return unresolved('geometry_unknown');
@@ -304,23 +305,62 @@ interface SurfaceSample extends FrameEvidence {
   readonly statusTextDigest?: string;
   readonly statusStyleDigest?: string;
   readonly statusTail: readonly string[];
+  readonly statusRowIds?: readonly string[];
+  readonly tailRowIds?: readonly string[];
+  readonly transcriptTailText: string;
+  readonly transcriptTailRow: string;
   readonly tailDigest: string;
   readonly tailText: string;
   readonly tailRow: string;
   readonly ambiguousSince?: number;
 }
 
+/** Whether every physical row inside `zone` (or the full grid when omitted) carries a non-empty native `rowId`. */
+export function hasRowIdentity(grid: CellGrid, zone?: SurfaceZone): boolean {
+  const top = zone ? Math.max(0, zone.top) : 0;
+  const bottom = zone ? Math.min(grid.rows, zone.bottom) : grid.rows;
+  if (top >= bottom) return false;
+  for (let y = top; y < bottom; y++) {
+    const id = grid.row(y)?.rowId;
+    if (typeof id !== 'string' || id.length === 0) return false;
+  }
+  return true;
+}
+
+function zoneTailRowIds(grid: CellGrid, zone: SurfaceZone | undefined): readonly string[] | undefined {
+  if (!zone) return undefined;
+  const ids: string[] = [];
+  for (let y = Math.max(zone.top, zone.bottom - TAIL_ROWS); y < zone.bottom; y++) {
+    const id = grid.row(y)?.rowId;
+    if (typeof id !== 'string' || id.length === 0) return undefined;
+    ids.push(id);
+  }
+  return ids.length > 0 ? ids : undefined;
+}
+
 function sample(frame: TerminalSurfaceFrame, reading: SurfaceReading): SurfaceSample {
   const { terminalId, paneId, epoch, streamId, frameId, outputRevision, capturedAt, coverage, cols, rows, alternateScreen, grid } = frame;
   const { status, transcript } = reading.zones;
+  const transcriptTail = zoneTail(grid, transcript);
   const statusTail = zoneTail(grid, status);
-  const tail = [...zoneTail(grid, transcript), ...statusTail];
+  const tail = [...transcriptTail, ...statusTail];
+  const transcriptTailText = transcriptTail.map(row => row.slice(0, TAIL_ROW_UNITS));
   const tailText = tail.map(row => row.slice(0, TAIL_ROW_UNITS));
+  const transcriptRowIds = zoneTailRowIds(grid, transcript);
+  const statusRowIds = zoneTailRowIds(grid, status);
+  const tailRowIds = (!transcript || transcriptRowIds !== undefined) && (!status || statusRowIds !== undefined)
+    && (transcriptRowIds || statusRowIds)
+    ? [...(transcriptRowIds ?? []), ...(statusRowIds ?? [])]
+    : undefined;
   return {
     terminalId, paneId, epoch, streamId, frameId, outputRevision, capturedAt, coverage, cols, rows, alternateScreen,
     reading: sampleReading(reading),
     ...(status && zoneDigests(grid, status)),
     statusTail: statusTail.map(row => row.slice(0, TAIL_ROW_UNITS)),
+    ...(statusRowIds ? { statusRowIds } : {}),
+    ...(tailRowIds ? { tailRowIds } : {}),
+    transcriptTailText: transcriptTailText.join('\n'),
+    transcriptTailRow: transcriptTailText.findLast(row => Boolean(row.trim())) ?? '',
     tailDigest: createHash('sha256').update(tail.join('\n')).digest('hex'),
     tailText: tailText.join('\n'),
     tailRow: tailText.findLast(row => Boolean(row.trim())) ?? '',
@@ -393,12 +433,20 @@ function sameOutput(a: SurfaceSample, b: SurfaceSample): boolean {
     && a.statusTextDigest === b.statusTextDigest && a.statusStyleDigest === b.statusStyleDigest && a.tailDigest === b.tailDigest;
 }
 
+function outputGrowthText(aText: string, aRow: string, bText: string, bRow: string): boolean {
+  if (!bRow || aText === bText) return false;
+  if (!aRow) return true;
+  return (aRow !== bRow && bRow.startsWith(aRow))
+    || bText.startsWith(aText + '\n')
+    || (aRow !== bRow && bText.split('\n').slice(0, -1).includes(aRow));
+}
+
 function outputGrowth(a: SurfaceSample, b: SurfaceSample): boolean {
-  if (!b.tailRow || a.tailText === b.tailText) return false;
-  if (!a.tailRow) return true;
-  return (a.tailRow !== b.tailRow && b.tailRow.startsWith(a.tailRow))
-    || b.tailText.startsWith(a.tailText + '\n')
-    || (a.tailRow !== b.tailRow && b.tailText.split('\n').slice(0, -1).includes(a.tailRow));
+  return outputGrowthText(a.tailText, a.tailRow, b.tailText, b.tailRow);
+}
+
+function sameRowIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
 }
 
 const STATUS_SYMBOL = /^([^\p{Letter}\p{Number}\p{White_Space}])(\s+\S.*)$/u;
@@ -421,13 +469,35 @@ function animatesSymbol(before: readonly string[], after: readonly string[]): bo
   return changed;
 }
 
+function rowIdAppended(before: readonly string[], after: readonly string[]): boolean {
+  if (!before.length || !after.length) return false;
+  const prior = new Set(before);
+  let preserved = false;
+  let appendedAfterPreserved = false;
+  for (const id of after) {
+    if (prior.has(id)) preserved = true;
+    else if (preserved) appendedAfterPreserved = true;
+  }
+  return appendedAfterPreserved;
+}
+
 function motion(a: SurfaceSample, b: SurfaceSample): SurfaceReason | undefined {
   if (a.reading.keyboard !== 'main_composer' || b.reading.keyboard !== 'main_composer') return undefined;
+  const hasTailIdentity = Boolean(a.tailRowIds && b.tailRowIds);
+  if (hasTailIdentity && a.tailRowIds && b.tailRowIds
+      && rowIdAppended(a.tailRowIds, b.tailRowIds) && Boolean(b.tailRow) && a.tailText !== b.tailText) {
+    return 'output_growth';
+  }
   if (outputGrowth(a, b)) return 'output_growth';
+  if (hasTailIdentity && outputGrowthText(a.transcriptTailText, a.transcriptTailRow, b.transcriptTailText, b.transcriptTailRow)) {
+    return 'output_growth';
+  }
   if (!a.reading.zones.status || !sameZone(a.reading.zones.status, b.reading.zones.status)) return undefined;
   if (a.statusTextDigest === b.statusTextDigest) {
     if (a.statusStyleDigest && b.statusStyleDigest && a.statusStyleDigest !== b.statusStyleDigest) return 'status_activity';
-  } else if (animatesSymbol(a.statusTail, b.statusTail)) return 'status_activity';
+  } else if (animatesSymbol(a.statusTail, b.statusTail)) {
+    return 'status_activity';
+  }
 }
 
 function quietEnough(frame: TerminalSurfaceFrame): boolean {
@@ -569,6 +639,8 @@ export interface SurfaceStringOptions {
   readonly alternateScreen?: boolean;
   readonly paneInMode?: boolean;
   readonly paneDead?: boolean;
+  readonly passwordInput?: boolean;
+  readonly modes?: TerminalSurfaceModes;
 }
 
 /** Adapt a string-only capture or fixture. Its dimensions can be supplied where they are known. */
@@ -596,6 +668,8 @@ export function surfaceFrameFromString(raw: string, options: SurfaceStringOption
     alternateScreen: options.alternateScreen ?? false,
     paneInMode: options.paneInMode ?? false,
     paneDead: options.paneDead ?? false,
+    ...(options.passwordInput !== undefined ? { passwordInput: options.passwordInput } : {}),
+    ...(options.modes !== undefined ? { modes: options.modes } : {}),
     grid,
   };
   return frame;

@@ -110,9 +110,40 @@ async function connect(runtime: Runtime): Promise<AgyRpc> {
 
 const ACTIVE_POLL_MS = 750;
 const IDLE_POLL_MS = 3000;
+const SURFACE_WAKE_MS = 25;
+
+function wakeFromSurface(hub: Hub, runtime: Runtime): void {
+  if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling) return;
+  if (runtime.tick) {
+    runtime.surfaceWakePending = true;
+    return;
+  }
+  if (runtime.surfaceWake) return;
+  runtime.surfaceWake = setTimeout(() => {
+    runtime.surfaceWake = undefined;
+    if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling) return;
+    clearTimeout(runtime.timer);
+    runtime.timer = undefined;
+    void refresh(hub, runtime).finally(() => schedule(hub, runtime));
+  }, SURFACE_WAKE_MS);
+  runtime.surfaceWake.unref?.();
+}
+
+function ensureSurfaceWatch(hub: Hub, runtime: Runtime): void {
+  if (runtime.surfaceUnwatch || !runtime.host.terminals.watchSurface) return;
+  try {
+    runtime.surfaceUnwatch = runtime.surface.watch(
+      () => wakeFromSurface(hub, runtime),
+      { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true },
+    );
+  } catch {
+    // Terminal unavailable or rejected watch; periodic timer remains active.
+  }
+}
 
 export function schedule(hub: Hub, runtime: Runtime): void {
   if (runtime.stopped || hub.closed || runtime.failure) return;
+  ensureSurfaceWatch(hub, runtime);
   // One loop per runtime: a recovery that reschedules while a tick is still finishing replaces it.
   clearTimeout(runtime.timer);
   const quiet =
@@ -152,6 +183,13 @@ async function pollFailed(hub: Hub, runtime: Runtime, surface?: Surface): Promis
   const exited = terminal?.state === 'exited';
   if (exited) await endOpenTurns(runtime);
   if (!exited && (runtime.ownershipMisses ?? 0) >= OWNERSHIP_MISSES) runtime.failure = OWNERSHIP_FAILED;
+  if (runtime.failure) {
+    runtime.surfaceWakePending = false;
+    clearTimeout(runtime.surfaceWake);
+    runtime.surfaceWake = undefined;
+    runtime.surfaceUnwatch?.();
+    runtime.surfaceUnwatch = undefined;
+  }
   if (!exited && !runtime.failure && runtime.status.requiredAction?.reason === 'setup') return;
   if (exited || runtime.failure) resetTerminalSurface(runtime);
   const { requiredAction: previousAction, ...previousStatus } = runtime.status;
@@ -194,6 +232,10 @@ export function refresh(hub: Hub, runtime: Runtime): Promise<void> {
     .catch(() => pollFailed(hub, runtime))
     .finally(() => {
       if (runtime.tick === tick) runtime.tick = undefined;
+      if (runtime.surfaceWakePending && !runtime.stopped && !hub.closed && !runtime.failure && !runtime.cancelling) {
+        runtime.surfaceWakePending = false;
+        wakeFromSurface(hub, runtime);
+      }
     });
   runtime.tick = tick;
   return tick;

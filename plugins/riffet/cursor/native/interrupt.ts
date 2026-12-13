@@ -2,9 +2,9 @@ import type { NativeStopRequest, NativeTurnTarget } from '@contracts';
 import { AppError, type SurfaceTracker } from '@riffet/plugin-api/kit';
 import type { AgentInterruptOutcome, AgentSessionView, AgentStopOptions, AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
 import type { CursorPort } from '../host-port.js';
-import { clearComposerInput, leaveSubview } from './input-delivery.js';
+import { clearComposerInput, CURSOR_INTERACTION_WATCH_OPTIONS, leaveSubview } from './input-delivery.js';
 import type { CursorLiveStep } from './live.js';
-import { readCursorControl } from './screen.js';
+import { createCursorSurfaceWake, readCursorControl } from './screen.js';
 
 /**
  * How long a stop may take to confirm. It covers the moment after a submit in which Ctrl+C cannot
@@ -98,6 +98,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
       return await port.terminals.interact(id, async control => {
         const binding = await port.terminals.get(id);
         const read = () => readCursorControl(control, binding, tracker);
+        const wake = createCursorSurfaceWake(port.terminals, id, CURSOR_INTERACTION_WATCH_OPTIONS);
         for (;;) {
           // The read after a sleep that crossed the deadline is the final probe: it can confirm
           // idle, and it does not press another key.
@@ -106,7 +107,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
           const parsed = surface?.state;
           if (parsed?.subview && !overdue) {
             await checkBeforeWrite();
-            await leaveSubview(control, read, surface);
+            await leaveSubview(control, read, surface, wake);
             continue;
           }
           if (parsed?.phase === 'idle') {
@@ -135,7 +136,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
                   // leave it for a deliberate retry instead of risking new browser text.
                   clearingPrompt = true;
                   await checkBeforeWrite(true);
-                  const empty = await clearComposerInput(control, read, surface!, () => checkBeforeWrite(true));
+                  const empty = await clearComposerInput(control, read, surface!, () => checkBeforeWrite(true), wake);
                   if (retractingDraft) {
                     if (!empty) throw new AppError('CLI_INTERRUPT_TIMEOUT', 'Could not confirm that the draft was cleared; try again shortly', 409);
                     return confirm('input_retracted');

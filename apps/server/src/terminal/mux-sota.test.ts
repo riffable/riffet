@@ -1,18 +1,26 @@
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import type { TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
+import {
+  SurfaceSession,
+  formatSurfaceTrace,
+  replaySurfaceFrames,
+  stageAndSubmitComposer,
+  type TuiSurfaceProfile,
+} from '../../../../packages/plugin-api/src/kit/index.js';
 import { AppError } from '../errors.js';
 import { registerTerminalRoutes } from '../routes/terminals.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { Store } from '../store.js';
 import { muxExecutable } from './mux-bin.js';
-import { MuxCellGrid, MuxHost } from './mux-host.js';
+import { MuxCellGrid, MuxHost, buildMuxSurfaceFrame, type MuxSurfaceFramePayload } from './mux-host.js';
 import { TerminalService } from './service.js';
 import { splitCompleteUtf8, utf8ToUtf16Length } from './stream.js';
 
@@ -757,6 +765,197 @@ describe.skipIf(!hasMuxBinary)('riffet-mux SOTA end-to-end regressions', () => {
       await cleanup();
     }
   }, 15_000);
+  it('exposes SurfaceFrame v2 modes/surfaceEpoch/rowId and drives SurfaceSession + stageAndSubmitComposer end-to-end', async () => {
+    const script = [
+      'process.stdin.setRawMode(true);',
+      'let draft = "";',
+      'let submitted = false;',
+      'let inPaste = false;',
+      'let buf = "";',
+      'const draw = () => {',
+      '  process.stdout.write("\\x1b[?2026h\\x1b[H\\x1b[2J");',
+      '  process.stdout.write(submitted ? "BUSY\\r\\n" : "IDLE\\r\\n");',
+      '  process.stdout.write("────────────────────\\r\\n");',
+      '  process.stdout.write("❯ " + draft + "\\r\\n");',
+      '  process.stdout.write("────────────────────");',
+      '  process.stdout.write(`\\x1b[3;${3 + draft.length}H\\x1b[?2026l`);',
+      '};',
+      'process.stdin.on("data", chunk => {',
+      '  buf += chunk.toString("utf8");',
+      '  while (buf.length) {',
+      '    if (buf.startsWith("\\x1b[200~")) { inPaste = true; buf = buf.slice(6); continue; }',
+      '    if (buf.startsWith("\\x1b[201~")) { inPaste = false; buf = buf.slice(6); draw(); continue; }',
+      '    if (!inPaste && buf.startsWith("B")) { process.stdout.write("\\x1b[?2004h"); buf = buf.slice(1); draw(); continue; }',
+      '    if (!inPaste && (buf[0] === "\\r" || buf[0] === "\\n")) { submitted = true; draft = ""; buf = buf.slice(1); draw(); continue; }',
+      '    draft += buf[0]; buf = buf.slice(1);',
+      '  }',
+      '  if (!inPaste) draw();',
+      '});',
+      'draw();',
+    ].join(' ');
+
+    const miniProfile: TuiSurfaceProfile = {
+      supportedBuffers: ['normal'],
+      locateComposer(grid) {
+        const rule = '────────────────────';
+        const top = Array.from({ length: grid.rows }, (_, y) => y).find(y => grid.rowText(y) === rule);
+        if (top === undefined || grid.rowText(top + 2) !== rule || grid.cell(0, top + 1)?.char !== '❯') return undefined;
+        return {
+          top, bottom: top + 3, left: 0, right: grid.cols,
+          input: { top: top + 1, bottom: top + 2, left: 2, right: grid.cols },
+          hint: { x: 2, y: top + 1 },
+        };
+      },
+      locateStatus: (grid, composer) => composer.top > 0 ? { left: 0, right: grid.cols, top: 0, bottom: composer.top } : undefined,
+      foreground: (grid, { status }) => (status && grid.rowText(0)?.trim() === 'BUSY') ? 'busy' : 'ready',
+      background: () => 'none',
+    };
+
+    const { service, terminal, cleanup } = await createMuxFixture(script, 40, 8);
+    const session = new SurfaceSession(service, miniProfile);
+    try {
+      await vi.waitFor(async () => {
+        const frame = await service.surfaceFrame(terminal.id, { fresh: true });
+        expect(frame?.grid.plainText()).toContain('IDLE');
+        expect(frame?.modes?.bracketedPaste).toBe(false);
+        expect(typeof frame?.surfaceEpoch).toBe('number');
+        expect(frame?.grid.row(0)?.rowId).toBeTruthy();
+      }, { timeout: 5_000 });
+
+      // 1. requireBracketedPaste refuses before ?2004h is enabled, without calling commitFence.
+      let fenced = 0;
+      const blocked = await service.withInteraction(terminal.id, async control => {
+        const live = await service.get(terminal.id);
+        return stageAndSubmitComposer({
+          control,
+          read: expectedOwnedText => session.read(live, { control, expectedOwnedText }),
+          text: 'hello-surface',
+          requireBracketedPaste: true,
+          commitFence: async () => { fenced += 1; },
+          submit: { mode: 'single' },
+        });
+      });
+      expect(blocked.status).toBe('blocked');
+      if (blocked.status === 'blocked') expect(blocked.reason).toBe('bracketed_paste_disabled');
+      expect(fenced).toBe(0);
+
+      // 1b. Direct host-side atomic paste guard throws PASTE_MODE_INACTIVE even when bypassing TS precheck.
+      await expect(service.withInteraction(terminal.id, control =>
+        control.paste('should-not-write', false, { requireBracketedPaste: true }),
+      )).rejects.toMatchObject({ code: 'PASTE_MODE_INACTIVE' });
+
+      // 1c. Multi-watcher option aggregation merges strongest watch options and restores on unsubscribe.
+      const watchSpy = vi.spyOn(MuxHost.prototype, 'watchSurface');
+      try {
+        const unwatchBg = service.watchSurface(terminal.id, () => undefined, {
+          mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true, watchRowsFromBottom: 4,
+        });
+        const unwatchFast = service.watchSurface(terminal.id, () => undefined, {
+          mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true,
+        });
+        expect(watchSpy).toHaveBeenCalledTimes(2);
+        expect(watchSpy.mock.calls[1]?.[1]).toEqual({
+          mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true,
+        });
+        unwatchFast();
+        expect(watchSpy).toHaveBeenCalledTimes(3);
+        expect(watchSpy.mock.calls[2]?.[1]).toEqual({
+          mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true, watchRowsFromBottom: 4,
+        });
+        unwatchBg();
+      } finally {
+        watchSpy.mockRestore();
+      }
+
+      // 2. Enable ?2004h, then execute event-driven stageAndSubmitComposer end-to-end.
+      await service.sendKeys(terminal.id, ['B']);
+      await vi.waitFor(async () => {
+        const frame = await service.surfaceFrame(terminal.id, { fresh: true });
+        expect(frame?.modes?.bracketedPaste).toBe(true);
+      }, { timeout: 5_000 });
+
+      const submitted = await service.withInteraction(terminal.id, async control => {
+        const live = await service.get(terminal.id);
+        return stageAndSubmitComposer({
+          control,
+          read: expectedOwnedText => session.read(live, { control, expectedOwnedText }),
+          text: 'hello-surface',
+          wake: session.createWake(terminal.id, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 80, deltaOnly: true }),
+          requireBracketedPaste: true,
+          commitFence: async () => { fenced += 1; },
+          submit: {
+            mode: 'single',
+            confirmTimeoutMs: 3_000,
+            isTaken: (_frame, reading) => reading.foreground === 'busy',
+          },
+        });
+      });
+      expect(fenced).toBe(1);
+      expect(submitted.status).toBe('submitted');
+      if (submitted.status === 'submitted') {
+        expect(submitted.enterCount).toBe(1);
+        expect(submitted.reading.foreground).toBe('busy');
+      }
+    } finally {
+      session.dispose();
+      await cleanup();
+    }
+  }, 15_000);
+
+  it('replays a SurfaceTrace deterministically via headless riffet-mux replay --at-actions into SurfaceTracker', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-surface-replay-'));
+    try {
+      const tracePath = join(dir, 'sample.trace.jsonl');
+      const trace = formatSurfaceTrace(
+        { version: 2, width: 30, height: 6 },
+        [
+          [0.01, 'o', '\x1b[?2004hIDLE\r\n────────────────────\r\n❯ \r\n────────────────────\x1b[3;3H'],
+          [0.05, 'p', JSON.stringify({ bytes: 5, lines: 1, bracketed: true })],
+          [0.06, 'o', '\x1b[3;3Hhello\x1b[3;8H'],
+          [0.10, 'k', JSON.stringify(['Enter'])],
+          [0.12, 'o', '\x1b[1;1HBUSY\x1b[3;3H     \x1b[3;3H'],
+        ],
+      );
+      writeFileSync(tracePath, trace, 'utf8');
+
+      const bin = muxExecutable()!;
+      const run1 = execFileSync(bin, ['replay', '--trace', tracePath, '--at-actions'], { encoding: 'utf8' });
+      const run2 = execFileSync(bin, ['replay', '--trace', tracePath, '--at-actions'], { encoding: 'utf8' });
+      expect(run1).toBe(run2);
+
+      const records = run1.trim().split('\n').map(line => JSON.parse(line) as { event: string; frame: MuxSurfaceFramePayload });
+      expect(records.map(r => r.event)).toEqual(['p', 'k', 'end']);
+
+      let frameId = 0;
+      const frames = records.map(r => buildMuxSurfaceFrame('trace-term', 1, r.frame, () => ++frameId)!.frame);
+      const profile: TuiSurfaceProfile = {
+        supportedBuffers: ['normal'],
+        locateComposer(grid) {
+          const rule = '────────────────────';
+          const top = Array.from({ length: grid.rows }, (_, y) => y).find(y => grid.rowText(y) === rule);
+          if (top === undefined || grid.rowText(top + 2) !== rule) return undefined;
+          return {
+            top, bottom: top + 3, left: 0, right: grid.cols,
+            input: { top: top + 1, bottom: top + 2, left: 2, right: grid.cols },
+            hint: { x: 2, y: top + 1 },
+          };
+        },
+        locateStatus: (grid, composer) => ({ left: 0, right: grid.cols, top: 0, bottom: composer.top }),
+        foreground: grid => grid.rowText(0)?.trim() === 'BUSY' ? 'busy' : 'ready',
+        background: () => 'none',
+      };
+
+      const replayed = replaySurfaceFrames(frames, profile, {
+        context: (_f, idx) => ({ nativeTurnOpen: false, ...(idx === 1 ? { expectedOwnedText: 'hello' } : {}) }),
+      });
+      expect(replayed[0]?.reading).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', draft: 'empty' });
+      expect(replayed[1]?.reading).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', draft: 'ownedDraft', draftText: 'hello' });
+      expect(replayed[2]?.reading).toMatchObject({ keyboard: 'main_composer', foreground: 'busy', draft: 'empty' });
+      expect(frames[0]?.modes?.bracketedPaste).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('UTF-8 binary boundary alignment, UTF-16 accounting, and terminal query validation', () => {

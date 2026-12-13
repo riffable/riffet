@@ -10,7 +10,7 @@ import { claudeTasksEntryShown } from '../../adapters/cli/claude-code.js';
 import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { claudePromptKey, claudeSamePrompt, stripPastedContent } from './rows.js';
 import { type ClaudeHookState } from './session-state.js';
-import { string, backendId, asRecord, pause } from './launch.js';
+import { string, backendId, asRecord } from './launch.js';
 import { ComposerDriver, checkSendInterrupt, type PasteBlock, type PendingSend } from './composer.js';
 import { READY_GATE_MS } from './ready-gate.js';
 import { recordCompatSignal } from '../../compat-signals.js';
@@ -340,49 +340,64 @@ export class ClaudeSends {
     report: (reason?: SubmitBlock, frame?: TerminalSurfaceFrame) => void): Promise<void> {
     let deadline = performance.now() + SUBMIT_LATE_TIMEOUT_MS;
     const screenTurnDeadline = performance.now() + RECEIPT_TIMEOUT_MS;
-    while (!this.deps.disposed()) {
-      await pause(SUBMIT_LATE_POLL_MS);
-      checkSendInterrupt(pending);
-      if (pending.received || pending.promptSeen) return;
-      const terminal = await this.deps.host.terminal.get(terminalId);
-      if (terminal.epoch !== epoch || terminal.state !== 'running') {
-        throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code terminal changed before confirming the paste', 409);
-      }
-      const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
-      const block = check(frame, terminal);
-      const now = performance.now();
-      // A terminal prompt or task notification can start between our send fence and the actual
-      // paste. Keep the same draft and fence until that turn ends; Enter during it may absorb
-      // the text and render another user row. With only screen evidence the wait stays bounded.
-      if (this.deps.state().mainTurn.kind !== 'idle' || (block === 'foreground_busy' && now < screenTurnDeadline)) {
-        deadline = now + SUBMIT_LATE_TIMEOUT_MS;
-      }
-      if (block) {
-        report();
-        if (now >= deadline) break;
-        continue;
-      }
-      if (now > deadline) break;
-      const entered = await this.deps.host.withSessionLock(this.deps.session().id, async () => {
+    const wake = this.deps.surfaceReader.createWake(terminalId, { mode: 'sync_or_quiet', quietMs: 40, maxIntervalMs: 200, deltaOnly: true });
+    let woken: (() => void) | undefined;
+    let missed = false;
+    const stopWake = wake?.(() => { if (woken) woken(); else missed = true; });
+    const waitNext = () => new Promise<void>(resolvePause => {
+      if (missed) { missed = false; resolvePause(); return; }
+      const done = () => { clearTimeout(timer); woken = undefined; resolvePause(); };
+      const timer = setTimeout(done, SUBMIT_LATE_POLL_MS);
+      timer.unref?.();
+      woken = done;
+    });
+    try {
+      while (!this.deps.disposed()) {
+        await waitNext();
         checkSendInterrupt(pending);
-        const session = this.deps.host.getSession(this.deps.session().id);
-        const info = await this.deps.host.terminal.get(terminalId);
-        if (this.deps.disposed() || session.nativeSessionId !== this.deps.nativeSessionId || session.terminalId !== terminalId
-          || info.epoch !== epoch || info.state !== 'running') {
+        if (pending.received || pending.promptSeen) return;
+        const terminal = await this.deps.host.terminal.get(terminalId);
+        if (terminal.epoch !== epoch || terminal.state !== 'running') {
           throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code terminal changed before confirming the paste', 409);
         }
-        return this.deps.host.terminal.withInteraction(terminalId, control =>
-          this.deps.composer.submitVisiblePaste(control, info, pending, candidate =>
-            performance.now() <= deadline && !check(candidate, info)));
-      }).catch(error => {
-        if (error instanceof AppError && error.code === 'TERMINAL_INTERACTION_BUSY') {
-          report('interaction_busy', frame);
-          return false;
+        const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
+        const block = check(frame, terminal);
+        const now = performance.now();
+        // A terminal prompt or task notification can start between our send fence and the actual
+        // paste. Keep the same draft and fence until that turn ends; Enter during it may absorb
+        // the text and render another user row. With only screen evidence the wait stays bounded.
+        if (this.deps.state().mainTurn.kind !== 'idle' || (block === 'foreground_busy' && now < screenTurnDeadline)) {
+          deadline = now + SUBMIT_LATE_TIMEOUT_MS;
         }
-        throw error;
-      });
-      if (entered || pending.received || pending.promptSeen) return;
-      report();
+        if (block) {
+          report();
+          if (now >= deadline) break;
+          continue;
+        }
+        if (now > deadline) break;
+        const entered = await this.deps.host.withSessionLock(this.deps.session().id, async () => {
+          checkSendInterrupt(pending);
+          const session = this.deps.host.getSession(this.deps.session().id);
+          const info = await this.deps.host.terminal.get(terminalId);
+          if (this.deps.disposed() || session.nativeSessionId !== this.deps.nativeSessionId || session.terminalId !== terminalId
+            || info.epoch !== epoch || info.state !== 'running') {
+            throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code terminal changed before confirming the paste', 409);
+          }
+          return this.deps.host.terminal.withInteraction(terminalId, control =>
+            this.deps.composer.submitVisiblePaste(control, info, pending, candidate =>
+              performance.now() <= deadline && !check(candidate, info)));
+        }).catch(error => {
+          if (error instanceof AppError && error.code === 'TERMINAL_INTERACTION_BUSY') {
+            report('interaction_busy', frame);
+            return false;
+          }
+          throw error;
+        });
+        if (entered || pending.received || pending.promptSeen) return;
+        report();
+      }
+    } finally {
+      stopWake?.();
     }
     throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code has not confirmed the message was submitted', 409);
   }

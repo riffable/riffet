@@ -30,6 +30,7 @@ import type {
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
 import type { SurfaceReading } from './kit/surface.js';
 import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
+import type { SurfaceWatchOptions } from './kit/surface-session.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 
 export const AGENT_PROTOCOL_VERSION = 1;
@@ -829,9 +830,9 @@ export interface AgentTerminalControl {
   /** `styled` keeps the SGR sequences, for a focus a TUI draws only as styling. */
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
   /** Captures a fresh pane surface while the interaction holds the terminal. */
-  surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
-  keys(keys: string[]): Promise<void>;
-  paste(text: string, submit: boolean): Promise<void>;
+  surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
+  keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
+  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
 }
 
 /**
@@ -867,7 +868,11 @@ export interface AgentTerminals {
   /** Requests SGR when the host supports styled string captures. */
   screen(terminalId: string, options?: { fresh?: boolean; styled?: boolean }): Promise<string | undefined>;
   /** Captures pane geometry and cells together. Set `fresh` to bypass the completed frame cache. */
-  surfaceFrame?(terminalId: string, options?: { fresh?: boolean }): Promise<TerminalSurfaceFrame | undefined>;
+  surfaceFrame?(terminalId: string, options?: { fresh?: boolean; overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
+  /** Subscribes to event-driven terminal surface frames (e.g. `?2026` sync frames or quiet settles). Returns how to stop. */
+  watchSurface?(terminalId: string, listener: (frame: TerminalSurfaceFrame, reason?: string) => void, options?: SurfaceWatchOptions): () => void;
+  /** True when `watchSurface` for this terminal is backed by live host pushes (false on legacy tmux). */
+  supportsSurfaceWatch?(terminalId: string): boolean;
   paste(terminalId: string, text: string, submit: boolean): Promise<void>;
   sendKeys(terminalId: string, keys: string[]): Promise<void>;
   stop(terminalId: string): Promise<void>;

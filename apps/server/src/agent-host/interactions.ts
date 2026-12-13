@@ -8,13 +8,13 @@ import { matchesOtherValue, parseDialog, type DialogScreen } from './interaction
 
 type Control = Parameters<Parameters<TerminalService['withInteraction']>[1]>[0];
 /** The part of the terminal service that reads and answers dialogs. */
-export type DialogTerminal = Pick<TerminalService, 'get' | 'screen' | 'withInteraction'> & Partial<Pick<TerminalService, 'surfaceFrame'>>;
+export type DialogTerminal = Pick<TerminalService, 'get' | 'screen' | 'withInteraction'> & Partial<Pick<TerminalService, 'surfaceFrame' | 'watchSurface' | 'supportsSurfaceWatch'>>;
 /** Re-evaluated at the mutation boundary; protocol/policy changes do not take the terminal lock. */
 export type NativeInteractionGuard = (interaction: NativeInteraction) => boolean | Promise<boolean>;
 export type ScreenAnswerFollowup = (screen: string, terminal: TerminalInfo) => NativeInteractionResult | undefined;
 /** The feedback box Cursor opens after "Skip & tell the agent what to do instead"; Enter with nothing typed skips. */
 const CURSOR_FEEDBACK_PROMPT = /^\s*→\s*Tell the agent what to do instead\b/m;
-const pause = () => new Promise<void>(resolve => setTimeout(resolve, 40));
+const pause = (waitWake?: () => Promise<void>) => waitWake ? waitWake() : new Promise<void>(resolve => setTimeout(resolve, 40));
 const stale = () => new AppError('NATIVE_INTERACTION_STALE', 'The CLI prompt changed; sync and try again', 409);
 
 export interface NativeInteractionsOptions {
@@ -132,8 +132,29 @@ export class NativeInteractions {
 
   private async execute(terminalId: string, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup, release?: () => boolean): Promise<NativeInteractionResult> {
     return this.terminal.withInteraction(terminalId, async control => {
+      let unwatch: (() => void) | undefined;
       this.active.add(terminalId);
       try {
+        let wakeResolve: (() => void) | undefined;
+        let missed = false;
+        const pushBacked = Boolean(this.terminal.watchSurface && (this.terminal.supportsSurfaceWatch?.(terminalId) ?? true));
+        if (pushBacked) {
+          unwatch = this.terminal.watchSurface!(terminalId, () => {
+            if (wakeResolve) wakeResolve();
+            else missed = true;
+          }, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true });
+        }
+        const waitStep = (): Promise<void> => new Promise<void>(resolve => {
+          if (missed) { missed = false; resolve(); return; }
+          const done = () => {
+            clearTimeout(timer);
+            if (wakeResolve === done) wakeResolve = undefined;
+            resolve();
+          };
+          const timer = setTimeout(done, 40);
+          timer.unref?.();
+          wakeResolve = done;
+        });
         const info = await this.terminal.get(terminalId);
         let current = await this.read(await this.captureScreen(info, control), info);
         if (!current || current.interaction.id !== input.interactionId || current.interaction.revision !== input.revision) throw stale();
@@ -147,16 +168,17 @@ export class NativeInteractions {
           // matching screen alone cannot endorse automation after the driver revoked its policy.
           if (guard && !(await guard(current!.interaction))) throw stale();
           wrote = true;
+          missed = false;
           await operation();
         };
-        const readSame = () => this.changed(control, info, identity, () => true);
+        const readSame = () => this.changed(control, info, identity, () => true, waitStep, pushBacked);
         const move = async (target: number) => {
           for (let count = 0; count < 110; count++) {
             current = await readSame();
             if (current.focus === target) return;
             const before = current.focus;
             await write(() => control.keys([before < target ? 'Down' : 'Up']));
-            current = await this.changed(control, info, identity, item => item.focus !== before);
+            current = await this.changed(control, info, identity, item => item.focus !== before, waitStep, pushBacked);
           }
           throw stale();
         };
@@ -182,7 +204,7 @@ export class NativeInteractions {
               await move(index);
               const before = current.rows[index]!.selected;
               await write(() => control.keys(['Space']));
-              current = await this.changed(control, info, identity, item => item.rows[index]?.selected !== before);
+              current = await this.changed(control, info, identity, item => item.rows[index]?.selected !== before, waitStep, pushBacked);
             }
             current = await readSame();
             const otherIndex = current.rows.findIndex(row => row.other);
@@ -195,15 +217,15 @@ export class NativeInteractions {
               // to discard the entire paste.
               if (current.interaction.otherValue) {
                 await write(() => control.keys(['End']));
-                await pause();
+                await pause(waitStep);
                 current = await readSame();
                 if (current.interaction.otherValue) {
                   await write(() => control.keys(['C-u']));
-                  current = await this.changed(control, info, identity, item => !item.interaction.otherValue);
+                  current = await this.changed(control, info, identity, item => !item.interaction.otherValue, waitStep, pushBacked);
                 }
               }
               await write(() => control.paste(other, false));
-              current = await this.changed(control, info, identity, item => matchesOtherValue(item, other) && item.interaction.otherSelected === true);
+              current = await this.changed(control, info, identity, item => matchesOtherValue(item, other) && item.interaction.otherSelected === true, waitStep, pushBacked);
             }
             current = await readSame();
             if (current.interaction.options.some(option => option.selected !== selected.has(option.id)) || (other ? !matchesOtherValue(current, other) || !current.interaction.otherSelected : current.interaction.otherSelected)) throw stale();
@@ -222,10 +244,13 @@ export class NativeInteractions {
           const key = input.action === 'previous' ? (inOther ? 'BTab' : 'Left') : input.action === 'next' ? (inOther ? 'Tab' : 'Right') : input.action === 'skip' ? 'Escape' : 'Enter';
           await write(() => control.keys([key]));
           // A driver can recognize its own next page and require a real prompt to close the dialog.
-          // Allow a few redraws: a wizard can briefly draw the composer between its pages.
-          let gone = 0, feedbackSent = false;
-          for (let attempt = 0; attempt < 50; attempt++) {
-            await pause();
+          // Bound both total wait and debounce by wall-clock time so fast `watchSurface` pushes
+          // cannot truncate the 2 s timeout or collapse the 200 ms inter-page flicker guard.
+          let gone = 0, goneSince = 0, feedbackSent = false;
+          const confirmDeadline = Date.now() + 2_000;
+          const maxAttempts = pushBacked ? 250 : 50;
+          for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            await pause(waitStep);
             const screen = await this.captureScreen(info, control);
             const next = await this.read(screen, info);
             if (next && next.interaction.id !== identity) {
@@ -233,11 +258,19 @@ export class NativeInteractions {
               return { status: 'uncertain' };
             }
             if (!next && screen !== undefined) {
+              const now = Date.now();
               if (followup) {
                 const result = followup(screen, info);
                 if (result && result.status !== 'completed') return result;
-                gone = result ? gone + 1 : 0;
-                if (gone >= 5) return result!;
+                if (result) {
+                  if (gone === 0) goneSince = now;
+                  gone += 1;
+                } else {
+                  gone = 0;
+                  goneSince = 0;
+                }
+                if (gone >= 5 && (!pushBacked || now - goneSince >= 200)) return result!;
+                if (pushBacked && now >= confirmDeadline) break;
                 continue;
               }
               if (cursorApproval) {
@@ -247,32 +280,51 @@ export class NativeInteractions {
                   continue;
                 }
                 if (!hasCursorApprovalTitle(screen) && this.options.settledScreen?.(screen)) return { status: 'completed' };
+                if (pushBacked && now >= confirmDeadline) break;
                 continue;
               }
-              gone = screen.split('\n').some(line => line.trim()) ? gone + 1 : 0;
-              if (gone >= 5 || this.options.settledScreen?.(screen)) return { status: 'completed' };
+              if (screen.split('\n').some(line => line.trim())) {
+                if (gone === 0) goneSince = now;
+                gone += 1;
+              } else {
+                gone = 0;
+                goneSince = 0;
+              }
+              if ((gone >= 5 && (!pushBacked || now - goneSince >= 200)) || this.options.settledScreen?.(screen)) return { status: 'completed' };
             } else {
               gone = 0;
+              goneSince = 0;
             }
+            if (pushBacked && Date.now() >= confirmDeadline) break;
           }
           return { status: 'uncertain', interaction: (await this.currentFromControl(control, info))?.interaction, message: 'CLI 尚未确认完成。若在最后一题，请检查前面的题目是否都已回答；同步状态后继续，或查看终端。' };
         } catch (error) {
           if (!wrote) throw error;
           return { status: 'uncertain', message: '交互途中 CLI 状态发生变化，已停止继续输入。请同步当前状态或查看终端，不要重复提交。' };
         }
-      } finally { this.active.delete(terminalId); }
+      } finally {
+        unwatch?.();
+        this.active.delete(terminalId);
+      }
     });
   }
 
   private async currentFromControl(control: Control, info: TerminalInfo) { return this.read(await this.captureScreen(info, control), info); }
 
-  private async changed(control: Control, info: TerminalInfo, identity: string, predicate: (screen: DialogScreen) => boolean): Promise<DialogScreen> {
-    for (let attempt = 0; attempt < 40; attempt++) {
+  private async changed(control: Control, info: TerminalInfo, identity: string, predicate: (screen: DialogScreen) => boolean, waitStep?: () => Promise<void>, pushBacked = false): Promise<DialogScreen> {
+    const deadline = Date.now() + 1_600;
+    const maxAttempts = pushBacked ? 200 : 40;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const parsed = await this.read(await this.captureScreen(info, control), info);
-      if (!parsed) { await pause(); continue; }
+      if (!parsed) {
+        if (pushBacked && Date.now() >= deadline) break;
+        await pause(waitStep);
+        continue;
+      }
       if (parsed.interaction.id !== identity) throw stale();
       if (predicate(parsed)) return parsed;
-      await pause();
+      if (pushBacked && Date.now() >= deadline) break;
+      await pause(waitStep);
     }
     throw new AppError('NATIVE_INTERACTION_UNCONFIRMED', 'The CLI did not confirm the selection change; sync the status', 409);
   }

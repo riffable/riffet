@@ -1,3 +1,4 @@
+import { TERMINAL_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type {
   Cell,
   CellColor,
@@ -6,6 +7,7 @@ import type {
   CellStyle,
   CellStyleRun,
   TerminalSurfaceFrame,
+  TerminalSurfaceModes,
 } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { surfaceFrameTiming, terminalName, type TerminalRuntime } from './shared.js';
 
@@ -64,6 +66,13 @@ export interface MuxWireRow {
   dirty?: boolean;
 }
 
+export interface MuxWireSurfaceModes {
+  bracketedPaste?: boolean;
+  applicationCursor?: boolean;
+  focusReporting?: boolean;
+  kittyKeyboardFlags?: number;
+}
+
 export interface MuxSurfaceFramePayload {
   paneId?: string;
   cols: number;
@@ -75,6 +84,7 @@ export interface MuxSurfaceFramePayload {
   alternateScreen: boolean;
   paneDead: boolean;
   outputRevision?: number;
+  surfaceEpoch?: number;
   capturedAtMs?: number;
   lastOutputAtMs?: number;
   quietMs?: number;
@@ -85,6 +95,7 @@ export interface MuxSurfaceFramePayload {
   delta?: boolean;
   passwordInput?: boolean;
   cursorVisualStyle?: 'bar' | 'block' | 'underline' | 'block_hollow';
+  modes?: MuxWireSurfaceModes;
   overscanAbove?: number;
   overscanBelow?: number;
   rowsData: readonly MuxWireRow[];
@@ -217,6 +228,8 @@ interface StoredMuxRow {
   readonly runs: readonly CellStyleRun[];
   readonly softWrapped: boolean;
   readonly geometryUnknown: boolean;
+  readonly rowId?: string;
+  readonly dirty?: boolean;
 }
 
 const FROM_STORED_ROWS = Symbol('MuxCellGrid.fromStoredRows');
@@ -296,6 +309,8 @@ export function buildStoredRow(wire: MuxWireRow, frameCols: number): StoredMuxRo
     runs,
     softWrapped: Boolean(wire.softWrapped),
     geometryUnknown: Boolean(wire.geometryUnknown),
+    ...(typeof wire.rowId === 'string' && wire.rowId.length > 0 ? { rowId: wire.rowId } : {}),
+    ...(typeof wire.dirty === 'boolean' ? { dirty: wire.dirty } : {}),
   });
 }
 
@@ -325,6 +340,8 @@ export function partitionMuxRows(
           text: wireRow.text ?? '',
           ...(wireRow.softWrapped ? { softWrapped: true } : {}),
           ...(wireRow.geometryUnknown ? { geometryUnknown: true } : {}),
+          ...(typeof wireRow.rowId === 'string' && wireRow.rowId.length > 0 ? { rowId: wireRow.rowId } : {}),
+          ...(typeof wireRow.dirty === 'boolean' ? { dirty: wireRow.dirty } : {}),
         }),
       });
     } else if (vy < payload.rows) {
@@ -406,6 +423,8 @@ export class MuxCellGrid implements CellGrid {
       text: stored.text,
       ...(stored.softWrapped ? { softWrapped: true } : {}),
       ...(stored.geometryUnknown ? { geometryUnknown: true } : {}),
+      ...(stored.rowId !== undefined ? { rowId: stored.rowId } : {}),
+      ...(stored.dirty !== undefined ? { dirty: stored.dirty } : {}),
     });
   }
 
@@ -476,6 +495,18 @@ export function validatePayloadGeometry(payload: MuxSurfaceFramePayload): { cols
   return { cols, rows, cursorX, cursorY };
 }
 
+function normalizeSurfaceModes(wire: MuxWireSurfaceModes | undefined): TerminalSurfaceModes | undefined {
+  if (!wire || typeof wire !== 'object') return undefined;
+  return Object.freeze({
+    bracketedPaste: Boolean(wire.bracketedPaste),
+    applicationCursor: Boolean(wire.applicationCursor),
+    focusReporting: Boolean(wire.focusReporting),
+    kittyKeyboardFlags: typeof wire.kittyKeyboardFlags === 'number' && Number.isFinite(wire.kittyKeyboardFlags)
+      ? Math.max(0, Math.trunc(wire.kittyKeyboardFlags))
+      : 0,
+  });
+}
+
 export function assembleMuxSurfaceFrame(
   terminalId: string,
   epoch: number,
@@ -513,6 +544,7 @@ export function assembleMuxSurfaceFrame(
     ...(quietMs !== undefined ? { quietMs } : {}),
     coverage: 'continuous' as const,
   };
+  const modes = normalizeSurfaceModes(payload.modes);
   const paneId = payload.paneId?.trim() || runtime?.pane || `mux:${terminalName(terminalId)}`;
   const frame: TerminalSurfaceFrame = Object.freeze({
     terminalId,
@@ -521,6 +553,8 @@ export function assembleMuxSurfaceFrame(
     ...(runtime ? { streamId: runtime.streamId } : {}),
     frameId: nextFrameId(),
     ...timing,
+    ...(typeof payload.surfaceEpoch === 'number' && Number.isFinite(payload.surfaceEpoch) ? { surfaceEpoch: Math.trunc(payload.surfaceEpoch) } : {}),
+    ...(typeof payload.syncActive === 'boolean' ? { syncActive: payload.syncActive } : {}),
     cols,
     rows,
     cursorX,
@@ -533,6 +567,7 @@ export function assembleMuxSurfaceFrame(
     ...(payload.dirty !== undefined ? { dirty: payload.dirty } : {}),
     ...(payload.passwordInput !== undefined ? { passwordInput: Boolean(payload.passwordInput) } : {}),
     ...(payload.cursorVisualStyle !== undefined ? { cursorVisualStyle: payload.cursorVisualStyle } : {}),
+    ...(modes !== undefined ? { modes } : {}),
     ...(typeof payload.overscanAbove === 'number' && Number.isFinite(payload.overscanAbove) ? { overscanAbove: payload.overscanAbove } : {}),
     ...(typeof payload.overscanBelow === 'number' && Number.isFinite(payload.overscanBelow) ? { overscanBelow: payload.overscanBelow } : {}),
     ...(overscanAboveRows && overscanAboveRows.length > 0 ? { overscanAboveRows } : {}),
@@ -561,4 +596,285 @@ export function buildMuxSurfaceFrame(
     viewportRows,
   );
   return assembleMuxSurfaceFrame(terminalId, epoch, payload, geometry, grid, overscanAboveRows, nextFrameId, runtime);
+}
+
+export interface MuxSurfaceWatchConfig {
+  mode?: 'sync_or_quiet' | 'sync_only' | 'quiet_only';
+  quietMs?: number;
+  maxIntervalMs?: number;
+  deltaOnly?: boolean;
+  overscanAbove?: number;
+  overscanBelow?: number;
+  watchRowsFromBottom?: number;
+}
+
+/**
+ * Merges multiple concurrent `watchSurface` subscriptions on one terminal into the strongest
+ * shared watch profile so no watcher loses frames, latency, or viewport coverage.
+ */
+export function aggregateMuxWatchOptions(
+  listeners: Iterable<{ options?: MuxSurfaceWatchConfig }>,
+): MuxSurfaceWatchConfig | undefined {
+  let hasAnyOptions = false;
+  let mode: MuxSurfaceWatchConfig['mode'];
+  let quietMs: number | undefined;
+  let maxIntervalMs: number | undefined;
+  let overscanAbove = 0;
+  let overscanBelow = 0;
+  let allWantDelta = true;
+  let sawDeltaTrue = false;
+  let anyFullViewport = false;
+  let maxRoi = 0;
+
+  for (const { options } of listeners) {
+    if (!options) {
+      anyFullViewport = true;
+      allWantDelta = false;
+      mode = 'sync_or_quiet';
+      continue;
+    }
+    hasAnyOptions = true;
+    const m = options.mode ?? 'sync_or_quiet';
+    if (!mode) mode = m;
+    else if (mode !== m) mode = 'sync_or_quiet';
+
+    if (typeof options.quietMs === 'number' && Number.isFinite(options.quietMs)) {
+      quietMs = quietMs === undefined ? options.quietMs : Math.min(quietMs, options.quietMs);
+    }
+    if (typeof options.maxIntervalMs === 'number' && Number.isFinite(options.maxIntervalMs)) {
+      maxIntervalMs = maxIntervalMs === undefined ? options.maxIntervalMs : Math.min(maxIntervalMs, options.maxIntervalMs);
+    }
+    if (typeof options.overscanAbove === 'number' && options.overscanAbove > 0) {
+      overscanAbove = Math.max(overscanAbove, options.overscanAbove);
+    }
+    if (typeof options.overscanBelow === 'number' && options.overscanBelow > 0) {
+      overscanBelow = Math.max(overscanBelow, options.overscanBelow);
+    }
+    if (options.deltaOnly === true) sawDeltaTrue = true;
+    else allWantDelta = false;
+
+    if (typeof options.watchRowsFromBottom === 'number' && options.watchRowsFromBottom > 0) {
+      maxRoi = Math.max(maxRoi, options.watchRowsFromBottom);
+    } else {
+      anyFullViewport = true;
+    }
+  }
+
+  if (!hasAnyOptions) return undefined;
+  const hasOverscan = overscanAbove > 0 || overscanBelow > 0;
+  const out: MuxSurfaceWatchConfig = {};
+  if (mode !== undefined) out.mode = mode;
+  if (quietMs !== undefined) out.quietMs = quietMs;
+  if (maxIntervalMs !== undefined) out.maxIntervalMs = maxIntervalMs;
+  if (hasOverscan) {
+    out.deltaOnly = false;
+    if (overscanAbove > 0) out.overscanAbove = overscanAbove;
+    if (overscanBelow > 0) out.overscanBelow = overscanBelow;
+  } else if (sawDeltaTrue && allWantDelta) {
+    out.deltaOnly = true;
+  } else if (!allWantDelta) {
+    out.deltaOnly = false;
+  }
+  if (!anyFullViewport && maxRoi > 0) {
+    out.watchRowsFromBottom = maxRoi;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export interface CachedMuxSurface {
+  readonly epoch: number;
+  readonly outputRevision?: number;
+  readonly surfaceEpoch?: number;
+  readonly syncActive?: boolean;
+  readonly cols: number;
+  readonly rows: number;
+  readonly paneId: string;
+  readonly cursorX: number;
+  readonly cursorY: number;
+  readonly cursorVisible: boolean;
+  readonly alternateScreen: boolean;
+  readonly paneDead: boolean;
+  readonly lastOutputAt?: number;
+  readonly styleAvailable: boolean;
+  readonly passwordInput?: boolean;
+  readonly cursorVisualStyle?: 'bar' | 'block' | 'underline' | 'block_hollow';
+  readonly modes?: TerminalSurfaceModes;
+  readonly grid: MuxCellGrid;
+}
+
+/** Bounded LRU baseline cache for zero-copy incremental `riffet-mux` surface frame merges. */
+export class MuxSurfaceBaselineCache {
+  private readonly entries = new Map<string, CachedMuxSurface>();
+
+  get(terminalId: string): CachedMuxSurface | undefined {
+    const entry = this.entries.get(terminalId);
+    if (!entry) return undefined;
+    this.entries.delete(terminalId);
+    this.entries.set(terminalId, entry);
+    return entry;
+  }
+
+  set(terminalId: string, entry: CachedMuxSurface): void {
+    this.entries.delete(terminalId);
+    while (this.entries.size >= TERMINAL_BUDGET.surfaceCachedFrames) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+    this.entries.set(terminalId, entry);
+  }
+
+  delete(terminalId: string): void {
+    this.entries.delete(terminalId);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  applyPayload(
+    terminalId: string,
+    epoch: number,
+    payload: MuxSurfaceFramePayload,
+    nextFrameId: () => number,
+    runtime?: TerminalRuntime,
+    forceFull?: boolean,
+  ): { frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined {
+    const geometry = validatePayloadGeometry(payload);
+    if (!geometry) return undefined;
+    const { cols, rows } = geometry;
+    const hasOverscan = (payload.overscanAbove ?? 0) > 0
+      || (payload.overscanBelow ?? 0) > 0
+      || payload.rowsData.some(row => typeof row.viewportY === 'number' && (row.viewportY < 0 || row.viewportY >= rows));
+    const prev = !hasOverscan && !forceFull ? this.get(terminalId) : undefined;
+    const prevMatches = prev !== undefined
+      && prev.epoch === epoch
+      && prev.cols === cols
+      && prev.rows === rows
+      && prev.alternateScreen === Boolean(payload.alternateScreen);
+
+    let grid: MuxCellGrid;
+    let overscanAboveRows: readonly CellGridRow[] | undefined;
+
+    if (payload.delta === true) {
+      if (!prevMatches || hasOverscan) return undefined;
+      if (payload.dirty === 'none' && payload.rowsData.length === 0) {
+        grid = prev.grid;
+      } else {
+        const merged = [...prev.grid.storedRows()];
+        for (const wireRow of payload.rowsData) {
+          const vy = wireRow.viewportY;
+          if (typeof vy === 'number' && Number.isInteger(vy) && vy >= 0 && vy < rows) {
+            merged[vy] = buildStoredRow(wireRow, cols);
+          }
+        }
+        grid = MuxCellGrid.fromStoredRows(
+          cols,
+          rows,
+          payload.styleAvailable ?? prev.styleAvailable,
+          Boolean(payload.truncated),
+          merged,
+        );
+      }
+    } else {
+      const partitioned = partitionMuxRows(payload);
+      overscanAboveRows = partitioned.overscanAboveRows;
+      grid = MuxCellGrid.fromStoredRows(
+        cols,
+        rows,
+        payload.styleAvailable ?? true,
+        Boolean(payload.truncated),
+        partitioned.viewportRows,
+      );
+    }
+
+    const built = assembleMuxSurfaceFrame(
+      terminalId,
+      epoch,
+      payload,
+      geometry,
+      grid,
+      overscanAboveRows,
+      nextFrameId,
+      runtime,
+    );
+
+    if (!hasOverscan) {
+      this.set(terminalId, {
+        epoch,
+        ...(built.frame.outputRevision !== undefined ? { outputRevision: built.frame.outputRevision } : {}),
+        ...(built.frame.surfaceEpoch !== undefined ? { surfaceEpoch: built.frame.surfaceEpoch } : {}),
+        ...(built.frame.syncActive !== undefined ? { syncActive: built.frame.syncActive } : {}),
+        cols,
+        rows,
+        paneId: built.frame.paneId,
+        cursorX: built.frame.cursorX,
+        cursorY: built.frame.cursorY,
+        cursorVisible: built.frame.cursorVisible,
+        alternateScreen: built.frame.alternateScreen,
+        paneDead: built.frame.paneDead,
+        ...(built.frame.lastOutputAt !== undefined ? { lastOutputAt: built.frame.lastOutputAt } : {}),
+        styleAvailable: grid.styleAvailable,
+        ...(built.frame.passwordInput !== undefined ? { passwordInput: built.frame.passwordInput } : {}),
+        ...(built.frame.cursorVisualStyle !== undefined ? { cursorVisualStyle: built.frame.cursorVisualStyle } : {}),
+        ...(built.frame.modes !== undefined ? { modes: built.frame.modes } : {}),
+        grid,
+      });
+    }
+
+    return built;
+  }
+
+  reuseUnchanged(
+    terminalId: string,
+    epoch: number,
+    prev: CachedMuxSurface,
+    outputRevision: number | undefined,
+    quietMs: number | undefined,
+    surfaceEpoch: number | undefined,
+    nextFrameId: () => number,
+    runtime?: TerminalRuntime,
+  ): { frame: TerminalSurfaceFrame; raw: readonly string[] } {
+    const rev = typeof outputRevision === 'number' && Number.isFinite(outputRevision)
+      ? outputRevision
+      : prev.outputRevision;
+    const resolvedSurfaceEpoch = typeof surfaceEpoch === 'number' && Number.isFinite(surfaceEpoch)
+      ? Math.trunc(surfaceEpoch)
+      : prev.surfaceEpoch;
+    const resolvedQuietMs = typeof quietMs === 'number' && Number.isFinite(quietMs)
+      ? Math.max(0, quietMs)
+      : undefined;
+    const frame: TerminalSurfaceFrame = Object.freeze({
+      terminalId,
+      paneId: prev.paneId,
+      epoch,
+      ...(runtime ? { streamId: runtime.streamId } : {}),
+      frameId: nextFrameId(),
+      capturedAt: Date.now(),
+      ...(rev !== undefined ? { outputRevision: rev } : {}),
+      ...(resolvedSurfaceEpoch !== undefined ? { surfaceEpoch: resolvedSurfaceEpoch } : {}),
+      ...(prev.syncActive !== undefined ? { syncActive: prev.syncActive } : {}),
+      ...(prev.lastOutputAt !== undefined ? { lastOutputAt: prev.lastOutputAt } : {}),
+      ...(resolvedQuietMs !== undefined ? { quietMs: resolvedQuietMs } : {}),
+      coverage: 'continuous' as const,
+      cols: prev.cols,
+      rows: prev.rows,
+      cursorX: prev.cursorX,
+      cursorY: prev.cursorY,
+      cursorVisible: prev.cursorVisible,
+      alternateScreen: prev.alternateScreen,
+      paneInMode: false,
+      paneDead: prev.paneDead,
+      ...(prev.grid.truncated ? { truncated: true } : {}),
+      dirty: 'none' as const,
+      ...(prev.passwordInput !== undefined ? { passwordInput: prev.passwordInput } : {}),
+      ...(prev.cursorVisualStyle !== undefined ? { cursorVisualStyle: prev.cursorVisualStyle } : {}),
+      ...(prev.modes !== undefined ? { modes: prev.modes } : {}),
+      grid: prev.grid,
+    });
+    if (this.entries.get(terminalId) === prev) {
+      this.set(terminalId, prev);
+    }
+    return { frame, raw: prev.grid.storedRows().map(row => row.text) };
+  }
 }

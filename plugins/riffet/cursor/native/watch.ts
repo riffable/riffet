@@ -109,6 +109,13 @@ export class Watch {
   /** The deadline and diagnostic edge of the current unresolved surface. */
   surfaceUnknownSince: number | undefined;
   surfaceDriftReported = false;
+  /** Event-driven surface watch unsubscribe handle and the terminal it is bound to. */
+  surfaceUnwatch?: () => void;
+  surfaceTerminalId?: string;
+  /** A surface change arrived while a tick was already running, so schedule a throttled follow-up tick. */
+  surfaceDirty = false;
+  /** True while `timer` holds an early surface-triggered wake instead of the full poll interval. */
+  surfaceWakeScheduled = false;
   /** Whether the followed chat store decoded. */
   transcript: 'ok' | 'unavailable' | 'unparsed' | undefined;
   readonly subagents = new Map<string, SubagentWatch>();
@@ -176,9 +183,19 @@ export class Watch {
     }
   }
 
+  detachSurfaceWatch(): void {
+    const unwatch = this.surfaceUnwatch;
+    this.surfaceUnwatch = undefined;
+    this.surfaceTerminalId = undefined;
+    this.surfaceDirty = false;
+    this.surfaceWakeScheduled = false;
+    try { unwatch?.(); } catch { /* best-effort unsubscribe */ }
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.detachSurfaceWatch();
     if (this.timer) clearTimeout(this.timer);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.chat?.close();

@@ -600,3 +600,67 @@ describe('NativeService.interrupt', () => {
     expect(cli.keys).toEqual([]);
   }, 10_000);
 });
+
+describe('watchSurface event wake', () => {
+  it('wakes a watched session early on surface changes, coalesces bursts, and unsubscribes on dispose', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli, { pollMs: 60_000 });
+    let surfaceListener: ((frame: ReturnType<typeof surfaceFrameFromString>, reason?: string) => void) | undefined;
+    const unwatch = vi.fn(() => { surfaceListener = undefined; });
+    host.terminals.watchSurface = vi.fn((_terminalId, listener) => {
+      surfaceListener = listener;
+      return unwatch;
+    });
+    const statuses: string[] = [];
+    const unsubscribe = service.subscribe(session.id, message => {
+      if (message.type === 'status') statuses.push(message.status.phase);
+    });
+    try {
+      await settlePhase(service, 'idle');
+      expect(host.terminals.watchSurface).toHaveBeenCalledTimes(1);
+      expect(surfaceListener).toBeDefined();
+
+      // Transition pane to busy and emit a burst of surface events well before the 60 s poll interval.
+      cli.submit('long task');
+      const frame = surfaceFrameFromString(cli.screen(), { terminalId: session.terminalId, epoch: 1, styleAvailable: false });
+      const started = Date.now();
+      surfaceListener!(frame, 'sync');
+      surfaceListener!(frame, 'sync');
+      surfaceListener!(frame, 'sync');
+      await settlePhase(service, 'busy');
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(statuses).toContain('busy');
+    } finally {
+      unsubscribe();
+      service.dispose(session.id);
+    }
+    expect(unwatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('wakes waitForPrompt via watchSurface as soon as a booting CLI draws its prompt and cleans up', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    let booting = true;
+    host.screen = () => (booting ? '  starting cursor-agent…' : cli.screen());
+    let surfaceListener: ((frame: ReturnType<typeof surfaceFrameFromString>, reason?: string) => void) | undefined;
+    const unwatch = vi.fn(() => { surfaceListener = undefined; });
+    host.terminals.watchSurface = vi.fn((_terminalId, listener) => {
+      surfaceListener = listener;
+      return unwatch;
+    });
+    const unobserve = vi.fn();
+    host.terminals.observe = vi.fn(() => unobserve);
+
+    const started = Date.now();
+    const delivery = service.deliver(session, 'hello via watchSurface', () => {});
+    await pause(20);
+    expect(surfaceListener).toBeDefined();
+    booting = false;
+    surfaceListener!(surfaceFrameFromString(cli.screen(), { terminalId: session.terminalId, epoch: 1, styleAvailable: false }), 'sync');
+    await delivery;
+    expect(Date.now() - started).toBeLessThan(250);
+    expect(cli.sent).toEqual(['hello via watchSurface']);
+    expect(unwatch).toHaveBeenCalled();
+    expect(unobserve).toHaveBeenCalledTimes(1);
+  });
+});

@@ -2856,3 +2856,867 @@ fn integration_instance_identity_and_explicit_cgroup_root_validation() {
     );
     let _ = cg_client.request_json(&json!({ "op": "ack_destroy" }));
 }
+
+#[test]
+fn integration_surface_frame_modes_and_surface_epoch() {
+    let tmp = TempMuxDir::new("surf-modes");
+    let host = SpawnedHost::start(&tmp.path, "modes-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -echo
+printf 'MODES_INIT\r\n'
+while IFS= read -r cmd; do
+    case "$cmd" in
+        on)
+            printf '\033[?2004h\033[?1h\033[?1004h\033[>5uMODES_ON\r\n'
+            ;;
+        off)
+            printf '\033[?2004l\033[?1l\033[?1004l\033[<uMODES_OFF\r\n'
+            ;;
+        quit)
+            break
+            ;;
+    esac
+done
+"#;
+
+    let create_res = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    assert_eq!(create_res["ok"], true);
+    wait_for_text(&mut client, "MODES_INIT", Duration::from_secs(5));
+
+    let f0 = client.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(f0["ok"], true);
+    let epoch0 = f0["frame"]["surfaceEpoch"]
+        .as_u64()
+        .expect("surfaceEpoch must be u64");
+    assert_eq!(f0["frame"]["modes"]["bracketedPaste"], false);
+    assert_eq!(f0["frame"]["modes"]["applicationCursor"], false);
+    assert_eq!(f0["frame"]["modes"]["focusReporting"], false);
+    assert_eq!(f0["frame"]["modes"]["kittyKeyboardFlags"], 0);
+
+    // Enable ?2004, ?1, ?1004, and Kitty keyboard flags=5
+    client.send_input(b"on\n", true).unwrap();
+    wait_for_text(&mut client, "MODES_ON", Duration::from_secs(5));
+    let f1 = client.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(f1["ok"], true);
+    assert_eq!(f1["frame"]["surfaceEpoch"], epoch0);
+    assert_eq!(f1["frame"]["modes"]["bracketedPaste"], true);
+    assert_eq!(f1["frame"]["modes"]["applicationCursor"], true);
+    assert_eq!(f1["frame"]["modes"]["focusReporting"], true);
+    assert_eq!(f1["frame"]["modes"]["kittyKeyboardFlags"], 5);
+
+    // Disable all four modes
+    client.send_input(b"off\n", true).unwrap();
+    wait_for_text(&mut client, "MODES_OFF", Duration::from_secs(5));
+    let f2 = client.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(f2["ok"], true);
+    assert_eq!(f2["frame"]["modes"]["bracketedPaste"], false);
+    assert_eq!(f2["frame"]["modes"]["applicationCursor"], false);
+    assert_eq!(f2["frame"]["modes"]["focusReporting"], false);
+    assert_eq!(f2["frame"]["modes"]["kittyKeyboardFlags"], 0);
+
+    // Resize bumps surfaceEpoch
+    let resize = client
+        .request_json(&json!({ "op": "resize", "cols": 90, "rows": 28 }))
+        .unwrap();
+    assert_eq!(resize["ok"], true);
+    let f3 = client.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(f3["ok"], true);
+    assert_eq!(f3["frame"]["surfaceEpoch"].as_u64(), Some(epoch0 + 1));
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_paste_require_bracketed_paste_guard() {
+    let tmp = TempMuxDir::new("paste-bp");
+    let host = SpawnedHost::start(&tmp.path, "bp-guard-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -echo
+printf 'BP_GUARD_INIT\r\n'
+while IFS= read -r line; do
+    case "$line" in
+        enable_bp)
+            printf '\033[?2004hBP_ENABLED\r\n'
+            ;;
+        *)
+            printf 'RECV:%s\r\n' "$line"
+            ;;
+    esac
+done
+"#;
+
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut client, "BP_GUARD_INIT", Duration::from_secs(5));
+
+    // With ?2004 off, requireBracketedPaste must reject without writing to PTY
+    let rejected = client
+        .request_json(&json!({
+            "op": "paste",
+            "text": "BLOCKED_UNSAFE_PASTE\n",
+            "requireBracketedPaste": true
+        }))
+        .unwrap();
+    assert_eq!(rejected["ok"], false);
+    assert_eq!(rejected["code"], "PASTE_MODE_INACTIVE");
+
+    // Enable ?2004h in the child and verify blocked text never reached PTY
+    client.send_input(b"enable_bp\n", true).unwrap();
+    let text_after_enable = wait_for_text(&mut client, "BP_ENABLED", Duration::from_secs(5));
+    assert!(
+        !text_after_enable.contains("BLOCKED_UNSAFE_PASTE"),
+        "rejected paste must not reach PTY:\n{text_after_enable}"
+    );
+
+    let sf = client.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(sf["frame"]["modes"]["bracketedPaste"], true);
+    let rev_before = sf["frame"]["outputRevision"].as_u64().unwrap();
+    let epoch_before = sf["frame"]["surfaceEpoch"].as_u64().unwrap();
+
+    // Now requireBracketedPaste succeeds and returns outputRevision + surfaceEpoch
+    let pasted = client
+        .request_json(&json!({
+            "op": "paste",
+            "text": "ALLOWED_BRACKETED_TEXT",
+            "requireBracketedPaste": true,
+            "expectSurfaceEpoch": epoch_before
+        }))
+        .unwrap();
+    assert_eq!(pasted["ok"], true, "pasted={pasted}");
+    assert!(pasted["bytesWritten"].as_u64().unwrap() > "ALLOWED_BRACKETED_TEXT".len() as u64);
+    assert!(pasted["outputRevision"].as_u64().unwrap() >= rev_before);
+    assert_eq!(pasted["surfaceEpoch"].as_u64(), Some(epoch_before));
+
+    let keys_res = client
+        .request_json(&json!({
+            "op": "send_keys",
+            "keys": ["Enter"],
+            "expectSurfaceEpoch": epoch_before
+        }))
+        .unwrap();
+    assert_eq!(keys_res["ok"], true);
+    assert_eq!(keys_res["surfaceEpoch"].as_u64(), Some(epoch_before));
+    assert!(keys_res["outputRevision"].as_u64().is_some());
+
+    let final_text = wait_for_text(&mut client, "ALLOWED_BRACKETED_TEXT", Duration::from_secs(5));
+    assert!(final_text.contains("RECV:"));
+    assert!(!final_text.contains("BLOCKED_UNSAFE_PASTE"));
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_paste_and_send_keys_expect_surface_epoch_mismatch() {
+    let tmp = TempMuxDir::new("epoch-guard");
+    let host = SpawnedHost::start(&tmp.path, "epoch-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -echo
+printf 'EPOCH_INIT\r\n'
+while IFS= read -r line; do
+    printf 'GOT_LINE:%s\r\n' "$line"
+done
+"#;
+
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut client, "EPOCH_INIT", Duration::from_secs(5));
+
+    let sf0 = client.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    let epoch0 = sf0["frame"]["surfaceEpoch"].as_u64().unwrap();
+
+    // Bump surface_epoch via resize
+    let resize = client
+        .request_json(&json!({ "op": "resize", "cols": 92, "rows": 24 }))
+        .unwrap();
+    assert_eq!(resize["ok"], true);
+    let epoch1 = epoch0 + 1;
+
+    // Stale expectSurfaceEpoch on paste -> rejected without writing to PTY
+    let bad_paste = client
+        .request_json(&json!({
+            "op": "paste",
+            "text": "STALE_PASTE_PAYLOAD\n",
+            "expectSurfaceEpoch": epoch0
+        }))
+        .unwrap();
+    assert_eq!(bad_paste["ok"], false);
+    assert_eq!(bad_paste["code"], "SURFACE_EPOCH_MISMATCH");
+    assert_eq!(bad_paste["surfaceEpoch"].as_u64(), Some(epoch1));
+
+    // Stale expectSurfaceEpoch on send_keys -> rejected without writing to PTY
+    let bad_keys = client
+        .request_json(&json!({
+            "op": "send_keys",
+            "keys": ["STALE_KEYS_PAYLOAD", "Enter"],
+            "expectSurfaceEpoch": epoch0
+        }))
+        .unwrap();
+    assert_eq!(bad_keys["ok"], false);
+    assert_eq!(bad_keys["code"], "SURFACE_EPOCH_MISMATCH");
+    assert_eq!(bad_keys["surfaceEpoch"].as_u64(), Some(epoch1));
+
+    // Matching expectSurfaceEpoch succeeds
+    let good_keys = client
+        .request_json(&json!({
+            "op": "send_keys",
+            "keys": ["FRESH_EPOCH_OK", "Enter"],
+            "expectSurfaceEpoch": epoch1
+        }))
+        .unwrap();
+    assert_eq!(good_keys["ok"], true);
+    assert_eq!(good_keys["surfaceEpoch"].as_u64(), Some(epoch1));
+    assert!(good_keys["outputRevision"].as_u64().is_some());
+
+    let text = wait_for_text(&mut client, "GOT_LINE:FRESH_EPOCH_OK", Duration::from_secs(5));
+    assert!(
+        !text.contains("STALE_PASTE_PAYLOAD"),
+        "stale paste leaked into PTY:\n{text}"
+    );
+    assert!(
+        !text.contains("STALE_KEYS_PAYLOAD"),
+        "stale send_keys leaked into PTY:\n{text}"
+    );
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_watch_surface_rows_from_bottom_roi_filter() {
+    let tmp = TempMuxDir::new("watch-roi");
+    let host = SpawnedHost::start(&tmp.path, "roi-term", 30_000);
+    let mut watcher = MuxClient::connect(&host.sock).unwrap();
+    let mut driver = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -icanon -echo
+printf '\033[2J\033[22;1HROI_BASE_READY\033[1;1H'
+while IFS= read -r cmd; do
+    case "$cmd" in
+        init)
+            printf '\033[20;1HINIT_BASELINE\033[1;1H'
+            ;;
+        noise1)
+            printf '\033[1;1HTOP_NOISE_ALPHA\033[1;1H'
+            ;;
+        noise2)
+            printf '\033[5;1HTOP_NOISE_BETA\033[1;1H'
+            ;;
+        bottom)
+            printf '\033[21;1HBOTTOM_ROI_EVENT\033[1;1H'
+            ;;
+        bottom2)
+            printf '\033[23;1HBOTTOM_ROI_DELTA\033[1;1H'
+            ;;
+        mode)
+            printf '\033[?2004h'
+            ;;
+        cursor_style)
+            printf '\033[6 q'
+            ;;
+        noise3)
+            printf '\033[2;1HTOP_NOISE_GAMMA\033[1;1H'
+            ;;
+        pw_on)
+            stty icanon -echo
+            printf '\033[3;1HTOP_PW_PROMPT\033[1;1H'
+            ;;
+        noise4)
+            printf '\033[4;1HTOP_NOISE_DELTA\033[1;1H'
+            ;;
+        quit)
+            break
+            ;;
+    esac
+done
+"#;
+
+    let _ = driver
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut driver, "ROI_BASE_READY", Duration::from_secs(5));
+
+    // Clean the server render state via another client before watching so we prove
+    // a new watch_surface subscription STILL starts with baseline_stale=true and
+    // delivers a full viewport frame on its very first push (never an orphaned delta).
+    let base = driver
+        .request_json(&json!({ "op": "surface_frame" }))
+        .unwrap();
+    assert_eq!(base["ok"], true);
+    assert_eq!(base["frame"]["rows"], 24);
+    assert_eq!(base["frame"]["passwordInput"], false);
+
+    // Watch only the bottom 6 rows (viewportY 18..=23)
+    let watch_res = watcher
+        .request_json(&json!({
+            "op": "watch_surface",
+            "mode": "quiet_only",
+            "quietMs": 30,
+            "maxIntervalMs": 120,
+            "deltaOnly": true,
+            "watchRowsFromBottom": 6
+        }))
+        .unwrap();
+    assert_eq!(watch_res["ok"], true);
+
+    let read_next_surface_frame = |client: &mut MuxClient, label: &str| -> serde_json::Value {
+        loop {
+            let f = client.read_frame().expect(label);
+            if f.kind == KIND_EVT_JSON {
+                let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+                if v["event"] == "surface_frame" {
+                    return v;
+                }
+            }
+        }
+    };
+
+    // 1. Very first pushed frame after watch_surface MUST be a full viewport frame (`delta == false`)
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    driver.send_input(b"init\n", true).unwrap();
+    let first_evt = read_next_surface_frame(&mut watcher, "read initial full surface_frame");
+    assert_eq!(
+        first_evt["frame"]["delta"], false,
+        "first pushed frame must be a full viewport frame: {first_evt}"
+    );
+    assert_eq!(first_evt["frame"]["rowsData"].as_array().unwrap().len(), 24);
+
+    // 2. Emit two noise updates strictly above row 18 (rows 0 and 4) while keeping cursor & meta unchanged
+    //    Wait for quietMs after each so both are independently evaluated and skipped.
+    driver.send_input(b"noise1\n", true).unwrap();
+    wait_for_text(&mut driver, "TOP_NOISE_ALPHA", Duration::from_secs(5));
+    std::thread::sleep(Duration::from_millis(80));
+    driver.send_input(b"noise2\n", true).unwrap();
+    wait_for_text(&mut driver, "TOP_NOISE_BETA", Duration::from_secs(5));
+
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_millis(220)))
+        .unwrap();
+    while let Ok(f) = watcher.read_frame() {
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            assert_ne!(
+                v["event"], "surface_frame",
+                "noise strictly above bottom ROI should be skipped, got: {v}"
+            );
+        }
+    }
+
+    // 3. Update row 20 (1-based row 21), inside bottom 6 rows (18..=23) -> MUST push a FULL frame
+    //    (`delta == false`) because earlier upper-row deltas were skipped, eliminating stale upper rows!
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    driver.send_input(b"bottom\n", true).unwrap();
+    let roi_evt = read_next_surface_frame(&mut watcher, "read bottom ROI full surface_frame");
+    assert_eq!(
+        roi_evt["frame"]["delta"], false,
+        "bottom ROI push after skipped upper-row delta must be a FULL frame: {roi_evt}"
+    );
+    let roi_rows = roi_evt["frame"]["rowsData"].as_array().unwrap();
+    assert_eq!(roi_rows.len(), 24);
+    let roi_text: String = roi_rows
+        .iter()
+        .filter_map(|r| r["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        roi_text.contains("TOP_NOISE_ALPHA") && roi_text.contains("TOP_NOISE_BETA"),
+        "full frame after skipped upper noise must include updated upper rows:\n{roi_text}"
+    );
+    assert!(
+        roi_text.contains("BOTTOM_ROI_EVENT"),
+        "full frame must include updated bottom ROI row:\n{roi_text}"
+    );
+
+    // 4. Subsequent bottom-ROI update with a clean baseline pushes an incremental delta (`delta == true`)
+    driver.send_input(b"bottom2\n", true).unwrap();
+    let delta_evt = read_next_surface_frame(&mut watcher, "read bottom ROI delta surface_frame");
+    assert_eq!(delta_evt["frame"]["delta"], true, "delta_evt={delta_evt}");
+    let delta_rows = delta_evt["frame"]["rowsData"].as_array().unwrap();
+    assert!(
+        delta_rows
+            .iter()
+            .any(|r| r["text"].as_str().unwrap_or("").contains("BOTTOM_ROI_DELTA")),
+        "expected BOTTOM_ROI_DELTA in pushed delta rows: {delta_rows:?}"
+    );
+
+    // 5. Mode and cursorVisualStyle changes with unchanged grid rows must NEVER be skipped
+    driver.send_input(b"mode\n", true).unwrap();
+    let mode_evt = read_next_surface_frame(&mut watcher, "read mode change surface_frame");
+    assert_eq!(mode_evt["frame"]["modes"]["bracketedPaste"], true);
+
+    driver.send_input(b"cursor_style\n", true).unwrap();
+    let style_evt = read_next_surface_frame(&mut watcher, "read cursor style surface_frame");
+    assert_eq!(style_evt["frame"]["cursorVisualStyle"], "bar");
+
+    // 6. Skip an upper-row update, then flip password_input=true (with only an upper-row write)
+    //    -> NEVER skipped by watchRowsFromBottom, and pushes a FULL frame with passwordInput=true!
+    driver.send_input(b"noise3\n", true).unwrap();
+    wait_for_text(&mut driver, "TOP_NOISE_GAMMA", Duration::from_secs(5));
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_millis(180)))
+        .unwrap();
+    while let Ok(f) = watcher.read_frame() {
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            assert_ne!(
+                v["event"], "surface_frame",
+                "noise3 above bottom ROI should be skipped, got: {v}"
+            );
+        }
+    }
+
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    driver.send_input(b"pw_on\n", true).unwrap();
+    let pw_evt = read_next_surface_frame(&mut watcher, "read passwordInput surface_frame");
+    assert_eq!(pw_evt["frame"]["passwordInput"], true, "pw_evt={pw_evt}");
+    assert_eq!(pw_evt["frame"]["delta"], false, "pw_evt={pw_evt}");
+
+    // 7. Skip another upper-row update, then exit the child process -> paneDead=true must NEVER be skipped!
+    driver.send_input(b"noise4\n", true).unwrap();
+    wait_for_text(&mut driver, "TOP_NOISE_DELTA", Duration::from_secs(5));
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_millis(180)))
+        .unwrap();
+    while let Ok(f) = watcher.read_frame() {
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            assert_ne!(
+                v["event"], "surface_frame",
+                "noise4 above bottom ROI should be skipped, got: {v}"
+            );
+        }
+    }
+
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    driver.send_input(b"quit\n", true).unwrap();
+    let dead_evt = loop {
+        let ev = read_next_surface_frame(&mut watcher, "read paneDead surface_frame");
+        if ev["frame"]["paneDead"] == true {
+            break ev;
+        }
+    };
+    assert_eq!(dead_evt["frame"]["paneDead"], true, "dead_evt={dead_evt}");
+    assert_eq!(dead_evt["frame"]["delta"], false, "dead_evt={dead_evt}");
+
+    let _ = driver.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_recording_and_headless_replay_at_actions_deterministic() {
+    let tmp = TempMuxDir::new("rec-replay");
+    let host = SpawnedHost::start(&tmp.path, "replay-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -icanon -echo
+printf '\033[?2004hREPLAY_READY\r\n'
+while IFS= read -r _line; do
+    printf 'ACTION_ACK\r\n'
+done
+"#;
+
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut client, "REPLAY_READY", Duration::from_secs(5));
+
+    let trace_path = tmp.path.join("session.cast");
+    let start_res = client
+        .request_json(&json!({
+            "op": "start_recording",
+            "path": trace_path.to_str().unwrap(),
+            "includeInitialSeed": true
+        }))
+        .unwrap();
+    assert_eq!(start_res["ok"], true);
+
+    let secret_paste = "SUPER_SECRET_TOKEN_9911\nSECOND_SECRET_LINE";
+    let paste_res = client
+        .request_json(&json!({
+            "op": "paste",
+            "text": secret_paste,
+            "requireBracketedPaste": true
+        }))
+        .unwrap();
+    assert_eq!(paste_res["ok"], true);
+
+    let k1 = client
+        .request_json(&json!({ "op": "send_keys", "keys": ["Enter"] }))
+        .unwrap();
+    assert_eq!(k1["ok"], true);
+    wait_for_text(&mut client, "ACTION_ACK", Duration::from_secs(5));
+
+    let resize_res = client
+        .request_json(&json!({ "op": "resize", "cols": 96, "rows": 28 }))
+        .unwrap();
+    assert_eq!(resize_res["ok"], true);
+
+    let k2 = client
+        .request_json(&json!({ "op": "send_keys", "keys": ["Up", "Enter"] }))
+        .unwrap();
+    assert_eq!(k2["ok"], true);
+
+    let stop_res = client
+        .request_json(&json!({ "op": "stop_recording" }))
+        .unwrap();
+    assert_eq!(stop_res["ok"], true);
+
+    // Raw trace must redact pasted text and record structured "p", "k", "r", "o" events
+    let raw_trace = fs::read_to_string(&trace_path).unwrap();
+    assert!(
+        !raw_trace.contains("SUPER_SECRET_TOKEN_9911"),
+        "recorded trace leaked pasted secret:\n{raw_trace}"
+    );
+    assert!(
+        !raw_trace.contains("SECOND_SECRET_LINE"),
+        "recorded trace leaked pasted second line:\n{raw_trace}"
+    );
+
+    // Run `riffet-mux replay --trace <path> --at-actions` twice to verify determinism
+    let run1 = Command::new(bin_path())
+        .args(["replay", "--trace", trace_path.to_str().unwrap(), "--at-actions"])
+        .output()
+        .expect("run riffet-mux replay #1");
+    assert!(
+        run1.status.success(),
+        "replay #1 failed: stderr={}",
+        String::from_utf8_lossy(&run1.stderr)
+    );
+    let run2 = Command::new(bin_path())
+        .args(["replay", "--trace", trace_path.to_str().unwrap(), "--at-actions"])
+        .output()
+        .expect("run riffet-mux replay #2");
+    assert!(
+        run2.status.success(),
+        "replay #2 failed: stderr={}",
+        String::from_utf8_lossy(&run2.stderr)
+    );
+    assert_eq!(
+        run1.stdout, run2.stdout,
+        "headless replay output must be byte-for-byte deterministic across runs"
+    );
+
+    let out_str = String::from_utf8(run1.stdout).unwrap();
+    assert!(!out_str.contains("SUPER_SECRET_TOKEN_9911"));
+    let records: Vec<serde_json::Value> = out_str
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid replay JSONL line"))
+        .collect();
+    let event_kinds: Vec<&str> = records
+        .iter()
+        .map(|r| r["event"].as_str().unwrap())
+        .collect();
+    assert_eq!(event_kinds, vec!["p", "k", "k", "end"]);
+
+    // Verify "p" event metadata and frame at action time
+    let p_rec = &records[0];
+    let p_meta: serde_json::Value = serde_json::from_str(p_rec["data"].as_str().unwrap()).unwrap();
+    assert_eq!(p_meta["bytes"], secret_paste.len());
+    assert_eq!(p_meta["lines"], 2);
+    assert_eq!(p_meta["bracketed"], true);
+    assert_eq!(p_rec["frame"]["cols"], 80);
+    assert_eq!(p_rec["frame"]["rows"], 24);
+    assert_eq!(p_rec["frame"]["surfaceEpoch"], 0);
+    assert_eq!(p_rec["frame"]["modes"]["bracketedPaste"], true);
+
+    // Verify first "k" event (before resize) and second "k" event (after resize)
+    let k1_data: Vec<String> = serde_json::from_str(records[1]["data"].as_str().unwrap()).unwrap();
+    assert_eq!(k1_data, vec!["Enter"]);
+    assert_eq!(records[1]["frame"]["cols"], 80);
+    assert_eq!(records[1]["frame"]["surfaceEpoch"], 0);
+
+    let k2_data: Vec<String> = serde_json::from_str(records[2]["data"].as_str().unwrap()).unwrap();
+    assert_eq!(k2_data, vec!["Up", "Enter"]);
+    assert_eq!(records[2]["frame"]["cols"], 96);
+    assert_eq!(records[2]["frame"]["rows"], 28);
+    assert_eq!(records[2]["frame"]["surfaceEpoch"], 1);
+
+    // Verify "end" event frame content
+    let end_rec = &records[3];
+    assert_eq!(end_rec["frame"]["cols"], 96);
+    assert_eq!(end_rec["frame"]["rows"], 28);
+    assert_eq!(end_rec["frame"]["surfaceEpoch"], 1);
+    assert!(end_rec["frame"]["outputRevision"].as_u64().unwrap() > 0);
+    let end_text: String = end_rec["frame"]["rowsData"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(end_text.contains("REPLAY_READY"), "end frame missing REPLAY_READY:\n{end_text}");
+    assert!(end_text.contains("ACTION_ACK"), "end frame missing ACTION_ACK:\n{end_text}");
+
+    // Without --at-actions, replay emits only the final "end" line
+    let end_only = Command::new(bin_path())
+        .args(["replay", "--trace", trace_path.to_str().unwrap()])
+        .output()
+        .expect("run replay without --at-actions");
+    assert!(end_only.status.success());
+    let end_only_lines: Vec<&str> = std::str::from_utf8(&end_only.stdout)
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(end_only_lines.len(), 1);
+    let end_only_json: serde_json::Value = serde_json::from_str(end_only_lines[0]).unwrap();
+    assert_eq!(end_only_json["event"], "end");
+
+    // Verify --cols / --rows CLI override and "m" marker event
+    let synthetic_path = tmp.path.join("synthetic.cast");
+    fs::write(
+        &synthetic_path,
+        concat!(
+            "{\"version\":2,\"width\":80,\"height\":24}\n",
+            "[0.1,\"o\",\"\\u001b[?1hHELLO_SYNTH\\r\\n\"]\n",
+            "[0.35,\"m\",\"checkpoint-1\"]\n"
+        ),
+    )
+    .unwrap();
+    let synth_out = Command::new(bin_path())
+        .args([
+            "replay",
+            "--trace",
+            synthetic_path.to_str().unwrap(),
+            "--cols",
+            "60",
+            "--rows",
+            "15",
+            "--at-actions",
+        ])
+        .output()
+        .expect("run synthetic replay");
+    assert!(
+        synth_out.status.success(),
+        "synthetic replay failed: stderr={}",
+        String::from_utf8_lossy(&synth_out.stderr)
+    );
+    let synth_recs: Vec<serde_json::Value> = std::str::from_utf8(&synth_out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(synth_recs.len(), 2);
+    assert_eq!(synth_recs[0]["event"], "m");
+    assert_eq!(synth_recs[0]["data"], "checkpoint-1");
+    assert_eq!(synth_recs[0]["frame"]["cols"], 60);
+    assert_eq!(synth_recs[0]["frame"]["rows"], 15);
+    assert_eq!(synth_recs[0]["frame"]["modes"]["applicationCursor"], true);
+    assert_eq!(synth_recs[0]["frame"]["capturedAtMs"], 350);
+    assert_eq!(synth_recs[0]["frame"]["lastOutputAtMs"], 100);
+    assert_eq!(synth_recs[0]["frame"]["quietMs"], 250);
+    assert_eq!(synth_recs[1]["event"], "end");
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_record_keys_redacts_password_input_and_plaintext_literals() {
+    let tmp = TempMuxDir::new("rec-keys-redact");
+    let host = SpawnedHost::start(&tmp.path, "redact-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -icanon -echo -isig
+printf 'REDACT_READY\r\n'
+while IFS= read -r line; do
+    case "$line" in
+        *pw_mode*)
+            stty icanon -echo
+            printf 'PW_MODE_ACTIVE\r\n'
+            ;;
+        *)
+            printf 'GOT_LINE\r\n'
+            ;;
+    esac
+done
+"#;
+
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut client, "REDACT_READY", Duration::from_secs(5));
+
+    let cast_path = tmp.path.join("redacted-keys.cast");
+    let start_res = client
+        .request_json(&json!({
+            "op": "start_recording",
+            "path": cast_path.to_str().unwrap(),
+            "includeInitialSeed": false
+        }))
+        .unwrap();
+    assert_eq!(start_res["ok"], true);
+
+    // 1. Normal mode (passwordInput == false): named keys, modifier chords, and single chars are preserved
+    let st_normal = client.request_json(&json!({ "op": "status" })).unwrap();
+    assert_eq!(st_normal["passwordInput"], false);
+
+    let k_named = client
+        .request_json(&json!({
+            "op": "send_keys",
+            "keys": ["Up", "C-c", "S-Tab", "k", "Enter"]
+        }))
+        .unwrap();
+    assert_eq!(k_named["ok"], true);
+
+    // 2. Normal mode multi-char plaintext literals (including fake modifier prefixes) MUST be redacted as <text:N>
+    let k_plain = client
+        .request_json(&json!({
+            "op": "send_keys",
+            "keys": ["super-secret-token", "C-also-secret", "密码123", "Enter"]
+        }))
+        .unwrap();
+    assert_eq!(k_plain["ok"], true);
+
+    // 3. Switch to password input mode (ICANON && !ECHO) and confirm host tracks passwordInput=true
+    client.send_input(b"pw_mode\n", true).unwrap();
+    wait_for_text(&mut client, "PW_MODE_ACTIVE", Duration::from_secs(5));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let st = client.request_json(&json!({ "op": "status" })).unwrap();
+        if st["passwordInput"] == true {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for passwordInput=true");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // 4. In password input mode, ALL keystrokes (single chars, named keys, and strings) MUST redact to ["<redacted>"]
+    let k_pw1 = client
+        .request_json(&json!({
+            "op": "send_keys",
+            "keys": ["s", "3", "c", "r", "e", "t", "Enter"]
+        }))
+        .unwrap();
+    assert_eq!(k_pw1["ok"], true);
+
+    let k_pw2 = client
+        .request_json(&json!({
+            "op": "send_keys",
+            "keys": ["another-password-secret", "Enter"]
+        }))
+        .unwrap();
+    assert_eq!(k_pw2["ok"], true);
+
+    let stop_res = client
+        .request_json(&json!({ "op": "stop_recording" }))
+        .unwrap();
+    assert_eq!(stop_res["ok"], true);
+
+    let raw_cast = fs::read_to_string(&cast_path).unwrap();
+    for forbidden in [
+        "super-secret-token",
+        "C-also-secret",
+        "密码123",
+        "another-password-secret",
+        "\"s\"",
+        "\"3\"",
+    ] {
+        assert!(
+            !raw_cast.contains(forbidden),
+            "recorded cast leaked sensitive key material {forbidden:?}:\n{raw_cast}"
+        );
+    }
+
+    let key_events: Vec<Vec<String>> = raw_cast
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).ok()?;
+            if v[1].as_str() == Some("k") {
+                serde_json::from_str(v[2].as_str()?).ok()
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    assert_eq!(
+        key_events,
+        vec![
+            vec!["Up", "C-c", "S-Tab", "k", "Enter"],
+            vec!["<text:18>", "<text:13>", "<text:5>", "Enter"],
+            vec!["<redacted>"],
+            vec!["<redacted>"],
+        ],
+        "unexpected recorded key events:\n{raw_cast}"
+    );
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}

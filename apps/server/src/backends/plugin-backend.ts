@@ -850,6 +850,39 @@ export class PluginBackendDriver implements NativeBackendDriver {
         ...(native.terminal.surfaceFrame && {
           surfaceFrame: (terminalId, options) => readOwnSurface(terminalId, () => native.terminal.surfaceFrame?.(terminalId, options)),
         }),
+        ...(native.terminal.watchSurface && {
+          watchSurface: (terminalId, listener, options) => {
+            ownTerminal(terminalId);
+            let active = true;
+            const stop = () => {
+              if (!active) return;
+              active = false;
+              this.observationSubscriptions.delete(stop);
+              unwatch();
+            };
+            const unwatch = native.terminal.watchSurface!(terminalId, (frame, reason) => {
+              if (!active || this.revoked) {
+                stop();
+                return;
+              }
+              try {
+                ownTerminal(terminalId);
+              } catch {
+                stop();
+                return;
+              }
+              listener(frame, reason);
+            }, options);
+            this.observationSubscriptions.add(stop);
+            return stop;
+          },
+        }),
+        ...(native.terminal.supportsSurfaceWatch && {
+          supportsSurfaceWatch: terminalId => {
+            ownTerminal(terminalId);
+            return native.terminal.supportsSurfaceWatch!(terminalId);
+          },
+        }),
         paste: async (terminalId, text, submit) => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.paste(terminalId, text, submit); },
         sendKeys: async (terminalId, keys) => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.sendKeys(terminalId, keys); },
         stop: async terminalId => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.stop(terminalId); },
@@ -863,7 +896,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
               screen: control.screen.bind(control),
               keys: (...args) => { signal?.throwIfAborted(); return control.keys(...args); },
               paste: (...args) => { signal?.throwIfAborted(); return control.paste(...args); },
-              ...(capture ? { surfaceFrame: () => readOwnSurface(terminalId, capture) } : {}),
+              ...(capture ? { surfaceFrame: frameOptions => readOwnSurface(terminalId, () => capture(frameOptions)) } : {}),
             });
           }, options);
         },

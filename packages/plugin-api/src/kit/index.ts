@@ -29,10 +29,13 @@ export * from './share-read.js';
 export * from './skill-files.js';
 export * from './slash-tokens.js';
 export * from './stats.js';
+export * from './surface-composer.js';
 export * from './surface-draft.js';
 export * from './surface-drift.js';
 export * from './surface-grid.js';
 export * from './surface-navigation.js';
+export * from './surface-session.js';
+export * from './surface-trace.js';
 export * from './surface.js';
 
 export * from './terminal-appearance.js';

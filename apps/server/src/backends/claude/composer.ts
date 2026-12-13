@@ -1,5 +1,5 @@
 import { AppError } from '../../errors.js';
-import { matchScrolledTailOffset, navigateSurface, readSurfaceNode, type CellGrid, type SurfaceComposer,
+import { matchScrolledTailOffset, navigateSurface, readSurfaceNode, wipeOwnedComposer, type CellGrid, type SurfaceComposer,
   type SurfaceNavigationOptions, type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeStopRequest, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import {
@@ -166,8 +166,15 @@ export class ComposerDriver {
     fenceBackgroundStop?(terminal: TerminalInfo, label: string, expectedStop?: NativeStopRequest): Promise<void>;
   }) {}
 
+  private surfaceWatch(terminalId: string | undefined): ((listener: (frame: TerminalSurfaceFrame) => void) => () => void) | undefined {
+    if (!terminalId || !this.deps.terminal.watchSurface) return undefined;
+    return listener => this.deps.surfaceReader.watch(terminalId, frame => listener(frame), {
+      mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true,
+    });
+  }
+
   private async walk(terminal: TerminalInfo, control: TerminalInteractionControl, options: ClaudeWalkOptions): Promise<ClaudeWalkResult> {
-    return navigateSurface({ ...options, graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(terminal.id),
+    return navigateSurface({ watch: this.surfaceWatch(terminal.id), ...options, graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(terminal.id),
       capture: () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control), press: key => control.keys([key]) });
   }
 
@@ -199,9 +206,10 @@ export class ComposerDriver {
    */
   async submitPaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend,
     canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean): Promise<boolean> {
+    const wake = this.deps.surfaceReader.createWake(terminal.id, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true });
     return (await waitFor(async () => await this.submitVisiblePaste(control, terminal, pending, canSubmit)
       || pending.received || pending.promptSeen || undefined,
-      { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS, maxStallAllowanceMs: 0 })) === true;
+      { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS, wake, maxStallAllowanceMs: 0 })) === true;
   }
 
   /** Each Enter requires a fresh, changed main composer containing the complete prompt. */
@@ -336,25 +344,48 @@ export class ComposerDriver {
    */
   async wipeComposer(control: TerminalInteractionControl, terminal: TerminalInfo, text: string,
     beforeWrite?: () => Promise<void>): Promise<TerminalSurfaceFrame | undefined> {
-    const read = () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
-    let frame = await read();
     const bash = text.startsWith('!');
-    let owned = claudeExpectedDraft(text, frame);
-    if (!frame || this.draftPrefix(frame, terminal, text, owned) !== owned) return frame;
-    for (let round = 0; round < MAX_WIPE_ROUNDS && frame; round += 1) {
-      for (const [key, wait] of [['C-u', 50], ['C-k', 50], ['BSpace', 80]] as const) {
-        await beforeWrite?.();
-        await control.keys([key]);
-        await pause(wait);
-        frame = await read();
+    let latest: TerminalSurfaceFrame | undefined;
+    let owned: string | undefined;
+    let verifiedInitial = false;
+    const read = async () => {
+      const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+      latest = frame;
+      if (!frame) return { frame: undefined, reading: undefined };
+      const raw = verifiedInitial && owned !== undefined ? (bash ? `!${owned}` : owned) : text;
+      return this.deps.surfaceReader.resolve(frame, terminal, false, raw);
+    };
+    await wipeOwnedComposer({
+      control: beforeWrite ? { keys: async keys => { await beforeWrite(); await control.keys(keys); } } : control,
+      read,
+      isEmpty: sample => Boolean(sample.frame && sample.reading?.keyboard === 'main_composer'
+        && (sample.reading.draft === 'empty' || sample.reading.draft === 'placeholder')),
+      mayErase: sample => {
+        if (!sample.frame) return false;
+        if (!verifiedInitial) {
+          const expected = claudeExpectedDraft(text, sample.frame);
+          if (!expected || this.draftPrefix(sample.frame, terminal, text, expected) !== expected) return false;
+          owned = expected;
+          verifiedInitial = true;
+          return true;
+        }
         // Claude clears a wrapped draft one screen line at a time. Continue only while the fresh
         // frame shows an exact, possibly reflowed prefix of what this same lease just edited.
-        const remaining = frame && this.draftPrefix(frame, terminal, bash ? `!${owned}` : owned, owned);
-        if (!remaining) return frame;
+        if (!owned) return false;
+        const remaining = this.draftPrefix(sample.frame, terminal, bash ? `!${owned}` : owned, owned);
+        if (!remaining) return false;
         owned = remaining;
-      }
-    }
-    return frame;
+        return true;
+      },
+      draftText: sample => sample.reading?.draftText,
+      wake: this.deps.surfaceReader.createWake(terminal.id, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true }),
+      keys: ['C-u', 'C-k', 'BSpace'],
+      keyPauseMs: 50,
+      afterKeyWaitMs: 60,
+      forbidCtrlC: true,
+      maxRounds: MAX_WIPE_ROUNDS,
+    });
+    return latest;
   }
 
   /** Move a form's focus to its Continue row via closed-loop frame navigation before confirming. */
@@ -378,6 +409,7 @@ export class ComposerDriver {
       target: { node: 'confirm-focused' },
       capture,
       press: key => control.keys([key]),
+      watch: this.surfaceWatch(terminal.id),
       maxSteps,
       validate: (_state, frame) => {
         if (!stillCurrent(frame.grid.plainText())) {
@@ -406,12 +438,17 @@ export class ComposerDriver {
     if (!question) return stale;
     const label = text ? CLAUDE_FREE_TEXT_LABEL : question.question.options[choice]?.label;
     if (label === undefined) return needTerminal;
+    const terminalId = initial.terminalId || undefined;
+    const watch = this.surfaceWatch(terminalId);
+    const wake = terminalId
+      ? this.deps.surfaceReader.createWake(terminalId, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 40, deltaOnly: true })
+      : undefined;
     const verifyQuestion = (frame: TerminalSurfaceFrame) => {
       const current = readClaudeQuestion(frame);
       return current && current.identity === question.identity && stillCurrent(frame.grid.plainText()) ? current : undefined;
     };
-    const result = await navigateSurface({ graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(initial.terminalId || undefined),
-      target: { node: 'question', focus: label }, commit: 'submit-answer', capture, press: key => control.keys([key]),
+    const result = await navigateSurface({ graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(terminalId),
+      target: { node: 'question', focus: label }, commit: 'submit-answer', capture, press: key => control.keys([key]), watch,
       validate: (_state, frame) => {
         if (!verifyQuestion(frame)) throw new Error(stale);
       },
@@ -427,7 +464,7 @@ export class ComposerDriver {
             const next = await capture();
             const value = next && verifyQuestion(next);
             return value?.focus === label && value.question.typed === text;
-          }, { timeoutMs: 1800, intervalMs: 40, maxStallAllowanceMs: 0 });
+          }, { timeoutMs: 1800, intervalMs: 40, wake, maxStallAllowanceMs: 0 });
           if (!shown) throw new Error('Claude Code did not show the typed answer. Open the terminal to answer.');
         }
       },

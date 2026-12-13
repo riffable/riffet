@@ -21,14 +21,15 @@ import { MAX_UNIX_SOCKET_PATH_BYTES } from './mux-client.js';
 import {
   MuxHost,
   type MuxPaneProcess,
+  type MuxPasteOptions,
   type MuxSearchResult,
-  type MuxSurfaceFramePayload,
+  type MuxSendKeysOptions,
   type MuxSurfaceWatchOptions,
 } from './mux-host.js';
-import { collectDescendantPids, PaneInspector, surfaceBaseKey } from './pane-inspection.js';
+import { collectDescendantPids, PaneInspector } from './pane-inspection.js';
 import { detectShellKind, prepareShellLaunch } from './shell-integration.js';
 import { TerminalStream } from './stream.js';
-import { surfaceOptionsKey } from './surface-frame.js';
+import { SurfaceWatchHub } from './surface-watch.js';
 import {
   MuxTerminalHost, TmuxTerminalHost, type TerminalHost, type TerminalHostPasteHooks,
 } from './terminal-host.js';
@@ -67,11 +68,6 @@ export class TerminalService {
   private readonly idleDetachTimers = new Map<string, NodeJS.Timeout>();
   private listeners = new Map<string, Set<Viewer>>();
   private observers = new Map<string, Set<TerminalObserver>>();
-  private readonly surfaceWatchers = new Map<string, {
-    listeners: Set<{ fn: TerminalSurfaceListener }>;
-    options?: MuxSurfaceWatchOptions;
-    rebuildingBaseline?: boolean;
-  }>();
   private readonly liveCreations = new Map<string, Promise<TerminalInfo>>();
   private readonly seenLaunchEnv = { managed: new Set<string>(), secrets: new Set<string>() };
   private readonly screenReads = new Map<string, ScreenRead>();
@@ -87,6 +83,7 @@ export class TerminalService {
   private readonly hosts: Record<TerminalHostKind, TerminalHost>;
   private readonly inspector: PaneInspector;
   private readonly streams: TerminalStream;
+  private readonly surfaceWatchers: SurfaceWatchHub;
 
   constructor(private readonly store: Store, private readonly options: TerminalServiceOptions) {
     const stateDir = resolve(options.stateDir);
@@ -167,10 +164,22 @@ export class TerminalService {
       resizeWindow: (id, cols, rows) => this.resizeWindow(id, cols, rows),
       behaviourFor: (kind, sessionId, backendId) => this.behaviourFor(kind, sessionId, backendId),
       notifySessionInputAvailable: terminal => this.notifySessionInputAvailable(terminal),
-      onMuxSurfaceFrame: (id, runtime, payload, reason) => this.handleMuxSurfaceFrame(id, runtime, payload, reason),
-      onMuxAttached: (id, runtime) => this.syncMuxSurfaceWatch(id, runtime),
-      hasSurfaceWatchers: id => Boolean(this.surfaceWatchers.get(id)?.listeners.size),
+      onMuxSurfaceFrame: (id, runtime, payload, reason) => this.surfaceWatchers.handleFrame(id, runtime, payload, reason),
+      onMuxAttached: (id, runtime) => this.surfaceWatchers.syncAttached(id, runtime),
+      hasSurfaceWatchers: id => this.surfaceWatchers.hasWatchers(id),
       onClearSurfaceWatchers: id => { this.surfaceWatchers.delete(id); },
+    });
+    this.surfaceWatchers = new SurfaceWatchHub({
+      store,
+      runtime: this.runtime,
+      muxHost: this.muxHost,
+      inspector: this.inspector,
+      locks: this.locks,
+      isShuttingDown: () => this.shuttingDown,
+      ensureRestored: id => this.ensureRestored(id),
+      cancelIdleDetach: id => this.streams.cancelIdleDetach(id),
+      scheduleIdleDetach: id => this.streams.scheduleIdleDetach(id),
+      readFreshSurfaceFrame: id => this.surfaceFrame(id, { fresh: true }),
     });
   }
 
@@ -415,128 +424,22 @@ export class TerminalService {
     return this.streams.observe(id, callback);
   }
 
+  /** True when `watchSurface` for `id` is backed by live `riffet-mux` frame pushes (false on legacy tmux). */
+  supportsSurfaceWatch(id: string): boolean {
+    return hostOf(this.store.findTerminal(id)) === 'mux';
+  }
+
   /**
    * Registers a reference-counted event-driven surface watcher for a terminal.
-   * For `riffet-mux` terminals, the first active watcher issues `watch_surface` and the last
-   * unsubscribe issues `unwatch_surface`, keeping `SurfaceFrameCache` warm on every pushed frame.
+   * For `riffet-mux` terminals, aggregates options across all active watchers, re-issuing
+   * `watch_surface` whenever the merged watch profile changes and `unwatch_surface` at zero.
    */
   watchSurface(
     id: string,
     listener: TerminalSurfaceListener,
     options?: MuxSurfaceWatchOptions,
   ): () => void {
-    let entry = this.surfaceWatchers.get(id);
-    if (!entry) {
-      entry = { listeners: new Set<{ fn: TerminalSurfaceListener }>(), ...(options ? { options } : {}) };
-      this.surfaceWatchers.set(id, entry);
-    } else if (options && !entry.options) {
-      entry.options = options;
-    }
-    const isFirst = entry.listeners.size === 0;
-    const handle = { fn: listener };
-    entry.listeners.add(handle);
-    this.streams.cancelIdleDetach(id);
-
-    const runtime = this.runtime.get(id);
-    if (runtime?.host === 'mux' && runtime.mux && !runtime.mux.isClosed) {
-      runtime.muxSurfaceWatchers = entry.listeners.size;
-      if (isFirst) {
-        void this.muxHost.watchSurface(runtime.mux, this.muxWatchOptions(entry.options)).catch(() => undefined);
-      }
-    } else if (!runtime) {
-      void this.ensureRestored(id).catch(() => undefined);
-    }
-
-    let closed = false;
-    return () => {
-      if (closed) return;
-      closed = true;
-      const current = this.surfaceWatchers.get(id);
-      if (!current) return;
-      current.listeners.delete(handle);
-      const liveRuntime = this.runtime.get(id);
-      if (liveRuntime?.host === 'mux') {
-        liveRuntime.muxSurfaceWatchers = current.listeners.size;
-      }
-      if (current.listeners.size === 0) {
-        this.surfaceWatchers.delete(id);
-        if (liveRuntime?.host === 'mux' && liveRuntime.mux && !liveRuntime.mux.isClosed) {
-          void this.muxHost.unwatchSurface(liveRuntime.mux);
-        }
-        this.streams.scheduleIdleDetach(id);
-      }
-    };
-  }
-
-  private muxWatchOptions(options?: MuxSurfaceWatchOptions): MuxSurfaceWatchOptions | undefined {
-    if (!options) return undefined;
-    const hasOverscan = (options.overscanAbove ?? 0) > 0 || (options.overscanBelow ?? 0) > 0;
-    return hasOverscan ? { ...options, deltaOnly: false } : options;
-  }
-
-  private syncMuxSurfaceWatch(id: string, runtime: TerminalRuntime): void {
-    if (runtime.host !== 'mux' || !runtime.mux || runtime.mux.isClosed) return;
-    const entry = this.surfaceWatchers.get(id);
-    if (!entry?.listeners.size) {
-      runtime.muxSurfaceWatchers = 0;
-      return;
-    }
-    runtime.muxSurfaceWatchers = entry.listeners.size;
-    void this.muxHost.watchSurface(runtime.mux, this.muxWatchOptions(entry.options)).catch(() => undefined);
-  }
-
-  private handleMuxSurfaceFrame(
-    id: string,
-    runtime: TerminalRuntime,
-    payload: MuxSurfaceFramePayload,
-    reason?: string,
-  ): void {
-    if (this.shuttingDown || this.runtime.get(id) !== runtime) return;
-    const info = this.store.findTerminal(id);
-    if (!info || info.state === 'exited') return;
-    const isCurrentRevision = payload.outputRevision === undefined
-      || (Number.isFinite(payload.outputRevision) && payload.outputRevision >= runtime.outputRevision);
-    if (typeof payload.outputRevision === 'number' && Number.isFinite(payload.outputRevision)) {
-      runtime.outputRevision = Math.max(runtime.outputRevision, payload.outputRevision);
-    }
-    const built = this.muxHost.applySurfacePayload(
-      id,
-      info.epoch,
-      payload,
-      () => this.inspector.surfaceFrames.nextFrameId(),
-      runtime,
-    );
-    if (!built) {
-      if (payload.delta === true) {
-        const entry = this.surfaceWatchers.get(id);
-        if (entry && !entry.rebuildingBaseline) {
-          entry.rebuildingBaseline = true;
-          this.muxHost.invalidateSurfaceCache(id);
-          void this.surfaceFrame(id, { fresh: true })
-            .catch(() => undefined)
-            .finally(() => { entry.rebuildingBaseline = false; });
-        }
-      }
-      return;
-    }
-    const { frame } = built;
-    const entry = this.surfaceWatchers.get(id);
-    const generation = this.locks.surfaceGeneration(id);
-    if (isCurrentRevision && generation !== undefined) {
-      const { key: baseKey, bypassCache } = surfaceBaseKey(info.epoch, 'mux', runtime, generation);
-      if (!bypassCache) {
-        const key = surfaceOptionsKey(baseKey, entry?.options);
-        this.inspector.surfaceFrames.inject(id, key, frame);
-      }
-    }
-    if (!entry?.listeners.size) return;
-    for (const handle of [...entry.listeners]) {
-      try {
-        handle.fn(frame, reason);
-      } catch {
-        // Surface listeners are advisory; one throwing listener must not interrupt the rest.
-      }
-    }
+    return this.surfaceWatchers.watch(id, listener, options);
   }
 
   private async resizeWindow(id: string, cols: number, rows: number): Promise<void> {
@@ -577,9 +480,9 @@ export class TerminalService {
         return result;
       };
       const control: TerminalInteractionControl = {
-        surfaceFrame: () => step(async () => {
+        surfaceFrame: frameOptions => step(async () => {
           this.assertInteractionCurrent(id, transaction);
-          const frame = await this.surfaceFrame(id, { fresh: true });
+          const frame = await this.surfaceFrame(id, { fresh: true, ...frameOptions });
           this.assertInteractionCurrent(id, transaction);
           return frame;
         }),
@@ -591,19 +494,19 @@ export class TerminalService {
           this.assertInteractionCurrent(id, transaction);
           return result;
         }),
-        keys: keys => step(async () => {
+        keys: (keys, keyOptions) => step(async () => {
           this.assertInteractionCurrent(id, transaction);
           if (keys.length) {
             this.beforeInteractionWrite(id, transaction);
-            await this.locks.withSurfaceMutation(id, () => this.hostFor(id).sendKeys(id, keys));
+            await this.locks.withSurfaceMutation(id, () => this.hostFor(id).sendKeys(id, keys, keyOptions));
           } else {
             this.locks.bumpSurfaceGeneration(id);
           }
           this.assertInteractionCurrent(id, transaction);
         }),
-        paste: (text, submit) => step(async () => {
+        paste: (text, submit, pasteOptions) => step(async () => {
           this.assertInteractionCurrent(id, transaction);
-          await this.pasteToTerminal(id, text, submit, transaction);
+          await this.pasteToTerminal(id, text, submit, transaction, pasteOptions);
           this.assertInteractionCurrent(id, transaction);
         }),
       };
@@ -693,7 +596,13 @@ export class TerminalService {
     });
   }
 
-  private async pasteToTerminal(id: string, text: string, submit: boolean, transaction?: InteractionTransaction): Promise<void> {
+  private async pasteToTerminal(
+    id: string,
+    text: string,
+    submit: boolean,
+    transaction?: InteractionTransaction,
+    pasteOptions?: MuxPasteOptions,
+  ): Promise<void> {
     if (typeof text !== 'string' || text.length > MAX_INPUT_CHARS) throw new AppError('INVALID_TERMINAL_INPUT', `Terminal input must be a string up to ${MAX_INPUT_CHARS} characters`);
     if (transaction) this.assertInteractionCurrent(id, transaction);
     // Strip embedded bracketed-paste markers so text cannot break out of bracketed paste.
@@ -707,7 +616,7 @@ export class TerminalService {
           }
         : undefined;
       if (payload) {
-        await host.pastePayload(id, payload, hooks);
+        await host.pastePayload(id, payload, hooks, pasteOptions);
         hooks?.assertCurrent?.();
       }
       if (submit) {
@@ -716,7 +625,10 @@ export class TerminalService {
           hooks?.assertCurrent?.();
         }
         hooks?.beforeWrite?.();
-        await host.sendKeys(id, ['Enter']);
+        const keyOptions: MuxSendKeysOptions | undefined = pasteOptions?.expectSurfaceEpoch !== undefined
+          ? { expectSurfaceEpoch: pasteOptions.expectSurfaceEpoch }
+          : undefined;
+        await host.sendKeys(id, ['Enter'], keyOptions);
         hooks?.assertCurrent?.();
       }
     });

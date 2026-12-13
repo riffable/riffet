@@ -131,9 +131,9 @@ export interface TerminalSubscribeOptions {
 export interface TerminalInteractionControl {
   /** `styled` keeps the SGR sequences (`capture-pane -e`): for a focus a TUI draws only as styling. */
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
-  surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
-  keys(keys: string[]): Promise<void>;
-  paste(text: string, submit: boolean): Promise<void>;
+  surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
+  keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
+  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
 }
 
 export function hostOf(info: Pick<TerminalInfo, 'host'> | undefined): TerminalHostKind {

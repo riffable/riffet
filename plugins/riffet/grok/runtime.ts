@@ -46,6 +46,9 @@ export interface Runtime {
   lastCancelAt?: number;
   receipted: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
+  surfaceUnwatch?: () => void;
+  polling?: Promise<void>;
+  pollAgain?: boolean;
   draining?: Promise<void>;
   lastStatus?: string;
 }
@@ -131,7 +134,12 @@ export function detach(hub: Hub, sessionId: string): void {
   const runtime = hub.runtimes.get(sessionId);
   if (!runtime) return;
   runtime.stopped = true;
+  runtime.pollAgain = false;
   clearTimeout(runtime.timer);
+  runtime.timer = undefined;
+  runtime.surfaceUnwatch?.();
+  runtime.surfaceUnwatch = undefined;
+  runtime.surface.dispose();
   hub.runtimes.delete(sessionId);
 }
 
@@ -270,7 +278,9 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   const checked = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
   if (!checked || checked.state === 'exited') return await exited(hub, runtime);
   if (checked.epoch !== terminal.epoch) return;
-  const surface = runtime.surface.inspect(frame, terminal, { observe: true, nativeTurnOpen: turnOpen });
+  const surface = frame
+    ? runtime.surface.inspect(frame, terminal, { observe: true, nativeTurnOpen: turnOpen })
+    : await runtime.surface.observeMissing(terminal);
   runtime.lastSurface = surface;
   runtime.screen = surface.state;
   runtime.retrying = surface.retrying;
@@ -326,12 +336,36 @@ export async function checkInputRelease(
   return !runtime.stopped && !runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId);
 }
 
+function wakePoll(hub: Hub, runtime: Runtime): void {
+  if (runtime.stopped || hub.closed) return;
+  if (runtime.polling) {
+    runtime.pollAgain = true;
+    return;
+  }
+  clearTimeout(runtime.timer);
+  runtime.timer = undefined;
+  const task = poll(hub, runtime)
+    .catch(() => undefined)
+    .finally(() => {
+      if (runtime.polling === task) runtime.polling = undefined;
+      if (runtime.pollAgain && !runtime.stopped && !hub.closed) {
+        runtime.pollAgain = false;
+        wakePoll(hub, runtime);
+      } else {
+        schedule(hub, runtime);
+      }
+    });
+  runtime.polling = task;
+}
+
 export function schedule(hub: Hub, runtime: Runtime): void {
   clearTimeout(runtime.timer);
+  runtime.timer = undefined;
   if (runtime.stopped || hub.closed) return;
   const quiet = runtime.status.phase === 'idle';
   runtime.timer = setTimeout(() => {
-    void poll(hub, runtime).catch(() => undefined).finally(() => schedule(hub, runtime));
+    runtime.timer = undefined;
+    wakePoll(hub, runtime);
   }, quiet ? GROK_RUNTIME_BUDGET.idlePollMs : GROK_RUNTIME_BUDGET.activePollMs);
   runtime.timer.unref?.();
 }
@@ -361,12 +395,30 @@ async function attachOnce(hub: Hub, host: AgentHost, sessionId: string): Promise
   const launch = await readLaunch(hub, sessionId);
   if (!launch || launch.terminalId !== session.terminalId) return;
   const runtime: Runtime = {
-    host, sessionId, launch, log: turnLog(hub, sessionId), surface: new GrokSurfaceReader(),
+    host, sessionId, launch, log: turnLog(hub, sessionId), surface: new GrokSurfaceReader(host.terminals),
     stopped: false, started: false, interruptSeq: 0, prompts: 0, receipted: new Set(),
     status: { phase: 'starting', connection: { state: 'reconnecting' } },
   };
   hub.runtimes.set(sessionId, runtime);
   await poll(hub, runtime);
-  if (!runtime.stopped) schedule(hub, runtime);
+  if (hub.closed && !runtime.stopped) {
+    detach(hub, sessionId);
+    return undefined;
+  }
+  if (!runtime.stopped) {
+    if (host.terminals.watchSurface) {
+      try {
+        runtime.surfaceUnwatch = runtime.surface.watch(
+          host.terminals,
+          launch.terminalId,
+          () => wakePoll(hub, runtime),
+          { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true },
+        );
+      } catch {
+        // Terminal unavailable or rejected watch; periodic timer remains active.
+      }
+    }
+    schedule(hub, runtime);
+  }
   return runtime.stopped ? undefined : runtime;
 }

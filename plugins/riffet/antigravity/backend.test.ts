@@ -11,7 +11,7 @@ import { interactionOf } from './interactions.js';
 import type { AgyRecord, AgySnapshot } from './protocol.js';
 import { required } from './lifecycle.js';
 import { mcpConfigPath, mcpReady, mcpServerName, validateMcp } from './mcp-scope.js';
-import { endOpenTurns, poll, refresh } from './poll.js';
+import { endOpenTurns, poll, refresh, schedule } from './poll.js';
 import { receipts } from './receipts.js';
 import { AgyOwnershipError, foregroundIdle, idle, owned, verifyOwnership, userBoundary, type Hub } from './runtime.js';
 import { hookTarget } from './steer.js';
@@ -1478,4 +1478,66 @@ it('holds a pane in tmux copy mode, escalates unknown once at eight seconds and 
   expect(f.runtime.status.requiredAction).toBeUndefined();
   expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
   expect(wake).toHaveBeenCalled();
+});
+
+it('wakes polling immediately via watchSurface and enforces Enter cooldown despite rapid wakes before 180 ms choiceOpen', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const rule = '─'.repeat(24);
+  let screen = `${rule}\n> \n${rule}`;
+  let frameId = 0;
+  const listeners = new Set<(frame: kit.TerminalSurfaceFrame, reason?: string) => void>();
+  const unwatchSpy = vi.fn();
+  const mkFrame = () => kit.surfaceFrameFromString(screen, {
+    styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId,
+    capturedAt: Date.now(), cols: 24, cursorX: 2, cursorY: 1, cursorVisible: true,
+  });
+  f.host.terminals.surfaceFrame = vi.fn(async () => mkFrame());
+  f.host.terminals.watchSurface = vi.fn((_id, listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); unwatchSpy(); };
+  });
+
+  // 1. schedule attaches watchSurface; pushing a dialog frame wakes poll well before IDLE_POLL_MS (3000 ms).
+  schedule(h, f.runtime);
+  expect(listeners.size).toBe(1);
+  screen = `${rule}\n> \n${rule}\n> 1. Yes, allow`;
+  for (const listener of listeners) listener(mkFrame(), 'quiet');
+  await kit.waitFor(() => f.runtime.status.phase === 'attention', { timeoutMs: 500, intervalMs: 15 });
+  expect(f.runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+
+  // Clear dialog back to idle before testing submitComposer with rapid watchSurface wakes.
+  screen = `${rule}\n> \n${rule}`;
+  for (const listener of listeners) listener(mkFrame(), 'quiet');
+  await kit.waitFor(() => f.runtime.status.phase === 'idle', { timeoutMs: 500, intervalMs: 15 });
+
+  const paste = vi.fn(async (text: string) => {
+    screen = `${rule}\n> ${text}\n${rule}`;
+    for (const listener of listeners) listener(mkFrame(), 'sync');
+  });
+  const keys = vi.fn(async () => {
+    // Emit rapid intermediate redraws at 30ms, 60ms, 120ms, then the 180ms numbered choice overlay.
+    for (const delayMs of [30, 60, 120]) {
+      setTimeout(() => { for (const listener of listeners) listener(mkFrame(), 'sync'); }, delayMs);
+    }
+    setTimeout(() => {
+      screen += '\nRun this command?\n> 1. Yes, run command';
+      for (const listener of listeners) listener(mkFrame(), 'sync');
+    }, 180);
+  });
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ surfaceFrame: async () => mkFrame(), screen: async () => screen, paste, keys }),
+  );
+
+  await expect(f.backend.send(f.host, {
+    context: f.context, runId: 'run-wake', commandId: 'cmd-wake', config: { mode: 'agent' },
+    input: { text: 'hello', context: [], attachmentIds: [] },
+  })).resolves.toEqual({ state: 'submitted' });
+  expect(keys.mock.calls).toEqual([[['Enter']]]);
+
+  // 2. detach unsubscribes watchSurface and disposes surface watchers cleanly.
+  f.backend.detach(f.host, f.session.id);
+  expect(unwatchSpy).toHaveBeenCalled();
+  expect(listeners.size).toBe(0);
 });

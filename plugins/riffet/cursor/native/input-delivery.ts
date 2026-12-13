@@ -1,11 +1,11 @@
-import { AppError, type SurfaceTracker } from '@riffet/plugin-api/kit';
+import { AppError, waitFor, wipeOwnedComposer, type SurfaceTracker, type SurfaceWatchOptions } from '@riffet/plugin-api/kit';
 import type { AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
 import {
   cursorComposerHoldsChunks, cursorComposerHoldsPrompt, cursorComposerHoldsSubmittedDraft,
   cursorComposerWriteBroken, splitCursorPasteChunks,
 } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
-import { captureCursorPane, cursorComposerEmpty, inspectCursorSurface, type CursorSurface } from './screen.js';
+import { captureCursorPane, createCursorSurfaceWake, cursorComposerEmpty, inspectCursorSurface, type CursorSurface } from './screen.js';
 import type { Watch } from './watch.js';
 
 /**
@@ -44,6 +44,13 @@ const CURSOR_PASTE_RETRY_MS = 1_500;
 const CURSOR_DISCARD_PRESS_LIMIT = 80;
 
 type ReadControlSurface = () => Promise<CursorSurface | undefined>;
+type SurfaceWake = (notify: () => void) => () => void;
+
+export const CURSOR_INTERACTION_WATCH_OPTIONS: SurfaceWatchOptions = {
+  mode: 'sync_or_quiet',
+  quietMs: 25,
+  deltaOnly: true,
+};
 
 function canSubmitDraft(surface: CursorSurface | undefined, text: string): boolean {
   return canSubmitChunks(surface, text, splitCursorPasteChunks(text), true);
@@ -85,7 +92,7 @@ function isOwnedPasteDraft(draft: string | undefined, prompt: string): boolean {
  * once the CLI has had time to catch up; a write that stays mangled is emptied and reported as not
  * sent, so the message can be restored rather than a stretch of it running as a turn.
  */
-export async function writePrompt(control: AgentTerminalControl, read: ReadControlSurface, text: string): Promise<void> {
+export async function writePrompt(control: AgentTerminalControl, read: ReadControlSurface, text: string, wake?: SurfaceWake): Promise<void> {
   const chunks = splitCursorPasteChunks(text);
   const prompt = chunks.join('').replace(/\s+/g, '');
   for (let attempt = 1; ; attempt += 1) {
@@ -94,20 +101,20 @@ export async function writePrompt(control: AgentTerminalControl, read: ReadContr
     for (let index = 0; index < chunks.length; index += 1) {
       await control.paste(chunks[index]!, false);
       const prefix = chunks.slice(0, index + 1);
-      ({ surface, shown } = await waitForComposerChunks(read, text, prefix, index === chunks.length - 1));
+      ({ surface, shown } = await waitForComposerChunks(read, text, prefix, index === chunks.length - 1, wake));
       if (!shown) break;
     }
     if (!surface?.barLines || surface.state.phase !== 'idle' || surface.controls.followUps) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI input could not be verified; the message was not submitted', 409);
     }
-    if (shown) return await submitPaste(control, read, text);
+    if (shown) return await submitPaste(control, read, text, wake);
     if (cursorComposerEmpty(surface)) throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor did not show the pasted message', 409);
     const draft = surface.reading.draftText?.replace(/\s+/g, '');
     if (!draft || !isOwnedPasteDraft(draft, prompt)) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI input changed; the message was not submitted', 409);
     }
     const broken = cursorComposerWriteBroken(surface.barLines, text);
-    const after = await discardComposerDraft(control, read, broken || COMPACT_PASTE_CHIP.test(draft) ? draft : prompt, prompt);
+    const after = await discardComposerDraft(control, read, broken || COMPACT_PASTE_CHIP.test(draft) ? draft : prompt, prompt, wake);
     // A CLI that left idle ran something on its own (a stray line break in the bytes it got): sent, but not as written.
     if (after === 'left-idle') throw new AppError('NATIVE_INPUT_PARTIAL', 'The CLI started a turn from part of the message', 409);
     if (after === 'stuck') throw new AppError('NATIVE_INPUT_PARTIAL', 'Cursor still holds an unverified draft; the message was not submitted', 409);
@@ -124,24 +131,45 @@ export async function writePrompt(control: AgentTerminalControl, read: ReadContr
  * the CLI drops whatever follows `\x15` in the same stdin chunk (`clearComposerInput`). `stuck` is a bar that
  * still holds text when the presses run out; `left-idle` is a CLI that is no longer idle.
  */
-async function discardComposerDraft(control: AgentTerminalControl, read: ReadControlSurface, owned: string, prompt: string): Promise<'empty' | 'stuck' | 'left-idle'> {
+async function discardComposerDraft(
+  control: AgentTerminalControl,
+  read: ReadControlSurface,
+  owned: string,
+  prompt: string,
+  wake?: SurfaceWake,
+): Promise<'empty' | 'stuck' | 'left-idle'> {
+  let latest: CursorSurface | undefined;
+  let currentOwned = owned;
   let flushes = 0;
-  for (let presses = 0; ; presses += 1) {
-    const surface = await read();
-    if (surface?.state.phase === 'busy') return 'left-idle';
-    if (surface?.state.phase !== 'idle' || surface.controls.followUps) return 'stuck';
-    if (cursorComposerEmpty(surface)) return 'empty';
-    const draft = surface.reading.draftText?.replace(/\s+/g, '');
-    if (!draft || presses >= CURSOR_DISCARD_PRESS_LIMIT) return 'stuck';
-    if (!owned.includes(draft)) {
-      // A first Ctrl+U can flush buffered remainder bytes from cursor-agent's own paste queue; allow one owned expansion.
-      if (flushes >= 1 || !isOwnedPasteDraft(draft, prompt)) return 'stuck';
-      flushes += 1;
-    }
-    owned = draft;
-    await control.keys(['C-u']);
-    await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_POLL_MS * 2));
-  }
+  const result = await wipeOwnedComposer({
+    control,
+    keys: ['C-u'],
+    forbidCtrlC: true,
+    wake,
+    keyPauseMs: CURSOR_SUBMIT_POLL_MS * 2,
+    maxRounds: CURSOR_DISCARD_PRESS_LIMIT,
+    maxStalls: CURSOR_DISCARD_PRESS_LIMIT,
+    read: async () => {
+      latest = await read();
+      return latest;
+    },
+    abortCheck: () => latest?.state.phase === 'busy',
+    isEmpty: surface => surface?.state.phase === 'idle' && !surface.controls.followUps && cursorComposerEmpty(surface),
+    mayErase: surface => {
+      if (surface?.state.phase !== 'idle' || surface.controls.followUps) return false;
+      const draft = surface.reading.draftText?.replace(/\s+/g, '');
+      if (!draft) return false;
+      if (!currentOwned.includes(draft)) {
+        // A first Ctrl+U can flush buffered remainder bytes from cursor-agent's own paste queue; allow one owned expansion.
+        if (flushes >= 1 || !isOwnedPasteDraft(draft, prompt)) return false;
+        flushes += 1;
+      }
+      currentOwned = draft;
+      return true;
+    },
+    draftText: surface => surface?.reading.draftText,
+  });
+  return result.aborted ? 'left-idle' : result.cleared ? 'empty' : 'stuck';
 }
 
 /**
@@ -161,56 +189,66 @@ function isUnreadableTransientFrame(surface: CursorSurface): boolean {
     && !surface.login && !surface.feedback && !surface.state.subview && !surface.reading.zones.overlay;
 }
 
-async function submitPaste(control: AgentTerminalControl, read: ReadControlSurface, text: string): Promise<void> {
+async function submitPaste(control: AgentTerminalControl, read: ReadControlSurface, text: string, wake?: SurfaceWake): Promise<void> {
   let lastEnterAt = Date.now();
   await control.keys(['Enter']);
   if (!text) return;
-  // Poll frequently for a taken prompt, but only resend Enter after `CURSOR_SUBMIT_RESEND_AFTER_MS`
-  // while the idle composer still holds our draft (exact or scrolled by trailing newlines).
-  const deadline = lastEnterAt + CURSOR_SUBMIT_RECEIPT_MS;
+  // Wake immediately on frame changes (or recheck every 200 ms) for a taken prompt, but only resend
+  // Enter after `CURSOR_SUBMIT_RESEND_AFTER_MS` while the idle composer still holds our draft.
   let presses = 0;
-  for (;;) {
-    await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_RECHECK_MS));
-    // A read that starts at or after the deadline is the final probe, however late the loop got here.
-    const final = Date.now() >= deadline;
+  let writeError: unknown;
+  await waitFor(async () => {
     const surface = await read().catch(() => undefined);
-    if (surface !== undefined && !isUnreadableTransientFrame(surface)) {
-      if (surface.state.phase !== 'idle' || surface.controls.followUps || cursorComposerEmpty(surface)) return;
-      if (!canResendSubmittedDraft(surface, text)) return;
-      if (Date.now() - lastEnterAt >= CURSOR_SUBMIT_RESEND_AFTER_MS) {
-        // Past the last press the CLI is left alone, and the terminal with it; the dispatcher's confirmation decides.
-        if (presses >= CURSOR_SUBMIT_RESEND_LIMIT) return;
-        presses += 1;
-        lastEnterAt = Date.now();
+    if (surface === undefined || isUnreadableTransientFrame(surface)) return false;
+    if (surface.state.phase !== 'idle' || surface.controls.followUps || cursorComposerEmpty(surface)) return true;
+    if (!canResendSubmittedDraft(surface, text)) return true;
+    if (Date.now() - lastEnterAt >= CURSOR_SUBMIT_RESEND_AFTER_MS) {
+      // Past the last press the CLI is left alone, and the terminal with it; the dispatcher's confirmation decides.
+      if (presses >= CURSOR_SUBMIT_RESEND_LIMIT) return true;
+      presses += 1;
+      lastEnterAt = Date.now();
+      try {
         await control.keys(['Enter']);
+      } catch (error) {
+        writeError = error;
+        return true;
       }
     }
-    if (final) return;
-  }
+    return false;
+  }, { timeoutMs: CURSOR_SUBMIT_RECEIPT_MS, intervalMs: CURSOR_SUBMIT_RECHECK_MS, wake });
+  if (writeError) throw writeError;
 }
 
-async function waitForComposerChunks(read: ReadControlSurface, text: string, chunks: readonly string[], finalChunk: boolean): Promise<{ surface?: CursorSurface; shown: boolean }> {
-  const deadline = Date.now() + CURSOR_SUBMIT_VISIBLE_MS;
-  for (;;) {
-    const final = Date.now() >= deadline;
-    const surface = await read().catch(() => undefined);
-    const shown = canSubmitChunks(surface, text, chunks, finalChunk);
-    if (shown || final) return { surface, shown };
-    await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_POLL_MS));
-  }
+async function waitForComposerChunks(
+  read: ReadControlSurface,
+  text: string,
+  chunks: readonly string[],
+  finalChunk: boolean,
+  wake?: SurfaceWake,
+): Promise<{ surface?: CursorSurface; shown: boolean }> {
+  let latest: CursorSurface | undefined;
+  const shown = await waitFor(async () => {
+    latest = await read().catch(() => undefined);
+    return canSubmitChunks(latest, text, chunks, finalChunk);
+  }, { timeoutMs: CURSOR_SUBMIT_VISIBLE_MS, intervalMs: CURSOR_SUBMIT_POLL_MS, wake });
+  return { surface: latest, shown: Boolean(shown) };
 }
 
 /** Back out of the TUI's subagent view, where typing reaches no prompt. */
-export async function leaveSubview(control: AgentTerminalControl, read: ReadControlSurface, surface: CursorSurface | undefined): Promise<CursorSurface | undefined> {
+export async function leaveSubview(
+  control: AgentTerminalControl,
+  read: ReadControlSurface,
+  surface: CursorSurface | undefined,
+  wake?: SurfaceWake,
+): Promise<CursorSurface | undefined> {
   if (!surface?.state.subview) return surface;
   await control.keys(['Escape']);
-  const deadline = Date.now() + CURSOR_SUBMIT_VISIBLE_MS;
-  for (;;) {
-    await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_POLL_MS));
-    const current = await read().catch(() => undefined);
-    if (current && !current.state.subview) return current;
-    if (Date.now() >= deadline) return current;
-  }
+  let latest: CursorSurface | undefined;
+  const left = await waitFor(async () => {
+    latest = await read().catch(() => undefined);
+    return latest && !latest.state.subview ? latest : false;
+  }, { timeoutMs: CURSOR_SUBMIT_VISIBLE_MS, intervalMs: CURSOR_SUBMIT_POLL_MS, wake });
+  return left || latest;
 }
 
 /** Cursor folds filenames and text at the pane width. Require the complete visible input. */
@@ -251,10 +289,10 @@ function restoredDraftPrefix(surface: CursorSurface, submitted: string): number 
 
 /** A multi-line paste may take more than one edit. Each next edit needs a shorter prefix of the owned draft. */
 export async function clearRestoredDraft(control: AgentTerminalControl, read: ReadControlSurface, initial: CursorSurface,
-  submitted: string, beforeWrite: () => void, leased = false): Promise<boolean> {
+  submitted: string, beforeWrite: () => void, leased = false, wake?: SurfaceWake): Promise<boolean> {
   if (!restoredDraftMatches(initial, submitted, leased)) return false;
   if (leased && restoredCollapsedDraft(initial, submitted)) {
-    return clearComposerInput(control, read, initial, beforeWrite);
+    return clearComposerInput(control, read, initial, beforeWrite, wake);
   }
   let surface = initial;
   let previous = submitted.trim().length + 1;
@@ -263,7 +301,7 @@ export async function clearRestoredDraft(control: AgentTerminalControl, read: Re
     const prefix = restoredDraftPrefix(surface, submitted);
     if (!prefix || prefix >= previous) return false;
     previous = prefix;
-    if (await clearComposerInput(control, read, surface, beforeWrite)) return true;
+    if (await clearComposerInput(control, read, surface, beforeWrite, wake)) return true;
     const after = await read();
     const next = after && restoredDraftPrefix(after, submitted);
     if (!after || !next || next >= previous) return false;
@@ -271,7 +309,7 @@ export async function clearRestoredDraft(control: AgentTerminalControl, read: Re
     // boundary, then check the remaining input again before pressing another key.
     beforeWrite();
     await control.keys(['BSpace']);
-    surface = await waitForClearStep(read, after, CURSOR_CLEAR_WAIT_MS) ?? after;
+    surface = await waitForClearStep(read, after, CURSOR_CLEAR_WAIT_MS, wake) ?? after;
   }
   return cursorComposerEmpty(surface);
 }
@@ -280,34 +318,44 @@ export async function clearRestoredDraft(control: AgentTerminalControl, read: Re
  * Send editing keys only while a draft is present. Cursor can drop a paste that reaches its
  * stalled event loop in the same input chunk as Ctrl+U. Wait for repaint between editing keys.
  */
-export async function clearComposerInput(control: AgentTerminalControl, read: ReadControlSurface, initial: CursorSurface, beforeWrite?: () => void | Promise<void>): Promise<boolean> {
+export async function clearComposerInput(
+  control: AgentTerminalControl,
+  read: ReadControlSurface,
+  initial: CursorSurface,
+  beforeWrite?: () => void | Promise<void>,
+  wake?: SurfaceWake,
+): Promise<boolean> {
   const notIdle = () => new AppError('CLI_BUSY', 'The CLI input is not ready yet', 409);
   if (initial.state.phase !== 'idle' || initial.controls.followUps) throw notIdle();
   if (cursorComposerEmpty(initial)) return true;
   await beforeWrite?.();
   await control.keys(['C-u']);
-  const afterCu = await waitForClearStep(read, initial, CURSOR_CLEAR_WAIT_MS);
+  const afterCu = await waitForClearStep(read, initial, CURSOR_CLEAR_WAIT_MS, wake);
   if (afterCu?.state.phase !== 'idle' || afterCu.controls.followUps) throw notIdle();
   if (cursorComposerEmpty(afterCu)) return true;
   await beforeWrite?.();
   await control.keys(['C-k']);
   const ckTimeout = afterCu.reading.draftText !== initial.reading.draftText ? CURSOR_CLEAR_WAIT_MS : CURSOR_CLEAR_SETTLE_MS;
-  const after = await waitForClearStep(read, afterCu, ckTimeout);
+  const after = await waitForClearStep(read, afterCu, ckTimeout, wake);
   if (after?.state.phase !== 'idle' || after.controls.followUps) throw notIdle();
   return cursorComposerEmpty(after);
 }
 
 /** Wait up to `timeoutMs` for an editing key to change or empty the prompt bar (or leave idle). */
-async function waitForClearStep(read: ReadControlSurface, before: CursorSurface, timeoutMs: number): Promise<CursorSurface | undefined> {
+async function waitForClearStep(
+  read: ReadControlSurface,
+  before: CursorSurface,
+  timeoutMs: number,
+  wake?: SurfaceWake,
+): Promise<CursorSurface | undefined> {
   const beforeDraft = before.reading.draftText;
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_POLL_MS));
-    const surface = await read().catch(() => undefined);
-    if (surface && (surface.state.phase !== 'idle' || surface.controls.followUps
-      || cursorComposerEmpty(surface) || surface.reading.draftText !== beforeDraft)) return surface;
-    if (Date.now() >= deadline) return surface;
-  }
+  let latest: CursorSurface | undefined;
+  const settled = await waitFor(async () => {
+    latest = await read().catch(() => undefined);
+    return latest && (latest.state.phase !== 'idle' || latest.controls.followUps
+      || cursorComposerEmpty(latest) || latest.reading.draftText !== beforeDraft) ? latest : false;
+  }, { timeoutMs, intervalMs: CURSOR_SUBMIT_POLL_MS, wake });
+  return settled || latest;
 }
 
 const promptWaiters = new Map<string, { seq: number; wakes: Set<() => void> }>();
@@ -326,37 +374,62 @@ export function requestCursorInterrupt(sessionId: string): void {
  * `booting` is the conversation's watch boot record, read at each check.
  */
 export async function waitForPrompt(port: CursorPort, sessionId: string, terminalId: string, booting: () => Watch['booting'], tracker?: SurfaceTracker, timeoutMs = 30_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
   let entry = promptWaiters.get(sessionId);
   if (!entry) promptWaiters.set(sessionId, entry = { seq: 0, wakes: new Set() });
   const initialSeq = entry.seq;
-  let wake: (() => void) | undefined;
-  const trigger = () => wake?.();
-  entry.wakes.add(trigger);
-  const unsubscribe = port.terminals.observe(terminalId, trigger);
-  try { for (;;) {
-    if (entry.seq !== initialSeq) throw new AppError('CLI_BUSY', 'A stop request interrupted waiting for the Cursor terminal', 409);
-    // Terminal processes can exit between polls. Do not leave a sender waiting for the full
-    // startup timeout after the pane has already reported that its CLI process is gone.
-    const info = await port.terminals.get(terminalId);
-    if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'The CLI exited; reopen the conversation', 409);
-    const frame = await captureCursorPane(port.terminals, info);
-    const surface = frame && inspectCursorSurface(frame, tracker);
-    const interaction = frame?.paneInMode ? undefined : await port.dialogs.current(sessionId);
-    if (interaction) throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection in the interaction card before sending; the message was not sent', 409, { interaction });
-    const parsed = surface?.state;
-    // The subagent view is left by whoever writes, under the interaction lease.
-    if (parsed && (parsed.phase === 'idle' || parsed.phase === 'busy' || parsed.subview)) return;
-    assertNotWaitingForLogin(booting(), info, surface);
-    if (Date.now() > deadline) throw new AppError('CLI_NEEDS_ATTENTION', 'The CLI is not ready, or the screen is not a recognized web interaction; check the conversation status or the terminal. The message was not sent', 409);
-    await new Promise<void>((done) => {
-      const timer = setTimeout(finish, 300);
-      function finish() { clearTimeout(timer); wake = undefined; done(); }
-      wake = finish;
-    });
-  } } finally {
-    unsubscribe?.();
-    entry.wakes.delete(trigger);
+  const surfaceWake = createCursorSurfaceWake(port.terminals, terminalId, CURSOR_INTERACTION_WATCH_OPTIONS);
+  let failure: unknown;
+  const wake: SurfaceWake = notify => {
+    entry!.wakes.add(notify);
+    const unobserve = port.terminals.observe(terminalId, notify);
+    let unwatch: (() => void) | undefined;
+    try {
+      unwatch = surfaceWake?.(notify);
+    } catch (error) {
+      unobserve?.();
+      entry!.wakes.delete(notify);
+      throw error;
+    }
+    if (entry!.seq !== initialSeq) notify();
+    return () => {
+      unwatch?.();
+      unobserve?.();
+      entry!.wakes.delete(notify);
+    };
+  };
+  try {
+    const ready = await waitFor(async () => {
+      try {
+        if (entry!.seq !== initialSeq) {
+          throw new AppError('CLI_BUSY', 'A stop request interrupted waiting for the Cursor terminal', 409);
+        }
+        // Terminal processes can exit between polls. Do not leave a sender waiting for the full
+        // startup timeout after the pane has already reported that its CLI process is gone.
+        const info = await port.terminals.get(terminalId);
+        if (info.state === 'exited') {
+          throw new AppError('TERMINAL_NOT_RUNNING', 'The CLI exited; reopen the conversation', 409);
+        }
+        const frame = await captureCursorPane(port.terminals, info);
+        const surface = frame && inspectCursorSurface(frame, tracker);
+        const interaction = frame?.paneInMode ? undefined : await port.dialogs.current(sessionId);
+        if (interaction) {
+          throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection in the interaction card before sending; the message was not sent', 409, { interaction });
+        }
+        const parsed = surface?.state;
+        // The subagent view is left by whoever writes, under the interaction lease.
+        if (parsed && (parsed.phase === 'idle' || parsed.phase === 'busy' || parsed.subview)) return true;
+        assertNotWaitingForLogin(booting(), info, surface);
+        return false;
+      } catch (error) {
+        failure = error;
+        return true;
+      }
+    }, { timeoutMs, intervalMs: 300, wake });
+    if (failure) throw failure;
+    if (!ready) {
+      throw new AppError('CLI_NEEDS_ATTENTION', 'The CLI is not ready, or the screen is not a recognized web interaction; check the conversation status or the terminal. The message was not sent', 409);
+    }
+  } finally {
     if (!entry.wakes.size && promptWaiters.get(sessionId) === entry) promptWaiters.delete(sessionId);
   }
 }

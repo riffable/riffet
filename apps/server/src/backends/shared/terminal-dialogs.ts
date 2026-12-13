@@ -1,6 +1,7 @@
 import type {
   NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, Session,
 } from '../../../../../packages/contracts/src/index.js';
+import type { TerminalSurfaceFrame } from '../../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { NativeInteractions, type DialogTerminal, type NativeInteractionGuard, type ScreenAnswerFollowup } from '../../agent-host/interactions.js';
 
 /**
@@ -15,16 +16,21 @@ import { NativeInteractions, type DialogTerminal, type NativeInteractionGuard, t
  * A driver's request wins unless that driver can hand this very decision to the visible menu.
  */
 
-/**
- * Reading a screen is one `tmux capture-pane`, and a dialog can appear while the driver is quiet,
- * so the pump is steady rather than event-driven. It only runs while a browser is subscribed.
- */
-const POLL_MS = 1500;
+/** Fallback poll cadence when `watchSurface` is unavailable (legacy tmux / unit test stubs). */
+const FALLBACK_POLL_MS = 1500;
+/** Slow rebind check while waiting for a session to bind or rebind its terminal under `watchSurface`. */
+const WATCH_REBIND_MS = 1500;
+
+interface DialogWatchEntry {
+  timer?: NodeJS.Timeout;
+  unwatch?: () => void;
+  watchedTerminalId?: string;
+}
 
 export class TerminalDialogObserver {
   private readonly interactions: NativeInteractions;
   private readonly dialogs = new Map<string, NativeInteraction>();
-  private readonly pumps = new Map<string, NodeJS.Timeout>();
+  private readonly pumps = new Map<string, DialogWatchEntry>();
 
   /**
    * `endorses` lets a driver refuse a dialog it has no reason to believe is blocking its CLI: a menu
@@ -50,6 +56,19 @@ export class TerminalDialogObserver {
     return this.interactions.replay(session, response);
   }
 
+  private observeFrame(session: Session, frame: TerminalSurfaceFrame): NativeInteraction | undefined {
+    if (!session.terminalId || session.archivedAt || frame.terminalId !== session.terminalId) return this.cachedDialog(session);
+    if (frame.paneDead) { this.dialogs.delete(session.id); return undefined; }
+    if (frame.paneInMode || frame.truncated || frame.grid.truncated || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) {
+      return this.cachedDialog(session);
+    }
+    const observed = this.interactions.observe(frame.grid.plainText(), { id: frame.terminalId, epoch: frame.epoch })?.interaction;
+    const dialog = observed && (this.endorses?.(session, observed) ?? true) ? observed : undefined;
+    if (dialog) this.dialogs.set(session.id, dialog);
+    else this.dialogs.delete(session.id);
+    return dialog;
+  }
+
   /**
    * Read the session's terminal once and remember what it shows. An unreadable screen keeps the
    * previous answer: a capture that failed is not evidence that the dialog went away.
@@ -61,6 +80,13 @@ export class TerminalDialogObserver {
     // dialog, so a transient error cannot flicker a live card away mid-answer.
     if (!info) return this.cachedDialog(session);
     if (info.state !== 'running') { this.dialogs.delete(session.id); return undefined; }
+    if (this.terminal.surfaceFrame) {
+      const frame = await this.terminal.surfaceFrame(info.id).catch(() => undefined);
+      if (!frame || frame.terminalId !== info.id || frame.epoch !== info.epoch) {
+        return this.cachedDialog(session);
+      }
+      return this.observeFrame(session, frame);
+    }
     const screen = await this.terminal.screen(info.id).catch(() => undefined);
     if (screen === undefined) return this.cachedDialog(session);
     const observed = this.interactions.observe(screen, info)?.interaction;
@@ -106,14 +132,16 @@ export class TerminalDialogObserver {
 
   /**
    * Keep reading one session while anyone is watching, and report every identity change so the
-   * caller can republish its status. `read` is called per tick: a session's terminal binding can
-   * be replaced while the pump runs.
+   * caller can republish its status. Prefers event-driven `watchSurface` on `riffet-mux` and falls
+   * back to polling only when `watchSurface` is unavailable (legacy tmux or test stubs).
    */
   watch(sessionId: string, read: () => Session, onChange: () => void): void {
     if (this.pumps.has(sessionId)) return;
+    const entry: DialogWatchEntry = {};
+    this.pumps.set(sessionId, entry);
+
     let reading = false;
     const tick = () => {
-      // A slow capture must not stack up behind the interval.
       if (reading) return;
       reading = true;
       const previous = this.dialogs.get(sessionId)?.id;
@@ -122,17 +150,68 @@ export class TerminalDialogObserver {
         .catch(() => undefined)
         .finally(() => { reading = false; });
     };
+
+    const syncSurfaceWatch = () => {
+      if (!this.terminal.watchSurface || this.pumps.get(sessionId) !== entry) return false;
+      const session = read();
+      const targetId = !session.archivedAt ? session.terminalId : undefined;
+      if (!targetId) {
+        entry.unwatch?.();
+        entry.unwatch = undefined;
+        entry.watchedTerminalId = undefined;
+        if (this.dialogs.delete(sessionId)) onChange();
+        return false;
+      }
+      // On legacy tmux terminals `supportsSurfaceWatch` is false: keep the 1500 ms fallback poll running.
+      const pushSupported = this.terminal.supportsSurfaceWatch ? this.terminal.supportsSurfaceWatch(targetId) : true;
+      if (!pushSupported) {
+        entry.unwatch?.();
+        entry.unwatch = undefined;
+        entry.watchedTerminalId = undefined;
+        return false;
+      }
+      if (targetId === entry.watchedTerminalId) return Boolean(entry.unwatch);
+      entry.unwatch?.();
+      entry.unwatch = undefined;
+      entry.watchedTerminalId = targetId;
+      entry.unwatch = this.terminal.watchSurface(targetId, frame => {
+        if (this.pumps.get(sessionId) !== entry) return;
+        const previous = this.dialogs.get(sessionId)?.id;
+        const dialog = this.observeFrame(read(), frame);
+        if (previous !== dialog?.id) onChange();
+      }, { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true });
+      tick();
+      return true;
+    };
+
     // Read once now: a page that opens onto an already-blocked CLI should not wait a full interval.
+    if (this.terminal.watchSurface) {
+      if (!syncSurfaceWatch()) tick();
+      const timer = setInterval(() => {
+        // When `watchSurface` is backed by live pushes for the active terminal, skip active polling;
+        // on tmux terminals or before a terminal binds, keep the 1500 ms fallback poll active.
+        const hasWatch = syncSurfaceWatch();
+        if (!hasWatch) tick();
+      }, WATCH_REBIND_MS);
+      timer.unref();
+      entry.timer = timer;
+      return;
+    }
+
     tick();
-    const timer = setInterval(tick, POLL_MS);
+    const timer = setInterval(tick, FALLBACK_POLL_MS);
     // An idle workbench must still be able to exit while a pump is alive.
     timer.unref();
-    this.pumps.set(sessionId, timer);
+    entry.timer = timer;
   }
 
   release(sessionId: string): void {
-    const timer = this.pumps.get(sessionId);
-    if (timer) { clearInterval(timer); this.pumps.delete(sessionId); }
+    const entry = this.pumps.get(sessionId);
+    if (entry) {
+      if (entry.timer) clearInterval(entry.timer);
+      entry.unwatch?.();
+      this.pumps.delete(sessionId);
+    }
     this.dialogs.delete(sessionId);
   }
 
