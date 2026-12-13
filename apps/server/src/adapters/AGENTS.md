@@ -34,4 +34,4 @@ verify:
 
 - 发送一直不确认、认为输入框没出现：用 `scripts/probe-claude-e2e.ts --capture` 抓当前版本的屏幕，对照 `claudeComposerBounds` 的规则；日志见 `riffet logs --scope claude`。
 - 新版 CLI 后 agent 列表或任务入口读不到：`npx vitest run apps/server/src/backends/claude/screen-fixtures.test.ts`，先补新版本的录制，再改这里的正则。
-- 正文里引用 `Enter to confirm · Esc to cancel` / `Esc to close` 或短横线引用块误触发弹窗/假输入框：`cli/claude-code.ts#locateOverlay` 要求提示尾行整行符合 `·` 分隔按键语法且叠层面板紧邻输入框上方不含正文回合标记；`locateBoxedComposer` 要求底边横线从列 0 起且达到窗格最小宽度。
+- 正文里引用 `Enter to confirm · Esc to cancel` / `Esc to close` 或短横线引用块误触发弹窗/假输入框：`cli/claude-code.ts#CLAUDE_SURFACE_PROFILE.overlayRegions` 由引擎强制分区隔离——`above_composer_card`（`maxGap: 2`、`cardRow` 遇 `⏺`/`●`/`❯ ` 立即截断）只认紧邻输入框上方且顶边与输入框等宽的 `stacked_panel`，`fullscreen_absent` 仅在无输入框时识别 `background_panel` / `dialog`；`locateBoxedComposer` 要求底边横线从列 0 起且达到窗格最小宽度。

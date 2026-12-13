@@ -6,7 +6,7 @@
 
 ### 工作台
 
-- 系统加固了 Cursor、Claude Code、Antigravity 与 Grok Build 四端 TUI 屏幕分区隔离，防止对话正文和用户输入草稿被误判为页脚、输入框或阻塞弹窗：修复 Antigravity 输入 `1. ...` / `[x] ...` 草稿自锁为选择弹窗、Grok Build 正文引用信任/审批文案误锁会话、Claude Code 正文引用按键提示或短横线误触假弹窗/假输入框，以及 Cursor 窄屏折行页脚、长多行草稿、斜杠菜单与正文路径/报错干扰输入框识别的问题。
+- 重构了 Cursor、Claude Code、Antigravity 与 Grok Build 四端 TUI 屏幕识别架构，将分区隔离与视觉/时序几何下沉至引擎层（`GridSlice` / `overlayRegions` 强制切片与 `overlayTag` 单一真相源、`findBackgroundBands` 优先按 Cursor 实体 RGB 背景盒切分输入框、`SurfaceAnchor` 跨帧锚点继承与未改动历史正文 `rowId` 防劫持）：对话正文、用户输入草稿（含 Antigravity `1. ...` / `[x] ...` 及 Cursor 多行草稿与斜杠命令）与窄屏折行页脚不再劫持输入框或误触假弹窗、登录页与审批锁。
 - 将 Claude Code、Cursor、Antigravity、Grok Build 及共享终端对话框的读屏监控、粘贴确认与对话框应答由高频定时轮询切换为 `riffet-mux` 事件驱动推送（`?2026` 同步帧闭合与静默收敛），消息回显提交、弹窗感知与输入框恢复可在数十毫秒内响应，空闲会话不再持续抓屏；自动输入在 `stty -echo` 密码提示期间物理阻断，支持宿主层原子校验 bracketed paste（`?2004`）与 `surfaceEpoch`；Cursor 停止后台任务升级为带版本门禁的闭环走屏，并修复 Grok Build 结构漂移样本被静默丢弃的问题（现可在 `riffet doctor` 正常汇总）。
 - 修复长期运行的 `riffet-mux` 终端宿主在 Linux（尤其是多核主机）上的无界内存增长问题：终端内核堆分配统一收口至宿主分配器，进程监控与内存回收现已计入 `riffet-mux` 宿主自身内存，`riffet doctor` 与 `scripts/riffet-restart.sh` 会提示仍在运行旧版二进制或高内存占用的常驻终端，超过 1 GiB 的空闲可恢复会话会自动回收异常宿主以避免拖垮主机。
 - Codex 与 TRAE CLI 改为仅在打开终端视图时按需启动伴随终端，未信任的 Codex hook 直接在对话中以确认卡展示，无需打开终端即可信任或跳过。

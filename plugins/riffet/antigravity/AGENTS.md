@@ -27,7 +27,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - 首次连接和重连由宿主按启动标记、参数和工作目录核对进程，`poll.ts#connect` 只尝试该进程的回环监听端口。带凭据的 Heartbeat 成功后复查终端归属和 PID，换绑时立即关闭连接。
 
 - 1.5.25 会在展开的草稿中把 Tab 变成四个空格，折叠后保留 Tab，并裁掉消息末尾的换行。输入区显示 `↑ N more lines` 时，核对约半个窗格高的可见尾部及末行的光标；禁止假设多行粘贴必然折叠，滚动校验从末尾反向对齐可见行（支持含空行或短行的多行长草稿）。
-- 1.5.25 在输入框下方边框与底部横线之间的活动任务栏（active-items tray）不仅列 `● [HH:MM:SS]` 后台 shell 命令，也列运行中的 `Agent(<type>)` subagent 与 `Swarm(<title>)` 项。`composer.ts#taskBlock` 须一并识别这些行并与菜单/选项/问卷（`locateOverlay`）互斥，否则主回合空闲但后台 subagent 仍在跑时会被 `locateComposer` 误判为 `missing_composer` 并在 8 秒后触发「等待终端操作」。
+- 1.5.25 在输入框下方边框与底部横线之间的活动任务栏（active-items tray）不仅列 `● [HH:MM:SS]` 后台 shell 命令，也列运行中的 `Agent(<type>)` subagent 与 `Swarm(<title>)` 项。`composer.ts#taskBlock` 须一并识别这些行并与菜单/选项/问卷（`ANTIGRAVITY_SURFACE_PROFILE` 的 `overlayRegions`）互斥，否则主回合空闲但后台 subagent 仍在跑时会被 `locateComposer` 误判为 `missing_composer` 并在 8 秒后触发「等待终端操作」。
 - 文件编辑的增删行取自已完成步骤的原生 `FileEdit.diff.unifiedDiff.lines`。实时流和 SQLite 共用同一套转换；历史回填写回原工具结果，保留回合的结束状态。
 - 命令审批带 `persistSuggestionType: PERSIST_SUGGESTION_TYPE_SUGGESTED` 与 `suggestedPersistPattern` 时，卡片与 TUI 一样给四项：允许一次、本对话允许（回包 `persistGrants.allow: ["command(<前缀>)"]`）、始终允许（同一回包，另把该规则写进数据根下 agy 的 settings.json（`permissions.allow`），与 TUI 第 3 项一致；1.5.25 实测服务端不因 `scope` 落盘，保存由客户端做）、拒绝。其他审批（如工作区外写文件）的额外选项请求里看不出来，仍只给允许、拒绝。回执比对 `allow` 与 `persistGrants`。
 
@@ -53,4 +53,4 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - agy 的原生状态报 `idle` 时，反馈问卷、菜单或草稿仍可能占住终端。`poll.ts` 在这三种情况下提示打开终端。终端结构或焦点持续 8 秒无法判定时，也会发布 `phase: 'attention'` 和 `requiredAction: { reason: 'terminal', target: 'terminal' }`。输入框恢复空闲后，轮询撤回提示并唤醒派发器。
 - Linux 等环境下 `$HOME` 或 `stateDir` 祖先目录为符号链接导致首次发送即报 `AGY_NOT_RUNNING`：`AntigravityBackend` 构造与插件激活时须先将 `stateDir` 规范化为物理路径，否则 `lifecycle.ts#readSavedLaunch` 经 `bridge.ts#safeDirectory` 校验祖先软链时会被拒绝并静默返回 `undefined`。
 - 空输入框无 placeholder 时（如 `accept-edits` 模式），`riffet-mux` 会裁掉行尾默认样式空白，`rowText` 仅含 `">"` 而硬件光标在列 2；`composer.ts#locateComposer` 须按单元格列位（`>` 后预留一列空白）而非 `rowText` 正则长度计算 `input.left`，否则 `SurfaceTracker` 会因 `cursorX !== input.left` 将空输入误判为 `foreignDraft` 并卡在「等待终端操作」。
-- 输入框内发送 `1. ...` 或 `[x] ...` 开头草稿、或正文引用首次引导文案时误报「等待终端操作」：`composer.ts#locateOverlay` 严禁把输入框内的编号列表草稿当成选择菜单，复选框行仅在无底部状态页脚时视为弹窗，首次引导仅在无输入框时生效；`locateComposer` 要求上下边框等宽且底部边框下方不含正文回合输出。
+- 输入框内发送 `1. ...` 或 `[x] ...` 开头草稿、或正文引用首次引导文案时误报「等待终端操作」：`composer.ts#ANTIGRAVITY_SURFACE_PROFILE` 通过引擎强制分区的 `overlayRegions` 隔离各检测器切片——`fullscreen_absent` 仅在无输入框时检测首次引导页（`maxRows: 60`）与底部残留菜单（`maxRows: 16`），`composer_head` 结合 `context.footer` 仅将无页脚的复选框行判为弹窗并拒绝编号草稿，`below_composer` 仅扫描输入框下方；`locateComposer` 要求上下边框等宽且底部边框下方不含正文回合输出，并配合 `SurfaceTracker` 的 `rowId` 锚点阻止跨帧正文劫持。

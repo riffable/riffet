@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { readSurface } from '@riffet/plugin-api/kit';
+import {
+  readSurface, SurfaceTracker,
+  type CellGrid, type CellGridRow, type TerminalSurfaceFrame,
+} from '@riffet/plugin-api/kit';
 import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, CLAUDE_SURFACE_PROFILE, claudeStringFrame, claudeComposer, claudeComposerHoldsPrompt, claudeFooterFocused, claudeSurface, claudeTasksEntryFocused, claudeViewsSubagent } from './claude-code.js';
 
 const rule = '─'.repeat(100);
@@ -168,6 +171,175 @@ describe('claude code screen markers', () => {
       keyboard: 'unknown',
       reason: 'missing_composer',
     });
+  });
+
+  it('tags partitioned overlays as stacked_panel, background_panel, or dialog', () => {
+    const stackedPanel = [
+      '! sleep 40',
+      '  ⎿  Running… (10s)',
+      '',
+      rule,
+      '  Auto-compact window',
+      '',
+      '  Select auto-compact window: auto',
+      '',
+      '  ←/→ to adjust · Enter to apply · Esc to cancel',
+      '',
+      rule,
+      '❯ ',
+      rule,
+      '  ⏵⏵ auto mode on (shift+tab to cycle)',
+    ].join('\n');
+    expect(readSurface(claudeStringFrame(stackedPanel, { cols: 100 }), CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'dialog',
+      reason: 'dialog',
+      overlayTag: 'stacked_panel',
+      zones: { overlay: { top: 3, bottom: 9, left: 0, right: 100 } },
+    });
+
+    // A stacked panel whose top rule does not match composer width or sits past maxGap is rejected.
+    const misalignedRule = stackedPanel.replace(rule, '  ' + '─'.repeat(96));
+    const misaligned = readSurface(claudeStringFrame(misalignedRule, { cols: 100 }), CLAUDE_SURFACE_PROFILE);
+    expect(misaligned.keyboard).toBe('main_composer');
+    expect(misaligned.overlayTag).toBeUndefined();
+    const beyondMaxGap = stackedPanel.replace(
+      '  ←/→ to adjust · Enter to apply · Esc to cancel\n\n',
+      '  ←/→ to adjust · Enter to apply · Esc to cancel\n\n\n\n',
+    );
+    const gapped = readSurface(claudeStringFrame(beyondMaxGap, { cols: 100 }), CLAUDE_SURFACE_PROFILE);
+    expect(gapped.keyboard).toBe('main_composer');
+    expect(gapped.overlayTag).toBeUndefined();
+
+    const backgroundList = [
+      '✻ Worked for 4s · done 2:34 AM · 2 shells still running',
+      '',
+      rule,
+      '  Background',
+      '  2 shells',
+      '',
+      '  ❯ ⏺ sleep 181   running',
+      '',
+      '  ↑/↓ to navigate · x to stop · Enter to view · Esc to close',
+    ].join('\n');
+    expect(readSurface(claudeStringFrame(backgroundList, { cols: 100 }), CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'dialog',
+      reason: 'dialog',
+      overlayTag: 'background_panel',
+      zones: { overlay: { top: 2, bottom: 9, left: 0, right: 100 } },
+    });
+
+    const backgroundTaskCut = [
+      '✻ Cogitated for 1s · done 2:26 PM · 1 shell, 1 monitor still running',
+      '',
+      rule,
+      '  Monitor details',
+      '',
+      '  Status:   running',
+      '  Runtime:  1m 11s',
+      '  │ tick1',
+    ].join('\n');
+    expect(readSurface(claudeStringFrame(backgroundTaskCut, { cols: 100 }), CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'dialog',
+      reason: 'dialog',
+      overlayTag: 'background_panel',
+      zones: { overlay: { top: 2, bottom: 8, left: 0, right: 100 } },
+    });
+
+    const standaloneDialog = [
+      '⏺ Bash(touch approved.txt)',
+      '  ⎿  Waiting…',
+      '',
+      rule,
+      ' Bash command',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No',
+      '',
+      ' Esc to cancel · Tab to amend',
+    ].join('\n');
+    expect(readSurface(claudeStringFrame(standaloneDialog, { cols: 100 }), CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'dialog',
+      reason: 'dialog',
+      overlayTag: 'dialog',
+      zones: { overlay: { top: 3, bottom: 10, left: 0, right: 100 } },
+    });
+  });
+
+  it('blocks transcript rowId hijacking across SurfaceTracker frames', () => {
+    const withRowIds = (base: TerminalSurfaceFrame, rowIds: readonly string[]): TerminalSurfaceFrame => {
+      const grid: CellGrid = {
+        cols: base.grid.cols,
+        rows: base.grid.rows,
+        styleAvailable: base.grid.styleAvailable,
+        truncated: base.grid.truncated,
+        row(y): CellGridRow | undefined {
+          const inner = base.grid.row(y);
+          if (!inner) return undefined;
+          const rowId = rowIds[y];
+          return rowId !== undefined ? { ...inner, rowId } : inner;
+        },
+        cell: (x, y) => base.grid.cell(x, y),
+        rowText: y => base.grid.rowText(y),
+        styledRuns: y => base.grid.styledRuns(y),
+        plainText: () => base.grid.plainText(),
+      };
+      return { ...base, grid };
+    };
+
+    const rowIds = ['t0', 't1', 't2', 't3', 't4', 't5', 'c0', 'c1', 'c2', 'f0'];
+    const tracker = new SurfaceTracker(CLAUDE_SURFACE_PROFILE);
+
+    const settled = withRowIds(
+      claudeStringFrame([
+        '● Earlier answer quoting a box:',
+        rule,
+        '❯ quoted historical prompt',
+        rule,
+        '',
+        '✻ Worked for 2s · done 10:00 AM',
+        rule,
+        '❯ ',
+        rule,
+        '  ⏵⏵ auto mode on',
+      ].join('\n'), {
+        terminalId: 'term-1', paneId: 'pane-1', epoch: 1, frameId: 1, capturedAt: 100,
+        cols: 100, rows: 10, cursorVisible: true, cursorX: 2, cursorY: 7,
+      }),
+      rowIds,
+    );
+    expect(tracker.observe(settled)).toMatchObject({
+      keyboard: 'main_composer',
+      foreground: 'ready',
+      zones: { composer: { top: 6, bottom: 9 } },
+    });
+
+    // Real composer vanishes, leaving only the historical quoted box carrying transcript rowId 't2'.
+    const hijacked = withRowIds(
+      claudeStringFrame([
+        '● Earlier answer quoting a box:',
+        rule,
+        '❯ quoted historical prompt',
+        rule,
+        '',
+        '✻ Worked for 2s · done 10:00 AM',
+        '',
+        '',
+        '',
+        'Select login method:',
+      ].join('\n'), {
+        terminalId: 'term-1', paneId: 'pane-1', epoch: 1, frameId: 2, capturedAt: 200,
+        cols: 100, rows: 10, cursorVisible: true, cursorX: 2, cursorY: 2,
+      }),
+      rowIds,
+    );
+    // Without the tracker anchor a single-frame scan would mistake the quoted box for a composer.
+    expect(readSurface(hijacked, CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'main_composer',
+      zones: { composer: { top: 1, bottom: 4 } },
+    });
+    // With the tracker anchor, transcriptRowIds blocks the hijacked composer on both readCurrent and observe.
+    expect(tracker.readCurrent(hijacked)).toMatchObject({ keyboard: 'unknown', reason: 'missing_composer' });
+    expect(tracker.observe(hijacked)).toMatchObject({ keyboard: 'unknown', reason: 'missing_composer' });
   });
 });
 

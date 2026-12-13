@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
-  borderColumns, hashSurfaceZone, hasRowIdentity, lastRowMatching, promptInputLeft, readSurface, rowBand,
-  surfaceFrameFromString, SurfaceTracker, UNKNOWN_ESCALATION_MS, type SurfaceStringOptions, type TuiSurfaceProfile,
+  borderColumns, findBackgroundBands, hashSurfaceZone, hasRowIdentity, lastRowMatching, promptInputLeft, readSurface,
+  rowBand, rowStartsDim, sliceGrid, surfaceFrameFromString, SurfaceTracker, UNKNOWN_ESCALATION_MS,
+  type SurfaceAnchor, type SurfaceOverlayRule, type SurfaceStringOptions, type TuiSurfaceProfile,
 } from './surface.js';
 import type { CellGrid, CellGridRow, TerminalSurfaceFrame } from './surface-grid.js';
 
@@ -470,5 +471,447 @@ describe('surface geometry helpers', () => {
     expect(borderColumns(g, 0, '╭', '╮')).toEqual({ left: 2, right: 7 });
     expect(borderColumns(g, 1, '╭', '╮')).toBeUndefined();
     expect(borderColumns(g, 2, '╭', '╮')).toBeUndefined();
+  });
+});
+
+function withRowIds(base: TerminalSurfaceFrame, rowIds: readonly string[]): TerminalSurfaceFrame {
+  const grid: CellGrid = {
+    cols: base.grid.cols,
+    rows: base.grid.rows,
+    styleAvailable: base.grid.styleAvailable,
+    truncated: base.grid.truncated,
+    row(y): CellGridRow | undefined {
+      const inner = base.grid.row(y);
+      if (!inner) return undefined;
+      const rowId = rowIds[y];
+      return rowId !== undefined ? { ...inner, rowId } : inner;
+    },
+    cell: (x, y) => base.grid.cell(x, y),
+    rowText: y => base.grid.rowText(y),
+    styledRuns: y => base.grid.styledRuns(y),
+    plainText: () => base.grid.plainText(),
+  };
+  return { ...base, grid };
+}
+
+describe('GridSlice and visual geometry primitives', () => {
+  it('clamps bounds and physically blocks out-of-range row access in sliceGrid', () => {
+    const base = surfaceFrameFromString(
+      ['row 0', '  \x1b[2mrow 1\x1b[0m  ', '', 'row 3', 'row 4'].join('\n'),
+      { cols: 20, rows: 5, styleAvailable: true },
+    ).grid;
+
+    const slice = sliceGrid(base, 1, 4);
+    expect(slice.top).toBe(1);
+    expect(slice.bottom).toBe(4);
+    expect(slice.cols).toBe(20);
+    expect(slice.styleAvailable).toBe(true);
+    expect(slice.rowText(1)?.trimEnd()).toBe('  row 1');
+    expect(slice.row(1)?.text.trimEnd()).toBe('  row 1');
+    expect(slice.cell(2, 1)?.char).toBe('r');
+    expect(slice.styledRuns(1).length).toBeGreaterThan(0);
+    expect(slice.nonEmptyRows()).toEqual([
+      { y: 1, text: '  row 1' },
+      { y: 3, text: 'row 3' },
+    ]);
+
+    for (const out of [-1, 0, 4, 5, 1.5]) {
+      expect(slice.row(out)).toBeUndefined();
+      expect(slice.cell(0, out)).toBeUndefined();
+      expect(slice.rowText(out)).toBeUndefined();
+      expect(slice.styledRuns(out)).toEqual([]);
+    }
+
+    expect(sliceGrid(base, -5, 100)).toMatchObject({ top: 0, bottom: 5 });
+    expect(sliceGrid(base, 4, 2)).toMatchObject({ top: 4, bottom: 4 });
+    expect(sliceGrid(base, 10, 12)).toMatchObject({ top: 5, bottom: 5 });
+  });
+
+  it('extracts RGB background bands including inverse software cursors and separates distinct boxes', () => {
+    const bubbleBg = '\x1b[48;2;31;31;37m';
+    const composerBg = '\x1b[48;2;18;18;18m';
+    const cols = 80;
+    const pad = (bg: string, body: string, innerWidth = 78) =>
+      ` ${bg}${body}${' '.repeat(Math.max(0, innerWidth - body.length))}\x1b[49m `;
+
+    // Mirrors Cursor slash-clear-draft / paste-blank-rows:
+    // - User bubble (RGB 31,31,37) on rows 1..3
+    // - Composer box (RGB 18,18,18) on rows 5..8 with BOTH bg-preserving `[7m` and default-bg `[0;7m` 1-col software cursors
+    // - Separate small badges with a 12-col non-inverse gap on row 10 (must NOT merge into a band)
+    const raw = [
+      '  Cursor Agent',
+      pad(bubbleBg, ''),
+      pad(bubbleBg, ' [TCK:basic-turn] before slash menu'),
+      pad(bubbleBg, ''),
+      '',
+      pad(composerBg, ''),
+      ` ${composerBg} → \x1b[1;36m/clear\x1b[0;7m \x1b[0m${composerBg}${' '.repeat(68)}\x1b[49m `,
+      ` ${composerBg}   long-enough-tail-for-matching\x1b[7m \x1b[0m${composerBg}${' '.repeat(45)}\x1b[49m `,
+      pad(composerBg, ''),
+      '',
+      ` ${bubbleBg}${' '.repeat(30)}\x1b[49m${' '.repeat(12)}${bubbleBg}${' '.repeat(30)}\x1b[49m `,
+    ].join('\n');
+
+    const styled = surfaceFrameFromString(raw, { cols, rows: 11, styleAvailable: true }).grid;
+    expect(findBackgroundBands(styled)).toEqual([
+      { top: 1, bottom: 4, left: 1, right: 79, bg: { kind: 'rgb', r: 31, g: 31, b: 37 } },
+      { top: 5, bottom: 9, left: 1, right: 79, bg: { kind: 'rgb', r: 18, g: 18, b: 18 } },
+    ]);
+
+    // Unstyled grids always return an empty array.
+    const unstyled = surfaceFrameFromString(raw, { cols, rows: 11, styleAvailable: false }).grid;
+    expect(findBackgroundBands(unstyled)).toEqual([]);
+
+    // Adjacent rows within ±1 column boundary jitter merge using the intersection [max(left), min(right)).
+    const jitter = surfaceFrameFromString([
+      ` ${composerBg}${' '.repeat(18)}\x1b[49m `,
+      `  ${composerBg}${' '.repeat(17)}\x1b[49m `,
+      ` ${composerBg}${' '.repeat(17)}\x1b[49m  `,
+    ].join('\n'), { cols: 20, rows: 3, styleAvailable: true }).grid;
+    expect(findBackgroundBands(jitter)).toEqual([
+      { top: 0, bottom: 3, left: 2, right: 18, bg: { kind: 'rgb', r: 18, g: 18, b: 18 } },
+    ]);
+  });
+
+  it('checks leading SGR dim on rowStartsDim only when styles are available', () => {
+    const raw = ['  \x1b[2mClaude Mock 4\x1b[0m', '  ~/project · main', '   '].join('\n');
+    const styled = surfaceFrameFromString(raw, { cols: 30, rows: 3, styleAvailable: true }).grid;
+    const unstyled = surfaceFrameFromString(raw, { cols: 30, rows: 3, styleAvailable: false }).grid;
+    expect(rowStartsDim(styled, 0)).toBe(true);
+    expect(rowStartsDim(styled, 1)).toBe(false);
+    expect(rowStartsDim(styled, 2)).toBe(false);
+    expect(rowStartsDim(styled, -1)).toBe(false);
+    expect(rowStartsDim(unstyled, 0)).toBe(false);
+  });
+});
+
+describe('overlayRegions engine partitioning', () => {
+  const baseProfile: TuiSurfaceProfile = {
+    ...profile,
+    locateStatus: undefined,
+    locateOverlay: vi.fn(() => ({ left: 0, right: 72, top: 0, bottom: 1 })),
+  };
+
+  it('enforces below_composer, composer_head, above_composer_card, and fullscreen_absent partitions and propagates overlayTag', () => {
+    const fullscreenSpy = vi.fn<SurfaceOverlayRule['detect']>(() => ({
+      zone: { left: 0, right: 72, top: 0, bottom: 10 },
+      tag: 'fullscreen_login',
+    }));
+    const locateOverlaySpy = vi.fn(() => ({ left: 0, right: 72, top: 0, bottom: 1 }));
+    let seenFooterRange: { top: number; bottom: number } | undefined;
+
+    const regionProfile: TuiSurfaceProfile = {
+      ...baseProfile,
+      locateOverlay: locateOverlaySpy,
+      overlayRegions: [
+        {
+          region: 'composer_head',
+          detect(slice, ctx) {
+            seenFooterRange = ctx.footer && { top: ctx.footer.top, bottom: ctx.footer.bottom };
+            if (slice.rowText(slice.top)?.includes('Tell the agent what to do instead')) {
+              return { zone: { left: 0, right: slice.cols, top: slice.top, bottom: slice.bottom }, tag: 'feedback' };
+            }
+          },
+        },
+        {
+          region: 'below_composer',
+          detect(slice) {
+            const match = slice.nonEmptyRows().find(r => r.text.startsWith('Approve:'));
+            if (match) return { zone: { left: 0, right: slice.cols, top: match.y, bottom: slice.bottom }, tag: 'below_approval' };
+          },
+        },
+        {
+          region: 'above_composer_card',
+          maxGap: 2,
+          skipAboveComposer: text => text.trim() === '╭────╮',
+          cardRow: text => /^\s*│/.test(text),
+          detect(slice) {
+            const rows = slice.nonEmptyRows();
+            if (rows.some(r => r.text.includes('Allow tool?'))) {
+              return { zone: { left: 0, right: slice.cols, top: slice.top, bottom: slice.bottom }, tag: 'card_approval' };
+            }
+          },
+        },
+        {
+          region: 'fullscreen_absent',
+          maxRows: 3,
+          detect: fullscreenSpy,
+        },
+      ],
+    };
+
+    // 1. below_composer matches and never invokes locateOverlay or fullscreen_absent when composer exists.
+    const belowFrame = surfaceFrameFromString(
+      ['Transcript', '', '', rule, '❯ ', rule, 'Approve: run command?', '', '', ''].join('\n'),
+      { cols: 72, rows: 10, styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 4 },
+    );
+    const belowReading = readSurface(belowFrame, regionProfile);
+    expect(belowReading).toMatchObject({
+      keyboard: 'dialog',
+      reason: 'dialog',
+      overlayTag: 'below_approval',
+      zones: { overlay: { top: 6, bottom: 10 } },
+    });
+    expect(locateOverlaySpy).not.toHaveBeenCalled();
+    expect(fullscreenSpy).not.toHaveBeenCalled();
+    expect(seenFooterRange).toEqual({ top: 6, bottom: 10 });
+
+    // 2. composer_head matches input.top and receives footer slice.
+    const headFrame = surfaceFrameFromString(
+      ['Transcript', '', '', rule, '❯ Tell the agent what to do instead', rule, 'Footer', '', '', ''].join('\n'),
+      { cols: 72, rows: 10, styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 4 },
+    );
+    expect(readSurface(headFrame, regionProfile)).toMatchObject({
+      keyboard: 'dialog',
+      reason: 'dialog',
+      overlayTag: 'feedback',
+      zones: { overlay: { top: 4, bottom: 5 } },
+    });
+
+    // 3. above_composer_card skips skipAboveComposer row, allows 1 internal blank row, and stops at non-cardRow.
+    const cardFrame = surfaceFrameFromString(
+      [
+        'Transcript prose',
+        '│ Allow tool?',
+        '',
+        '│ 1. Yes / 2. No',
+        '',
+        '╭────╮',
+        rule,
+        '❯ ',
+        rule,
+        'Footer',
+      ].join('\n'),
+      { cols: 72, rows: 10, styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 7 },
+    );
+    const tracker = new SurfaceTracker(regionProfile);
+    expect(tracker.observe(cardFrame)).toMatchObject({
+      keyboard: 'dialog',
+      reason: 'dialog',
+      overlayTag: 'card_approval',
+      zones: { overlay: { top: 1, bottom: 4 } },
+    });
+
+    // 4. above_composer_card stops at 2 consecutive internal blank rows and ignores transcript above them.
+    const doubleBlankCard = surfaceFrameFromString(
+      [
+        '│ Allow tool?',
+        '',
+        '',
+        '│ Footer note',
+        rule,
+        '❯ ',
+        rule,
+        'Footer',
+      ].join('\n'),
+      { cols: 72, rows: 8, styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 5 },
+    );
+    expect(readSurface(doubleBlankCard, regionProfile).keyboard).toBe('main_composer');
+
+    // 5. fullscreen_absent runs only when composer is absent and slices from the maxRows-th non-empty row from bottom.
+    let fullscreenSliceTop = -1;
+    const absentProfile: TuiSurfaceProfile = {
+      ...baseProfile,
+      overlayRegions: [
+        {
+          region: 'fullscreen_absent',
+          maxRows: 3,
+          detect(slice) {
+            fullscreenSliceTop = slice.top;
+            const match = slice.nonEmptyRows().find(r => r.text.includes('Sign in'));
+            return match && { zone: { left: 0, right: slice.cols, top: match.y, bottom: slice.bottom }, tag: 'login' };
+          },
+        },
+      ],
+    };
+    const loginFrame = surfaceFrameFromString(
+      ['Old row 0', 'Old row 1', 'Header', 'Sign in', 'Press Enter', '', ''].join('\n'),
+      { cols: 72, rows: 7, styleAvailable: true },
+    );
+    expect(readSurface(loginFrame, absentProfile)).toMatchObject({
+      keyboard: 'dialog',
+      reason: 'dialog',
+      overlayTag: 'login',
+      zones: { overlay: { top: 3, bottom: 7 } },
+    });
+    expect(fullscreenSliceTop).toBe(2);
+  });
+
+  it('fails closed with geometry_unknown if an overlay rule returns coordinates outside its authorized slice', () => {
+    const secondRuleSpy = vi.fn<SurfaceOverlayRule['detect']>();
+    const escapingProfile: TuiSurfaceProfile = {
+      ...baseProfile,
+      overlayRegions: [
+        {
+          region: 'below_composer',
+          // Deliberately returns top=0, which escapes the authorized slice [6, 10).
+          detect: slice => ({ left: 0, right: slice.cols, top: 0, bottom: slice.bottom }),
+        },
+        {
+          region: 'above_composer_card',
+          detect: secondRuleSpy,
+        },
+      ],
+    };
+    expect(readSurface(frame('Status'), escapingProfile)).toMatchObject({
+      keyboard: 'unknown',
+      reason: 'geometry_unknown',
+    });
+    expect(secondRuleSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('SurfaceAnchor inheritance and Anti-Transcript-Hijack', () => {
+  it('carries SurfaceAnchor across same-size frames and blocks transcript rowId hijacking', () => {
+    const seenAnchors: Array<SurfaceAnchor | undefined> = [];
+    let hijackRow = -1;
+
+    const anchoredProfile: TuiSurfaceProfile = {
+      ...profile,
+      locateStatus: (grid, composer) => (composer.top >= 3 ? profile.locateStatus?.(grid, composer) : undefined),
+      locateComposer(grid, anchor) {
+        seenAnchors.push(anchor);
+        if (hijackRow >= 0) {
+          return {
+            top: hijackRow - 1,
+            bottom: hijackRow + 2,
+            left: 0,
+            right: grid.cols,
+            input: { top: hijackRow, bottom: hijackRow + 1, left: 2, right: grid.cols },
+            continuationLeft: 0,
+            hint: { x: 2, y: hijackRow },
+          };
+        }
+        return profile.locateComposer(grid);
+      },
+    };
+
+    const rowIds = ['t0', 's0', 's1', 'c0', 'c1', 'c2', 'f0', 'f1', 'f2', 'f3'];
+    const tracker = new SurfaceTracker(anchoredProfile);
+
+    // Frame 1 establishes main_composer anchor with transcriptRowIds ['t0', 's0', 's1'] and composerRowIds ['c0', 'c1', 'c2'].
+    const f1 = withRowIds(
+      { ...at(100, 'Ready'), outputRevision: 7, streamId: 's1' },
+      rowIds,
+    );
+    expect(tracker.observe(f1).keyboard).toBe('main_composer');
+    expect(seenAnchors[0]).toBeUndefined();
+
+    // Frame 2 (same binding & size): both readCurrent and observe receive the anchor.
+    const f2 = withRowIds(
+      { ...at(200, 'Ready'), outputRevision: 8, streamId: 's1' },
+      rowIds,
+    );
+    expect(tracker.readCurrent(f2).keyboard).toBe('main_composer');
+    expect(seenAnchors[1]).toMatchObject({
+      composer: { top: 3, bottom: 6 },
+      transcriptRows: [
+        { rowId: 't0', text: 'Transcript' },
+        { rowId: 's1', text: 'Ready' },
+      ],
+      composerRowIds: ['c0', 'c1', 'c2'],
+      cols: 72,
+      rows: 10,
+    });
+    expect(tracker.observe(f2).keyboard).toBe('main_composer');
+
+    // Frame 3: locateComposer tries to hijack UNTOUCHED transcript row y=2 ('s1', text still 'Ready') -> rejected!
+    hijackRow = 2;
+    const f3 = withRowIds(
+      { ...at(300, 'Ready'), outputRevision: 9, streamId: 's1', cursorY: 2 },
+      rowIds,
+    );
+    expect(tracker.readCurrent(f3)).toMatchObject({ keyboard: 'unknown', reason: 'missing_composer' });
+    expect(tracker.observe(f3)).toMatchObject({ keyboard: 'unknown', reason: 'missing_composer' });
+
+    // Frame 4: real libghostty-vt in-place overwrite! Composer expands upward into physical slot 's1' with
+    // NEW text ('❯ expanded multiline') -> NOT untouched transcript, so engine accepts it without deadlocking.
+    const f4 = withRowIds(
+      { ...at(400, '❯ expanded multiline'), outputRevision: 10, streamId: 's1', cursorY: 2 },
+      rowIds,
+    );
+    expect(tracker.observe(f4)).toMatchObject({
+      keyboard: 'main_composer',
+      zones: { composer: { input: { top: 2, bottom: 3 } } },
+    });
+
+    // Frame 5-6: two consecutive missing_composer frames clear the stale anchor so recovery self-heals.
+    hijackRow = -1;
+    const empty = (t: number) => withRowIds(
+      { ...surfaceFrameFromString(Array(10).fill('').join('\n'), { cols: 72, rows: 10, styleAvailable: true, capturedAt: t, frameId: t }), streamId: 's1' },
+      rowIds,
+    );
+    expect(tracker.observe(empty(500))).toMatchObject({ reason: 'missing_composer' });
+    expect(tracker.observe(empty(600))).toMatchObject({ reason: 'missing_composer' });
+    seenAnchors.length = 0;
+    expect(tracker.observe(withRowIds({ ...at(700, 'Ready'), outputRevision: 13, streamId: 's1' }, rowIds)).keyboard).toBe('main_composer');
+    expect(seenAnchors[0]).toBeUndefined();
+  });
+
+  it('invalidates anchor immediately on resize, alt-screen, dialog, terminal_blocker, and reset', () => {
+    const seenAnchors: Array<SurfaceAnchor | undefined> = [];
+    const spyingProfile: TuiSurfaceProfile = {
+      ...profile,
+      locateComposer(grid, anchor) {
+        seenAnchors.push(anchor);
+        return profile.locateComposer(grid);
+      },
+    };
+
+    const tracker = new SurfaceTracker(spyingProfile);
+    const seed = (t: number) => {
+      seenAnchors.length = 0;
+      expect(tracker.observe(at(t, 'Ready')).keyboard).toBe('main_composer');
+    };
+
+    // 1. Dialog clears anchor so subsequent frame starts with no anchor.
+    seed(100);
+    const baseScreen = at(200, 'Ready').grid.plainText().replace('Background tasks', 'Dialog: confirm');
+    const dialogFrame = surfaceFrameFromString(baseScreen, {
+      cols: 72, styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 4, capturedAt: 200, frameId: 201,
+    });
+    expect(tracker.observe(dialogFrame).keyboard).toBe('dialog');
+    seenAnchors.length = 0;
+    tracker.observe(at(300, 'Ready'));
+    expect(seenAnchors[0]).toBeUndefined();
+
+    // 2. Resize invalidates anchor and never resurrects it even if resized back after a missing_composer frame.
+    seed(400);
+    seenAnchors.length = 0;
+    tracker.observe(surfaceFrameFromString('resizing\n', { cols: 80, rows: 10, styleAvailable: true, capturedAt: 500, frameId: 501 }));
+    expect(seenAnchors[0]).toBeUndefined();
+    seenAnchors.length = 0;
+    tracker.observe(at(600, 'Ready'));
+    expect(seenAnchors[0]).toBeUndefined();
+
+    // 3. Alt-screen switch invalidates anchor (both when unsupported and when supported).
+    seed(700);
+    seenAnchors.length = 0;
+    tracker.observe(surfaceFrameFromString('alt screen\n', {
+      cols: 72, rows: 10, styleAvailable: true, alternateScreen: true, capturedAt: 800, frameId: 801,
+    }));
+    expect(seenAnchors[0]).toBeUndefined();
+    seenAnchors.length = 0;
+    tracker.observe(at(900, 'Ready'));
+    expect(seenAnchors[0]).toBeUndefined();
+
+    // 4. terminal_blocker and reset/observeMissing clear anchor.
+    seed(1_000);
+    expect(tracker.observe(at(1_100, 'Ready', { paneInMode: true })).keyboard).toBe('terminal_blocker');
+    seenAnchors.length = 0;
+    tracker.observe(at(1_200, 'Ready'));
+    expect(seenAnchors[0]).toBeUndefined();
+
+    seed(1_300);
+    tracker.reset();
+    seenAnchors.length = 0;
+    tracker.observe(at(1_400, 'Ready'));
+    expect(seenAnchors[0]).toBeUndefined();
+
+    seed(1_500);
+    tracker.observeMissing('', 0, 1_600);
+    seenAnchors.length = 0;
+    tracker.observe(at(1_700, 'Ready'));
+    expect(seenAnchors[0]).toBeUndefined();
   });
 });

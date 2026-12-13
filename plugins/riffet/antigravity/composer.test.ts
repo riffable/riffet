@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { matchesDraftCodec, readSurface, surfaceFrameFromString, type CellGrid, type CellGridRow, type SurfaceStringOptions } from '@riffet/plugin-api/kit';
-import { AGY_DRAFT_CODEC, ANTIGRAVITY_SURFACE_PROFILE, composerHolds, editableComposer, emptyComposer, wipeComposer } from './composer.js';
+import {
+  SurfaceTracker, matchesDraftCodec, readSurface, surfaceFrameFromString,
+  type CellGrid, type CellGridRow, type SurfaceStringOptions, type TerminalSurfaceFrame,
+} from '@riffet/plugin-api/kit';
+import { AGY_DRAFT_CODEC, ANTIGRAVITY_SURFACE_PROFILE, choiceOpen, composerHolds, editableComposer, emptyComposer, wipeComposer } from './composer.js';
 
 const read = (screen: string, options: Partial<SurfaceStringOptions> = {}, expectedOwnedText?: string) =>
   readSurface(surfaceFrameFromString(screen, { styleAvailable: false, ...options }), ANTIGRAVITY_SURFACE_PROFILE, {
@@ -229,19 +232,44 @@ it('keeps numbered/checkbox user drafts editable and ignores quoted onboarding o
     draft: 'foreignDraft',
     draftText: '[x] Ship the fix',
   });
-  expect(editableComposer(read(`${rule}\n> [x] Yes\n${rule}`))).toBe(false);
+  const bareCheckboxFrame = surfaceFrameFromString(`${rule}\n> [x] Yes\n${rule}`, { styleAvailable: false });
+  const bareCheckboxReading = readSurface(bareCheckboxFrame, ANTIGRAVITY_SURFACE_PROFILE, {
+    nativeTurnOpen: false, allowPlainPlaceholder: true,
+  });
+  expect(bareCheckboxReading).toMatchObject({ keyboard: 'dialog', reason: 'dialog', overlayTag: 'choice' });
+  expect(editableComposer(bareCheckboxReading)).toBe(false);
+  expect(choiceOpen(bareCheckboxFrame, bareCheckboxReading)).toBe(true);
 
-  // Quoting onboarding text in transcript prose above a live composer must not lock out input.
+  // Below-composer overlays carry accurate tags (`choice` vs `menu`) and `choiceOpen` agrees.
+  const belowChoiceFrame = surfaceFrameFromString(`${rule}\n> draft\n${rule}\n> 1. Yes`, { styleAvailable: false });
+  const belowChoice = readSurface(belowChoiceFrame, ANTIGRAVITY_SURFACE_PROFILE, {
+    nativeTurnOpen: false, allowPlainPlaceholder: true,
+  });
+  expect(belowChoice).toMatchObject({ keyboard: 'dialog', overlayTag: 'choice' });
+  expect(choiceOpen(belowChoiceFrame, belowChoice)).toBe(true);
+
+  const belowMenuFrame = surfaceFrameFromString(`${rule}\n> draft\n${rule}\n↑/↓ to navigate`, { styleAvailable: false });
+  const belowMenu = readSurface(belowMenuFrame, ANTIGRAVITY_SURFACE_PROFILE, {
+    nativeTurnOpen: false, allowPlainPlaceholder: true,
+  });
+  expect(belowMenu).toMatchObject({ keyboard: 'dialog', overlayTag: 'menu' });
+  expect(choiceOpen(belowMenuFrame, belowMenu)).toBe(false);
+
+  // Quoting onboarding text (including terms checkbox + menu keys) in transcript prose above a live
+  // composer must not lock out input.
   const quotedOnboarding = [
     'Welcome to Antigravity CLI!',
     'Choose your color scheme:',
     '  > terminal',
+    'Terms of Service & Data Use',
+    '  > [x] Yes, I agree to help improve Antigravity CLI',
+    '  ↑/↓ Navigate · enter Toggle',
     rule,
     '> hello',
     rule,
     footer,
   ].join('\n');
-  expect(read(quotedOnboarding, { cursorVisible: true, cursorX: 7, cursorY: 4 })).toMatchObject({
+  expect(read(quotedOnboarding, { cursorVisible: true, cursorX: 7, cursorY: 7 })).toMatchObject({
     keyboard: 'main_composer',
     draft: 'foreignDraft',
     draftText: 'hello',
@@ -270,4 +298,93 @@ it('keeps numbered/checkbox user drafts editable and ignores quoted onboarding o
     keyboard: 'unknown',
     reason: 'missing_composer',
   });
+
+  // Without a composer, a residual choice/survey below the last rule still registers as a dialog.
+  expect(read(['● Output', rule, '> 1. Allow once'].join('\n'))).toMatchObject({
+    keyboard: 'dialog',
+    reason: 'dialog',
+    overlayTag: 'choice',
+  });
+  expect(read(["How's the CLI experience so far?", '  1. Good'].join('\n'))).toMatchObject({
+    keyboard: 'dialog',
+    reason: 'dialog',
+    overlayTag: 'menu',
+  });
+});
+
+it.each([
+  'onboarding-theme.txt',
+  'onboarding-terms.txt',
+])('classifies real onboarding fixture %s as a dialog tagged onboarding', name => {
+  const screen = readFileSync(new URL(`./fixtures/screens/1.5.18/${name}`, import.meta.url), 'utf8');
+  const frame = surfaceFrameFromString(screen, { styleAvailable: false });
+  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE, {
+    nativeTurnOpen: false, allowPlainPlaceholder: true,
+  });
+  expect(reading).toMatchObject({
+    keyboard: 'dialog',
+    reason: 'dialog',
+    overlayTag: 'onboarding',
+  });
+  expect(choiceOpen(frame, reading)).toBe(false);
+});
+
+function withRowIds(frame: TerminalSurfaceFrame, rowIds: readonly string[]): TerminalSurfaceFrame {
+  const grid: CellGrid = {
+    cols: frame.grid.cols,
+    rows: frame.grid.rows,
+    styleAvailable: frame.grid.styleAvailable,
+    truncated: frame.grid.truncated,
+    row(y): CellGridRow | undefined {
+      const inner = frame.grid.row(y);
+      const rowId = rowIds[y];
+      return inner ? (rowId !== undefined ? { ...inner, rowId } : inner) : undefined;
+    },
+    cell: (x, y) => frame.grid.cell(x, y),
+    rowText: y => frame.grid.rowText(y),
+    styledRuns: y => frame.grid.styledRuns(y),
+    plainText: () => frame.grid.plainText(),
+  };
+  return { ...frame, grid };
+}
+
+it('prevents quoted transcript rule pairs from hijacking the composer across frames via SurfaceTracker rowIds', () => {
+  const narrowRule = '─'.repeat(40);
+  const footer = 'auto · Gemini 4 Neon · high';
+  const tracker = new SurfaceTracker(ANTIGRAVITY_SURFACE_PROFILE);
+  const frame1 = withRowIds(
+    surfaceFrameFromString(
+      [narrowRule, '> quoted', narrowRule, '', narrowRule, '> ', narrowRule, footer, ''].join('\n'),
+      {
+        terminalId: 't1', paneId: '%1', epoch: 1, frameId: 1, capturedAt: 100,
+        cols: 40, rows: 9, cursorVisible: true, cursorX: 2, cursorY: 5, styleAvailable: false,
+      },
+    ),
+    ['t0', 't1', 't2', 't3', 'c0', 'c1', 'c2', 'f0', 'f1'],
+  );
+  expect(tracker.observe({ ...frame1, streamId: 's1' })).toMatchObject({
+    keyboard: 'main_composer',
+    foreground: 'ready',
+    draft: 'empty',
+  });
+
+  // Next frame drops the live composer while the previous frame's transcript block (`────\n> quoted\n────`)
+  // keeps its original rowIds; SurfaceTracker must reject hijacking it as main_composer.
+  const frame2 = withRowIds(
+    surfaceFrameFromString(
+      [narrowRule, '> quoted', narrowRule, '', '', '', '', '', ''].join('\n'),
+      {
+        terminalId: 't1', paneId: '%1', epoch: 1, frameId: 2, capturedAt: 200,
+        cols: 40, rows: 9, cursorVisible: true, cursorX: 2, cursorY: 1, styleAvailable: false,
+      },
+    ),
+    ['t0', 't1', 't2', 't3', 'x4', 'x5', 'x6', 'x7', 'x8'],
+  );
+  expect(tracker.readCurrent({ ...frame2, streamId: 's1' })).toMatchObject({
+    keyboard: 'unknown',
+    reason: 'missing_composer',
+  });
+  const second = tracker.observe({ ...frame2, streamId: 's1' });
+  expect(second).toMatchObject({ keyboard: 'unknown', reason: 'missing_composer' });
+  expect(editableComposer(second)).toBe(false);
 });

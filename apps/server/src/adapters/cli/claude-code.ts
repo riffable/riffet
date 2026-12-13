@@ -1,5 +1,6 @@
 import {
-  lastRowMatching, promptInputLeft, readSurface, surfaceFrameFromString, type CellGrid, type SurfaceComposer, type SurfaceZone, type TuiSurfaceProfile,
+  lastRowMatching, promptInputLeft, readSurface, sliceGrid, surfaceFrameFromString,
+  type CellGrid, type GridSlice, type SurfaceComposer, type SurfaceOverlayRule, type SurfaceZone, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 import type { TuiScreenMarkers } from './types.js';
 
@@ -188,13 +189,15 @@ export function claudeComposerBounds(lines: string[]): ComposerBounds | undefine
   return boxedBounds(lines.length, y => lines[y], y => cellWidth(lines[y]!.trim()));
 }
 
-function firstContentColumn(grid: CellGrid, y: number): number {
+type CellGridLike = Pick<CellGrid, 'cols' | 'cell'>;
+
+function firstContentColumn(grid: CellGridLike, y: number): number {
   let x = 0;
   while (x < grid.cols && !grid.cell(x, y)?.char.trim()) x += 1;
   return x;
 }
 
-function endContentColumn(grid: CellGrid, y: number): number {
+function endContentColumn(grid: CellGridLike, y: number): number {
   let x = grid.cols - 1;
   while (x >= 0) {
     const cell = grid.cell(x, y);
@@ -327,50 +330,70 @@ function locateStatus(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | 
 }
 
 const OVERLAY_HINT_CLAUSE = /^(?:Enter|Esc(?:\/\w+)*|Space|Tab|Shift\+Tab|Tab\/Arrow keys|ctrl\+\w|↑\/↓|←\/→|←|→|x|n) to [\w]+(?:[ /-]+[\w]+)*$/i;
+const OVERLAY_RULE_PATTERN = /^\s*[─━▔]{3,}\s*$/;
 
 function isOverlayHintLine(line: string): boolean {
   const clauses = line.trim().split(/\s+·\s+/);
   return clauses.length > 0 && clauses.every(clause => OVERLAY_HINT_CLAUSE.test(clause));
 }
 
-function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
-  const end = lastContentRow(grid, composer?.top);
-  const footer = grid.rowText(end)?.trim() ?? '';
-  const hintLine = isOverlayHintLine(footer);
-  const stacked = Boolean(
-    composer
-    && end >= 0
-    && composer.top - end <= 3
-    && hintLine
-    && /(?:^| · )Enter to (?:apply|confirm|continue|stay)\b/.test(footer)
-    && /(?:^| · )Esc to (?:cancel|close|go back)\b/.test(footer),
-  );
-  const standalone = !composer && (
-    (hintLine && /(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/.test(footer))
-    || readBackgroundPanel(grid) !== undefined
-  );
-  if (!stacked && !standalone) return undefined;
-  // A stacked panel preserves the underlying composer. Require its own matching width rule and
-  // reject transcript prose above a bare horizontal divider.
-  for (let y = end - 1; y >= 0; y -= 1) {
-    const text = grid.rowText(y) ?? '';
-    if (!/^\s*[─━▔]{3,}\s*$/.test(text)) {
-      if (stacked && /^(?:⏺|●|❯\s)/.test(text.trimStart())) return undefined;
-      continue;
-    }
-    const left = firstContentColumn(grid, y);
-    const right = endContentColumn(grid, y);
-    if (!stacked || (left === composer!.left && right === composer!.right)) return { top: y, bottom: end + 1, left, right };
-    break;
-  }
-  return undefined;
-}
+const CLAUDE_OVERLAY_REGIONS: readonly SurfaceOverlayRule[] = [
+  {
+    region: 'above_composer_card',
+    maxRows: 60,
+    maxGap: 2,
+    maxInternalBlanks: 3,
+    cardRow: text => !/^(?:⏺|●|❯\s)/.test(text.trimStart()),
+    detect(slice, { composer }) {
+      if (!composer) return undefined;
+      const endRow = slice.nonEmptyRows().at(-1);
+      if (!endRow) return undefined;
+      const footer = endRow.text.trim();
+      if (
+        !isOverlayHintLine(footer)
+        || !/(?:^| · )Enter to (?:apply|confirm|continue|stay)\b/.test(footer)
+        || !/(?:^| · )Esc to (?:cancel|close|go back)\b/.test(footer)
+      ) return undefined;
+      // A stacked panel preserves the underlying composer. Require its own matching width rule inside the slice.
+      for (let y = endRow.y - 1; y >= slice.top; y -= 1) {
+        if (!OVERLAY_RULE_PATTERN.test(slice.rowText(y) ?? '')) continue;
+        const left = firstContentColumn(slice, y);
+        const right = endContentColumn(slice, y);
+        if (left === composer.left && right === composer.right) {
+          return { zone: { top: y, bottom: endRow.y + 1, left, right }, tag: 'stacked_panel' };
+        }
+        return undefined;
+      }
+      return undefined;
+    },
+  },
+  {
+    region: 'fullscreen_absent',
+    maxRows: 200,
+    detect(slice) {
+      const endRow = slice.nonEmptyRows().at(-1);
+      if (!endRow) return undefined;
+      const footer = endRow.text.trim();
+      const bgPanel = readBackgroundPanelSlice(slice);
+      const hintLine = isOverlayHintLine(footer)
+        && /(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/.test(footer);
+      if (!hintLine && !bgPanel) return undefined;
+      for (let y = endRow.y - 1; y >= slice.top; y -= 1) {
+        if (!OVERLAY_RULE_PATTERN.test(slice.rowText(y) ?? '')) continue;
+        const left = firstContentColumn(slice, y);
+        const right = endContentColumn(slice, y);
+        return { zone: { top: y, bottom: endRow.y + 1, left, right }, tag: bgPanel ? 'background_panel' : 'dialog' };
+      }
+      return undefined;
+    },
+  },
+];
 
 export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
   supportedBuffers: ['normal', 'alternate'],
   locateComposer,
   locateStatus,
-  locateOverlay,
+  overlayRegions: CLAUDE_OVERLAY_REGIONS,
   allowSoftwareCursor: true,
   placeholderStyles: ['inverse_then_dim', 'dim', 'muted_fg'],
   plainPlaceholder: (text, grid, zones) => SUGGESTION_PLACEHOLDER.test(text)
@@ -655,12 +678,12 @@ export function claudeBackgroundScreen(screen: string | CellGrid | undefined): C
   return readBackgroundPanel(typeof screen === 'string' ? claudeStringFrame(screen).grid : screen)?.view;
 }
 
-function readBackgroundPanel(grid: CellGrid): { view: ClaudeBackgroundScreen; panel: string[]; footer: string } | undefined {
-  if (gridBoxedBounds(grid)) return undefined;
-  let rule = lastContentRow(grid);
-  while (rule >= 0 && !COMPOSER_RULE_PATTERN.test(grid.rowText(rule) ?? '')) rule -= 1;
-  if (rule < 0) return undefined;
-  const panel = rowRange(grid, { top: rule + 1, bottom: grid.rows, left: 0, right: grid.cols }).map(line => line.trim()).filter(Boolean);
+function readBackgroundPanelSlice(slice: GridSlice): { view: ClaudeBackgroundScreen; panel: string[]; footer: string } | undefined {
+  const rows = slice.nonEmptyRows();
+  let ruleIndex = rows.length - 1;
+  while (ruleIndex >= 0 && !COMPOSER_RULE_PATTERN.test(rows[ruleIndex]!.text)) ruleIndex -= 1;
+  if (ruleIndex < 0) return undefined;
+  const panel = rows.slice(ruleIndex + 1).map(row => row.text.trim());
   const footer = panel.at(-1) ?? '';
   const closable = dialogCloseHint(footer);
   if (panel.some(line => /^No tasks currently running/.test(line))) return { view: { kind: 'empty', closable }, panel, footer };
@@ -675,6 +698,11 @@ function readBackgroundPanel(grid: CellGrid): { view: ClaudeBackgroundScreen; pa
     return { view: { kind: 'list', ...(active ? { active: Number(active) } : {}), closable }, panel, footer };
   }
   return { view: { kind: 'task', closable }, panel, footer };
+}
+
+function readBackgroundPanel(grid: CellGrid): { view: ClaudeBackgroundScreen; panel: string[]; footer: string } | undefined {
+  if (gridBoxedBounds(grid)) return undefined;
+  return readBackgroundPanelSlice(sliceGrid(grid, 0, grid.rows));
 }
 
 /** Stronger evidence for sending keys than the legacy panel classification. */

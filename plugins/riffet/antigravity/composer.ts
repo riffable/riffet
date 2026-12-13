@@ -4,9 +4,9 @@ import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/ex
 import {
   SurfaceSession, lastRowMatching, matchGridWrappedRows, matchScrolledTailOffset, matchWrappedRows, promptInputLeft,
   rowBand, wipeOwnedComposer,
-  type CellGrid, type DraftCodec, type SurfaceBinding, type SurfaceComposer, type SurfaceControlPort,
-  type SurfaceReading, type SurfaceWatchOptions, type SurfaceWatchSubscriptionOptions, type SurfaceZone,
-  type TerminalSurfaceFrame, type TuiSurfaceProfile,
+  type CellGrid, type DraftCodec, type GridSlice, type SurfaceBinding, type SurfaceComposer, type SurfaceControlPort,
+  type SurfaceOverlayMatch, type SurfaceOverlayRule, type SurfaceReading, type SurfaceWatchOptions,
+  type SurfaceWatchSubscriptionOptions, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 
 export const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -19,6 +19,7 @@ const CHECKBOX_CHOICE = /^\s*>\s*\[[ xX]\]\s*\S/;
 const CHOICE = /^\s*>\s*(?:\[[ xX]\]|\d+\.\s+\S)/;
 const SURVEY = /^\s*How's the CLI experience so far\?/i;
 const MENU_KEYS = /↑\/↓|\benter Confirm\b|\benter Toggle\b/i;
+const ONBOARDING_TITLE = /^(?:Welcome to Antigravity CLI!|Terms of Service & Data Use) *$/;
 const TASK_ROW = /^ +(?:● \[\d{2}:\d{2}:\d{2}\]|(?:●|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒○✓✗]) (?:Agent|Swarm)\([^)\n]+\))/;
 const TRANSCRIPT_BULLET = /^\s*[●▸⚙]\s+\S/;
 const COMPOSER_FOOTER = /\b(?:auto|plan|default|accept-edits|bypass)\s+·\s+|\?\s+for shortcuts\b|\(shift\+tab\b/i;
@@ -33,9 +34,10 @@ function ruleWidth(grid: CellGrid, y: number): number {
   return (grid.rowText(y) ?? '').trimEnd().length;
 }
 
-function hasComposerFooter(grid: CellGrid, below: number): boolean {
-  for (let y = below; y < Math.min(grid.rows, below + 4); y++) {
-    if (COMPOSER_FOOTER.test(grid.rowText(y) ?? '')) return true;
+function hasComposerFooter(footer: GridSlice | undefined): boolean {
+  if (!footer) return false;
+  for (let y = footer.top; y < Math.min(footer.bottom, footer.top + 4); y++) {
+    if (COMPOSER_FOOTER.test(footer.rowText(y) ?? '')) return true;
   }
   return false;
 }
@@ -89,35 +91,77 @@ function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
   };
 }
 
-function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
-  // Onboarding screens replace the composer completely; transcript text quoting them above a live
-  // composer must never lock out input.
-  if (!composer && onboardingScreen(grid.plainText())) {
-    for (let y = 0; y < grid.rows; y++) {
-      if (/^(?:Welcome to Antigravity CLI!|Terms of Service & Data Use) *$/.test(grid.rowText(y) ?? '')) {
-        return rowBand(grid, y, y + 1);
-      }
-    }
-  }
-  // Never mistake a user's numbered list draft (`> 1. Fix ...`) inside the composer for a choice menu.
-  // A bare checkbox row inside rules (`> [x] Yes`) counts as a dialog only when no composer footer sits below.
-  if (composer && CHECKBOX_CHOICE.test(grid.rowText(composer.input.top) ?? '') && !hasComposerFooter(grid, composer.bottom)) {
-    return rowBand(grid, composer.input.top, composer.input.top + 1);
-  }
-  const lastRule = lastRowMatching(grid, RULE);
-  const start = composer?.bottom ?? lastRule + 1;
-  for (let y = start; y < grid.rows; y++) {
-    const line = grid.rowText(y) ?? '';
-    if (CHOICE.test(line) || SURVEY.test(line) || MENU_KEYS.test(line)) {
-      return rowBand(grid, y, y + 1);
+function detectMenuOverlay(
+  slice: GridSlice,
+  rows = slice.nonEmptyRows(),
+  startY = slice.top,
+): SurfaceOverlayMatch | undefined {
+  for (const row of rows) {
+    if (row.y < startY) continue;
+    if (CHOICE.test(row.text) || SURVEY.test(row.text) || MENU_KEYS.test(row.text)) {
+      return {
+        zone: { left: 0, right: slice.cols, top: row.y, bottom: row.y + 1 },
+        tag: CHOICE.test(row.text) ? 'choice' : 'menu',
+      };
     }
   }
 }
 
+const ANTIGRAVITY_OVERLAY_REGIONS: readonly SurfaceOverlayRule[] = [
+  // Onboarding screens replace the composer completely; `fullscreen_absent` guarantees transcript
+  // prose quoting them above a live composer can never lock out input.
+  {
+    region: 'fullscreen_absent',
+    maxRows: 60,
+    detect(slice) {
+      const rows = slice.nonEmptyRows();
+      if (!onboardingScreen(rows.map(row => row.text).join('\n'))) return;
+      const title = rows.find(row => ONBOARDING_TITLE.test(row.text));
+      if (title) {
+        return {
+          zone: { left: 0, right: slice.cols, top: title.y, bottom: title.y + 1 },
+          tag: 'onboarding',
+        };
+      }
+    },
+  },
+  // Never mistake a user's numbered list draft (`> 1. Fix ...`) inside the composer for a choice menu.
+  // A bare checkbox row inside rules (`> [x] Yes`) counts as a dialog only when no composer footer sits below.
+  {
+    region: 'composer_head',
+    detect(slice, { footer }) {
+      if (CHECKBOX_CHOICE.test(slice.rowText(slice.top) ?? '') && !hasComposerFooter(footer)) {
+        return {
+          zone: { left: 0, right: slice.cols, top: slice.top, bottom: slice.bottom },
+          tag: 'choice',
+        };
+      }
+    },
+  },
+  // Choice, survey, or menu hints rendered below a live composer.
+  {
+    region: 'below_composer',
+    detect: slice => detectMenuOverlay(slice),
+  },
+  // Residual bottom choice, survey, or menu hints when no composer is present (after the last rule, if any).
+  {
+    region: 'fullscreen_absent',
+    maxRows: 16,
+    detect(slice) {
+      const rows = slice.nonEmptyRows();
+      let lastRuleY = -1;
+      for (const row of rows) {
+        if (RULE.test(row.text)) lastRuleY = row.y;
+      }
+      return detectMenuOverlay(slice, rows, lastRuleY >= 0 ? lastRuleY + 1 : slice.top);
+    },
+  },
+];
+
 export const ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile = {
   supportedBuffers: ['normal', 'alternate'],
   locateComposer,
-  locateOverlay,
+  overlayRegions: ANTIGRAVITY_OVERLAY_REGIONS,
   foreground: () => 'ready', // The local protocol and live trajectory also have to confirm foreground idle.
   background: (grid, { composer }) => {
     if (!composer) return 'unknown';
@@ -132,8 +176,8 @@ export const ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile = {
   isOpaqueDraft: text => PASTE_CHIP.test(text) || hasImageMark(text),
 };
 
-export function choiceOpen(frame: TerminalSurfaceFrame, { zones }: SurfaceReading): boolean {
-  return Boolean(zones.overlay && CHOICE.test(frame.grid.rowText(zones.overlay.top) ?? ''));
+export function choiceOpen(frame: TerminalSurfaceFrame, { zones, overlayTag }: SurfaceReading): boolean {
+  return overlayTag === 'choice' || Boolean(zones.overlay && CHOICE.test(frame.grid.rowText(zones.overlay.top) ?? ''));
 }
 
 export function escapeClosesOverlay(frame: TerminalSurfaceFrame | undefined, { zones }: SurfaceReading): boolean {

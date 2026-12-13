@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { awakeClock, type AwakeClock } from './awake-clock.js';
+import {
+  findBackgroundBands, rowStartsDim, sliceGrid,
+  type BackgroundBand, type GridSlice,
+} from './surface-geometry.js';
 import { decodeSurfaceGrid, type Cell, type CellGrid, type TerminalSurfaceFrame, type TerminalSurfaceModes } from './surface-grid.js';
 import { stripTerminalSequences } from './terminal-text.js';
+
+export { findBackgroundBands, rowStartsDim, sliceGrid, type BackgroundBand, type GridSlice };
 
 export type KeyboardOwner = 'main_composer' | 'subagent_composer' | 'footer' | 'dialog' | 'terminal_blocker' | 'unknown';
 export type DraftKind = 'empty' | 'placeholder' | 'ownedDraft' | 'foreignDraft' | 'unknown';
@@ -54,16 +60,64 @@ export interface SurfaceReading {
   readonly draft: DraftKind;
   readonly draftText?: string;
   readonly statusDigest?: string;
+  readonly overlayTag?: string;
   readonly reason?: SurfaceReason;
   readonly unknownSince?: number;
   readonly escalationReady: boolean;
 }
 
+export type SurfaceOverlayRegion =
+  | 'below_composer'
+  | 'above_composer_card'
+  | 'composer_head'
+  | 'fullscreen_absent';
+
+export interface SurfaceOverlayMatch {
+  readonly zone: SurfaceZone;
+  readonly tag?: string;
+}
+
+export interface SurfaceOverlayRule {
+  readonly region: SurfaceOverlayRegion;
+  /** Default 16 for `above_composer_card` and `fullscreen_absent`. */
+  readonly maxRows?: number;
+  /** For `above_composer_card`: max blank rows between `composer.top` and card bottom (default 2). */
+  readonly maxGap?: number;
+  /** For `above_composer_card`: max consecutive blank rows allowed inside the card (default 1). */
+  readonly maxInternalBlanks?: number;
+  /** For `above_composer_card`: optional single row skipped directly above `composer.top` (e.g. unboxed BOX_TOP). */
+  readonly skipAboveComposer?: (text: string) => boolean;
+  /** For `above_composer_card`: every non-blank row inside the card must satisfy this predicate; first failure stops upward walk. */
+  readonly cardRow?: (text: string, grid: CellGrid, y: number) => boolean;
+  /** Detector receives ONLY the engine-authorized `GridSlice`. */
+  detect(
+    slice: GridSlice,
+    context: { readonly composer?: SurfaceComposer; readonly footer?: GridSlice },
+  ): SurfaceZone | SurfaceOverlayMatch | undefined;
+}
+
+/** Snapshot of one non-empty historical row above a settled composer, pairing native rowId with its text. */
+export interface SurfaceAnchorRow {
+  readonly rowId: string;
+  readonly text: string;
+}
+
+/** Last settled `main_composer` location and native row identity carried across same-size frames. */
+export interface SurfaceAnchor {
+  readonly composer: SurfaceComposer;
+  /** Non-empty historical transcript rows strictly above the anchored composer (`rowId` + trimmed text). */
+  readonly transcriptRows?: readonly SurfaceAnchorRow[];
+  readonly composerRowIds?: readonly string[];
+  readonly cols: number;
+  readonly rows: number;
+}
+
 export interface TuiSurfaceProfile {
   readonly supportedBuffers: readonly ('normal' | 'alternate')[];
-  locateComposer(grid: CellGrid): SurfaceComposer | undefined;
+  locateComposer(grid: CellGrid, anchor?: SurfaceAnchor): SurfaceComposer | undefined;
   locateStatus?(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined;
   locateOverlay?(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined;
+  readonly overlayRegions?: readonly SurfaceOverlayRule[];
   keyboard?(grid: CellGrid, zones: SurfaceZones, context?: SurfaceObservationContext): Exclude<KeyboardOwner, 'main_composer'> | undefined;
   foreground?(grid: CellGrid, zones: SurfaceZones): Foreground | 'ambiguous';
   background?(grid: CellGrid, zones: SurfaceZones): Background;
@@ -83,6 +137,8 @@ export const UNKNOWN_ESCALATION_MS = 8_000;
 const PROSE_SETTLE_MS = 2_000;
 const TAIL_ROWS = 3;
 const TAIL_ROW_UNITS = 2_048;
+const DEFAULT_OVERLAY_MAX_ROWS = 16;
+const DEFAULT_CARD_MAX_GAP = 2;
 const STRING_FRAME = Symbol('string surface frame');
 
 type Point = { x: number; y: number };
@@ -149,8 +205,93 @@ export function borderColumns(grid: CellGrid, y: number, leftChar: string, right
   return left >= 0 && right > left + 1 ? { left, right } : undefined;
 }
 
-function findZones(grid: CellGrid, profile: TuiSurfaceProfile, composer?: SurfaceComposer): SurfaceZones {
-  const overlay = profile.locateOverlay?.(grid, composer);
+function aboveComposerCardSlice(grid: CellGrid, composer: SurfaceComposer, rule: SurfaceOverlayRule): GridSlice | undefined {
+  let y = composer.top - 1;
+  if (y >= 0 && rule.skipAboveComposer?.(grid.rowText(y) ?? '')) y -= 1;
+  const maxGap = rule.maxGap ?? DEFAULT_CARD_MAX_GAP;
+  let gap = 0;
+  while (y >= 0 && gap < maxGap && !(grid.rowText(y) ?? '').trim()) {
+    y -= 1;
+    gap += 1;
+  }
+  const cardBottom = y + 1;
+  const maxRows = rule.maxRows ?? DEFAULT_OVERLAY_MAX_ROWS;
+  const maxInternalBlanks = rule.maxInternalBlanks ?? 1;
+  let cardTop = cardBottom;
+  let hasNonBlank = false;
+  let consecutiveBlanks = 0;
+  for (let walked = 0; y >= 0 && walked < maxRows; y -= 1, walked += 1) {
+    const text = grid.rowText(y) ?? '';
+    if (!text.trim()) {
+      if (!hasNonBlank) break;
+      consecutiveBlanks += 1;
+      if (consecutiveBlanks > maxInternalBlanks) break;
+      continue;
+    }
+    if (rule.cardRow && !rule.cardRow(text, grid, y)) break;
+    consecutiveBlanks = 0;
+    hasNonBlank = true;
+    cardTop = y;
+  }
+  return hasNonBlank ? sliceGrid(grid, cardTop, cardBottom) : undefined;
+}
+
+function fullscreenAbsentSlice(grid: CellGrid, rule: SurfaceOverlayRule): GridSlice {
+  const maxRows = rule.maxRows ?? DEFAULT_OVERLAY_MAX_ROWS;
+  if (maxRows <= 0) return sliceGrid(grid, grid.rows, grid.rows);
+  let sliceTop = 0;
+  let count = 0;
+  for (let y = grid.rows - 1; y >= 0 && count < maxRows; y -= 1) {
+    if ((grid.rowText(y) ?? '').trim()) {
+      sliceTop = y;
+      count += 1;
+    }
+  }
+  return sliceGrid(grid, sliceTop, grid.rows);
+}
+
+function evaluateOverlay(
+  grid: CellGrid,
+  profile: TuiSurfaceProfile,
+  composer: SurfaceComposer | undefined,
+): { readonly zone?: SurfaceZone; readonly tag?: string; readonly invalid?: boolean } {
+  if (profile.overlayRegions === undefined) {
+    return { zone: profile.locateOverlay?.(grid, composer) };
+  }
+  for (const rule of profile.overlayRegions) {
+    let slice: GridSlice | undefined;
+    let footer: GridSlice | undefined;
+    if (rule.region === 'below_composer') {
+      if (!composer) continue;
+      slice = sliceGrid(grid, composer.bottom, grid.rows);
+    } else if (rule.region === 'composer_head') {
+      if (!composer) continue;
+      slice = sliceGrid(grid, composer.input.top, composer.input.top + 1);
+      footer = sliceGrid(grid, composer.bottom, grid.rows);
+    } else if (rule.region === 'above_composer_card') {
+      if (!composer) continue;
+      slice = aboveComposerCardSlice(grid, composer, rule);
+      if (!slice) continue;
+    } else {
+      if (composer) continue;
+      slice = fullscreenAbsentSlice(grid, rule);
+    }
+    const raw = rule.detect(slice, {
+      ...(composer ? { composer } : {}),
+      ...(footer ? { footer } : {}),
+    });
+    if (!raw) continue;
+    const zone = 'zone' in raw ? raw.zone : raw;
+    const tag = 'zone' in raw ? raw.tag : undefined;
+    if (zone.top < slice.top || zone.bottom > slice.bottom || !knownGeometry(grid, zone)) {
+      return { invalid: true };
+    }
+    return { zone, tag };
+  }
+  return {};
+}
+
+function findZones(grid: CellGrid, profile: TuiSurfaceProfile, composer?: SurfaceComposer, overlay?: SurfaceZone): SurfaceZones {
   const status = composer && profile.locateStatus?.(grid, composer);
   return {
     composer,
@@ -248,25 +389,55 @@ function readDraft(frame: TerminalSurfaceFrame, zones: SurfaceZones, profile: Tu
   return { draft: 'foreignDraft', draftText };
 }
 
-function unresolved(reason: SurfaceReason, keyboard: KeyboardOwner = 'unknown', zones: SurfaceZones = {}): SurfaceReading {
-  return { keyboard, foreground: 'unknown', background: 'unknown', draft: 'unknown', reason, zones, escalationReady: false };
+function unresolved(
+  reason: SurfaceReason,
+  keyboard: KeyboardOwner = 'unknown',
+  zones: SurfaceZones = {},
+  overlayTag?: string,
+): SurfaceReading {
+  return {
+    keyboard, foreground: 'unknown', background: 'unknown', draft: 'unknown', reason, zones, escalationReady: false,
+    ...(overlayTag !== undefined ? { overlayTag } : {}),
+  };
 }
 
 /** Read one capture without drawing conclusions that require a second observation. */
-export function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProfile, context = IDLE_CONTEXT): SurfaceReading {
+export function readSurface(
+  frame: TerminalSurfaceFrame,
+  profile: TuiSurfaceProfile,
+  context = IDLE_CONTEXT,
+  anchor?: SurfaceAnchor,
+): SurfaceReading {
   if (frame.paneDead) return unresolved('pane_dead', 'terminal_blocker');
   if (frame.paneInMode) return unresolved('terminal_blocker', 'terminal_blocker');
   if (frame.passwordInput) return unresolved('password_input', 'terminal_blocker');
   if (!profile.supportedBuffers.includes(frame.alternateScreen ? 'alternate' : 'normal')) return unresolved('alt_screen');
   const { grid } = frame;
   if (frame.truncated || grid.truncated || grid.cols !== frame.cols || grid.rows !== frame.rows) return unresolved('geometry_unknown');
-  const composer = profile.locateComposer(grid);
+  const matchingAnchor = anchor && anchor.cols === grid.cols && anchor.rows === grid.rows ? anchor : undefined;
+  let composer = profile.locateComposer(grid, matchingAnchor);
+  if (composer && matchingAnchor?.transcriptRows?.length) {
+    const inputTopRowId = grid.row(composer.input.top)?.rowId;
+    if (typeof inputTopRowId === 'string' && inputTopRowId.length > 0) {
+      const currentText = (grid.rowText(composer.input.top) ?? '').trimEnd();
+      // Native VT physical rowIds stay stable across in-place overwrites (e.g. when a multiline
+      // composer expands upward into a prior status/blank slot). Only reject when BOTH the rowId
+      // and the non-empty historical transcript text are untouched.
+      if (matchingAnchor.transcriptRows.some(row => row.rowId === inputTopRowId && row.text === currentText)) {
+        composer = undefined;
+      }
+    }
+  }
   if (composer && !validComposer(grid, composer)) return unresolved('geometry_unknown');
-  const zones = findZones(grid, profile, composer);
+  const overlayResult = evaluateOverlay(grid, profile, composer);
+  if (overlayResult.invalid) return unresolved('geometry_unknown');
+  const zones = findZones(grid, profile, composer, overlayResult.zone);
   if ((zones.status && (!composer || !knownGeometry(grid, zones.status) || zones.status.bottom > composer.top))
       || (zones.overlay && !knownGeometry(grid, zones.overlay))) return unresolved('geometry_unknown');
   const namedKeyboard = zones.overlay ? 'dialog' : profile.keyboard?.(grid, zones, context);
-  if (namedKeyboard === 'dialog' || namedKeyboard === 'terminal_blocker') return unresolved(namedKeyboard, namedKeyboard, zones);
+  if (namedKeyboard === 'dialog' || namedKeyboard === 'terminal_blocker') {
+    return unresolved(namedKeyboard, namedKeyboard, zones, zones.overlay ? overlayResult.tag : undefined);
+  }
 
   const background = profile.background?.(grid, zones) ?? 'unknown';
   const software = composer && profile.allowSoftwareCursor && grid.styleAvailable ? softwareCursor(grid, composer) : undefined;
@@ -516,11 +687,38 @@ interface UnknownHold extends Omit<ObservedBinding, 'capturedAt'> {
   readonly gapAt?: number;
 }
 
+function sameAnchorScope(a: FrameEvidence, b: FrameEvidence): boolean {
+  return sameBinding(a, b) && a.streamId === b.streamId
+    && a.cols === b.cols && a.rows === b.rows && a.alternateScreen === b.alternateScreen;
+}
+
+function collectTranscriptRows(grid: CellGrid, top: number, bottom: number): readonly SurfaceAnchorRow[] | undefined {
+  const rows: SurfaceAnchorRow[] = [];
+  for (let y = Math.max(0, top), end = Math.min(grid.rows, bottom); y < end; y++) {
+    const id = grid.row(y)?.rowId;
+    if (typeof id !== 'string' || id.length === 0) continue;
+    const text = (grid.rowText(y) ?? '').trimEnd();
+    if (!text.trim()) continue;
+    rows.push({ rowId: id, text });
+  }
+  return rows.length > 0 ? rows : undefined;
+}
+
+function collectRowIds(grid: CellGrid, top: number, bottom: number): readonly string[] | undefined {
+  const ids: string[] = [];
+  for (let y = Math.max(0, top), end = Math.min(grid.rows, bottom); y < end; y++) {
+    const id = grid.row(y)?.rowId;
+    if (typeof id === 'string' && id.length > 0) ids.push(id);
+  }
+  return ids.length > 0 ? ids : undefined;
+}
+
 /** One per binding. Retains two capture samples and the start timestamps of the current holds. */
 export class SurfaceTracker {
   private last?: SurfaceSample;
   private baseline?: SurfaceSample;
   private unknown?: UnknownHold;
+  private anchor?: SurfaceAnchor;
 
   constructor(
     private readonly profile: TuiSurfaceProfile,
@@ -532,23 +730,25 @@ export class SurfaceTracker {
     this.last = undefined;
     this.baseline = undefined;
     this.unknown = undefined;
+    this.anchor = undefined;
   }
 
   /** A failed capture interrupts comparison without discarding a waiting terminal's deadline. */
   observeMissing(terminalId: string, epoch: number, capturedAt: number): SurfaceReading {
     this.last = undefined;
     this.baseline = undefined;
+    this.anchor = undefined;
     return this.rememberUnknown(unresolved('missing_composer'), { terminalId, epoch, capturedAt }, capturedAt);
   }
 
   observe(frame: TerminalSurfaceFrame, context = IDLE_CONTEXT): SurfaceReading {
     const gapAt = this.unknownFor(frame)?.gapAt;
     if (gapAt !== undefined && frame.capturedAt < gapAt) return this.withUnknown(unresolved('stale_frame'), frame, gapAt);
-    const reading = readSurface(frame, this.profile, context);
     const prior = this.last;
     if (prior && sameBinding(prior, frame) && prior.streamId === frame.streamId && frame.frameId <= prior.frameId) {
       return this.readCurrent(frame, context);
     }
+    const reading = readSurface(frame, this.profile, context, this.usableAnchorFor(frame));
     const current = sample(frame, reading);
     const previous = prior && comparable(prior, current) ? prior : undefined;
     const moving = previous && motion(previous, current);
@@ -567,6 +767,28 @@ export class SurfaceTracker {
     resolved = this.rememberUnknown(resolved, frame);
     this.baseline = previous;
     this.last = { ...current, reading: sampleReading(resolved), ambiguousSince };
+    if (resolved.keyboard === 'main_composer' && resolved.zones.composer) {
+      const composer = resolved.zones.composer;
+      const transcriptRows = collectTranscriptRows(frame.grid, 0, composer.top);
+      const composerRowIds = collectRowIds(frame.grid, composer.top, composer.bottom);
+      this.anchor = {
+        composer,
+        ...(transcriptRows ? { transcriptRows } : {}),
+        ...(composerRowIds ? { composerRowIds } : {}),
+        cols: frame.cols,
+        rows: frame.rows,
+      };
+    } else if (
+      resolved.keyboard === 'dialog'
+      || resolved.keyboard === 'terminal_blocker'
+      || resolved.reason === 'alt_screen'
+      || resolved.reason === 'pane_dead'
+      || (resolved.reason === 'missing_composer' && prior?.reading.reason === 'missing_composer')
+      || (prior !== undefined && !sameAnchorScope(prior, frame))
+      || (this.anchor !== undefined && (this.anchor.cols !== frame.cols || this.anchor.rows !== frame.rows))
+    ) {
+      this.anchor = undefined;
+    }
     return withStatusDigest(resolved, current.statusTextDigest);
   }
 
@@ -578,7 +800,7 @@ export class SurfaceTracker {
     if (prior && sameBinding(prior, frame) && prior.streamId === frame.streamId && frame.frameId < prior.frameId) {
       return this.withUnknown(unresolved('stale_frame'), frame, prior.capturedAt);
     }
-    const reading = readSurface(frame, this.profile, context);
+    const reading = readSurface(frame, this.profile, context, this.usableAnchorFor(frame));
     if (!prior || !comparable(prior, frame)) {
       const digest = reading.zones.status ? hashSurfaceZone(frame.grid, reading.zones.status) : undefined;
       return withStatusDigest(this.withUnknown(reading, frame), digest);
@@ -599,6 +821,13 @@ export class SurfaceTracker {
       }
     }
     return withStatusDigest(this.withUnknown(reading, frame), current.statusTextDigest);
+  }
+
+  private usableAnchorFor(frame: TerminalSurfaceFrame): SurfaceAnchor | undefined {
+    const prior = this.last;
+    const anchor = this.anchor;
+    if (!prior || !anchor || !sameAnchorScope(prior, frame)) return undefined;
+    return anchor.cols === frame.cols && anchor.rows === frame.rows ? anchor : undefined;
   }
 
   private unknownFor(binding: ObservedBinding): UnknownHold | undefined {

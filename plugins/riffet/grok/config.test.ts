@@ -153,7 +153,14 @@ describe('grok screen', () => {
     ].join('\n');
     const safe = inspectGrokSurface(surfaceFrameFromString(poisonedIdle, { styleAvailable: false }));
     expect(safe.reading.keyboard).toBe('main_composer');
+    expect(safe.reading.overlayTag).toBeUndefined();
     expect(safe.state).toMatchObject({ ready: true, approval: false, trust: false, busy: false });
+
+    // A historical `┃  ›` quote separated by more than 2 blank rows above the composer never triggers approval.
+    const distantQuote = inspectGrokSurface(surfaceFrameFromString(`┃  › Allow Edit?\n\n\n\n${idle}`, { styleAvailable: false }));
+    expect(distantQuote.reading.keyboard).toBe('main_composer');
+    expect(distantQuote.reading.overlayTag).toBeUndefined();
+    expect(distantQuote.state).toMatchObject({ ready: true, approval: false, trust: false });
 
     // A genuine contiguous multi-line approval card directly above the composer still locks as dialog.
     const realApproval = [
@@ -165,6 +172,7 @@ describe('grok screen', () => {
     ].join('\n');
     const blocked = inspectGrokSurface(surfaceFrameFromString(realApproval, { styleAvailable: false }));
     expect(blocked.reading.keyboard).toBe('dialog');
+    expect(blocked.reading.overlayTag).toBe('approval');
     expect(blocked.state).toMatchObject({ ready: false, approval: true, trust: false });
 
     // Folder trust dialog replaces the composer entirely.
@@ -175,6 +183,7 @@ describe('grok screen', () => {
     ].join('\n');
     const trust = inspectGrokSurface(surfaceFrameFromString(trustDialog, { styleAvailable: false }));
     expect(trust.reading.keyboard).toBe('dialog');
+    expect(trust.reading.overlayTag).toBe('trust');
     expect(trust.state).toMatchObject({ ready: false, approval: false, trust: true });
 
     // Quoted composer + footer buried above non-empty transcript lines is not a live composer.
@@ -184,6 +193,7 @@ describe('grok screen', () => {
     ].join('\n');
     const buried = inspectGrokSurface(surfaceFrameFromString(buriedComposer, { styleAvailable: false }));
     expect(buried.reading.reason).toBe('missing_composer');
+    expect(buried.reading.overlayTag).toBeUndefined();
     expect(buried.state.ready).toBe(false);
   });
 });

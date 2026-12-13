@@ -21,6 +21,7 @@ co-change:
 - `index.ts`：稳定对外公开 API 入口（面向所有插件与 SDK）。
 - `kit/wait-for.ts#waitFor`：核心与插件共用的条件等待原语，含事件循环卡顿宽限与期限后末次探测。
 - `kit/surface-session.ts#SurfaceSession`：事件驱动终端表面观测器，封装 `watchSurface` 订阅、绑定校验与帧等待。
+- `kit/surface-geometry.ts#findBackgroundBands`：`GridSlice` 引擎级强制分区视图、`findBackgroundBands` 背景色块视觉定位与 `rowStartsDim` 样式断言；`kit/surface.ts#readSurface` 通过 `overlayRegions` 与 `SurfaceAnchor` 在引擎层强制分区隔离与跨帧锚定（历史行须 `rowId` 与非空文本均未变才拦截，允许原生 VT 原地覆写扩展）。
 - `kit/surface-composer.ts#stageAndSubmitComposer`：五步输入框事务器与声明式 `DraftCodec`。
 - `kit/surface-navigation.ts#navigateSurface`：在终端交互锁内按每条边的已验证 CLI 版本范围选路，支持事件唤醒与文本编辑。
 - `agent.ts#AgentBackend`：实验性 Agent 驱动与 `AgentLaneWriter` / `AgentHost` 协议契约（豁免单文件行数上限）。
