@@ -1,5 +1,5 @@
 /**
- * Strongly-typed terminal key enumeration shared between `MuxHost`, `TmuxHost`, and HTTP routes
+ * Strongly-typed terminal key enumeration shared between `MuxHost` and HTTP routes
  * (`routes/native.ts`). Preserves compatibility with existing `string[]` APIs while normalizing
  * aliases (e.g. `S-Tab` -> `BTab`).
  */
@@ -100,20 +100,14 @@ export function parseTerminalKey(raw: string): TerminalKey | undefined {
 }
 
 /**
- * Normalizes a key string for wire transport to `riffet-mux` or tmux.
+ * Normalizes a key string for wire transport to `riffet-mux`.
  * Unknown multi-character names are passed through unchanged so existing callers never silently drop
- * tmux-specific key spellings.
+ * unrecognized key spellings.
  */
 export function normalizeTerminalKeyString(raw: string): string {
   const parsed = parseTerminalKey(raw);
   if (!parsed) return raw;
   return typeof parsed === 'string' ? parsed : parsed.literal;
-}
-
-/** Formats a parsed or raw key for `tmux send-keys` (which accepts the same canonical names). */
-export function toTmuxKeyName(key: string | TerminalKey): string {
-  if (typeof key === 'string') return normalizeTerminalKeyString(key);
-  return typeof key === 'string' ? key : key.literal;
 }
 
 /** Formats a parsed or raw key for the `riffet-mux` `sendKeys` protocol payload. */

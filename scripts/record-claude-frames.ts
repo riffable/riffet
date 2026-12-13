@@ -42,14 +42,10 @@ export async function recordMockClaudeFrames(out: string, version: string, cli: 
   function cleanup() {
     return cleaning ??= (async () => {
       if (services) {
-        const socket = services.terminal.socket;
+        const socketDir = services.terminal.socketDir;
         try { await services.app.close(); }
         finally {
-          await exec('tmux', ['-S', socket, 'kill-server'], { timeout: 3000 }).catch(error => {
-            if (error.code !== 1 || !/no server running|No such file or directory/i.test(error.stderr)) throw error;
-          });
-          await rm(socket, { force: true });
-          if (!socket.startsWith(directory + sep)) await rmdir(dirname(socket));
+          if (!socketDir.startsWith(directory + sep)) await rm(socketDir, { recursive: true, force: true }).catch(() => undefined);
         }
       }
     })().finally(async () => {
@@ -106,11 +102,11 @@ export async function recordMockClaudeFrames(out: string, version: string, cli: 
     mock.addRoute(routeByTag('fixture-500', () => replyError(500, 'Fixture internal server error')));
     mock.addRoute(routeByTag('fixture-disconnect', () => replyDisconnect(STREAM_TEXT, 3, { chunkSize: 35, chunkDelayMs: 300 })));
 
-    services = await createApp({ stateDir: join(directory, 'state'), auth: false, plugins: [], sweepHostTmux: false });
+    services = await createApp({ stateDir: join(directory, 'state'), auth: false, plugins: [], sweepHostMux: false });
     await services.app.listen({ host: '127.0.0.1', port: 0 });
     const { store, terminal } = services;
     const project = store.createProject(projectDir, 'Fixture');
-    console.error(`Isolated recorder listening on ${(services.app.server.address() as { port: number }).port}; tmux ${terminal.socket}`);
+    console.error(`Isolated recorder listening on ${(services.app.server.address() as { port: number }).port}; mux ${terminal.socketDir}`);
     let skipped = 0;
 
     type Pane = { key: (...keys: string[]) => Promise<void>; paste: (value: string, submit?: boolean) => Promise<void>;

@@ -1097,10 +1097,10 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       lastRequestedSize: lastResizeRef.current ?? null,
       lastReportedSize: remoteSizeRef.current,
     };
-    const tmux = await api.terminalGridDiagnostics(terminal.id).catch((error: unknown) => ({
+    const mux = await api.terminalGridDiagnostics(terminal.id).catch((error: unknown) => ({
       unavailable: true, httpStatus: error instanceof HttpError ? error.status : null,
     }));
-    downloadJson('riffet-terminal-grid.json', { sampledAt, receivedAt: new Date().toISOString(), browser, tmux });
+    downloadJson('riffet-terminal-grid.json', { sampledAt, receivedAt: new Date().toISOString(), browser, mux });
   };
 
   const searchOptions = useMemo(() => {

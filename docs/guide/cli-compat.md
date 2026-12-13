@@ -39,7 +39,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 ┌─────────────────────────────────────────────────────────────┐
 │  1. 隔离沙盒 (scripts/cli-compat/sandbox.ts)                 │
 │     独立临时二进制 + 独立 CLI Home + 独立 Riffet stateDir    │
-│     独立 tmux socket + 临时 Git 项目（绝不碰生产数据与配置）  │
+│     独立 riffet-mux socket + 临时 Git 项目（绝不碰生产数据与配置）  │
 └──────────────┬───────────────────────────┬──────────────────┘
                │ HTTP + Sync v3            │ 5 线协议 (HTTP SSE / WS)
                ▼                           ▼
@@ -88,7 +88,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 - `not-applicable`：该后端未声明依赖能力（如不支持 `supportsSteer` 或无交互式审批）；
 - `not-exercised`：该后端具备能力，但当前运行模式未覆盖（如封闭协议后端跳过离线模式、缺少旧版二进制跳过跨版本续聊）。
 
-预热返回 `preparing` 或 `ready` 都算受理，命中与冷启动的回合仍须完成。两个工具场景逐项检查 CLI 回传给 mock 的文件内容和命令输出。并发场景在首回合同步后开始计数，避免把首次绑定原生会话的 reset 算到工具执行上。运行中重启从已确认送达的回合开始，接管后须正常完成，并在时间线读到末段回答。含重启场景的套件把 stateDir 建在操作系统账号的 `~/.cache/riffet-cli-compat/` 下，即使测试把 HOME 指到临时目录，停服也会保留 tmux。默认在套件结束时删除沙箱。
+预热返回 `preparing` 或 `ready` 都算受理，命中与冷启动的回合仍须完成。两个工具场景逐项检查 CLI 回传给 mock 的文件内容和命令输出。并发场景在首回合同步后开始计数，避免把首次绑定原生会话的 reset 算到工具执行上。运行中重启从已确认送达的回合开始，接管后须正常完成，并在时间线读到末段回答。含重启场景的套件把 stateDir 建在操作系统账号的 `~/.cache/riffet-cli-compat/` 下，即使测试把 HOME 指到临时目录，停服也会保留 `riffet-mux` 宿主（终端跨服务重启存活，重启后重新接管）。默认在套件结束时删除沙箱。
 
 排队与崩溃恢复按时间线中已投递、正文精确匹配的用户行计数。Codex 的 SIGKILL 发给会话绑定的 app-server 进程组，确认退出后才放开模型流。清除上下文后，新问题只带场景标记，断言检查该问题的模型请求是否还包含旧话题。Codex 和 Antigravity 在常驻成员的主会话测试 `/new`。
 
@@ -122,7 +122,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 **全局自动不变量（每个执行到的场景自动校验）**：
 
 1. Sync v3 主车道与子车道 `seq` 严格连续唯一、每轮最终答案到达实时流；
-2. 结束后无孤儿 CLI 进程、无残留隔离 `tmux` socket。Codex app-server 以独立进程组运行（为了在服务重启后存活），tmux 结束不到它，清理时结束命令行里出现沙盒路径的所有进程组，再删除沙盒目录；
+2. 结束后无孤儿 CLI 进程、无残留隔离 `riffet-mux` socket 或宿主。Codex app-server 以独立进程组运行（为了在服务重启后存活），`riffet-mux` 的终止只覆盖终端进程组、结束不到它，清理时结束命令行里出现沙盒路径的所有进程组，再删除沙盒目录；
 3. 沙盒守卫拒绝任何指向 `~/.local/share/riffet` 的读写；
 4. 记录当次运行观察到的协议/事件词汇表，供漂移检查使用。
 
@@ -145,7 +145,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 ### 3.5 兼容凭据与运行时安全降级
 
-1. **兼容清单（`apps/server/src/backends/compat-manifest.json`）**：`--write-manifest` 只更新本次实际执行的场景，失败写入 `fail` 和简短原因。跳过或未选中的场景保留上次证据，可能来自旧版 CLI。至少执行一项、本次执行项全部通过且无残留 tmux 时，才前移 `testedThrough`。`pnpm cli:compat check-manifest` 校验源码中的 `cliVersions.testedThrough` 与清单版本严格一致且不含 `fail` 项。
+1. **兼容清单（`apps/server/src/backends/compat-manifest.json`）**：`--write-manifest` 只更新本次实际执行的场景，失败写入 `fail` 和简短原因。跳过或未选中的场景保留上次证据，可能来自旧版 CLI。至少执行一项、本次执行项全部通过且无残留 `riffet-mux` 宿主时，才前移 `testedThrough`。`pnpm cli:compat check-manifest` 校验源码中的 `cliVersions.testedThrough` 与清单版本严格一致且不含 `fail` 项。
 2. **能力分级门控（`packages/plugin-api/src/kit/cli-version.ts#cliCapabilityMode`）**：
    - `blocked`：低于 `minimum`，按适配器规则拒绝启动；
    - `full`：处于 `[minimum, testedThrough]` 区间，启用全部能力；
@@ -183,7 +183,7 @@ pnpm cli:compat run claude --bin /tmp/claude-new --prev-bin /usr/local/bin/claud
 pnpm cli:compat run <backend> --write-manifest              # 将本次实测结果写回 compat-manifest.json
 ```
 
-在 macOS 上运行 `pnpm cli:compat run traex`。TCK 在临时 `$TRAE_HOME/traecli.toml` 配置 Responses provider，服务地址指向本次运行的 `127.0.0.1` 端口。CLI 的配置、会话、WS 令牌和 tmux socket 都存放在本次运行目录。TCK 关闭服务器的全机 tmux 扫描，结束时按本次运行的 socket 和令牌目录回收进程。探测、主进程、TUI 和工具子进程受同一份 Seatbelt 策略约束，出站 IP 仅限本机。当前其他系统缺少对应的进程隔离实现，启动时会报错。生产 profile 仍由 TRAE 自己管理认证和模型源。
+在 macOS 上运行 `pnpm cli:compat run traex`。TCK 在临时 `$TRAE_HOME/traecli.toml` 配置 Responses provider，服务地址指向本次运行的 `127.0.0.1` 端口。CLI 的配置、会话、WS 令牌和 `riffet-mux` socket 都存放在本次运行目录。TCK 关闭服务器的全机终端宿主扫描，结束时按本次运行的 socket 和令牌目录回收进程。探测、主进程、TUI 和工具子进程受同一份 Seatbelt 策略约束，出站 IP 仅限本机。当前其他系统缺少对应的进程隔离实现，启动时会报错。生产 profile 仍由 TRAE 自己管理认证和模型源。
 
 0.217.0 在这份自定义 provider 配置下的原生 `model/list` 返回空列表。测试按配置中的模型 ID 发起回合，配置切换用原生权限档位。模型请求声明 `parallel_tool_calls: false` 时，`tool-parallel-ooo` 记为 `not-applicable`，其他工具场景按次发出 `Read`、`Bash` 或 `Agent` 调用。审批覆盖 `read-only` 下的 Bash 提权与允许、拒绝、取消；普通工具回合使用 `danger-full-access`，CLI 外层的 Seatbelt 始终生效。跨版本续聊另需传入 `--prev-bin <旧版 traex>`，两个版本各有独立启动器，共用同一份沙盒会话数据。
 
@@ -218,7 +218,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 - `.github/workflows/cli-compat.yml` 先只手动触发（可指定一个后端与版本，不指定时取全部上游领先的后端）；在 Linux runner 上跑通一次并量出耗时后，再加每天的定时触发。
   - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端（npm 与公开清单渠道；Droid、Cursor 没有可安装的发布）。
   - `verify`（矩阵）：`cli:compat fetch <后端> <版本> --into <目录>` 装候选版本（npm 不跑安装脚本；TRAE CLI 与 Antigravity 只发布最新版，按清单里的摘要校验），再运行 `cli:compat run <后端> --bin <候选> --out <报告> --export-drift <目录>`，上传报告。这个 job 执行第三方二进制，只有 `contents: read`，不读取任何 secret。TRAE CLI 依赖 Seatbelt，在 macOS runner 上运行，其余在 Linux 上运行。
-  - `report`：不执行候选版本，只读报告。`cli:compat record <报告> --summary <文件>` 把通过的运行合入清单并前移版本声明；有失败场景或泄漏 tmux 的运行不合入，按「后端 + 版本」打开或追加一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定、脱敏后的说明与词表差异。有合入时推一个分支并开 PR，正文列出各版本的判定与词表差异，由人审核合入；词表有新增但场景全部通过的，也走 PR，在审核时判断。这个 job 要推分支，所以有 `contents: write`，另有 `issues: write` 与 `pull-requests: write`。用 `GITHUB_TOKEN` 开的 PR 不会触发其他工作流，合入前要手动跑一次 CI；仓库设置里要允许 Actions 创建 PR。
+  - `report`：不执行候选版本，只读报告。`cli:compat record <报告> --summary <文件>` 把通过的运行合入清单并前移版本声明；有失败场景或泄漏 `riffet-mux` 宿主的运行不合入，按「后端 + 版本」打开或追加一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定、脱敏后的说明与词表差异。有合入时推一个分支并开 PR，正文列出各版本的判定与词表差异，由人审核合入；词表有新增但场景全部通过的，也走 PR，在审核时判断。这个 job 要推分支，所以有 `contents: write`，另有 `issues: write` 与 `pull-requests: write`。用 `GITHUB_TOKEN` 开的 PR 不会触发其他工作流，合入前要手动跑一次 CI；仓库设置里要允许 Actions 创建 PR。
 - 发版前（[RELEASE.md](../RELEASE.md)），`upstream` 领先且未验证的后端给出警告，不阻断。
 - `pnpm cli:compat weekly [--run] [--state-dir <目录>]` 覆盖 CI 做不到的部分：列出本机已安装且高于 `testedThrough` 的版本，`--run` 时对 A 档后端跑 TCK（每个后端要几分钟）；汇总本机兼容信号（§5.4）。只保留最新一份报告，写在数据目录下 diagnostics 目录的 cli-compat-weekly 子目录，不进仓库，也不改清单：通过的版本在仓库里用 `record <报告>` 记录。退出码同 `upstream`，另在有 TCK 失败时返回 `1`。Cursor 的录制刷新等 P4（§5.5）。
 
@@ -271,7 +271,7 @@ pnpm cli:compat run cursor --hooks none      # 像网关那样从不请求钩子
 pnpm cli:compat run cursor --live            # 真实账号，沿用原行为
 ```
 
-- Riffet 自己拉起 CLI（tmux、TUI），profile 带 `apiEndpoint`、`agentEndpoint`、`apiKey`，所以 `backend/api-cache.ts` 的前置服务照常插在 CLI 与 hub 之间。CLI 经沙箱内的启动脚本运行：空 HOME、`SHELL=/bin/sh`（否则登录 shell 快照在首次执行前要 7–10 s），并追加一个拒绝非回环连接的预加载，追加在 `NODE_OPTIONS` 末尾，不影响 Riffet 的实时抓取预加载。
+- Riffet 自己拉起 CLI（`riffet-mux` 宿主、TUI），profile 带 `apiEndpoint`、`agentEndpoint`、`apiKey`，所以 `backend/api-cache.ts` 的前置服务照常插在 CLI 与 hub 之间。CLI 经沙箱内的启动脚本运行：空 HOME、`SHELL=/bin/sh`（否则登录 shell 快照在首次执行前要 7–10 s），并追加一个拒绝非回环连接的预加载，追加在 `NODE_OPTIONS` 末尾，不影响 Riffet 的实时抓取预加载。
 - 钩子请求来自 CLI 随附的 schema：`ExecServerMessage.execute_hook_args`（27）里的 `ExecuteHookRequest`。顺序（提示钩子在首次模型调用前、回复钩子在每段文本后、stop 在回合结束后）是假设，没有官方服务器的录制可对照；用户停止时 mock 不发 stop。
 - 离线模式无法表达的场景在适配器的 `mockNotApplicable` 里写明原因，报告为 `not-applicable`：Cursor 目前没有；`cross-version-resume` 需要 `--prev-bin`。
 - 后台任务：`Shell` 带 `block_until_ms: 0` 时 mock 发 `is_background` 的 `ShellArgs`，CLI 回 `ShellStream.backgrounded`（shell id、pid），日志写在 terminals 目录；`Task` 带 `run_in_background` 时 `SubagentArgs.run_in_background` 置位，CLI 立即回 `SubagentSuccess` 并另起子运行。任务结束后 CLI 自己开一个以 `background_task_completion_action` 为动作的运行，mock 把它存成 `<system_notification>` 消息并按剧本回答（`TCK_BG_TASK_REPORTED`）。后台 Shell 和后台子代理都是带 `stop` 的车道活动，`bg-shell-stop`、`bg-stop-single-and-multi` 在离线下走 CLI 自己的任务列表（空输入框时 ↓、Enter，选中行按 `k`），完成回合报告 `aborted`；`completionStartsTurn: true` 让 `subagent-bg-unblocked` 在放行子代理后检查完成回合被记为任务通知、会话回到 idle、下一条消息照常派发。完成通知的文本是对转录读取器所解析格式的重建，没有官方服务器的录制可对照。

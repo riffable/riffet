@@ -469,7 +469,7 @@ final class IOSTerminalController {
         // put the new colours on the API (`TerminalLaunchAppearance`).
         if changed { DispatchQueue.main.async { [weak self] in self?.connection?.followAppearance() } }
         guard let view else { return }
-        // Without a recorded appearance the pane keeps tmux's default colours, painted with this theme.
+        // Without a recorded appearance the pane keeps riffet-mux's default colours, painted with this theme.
         let page = appDark ? theme.values.dark : theme.values.light
         let appearance = launchAppearance ?? TerminalAppearance(foreground: String(page.fg.hex.prefix(7)), background: String(page.bg.hex.prefix(7)))
         let key = "\(theme.id)|\(appearance.foreground)|\(appearance.background)"

@@ -146,7 +146,7 @@ interface Props {
 const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 
 /**
- * Hybrid native conversation: the real agent CLI runs in tmux, so every command, dialog and
+ * Hybrid native conversation: the real agent CLI runs in riffet-mux, so every command, dialog and
  * subagent behaves exactly as in a terminal, while the transcript is read back from the CLI's
  * chat store and rendered with the shared conversation timeline.
  */

@@ -1,6 +1,7 @@
 // Fails when Riffet.app links a library Riffet/Resources/Acknowledgements.md does not list: a Swift
-// package from project.yml or Package.resolved, or a library RiffetKit's Kotlin modules declare for
-// the code the framework compiles. Transitive Kotlin libraries are listed by hand and not seen here.
+// package from project.yml or Package.resolved, a library RiffetKit's Kotlin modules declare for
+// the code the framework compiles, or a direct Rust crate the bundled riffet-mux/riffet-process
+// binaries statically link. Transitive Kotlin libraries are listed by hand and not seen here.
 //
 //   node apps/macos/scripts/check-acknowledgements.mjs [Package.resolved]
 //
@@ -11,6 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const macos = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const root = resolve(macos, '../..');
 const mobile = resolve(macos, '../mobile');
 const read = path => readFileSync(path, 'utf8');
 const identity = url => url.replace(/\/$/, '').replace(/\.git$/, '').split('/').pop().toLowerCase();
@@ -54,7 +56,23 @@ for (const name of modules) {
   }
 }
 
-const missing = [...swift, ...kotlin].filter(([id]) => !listed(id));
+// Direct registry crates statically linked into the bundled Rust binaries. riffet-mux and
+// riffet-process share the same external dependencies; path-only crates (riffet-proc-core) are
+// Riffet's own code and need no third-party entry.
+const rust = new Map();
+for (const crate of ['crates/riffet-mux', 'crates/riffet-process']) {
+  const manifest = read(join(root, crate, 'Cargo.toml'));
+  const dependencies = /^\[dependencies\]\n([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(manifest)?.[1] ?? '';
+  for (const line of dependencies.split('\n')) {
+    const match = /^\s*([A-Za-z0-9_-]+)\s*=\s*(.+?)\s*$/.exec(line);
+    if (!match) continue;
+    const [, name, spec] = match;
+    if (/^\{[^}]*\bpath\s*=/.test(spec)) continue;
+    rust.set(name, `${crate}/Cargo.toml`);
+  }
+}
+
+const missing = [...swift, ...kotlin, ...rust].filter(([id]) => !listed(id));
 if (missing.length) {
   console.error(`Riffet/Resources/Acknowledgements.md does not list:\n${missing.map(([id, source]) => `  ${id} (${source})`).join('\n')}`);
   process.exit(1);
@@ -63,4 +81,4 @@ if (missingTexts.length) {
   console.error(`Riffet/Resources/Acknowledgements.md names license texts that do not exist:\n${missingTexts.map(file => `  ${file}`).join('\n')}`);
   process.exit(1);
 }
-console.log(`acknowledgements: ${swift.size} Swift packages and ${kotlin.size} Kotlin libraries listed, ${referencedTexts.length} license texts present`);
+console.log(`acknowledgements: ${swift.size} Swift packages, ${kotlin.size} Kotlin libraries and ${rust.size} Rust crates listed, ${referencedTexts.length} license texts present`);

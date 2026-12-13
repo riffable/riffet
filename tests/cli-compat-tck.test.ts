@@ -150,7 +150,7 @@ describe('compat sandbox isolation and fixtures', () => {
       expect(stubContent).toContain('sleep');
     } finally {
       const result = await sandbox.cleanup();
-      expect(result.leakedTmux).toBe(false);
+      expect(result.leakedMux).toBe(false);
     }
 
     expect(existsSync(sandbox.root)).toBe(false);

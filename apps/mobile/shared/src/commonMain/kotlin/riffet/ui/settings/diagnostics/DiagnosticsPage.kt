@@ -210,7 +210,7 @@ private fun EnvironmentSection(controller: SettingsController, onOpenModels: () 
                     stringResource(Res.string.settings_signed_out)
                 },
             )
-            SettingsValueRow("tmux", if (capabilities.tmux) stringResource(Res.string.settings_available) else stringResource(Res.string.settings_not_installed))
+            SettingsValueRow("riffet-mux", if (capabilities.mux == true) stringResource(Res.string.settings_available) else stringResource(Res.string.settings_not_installed))
             SettingsValueRow(stringResource(Res.string.settings_persistence), capabilities.nativePersistence)
             SettingsValueRow("Tailscale", if (capabilities.tailscale.present) capabilities.tailscale.message else stringResource(Res.string.settings_not_detected))
             SettingsValueRow(

@@ -117,13 +117,13 @@ export const TERMINAL_BUDGET = {
   snapshotInflateMaxBytes: 32 * MIB,
   /** Maximum unterminated escape sequence buffered by `OuterTerminalState` before resetting. */
   protocolStatePendingBytes: 4 * KIB,
-  /** Maximum byte size retained from one tmux surface frame capture. */
+  /** Maximum byte size retained from one terminal surface frame capture. */
   surfaceCaptureBytes: 2 * MIB,
   /** Maximum estimated byte size of short-lived cached surface frames. */
   surfaceCacheBytes: 8 * MIB,
   /** Maximum cached surface frames kept across terminals. */
   surfaceCachedFrames: 8,
-  /** Maximum tmux surface captures in flight simultaneously. */
+  /** Maximum terminal surface captures in flight simultaneously. */
   surfaceConcurrentCaptures: 4,
   /** Maximum queued or active terminal panes accepted for surface capture. */
   surfaceMaxPendingPanes: 68,
@@ -615,7 +615,7 @@ export const GROK_SESSION_BUDGET = {
   sliceMs: 40,
 } as const;
 
-/** Extra tmux rows read only when a visible Cursor approval needs its preview or batch header. */
+/** Extra scrollback rows read only when a visible Cursor approval needs its preview or batch header. */
 export const CURSOR_APPROVAL_SCROLLBACK_ROWS = 128;
 
 /**
@@ -668,7 +668,7 @@ export const AGENT_PROCESS_BUDGET = {
   bridgeIdleSeconds: 30,
   /** A service whose state directory is in the system temp directory exits after this long without a request or a running turn. */
   tempInstanceIdleMinutes: 240,
-  /** An unreachable tmux server or session is at least this old before it is ended: creating one saves its record after. */
+  /** An unreachable `riffet-mux` host or session is at least this old before it is ended: creating one saves its record after. */
   orphanGraceMinutes: 10,
 } as const;
 

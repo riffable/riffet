@@ -352,6 +352,16 @@ data class MachineNodeInfo(
     val bundled: Boolean? = null,
 )
 
+/** Probe result for the bundled or external `riffet-mux` terminal host. */
+@Serializable
+data class MachineMuxInfo(
+    val status: String,
+    val version: String? = null,
+    val buildHash: String? = null,
+    val bundled: Boolean? = null,
+    val reason: String? = null,
+)
+
 @Serializable
 data class NativeBackendCatalogEntry(
     val backendId: NativeBackendId,
@@ -394,7 +404,10 @@ data class TailscaleCapability(
 /** `GET /api/system/machine`: what the machine offers every Agent; there while any Agent plugin is off. */
 @Serializable
 data class MachineReport(
-    val tmux: Boolean,
+    val mux: Boolean? = null,
+    val muxInfo: MachineMuxInfo? = null,
+    /** Legacy field from the tmux era; a server that predates `mux` still sends it. */
+    val tmux: Boolean = false,
     val node: MachineNodeInfo? = null,
     val tailscale: TailscaleCapability,
     val warnings: List<String> = emptyList(),
@@ -407,7 +420,9 @@ data class CapabilityReport(
     val cliVersion: String? = null,
     val authenticated: Boolean,
     val authMessage: String? = null,
-    val tmux: Boolean,
+    val mux: Boolean? = null,
+    /** Legacy field from the tmux era; defaults false so old and new servers both decode. */
+    val tmux: Boolean = false,
     val nativePersistence: String,
     val models: List<String> = emptyList(),
     val tailscale: TailscaleCapability,
@@ -421,7 +436,7 @@ data class CapabilityReport(
  * `kind` stays a string so a process kind added later does not fail the whole snapshot.
  */
 
-/** A process in the service's tree. `kind` is `server`, `tmux`, `agent` or `child`. */
+/** A process in the service's tree. `kind` is `server`, `mux`, `agent` or `child`. */
 @Serializable
 data class ServiceProcess(
     val pid: Int,

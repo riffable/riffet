@@ -13,6 +13,7 @@ on:
       - 'crates/riffet-process/**'
       - 'scripts/native-build-lib.mjs'
       - 'scripts/build-process.mjs'
+      - 'scripts/build-mux.mjs'
       - '.github/workflows/build-mux.yml'
   pull_request:
     paths: *mux-paths
@@ -197,6 +198,24 @@ jobs:
           out="$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}"
           cp "target/${{ matrix.rust_target }}/release/riffet-mux" "$out"
           chmod 755 "$out"
+
+      - name: Run riffet-mux Rust tests on native runner targets
+        # darwin-x64 is a cross build from the arm64 macOS runner; the other three jobs run on
+        # native runners and reuse the exact target's libghostty-vt static archive built above.
+        if: matrix.platform != 'darwin-x64'
+        shell: bash
+        working-directory: crates/riffet-mux
+        env:
+          LIBGHOSTTY_VT_TARGET: ${{ matrix.zig_target }}
+          RIFFET_VT_ZIG_TARGET: ${{ matrix.zig_target }}
+          ZIG_GLOBAL_CACHE_DIR: ${{ runner.temp }}/zig-global-cache
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.platform }}" == linux-* ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
+          cargo test --locked --target "${{ matrix.rust_target }}"
 
       - name: Verify macOS binaries (slice, zero non-system dylibs, ad-hoc codesign)
         if: startsWith(matrix.platform, 'darwin-')

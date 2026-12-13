@@ -144,7 +144,7 @@ let headers: Record<string, string> = {};
 /** Where the sync streams connect: a loopback port of this probe's own server. */
 let listening = { port: 0, cookie: '' };
 async function boot(): Promise<void> {
-  services = await createApp({ stateDir, cliPath: 'cursor-agent', auth: false, sweepHostTmux: false });
+  services = await createApp({ stateDir, cliPath: 'cursor-agent', auth: false, sweepHostMux: false });
   await services.app.listen({ host: '127.0.0.1', port: 0 });
   const port = (services.app.server.address() as { port: number }).port;
   const origin = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` };

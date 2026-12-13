@@ -145,7 +145,7 @@ internal class TerminalInputController(
         return connection.trySendInput(out.toString())
     }
 
-    /** One paste; the server lets tmux bracket it when the program enabled bracketed paste. */
+    /** One paste; the server lets riffet-mux bracket it when the program enabled bracketed paste. */
     fun paste(text: String, submit: Boolean = false): Boolean {
         resetSticky()
         return connection.tryPaste(text, submit)

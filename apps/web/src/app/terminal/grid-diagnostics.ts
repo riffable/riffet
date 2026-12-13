@@ -1,7 +1,7 @@
 import type { Terminal } from '@xterm/xterm';
 import type { TerminalGridDiagnostics } from '@contracts';
 
-/** Compare the live screen with tmux even when this viewer is reading scrollback. */
+/** Compare the live screen with riffet-mux even when this viewer is reading scrollback. */
 export function readTerminalGrid(term: Pick<Terminal, 'buffer' | 'rows' | 'cols'>): TerminalGridDiagnostics {
   const buffer = term.buffer.active;
   let lastContentRow: number | null = null;

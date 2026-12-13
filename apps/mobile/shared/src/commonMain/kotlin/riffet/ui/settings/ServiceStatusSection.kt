@@ -247,14 +247,14 @@ private fun ColumnScope.ServiceOverview(
 @Composable
 private fun processTint(process: ServiceProcess): Color {
     val colors = LocalRiffetColors.current
-    return when (process.kind) { "server" -> colors.accent; "tmux" -> colors.success; "agent" -> colors.warning; else -> colors.fg3 }
+    return when (process.kind) { "server" -> colors.accent; "mux" -> colors.success; "agent" -> colors.warning; else -> colors.fg3 }
 }
 
 @Composable
 private fun processKind(process: ServiceProcess): String =
     when (process.kind) {
         "server" -> stringResource(Res.string.settings_service_server_process)
-        "tmux" -> "tmux"
+        "mux" -> "mux"
         "agent" -> "Agent"
         else -> stringResource(Res.string.settings_service_child_process)
     }

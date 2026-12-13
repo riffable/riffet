@@ -269,7 +269,7 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: RouteDeps): v
     monitor.clients.record(context.deviceId?`device:${context.deviceId}`:'cookie',request.body,device?.name);
     return reply.code(204).send();
   });
-  // tmux and Tailscale are the machine's, not an Agent's: this answers while any Agent plugin is off.
+  // riffet-mux and Tailscale are the machine's, not an Agent's: this answers while any Agent plugin is off.
   app.get('/api/system/machine',async()=>machineReport());
   app.post<{Params:{pid:string};Body:{instance?:string}}>('/api/system/processes/:pid/terminate',async(request)=>{await monitor.terminate(request.params.pid,request.body?.instance);return {ok:true};});
 }

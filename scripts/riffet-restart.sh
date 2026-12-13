@@ -16,7 +16,7 @@
 #
 # Waiting for idle asks the daemon what a restart would actually end
 # (GET /api/service/restartable) instead of "any session running": turns of
-# Claude, Cursor, Codex and Traex live in riffet-mux, tmux or a detached app-server, survive
+# Claude, Cursor, Codex and Traex live in riffet-mux or a detached app-server, survive
 # the restart and are picked up again after it, so they do not block. Writes
 # still being confirmed, and turns or background tasks of Droid, Pi, DSH and chat,
 # do. While waiting the daemon is drained (POST /api/service/drain): new messages
@@ -167,7 +167,6 @@ case $HOST in
 esac
 
 DAEMON_JSON="$STATE_DIR/daemon.json"
-SOCK="$STATE_DIR/tmux.sock"
 
 # The quoting helpers below assume a bash-compatible login shell. It is used to
 # ask the user's own shell what PATH it has, and never to run the daemon: a
@@ -521,16 +520,6 @@ mux_daemon_health() {
   fi
 }
 
-tmux_terminal_count() {
-  command -v tmux >/dev/null 2>&1 || { printf '0\n'; return 0; }
-  [[ -S $SOCK ]] || { printf '0\n'; return 0; }
-  tmux -S "$SOCK" ls 2>/dev/null | wc -l | tr -d ' '
-}
-
-terminal_count() {
-  printf '%d\n' $(( $(mux_terminal_count) + $(tmux_terminal_count) ))
-}
-
 # Sessions with a turn in flight, asked of the daemon at $1.
 # Prints "<count>\t<titles>"; fails if the state cannot be read, which the
 # caller treats as a warning.
@@ -737,19 +726,11 @@ report_environment() {
 # Report the deployment's state. Returns non-zero only when it is unhealthy;
 # a loopback-only bind or an unclean environment is a warning, not a failure.
 report_state() {
-  local url lan busy count titles token='' healthy=0 mux_count tmux_count total_count
+  local url lan busy count titles token='' healthy=0 mux_count
   read_daemon
   log "数据目录：$STATE_DIR"
   mux_count=$(mux_terminal_count)
-  tmux_count=$(tmux_terminal_count)
-  total_count=$(( mux_count + tmux_count ))
-  if (( mux_count > 0 && tmux_count > 0 )); then
-    log "持久终端：${total_count} 个（riffet-mux ${mux_count} 个 + 存量 tmux ${tmux_count} 个于 ${SOCK}，重启服务不影响）"
-  elif (( tmux_count > 0 )); then
-    log "持久终端：${tmux_count} 个（存量 tmux 于 ${SOCK}，重启服务不影响）"
-  else
-    log "持久终端：${mux_count} 个（riffet-mux，重启服务不影响）"
-  fi
+  log "持久终端：${mux_count} 个（riffet-mux，重启服务不影响）"
   if (( mux_count > 0 )); then
     mux_daemon_health
   fi

@@ -42,6 +42,10 @@ const MAX_PTY_WRITE_QUEUE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_KILL_GRACE_MS: u64 = 10_000;
 const KILL_SIGKILL_DRAIN_MS: u64 = 100;
 const KILL_MASTER_CLOSED_REAP_MS: u64 = 1500;
+// Bounded wait for the cgroup leaf to drain after cgroup.kill so its directory can be removed.
+const CGROUP_TEARDOWN_DRAIN_MS: u64 = 500;
+const CGROUP_TEARDOWN_POLL_MS: u64 = 5;
+const CGROUP_TEARDOWN_REKILL_MS: u64 = 25;
 const PROBE_INITIAL_INTERVAL_MS: u64 = 300;
 const PROBE_MAX_INTERVAL_MS: u64 = 5_000;
 const PROBE_IDLE_STOP_MS: u64 = 5_000;
@@ -205,6 +209,31 @@ impl AsciicastRecorder {
         })
         .to_string();
         self.write_event(elapsed, "p", &data);
+    }
+
+    /// Record a redacted mouse checkpoint: only the action/button/cell metadata, never the
+    /// raw encoded escape bytes. `col`/`row` are zero-based grid cells derived from pixel coords.
+    fn record_mouse(
+        &mut self,
+        action: &str,
+        button: &str,
+        col: u32,
+        row: u32,
+        mods: &[&'static str],
+    ) {
+        if self.truncated {
+            return;
+        }
+        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let data = json!({
+            "action": action,
+            "button": button,
+            "col": col,
+            "row": row,
+            "mods": mods,
+        })
+        .to_string();
+        self.write_event(elapsed, "m", &data);
     }
 
     fn flush(&mut self) {
@@ -1744,6 +1773,42 @@ impl MuxHost {
         }
     }
 
+    /// Final cgroup teardown once the daemon has actually stopped serving.
+    ///
+    /// A session leader can exit naturally while detached background descendants stay in the
+    /// leaf. The dead pane is retained for replay until `ack_destroy` or the retention TTL, so
+    /// members are left alone until that window ends. Here, at the shared shutdown choke point,
+    /// issue `cgroup.kill` for any survivors and wait for the leaf to drain before the
+    /// [`proc_info::cgroup::Scope`] is dropped; dropping a still-populated leaf makes its
+    /// `unlinkat(AT_REMOVEDIR)` fail with `EBUSY` and leaks the directory.
+    fn teardown_cgroup_scope(&mut self) {
+        let Some(mut scope) = self.cgroup_scope.take() else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_millis(CGROUP_TEARDOWN_DRAIN_MS);
+        let mut next_kill = Instant::now();
+        loop {
+            match scope.populated() {
+                Ok(false) => break,
+                Ok(true) => {
+                    // Re-issue periodically to cover descendants that fork after the first kill.
+                    let now = Instant::now();
+                    if now >= next_kill {
+                        let _ = scope.stop();
+                        next_kill = now + Duration::from_millis(CGROUP_TEARDOWN_REKILL_MS);
+                    }
+                }
+                // `cgroup.events` unreadable (unsupported/already gone): let Drop attempt removal.
+                Err(_) => break,
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(CGROUP_TEARDOWN_POLL_MS));
+        }
+        // `scope` drops here; with the leaf empty its `Drop` removes the directory.
+    }
+
     fn handle_client_frame(&mut self, client_idx: usize, mut frame: Frame) {
         match frame.kind {
             KIND_INPUT_BYTES => {
@@ -3006,6 +3071,34 @@ impl MuxHost {
                     self.flush_pty_writes();
                     self.note_activity();
                 }
+                let (col, row) = self
+                    .vt
+                    .as_ref()
+                    .map(|vt| {
+                        let cell_w = vt.cell_width_px().max(1) as f32;
+                        let cell_h = vt.cell_height_px().max(1) as f32;
+                        let col = (input.x / cell_w).floor().clamp(0.0, u32::MAX as f32) as u32;
+                        let row = (input.y / cell_h).floor().clamp(0.0, u32::MAX as f32) as u32;
+                        (col, row)
+                    })
+                    .unwrap_or((0, 0));
+                let button = input.button.as_deref().unwrap_or("none");
+                let mut mods: Vec<&'static str> = Vec::new();
+                if input.shift {
+                    mods.push("shift");
+                }
+                if input.ctrl {
+                    mods.push("ctrl");
+                }
+                if input.alt {
+                    mods.push("alt");
+                }
+                if input.super_key {
+                    mods.push("super");
+                }
+                if let Some(ref mut rec) = self.recorder {
+                    rec.record_mouse(&input.action, button, col, row, &mods);
+                }
                 let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
                 self.clients[client_idx].enqueue_control(&reply);
             }
@@ -3605,6 +3698,17 @@ impl MuxHost {
     }
 }
 
+impl Drop for MuxHost {
+    fn drop(&mut self) {
+        // Safety net for any drop that bypasses `teardown_cgroup_scope`: issue cgroup.kill so
+        // detached descendants cannot outlive the daemon. The bounded drain + leaf removal wait
+        // is performed explicitly on the normal shutdown path.
+        if let Some(ref mut scope) = self.cgroup_scope {
+            let _ = scope.stop();
+        }
+    }
+}
+
 fn sanitize_cgroup_leaf_name(terminal_id: &str, pid: u32) -> String {
     let mut sanitized: String = terminal_id
         .bytes()
@@ -3823,6 +3927,8 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
     }
+    // `state_dir` is deliberately retained in the serve argv (see cmd_serve): Riffet's
+    // ps-based orphan discovery recovers it from /proc/<pid>/argv.
     if !config.state_dir.as_os_str().is_empty() {
         let _ = fs::create_dir_all(&config.state_dir);
     }
@@ -4256,6 +4362,11 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
     if let Some(ref mut rec) = host.recorder {
         rec.flush();
     }
+
+    // Stop and drain the cgroup leaf once teardown is final (ack_destroy / retention TTL /
+    // signal / request_exit all funnel through here) so detached descendants are killed and
+    // the leaf directory can be removed instead of leaking with EBUSY.
+    host.teardown_cgroup_scope();
 
     // Cleanup signal pipe, listener, socket, and lock file (verify inode while holding flock)
     SIGNAL_PIPE_WR.store(-1, Ordering::SeqCst);

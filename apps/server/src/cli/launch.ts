@@ -243,15 +243,13 @@ export async function serve(options: LaunchOptions): Promise<void> {
     const spent = phases.map(([phase, at], index) => [phase, (phases[index + 1]?.[1] ?? Date.now()) - at] as const).filter(([, ms]) => ms >= 100);
     console.log(`[riffet] ready in ${seconds(Date.now() - began)}${spent.length ? ` (${spent.map(([phase, ms]) => `${phase} ${seconds(ms)}`).join(', ')})` : ''}`);
     const terminalHost = await probeTerminalHostSummary();
-    if (terminalHost.host === 'mux') {
+    if (terminalHost.mux.status === 'ok') {
       const origin = muxOriginLabel(terminalHost.mux);
       const tags = [origin, terminalHost.stale ? `stale; run \`${terminalHost.fixHint}\` to rebuild` : undefined].filter(Boolean).join(', ');
       console.log(`[riffet] terminal host: riffet-mux${terminalHost.mux.version ? ` ${terminalHost.mux.version}` : ''}${tags ? ` (${tags})` : ''}`);
-    } else if (terminalHost.fallback) {
-      const reason = terminalHost.mux.reason ?? 'riffet-mux binary is not installed';
-      console.log(`[riffet] terminal host: tmux (fallback: ${reason}${terminalHost.fixHint ? `; run \`${terminalHost.fixHint}\` to enable riffet-mux` : ''})`);
     } else {
-      console.log('[riffet] terminal host: tmux (forced via RIFFET_TERMINAL_BACKEND=tmux)');
+      const reason = terminalHost.mux.reason ?? 'riffet-mux binary is not installed';
+      console.log(`[riffet] terminal host: riffet-mux unavailable (${reason}${terminalHost.fixHint ? `; run \`${terminalHost.fixHint}\`` : ''})`);
     }
   }
   if (options.dev && process.env.RIFFET_PLUGIN_INDEX) console.log(`[riffet] plugin index: ${process.env.RIFFET_PLUGIN_INDEX}`);

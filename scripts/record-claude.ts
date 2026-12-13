@@ -92,7 +92,7 @@ const socket = tmuxSocket();
 if (socket.startsWith(join(homedir(), '.local', 'share', 'riffet'))) throw new Error('refusing to use the real Riffet state');
 const tmux = (...rest: string[]) => { try { return execFileSync('tmux', ['-S', socket, ...rest], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
 
-const services = await createApp({ stateDir, cliPath: 'cursor-agent', auth: false, sweepHostTmux: false });
+const services = await createApp({ stateDir, cliPath: 'cursor-agent', auth: false, sweepHostMux: false });
 await services.app.listen({ host: '127.0.0.1', port: 0 });
 const origin = { host: '127.0.0.1:4337', origin: 'http://127.0.0.1:4337' };
 const auth = await services.app.inject({ url: '/api/auth/status', headers: origin });

@@ -3720,3 +3720,236 @@ done
     let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
     let _ = client.request_json(&json!({ "op": "ack_destroy" }));
 }
+
+/// Poll a pipe fd until `needle` appears or `timeout` elapses, returning all accumulated text.
+fn wait_pipe_text(fd: std::os::fd::RawFd, needle: &str, timeout: Duration) -> String {
+    let deadline = Instant::now() + timeout;
+    let mut acc = String::new();
+    let mut buf = [0u8; 4096];
+    while Instant::now() < deadline {
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut pfd, 1, 200) };
+        if rc > 0 && (pfd.revents & libc::POLLIN) != 0 {
+            let n = unsafe {
+                libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
+            };
+            if n > 0 {
+                acc.push_str(&String::from_utf8_lossy(&buf[..n as usize]));
+            } else if n == 0 {
+                break;
+            }
+        }
+        if acc.contains(needle) {
+            return acc;
+        }
+    }
+    panic!("timed out waiting for {needle:?}; accumulated output:\n{acc}");
+}
+
+#[test]
+fn integration_pty_stdio_relays_data_binary_resize_and_clean_control_exit() {
+    use std::io::Write;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::process::CommandExt;
+
+    // Control channel is fd 3 in the child. Create a pipe with CLOEXEC on both ends (using
+    // portable pipe + fcntl so macOS builds too), then dup the read end onto fd 3 in the child
+    // and clear CLOEXEC so it survives exec of `riffet-mux` (pty_stdio re-arms CLOEXEC itself
+    // before spawning the shell).
+    let mut pipefds = [-1 as libc::c_int; 2];
+    assert_eq!(
+        unsafe { libc::pipe(pipefds.as_mut_ptr()) },
+        0,
+        "pipe failed"
+    );
+    for fd in pipefds {
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            assert!(flags >= 0, "F_GETFD failed");
+            assert_eq!(libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC), 0, "F_SETFD failed");
+        }
+    }
+    let ctrl_r = pipefds[0];
+    let ctrl_w = pipefds[1];
+
+    let mut cmd = Command::new(bin_path());
+    cmd.args(["pty-stdio", "/bin/sh", "80", "24"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let ctrl_r_child = ctrl_r;
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::dup2(ctrl_r_child, 3) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let flags = libc::fcntl(3, libc::F_GETFD);
+            if flags >= 0 {
+                let _ = libc::fcntl(3, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+            }
+            Ok(())
+        });
+    }
+
+    let mut child = cmd.spawn().expect("spawn riffet-mux pty-stdio");
+    // The parent must close its copy of the read end, otherwise dropping the write end below
+    // would not deliver EOF to the child's fd 3.
+    unsafe {
+        libc::close(ctrl_r);
+    }
+    let mut ctrl_writer = unsafe { std::fs::File::from_raw_fd(ctrl_w) };
+    let mut stdin = child.stdin.take().expect("stdin pipe");
+    let stdout = child.stdout.take().expect("stdout pipe");
+    let mut stderr = child.stderr.take().expect("stderr pipe");
+
+    // Send data through fd 0 and receive it echoed/executed on fd 1.
+    stdin
+        .write_all(b"echo PTY_STDIO_HELLO_7\n")
+        .expect("write stdin");
+    stdin.flush().expect("flush stdin");
+    let hello = wait_pipe_text(stdout.as_raw_fd(), "PTY_STDIO_HELLO_7", Duration::from_secs(15));
+    assert!(hello.contains("PTY_STDIO_HELLO_7"));
+
+    // Binary resize frame over fd 3: two little-endian u16 dimensions (cols=100, rows=30).
+    ctrl_writer
+        .write_all(&[100u8, 0, 30, 0])
+        .expect("write resize frame");
+    ctrl_writer.flush().expect("flush control");
+
+    // `stty size` prints "<rows> <cols>"; the frame is handled before pending stdin each loop.
+    stdin.write_all(b"stty size\n").expect("write stty size");
+    stdin.flush().expect("flush stdin");
+    let size_out = wait_pipe_text(stdout.as_raw_fd(), "30 100", Duration::from_secs(10));
+    assert!(
+        size_out.contains("30 100"),
+        "resize frame did not change winsize; output:\n{size_out}"
+    );
+
+    // Closing the control write end gives fd 3 EOF; pty-stdio exits 128+SIGHUP = 129 cleanly.
+    drop(ctrl_writer);
+    let status = child.wait().expect("wait pty-stdio");
+    let mut err = String::new();
+    let _ = std::io::Read::read_to_string(&mut stderr, &mut err);
+    assert_eq!(
+        status.code(),
+        Some(129),
+        "expected clean 129 exit, got {status}; stderr:\n{err}"
+    );
+}
+
+#[test]
+fn integration_send_mouse_is_recorded_and_replay_at_actions_stops_at_m() {
+    let tmp = TempMuxDir::new("mouse-rec");
+    let host = SpawnedHost::start(&tmp.path, "mouse-rec-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    // Enable X10 + SGR 1006 mouse tracking so send_mouse encodes real bytes, then keep the
+    // shell alive with `cat`.
+    let script = r#"
+stty raw -echo
+printf '\033[?1000h\033[?1006hMOUSE_REC_READY\r\n'
+cat
+"#;
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cellWidthPx": 10,
+            "cellHeightPx": 20,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut client, "MOUSE_REC_READY", Duration::from_secs(10));
+
+    let trace_path = tmp.path.join("mouse.cast");
+    let start = client
+        .request_json(&json!({
+            "op": "start_recording",
+            "path": trace_path.to_str().unwrap(),
+            "includeInitialSeed": false
+        }))
+        .unwrap();
+    assert_eq!(start["ok"], true);
+
+    // x=25 -> floor(25/10)=col 2; y=65 -> floor(65/20)=row 3 (zero-based grid cells).
+    let mouse = client
+        .request_json(&json!({
+            "op": "send_mouse",
+            "action": "press",
+            "button": "left",
+            "x": 25.0,
+            "y": 65.0
+        }))
+        .unwrap();
+    assert_eq!(mouse["ok"], true);
+    assert_eq!(mouse["bytesWritten"], 9);
+
+    let stop = client
+        .request_json(&json!({ "op": "stop_recording" }))
+        .unwrap();
+    assert_eq!(stop["ok"], true);
+
+    // The raw trace must contain a structured "m" event with redacted metadata.
+    let raw_trace = fs::read_to_string(&trace_path).unwrap();
+    let mut recorded_m: Option<serde_json::Value> = None;
+    for line in raw_trace.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(arr) = v.as_array() else { continue };
+        if arr.get(1).and_then(|k| k.as_str()) == Some("m") {
+            let data = serde_json::from_str::<serde_json::Value>(
+                arr[2].as_str().expect("m data must be a string"),
+            )
+            .expect("m data must be a JSON object string");
+            recorded_m = Some(data);
+        }
+    }
+    let recorded_m = recorded_m.expect("trace missing recorded m event");
+    assert_eq!(recorded_m["action"], "press");
+    assert_eq!(recorded_m["button"], "left");
+    assert_eq!(recorded_m["col"], 2);
+    assert_eq!(recorded_m["row"], 3);
+    assert_eq!(recorded_m["mods"], json!([]));
+
+    // `replay --at-actions` must emit the m checkpoint followed only by the final end record.
+    let replay = Command::new(bin_path())
+        .args([
+            "replay",
+            "--trace",
+            trace_path.to_str().unwrap(),
+            "--at-actions",
+        ])
+        .output()
+        .expect("run replay --at-actions");
+    assert!(
+        replay.status.success(),
+        "replay failed: stderr={}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    let records: Vec<serde_json::Value> = String::from_utf8(replay.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("valid replay JSONL"))
+        .collect();
+    assert_eq!(records.len(), 2, "expected m + end records: {records:?}");
+    assert_eq!(records[0]["event"], "m");
+    let replay_m: serde_json::Value =
+        serde_json::from_str(records[0]["data"].as_str().unwrap()).unwrap();
+    assert_eq!(replay_m["action"], "press");
+    assert_eq!(replay_m["button"], "left");
+    assert_eq!(replay_m["col"], 2);
+    assert_eq!(replay_m["row"], 3);
+    assert_eq!(records[1]["event"], "end");
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}

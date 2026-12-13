@@ -486,7 +486,7 @@ private struct MonitorProcessRow: View, Equatable {
     private func kindTint(_ kind: String) -> Color {
         switch kind {
         case "server": palette.success
-        case "tmux": palette.chart2
+        case "mux": palette.chart2
         case "agent": palette.accent
         default: palette.fg3
         }
@@ -967,7 +967,7 @@ private func monitorClock(_ iso: String) -> String {
 private func monitorKindRank(_ kind: String) -> Int {
     switch kind {
     case "server": 0
-    case "tmux": 1
+    case "mux": 1
     case "agent": 2
     default: 3
     }
@@ -976,7 +976,7 @@ private func monitorKindRank(_ kind: String) -> Int {
 private func monitorKindSymbol(_ kind: String) -> String {
     switch kind {
     case "server": "server.rack"
-    case "tmux": "rectangle.split.3x1"
+    case "mux": "rectangle.split.3x1"
     case "agent": "sparkles"
     default: "gearshape"
     }

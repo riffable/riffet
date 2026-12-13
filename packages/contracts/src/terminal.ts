@@ -1,7 +1,7 @@
 /** Opaque RGB colours, normalized as #rrggbb. Bound to the CLI process, not a viewer's theme. */
 export interface TerminalAppearance { foreground: string; background: string; }
 export const TERMINAL_APPEARANCE_HEADER = 'x-riffet-terminal-appearance';
-export type TerminalHostKind = 'tmux' | 'mux';
+export type TerminalHostKind = 'mux';
 /** Terminal progress state reported via OSC 9;4 (ephemeral runtime state, cleared on remove/exit). */
 export interface TerminalProgress {
   state: 'set' | 'error' | 'indeterminate' | 'pause';
@@ -30,16 +30,16 @@ export interface TerminalClipboardWrite {
 export interface TerminalInfo {
   id: string; projectId: string; sessionId?: string; title: string;
   kind: 'shell' | 'cursor' | 'native' | 'login'; state: 'running' | 'exited' | 'detached';
-  /** Backend terminal multiplexer hosting this pane. Omitted in legacy records (treated as `'tmux'`). */
+  /** Backend terminal host (`riffet-mux`). */
   host?: TerminalHostKind;
   persistent: boolean; ownerId?: string; epoch: number; cols: number; rows: number;
   createdAt: string; exitCode?: number;
   appearance?: TerminalAppearance;
-  /** Current working directory reported by tmux or OSC 7 when known. */
+  /** Current working directory reported by `riffet-mux` or OSC 7 when known. */
   cwd?: string;
-  /** Foreground process name reported by tmux (`pane_current_command`) when known. */
+  /** Foreground process name reported by `riffet-mux` when known. */
   foregroundCommand?: string;
-  /** Dynamic title set by the running program (OSC 0/2 or tmux `pane_title`). */
+  /** Dynamic title set by the running program (OSC 0/2). */
   paneTitle?: string;
   /**
    * A shell's shell integration (OSC 133) reports a command started at the prompt that has not
@@ -63,7 +63,7 @@ export interface TerminalGridDiagnostics {
 /**
  * Terminal socket protocol 3 (docs/TERMINAL.md): `output` is the pane's own output and a
  * `snapshot` seeds one emulator with the pane's scrollback, screen, cursor and modes, so a
- * client keeps its own scrollback. Protocol 2 snapshots carry the screen only.
+ * client keeps its own scrollback.
  */
 export const TERMINAL_PROTOCOL = 3;
 /**
@@ -98,7 +98,7 @@ export type TerminalClientMessage =
   | { type: 'release'; clientId: string; epoch: number }
   /** Protocol 3: characters of `output`/`snapshot` data the emulator has finished writing. */
   | { type: 'ack'; chars: number }
-  /** Protocol 3: pasted text; the server lets tmux decide on bracketed paste. */
+  /** Protocol 3+: pasted text; `riffet-mux` applies bracketed paste when active. */
   | { type: 'paste'; clientId: string; epoch: number; data: string };
 export type TerminalServerMessage =
   | { type: 'output'; data: string; sequence: number; streamId?: string }

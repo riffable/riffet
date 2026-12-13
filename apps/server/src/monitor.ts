@@ -183,7 +183,7 @@ export class ServiceMonitor {
       if (previous?.start !== row.start || previous.elapsedSec >= row.elapsedSec || previous.cpuSeconds > row.cpuSeconds) continue;
       info.cpuPercent = round(100 * (row.cpuSeconds - previous.cpuSeconds) / (row.elapsedSec - previous.elapsedSec));
     }
-    const rank = { server: 0, tmux: 1, agent: 2, child: 3 };
+    const rank = { server: 0, mux: 1, agent: 2, child: 3 };
     const visible = [...owned.values()].sort(({ info: a }, { info: b }) => rank[a.kind] - rank[b.kind] || b.cpuPercent - a.cpuPercent)
       .slice(0, PROCESSES_SHOWN);
     this.processCpu = new Map(visible.map(({ row }) => [row.pid, row]));
@@ -196,7 +196,7 @@ export class ServiceMonitor {
 
   /** Use a single sample for daemon discovery, the terminal subtree and the service's children. */
   private async ownedProcesses(requireComplete = false): Promise<Map<number, OwnedProcess> | undefined> {
-    const tmux = await this.deps.terminal.paneProcesses();
+    const muxPanes = await this.deps.terminal.paneProcesses();
     const table = await snapshot();
     if (!table || (requireComplete && !table.complete)) return undefined;
     const { rows, children } = table;
@@ -205,7 +205,7 @@ export class ServiceMonitor {
     const owned = new Map<number, OwnedProcess>();
     const muxParents = new Set<number>();
     const daemonTerminals = new Map<number, string>();
-    for (const pane of tmux.panes) {
+    for (const pane of muxPanes.panes) {
       const { pid, daemonPid, terminalId, childStart, daemonStart } = pane;
       const paneRow = rows.get(pid);
       if (childStart && paneRow && paneRow.start !== childStart) continue;
@@ -224,8 +224,8 @@ export class ServiceMonitor {
         const row = rows.get(pid);
         if (!row || owned.has(pid)) continue;
         const terminalId = panes.get(pid) ?? daemonTerminals.get(pid) ?? inheritedTerminal;
-        const kind = pid === process.pid ? 'server' : pid === tmux.serverPid ? 'tmux' : panes.has(pid) ? 'agent' : pid === root ? rootKind : 'child';
-        const canTerminate = canTerminateInstance && table.complete && pid > 1 && kind !== 'server' && kind !== 'tmux' && !muxParents.has(pid) && !row.name.startsWith('riffet-task');
+        const kind: ServiceProcess['kind'] = pid === process.pid ? 'server' : muxParents.has(pid) ? 'mux' : panes.has(pid) ? 'agent' : pid === root ? rootKind : 'child';
+        const canTerminate = canTerminateInstance && table.complete && pid > 1 && kind !== 'server' && kind !== 'mux' && !row.name.startsWith('riffet-task');
         const info: ServiceProcess = {
           pid, ppid: row.ppid, kind, name: row.name, command: row.name, canTerminate,
           cpuPercent: row.elapsedSec > 0 ? round(row.cpuSeconds / row.elapsedSec * 100) : 0,
@@ -252,16 +252,15 @@ export class ServiceMonitor {
       }
     }
     visit(process.pid, 'server');
-    if (tmux.serverPid) visit(tmux.serverPid, 'tmux');
-    // A Mux daemon can outlive the server that started it.
-    for (const pane of tmux.panes) {
+    // A `riffet-mux` daemon can outlive the server that started it.
+    for (const pane of muxPanes.panes) {
       const { pid, daemonPid, childStart, daemonStart } = pane;
       const paneRow = rows.get(pid);
       if (childStart && paneRow && paneRow.start !== childStart) continue;
       const daemonRow = daemonPid ? rows.get(daemonPid) : undefined;
       if (daemonStart && daemonRow && daemonRow.start !== daemonStart) continue;
       if (daemonPid && muxParents.has(daemonPid) && paneRow?.ppid === daemonPid) {
-        if (!owned.has(daemonPid)) visit(daemonPid, 'child');
+        if (!owned.has(daemonPid)) visit(daemonPid, 'mux');
         if (!owned.has(pid)) visit(pid, 'agent');
       }
     }

@@ -9,7 +9,7 @@ import { stripPastedContent, stripPastedSpans } from './rows.js';
 export type ClaudePaneProcessProvider = () => Promise<{ panes: Array<{ terminalId: string; pid: number }> }>;
 
 export interface ClaudeHolderOptions {
-  /** Lists root PIDs of live terminals managed by this service (both `mux` and `tmux`). */
+  /** Lists root PIDs of live `riffet-mux` terminals managed by this service. */
   paneProcesses?: ClaudePaneProcessProvider;
   /** Bypass the 1 s holder cache (primarily for tests). */
   fresh?: boolean;
@@ -25,8 +25,6 @@ const DATE_START = /^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4
 const HOLDER_TTL_MS = 1000;
 const MAX_CACHED_FILES = 5000;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** Riffet's private tmux names its sessions `cw-<20 hex>` (terminal/service.ts `terminalName`). */
-const RIFFET_TMUX_SESSION = /^cw-[0-9a-f]{20}:/;
 
 type Source = ExternalSessionEntry['source'];
 type Parsed = Omit<ExternalSessionEntry, 'updatedAt' | 'live'>;
@@ -202,10 +200,7 @@ async function readHolders(configDir: string, options?: ClaudeHolderOptions): Pr
         .filter(pid => Number.isSafeInteger(pid) && pid > 0)
     : [];
 
-  const needsTreeLookup = paneRoots.length > 0 && rows.some(({ record }) => {
-    const tmux = text(record.tmux);
-    return !(tmux && RIFFET_TMUX_SESSION.test(tmux));
-  });
+  const needsTreeLookup = paneRoots.length > 0 && rows.length > 0;
 
   // A file left by a CLI that crashed names a pid a later process may have taken; its start time tells them apart.
   const table = needsTreeLookup ? await snapshot() : undefined;
@@ -225,15 +220,12 @@ async function readHolders(configDir: string, options?: ClaudeHolderOptions): Pr
     const start = current ? formatStart(current.startSec) : starts?.get(pid);
     if (start && recorded && DATE_START.test(recorded) && !sameStart(start, recorded)) continue;
     const status = record.status === 'idle' || record.status === 'busy' ? record.status : undefined;
-    const tmux = text(record.tmux);
-    // Owned by this service if the PID belongs to any managed terminal process tree (mux or tmux)
-    // verified against `procStart`, or matches a legacy `cw-` tmux session name.
+    // Owned by this service if the PID belongs to any managed `riffet-mux` terminal process tree verified against `procStart`.
     const ownedByTree = ownedPids.has(pid);
-    const ownedByLegacyTmux = Boolean(tmux && RIFFET_TMUX_SESSION.test(tmux));
     const holder: ExternalHolder = {
       pid,
       ...(status ? { status } : {}),
-      ...(ownedByTree || ownedByLegacyTmux ? { ours: true } : {}),
+      ...(ownedByTree ? { ours: true } : {}),
     };
     // A stale file of a recycled session id loses to the one that is busy.
     const existing = holders.get(sessionId);

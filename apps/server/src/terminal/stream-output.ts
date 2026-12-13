@@ -1,9 +1,8 @@
 import { TERMINAL_BINARY_PROTOCOL, type TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
 import { stripTerminalSequences } from '../../../../packages/plugin-api/src/kit/terminal-text.js';
-import type { Seed } from './seed.js';
 import {
   MAX_UNACKED_CHARS, OutputTail, type TerminalObservation, type TerminalObserver,
-  type TerminalRuntime, type Viewer,
+  type TerminalRuntime, type TerminalSeed, type Viewer,
 } from './shared.js';
 
 /**
@@ -62,7 +61,7 @@ function concatRawChunks(carry: Buffer | undefined, chunks: readonly { seq: numb
 export function sendSnapshot(
   viewer: Viewer,
   source: Pick<TerminalRuntime, 'sequence' | 'streamId'>,
-  seed: Seed,
+  seed: TerminalSeed,
   seedMuxSeq?: number,
   rawSeedBytes?: Uint8Array,
 ): void {

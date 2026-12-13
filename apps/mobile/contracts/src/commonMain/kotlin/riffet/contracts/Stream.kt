@@ -89,7 +89,7 @@ sealed interface TerminalClientMessage {
     @SerialName("ack")
     data class Ack(val chars: Long) : TerminalClientMessage
 
-    /** Protocol 3: pasted text; the server lets tmux decide on bracketed paste. */
+    /** Protocol 3: pasted text; the server lets riffet-mux decide on bracketed paste. */
     @Serializable
     @SerialName("paste")
     data class Paste(val clientId: String, val epoch: Long, val data: String) : TerminalClientMessage

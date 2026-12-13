@@ -169,10 +169,13 @@ pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持�
 
 ### 3.3 复现标题流量
 
-在隔离实例打开两个空闲的原生 Agent 终端。在另一页面保留其中一个终端的 viewer。用临时状态目录的 tmux socket 找到两个 pane 的 tty。
+在隔离实例打开两个空闲的原生 Agent 终端。在另一页面保留其中一个终端的 viewer。每个终端对应一个 `riffet-mux` 宿主进程；用临时状态目录匹配这些宿主，再从其直接子进程的 fd 找到两个 PTY 的 tty（Linux）。
 
 ```bash
-tmux -S "$D/state/tmux.sock" list-panes -a -F '#{session_name}:#{pane_index} #{pane_tty}'
+for mux_pid in $(pgrep -f "riffet-mux.*serve.*--state-dir $D/state"); do
+  child_pid=$(pgrep -P "$mux_pid" | head -1)
+  readlink "/proc/$child_pid/fd/0"   # /dev/pts/N
+done
 ```
 
 给 `PANE1`、`PANE2` 填上相应的 tty。运行 `terminalActivity --seconds 10`，等它打印 `observing terminal title stream` 后开始发送。标题的正文固定，循环只换盲文字符。

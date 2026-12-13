@@ -8,7 +8,7 @@
 
 | 后端 | 原生执行与会话来源 | 终端视图 |
 | --- | --- | --- |
-| Cursor | 保留现有 tmux CLI、只读 chat store 和屏幕交互实现 | 完整 Cursor TUI |
+| Cursor | 保留现有 `riffet-mux` 终端中的 CLI、只读 chat store 和屏幕交互实现 | 完整 Cursor TUI |
 | Codex | Unix socket WebSocket App Server；使用官方 thread/turn、审批与输入请求（子 Agent 是独立 thread，按 `receiverThreadIds` 跟随） | `codex --remote` 附着同一个 App Server |
 | Claude Code | 原生 CLI、hooks 与 CLI 写入的 JSONL 历史（子 Agent 是 `subagents/agent-*.jsonl`）；网页操作经原生 hook/终端确认 | 完整 Claude TUI |
 | DeepSeek Harness | 自定义 profile 加载官方 base bundle 与小型 bridge 插件，直接调用原生 agent、会话、模型、审批和提问服务 | 网页直接使用协议交互 |
@@ -119,7 +119,7 @@ Codex 会话的环来自 app-server 的 `thread/tokenUsage/updated`：占用取�
 
 展开布局对齐规则：**内容与自己的行头左对齐**——顶层展开不加左缩进、不加竖线（缩进只留给工具组和工具行的二级展开那种真正的嵌套细节）。间距按相邻两项决定，组件自身不额外留白：回合之间最宽，用户消息到回答次之，一行行的工具调用彼此紧挨，正文与工具行之间留出与段落间距相同的距离。
 
-输入控制按浏览器连接分配。另一个设备可以观察终端，选择接管后，旧设备的输入和尺寸调整会因过期的控制编号被拒绝。断开浏览器不会停止 tmux 中的程序。
+输入控制按浏览器连接分配。另一个设备可以观察终端，选择接管后，旧设备的输入和尺寸调整会因过期的控制编号被拒绝。断开浏览器不会停止 `riffet-mux` 宿主中的程序。
 
 ## 模型输出速度（tok/s）
 

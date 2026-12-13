@@ -96,11 +96,11 @@
 
 四个后端（`dsh` / `claude` / `codex` / `cursor-agent`）全部走这一条路径，因此"某台机器上只有一个后端挂了"这类不对称结果不再由 PATH 碰运气决定。
 
-## 7. 契约四：终端环境不依赖陈旧的 tmux server
+## 7. 契约四：终端环境不依赖任何常驻宿主的陈旧环境
 
-tmux server 会保留它第一次启动时继承的环境，而 riffet 的持久终端跨重启存活——也就是说 tmux server 一旦起来就不再更新。此前终端能看见 `dsh` 纯属运气：它的环境来自更早一次富环境启动。
+旧的 tmux server 会保留它第一次启动时继承的环境，而 riffet 的持久终端跨重启存活——也就是说 tmux server 一旦起来就不再更新。此前终端能看见 `dsh` 纯属运气：它的环境来自更早一次富环境启动。tmux 已在 P4 完全退场，唯一终端宿主是每终端一个独立进程的 `riffet-mux`（见 [RIFFET-MUX.md](RIFFET-MUX.md)）。
 
-现在每次 `new-session` 都显式 `-e KEY=value` 注入守护进程的权威环境：`PATH`、`JAVA_HOME`、`ANDROID_HOME`、`ANDROID_SDK_ROOT`、`PNPM_HOME`、`LANG`、`LC_ALL`、`TZ`、`DISPLAY`、`WAYLAND_DISPLAY`、`XDG_RUNTIME_DIR`、`SSH_AUTH_SOCK`。后端自己的变量（如 `CURSOR_CONFIG_DIR`）仍然优先。含换行的值一律不注入（`-e` 参数承载不了）。
+`riffet-mux` 宿主不继承守护进程自身的环境：`create` 请求把守护进程的权威环境作为 `env` 显式传入，宿主据此构造子进程环境（`secretEnv` 另走加密通道，不落盘、不进 argv）。因此每个新终端拿到的都是当前守护进程解析出的最新环境，不再有常驻 server 首次启动后冻结环境的问题。注入的变量包括：`PATH`、`JAVA_HOME`、`ANDROID_HOME`、`ANDROID_SDK_ROOT`、`PNPM_HOME`、`LANG`、`LC_ALL`、`TZ`、`DISPLAY`、`WAYLAND_DISPLAY`、`XDG_RUNTIME_DIR`、`SSH_AUTH_SOCK`。后端自己的变量（如 `CURSOR_CONFIG_DIR`）仍然优先。含换行的值不注入（环境变量承载不了）。
 
 ## 8. 契约五：可用性说真话，且可诊断
 
@@ -108,7 +108,7 @@ tmux server 会保留它第一次启动时继承的环境，而 riffet 的持久
 
 诊断入口：
 
-- `riffet doctor`：打印环境报告（PATH 来源、补齐的目录、清洗掉的变量、服务化会写进 unit 的变量清单）+ tmux/Tailscale 能力（`--json` 的 `capabilities`）；各 Agent 的 CLI 版本与登录状态是 `checks` 里的行。
+- `riffet doctor`：打印环境报告（PATH 来源、补齐的目录、清洗掉的变量、服务化会写进 unit 的变量清单）+ 终端宿主（`riffet-mux`、`riffet-process`）与 Tailscale 能力（`--json` 的 `capabilities`/`checks`）；各 Agent 的 CLI 版本与登录状态是 `checks` 里的行。
 - `GET /api/doctor`：同一份环境报告 + 后端列表。需要登录（和其它 API 一样：令牌部署用令牌，免令牌部署先访问 `/api/auth/status` 拿会话 cookie）。
 - **restart 脚本把这份报告写进自己的日志**（`PATH 来源`、`node`、`补齐目录数`、`清洗变量`），远端失败只看日志即可定位。
 

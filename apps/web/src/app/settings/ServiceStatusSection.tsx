@@ -37,7 +37,7 @@ const TONE_TEXT: Record<Tone, string> = { accent: 'text-accent', success: 'text-
 
 const KIND_META: Record<ServiceProcess['kind'], { label: MessageDescriptor | string; icon: typeof IconServer; tone: 'accent' | 'neutral' | 'success'; color: string; order: number }> = {
   server: { label: msg`服务器`, icon: IconServer, tone: 'accent', color: 'var(--chart-1)', order: 0 },
-  tmux: { label: 'tmux', icon: IconSquareTerminal, tone: 'neutral', color: 'var(--chart-8)', order: 1 },
+  mux: { label: 'mux', icon: IconSquareTerminal, tone: 'neutral', color: 'var(--chart-8)', order: 1 },
   agent: { label: 'Agent', icon: IconBot, tone: 'success', color: 'var(--chart-2)', order: 2 },
   child: { label: msg`子进程`, icon: IconTerminal, tone: 'neutral', color: 'var(--chart-3)', order: 3 },
 };

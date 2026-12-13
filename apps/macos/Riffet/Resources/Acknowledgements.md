@@ -40,3 +40,6 @@ Package.resolved or RiffetKit's Kotlin dependencies contain a library this file 
 | Lucide icons, in `Icons.xcassets` | `lucide-react` | package.json | ISC | https://github.com/lucide-icons/lucide | `Licenses/lucide.txt` |
 | libghostty-vt (bundled in `riffet-mux`) | `libghostty-vt` | 1.0.2 | MIT | https://github.com/ghostty-org/ghostty | `server/bin/MUX-LICENSES/libghostty-vt.txt` |
 | uucode (bundled in `riffet-mux` via libghostty-vt) | `uucode` | 0.2.0 | MIT AND Unicode-3.0 | https://github.com/jacobsandlund/uucode | `server/bin/MUX-LICENSES/uucode.txt` |
+| libc (statically linked in `riffet-mux` and `riffet-process`) | `libc` | 0.2.191 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc | `server/bin/THIRD_PARTY_NOTICES.md` |
+| serde (statically linked in `riffet-mux` and `riffet-process`) | `serde` | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | `server/bin/THIRD_PARTY_NOTICES.md` |
+| serde_json (statically linked in `riffet-mux` and `riffet-process`) | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json | `server/bin/THIRD_PARTY_NOTICES.md` |

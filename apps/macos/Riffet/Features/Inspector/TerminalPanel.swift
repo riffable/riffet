@@ -423,7 +423,7 @@ final class TerminalController {
     /// NSColors against whichever window happens to be current during SwiftUI's update.
     func applyAppearance(theme: ThemeEntry, dark appDark: Bool, fontSize: CGFloat) {
         appearanceConfiguration = (theme, appDark, fontSize)
-        // Without a recorded appearance the pane keeps tmux's default colours, painted with this theme.
+        // Without a recorded appearance the pane keeps riffet-mux's default colours, painted with this theme.
         let page = appDark ? theme.values.dark : theme.values.light
         let appearance = launchAppearance ?? TerminalAppearance(foreground: String(page.fg.hex.prefix(7)), background: String(page.bg.hex.prefix(7)))
         let dark = appearance.dark

@@ -1,11 +1,11 @@
 import type { NativeBackendId } from './agent-ids.js';
 
-/** One process the service started or hosts: the server itself, the private tmux server, the CLIs in its panes. */
+/** One process the service started or hosts: the server itself, `riffet-mux` terminal hosts, and the CLIs in their panes. */
 export interface ServiceProcess {
   pid: number; ppid: number;
-  /** `server` is this Node process, `tmux` the private tmux server, `agent` a CLI in a pane, `child` anything else under them or a conversation's app-server daemon. */
-  kind: 'server' | 'tmux' | 'agent' | 'child';
-  /** Executable name, e.g. `node`, `tmux`, `claude`. */
+  /** `server` is this Node process, `mux` a `riffet-mux` terminal host, `agent` a CLI in a pane, `child` anything else under them or a conversation's app-server daemon. */
+  kind: 'server' | 'mux' | 'agent' | 'child';
+  /** Executable name, e.g. `node`, `riffet-mux`, `claude`. */
   name: string;
   /** The full command line, truncated; arguments that look like secrets are masked. */
   command: string;
@@ -13,7 +13,7 @@ export interface ServiceProcess {
   cpuPercent: number;
   rssBytes: number;
   elapsedSec: number;
-  /** The terminal (tmux session) and Riffet session this pane process belongs to, when known. */
+  /** The terminal and Riffet session this pane process belongs to, when known. */
   terminalId?: string; sessionId?: string; sessionTitle?: string; backendId?: NativeBackendId;
   /** Only processes in the service's own tree that are not the server itself may be stopped. */
   canTerminate: boolean;

@@ -45,18 +45,22 @@ vi.mock('../process/index.js', async importOriginal => ({
   },
 }));
 
-function createInspector(paneReply = '12345 0'): PaneInspector {
+function createInspector(panePid = 12345): PaneInspector {
   return new PaneInspector({
     store: {
       getTerminal: () => ({ kind: 'native', sessionId: 's', state: 'running' }),
       getSession: () => ({ kind: 'native', terminalId: 't', projectId: 'p' }),
       getProject: () => ({ cwd: '/workspace/project' }),
-    },
+    } as never,
     runtime: new Map(),
+    muxHost: {} as never,
+    host: {
+      inspectLaunchTarget: async () => ({ panePid }),
+    } as never,
     ready: Promise.resolve(),
     surfaceGeneration: () => undefined,
-    runTmux: async () => paneReply,
-  } as never);
+    ensureRestored: async () => undefined,
+  });
 }
 
 beforeEach(() => {
@@ -94,7 +98,7 @@ it('uses one snapshot and only inspects the pane tree and matching working direc
     12347: '/workspace/other',
   };
 
-  const inspector = createInspector('12345 0');
+  const inspector = createInspector(12345);
   const found = await inspector.inspectPane('t', 's', {
     deadline: Date.now() + 3000,
     select: argv => argv[0]?.endsWith('/agy') ?? false,
@@ -115,7 +119,7 @@ it('skips cwd when no process matches and rejects partial results', async () => 
     12346: ['agy', '--one'],
     12347: ['agy', '--two'],
   };
-  const inspector = createInspector('12345 0');
+  const inspector = createInspector(12345);
 
   await expect(inspector.inspectPane('t', 's', {
     deadline: Date.now() + 3000,

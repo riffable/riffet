@@ -1,41 +1,38 @@
 import { realpath } from 'node:fs/promises';
-import type { Session, TerminalGridDiagnostics, TerminalHostKind, TerminalInfo } from '../../../../packages/contracts/src/index.js';
+import type { Session, TerminalGridDiagnostics, TerminalHostKind } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { details, mapProcesses, snapshot, type ProcessSnapshot } from '../process/index.js';
 import type { Store } from '../store.js';
-import { stopInstances } from '../process/stop.js';
 import type { MuxHost, MuxPaneProcess } from './mux-host.js';
 export type { MuxPaneProcess };
 import { SurfaceFrameCache } from './surface-frame.js';
-import { TmuxTerminalHost, type TerminalHost } from './terminal-host.js';
+import type { TerminalHost } from './terminal-host.js';
 import {
-  hostOf, isWarmupTerminal, LAUNCH_MARKER, LOOKUP_STEP_MS, MAX_PANE_PROCESSES,
-  PANE_HANGUP_GRACE_MS, terminalName, tmuxTargetMissing,
+  isWarmupTerminal, LAUNCH_MARKER, LOOKUP_STEP_MS, MAX_PANE_PROCESSES,
   type PaneProcess, type TerminalRuntime,
 } from './shared.js';
 
 export interface PaneInspectorDeps {
   store: Store;
   runtime: Map<string, TerminalRuntime>;
-  muxHost?: MuxHost;
-  hostFor?(info?: Pick<TerminalInfo, 'host'>): TerminalHost;
+  muxHost: MuxHost;
+  host: TerminalHost;
   ready: Promise<void>;
   surfaceGeneration(id: string): number | undefined;
   ensureRestored(id: string): Promise<void>;
-  runTmux(args: string[], timeout?: number, extraEnv?: NodeJS.ProcessEnv, maxBuffer?: number): Promise<string>;
 }
 
 export function surfaceBaseKey(
   epoch: number,
-  host: TerminalHostKind,
+  _host: TerminalHostKind,
   runtime: TerminalRuntime | undefined,
   generation: number,
 ): { key: string; bypassCache: boolean } {
-  const muxWatching = host === 'mux' && Boolean(runtime && (runtime.muxSurfaceWatchers ?? 0) > 0);
-  const muxUnsubscribed = host === 'mux' && (!runtime || (runtime.muxSubscribed === false && !muxWatching));
+  const muxWatching = Boolean(runtime && (runtime.muxSurfaceWatchers ?? 0) > 0);
+  const muxUnsubscribed = !runtime || (runtime.muxSubscribed === false && !muxWatching);
   const revisionSegment = muxUnsubscribed
     ? 'unsubscribed'
-    : (host === 'mux' && runtime?.muxSubscribed === false && muxWatching
+    : (runtime?.muxSubscribed === false && muxWatching
       ? `watch:${runtime.outputRevision}`
       : runtime?.outputRevision);
   const key = [
@@ -49,8 +46,6 @@ export function surfaceBaseKey(
 }
 
 export class PaneInspector {
-  private fallbackHost?: TmuxTerminalHost;
-
   readonly surfaceFrames: SurfaceFrameCache;
 
   constructor(private readonly deps: PaneInspectorDeps) {
@@ -60,27 +55,11 @@ export class PaneInspector {
         const info = deps.store.findTerminal(id);
         if (generation === undefined || !info || info.state === 'exited') return undefined;
         const runtime = deps.runtime.get(id);
-        const host = hostOf(info);
-        const { key, bypassCache } = surfaceBaseKey(info.epoch, host, runtime, generation);
-        return { epoch: info.epoch, host, runtime, key, ...(bypassCache ? { bypassCache: true } : {}) };
+        const { key, bypassCache } = surfaceBaseKey(info.epoch, 'mux', runtime, generation);
+        return { epoch: info.epoch, host: 'mux', runtime, key, ...(bypassCache ? { bypassCache: true } : {}) };
       },
-      deps.runTmux,
-      (id, source, nextId, options) => deps.muxHost
-        ? deps.muxHost.surfaceFrame(id, source.epoch, nextId, source.runtime, options)
-        : Promise.resolve(undefined),
+      (id, source, nextId, options) => deps.muxHost.surfaceFrame(id, source.epoch, nextId, source.runtime, options),
     );
-  }
-
-  private hostFor(info?: Pick<TerminalInfo, 'host'>): TerminalHost {
-    if (this.deps.hostFor) return this.deps.hostFor(info);
-    return this.fallbackHost ??= new TmuxTerminalHost({
-      stateDir: '',
-      socketPath: '',
-      runtime: this.deps.runtime,
-      isShuttingDown: () => false,
-      launchEnv: () => ({ managed: [], secrets: [] }),
-      runTmux: (args, timeout, extraEnv, maxBuffer) => this.deps.runTmux(args, timeout, extraEnv, maxBuffer),
-    });
   }
 
   /** Sample geometry and physical screen rows together without attaching a viewer or changing the pane. */
@@ -88,19 +67,7 @@ export class PaneInspector {
     const info = this.deps.store.getTerminal(id);
     if (isWarmupTerminal(info)) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found', 404);
     if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
-    return this.hostFor(info).gridDiagnostics(id);
-  }
-
-  /**
-   * The physical rows that scrolled off the pane, including their trailing background cells. The browser
-   * terminal shows a tmux client, which keeps history to itself, so the browser renders this
-   * above the live screen and scrolls it natively instead of driving tmux.
-   */
-  async history(id: string, known?: string, tail = false): Promise<{ version: string; cols: number; text?: string; append?: boolean }> {
-    await this.deps.ensureRestored(id);
-    const info = this.deps.store.getTerminal(id);
-    if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
-    return this.hostFor(info).history(id, info, known, tail);
+    return this.deps.host.gridDiagnostics(id);
   }
 
   /** The pane's own process, so callers can look at what the CLI inside it is doing. */
@@ -110,29 +77,15 @@ export class PaneInspector {
   }
 
   livePanePid(id: string, timeoutMs = 3000): Promise<number | undefined> {
-    return this.hostFor(this.deps.store.findTerminal?.(id)).livePanePid(id, timeoutMs);
+    return this.deps.host.livePanePid(id, timeoutMs);
   }
 
   /**
-   * When each terminal last drew anything, from the host's own record. It is kept whether or not this service
-   * is attached, so after a restart it still tells a CLI working on its own (its spinner redraws) from one
-   * resting at its prompt (which draws nothing). Read-only; no server reads as no activity.
+   * When each terminal last drew anything, from `riffet-mux`'s own record. It is kept whether or not this
+   * service is attached, so after a restart it still tells a CLI working on its own from one resting at its prompt.
    */
   async paneActivity(timeoutMs = 2000): Promise<Map<string, number>> {
-    const activity = new Map<string, number>();
-    const [tmuxOutput, muxActivity] = await Promise.all([
-      this.deps.runTmux(['list-windows', '-a', '-F', '#{session_name} #{window_activity}'], timeoutMs).catch(() => undefined),
-      this.deps.muxHost ? this.deps.muxHost.paneActivity(timeoutMs).catch(() => new Map<string, number>()) : Promise.resolve(new Map<string, number>()),
-    ]);
-    for (const [id, at] of muxActivity) activity.set(id, at);
-    if (!tmuxOutput) return activity;
-    const ids = new Map(this.deps.store.listTerminals().map(terminal => [terminalName(terminal.id), terminal.id]));
-    for (const line of tmuxOutput.split('\n')) {
-      const [name, seconds] = line.trim().split(' ');
-      const terminalId = ids.get(name ?? ''), at = Number(seconds) * 1000;
-      if (terminalId && Number.isSafeInteger(at) && at > 0) activity.set(terminalId, Math.max(activity.get(terminalId) ?? 0, at));
-    }
-    return activity;
+    return this.deps.muxHost.paneActivity(timeoutMs).catch(() => new Map<string, number>());
   }
 
   /**
@@ -141,82 +94,33 @@ export class PaneInspector {
    */
   tail(id: string, rows: number): Promise<{ text: string; cols: number } | undefined> {
     const info = this.deps.store.findTerminal?.(id);
-    return this.hostFor(info).tail(id, info, rows);
+    return this.deps.host.tail(id, info, rows);
   }
 
   /** The pane's visible text, read-only: unlike `screen` it never attaches a terminal that is not. */
   paneText(id: string, timeoutMs = 2000): Promise<string | undefined> {
-    return this.hostFor(this.deps.store.findTerminal?.(id)).captureText(id, 'plain_trimmed', { timeoutMs });
+    return this.deps.host.captureText(id, 'plain_trimmed', { timeoutMs });
   }
 
   /**
-   * Ends tmux sessions and `riffet-mux` daemons no terminal record can reach: one whose record is gone
+   * Ends `riffet-mux` daemons no terminal record can reach: one whose record is gone
    * or says it exited (a stop that failed half way, a create that died before saving it). Younger than
    * [minAgeMs] is left alone, since a session is created before its record is saved.
    */
   async reapStraySessions(minAgeMs: number, now = Date.now(), timeoutMs = 2000): Promise<string[]> {
-    const [tmuxReaped, muxReaped] = await Promise.all([
-      this.reapStrayTmuxSessions(minAgeMs, now, timeoutMs),
-      this.deps.muxHost ? this.deps.muxHost.reapStraySessions(minAgeMs, now, timeoutMs).catch(() => []) : Promise.resolve([]),
-    ]);
-    return [...tmuxReaped, ...muxReaped];
-  }
-
-  private async reapStrayTmuxSessions(minAgeMs: number, now: number, timeoutMs: number): Promise<string[]> {
-    let output: string;
-    try { output = await this.deps.runTmux(['list-panes', '-a', '-F', '#{session_name} #{session_created} #{pane_pid}'], timeoutMs); }
-    catch { return []; }
-    const records = new Map(this.deps.store.listTerminals().map(terminal => [terminalName(terminal.id), terminal]));
-    const reaped: string[] = [];
-    let table: ProcessSnapshot | undefined;
-    for (const line of output.split('\n')) {
-      const [name, created, pane] = line.trim().split(' ');
-      if (!name?.startsWith('cw-') || reaped.includes(name)) continue;
-      const record = records.get(name), createdAt = Number(created) * 1000;
-      if ((record && record.state !== 'exited') || !(createdAt > 0) || now - createdAt < minAgeMs) continue;
-      const pid = Number(pane);
-      table ??= await snapshot(Date.now() + timeoutMs);
-      const group = table?.complete && table.rows.get(pid)?.pgid === pid ? table.groups.get(pid) : undefined;
-      const state = await this.deps.runTmux(['list-panes', '-t', name, '-F', '#{pane_pid} #{pane_dead}'], timeoutMs).catch(() => undefined);
-      if (!state || state.trim().split(' ')[0] !== pane) continue;
-      const members = state.trim() === `${pid} 0` && table && group ? group.map(member => table!.rows.get(member)!) : [];
-      try { await this.deps.runTmux(['kill-session', '-t', name], timeoutMs); }
-      catch (error) { if (!tmuxTargetMissing(error)) continue; }
-      if (members.length) await stopInstances(members, { graceMs: PANE_HANGUP_GRACE_MS });
-      reaped.push(name);
-    }
-    return reaped;
+    return this.deps.muxHost.reapStraySessions(minAgeMs, now, timeoutMs).catch(() => []);
   }
 
   /**
-   * The private tmux server and each pane's own process (across both tmux and `riffet-mux`), for the
+   * Each live `riffet-mux` pane's own process (and daemon PID/start), for the
    * service monitor, reclaimer, and external CLI ownership attribution.
    */
-  async paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: MuxPaneProcess[]; muxMissingIds?: string[] }> {
-    const [tmuxOutput, muxSnapshot] = await Promise.all([
-      this.deps.runTmux(['list-panes', '-a', '-F', '#{pid} #{session_name} #{pane_pid}'], timeoutMs).catch(() => undefined),
-      this.deps.muxHost
-        ? this.deps.muxHost.paneProcessSnapshot(timeoutMs).catch(() => ({ panes: [] as MuxPaneProcess[], missingIds: [] as string[] }))
-        : Promise.resolve({ panes: [] as MuxPaneProcess[], missingIds: [] as string[] }),
-    ]);
-    const panes: MuxPaneProcess[] = [...muxSnapshot.panes];
-    const seen = new Set(panes.map(pane => pane.terminalId));
-    let serverPid: number | undefined;
-    if (tmuxOutput) {
-      const ids = new Map(this.deps.store.listTerminals().map(terminal => [terminalName(terminal.id), terminal.id]));
-      for (const line of tmuxOutput.split('\n')) {
-        const [server, name, pane] = line.trim().split(' ');
-        if (Number(server) > 0) serverPid = Number(server);
-        const terminalId = ids.get(name ?? ''), pid = Number(pane);
-        if (terminalId && !seen.has(terminalId) && Number.isSafeInteger(pid) && pid > 0) {
-          seen.add(terminalId);
-          panes.push({ terminalId, pid });
-        }
-      }
-    }
+  async paneProcesses(timeoutMs = 2000): Promise<{ panes: MuxPaneProcess[]; muxMissingIds?: string[] }> {
+    const muxSnapshot = await this.deps.muxHost
+      .paneProcessSnapshot(timeoutMs)
+      .catch(() => ({ panes: [] as MuxPaneProcess[], missingIds: [] as string[] }));
     return {
-      ...(serverPid ? { serverPid } : {}),
-      panes,
+      panes: muxSnapshot.panes,
       ...(muxSnapshot.missingIds.length ? { muxMissingIds: muxSnapshot.missingIds } : {}),
     };
   }
@@ -240,7 +144,7 @@ export class PaneInspector {
     if (!linked() || Date.now() >= deadline) return undefined;
 
     const terminal = this.deps.store.getTerminal(terminalId);
-    const target = await this.hostFor(terminal).inspectLaunchTarget(terminalId, Math.max(1, deadline - Date.now()));
+    const target = await this.deps.host.inspectLaunchTarget(terminalId, Math.max(1, deadline - Date.now()));
     if (!target || Date.now() >= deadline) return undefined;
     const { panePid, marker } = target;
 
@@ -273,8 +177,7 @@ export class PaneInspector {
   async paneLaunchMarker(terminalId: string, sessionId: string): Promise<string | undefined> {
     await this.deps.ready;
     if (!this.linkedNativeSession(terminalId, sessionId)) return undefined;
-    const terminal = this.deps.store.getTerminal(terminalId);
-    const marker = await this.hostFor(terminal).paneLaunchMarker(terminalId);
+    const marker = await this.deps.host.paneLaunchMarker(terminalId);
     if (!marker) return undefined;
     return this.linkedNativeSession(terminalId, sessionId) ? marker : undefined;
   }
@@ -287,8 +190,7 @@ export class PaneInspector {
     await this.deps.ready;
     if (!LAUNCH_MARKER.test(marker) || !this.linkedNativeSession(terminalId, sessionId)) return;
     if (await this.livePanePid(terminalId, LOOKUP_STEP_MS) !== pid || !this.linkedNativeSession(terminalId, sessionId)) return;
-    const terminal = this.deps.store.getTerminal(terminalId);
-    await this.hostFor(terminal).adoptPaneLaunch(terminalId, marker, pid, LOOKUP_STEP_MS);
+    await this.deps.host.adoptPaneLaunch(terminalId, marker, pid, LOOKUP_STEP_MS);
   }
 
   private linkedNativeSession(terminalId: string, sessionId: string): Session | undefined {

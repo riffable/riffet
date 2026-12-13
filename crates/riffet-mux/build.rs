@@ -237,6 +237,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RIFFET_VT_TARGET");
     println!("cargo:rerun-if-env-changed=RIFFET_VT_ZIG_TARGET");
     println!("cargo:rerun-if-env-changed=LIBGHOSTTY_VT_TARGET");
+    // The build script picks these up for the Zig toolchain / download mirror; rebuild when they change.
+    println!("cargo:rerun-if-env-changed=RIFFET_ZIG_BIN");
+    println!("cargo:rerun-if-env-changed=RIFFET_ZIG_MIRROR");
 
     let build_hash = compute_source_hash(&manifest_dir);
     println!("cargo:rustc-env=RIFFET_MUX_BUILD_HASH={}", build_hash);

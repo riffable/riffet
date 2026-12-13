@@ -205,7 +205,7 @@ private func monitorSection<Content: View>(_ title: String, @ViewBuilder content
 }
 
 private func processKind(_ process: ServiceProcess) -> String {
-    switch process.kind { case "server": String(localized: "服务器", bundle: .riffet); case "tmux": "tmux"; case "agent": "Agent"; default: String(localized: "子进程", bundle: .riffet) }
+    switch process.kind { case "server": String(localized: "服务器", bundle: .riffet); case "mux": "mux"; case "agent": "Agent"; default: String(localized: "子进程", bundle: .riffet) }
 }
 
 /// Confirms ending a process, then ends it and reads again.

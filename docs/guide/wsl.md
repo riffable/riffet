@@ -19,7 +19,7 @@
 
 脚本会复用现有的 Linux 工具，缺少 Git、curl 或合适的 Node.js 时会询问。新装 nvm 会写入 `~/.bashrc`，并将 Node.js 24 设为 nvm 默认版本。Riffet 通过 Linux npm 全局安装。可选装并登录 Codex 或 Claude Code，也可跳过后自行配置。能调用 Windows PowerShell 时，脚本会询问是否添加开始菜单快捷方式。
 
-找不到下载文件时，在 Ubuntu 里安装 Node.js 22.21+、Git、tmux 3.2+ 和已登录的 Agent CLI，运行 `npm install -g riffet && riffet start`，在 Windows 打开 `riffet url` 输出的地址。使用源码时可在仓库根目录运行 `bash scripts/install-wsl.sh`，它安装 npm 发布版。
+找不到下载文件时，在 Ubuntu 里安装 Node.js 22.21+、Git 和已登录的 Agent CLI；终端宿主 `riffet-mux` 随 npm 包内置，无需另行安装 tmux。运行 `npm install -g riffet && riffet start`，在 Windows 打开 `riffet url` 输出的地址。使用源码时可在仓库根目录运行 `bash scripts/install-wsl.sh`，它安装 npm 发布版。
 
 ## 日常使用
 
@@ -60,7 +60,7 @@ Connect to an existing Riffet server from any Windows browser. To run locally, k
 )
 ```
 
-Setup reuses Linux tools, asks before installing missing prerequisites, and installs Riffet globally with npm. A new nvm installation updates `~/.bashrc` and sets Node.js 24 as the nvm default. Agent sign-in and the Windows Start menu shortcut are optional. If the release has no installer, use Linux Node.js 22.21+, Git, tmux 3.2+, and a signed-in CLI in Ubuntu, then run `npm install -g riffet && riffet start`.
+Setup reuses Linux tools, asks before installing missing prerequisites, and installs Riffet globally with npm. A new nvm installation updates `~/.bashrc` and sets Node.js 24 as the nvm default. Agent sign-in and the Windows Start menu shortcut are optional. If the release has no installer, use Linux Node.js 22.21+, Git, and a signed-in CLI in Ubuntu (the `riffet-mux` terminal host is bundled with the npm package, so tmux is not required), then run `npm install -g riffet && riffet start`.
 
 Open **Riffet (Ubuntu)** from Start or run `riffet` in a fresh Ubuntu terminal. From PowerShell, run `wsl.exe -d Ubuntu --cd ~ --exec bash -lic riffet` with your distribution name. Paste a File Explorer path such as `"D:\Code\My App"` into Add project. Keep new repositories under `~/workspace` for [faster Linux file access](https://learn.microsoft.com/en-us/windows/wsl/filesystems).
 

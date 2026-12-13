@@ -8,7 +8,10 @@ export interface TailscaleCapability {
 }
 export interface CapabilityReport {
   cliPath: string; cliVersion?: string; authenticated: boolean; authMessage?: string;
-  tmux: boolean; nativePersistence: string; models: string[];
+  mux?: boolean;
+  /** @deprecated Wire compatibility for pre-0.15 mobile/Mac clients whose Kotlin schema required `tmux`. Always `false`. */
+  tmux?: boolean;
+  nativePersistence: string; models: string[];
   tailscale: TailscaleCapability;
   checkedAt: string; warnings: string[];
 }
@@ -30,11 +33,12 @@ export interface MachineNodeInfo {
   minVersion?: string;
   bundled?: boolean;
 }
-/** What the machine offers every Agent (`GET /api/system/machine`): riffet-mux terminal host, Node runtime, legacy tmux presence, and the tailnet. Not an Agent's own fact, so it is there while any Agent plugin is off. */
+/** What the machine offers every Agent (`GET /api/system/machine`): riffet-mux terminal host, Node runtime, and the tailnet. Not an Agent's own fact, so it is there while any Agent plugin is off. */
 export interface MachineReport {
-  mux?: boolean;
+  mux: boolean;
   muxInfo?: MachineMuxInfo;
-  tmux: boolean;
+  /** @deprecated Wire compatibility for pre-0.15 mobile/Mac clients whose Kotlin schema required `tmux`. Always `false`. */
+  tmux?: boolean;
   node?: MachineNodeInfo;
   tailscale: TailscaleCapability;
   warnings: string[];

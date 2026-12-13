@@ -18,6 +18,8 @@ NODE_VERSION="${NODE_VERSION:-$(cat "$REPO/.node-version")}"
 NODE_VERSION="v${NODE_VERSION#v}"
 ARCH=arm64
 BUNDLE_MUX="${RIFFET_BUNDLE_MUX:-auto}"
+SKIP_BUILD=0
+[[ "${1:-}" == "--skip-build" ]] && SKIP_BUILD=1
 
 list_non_system_deps() {
   otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/|@executable_path/|@loader_path/|@rpath/)' || true
@@ -38,28 +40,41 @@ resolve_mux_bin() {
   return 1
 }
 
+# Resolve the arm64 riffet-mux binary and reject a wrong slice or non-system dylibs. On success
+# sets MUX_BIN and MUX_VERSION; returns 1 when no candidate is executable.
+resolve_and_check_mux() {
+  local leftover
+  MUX_BIN="$(resolve_mux_bin || true)"
+  MUX_VERSION=""
+  [[ -n "$MUX_BIN" ]] || return 1
+  if ! lipo -archs "$MUX_BIN" 2>/dev/null | grep -qw "$ARCH"; then
+    echo "error: bundled riffet-mux at $MUX_BIN does not contain $ARCH slice" >&2
+    exit 1
+  fi
+  leftover="$(list_non_system_deps "$MUX_BIN")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: bundled riffet-mux at $MUX_BIN links non-system dylibs: $leftover" >&2
+    exit 1
+  fi
+  MUX_VERSION="$("$MUX_BIN" version 2>/dev/null || "$MUX_BIN" --version 2>/dev/null || true)"
+  MUX_VERSION="$(printf '%s\n' "$MUX_VERSION" | head -n 1)"
+  return 0
+}
+
 MUX_BIN=""
 MUX_VERSION=""
 if [[ "$BUNDLE_MUX" != "0" ]]; then
-  MUX_BIN="$(resolve_mux_bin || true)"
-  if [[ -z "$MUX_BIN" ]]; then
-    if [[ "$BUNDLE_MUX" == "1" ]]; then
+  if ! resolve_and_check_mux; then
+    if [[ "$BUNDLE_MUX" == "1" && "$SKIP_BUILD" -eq 1 ]]; then
       echo "error: arm64 riffet-mux binary is required (run \`pnpm build:mux\`, set RIFFET_MUX_BIN, or place crates/riffet-mux/dist/riffet-mux-darwin-arm64)" >&2
       exit 1
     fi
-    echo "note: riffet-mux binary not found; building payload without bundled riffet-mux (set RIFFET_BUNDLE_MUX=1 to require it)" >&2
-  else
-    if ! lipo -archs "$MUX_BIN" 2>/dev/null | grep -qw "$ARCH"; then
-      echo "error: bundled riffet-mux at $MUX_BIN does not contain $ARCH slice" >&2
-      exit 1
+    # With a build ahead of us, `pnpm build` stages bin/mux/riffet-mux-darwin-arm64; the
+    # post-build pass resolves it (and enforces BUNDLE_MUX=1). With --skip-build there is no
+    # such chance for `auto`, so report the optional miss now.
+    if [[ "$BUNDLE_MUX" != "1" ]]; then
+      echo "note: riffet-mux binary not found; building payload without bundled riffet-mux (set RIFFET_BUNDLE_MUX=1 to require it)" >&2
     fi
-    leftover="$(list_non_system_deps "$MUX_BIN")"
-    if [[ -n "$leftover" ]]; then
-      echo "error: bundled riffet-mux at $MUX_BIN links non-system dylibs: $leftover" >&2
-      exit 1
-    fi
-    MUX_VERSION="$("$MUX_BIN" version 2>/dev/null || "$MUX_BIN" --version 2>/dev/null || true)"
-    MUX_VERSION="$(printf '%s\n' "$MUX_VERSION" | head -n 1)"
   fi
 fi
 
@@ -96,19 +111,37 @@ fingerprint() {
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
-    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-process crates/riffet-proc-core 2>/dev/null \
+    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-mux crates/riffet-process crates/riffet-proc-core 2>/dev/null \
       | xargs -0 stat -f '%m %z %N' 2>/dev/null)
   } | shasum | awk '{print $1}'
 }
 STAMP="$MACOS/build/server-payload.fingerprint"
 CURRENT="$(fingerprint)"
 if [[ "${RIFFET_PAYLOAD_FORCE:-0}" != "1" && -x "$OUT/bin/node" && -f "$STAMP" && "$(cat "$STAMP")" == "$CURRENT" ]]; then
-  echo "server payload: unchanged, reusing $OUT"
-  exit 0
+  # A missing mux can be staged by the `pnpm build` below (build-mux runs inside it). Reuse a
+  # mux-less payload only when no build will run, when mux is disabled, or when mux is present;
+  # otherwise fall through so the build gets a chance to stage and bundle the binary.
+  if [[ "$SKIP_BUILD" -eq 1 || "$BUNDLE_MUX" == "0" || -n "$MUX_BIN" ]]; then
+    echo "server payload: unchanged, reusing $OUT"
+    exit 0
+  fi
 fi
 
-if [[ "${1:-}" != "--skip-build" ]]; then
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
   (cd "$REPO" && pnpm build)
+  # On a clean checkout the pre-build lookup above ran before build-mux staged
+  # bin/mux/riffet-mux-darwin-arm64. Resolve and validate it now so it is copied below and the
+  # final fingerprint records its identity.
+  if [[ "$BUNDLE_MUX" != "0" && -z "$MUX_BIN" ]]; then
+    if resolve_and_check_mux; then
+      echo "note: riffet-mux staged by pnpm build at $MUX_BIN" >&2
+    elif [[ "$BUNDLE_MUX" == "1" ]]; then
+      echo "error: arm64 riffet-mux binary is required but none was staged after \`pnpm build\` (run \`pnpm build:mux\`, set RIFFET_MUX_BIN, or place crates/riffet-mux/dist/riffet-mux-darwin-arm64)" >&2
+      exit 1
+    else
+      echo "note: riffet-mux binary still not found after pnpm build; building payload without bundled riffet-mux (set RIFFET_BUNDLE_MUX=1 to require it)" >&2
+    fi
+  fi
 fi
 
 # --skip-build is only valid when dist was built from this exact frozen identity.

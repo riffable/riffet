@@ -2,22 +2,22 @@
 
 > 演进架构与事件驱动 TUI 自动化引擎规格见 [RIFFET-SURFACE.md](RIFFET-SURFACE.md)。
 
-终端服务采集 tmux 的屏幕事实。插件知道自己 CLI 的输入框、选择器和对话框长什么样。会话状态、输入授权和投递回执仍由原来的所有者维护。
+终端服务通过 `riffet-mux` 宿主的原生单元格网格采集屏幕事实。插件知道自己 CLI 的输入框、选择器和对话框长什么样。会话状态、输入授权和投递回执仍由原来的所有者维护。
 
 ## 一次采集
 
 `TerminalService.surfaceFrame(id, { fresh? })` 返回一张只读的 `TerminalSurfaceFrame`，采集失败时返回 `undefined`。插件可通过 `AgentTerminals.surfaceFrame?` 被动读取。交互中的 `AgentTerminalControl.surfaceFrame?()` 在现有锁内重新采集，前后都校验终端归属和 epoch。
 
-- 一张帧记录 terminalId、tmux paneId、epoch、可选 streamId、frameId、尺寸、零起点的光标坐标、光标可见性、备用屏幕、tmux 模式和 pane 死活。右边界待换行时 cursorX 可等于 cols。paneInMode 表示 tmux 正接管按键，采集的是应用 pane 的网格。
-- 已附着时，同一条 control 请求依次执行 `display-message` 和 `capture-pane -p -e -C -N`。第二个回复块结束时同步记录时间、输出修订号和连续性。退出控制流回调后才解码正文。分离时，一次有超时和字节上限的 tmux 子进程执行同一组命令。被动读取不会附着 viewer。
-- capturedAt 和 lastOutputAt 是墙钟毫秒。outputRevision 按这个 pane 的每条非空原始输出通知递增，包括尚未拼成 UTF-8 字符的字节。它独立于 viewer 的批次序号。quietMs 由单调时钟计算，从最后收到字节和连续观测起点中较晚者算起。
-- `continuous` 只证明当前观测窗口。初次对齐、重连、暂停、积压或控制流中断会切断这段时间。`gap` 缺少 quietMs。tmux 报告积压后，下一次有序采集先返回 gap，并从该回复边界重新计时。暂停则等待恢复通知或恢复命令回包。`detached` 只有这次采集的事实，缺少流修订号、最后输出时间和静默时长。
+- 一张帧记录 terminalId、稳定的 paneId（`riffet-mux` 下取终端标识，形如 `mux:<terminalId>`）、epoch、可选 streamId、frameId、尺寸、零起点的光标坐标、光标可见性、备用屏幕、模式位和 pane 死活。右边界待换行时 cursorX 可等于 cols。`paneInMode` 作为兼容字段保留，在 `riffet-mux` 下恒为 `false`；键盘是否被应用接管改由宿主直接上报的 `?2004` 括号粘贴、`?1` 应用光标、`?1004` 焦点与 kitty 键盘模式位判定。
+- 采集不再经过 tmux control mode：Node 经 Unix socket 向该终端的 `riffet-mux` 宿主发一次 `surface_frame` RPC，宿主用 `libghostty-vt` 的 `ghostty_render_state_*` 直接遍历活动物理行，序列化行文本、物理列映射、样式区间、光标与模式；也可订阅 `watch_surface`，由 `DECSET 2026` 同步帧闭合与 `deltaOnly` 脏行增量推送。帧在同一采集边界带上输出修订号、单调时钟 `quietMs` 与连续性，Node 侧解码后才对外返回。无论是否有 viewer，宿主都在每个终端独立进程内运行，被动读取只是复用最近帧或一次轻量 RPC，不会附着额外 viewer。
+- capturedAt 和 lastOutputAt 是墙钟毫秒。outputRevision 按这个终端的每条非空原始输出通知递增，包括尚未拼成 UTF-8 字符的字节。它独立于 viewer 的批次序号。quietMs 由单调时钟计算，从最后收到字节和连续观测起点中较晚者算起。
+- `continuous` 只证明当前观测窗口。初次对齐、重连、暂停、积压或控制流中断会切断这段时间。`gap` 缺少 quietMs。慢查看者导致序号缺口或宿主报告积压后，下一次有序采集先返回 gap，并从该回复边界重新计时。暂停则等待恢复通知或恢复命令回包。`detached` 只有这次采集的事实，缺少流修订号、最后输出时间和静默时长。
 - 每个 pane 同时最多采集一次，每个服务同时最多采集四次。最多接纳 68 个正在采集或排队的 pane，超额返回 `undefined`。被动读取合并相同 terminalId、epoch、streamId、输出修订号、覆盖状态代次和写入／尺寸代次的请求。已完成帧最多缓存八张，按文本、列映射和样式区间估算的缓存上限为 8 MiB，复用窗口从发起采集时算 120 ms。复用返回原 frameId 和原 quietMs。fresh 读取等待旧采集结束，再发起采集。frameId 在同一服务实例中递增。
-- 回复保留上限为 2 MiB。附着时保留完整物理行的前缀并继续排空控制流。分离时子进程超过上限会使本次读取失败。缺少所需 tmux 格式或采集选项时同样返回 `undefined`。
+- 采集受 RPC 超时与帧预算约束：宿主不可达、超时或返回无法解码时本次读取返回 `undefined`。网格超过下文的单元格、码元或 SGR 预算时保留原尺寸并把帧和网格标记为 `truncated`，而不是整帧失败。
 
 ## CellGrid
 
-`@riffet/plugin-api/kit` 提供纯函数 `decodeSurfaceGrid`。输入是已经解开 tmux 八进制转义的物理行。网格按行保存文本、必要的列映射和样式区间。区间用零起点的半开列坐标。SGR 画笔跨行延续，支持前景、背景、粗体、暗淡、反显和下划线。OSC 内容不进入文本。
+`@riffet/plugin-api/kit` 提供纯函数 `decodeSurfaceGrid`。它的输入是物理行文本与列映射；`riffet-mux` 的 `surface_frame` 直接给出 UTF-8 文本、物理列映射和样式区间，旧 tmux 路径里“先解开 tmux 八进制转义”的预处理已不存在。网格按行保存文本、必要的列映射和样式区间。区间用零起点的半开列坐标。SGR 画笔跨行延续，支持前景、背景、粗体、暗淡、反显和下划线。OSC 内容不进入文本。
 
 `cell(x, y)` 返回该列的字符、宽度、宽字符后半格标志和样式。组合符附着到前一个字符。`rowText(y)` 和 `plainText()` 保留已采集的行界及显式空格。`styledRuns(y)` 给出样式区间。纯文本输入的 styleAvailable 为 false。TAB、字符集切换和无法确定终端宽度的 emoji 等会使该行的 geometryUnknown 为 true。
 
@@ -46,7 +46,7 @@ unknown 启动有截止时间的重新观测，等待新输出或下一次新鲜
 
 Claude 已启用的边沿用 `CLAUDE_CLI_VERSIONS`。屏幕提问沿用交互请求回执。后台停止在按键前复核停止目标，由 CLI 写入转写的报告确认结果。
 
-Claude 转移录制放在 `fixtures/frames/<版本>/transitions/`，当前样本来自 2.1.332。每个样本包含按键前后的连续帧及按键位置。`surface-navigation.test.ts` 用录制顺序响应按键，检查到达、未确认、版面漂移、目标标签缺失和超出验证范围。复录走 `scripts/probe-claude-e2e.ts --mock --capture <目录> --scenes <转移场景>`，录制脚本声明可选场景。服务、模型桩和 tmux 都在独立实例中启动和清理。
+Claude 转移录制放在 `fixtures/frames/<版本>/transitions/`，当前样本来自 2.1.332。每个样本包含按键前后的连续帧及按键位置。`surface-navigation.test.ts` 用录制顺序响应按键，检查到达、未确认、版面漂移、目标标签缺失和超出验证范围。复录走 `scripts/probe-claude-e2e.ts --mock --capture <目录> --scenes <转移场景>`，录制脚本声明可选场景。服务、模型桩和终端宿主（`riffet-mux` 或其测试桩）都在独立实例中启动和清理。
 
 ## Claude 的读屏与输入
 

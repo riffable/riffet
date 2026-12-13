@@ -246,7 +246,7 @@ export interface TckSuiteReport {
   results: ScenarioExecutionResult[];
   summary: Record<ScenarioStatus, number>;
   observedVocabulary: VocabularySnapshot;
-  leakedTmux: boolean;
+  leakedMux: boolean;
   /** What the run was, beyond mode and version (the Cursor mock's hook variant); recorded into the manifest. */
   notes?: string;
 }
@@ -448,7 +448,7 @@ export async function bootCompatServer(
   const services = await createApp({
     stateDir,
     auth: false,
-    sweepHostTmux: false,
+    sweepHostMux: false,
     ...(options.cliPath ? { cliPath: options.cliPath } : {}),
   });
   await services.app.listen({ host: '127.0.0.1', port: 0 });
@@ -4092,7 +4092,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
   const results: ScenarioExecutionResult[] = [];
   let cliVersion: string | undefined;
   let server: CompatServer | undefined;
-  let leakedTmux = false;
+  let leakedMux = false;
   let observedVocabulary: VocabularySnapshot | undefined;
 
   try {
@@ -4256,7 +4256,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
     }
     await mockHub.close().catch(() => undefined);
     try {
-      leakedTmux = (await sandbox.cleanup()).leakedTmux;
+      leakedMux = (await sandbox.cleanup()).leakedMux;
     } finally {
       restoreEnv?.();
     }
@@ -4288,7 +4288,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
     results,
     summary,
     observedVocabulary,
-    leakedTmux,
+    leakedMux,
     ...(!live && spec.id === 'cursor' ? { notes: `Offline mock hub (RunSSE + BidiAppend over HTTP/1), hooks=${options.cursorHooks ?? 'server'}` } : {}),
   };
 }

@@ -31,7 +31,7 @@ export interface SurfaceTerminalPort {
     listener: (frame: TerminalSurfaceFrame, reason?: string) => void,
     options?: SurfaceWatchOptions,
   ): () => void;
-  /** True when `watchSurface` for this terminal is backed by real host pushes (false for legacy tmux). */
+  /** True when `watchSurface` for this terminal is backed by real host pushes. */
   supportsSurfaceWatch?(terminalId: string): boolean;
   screen?(terminalId: string, options?: { fresh?: boolean; styled?: boolean }): Promise<string | undefined>;
 }

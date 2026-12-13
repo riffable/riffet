@@ -58,7 +58,7 @@
 ### 3.1 `SurfaceSession`（`packages/plugin-api/src/kit/surface-session.ts`）
 替代各驱动手写的 5 套 `SurfaceReader`：
 - 统一 `capture(binding, options)`：优先原子 `surfaceFrame`（支持 `overscanAbove`），核对 `terminalId / epoch / paneId / streamId`，在旧宿主缺少原子接口时透明降级 `screen({ styled: true })`。
-- 统一 `subscribe(terminalId, listener, options)`：优先接入 `watchSurface`（`sync_or_quiet` + `deltaOnly`）；仅当终端宿主不支持 `watchSurface`（如过渡期 `tmux` 或单测桩）时退回有界轮询，并在 `tmux` P4 退场后删除降级分支。
+- 统一 `subscribe(terminalId, listener, options)`：优先接入 `watchSurface`（`sync_or_quiet` + `deltaOnly`）；`riffet-mux` 是唯一终端宿主且原生支持 `watchSurface`，仅单测桩或不支持该接口的旧宿主才退回有界轮询（tmux 回退分支已随 P4 删除）。
 - 统一事件等待原语 `waitForFrame(binding, predicate, options)`：订阅 `watchSurface` 作为低延迟唤醒源，在 `withInteraction` 锁内收到唤醒后经 `control.surfaceFrame()` 复核锁与 epoch 后再评估谓词；兼顾 sub-50 ms 响应与零锁语义破坏。
 
 ### 3.2 `SurfaceTracker` 物理信号升级（`packages/plugin-api/src/kit/surface.ts`）

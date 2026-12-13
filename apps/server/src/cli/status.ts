@@ -72,20 +72,18 @@ function describeCrashGuard(guard: CrashGuardRecord): string {
 }
 
 function describeTerminalHost(summary: TerminalHostSummary): string {
-  if (summary.host === 'mux') {
-    const version = summary.mux.version ? ` ${summary.mux.version}` : '';
-    const origin = muxOriginLabel(summary.mux);
-    const meta = origin ? out.dim(` · ${origin}`) : '';
-    if (summary.stale) {
-      return `${out.warn(`riffet-mux${version} (stale)`)}${meta}  ${out.dim(MARK.arrow)} ${out.cmd(summary.fixHint ?? 'pnpm build:mux')}`;
-    }
-    return `riffet-mux${version}${meta}`;
-  }
-  if (summary.fallback) {
+  const version = summary.mux.version ? ` ${summary.mux.version}` : '';
+  const origin = muxOriginLabel(summary.mux);
+  const meta = origin ? out.dim(` · ${origin}`) : '';
+  if (summary.mux.status !== 'ok') {
+    const reason = summary.mux.reason ?? 'not installed';
     const fix = summary.fixHint ? `  ${out.dim(MARK.arrow)} ${out.cmd(summary.fixHint)}` : '';
-    return `${out.warn('tmux')} ${out.dim('(fallback · riffet-mux not installed)')}${fix}`;
+    return `${out.fail('riffet-mux')} ${out.dim(`(${reason})`)}${fix}`;
   }
-  return `tmux ${out.dim('(forced via RIFFET_TERMINAL_BACKEND=tmux)')}`;
+  if (summary.stale) {
+    return `${out.warn(`riffet-mux${version} (stale)`)}${meta}  ${out.dim(MARK.arrow)} ${out.cmd(summary.fixHint ?? 'pnpm build:mux')}`;
+  }
+  return `riffet-mux${version}${meta}`;
 }
 
 /**
@@ -111,7 +109,7 @@ export async function serverSummary(record: DaemonRecord, dir: string, options: 
       : [['Network', `${out.dim('off')}  ${out.dim(MARK.arrow)} ${out.cmd('riffet restart --host 0.0.0.0')}`] as [string, string]]),
     ['Access', authenticated(record) ? `token required${out.dim(' · riffet url --login')}` : `this computer only${out.dim(' · no token')}`],
   ];
-  if (options.detail || terminalHost.fallback || terminalHost.stale) {
+  if (options.detail || terminalHost.mux.status !== 'ok' || terminalHost.stale) {
     rows.push(['Terminal', describeTerminalHost(terminalHost)]);
   }
   if (options.detail) {
@@ -142,7 +140,7 @@ export async function status(options: { stateDir: string; json?: boolean }): Pro
     printJson({
       running: true, pid: record.pid, version: state?.version ?? null, build: state?.build ?? null, startedAt: record.startedAt,
       url: serverUrl(record), host: record.host, port: record.port, network: networkUrls(record), auth: authenticated(record),
-      managedBy: state?.managedBy ?? null, stateDir: dir, terminalHost: { host: terminalHost.host, fallback: terminalHost.fallback, stale: terminalHost.stale, ...(terminalHost.mux.buildHash ? { buildHash: terminalHost.mux.buildHash } : {}), mux: terminalHost.mux }, sessions: counts ?? null, update: availableUpdate(dir, state?.build) ?? null,
+      managedBy: state?.managedBy ?? null, stateDir: dir, terminalHost: { host: terminalHost.host, stale: terminalHost.stale, ...(terminalHost.mux.buildHash ? { buildHash: terminalHost.mux.buildHash } : {}), mux: terminalHost.mux }, sessions: counts ?? null, update: availableUpdate(dir, state?.build) ?? null,
       ...(crash ? { lastCrash: crash } : {}),
       ...(recentGuard ? { crashGuard: recentGuard } : {}),
     });

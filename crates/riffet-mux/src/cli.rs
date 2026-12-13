@@ -248,6 +248,8 @@ fn cmd_serve(args: &[String]) -> i32 {
                 i += 2;
             }
             "--state-dir" if i + 1 < args.len() => {
+                // Keep this in argv (do not move it to env/secret): Riffet's ps-based orphan
+                // sweep reads `--state-dir` from /proc/<pid>/argv to find the server.lock owner.
                 state_dir = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
@@ -586,6 +588,20 @@ fn cmd_attach(args: &[String]) -> i32 {
         }
     };
 
+    // Bring SIGTERM through a self-pipe so the poll loop can break and run RawTermGuard's
+    // termios restore instead of being killed by the default disposition in raw mode.
+    let term_pipe = match CliSignalPipe::install(
+        &CLI_TERM_PIPE_WR,
+        cli_term_handler,
+        &[libc::SIGTERM],
+    ) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("install SIGTERM handler failed: {}", e);
+            return 1;
+        }
+    };
+
     if follow_size {
         if let Some((cols, rows)) = query_tty_size(libc::STDOUT_FILENO) {
             let _ = client.request_json(&json!({
@@ -645,6 +661,11 @@ fn cmd_attach(args: &[String]) -> i32 {
             events: libc::POLLIN,
             revents: 0,
         },
+        libc::pollfd {
+            fd: term_pipe.rd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
     ];
 
     'attach: loop {
@@ -657,12 +678,17 @@ fn cmd_attach(args: &[String]) -> i32 {
         pollfds[0].revents = 0;
         pollfds[1].revents = 0;
         pollfds[2].revents = 0;
-        let rc = unsafe { libc::poll(pollfds.as_mut_ptr(), 3, -1) };
+        pollfds[3].revents = 0;
+        let rc = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as _, -1) };
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::Interrupted {
                 continue;
             }
+            break;
+        }
+
+        if (pollfds[3].revents & libc::POLLIN) != 0 && term_pipe.drain() {
             break;
         }
 

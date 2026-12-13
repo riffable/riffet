@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import type {
-  NativeBackendId, Project, TerminalInfo, TerminalProgress, TerminalServerMessage,
+  NativeBackendId, TerminalInfo, TerminalProgress, TerminalServerMessage,
 } from '../../../../packages/contracts/src/index.js';
 import {
   TERMINAL_BINARY_PROTOCOL,
   TERMINAL_BUDGET,
   TERMINAL_NO_REPLIES_PROTOCOL,
+  TERMINAL_PROTOCOL,
   TERMINAL_SCROLLBACK_ROWS,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
@@ -16,7 +15,6 @@ import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import { stripTerminalSequences } from '../../../../packages/plugin-api/src/kit/terminal-text.js';
 import { deliver, emitViewers, flushMuxOutput, sendSnapshot } from './stream-output.js';
-import { ControlClient } from './control.js';
 import {
   normalizeMuxCommandBlock,
   normalizeMuxProgress,
@@ -24,25 +22,23 @@ import {
   type MuxStatus,
   type MuxSurfaceFramePayload,
 } from './mux-host.js';
-import { OuterTerminalState } from './protocol-state.js';
 import { QueryStripper } from './query-stripper.js';
-import { assembleSeed, seedCommands, seedLine, SEED_BLOCKS, type Seed } from './seed.js';
 import type { TerminalHost } from './terminal-host.js';
 import {
-  appearanceCommands, ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
-  closeRuntimeTransport, HISTORY_CAPTURE_BYTES, hostOf, IDLE_DETACH_DEFAULT_MS, isAgentTerminal,
+  ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
+  closeRuntimeTransport, IDLE_DETACH_DEFAULT_MS, isAgentTerminal,
   isWarmupTerminal, observationFor, OutputTail, overlayRuntimeTerminalState,
-  PANE_EXIT_FORMAT, parsePaneExitCode, REATTACH_DELAY_MS, REATTACH_MAX_DELAY_MS, RESEED_MAX_WAIT_MS,
+  REATTACH_DELAY_MS, REATTACH_MAX_DELAY_MS, RESEED_MAX_WAIT_MS,
   SEED_RETRY_MAX_MS, SEED_RETRY_MS, setContinuousCoverage, SNAPSHOT_OUTPUT_QUIET_MS,
   STARTUP_SCAN_LINES, terminalName, warmupOf, type TerminalBehaviour, type TerminalObservation,
-  type TerminalObserver, type TerminalRuntime, type TerminalSubscribeOptions,
+  type TerminalObserver, type TerminalRuntime, type TerminalSeed, type TerminalSubscribeOptions,
   type TerminalSubscription, type Viewer,
 } from './shared.js';
 
 export { splitCompleteUtf8, utf8ToUtf16Length } from './stream-output.js';
 
 function settledPaneTitle(title: string | undefined): string | undefined {
-  return title?.replace(/^[\u2800-\u28ff]+\s*/, '').trim() || undefined;
+  return title?.replace(/^[⠀-⣿]+\s*/, '').trim() || undefined;
 }
 
 function sameTerminalProgress(a: TerminalProgress | undefined, b: TerminalProgress | undefined): boolean {
@@ -61,8 +57,8 @@ function muxStatusExitCode(status: { exitCode?: unknown; signal?: unknown }): nu
 
 export interface TerminalStreamDeps {
   store: Store;
-  socketPath: string;
-  muxHost?: MuxHost;
+  muxHost: MuxHost;
+  host: TerminalHost;
   idleDetachMs?: number;
   runtime: Map<string, TerminalRuntime>;
   listeners: Map<string, Set<Viewer>>;
@@ -75,13 +71,6 @@ export interface TerminalStreamDeps {
   isShuttingDown(): boolean;
   hasExclusiveOperation(id: string): boolean;
   ensureRestored(id: string): Promise<void>;
-  assertTmuxVersion(): Promise<void>;
-  ensureModernServerOptions(): Promise<void>;
-  paneFeatures(): Promise<boolean>;
-  tmux(args: string[]): Promise<string>;
-  runTmux(args: string[], timeout?: number, extraEnv?: NodeJS.ProcessEnv, maxBuffer?: number): Promise<string>;
-  tmuxProcessEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
-  hostFor(id: string): TerminalHost;
   resizeWindow(id: string, cols: number, rows: number): Promise<void>;
   behaviourFor(kind: TerminalInfo['kind'], sessionId: string | undefined, backendId: NativeBackendId | undefined): TerminalBehaviour | undefined;
   notifySessionInputAvailable(terminal: TerminalInfo): void;
@@ -95,13 +84,12 @@ export class TerminalStream {
   constructor(private readonly deps: TerminalStreamDeps) {}
 
   /**
-   * A viewer first gets a `snapshot` (the pane's scrollback, screen and modes, see `seed.ts`), then the
-   * pane's output. Protocol 3 viewers ack what they have written; one that falls too far behind is
-   * dropped to a fresh snapshot instead of being disconnected. Protocol 2 snapshots carry the
-   * screen only, because those clients read the scrollback from `history()`.
+   * A viewer first gets a `snapshot` (the pane's scrollback, screen and modes from `riffet-mux`),
+   * then the pane's output. Viewers ack what they have written; one that falls too far behind is
+   * dropped to a fresh snapshot instead of being disconnected.
    */
   subscribe(id: string, callback: (message: TerminalServerMessage) => void, options: TerminalSubscribeOptions = {}): TerminalSubscription {
-    const protocol = options.protocol ?? 2;
+    const protocol = Math.max(TERMINAL_PROTOCOL, options.protocol ?? TERMINAL_PROTOCOL);
     const viewer: Viewer = {
       send: callback,
       ...(options.sendBinaryOutput ? { sendBinaryOutput: options.sendBinaryOutput } : {}),
@@ -125,7 +113,7 @@ export class TerminalStream {
     void this.deps.ensureRestored(id).then(async () => {
       if (viewer.closed) return;
       const info = this.deps.store.getTerminal(id);
-      if (info.state !== 'exited') await this.attach(info, this.deps.store.getProject(info.projectId));
+      if (info.state !== 'exited') await this.attach(info);
       if (viewer.closed) return;
       callback({ type: 'state', terminal: this.viewerState(this.deps.store.getTerminal(id)) });
       if (viewer.seeding && !viewer.seedInFlight) this.seedViewers(id, [viewer]);
@@ -142,12 +130,12 @@ export class TerminalStream {
         this.scheduleIdleDetach(id);
       } else if (group.size > 0) {
         const runtime = this.deps.runtime.get(id);
-        if (runtime?.host === 'mux' && runtime.mux && runtime.muxSubscribed && runtime.muxStreamMode !== 'sync_paced') {
+        if (runtime && runtime.muxSubscribed && runtime.muxStreamMode !== 'sync_paced') {
           const { streamMode, paceMs } = this.resolveMuxStreamPacing(id);
           if (streamMode === 'sync_paced') {
             runtime.muxStreamMode = streamMode;
             runtime.muxPaceMs = paceMs;
-            void this.deps.muxHost?.subscribe(runtime.mux, {
+            void this.deps.muxHost.subscribe(runtime.mux, {
               wantSeed: false,
               streamMode,
               ...(paceMs !== undefined ? { paceMs } : {}),
@@ -176,7 +164,7 @@ export class TerminalStream {
     this.cancelIdleDetach(id);
     const runtime = this.deps.runtime.get(id);
     if (runtime?.output.length) this.deliver(id, { type: 'output', terminalId: id, data: runtime.output.text(), sequence: runtime.sequence });
-    if (runtime?.host === 'mux') {
+    if (runtime) {
       this.ensureMuxOutputSubscribed(id, runtime);
       this.backfillMuxOutputTail(id, runtime);
     }
@@ -185,7 +173,7 @@ export class TerminalStream {
       if (closed) return;
       const restored = this.deps.runtime.get(id);
       if (restored?.output.length) this.deliver(id, { type: 'output', terminalId: id, data: restored.output.text(), sequence: restored.sequence });
-      if (restored?.host === 'mux') {
+      if (restored) {
         this.ensureMuxOutputSubscribed(id, restored);
         this.backfillMuxOutputTail(id, restored);
       }
@@ -214,12 +202,12 @@ export class TerminalStream {
     return Boolean(this.deps.listeners.get(id)?.size);
   }
 
-  /** Bring viewers to the pane's present state with one seed (`seed.ts` for tmux, `subscribe` for mux). */
-  seedViewers(id: string, viewers: Iterable<Viewer>, options: { resume?: () => void; attempt?: number } = {}): void {
+  /** Bring viewers to the pane's present state with one seed from `riffet-mux`. */
+  seedViewers(id: string, viewers: Iterable<Viewer>, options: { attempt?: number } = {}): void {
     const runtime = this.deps.runtime.get(id);
     const targets = [...viewers].filter(viewer => !viewer.closed);
     if (!runtime || !targets.length || this.deps.isShuttingDown()) return;
-    if (runtime.host === 'mux' && runtime.muxStreamMode === 'sync_paced') {
+    if (runtime.muxStreamMode === 'sync_paced') {
       const targetSet = new Set(targets);
       for (const active of this.deps.listeners.get(id) ?? []) {
         if (!active.closed && !targetSet.has(active)) {
@@ -240,118 +228,88 @@ export class TerminalStream {
       }, Math.min(SEED_RETRY_MS * 2 ** attempt, SEED_RETRY_MAX_MS)).unref?.();
     };
 
-    if (runtime.host === 'mux') {
-      if (!runtime.mux || !this.deps.muxHost) { retry(targets); return; }
-      let maxScrollbackRows = 0;
-      for (const viewer of targets) {
-        const requested = viewer.maxScrollbackRows !== undefined
-          ? Math.min(Math.max(0, Math.trunc(viewer.maxScrollbackRows)), TERMINAL_SCROLLBACK_ROWS)
-          : TERMINAL_SCROLLBACK_ROWS;
-        if (requested > maxScrollbackRows) maxScrollbackRows = requested;
+    let maxScrollbackRows = 0;
+    for (const viewer of targets) {
+      const requested = viewer.maxScrollbackRows !== undefined
+        ? Math.min(Math.max(0, Math.trunc(viewer.maxScrollbackRows)), TERMINAL_SCROLLBACK_ROWS)
+        : TERMINAL_SCROLLBACK_ROWS;
+      if (requested > maxScrollbackRows) maxScrollbackRows = requested;
+    }
+    const { streamMode, paceMs } = this.resolveMuxStreamPacing(id);
+    void this.deps.muxHost.subscribe(runtime.mux, {
+      wantSeed: true,
+      maxScrollbackRows,
+      streamMode,
+      ...(paceMs !== undefined ? { paceMs } : {}),
+    }, res => {
+      // Runs synchronously at the wire boundary of `RES_BYTES` before any subsequent `EVT_OUTPUT(seq > res.seq)`
+      // in the same socket read is queued, so `flushOutput` drains only `<= res.seq` and `targets` seamlessly
+      // receive every `> res.seq` chunk right after their snapshot.
+      if (this.deps.runtime.get(id) !== runtime) return;
+      const wasSubscribed = runtime.muxSubscribed;
+      runtime.muxSubscribed = true;
+      runtime.muxStreamMode = streamMode;
+      runtime.muxPaceMs = paceMs;
+      setContinuousCoverage(runtime, true);
+      this.flushOutput(id, runtime);
+      const rawSeedBytes = res.seed ?? Buffer.alloc(0);
+      const liveTargets = targets.filter(current);
+      const freshStream = !wasSubscribed || runtime.muxLastSeq === undefined || runtime.muxLastSeq < res.seq;
+      const activeListeners = [...(this.deps.listeners.get(id) ?? [])].filter(viewer => !viewer.closed);
+      const coversAllActive = activeListeners.every(viewer => liveTargets.includes(viewer));
+      if (freshStream || coversAllActive) {
+        runtime.muxUtf8Carry = undefined;
       }
-      const { streamMode, paceMs } = this.resolveMuxStreamPacing(id);
-      void this.deps.muxHost.subscribe(runtime.mux, {
-        wantSeed: true,
-        maxScrollbackRows,
-        streamMode,
-        ...(paceMs !== undefined ? { paceMs } : {}),
-      }, res => {
-        // Runs synchronously at the wire boundary of `RES_BYTES` before any subsequent `EVT_OUTPUT(seq > res.seq)`
-        // in the same socket read is queued, so `flushOutput` drains only `<= res.seq` and `targets` seamlessly
-        // receive every `> res.seq` chunk right after their snapshot.
-        if (this.deps.runtime.get(id) !== runtime) return;
-        const wasSubscribed = runtime.muxSubscribed;
-        runtime.muxSubscribed = true;
-        runtime.muxStreamMode = streamMode;
-        runtime.muxPaceMs = paceMs;
-        setContinuousCoverage(runtime, true);
-        this.flushOutput(id, runtime);
-        const rawSeedBytes = res.seed ?? Buffer.alloc(0);
-        const liveTargets = targets.filter(current);
-        const freshStream = !wasSubscribed || runtime.muxLastSeq === undefined || runtime.muxLastSeq < res.seq;
-        const activeListeners = [...(this.deps.listeners.get(id) ?? [])].filter(viewer => !viewer.closed);
-        const coversAllActive = activeListeners.every(viewer => liveTargets.includes(viewer));
-        if (freshStream || coversAllActive) {
-          runtime.muxUtf8Carry = undefined;
+      const needsTextSeed = liveTargets.some(viewer => !(viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinarySnapshot));
+      let seedText = '';
+      if (needsTextSeed) {
+        const seedDecoder = new TextDecoder('utf-8');
+        seedText = rawSeedBytes.length ? seedDecoder.decode(rawSeedBytes, { stream: true }) : '';
+        if (freshStream) {
+          runtime.muxDecoder = seedDecoder;
         }
-        const needsTextSeed = liveTargets.some(viewer => !(viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinarySnapshot));
-        let seedText = '';
-        if (needsTextSeed) {
-          const seedDecoder = new TextDecoder('utf-8');
-          seedText = rawSeedBytes.length ? seedDecoder.decode(rawSeedBytes, { stream: true }) : '';
-          if (freshStream) {
-            runtime.muxDecoder = seedDecoder;
-          }
-        } else if (freshStream) {
-          runtime.muxDecoder = undefined;
+      } else if (freshStream) {
+        runtime.muxDecoder = undefined;
+      }
+      const seed: TerminalSeed = {
+        data: seedText,
+        cols: res.cols,
+        rows: res.rows,
+        ...(res.cwd ? { cwd: res.cwd } : {}),
+        ...(res.foregroundCommand ? { foregroundCommand: res.foregroundCommand } : {}),
+        ...(res.paneTitle ? { paneTitle: res.paneTitle } : {}),
+      };
+      let runtimeStateChanged = false;
+      if (res.progress !== undefined) {
+        const nextProgress = normalizeMuxProgress(res.progress);
+        if (!sameTerminalProgress(runtime.progress, nextProgress)) {
+          runtime.progress = nextProgress;
+          runtimeStateChanged = true;
         }
-        const seed: Seed = {
-          data: seedText,
-          cols: res.cols,
-          rows: res.rows,
+      }
+      if (typeof res.passwordInput === 'boolean' && res.passwordInput !== Boolean(runtime.passwordInput)) {
+        runtime.passwordInput = res.passwordInput || undefined;
+        runtimeStateChanged = true;
+      }
+      let metadataEmitted = false;
+      if (res.cwd || res.foregroundCommand || res.paneTitle || res.commandRunning !== undefined) {
+        metadataEmitted = this.updateMetadata(runtime, {
           ...(res.cwd ? { cwd: res.cwd } : {}),
           ...(res.foregroundCommand ? { foregroundCommand: res.foregroundCommand } : {}),
           ...(res.paneTitle ? { paneTitle: res.paneTitle } : {}),
-        };
-        let runtimeStateChanged = false;
-        if (res.progress !== undefined) {
-          const nextProgress = normalizeMuxProgress(res.progress);
-          if (!sameTerminalProgress(runtime.progress, nextProgress)) {
-            runtime.progress = nextProgress;
-            runtimeStateChanged = true;
-          }
-        }
-        if (typeof res.passwordInput === 'boolean' && res.passwordInput !== Boolean(runtime.passwordInput)) {
-          runtime.passwordInput = res.passwordInput || undefined;
-          runtimeStateChanged = true;
-        }
-        let metadataEmitted = false;
-        if (res.cwd || res.foregroundCommand || res.paneTitle || res.commandRunning !== undefined) {
-          metadataEmitted = this.updateMetadata(runtime, {
-            ...(res.cwd ? { cwd: res.cwd } : {}),
-            ...(res.foregroundCommand ? { foregroundCommand: res.foregroundCommand } : {}),
-            ...(res.paneTitle ? { paneTitle: res.paneTitle } : {}),
-            ...(res.commandRunning !== undefined ? { commandRunning: res.commandRunning } : {}),
-          });
-        }
-        if (runtimeStateChanged && !metadataEmitted) {
-          const currentTerminal = this.deps.store.findTerminal(id);
-          if (currentTerminal && currentTerminal.state !== 'exited') {
-            this.emit(id, { type: 'state', terminal: this.viewerState(currentTerminal) });
-          }
-        }
-        for (const viewer of liveTargets) {
-          this.sendSnapshot(viewer, runtime, seed, res.seq, rawSeedBytes);
-        }
-        this.maybePauseMuxOutput(id);
-      }).catch(() => retry(targets));
-      return;
-    }
-
-    if (!runtime.control) { retry(targets); return; }
-    const line = (options.resume ? `refresh-client -A '${runtime.pane}:continue' ; ` : '') + seedLine(runtime.pane);
-    runtime.control.request(line, SEED_BLOCKS + (options.resume ? 1 : 0), all => {
-      if (this.deps.runtime.get(id) !== runtime) return;
-      options.resume?.();
-      this.flushOutput(id, runtime);
-      const blocks = all.slice(all.length - SEED_BLOCKS);
-      const seeds = new Map<boolean, Seed | undefined>();
-      const failed: Viewer[] = [];
-      let metadataSynced = false;
-      for (const viewer of targets) {
-        if (!current(viewer)) continue;
-        const history = viewer.protocol >= 3;
-        if (!seeds.has(history)) seeds.set(history, assembleSeed(blocks, runtime.modes, history));
-        const seed = seeds.get(history);
-        if (seed) {
-          if (!metadataSynced) {
-            metadataSynced = true;
-            this.updateMetadata(runtime, { cwd: seed.cwd, foregroundCommand: seed.foregroundCommand, paneTitle: seed.paneTitle });
-          }
-          this.sendSnapshot(viewer, runtime, seed);
-        } else failed.push(viewer);
+          ...(res.commandRunning !== undefined ? { commandRunning: res.commandRunning } : {}),
+        });
       }
-      retry(failed);
+      if (runtimeStateChanged && !metadataEmitted) {
+        const currentTerminal = this.deps.store.findTerminal(id);
+        if (currentTerminal && currentTerminal.state !== 'exited') {
+          this.emit(id, { type: 'state', terminal: this.viewerState(currentTerminal) });
+        }
+      }
+      for (const viewer of liveTargets) {
+        this.sendSnapshot(viewer, runtime, seed, res.seq, rawSeedBytes);
+      }
+      this.maybePauseMuxOutput(id);
     }).catch(() => retry(targets));
   }
 
@@ -373,120 +331,9 @@ export class TerminalStream {
     }).catch(() => undefined);
   }
 
-  async attach(info: TerminalInfo, project: Project): Promise<void> {
+  async attach(info: TerminalInfo): Promise<void> {
     if (this.deps.isShuttingDown() || this.deps.runtime.has(info.id)) return;
-    if (hostOf(info) === 'mux') {
-      await this.attachMux(info);
-      return;
-    }
-    await this.deps.assertTmuxVersion();
-    await this.deps.ensureModernServerOptions();
-    const name = terminalName(info.id);
-    await this.deps.tmux(['set-option', '-w', '-t', name, 'remain-on-exit', 'on', ';', 'set-hook', '-t', name, 'pane-died', `detach-client -s ${name}`, ...(await this.deps.paneFeatures().catch(() => false) ? appearanceCommands(info.id, info.appearance) : [])]);
-    const dead = await this.paneExitCode(info.id);
-    if (dead !== undefined) { await this.finishExit(info.id, dead); return; }
-    const size = this.deps.store.getTerminal(info.id);
-    const pane = (await this.deps.tmux([
-      'set-option', '-t', name, 'status', 'off',
-      ';', 'resize-window', '-t', name, '-x', String(size.cols), '-y', String(size.rows),
-      ';', 'display-message', '-p', '-t', name, '#{pane_id}',
-    ])).trim();
-    if (!/^%\d+$/.test(pane)) throw new AppError('TMUX_COMMAND_FAILED', 'tmux could not complete the terminal operation', 503);
-    if (this.deps.isShuttingDown() || this.deps.runtime.has(info.id)) return;
-    let ready = false;
-    let paused = false;
-    const isCurrentPane = (from: string) => from === pane && this.deps.runtime.get(info.id) === runtime;
-    const resumeCoverage = () => {
-      paused = false;
-      runtime.outputBacklogged = false;
-      setContinuousCoverage(runtime, ready);
-    };
-    const control: ControlClient = new ControlClient(this.deps.socketPath, name, {
-      output: (from, data) => { if (from === pane) this.queueOutput(info.id, runtime, data); },
-      receivedOutput: (from, ageMs) => {
-        if (!isCurrentPane(from)) return;
-        runtime.outputRevision += 1;
-        runtime.lastReceivedByteMono = performance.now();
-        runtime.lastReceivedByteAt = Date.now();
-        if (ageMs !== 0 && ready && !paused) {
-          runtime.outputBacklogged = true;
-          setContinuousCoverage(runtime, false);
-        }
-      },
-      ready: () => {
-        if (!isCurrentPane(pane)) return;
-        ready = true;
-        setContinuousCoverage(runtime, !paused);
-        // pane-died detaches existing clients only. A CLI can exit between the
-        // live check above and this client's attach, leaving a retained dead pane.
-        void control.command(`display-message -p -t '${pane}' '${PANE_EXIT_FORMAT}'`).then(lines => {
-          const code = parsePaneExitCode(lines.join('\n'));
-          if (code !== undefined && isCurrentPane(pane)) return this.finishExit(info.id, code, runtime);
-        }).catch(() => undefined);
-      },
-      resumed: from => { if (isCurrentPane(from)) resumeCoverage(); },
-      pause: from => {
-        if (!isCurrentPane(from)) return;
-        paused = true;
-        runtime.outputBacklogged = false;
-        runtime.continuousSinceMono = undefined;
-        const pauseRevision = ++runtime.coverageRevision;
-        // Older tmux versions can put %continue inside the refresh reply's block.
-        const resume = () => {
-          if (isCurrentPane(pane) && runtime.coverageRevision === pauseRevision) resumeCoverage();
-        };
-        this.flushOutput(info.id, runtime);
-        const viewers = [...this.deps.listeners.get(info.id) ?? []];
-        if (viewers.length) this.seedViewers(info.id, viewers, { resume });
-        else void control.request(`refresh-client -A '${pane}:continue'`, 1, resume).catch(() => undefined);
-      },
-      windowRenamed: renamed => {
-        if (this.deps.runtime.get(info.id) !== runtime || this.deps.isShuttingDown()) return;
-        const cleaned = renamed.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 200);
-        if (cleaned) this.updateMetadata(runtime, { paneTitle: cleaned });
-      },
-      exit: () => { void this.onAttachExit(info.id, runtime); },
-    }, {
-      cwd: existsSync(project.cwd) ? project.cwd : homedir(),
-      env: this.deps.tmuxProcessEnv(),
-    });
-    const now = Date.now();
-    const runtime: TerminalRuntime = {
-      terminalId: info.id,
-      host: 'tmux',
-      kind: info.kind,
-      ...this.behaviourOf(info),
-      control,
-      pane,
-      sequence: 0,
-      streamId: randomUUID(),
-      modes: new OuterTerminalState(),
-      paneTitle: info.kind === 'shell' ? size.paneTitle : settledPaneTitle(size.paneTitle),
-      output: new OutputTail(),
-      pending: [],
-      lastOutputAt: now,
-      outputRevision: 0,
-      outputBacklogged: false,
-      coverageRevision: 0,
-      attachedAt: now,
-      snapshotGeneration: 0,
-    };
-    this.deps.runtime.set(info.id, runtime);
-    const current = this.deps.store.getTerminal(info.id);
-    const updated = this.deps.store.updateTerminal(info.id, { state: 'running', ownerId: undefined, epoch: current.epoch + 1 });
-    this.reportLinkedTerminal(updated, true);
-    this.emit(info.id, { type: 'state', terminal: updated });
-    if (current.state === 'detached' || current.ownerId) this.deps.notifySessionInputAvailable(updated);
-    this.seedViewers(info.id, this.deps.listeners.get(info.id) ?? []);
-    if (!this.deps.listeners.has(info.id)) {
-      setTimeout(() => this.restoreBackgroundSize(info.id), BACKGROUND_RESIZE_DELAY_MS).unref?.();
-      this.scheduleIdleDetach(info.id);
-    }
-  }
-
-  private async attachMux(info: TerminalInfo): Promise<void> {
     const muxHost = this.deps.muxHost;
-    if (!muxHost) throw new AppError('MUX_UNAVAILABLE', 'riffet-mux host is not configured', 503);
     const status = await muxHost.status(info.id);
     if (!status) throw new AppError('MUX_STATUS_UNKNOWN', 'Terminal status could not be confirmed', 503);
     if (isMuxStatusDead(status)) {
@@ -615,8 +462,6 @@ export class TerminalStream {
           return;
         }
         if (evt.event === 'exit') {
-          // Legacy hosts synthesized SIGKILL on a reap timeout. Only hosts
-          // advertising explicit exit confirmation can vouch for this signal.
           if (evt.signal === 9 && status.exitConfirmed === undefined) return;
           const code = muxStatusExitCode({ exitCode: evt.exitCode, signal: evt.signal });
           if (!attachReady) {
@@ -649,10 +494,8 @@ export class TerminalStream {
       pane: status.paneId?.trim() || `mux:${terminalName(info.id)}`,
       sequence: 0,
       streamId: randomUUID(),
-      modes: new OuterTerminalState(),
       paneTitle: info.kind === 'shell' ? (statusTitle ?? size.paneTitle) : settledPaneTitle(statusTitle ?? size.paneTitle),
       output: new OutputTail(),
-      pending: [],
       pendingRaw: [],
       lastOutputAt: statusLastOutputAt && statusLastOutputAt > 0 ? statusLastOutputAt : now,
       ...(statusLastOutputAt && statusLastOutputAt > 0
@@ -744,13 +587,12 @@ export class TerminalStream {
   }
 
   private ensureMuxOutputSubscribed(id: string, runtime: TerminalRuntime): void {
-    const muxHost = this.deps.muxHost;
-    if (runtime.host !== 'mux' || !runtime.mux || !muxHost || runtime.muxSubscribed) return;
+    if (runtime.muxSubscribed) return;
     runtime.muxSubscribed = true;
     runtime.muxStreamMode = 'raw';
     runtime.muxPaceMs = undefined;
     setContinuousCoverage(runtime, true);
-    void muxHost.subscribe(runtime.mux, { wantSeed: false, streamMode: 'raw' }).catch(() => {
+    void this.deps.muxHost.subscribe(runtime.mux, { wantSeed: false, streamMode: 'raw' }).catch(() => {
       if (this.deps.runtime.get(id) === runtime) {
         runtime.muxSubscribed = false;
         runtime.muxStreamMode = undefined;
@@ -762,7 +604,7 @@ export class TerminalStream {
   }
 
   private backfillMuxOutputTail(id: string, runtime: TerminalRuntime): void {
-    if (runtime.host !== 'mux' || !this.deps.muxHost || runtime.output.length) return;
+    if (runtime.output.length) return;
     void this.deps.muxHost.readOutputTail(id).then(buf => {
       if (!buf.length || this.deps.runtime.get(id) !== runtime || runtime.output.length) return;
       const text = buf.toString('utf8');
@@ -776,25 +618,18 @@ export class TerminalStream {
   private maybePauseMuxOutput(id: string): void {
     if (this.deps.listeners.has(id) || this.deps.observers.has(id)) return;
     const runtime = this.deps.runtime.get(id);
-    if (!runtime || runtime.host !== 'mux' || !runtime.mux || !runtime.muxSubscribed) return;
+    if (!runtime || !runtime.muxSubscribed) return;
     runtime.muxSubscribed = false;
     runtime.muxStreamMode = undefined;
     runtime.muxPaceMs = undefined;
     runtime.muxDecoder = new TextDecoder('utf-8');
     runtime.muxUtf8Carry = undefined;
     setContinuousCoverage(runtime, false);
-    void this.deps.muxHost?.unsubscribe(runtime.mux);
+    void this.deps.muxHost.unsubscribe(runtime.mux);
   }
 
   private queueRawOutput(id: string, runtime: TerminalRuntime, seq: number, chunk: Buffer): void {
-    const queue = (runtime.pendingRaw ??= []);
-    if (queue.push({ seq, data: chunk }) === 1 && runtime.pending.length === 0) {
-      queueMicrotask(() => this.flushOutput(id, runtime));
-    }
-  }
-
-  private queueOutput(id: string, runtime: TerminalRuntime, data: string): void {
-    if (runtime.pending.push(data) === 1 && !(runtime.pendingRaw?.length)) {
+    if (runtime.pendingRaw.push({ seq, data: chunk }) === 1) {
       queueMicrotask(() => this.flushOutput(id, runtime));
     }
   }
@@ -802,37 +637,14 @@ export class TerminalStream {
   private flushOutput(id: string, runtime: TerminalRuntime, flushCarry = false): void {
     const rawChunks = runtime.pendingRaw;
     const hasCarryToFlush = flushCarry && Boolean(runtime.muxUtf8Carry?.length);
-    if (rawChunks?.length || hasCarryToFlush) {
-      const chunks = rawChunks?.length ? rawChunks.splice(0) : [];
-      if (this.deps.runtime.get(id) !== runtime || this.deps.isShuttingDown()) {
-        runtime.muxUtf8Carry = undefined;
-        return;
-      }
-      flushMuxOutput(id, runtime, chunks, flushCarry, this.deps.listeners.get(id), this.deps.observers,
-        viewer => this.seedViewers(id, [viewer]));
-      if (!runtime.pending.length) return;
+    if (!rawChunks.length && !hasCarryToFlush) return;
+    const chunks = rawChunks.length ? rawChunks.splice(0) : [];
+    if (this.deps.runtime.get(id) !== runtime || this.deps.isShuttingDown()) {
+      runtime.muxUtf8Carry = undefined;
+      return;
     }
-
-    if (!runtime.pending.length) return;
-    const data = runtime.pending.join('');
-    runtime.pending.length = 0;
-    if (this.deps.runtime.get(id) !== runtime || this.deps.isShuttingDown()) return;
-    runtime.lastOutputAt = Date.now();
-    runtime.sequence += 1;
-    runtime.output.append(data);
-    const prevCwd = runtime.modes.cwd;
-    const prevTitle = runtime.modes.paneTitle;
-    const prevRunning = runtime.modes.commandRunning;
-    runtime.modes.accept(data);
-    if (runtime.modes.cwd !== prevCwd || runtime.modes.paneTitle !== prevTitle || runtime.modes.commandRunning !== prevRunning) {
-      this.updateMetadata(runtime, {
-        ...(runtime.modes.cwd !== prevCwd ? { cwd: runtime.modes.cwd } : {}),
-        ...(runtime.modes.paneTitle !== prevTitle ? { paneTitle: runtime.modes.paneTitle } : {}),
-        ...(runtime.modes.commandRunning !== prevRunning ? { commandRunning: runtime.modes.commandRunning } : {}),
-      });
-    }
-    if (runtime.behaviour?.ready && !runtime.agentReady) runtime.agentReady = runtime.behaviour.ready(stripTerminalSequences(runtime.output.tail(16 * 1024)));
-    this.emit(id, { type: 'output', data, sequence: runtime.sequence, streamId: runtime.streamId }, runtime.muxLastSeq);
+    flushMuxOutput(id, runtime, chunks, flushCarry, this.deps.listeners.get(id), this.deps.observers,
+      viewer => this.seedViewers(id, [viewer]));
   }
 
   private async onAttachExit(id: string, runtime: TerminalRuntime): Promise<void> {
@@ -850,7 +662,7 @@ export class TerminalStream {
     if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
     if (dead !== undefined) { await this.finishExit(id, dead, runtime); return; }
     if (this.deps.runtime.get(id) === runtime) this.deps.runtime.delete(id);
-    const alive = await this.deps.hostFor(id).hasSession(id).catch(() => undefined);
+    const alive = await this.deps.host.hasSession(id).catch(() => undefined);
     if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
     if (alive !== false) {
       const info = this.deps.store.findTerminal(id);
@@ -863,7 +675,7 @@ export class TerminalStream {
         if (this.deps.isShuttingDown() || this.deps.stopping.has(id) || this.deps.runtime.has(id)) return;
         const latest = this.deps.store.findTerminal(id);
         if (!latest || latest.state === 'exited') return;
-        void this.attach(latest, this.deps.store.getProject(latest.projectId)).catch(() => undefined);
+        void this.attach(latest).catch(() => undefined);
       }, Math.min(REATTACH_DELAY_MS * 2 ** Math.max(0, failures - 1), REATTACH_MAX_DELAY_MS)).unref();
       return;
     }
@@ -871,9 +683,9 @@ export class TerminalStream {
     await this.finishExit(id, this.deps.store.getTerminal(id).exitCode, runtime);
   }
 
-  /** A retained dead pane is the authority; the outer client's exit status is unrelated. */
+  /** A retained dead pane is the authority; the outer connection's close status is unrelated. */
   paneExitCode(id: string): Promise<number | null | undefined> {
-    return this.deps.hostFor(id).paneExitCode(id);
+    return this.deps.host.paneExitCode(id);
   }
 
   finishExit(id: string, exitCode: number | null | undefined, runtime?: TerminalRuntime): Promise<void> {
@@ -890,27 +702,16 @@ export class TerminalStream {
     if (this.deps.isShuttingDown()) return;
     const info = this.deps.store.getTerminal(id);
     if (info.state === 'exited' || this.deps.stopping.has(id)) return;
-    const isMux = hostOf(info) === 'mux';
     const source = runtime ?? this.deps.runtime.get(id);
     if (source) this.flushOutput(id, source, true);
     const viewers = [...(this.deps.listeners.get(id) ?? [])];
     if (viewers.length) {
       const marker = { sequence: source?.sequence ?? 0, streamId: source?.streamId ?? randomUUID() };
-      if (isMux) {
-        const tailText = await this.deps.muxHost?.readText(id, 'styled', TERMINAL_SCROLLBACK_ROWS).catch(() => undefined);
-        if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
-        for (const viewer of viewers) {
-          if (tailText) this.sendSnapshot(viewer, marker, { data: '\u001bc' + tailText, cols: info.cols, rows: info.rows });
-          else if (source?.output.length) this.sendSnapshot(viewer, marker, { data: '\u001bc' + source.output.text(), cols: info.cols, rows: info.rows });
-        }
-      } else {
-        const seeds = await this.captureSeed(id, source?.modes ?? new OuterTerminalState());
-        if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
-        for (const viewer of viewers) {
-          const seed = viewer.protocol >= 3 ? seeds.full : seeds.screenOnly;
-          if (seed) this.sendSnapshot(viewer, marker, seed);
-          else if (source?.output.length) this.sendSnapshot(viewer, marker, { data: '\u001bc' + source.output.text(), cols: info.cols, rows: info.rows });
-        }
+      const tailText = await this.deps.muxHost.readText(id, 'styled', TERMINAL_SCROLLBACK_ROWS).catch(() => undefined);
+      if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
+      for (const viewer of viewers) {
+        if (tailText) this.sendSnapshot(viewer, marker, { data: '\u001bc' + tailText, cols: info.cols, rows: info.rows });
+        else if (source?.output.length) this.sendSnapshot(viewer, marker, { data: '\u001bc' + source.output.text(), cols: info.cols, rows: info.rows });
       }
     }
     const behaviour = source?.behaviour ?? this.deps.behaviourFor(info.kind, info.sessionId, isWarmupTerminal(info) ? warmupOf(info).backendId : undefined);
@@ -932,13 +733,11 @@ export class TerminalStream {
     this.emit(id, { type: 'exit', exitCode: exitCode ?? undefined });
     this.clearObservers(id);
     this.deps.onClearSurfaceWatchers?.(id);
-    await this.deps.hostFor(id).finalizeDead(id).catch(() => undefined);
+    await this.deps.host.finalizeDead(id).catch(() => undefined);
   }
 
   private async detectStartupError(id: string, behaviour: TerminalBehaviour, source?: TerminalRuntime): Promise<string | undefined> {
-    // The control stream only carries output emitted after attaching, so check the retained pane
-    // for readiness before interpreting stream text as a startup failure.
-    const captured = await this.deps.hostFor(id).captureText(id, 'joined', { scrollback: STARTUP_SCAN_LINES }).catch(() => undefined);
+    const captured = await this.deps.host.captureText(id, 'joined', { scrollback: STARTUP_SCAN_LINES }).catch(() => undefined);
     const paneText = captured?.trim() ? redactSensitiveText(stripTerminalSequences(captured)) : undefined;
     if (paneText && behaviour.ready?.(paneText)) return undefined;
     const streamText = source?.output.length ? redactSensitiveText(stripTerminalSequences(source.output.text())) : undefined;
@@ -971,16 +770,6 @@ export class TerminalStream {
     }, delay);
     timer.unref?.();
     this.deps.snapshotTimers.set(id, timer);
-  }
-
-  private async captureSeed(id: string, modes: OuterTerminalState): Promise<{ screenOnly?: Seed; full?: Seed }> {
-    try {
-      const blocks = await Promise.all(seedCommands(terminalName(id)).map(async tokens => {
-        const text = await this.deps.runTmux(tokens, 5000, undefined, HISTORY_CAPTURE_BYTES);
-        return (text === '' ? [] : text.replace(/\n$/, '').split('\n')).map(line => Buffer.from(line, 'utf8'));
-      }));
-      return { full: assembleSeed(blocks, modes, true), screenOnly: assembleSeed(blocks, modes, false) };
-    } catch { return {}; }
   }
 
   private updateMetadata(runtime: TerminalRuntime, { paneTitle, cwd, foregroundCommand, commandRunning }: { cwd?: string; foregroundCommand?: string; paneTitle?: string; commandRunning?: boolean }): boolean {

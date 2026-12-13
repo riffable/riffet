@@ -294,41 +294,31 @@ export function muxOriginLabel(info: Pick<MachineMuxInfo, 'origin' | 'bundled'> 
 }
 
 /**
- * Selects which terminal host to use for newly created terminals.
- * Honors `RIFFET_TERMINAL_BACKEND` (`tmux` | `mux`), otherwise prefers `mux` when a runnable
- * `riffet-mux` binary is available and falls back to `tmux`.
+ * Returns the active terminal host (`riffet-mux`).
  */
-export function preferredTerminalHost(env: NodeJS.ProcessEnv = process.env): TerminalHostKind {
-  const configured = env.RIFFET_TERMINAL_BACKEND?.trim().toLowerCase();
-  if (configured === 'tmux') return 'tmux';
-  if (configured === 'mux') return 'mux';
-  return muxExecutable(env) ? 'mux' : 'tmux';
+export function preferredTerminalHost(_env: NodeJS.ProcessEnv = process.env): TerminalHostKind {
+  return 'mux';
 }
 
 export interface TerminalHostSummary {
   host: TerminalHostKind;
-  forced?: TerminalHostKind;
   mux: MachineMuxInfo;
-  fallback: boolean;
   stale: boolean;
   sourceCheckout: boolean;
   fixHint?: string;
 }
 
 /** Concise runtime summary for startup logs and `riffet status`. */
-export async function probeTerminalHostSummary(env: NodeJS.ProcessEnv = process.env): Promise<TerminalHostSummary> {
-  const configured = env.RIFFET_TERMINAL_BACKEND?.trim().toLowerCase();
-  const forced: TerminalHostKind | undefined = configured === 'tmux' || configured === 'mux' ? configured : undefined;
-  const host = preferredTerminalHost(env);
+export async function probeTerminalHostSummary(_env: NodeJS.ProcessEnv = process.env): Promise<TerminalHostSummary> {
+  const host: TerminalHostKind = 'mux';
   const mux = await probeMux();
   const sourceCheckout = isMuxSourceCheckout();
-  const fallback = host === 'tmux' && forced !== 'tmux';
-  const stale = host === 'mux' && mux.status === 'ok' && Boolean(mux.stale);
+  const stale = mux.status === 'ok' && Boolean(mux.stale);
   let fixHint: string | undefined;
   if (stale) {
     fixHint = 'pnpm build:mux';
-  } else if (fallback || (forced === 'mux' && mux.status !== 'ok')) {
+  } else if (mux.status !== 'ok') {
     fixHint = sourceCheckout ? 'pnpm build:mux' : 'reinstall riffet or set RIFFET_MUX';
   }
-  return { host, ...(forced ? { forced } : {}), mux, fallback, stale, sourceCheckout, ...(fixHint ? { fixHint } : {}) };
+  return { host, mux, stale, sourceCheckout, ...(fixHint ? { fixHint } : {}) };
 }

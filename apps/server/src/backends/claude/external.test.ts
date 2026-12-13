@@ -75,13 +75,13 @@ it('attributes ownership via managed terminal process tree + procStart and keeps
     expect(ownedHolders.get(ID(11))).toBeUndefined();
     expect(ownedHolders.get(ID(12))).toMatchObject({ pid: process.pid, status: 'idle', ours: true });
 
-    // Without our terminal PID in paneProcesses, the mux child is external (ours absent), while legacy cw- still matches.
+    // Without our terminal PID in paneProcesses, both holders are external (ours absent; legacy cw- tmux matching was removed in P4).
     const externalHolders = await claudeHolders(root, {
       fresh: true,
       paneProcesses: async () => ({ panes: [] }),
     });
     expect(externalHolders.get(ID(10))).toEqual({ pid: childPid, status: 'busy' });
-    expect(externalHolders.get(ID(12))).toMatchObject({ pid: process.pid, ours: true });
+    expect(externalHolders.get(ID(12))).toEqual({ pid: process.pid, status: 'idle' });
   } finally {
     child.kill('SIGKILL');
   }

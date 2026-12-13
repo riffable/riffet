@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { SERVER_BUDGET, TERMINAL_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
 export type { MachineReport };
 import { type DoctorCheck, type DoctorStatus } from '@riffet/plugin-api';
-import { detectTailscale, resolveCliExecutable, tmuxTooOld } from '@riffet/plugin-api/kit';
+import { detectTailscale, resolveCliExecutable } from '@riffet/plugin-api/kit';
 import { CLAUDE_CLI_VERSIONS } from './backends/claude/index.js';
 import { codexFlavor, traexFlavor } from './backends/codex/flavors.js';
 import { DSH_CLI_VERSIONS } from './backends/dsh/settings.js';
@@ -18,8 +18,7 @@ import { cliCheck } from './backends/shared/cli-check.js';
 import { parseVersion, versionAtLeast, type CliVersionRange } from './backends/shared/cli-version.js';
 import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
-import { TMUX_MIN_VERSION } from './terminal/control.js';
-import { isMuxSourceCheckout, muxOriginLabel, preferredTerminalHost, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
+import { isMuxSourceCheckout, muxOriginLabel, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
 import { muxRequestOnce } from './terminal/mux-client.js';
 import type { MuxStatus } from './terminal/mux-host.js';
 import { listRiffetMuxDaemons } from './terminal/orphans.js';
@@ -246,31 +245,20 @@ export type DoctorMachineReport = MachineReport & {
 
 export async function machineReport(): Promise<DoctorMachineReport> {
   const cwd = process.cwd();
-  const [muxInfo, tmuxRun, tailscale] = await Promise.all([
+  const [muxInfo, tailscale] = await Promise.all([
     probeMux({ fresh: true, cwd }),
-    runProcess('tmux', ['-V'], { cwd, timeoutMs: 3000, maxOutputBytes: 16 * 1024 }),
     detectTailscale(cwd),
   ]);
   const minVersion = packageManifest()?.engines?.node?.replace(/^>=\s*/, '').trim();
-  const preferredHost = preferredTerminalHost();
   const muxOk = muxInfo.status === 'ok';
-  const tmuxOld = tmuxRun.code === 0 && tmuxTooOld(tmuxRun.stdout);
-  const tmuxOk = tmuxRun.code === 0 && !tmuxOld;
   const warnings: string[] = [];
-  if (preferredHost === 'tmux' || !muxOk) {
-    if (preferredHost === 'mux' && !muxOk && !tmuxOk) {
-      warnings.push(muxInfo.reason ?? (muxInfo.status === 'unsupported' ? 'riffet-mux is not supported on this platform.' : 'riffet-mux was not found or could not be started.'));
-    }
-    if (tmuxRun.code !== 0) {
-      warnings.push('tmux was not found or could not be started.');
-    } else if (tmuxOld) {
-      warnings.push(`${tmuxRun.stdout.trim().replace(/[\r\n]+/g, ' ').slice(0, 1000)} is too old: terminals need tmux ${TMUX_MIN_VERSION} or newer.`);
-    }
+  if (!muxOk) {
+    warnings.push(muxInfo.reason ?? (muxInfo.status === 'unsupported' ? 'riffet-mux is not supported on this platform.' : 'riffet-mux was not found or could not be started.'));
   }
   return {
     mux: muxOk,
     muxInfo,
-    tmux: tmuxOk,
+    tmux: false,
     node: { version: process.version, ...(minVersion ? { minVersion } : {}), ...(BUNDLED_NODE ? { bundled: true } : {}) },
     tailscale,
     warnings,
@@ -278,80 +266,35 @@ export async function machineReport(): Promise<DoctorMachineReport> {
   };
 }
 
-/** Terminal-host checks for the Runtime section: riffet-mux is preferred; legacy tmux only warns when draining or forced. */
+/** Terminal-host check for the Runtime section (`riffet-mux`). */
 export function runtimeTerminalChecks(input: {
   machine: DoctorMachineReport;
-  hasLegacyTmuxSocket?: boolean;
-  preferredHost?: 'tmux' | 'mux';
   sourceCheckout?: boolean;
 }): DoctorCheck[] {
   const muxInfo = input.machine.muxInfo;
   const muxOk = muxInfo ? muxInfo.status === 'ok' : Boolean(input.machine.mux);
-  const tmuxOk = input.machine.tmux;
-  const preferredHost = input.preferredHost ?? preferredTerminalHost();
   const sourceCheckout = input.sourceCheckout ?? isMuxSourceCheckout();
-  const forcedTmux = process.env.RIFFET_TERMINAL_BACKEND?.trim().toLowerCase() === 'tmux';
   const missingMuxFix = sourceCheckout
     ? 'Run `pnpm build:mux` to build or download riffet-mux, or set RIFFET_MUX.'
     : 'Reinstall Riffet with bundled riffet-mux binaries, or set RIFFET_MUX.';
-  const checks: DoctorCheck[] = [];
 
-  if (muxInfo || input.machine.mux !== undefined) {
-    if (muxOk) {
-      const origin = muxOriginLabel(muxInfo);
-      const muxDetail = [muxInfo?.version ?? 'available', origin].filter(Boolean).join(' · ');
-      if (muxInfo?.stale) {
-        checks.push({
-          id: 'mux',
-          label: 'riffet-mux',
-          status: 'warn',
-          detail: `${muxDetail} (stale: crates/riffet-mux/ changed since this binary was built)`,
-          fix: 'Run `pnpm build:mux` to rebuild riffet-mux from the updated source.',
-        });
-      } else {
-        checks.push({ id: 'mux', label: 'riffet-mux', status: 'ok', detail: muxDetail });
-      }
-    } else {
-      const reason = muxInfo?.reason ?? (muxInfo?.status === 'unsupported' ? 'not supported on this platform' : 'not found');
-      checks.push(tmuxOk
-        ? { id: 'mux', label: 'riffet-mux', status: 'warn', detail: `${reason}; falling back to tmux`, fix: missingMuxFix }
-        : { id: 'mux', label: 'riffet-mux', status: 'fail', detail: reason, fix: missingMuxFix });
-    }
-  }
-
-  if (tmuxOk) {
-    const tmuxDetail = forcedTmux
-      ? 'available (forced via RIFFET_TERMINAL_BACKEND=tmux)'
-      : muxOk && preferredHost === 'mux'
-        ? 'available (legacy fallback)'
-        : 'available';
-    checks.push({ id: 'tmux', label: 'tmux', status: 'ok', detail: tmuxDetail });
-  } else if (muxOk && preferredHost === 'mux') {
-    if (input.hasLegacyTmuxSocket) {
-      checks.push({
-        id: 'tmux',
-        label: 'tmux',
+  if (muxOk) {
+    const origin = muxOriginLabel(muxInfo);
+    const muxDetail = [muxInfo?.version ?? 'available', origin].filter(Boolean).join(' · ');
+    if (muxInfo?.stale) {
+      return [{
+        id: 'mux',
+        label: 'riffet-mux',
         status: 'warn',
-        detail: 'not available; legacy tmux sessions may still be draining',
-      });
-    } else {
-      checks.push({
-        id: 'tmux',
-        label: 'tmux',
-        status: 'ok',
-        detail: 'not installed (optional; riffet-mux is active)',
-      });
+        detail: `${muxDetail} (stale: crates/riffet-mux/ changed since this binary was built)`,
+        fix: 'Run `pnpm build:mux` to rebuild riffet-mux from the updated source.',
+      }];
     }
-  } else {
-    checks.push({
-      id: 'tmux',
-      label: 'tmux',
-      status: 'fail',
-      detail: input.machine.warnings.find(warning => warning.includes('too old')) ?? `not found or could not be started; legacy tmux fallback needs tmux ${TMUX_MIN_VERSION}+`,
-    });
+    return [{ id: 'mux', label: 'riffet-mux', status: 'ok', detail: muxDetail }];
   }
 
-  return checks;
+  const reason = muxInfo?.reason ?? (muxInfo?.status === 'unsupported' ? 'not supported on this platform' : 'not found');
+  return [{ id: 'mux', label: 'riffet-mux', status: 'fail', detail: reason, fix: missingMuxFix }];
 }
 
 export interface InspectedMuxDaemon {
@@ -584,7 +527,6 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   });
   const terminalChecks = runtimeTerminalChecks({
     machine: input.machine,
-    hasLegacyTmuxSocket: existsSync(join(input.stateDir, 'tmux.sock')),
   });
   const processTable = await snapshot();
   const [daemonChecks, taskHostChecks] = processTable

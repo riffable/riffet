@@ -289,7 +289,7 @@ server.listen(listen.slice('unix://'.length));
       terminal: {
         hasViewer: () => false,
         paneActivity: async () => new Map(),
-        paneProcesses: async () => ({ serverPid: 4242, panes: [] }),
+        paneProcesses: async () => ({ panes: [], muxMissingIds: [terminalId] }),
         paneText: async () => undefined,
         reapStraySessions: async () => [],
         stop: async (id: string) => { stopped.push(id); store.updateTerminal(id, { state: 'exited' }); },

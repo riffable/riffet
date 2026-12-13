@@ -291,7 +291,7 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
 
 function formatSuiteSummaryTable(report: TckSuiteReport): string {
   const lines: string[] = [
-    `\nBackend: ${report.backendId} (Tier ${report.tier}, mode=${report.mode}, version=${report.cliVersion ?? 'unknown'}, leakedTmux=${report.leakedTmux})`,
+    `\nBackend: ${report.backendId} (Tier ${report.tier}, mode=${report.mode}, version=${report.cliVersion ?? 'unknown'}, leakedMux=${report.leakedMux})`,
   ];
   const headers = ['Scenario', 'Status', 'Duration', 'Note'];
   const rows = report.results.map(r => [
@@ -319,11 +319,11 @@ function vocabularyDiff(report: TckSuiteReport) {
 
 /**
  * Merges a passing run into compat-manifest.json and moves the declared `testedThrough` with it. A run with a
- * failed scenario or a leaked tmux server is not recorded: the manifest only lists versions that work.
+ * failed scenario or a leaked `riffet-mux` daemon is not recorded: the manifest only lists versions that work.
  */
 function recordReport(report: TckSuiteReport): boolean {
-  if (report.summary.fail > 0 || report.leakedTmux || !report.cliVersion) {
-    console.log(`Not recorded: "${report.backendId}" ${report.cliVersion ?? '(unknown version)'} ${report.leakedTmux ? 'leaked a tmux server' : 'has failed scenarios'}.`);
+  if (report.summary.fail > 0 || report.leakedMux || !report.cliVersion) {
+    console.log(`Not recorded: "${report.backendId}" ${report.cliVersion ?? '(unknown version)'} ${report.leakedMux ? 'leaked a riffet-mux daemon' : 'has failed scenarios'}.`);
     return false;
   }
   const scenarios: Partial<Record<ScenarioId, ScenarioVerdict>> = {};
@@ -361,7 +361,7 @@ function reportMarkdown(report: TckSuiteReport): string {
   return [
     `### ${report.backendId} ${report.cliVersion ?? '(unknown version)'}`,
     '',
-    `${report.os}, ${report.mode}: ${counts}${report.leakedTmux ? '; leaked a tmux server' : ''}`,
+    `${report.os}, ${report.mode}: ${counts}${report.leakedMux ? '; leaked a riffet-mux daemon' : ''}`,
     ...failed.length ? ['', '| Scenario | Note |', '|---|---|', ...failed.map(({ id, verdict }) => `| \`${id}\` | ${redactString(verdict.note ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').slice(0, 200)} |`)] : [],
     ...diff.added.length || diff.missing.length ? ['', `Vocabulary: added ${diff.added.map(token => `\`${token}\``).join(' ') || 'none'}; missing ${diff.missing.map(token => `\`${token}\``).join(' ') || 'none'}`] : [],
     '',
@@ -424,7 +424,7 @@ async function cmdRun(args: string[]): Promise<number> {
     reports.push(report);
     console.log(formatSuiteSummaryTable(report));
 
-    if (report.summary.fail > 0 || report.leakedTmux) {
+    if (report.summary.fail > 0 || report.leakedMux) {
       hasFailures = true;
     }
 

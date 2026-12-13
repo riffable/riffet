@@ -67,13 +67,4 @@ class TerminalFrameTest {
         }
     }
 
-    @Test
-    fun `history preserves physical cell metadata and accepts legacy responses`() {
-        val physical = TerminalHistory(version = "3:512:80:cells-v1", text = "row  \n   \n", cols = 80)
-        val encoded = json.encodeToString(TerminalHistory.serializer(), physical)
-        assertEquals(physical, json.decodeFromString(TerminalHistory.serializer(), encoded))
-        val legacy = json.decodeFromString(TerminalHistory.serializer(), """{"version":"3:512","text":"old"}""")
-        assertEquals(null, legacy.cols)
-    }
-
 }

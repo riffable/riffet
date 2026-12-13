@@ -10,7 +10,7 @@ import { isWarmupTerminal } from '../terminal/service.js';
 import { isAgentTerminal } from '../terminal/kinds.js';
 import { probeMux } from '../terminal/mux-bin.js';
 import type { MuxPaneProcess } from '../terminal/mux-host.js';
-import type { MuxDaemonProcess, TmuxServerProcess } from '../terminal/orphans.js';
+import type { MuxDaemonProcess } from '../terminal/orphans.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { NativeAppServerRuntime } from '../backends/types.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
@@ -18,7 +18,7 @@ import { appServerCredentialDirs, sweepWorkbenchAppServers, type WorkbenchAppSer
 import { appServerOwner } from '../backends/shared/codex-app-server.js';
 import { agentMemoryBreakdown, memoryPressure, type AgentProcessRoots, type MemoryPressure } from './agent-processes.js';
 
-/** A tmux session with no record behind it is this old before it counts as stray: creating one saves its record after. */
+/** A `riffet-mux` host with no record behind it is this old before it counts as stray: creating one saves its record after. */
 const ORPHAN_GRACE_MS = AGENT_PROCESS_BUDGET.orphanGraceMinutes * 60_000;
 const TICK_MS = AGENT_PROCESS_BUDGET.passMinutes * 60_000;
 const FIRST_TICK_MS = 2 * 60_000;
@@ -40,8 +40,8 @@ export interface AgentReclaimDeps {
   memory?: (roots: ReadonlyMap<string, AgentProcessRoots>) => Promise<Map<string, number>>;
   /** `memoryPressure` when absent. */
   pressure?: () => Promise<MemoryPressure>;
-  /** Ends unreachable tmux servers and `riffet-mux` daemons of other instances; not run when absent. */
-  sweepOrphans?: (table: ProcessSnapshot) => Promise<Array<TmuxServerProcess | MuxDaemonProcess>>;
+  /** Ends unreachable `riffet-mux` daemons of other instances; not run when absent. */
+  sweepOrphans?: (table: ProcessSnapshot) => Promise<MuxDaemonProcess[]>;
   /** Expected `riffet-mux` build hash for stale-daemon detection; `probeMux()` when absent. */
   muxBuildHash?: () => Promise<string | undefined>;
 }
@@ -165,11 +165,10 @@ export class AgentReclaimer {
     const sweep = table ? await sweepWorkbenchAppServers({ ...(owner ? { owner } : {}), bound, archived: bindings(all.filter(archived)) }, appServerCredentialDirs(), table)
       : { stopped: [], live: [], removedArtifacts: 0 };
     if (sweep.stopped.length || sweep.removedArtifacts) this.deps.log('swept unreachable app-servers', { stopped: sweep.stopped.map(server => server.pgid), removedArtifacts: sweep.removedArtifacts });
-    await this.deps.terminal.claimServer?.();
     const strays = await this.deps.terminal.reapStraySessions(ORPHAN_GRACE_MS, now);
     if (strays.length) this.deps.log('reaped stray terminal sessions', { sessions: strays });
     const orphans = table?.complete ? await this.deps.sweepOrphans?.(table).catch(() => []) ?? [] : [];
-    if (orphans.length) this.deps.log('ended unreachable tmux servers', { servers: orphans.map(server => ({ pid: server.pid, socket: server.socket })) });
+    if (orphans.length) this.deps.log('ended unreachable riffet-mux daemons', { daemons: orphans.map(daemon => ({ pid: daemon.pid, socket: daemon.socket })) });
     // Archiving through the API stops the CLI; any other path (an attempt discarded, say) leaves it to this.
     const stale: string[] = [];
     for (const session of all) {
@@ -198,13 +197,7 @@ export class AgentReclaimer {
       if (!terminal && !appServer) continue;
       const record = this.record(session.id);
       if (this.subscribed(session, terminal, runtime)) this.touch(record, now);
-      const paneMissing = Boolean(
-        terminal && (
-          terminal.host === 'mux'
-            ? muxMissing.has(terminal.id) && !panePids.has(terminal.id)
-            : panes.serverPid !== undefined && !panePids.has(terminal.id) && !drawn.has(terminal.id)
-        ),
-      );
+      const paneMissing = Boolean(terminal && muxMissing.has(terminal.id) && !panePids.has(terminal.id));
       const screen = terminal ? (paneMissing ? 'same' : await this.observe(record, terminal.id, drawn.get(terminal.id), now)) : 'same';
       const lastUsed = Math.max(Date.parse(session.lastActivityAt ?? session.createdAt) || 0, record.lastUsedAt, terminal ? Date.parse(terminal.createdAt) || 0 : 0, appServer?.lastUsedAt ?? 0);
       live.push({ session, ...(terminal ? { terminal } : {}), ...(appServer ? { appServer } : {}), lastUsed, retainedBy: this.retention(session, terminal, screen, now, runtime), rssBytes: 0, ...(paneMissing ? { paneMissing: true } : {}) });

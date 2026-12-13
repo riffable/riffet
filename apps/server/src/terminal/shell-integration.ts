@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 export interface ShellLaunchSpec {
   command: string;
   args: string[];
-  tmuxEnv?: Record<string, string>;
+  env?: Record<string, string>;
 }
 
 const SKIP_INTEGRATION_ARGS = new Set(['-c', '--norc', '--noprofile', '--rcfile', '-f', '--no-rcs', '--no-config']);
@@ -28,12 +28,12 @@ export function prepareShellLaunch(stateDir: string, spec: ShellLaunchSpec, enab
       '.zshrc': ZSH_RC_SCRIPT,
       '.zlogin': ZSH_LOGIN_SCRIPT,
     });
-    const origZdotdir = spec.tmuxEnv?.ZDOTDIR ?? process.env.ZDOTDIR ?? '';
+    const origZdotdir = spec.env?.ZDOTDIR ?? process.env.ZDOTDIR ?? '';
     return {
       command: spec.command,
       args: spec.args,
-      tmuxEnv: {
-        ...spec.tmuxEnv,
+      env: {
+        ...spec.env,
         ZDOTDIR: zshDir,
         RIFFET_ZSH_DIR: zshDir,
         RIFFET_ORIG_ZDOTDIR: origZdotdir,
@@ -51,8 +51,8 @@ export function prepareShellLaunch(stateDir: string, spec: ShellLaunchSpec, enab
     return {
       command: spec.command,
       args: ['--rcfile', rcPath, '-i', ...filteredArgs],
-      tmuxEnv: {
-        ...spec.tmuxEnv,
+      env: {
+        ...spec.env,
         RIFFET_SHELL_INTEGRATION: '1',
       },
     };
@@ -61,12 +61,12 @@ export function prepareShellLaunch(stateDir: string, spec: ShellLaunchSpec, enab
     const fishDataDir = join(root, 'fish');
     const vendorDir = join(fishDataDir, 'fish', 'vendor_conf.d');
     ensureFiles(vendorDir, { 'riffet-shell-integration.fish': FISH_CONF_SCRIPT });
-    const existingDataDirs = spec.tmuxEnv?.XDG_DATA_DIRS ?? process.env.XDG_DATA_DIRS ?? '/usr/local/share:/usr/share';
+    const existingDataDirs = spec.env?.XDG_DATA_DIRS ?? process.env.XDG_DATA_DIRS ?? '/usr/local/share:/usr/share';
     return {
       command: spec.command,
       args: spec.args,
-      tmuxEnv: {
-        ...spec.tmuxEnv,
+      env: {
+        ...spec.env,
         XDG_DATA_DIRS: `${fishDataDir}:${existingDataDirs}`,
         RIFFET_SHELL_INTEGRATION: '1',
       },

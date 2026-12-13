@@ -14,7 +14,7 @@
     "node": ">=22.21.0"
   },
   "scripts": {
-    "dev": "node scripts/build-process.mjs && tsx apps/server/src/cli.ts serve --dev --port 4317",
+    "dev": "node scripts/build-process.mjs && node scripts/build-mux.mjs && tsx apps/server/src/cli.ts serve --dev --port 4317",
     "dev:web": "vite --config apps/web/vite.config.ts",
     "build": "node scripts/build-info.mjs --build",
     "build:mux": "node scripts/build-mux.mjs",

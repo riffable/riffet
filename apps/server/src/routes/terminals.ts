@@ -4,7 +4,7 @@ import { isNativeBackendId } from '../backends/registry.js';
 import type { FastifyInstance } from 'fastify';
 import { AppError, requireString } from '../errors.js';
 import {
-  TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, TERMINAL_NO_REPLIES_PROTOCOL, TERMINAL_SCROLLBACK_ROWS,
+  TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, TERMINAL_NO_REPLIES_PROTOCOL, TERMINAL_PROTOCOL, TERMINAL_SCROLLBACK_ROWS,
   type TerminalClientMessage, type TerminalServerMessage,
 } from '../../../../packages/contracts/src/index.js';
 import { revisionedList } from './params.js';
@@ -69,7 +69,6 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
     return terminal.setAppearance(current.id,appearance);
   });
   app.post<{Params:{id:string};Body:{clientId:string;takeover?:boolean}}>('/api/terminals/:id/claim',async(request)=>terminal.claim(request.params.id,requireString(request.body?.clientId,'clientId',200),Boolean(request.body.takeover)));
-  app.get<{Params:{id:string};Querystring:{known?:string;mode?:string}}>('/api/terminals/:id/history',async(request)=>terminal.history(request.params.id,typeof request.query.known==='string'?request.query.known:undefined,request.query.mode==='tail'));
   app.get<{Params:{id:string};Querystring:{startRow?:string;rowCount?:string;mode?:string;screen?:string;unwrap?:string;trim?:string}}>('/api/terminals/:id/scrollback',async(request)=>{
     const startRow=request.query.startRow!==undefined?parseQueryInt(request.query.startRow,'startRow',0):0;
     const rowCount=request.query.rowCount!==undefined?Math.min(parseQueryInt(request.query.rowCount,'rowCount',0),5000):200;
@@ -122,9 +121,9 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
       if(socket.readyState===1)socket.send(JSON.stringify({type:'error',code:e.code??'TERMINAL_ERROR',message:e.message,...(requestType?{request:requestType}:{})} satisfies TerminalServerMessage));
     };
     const rawProtocol=Number(request.query.protocol);
-    const protocol=Number.isInteger(rawProtocol)&&rawProtocol>=1
+    const protocol=Number.isInteger(rawProtocol)&&rawProtocol>=TERMINAL_PROTOCOL
       ? Math.min(rawProtocol,TERMINAL_NO_REPLIES_PROTOCOL)
-      : 1;
+      : TERMINAL_PROTOCOL;
     const binaryProtocol=protocol>=TERMINAL_BINARY_PROTOCOL;
     const streamMode:'raw'|'sync_paced'=request.query.streamMode==='sync_paced'?'sync_paced':'raw';
     const rawPaceMs=typeof request.query.paceMs==='string'&&request.query.paceMs.trim()!==''?Number(request.query.paceMs):undefined;
@@ -153,7 +152,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
       if(socket.readyState!==1)return false;
       // Protocol 3+ sheds a viewer that stops reading by reseeding it (see TerminalService.subscribe);
       // this is only the bound on what a stalled socket may hold, since each reseed queues a snapshot.
-      if(socket.bufferedAmount>(protocol>=3?TERMINAL_SOCKET_BUFFER_LIMIT:4*1024*1024)){socket.close(1013,'Terminal output exceeded this connection buffer; reconnect to restore the screen');return false;}
+      if(socket.bufferedAmount>TERMINAL_SOCKET_BUFFER_LIMIT){socket.close(1013,'Terminal output exceeded this connection buffer; reconnect to restore the screen');return false;}
       return true;
     };
     const unsubscribe=terminal.subscribe(id,event=>{
@@ -162,10 +161,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
         if(event.type==='output'){socket.send(encodeOutputFrame(event.sequence,event.streamId??'',event.data));return;}
         if(event.type==='snapshot'){socket.send(encodeSnapshotFrame(event.sequence,event.cols,event.rows,event.streamId,event.data));return;}
       }
-      const outbound=protocol===1
-        ? (event.type==='snapshot'?{type:'output',data:event.data}:event.type==='exit'?{type:'exit',exitCode:event.exitCode??-1}:event)
-        : event;
-      socket.send(JSON.stringify(outbound));
+      socket.send(JSON.stringify(event));
     },{
       protocol,
       streamMode,

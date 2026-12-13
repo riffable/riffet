@@ -6,7 +6,7 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { TerminalLaunchEnv } from '../terminal/service.js';
-import { invalidateMuxProbe, preferredTerminalHost, probeMux } from '../terminal/mux-bin.js';
+import { invalidateMuxProbe, probeMux } from '../terminal/mux-bin.js';
 import { fixedProtocolMessage, type NativeProfileSettingsRules, sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
 import { piProviderModels } from './pi/provider.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
@@ -543,15 +543,9 @@ export class BackendCatalog {
   ): Promise<string | undefined> {
     if (cliMissing) return undefined;
     if (capabilities.supportsTerminal !== true && capabilities.requiresLiveTerminal !== true) return undefined;
-    const explicitBackend = process.env.RIFFET_TERMINAL_BACKEND?.trim().toLowerCase();
-    if (preferredTerminalHost() === 'mux') {
-      const mux = await probeMux({ fresh });
-      if (mux.status === 'ok') return undefined;
-      if (explicitBackend === 'mux') {
-        return `${driver.label} requires riffet-mux when RIFFET_TERMINAL_BACKEND=mux${mux.reason ? ` (${mux.reason})` : ''}.`;
-      }
-    }
-    return undefined;
+    const mux = await probeMux({ fresh });
+    if (mux.status === 'ok') return undefined;
+    return `${driver.label} requires riffet-mux${mux.reason ? ` (${mux.reason})` : ''}.`;
   }
 
   async availableBackendIds(): Promise<NativeBackendId[]> {

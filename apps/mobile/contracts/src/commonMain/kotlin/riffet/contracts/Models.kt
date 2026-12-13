@@ -639,20 +639,6 @@ data class TerminalInfo(
     val commandRunning: Boolean? = null,
 )
 
-/**
- * `GET /api/terminals/:id/history`: the pane's ANSI scrollback. `cells-v1` versions preserve
- * physical rows and trailing cells at [cols]; older versions contain joined lines. [text] is
- * absent when [version] equals the `known` version the request named. With `mode=tail` and [append]
- * true, [text] holds only the lines added after `known`.
- */
-@Serializable
-data class TerminalHistory(
-    val version: String,
-    val text: String? = null,
-    val append: Boolean? = null,
-    val cols: Long? = null,
-)
-
 /** A provider-reported context meter; compaction budgets are distinct from model input windows. */
 @Serializable
 data class NativeContext(

@@ -14,7 +14,7 @@ const EMPTY_PROFILES: TerminalProfile[] = [];
 
 /**
  * The folder the shell is in. A prompt's own title (`user@host: ~/path`) repeats on every tab, so it
- * only reaches the tooltip; tmux's foreground command is read once per attach and goes stale.
+ * only reaches the tooltip; riffet-mux's foreground command is read once per attach and goes stale.
  */
 export function shellTabLabel(terminal: TerminalInfo): string {
   const folder = terminal.cwd?.replace(/\/+$/, '').split('/').pop();

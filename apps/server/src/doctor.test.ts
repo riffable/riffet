@@ -138,9 +138,9 @@ describe('doctor', () => {
     expect(cliVersionStatus({ testedThrough: '2026.10.01' }, '2026.10.02-a1b2c3d')).toBe('untested');
   });
 
-  it('prefers riffet-mux over tmux in Runtime checks and only fails when both are unavailable', () => {
+  it('checks riffet-mux availability and staleness in Runtime checks', () => {
     const base: DoctorMachineReport = {
-      tmux: false,
+      mux: true,
       tailscale: { present: false, message: 'not found' },
       warnings: [],
       checkedAt: '2026-12-10T00:00:00.000Z',
@@ -148,44 +148,16 @@ describe('doctor', () => {
 
     const muxActive = runtimeTerminalChecks({
       machine: { ...base, mux: true, muxInfo: { status: 'ok', version: '0.1.0', bundled: true } },
-      hasLegacyTmuxSocket: false,
-      preferredHost: 'mux',
     });
+    expect(muxActive).toHaveLength(1);
     expect(muxActive.find(check => check.id === 'mux')).toMatchObject({ status: 'ok', detail: '0.1.0 · bundled' });
-    expect(muxActive.find(check => check.id === 'tmux')).toMatchObject({ status: 'ok' });
-
-    const muxWithLegacySock = runtimeTerminalChecks({
-      machine: { ...base, mux: true, muxInfo: { status: 'ok', version: '0.1.0' } },
-      hasLegacyTmuxSocket: true,
-      preferredHost: 'mux',
-    });
-    expect(muxWithLegacySock.find(check => check.id === 'mux')?.status).toBe('ok');
-    expect(muxWithLegacySock.find(check => check.id === 'tmux')?.status).toBe('warn');
-
-    const fallbackToTmux = runtimeTerminalChecks({
-      machine: {
-        ...base,
-        mux: false,
-        muxInfo: { status: 'missing', reason: 'riffet-mux binary not found' },
-        tmux: true,
-      },
-      preferredHost: 'mux',
-      sourceCheckout: true,
-    });
-    expect(fallbackToTmux.find(check => check.id === 'mux')).toMatchObject({
-      status: 'warn',
-      fix: 'Run `pnpm build:mux` to build or download riffet-mux, or set RIFFET_MUX.',
-    });
-    expect(fallbackToTmux.find(check => check.id === 'tmux')?.status).toBe('ok');
 
     const staleMux = runtimeTerminalChecks({
       machine: {
         ...base,
         mux: true,
         muxInfo: { status: 'ok', version: '0.1.0', origin: 'source', stale: true },
-        tmux: true,
       },
-      preferredHost: 'mux',
       sourceCheckout: true,
     });
     expect(staleMux.find(check => check.id === 'mux')).toMatchObject({
@@ -193,16 +165,23 @@ describe('doctor', () => {
       fix: 'Run `pnpm build:mux` to rebuild riffet-mux from the updated source.',
     });
 
-    const bothMissing = runtimeTerminalChecks({
+    const missingInCheckout = runtimeTerminalChecks({
       machine: { ...base, mux: false, muxInfo: { status: 'missing', reason: 'riffet-mux binary not found' } },
-      preferredHost: 'mux',
+      sourceCheckout: true,
+    });
+    expect(missingInCheckout.find(check => check.id === 'mux')).toMatchObject({
+      status: 'fail',
+      fix: 'Run `pnpm build:mux` to build or download riffet-mux, or set RIFFET_MUX.',
+    });
+
+    const missingPackaged = runtimeTerminalChecks({
+      machine: { ...base, mux: false, muxInfo: { status: 'missing', reason: 'riffet-mux binary not found' } },
       sourceCheckout: false,
     });
-    expect(bothMissing.find(check => check.id === 'mux')).toMatchObject({
+    expect(missingPackaged.find(check => check.id === 'mux')).toMatchObject({
       status: 'fail',
       fix: 'Reinstall Riffet with bundled riffet-mux binaries, or set RIFFET_MUX.',
     });
-    expect(bothMissing.find(check => check.id === 'tmux')?.status).toBe('fail');
   });
 
   it('reports ok, stale, missing task host, and unavailable native queries in runtimeProcessCheck', () => {

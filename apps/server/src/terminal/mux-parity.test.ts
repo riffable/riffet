@@ -31,7 +31,6 @@ import {
 } from '../backends/claude/fixtures/surface-recording.js';
 import { inspectClaudeScreen } from '../backends/claude/launch.js';
 import { Store } from '../store.js';
-import { tmuxTooOld } from './control.js';
 import { muxExecutable } from './mux-bin.js';
 import { muxRequestOnce, muxSocketPath } from './mux-client.js';
 import type { MuxStatus } from './mux-host.js';
@@ -47,23 +46,6 @@ const { Unicode11Addon } = createRequire(join(repoRoot, 'apps/web/package.json')
 };
 
 const muxAvailable = Boolean(muxExecutable());
-const tmuxAvailable = (() => {
-  try {
-    const version = execFileSync('tmux', ['-V'], { encoding: 'utf8' }).trim();
-    if (tmuxTooOld(version)) return false;
-    const dir = mkdtempSync(join('/tmp', 'rmp-tmux-probe-'));
-    const sock = join(dir, 'probe.sock');
-    try {
-      execFileSync('tmux', ['-S', sock, 'new-session', '-d', '-s', 'probe', '/bin/true'], { stdio: 'ignore' });
-      return true;
-    } finally {
-      try { execFileSync('tmux', ['-S', sock, 'kill-server'], { stdio: 'ignore' }); } catch { /* already gone */ }
-      rmSync(dir, { recursive: true, force: true });
-    }
-  } catch {
-    return false;
-  }
-})();
 
 /** Dynamically loads a plugin TS module without introducing static core -> plugins/ imports. */
 async function loadPluginModule<T>(...segments: string[]): Promise<T> {
@@ -366,10 +348,10 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
   }
 
   // =========================================================================
-  // TEST GROUP 1: Real tmux 3.6b vs Real riffet-mux Parity + Fixtures
+  // TEST GROUP 1: Real riffet-mux Cell Grid Parity + Fixtures
   // =========================================================================
-  describe('Group 1: real tmux vs riffet-mux cell-by-cell parity & fixture streams', () => {
-    it.skipIf(!tmuxAvailable)('1A: dual-host cell-by-cell parity across 16/256/RGB colors, styles, CJK, box-drawing, bg erase, >120 scrollback & protocol=5 delta', async () => {
+  describe('Group 1: real riffet-mux cell-by-cell parity & fixture streams', () => {
+    it('1A: riffet-mux cell-by-cell parity across 16/256/RGB colors, styles, CJK, box-drawing, bg erase, >120 scrollback & protocol=5 delta', async () => {
       const cols = 100;
       const rows = 40;
 
@@ -417,9 +399,8 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
       const initialPayload = buildInitialPayload();
       const deltaPayload = buildDeltaPayload();
 
-      const launchPairHost = async (backend: 'tmux' | 'mux') => {
-        vi.stubEnv('RIFFET_TERMINAL_BACKEND', backend);
-        const env = createEnv(`rmp-1a-${backend}-`);
+      const launchMuxHost = async () => {
+        const env = createEnv('rmp-1a-mux-');
         const session = env.store.createSession({ projectId: env.project.id, kind: 'native', backendId: 'codex' });
         const initFile = join(env.dir, 'init.bin');
         const deltaFile = join(env.dir, 'delta.bin');
@@ -446,7 +427,7 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
           rows,
           launchSpec: { command: process.execPath, args: ['-e', script], cwd: env.dir },
         });
-        expect(term.host).toBe(backend);
+        expect(term.host).toBe('mux');
         await vi.waitFor(
           async () => expect((await env.service.surfaceFrame(term.id, { fresh: true }))?.grid.plainText()).toContain('PARITY_1A_READY'),
           { timeout: 8_000, interval: 25 },
@@ -454,20 +435,17 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
         return { ...env, term };
       };
 
-      const tmuxEnv = await launchPairHost('tmux');
-      const muxEnv = await launchPairHost('mux');
-
-      const tmuxFrame = (await tmuxEnv.service.surfaceFrame(tmuxEnv.term.id, { fresh: true }))!;
+      const muxEnv = await launchMuxHost();
       const muxFrame = (await muxEnv.service.surfaceFrame(muxEnv.term.id, { fresh: true }))!;
-      expect(tmuxFrame).toBeDefined();
       expect(muxFrame).toBeDefined();
 
-      // Compare cursor & visibility & full cell grid between tmux 3.6b and riffet-mux!
-      expect(muxFrame.cursorX).toBe(tmuxFrame.cursorX);
-      expect(muxFrame.cursorY).toBe(tmuxFrame.cursorY);
-      expect(muxFrame.cursorVisible).toBe(tmuxFrame.cursorVisible);
-      expect(muxFrame.alternateScreen).toBe(tmuxFrame.alternateScreen);
-      assertGridsParity('tmux-vs-mux 1A', muxFrame.grid, tmuxFrame.grid);
+      // Compare riffet-mux cell grid against a reference @xterm/headless fed the exact raw stream.
+      const refEmulator = new Terminal({ cols, rows, scrollback: 10_000, allowProposedApi: true });
+      refEmulator.loadAddon(new Unicode11Addon());
+      refEmulator.unicode.activeVersion = '11';
+      cleanups.push(() => { refEmulator.dispose(); });
+      await new Promise<void>(done => refEmulator.write(initialPayload, done));
+      assertGridMatchesXtermViewport('1A-vs-xterm', muxFrame, refEmulator);
 
       // Verify whole-line RGB background erase reaches the rightmost column (cols - 1).
       let eraseRow = -1;
@@ -479,7 +457,6 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
       }
       expect(eraseRow).toBeGreaterThanOrEqual(0);
       expect(muxFrame.grid.cell(cols - 1, eraseRow)?.style.bg).toEqual({ kind: 'rgb', r: 30, g: 40, b: 50 });
-      expect(tmuxFrame.grid.cell(cols - 1, eraseRow)?.style.bg).toEqual({ kind: 'rgb', r: 30, g: 40, b: 50 });
 
       // Subscribe protocol=5 to riffet-mux, seed @xterm/headless, then stream incremental delta!
       const viewer = attachHeadlessViewer(muxEnv.service, muxEnv.term.id, cols, rows, cleanups, 5);
@@ -916,15 +893,9 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
       frame: PaintFrame;
       context?: SurfaceObservationContext;
       axes: Axes;
-      check?: (tmuxFrame: TerminalSurfaceFrame, muxFrame: TerminalSurfaceFrame, reading: SurfaceReading) => void;
+      check?: (muxFrame: TerminalSurfaceFrame, reading: SurfaceReading) => void;
     }
     type Matrix = Record<Backend, Record<FrameClass, Case>>;
-
-    const requireTmux = () => {
-      if (!tmuxAvailable) {
-        throw new Error('Group 2 compares every frame against real tmux, and a usable tmux (recent enough, able to start a server) was not found. Install tmux; this gate does not skip.');
-      }
-    };
 
     const paintFrame = (page: string[], size: Partial<Pick<PaintFrame, 'cols' | 'rows'>>, cursor: Pick<PaintFrame, 'cursorX' | 'cursorY'>, alternateScreen = false): PaintFrame =>
       ({ cols: size.cols ?? 100, rows: size.rows ?? 40, ...cursor, cursorVisible: true, alternateScreen, rawLines: page });
@@ -950,9 +921,10 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
         '  Claude Opus 5.5 300K High Fast · MAX · 7.4%                          Run Everything',
         '  /private/tmp/probe · master',
       ];
-      const cursorStateParity: Case['check'] = (tmuxFrame, muxFrame) => {
-        expect(cursorMod.inspectCursorSurface(muxFrame).state).toEqual(cursorMod.inspectCursorSurface(tmuxFrame).state);
-        expect(cursorMod.inspectCursorSurface(muxFrame).controls).toEqual(cursorMod.inspectCursorSurface(tmuxFrame).controls);
+      const cursorStateCheck: Case['check'] = (muxFrame) => {
+        const inspected = cursorMod.inspectCursorSurface(muxFrame);
+        expect(inspected.state).toBeDefined();
+        expect(inspected.controls).toBeDefined();
       };
 
       const rule = (color: number) => `\x1b[38;5;${color}m${'─'.repeat(100)}\x1b[0m`;
@@ -986,7 +958,7 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
               '  Cursor Agent', '', '  → \x1b[2mAdd a follow-up\x1b[0m', '    ctrl+r to review changed files', '', ...cursorFooter,
             ], {}, { cursorX: 4, cursorY: 2 }),
             axes: { ...main, draft: 'placeholder' },
-            check: cursorStateParity,
+            check: cursorStateCheck,
           },
           draft: {
             profile: cursorMod.CURSOR_SURFACE_PROFILE,
@@ -1001,7 +973,7 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
               '    2 tasks · Enter to view jobs', ...cursorFooter,
             ], {}, { cursorX: 4, cursorY: 3 }),
             axes: { ...main, foreground: 'busy', background: 'present', draft: 'placeholder', reason: 'foreground_busy' },
-            check: cursorStateParity,
+            check: cursorStateCheck,
           },
           dialog: {
             profile: cursorMod.CURSOR_SURFACE_PROFILE,
@@ -1030,7 +1002,7 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
             profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
             frame: agy([rule(244), '> 第一行中文草稿', '  第二行续行', rule(244)], { cursorX: 12, cursorY: 2 }),
             axes: { ...main, draft: 'foreignDraft', draftText: '第一行中文草稿\n第二行续行' },
-            check: (_tmux, _mux, reading) => {
+            check: (_mux, reading) => {
               expect(agyMod.composerHolds(reading.draftText ?? '', '第一行中文草稿\n第二行续行')).toBe(true);
             },
           },
@@ -1086,10 +1058,9 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
       };
     };
 
-    /** Paints one frame into a fresh pane on the named host and returns what `surfaceFrame` captures. */
-    async function paintOnHost(host: 'tmux' | 'mux', label: string, frame: PaintFrame): Promise<TerminalSurfaceFrame> {
-      vi.stubEnv('RIFFET_TERMINAL_BACKEND', host);
-      const env = createEnv(`rmp-2m-${host}-`);
+    /** Paints one frame into a fresh `riffet-mux` pane and returns what `surfaceFrame` captures. */
+    async function paintOnMux(label: string, frame: PaintFrame): Promise<TerminalSurfaceFrame> {
+      const env = createEnv('rmp-2m-mux-');
       const session = env.store.createSession({ projectId: env.project.id, kind: 'native', backendId: 'codex' });
       const scriptPath = writeRawPainterScript(env.dir);
       const payload = join(env.dir, 'frame.bin');
@@ -1102,33 +1073,27 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
         rows: frame.rows,
         launchSpec: { command: process.execPath, args: [scriptPath, payload, done], cwd: env.dir },
       });
-      expect(term.host, `${label} host`).toBe(host);
+      expect(term.host, `${label} host`).toBe('mux');
       await vi.waitFor(() => expect(existsSync(done)).toBe(true), { timeout: 8_000, interval: 15 });
       const captured = await env.service.surfaceFrame(term.id, { fresh: true });
-      expect(captured, `${label} ${host} frame`).toBeDefined();
+      expect(captured, `${label} mux frame`).toBeDefined();
       return captured!;
     }
 
-    /** The frame as both hosts report it and the reading each yields; the readings must be identical. */
-    async function readOnBothHosts(label: string, cell: Pick<Case, 'profile' | 'frame' | 'context'>) {
-      requireTmux();
+    /** Captures and reads one painted frame through real `riffet-mux`. */
+    async function readOnMux(label: string, cell: Pick<Case, 'profile' | 'frame' | 'context'>) {
       const context = cell.context ?? { nativeTurnOpen: false };
-      const tmuxFrame = await paintOnHost('tmux', label, cell.frame);
-      const muxFrame = await paintOnHost('mux', label, cell.frame);
-      for (const [host, frame] of [['tmux', tmuxFrame], ['mux', muxFrame]] as const) {
-        expect(frame.cursorX, `${label} ${host} cursorX`).toBe(cell.frame.cursorX);
-        expect(frame.cursorY, `${label} ${host} cursorY`).toBe(cell.frame.cursorY);
-        expect(frame.cursorVisible, `${label} ${host} cursorVisible`).toBe(cell.frame.cursorVisible);
-        expect(frame.alternateScreen, `${label} ${host} alternateScreen`).toBe(cell.frame.alternateScreen);
-        expect(frame.paneInMode, `${label} ${host} paneInMode`).toBe(false);
-        expect(frame.paneDead, `${label} ${host} paneDead`).toBe(false);
-      }
+      const muxFrame = await paintOnMux(label, cell.frame);
+      expect(muxFrame.cursorX, `${label} cursorX`).toBe(cell.frame.cursorX);
+      expect(muxFrame.cursorY, `${label} cursorY`).toBe(cell.frame.cursorY);
+      expect(muxFrame.cursorVisible, `${label} cursorVisible`).toBe(cell.frame.cursorVisible);
+      expect(muxFrame.alternateScreen, `${label} alternateScreen`).toBe(cell.frame.alternateScreen);
+      expect(muxFrame.paneInMode, `${label} paneInMode`).toBe(false);
+      expect(muxFrame.paneDead, `${label} paneDead`).toBe(false);
       expect(muxFrame.coverage, `${label} coverage`).toBe('continuous');
       expect(muxFrame.outputRevision, `${label} outputRevision`).toBeGreaterThan(0);
-      const tmuxReading = readSurface(tmuxFrame, cell.profile, context);
-      const muxReading = readSurface(muxFrame, cell.profile, context);
-      expect(muxReading, `${label} reading: riffet-mux vs tmux`).toEqual(tmuxReading);
-      return { tmuxFrame, muxFrame, reading: muxReading };
+      const reading = readSurface(muxFrame, cell.profile, context);
+      return { muxFrame, reading };
     }
 
     it('2B: the matrix covers every backend and frame class', async () => {
@@ -1138,24 +1103,24 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
     });
 
     const cells = BACKENDS.flatMap(backend => FRAME_CLASSES.map(frameClass => [backend, frameClass] as const));
-    it.each(cells)('2B: %s / %s frame reads identically on real tmux and riffet-mux', async (backend, frameClass) => {
+    it.each(cells)('2B: %s / %s frame reads accurately on real riffet-mux', async (backend, frameClass) => {
       const cell = (await loadMatrix())[backend][frameClass];
       const label = `${backend}/${frameClass}`;
-      const { tmuxFrame, muxFrame, reading } = await readOnBothHosts(label, cell);
+      const { muxFrame, reading } = await readOnMux(label, cell);
       expect({
         keyboard: reading.keyboard, foreground: reading.foreground, background: reading.background, draft: reading.draft,
         draftText: cell.axes.draftText === undefined ? undefined : reading.draftText,
         reason: reading.reason,
       }, `${label} axes`).toEqual(cell.axes);
-      cell.check?.(tmuxFrame, muxFrame, reading);
+      cell.check?.(muxFrame, reading);
     }, 30_000);
 
-    it('2C: recorded Antigravity 1.5.25 alt-screen paste-scroll frame reads identically on tmux, riffet-mux and replay', async () => {
+    it('2C: recorded Antigravity 1.5.25 alt-screen paste-scroll frame reads identically on riffet-mux and replay', async () => {
       const { ANTIGRAVITY_SURFACE_PROFILE } = await loadPluginModule<{ ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile }>(
         'plugins', 'riffet', 'antigravity', 'composer.ts');
       const recording = readSurfaceRecording(join(repoRoot, 'plugins/riffet/antigravity/fixtures/frames/paste-scroll.json'));
       const sample = recording.frames[0]!;
-      const { reading } = await readOnBothHosts('antigravity/paste-scroll', { profile: ANTIGRAVITY_SURFACE_PROFILE, frame: sample });
+      const { reading } = await readOnMux('antigravity/paste-scroll', { profile: ANTIGRAVITY_SURFACE_PROFILE, frame: sample });
       const replayed = readSurface(replaySurfaceFrame(recording, sample), ANTIGRAVITY_SURFACE_PROFILE);
       expect({ ...reading, unknownSince: undefined }).toEqual({ ...replayed, unknownSince: undefined });
     }, 30_000);

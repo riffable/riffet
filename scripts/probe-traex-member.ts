@@ -302,6 +302,6 @@ try {
   check('probe completed', false, error instanceof Error ? error.stack : String(error));
 } finally {
   const cleanup = await sandbox.cleanup();
-  check('isolated terminal cleaned up', !cleanup.leakedTmux);
+  check('isolated terminal cleaned up', !cleanup.leakedMux);
 }
 await finish('traex-member', checks, { version, ...(args.keep ? { root: sandbox.root } : {}) }, args);

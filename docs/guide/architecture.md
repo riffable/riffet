@@ -64,7 +64,7 @@
 </p>
 
 - 驱动契约按能力分组；成组的可选能力放在可选对象上，后端不提供就不设该属性。
-- 接入模式有三种：终端驱动（TUI 运行在 `riffet-mux` 或 `tmux` 窗格，读转录文件与 hook）、协议驱动（CLI 自带机器接口）、进程内（无 CLI，服务端调用模型网关）。
+- 接入模式有三种：终端驱动（TUI 运行在 `riffet-mux` 窗格，读转录文件与 hook）、协议驱动（CLI 自带机器接口）、进程内（无 CLI，服务端调用模型网关）。
 - 驱动共用的机制在 `apps/server/src/backends/shared`、`apps/server/src/terminal`、`apps/server/src/process`、`apps/server/src/agent-host` 与 `apps/server/src/riffet-mcp`。
 
 ### 4. Access 与客户端
@@ -123,7 +123,7 @@
 
 ## 代码结构
 
-`apps/server/src/backends` 定义共享 native driver、注册表、profile 和调度接缝，内置 Codex、Claude、DSH、Pi、Chat 适配器（TRAE CLI 是 Codex 驱动的一个 flavor，见 `backends/codex/flavors.ts`），并把插件提供的 Agent 后端挂入同一注册表（`plugin-backend.ts`）；Cursor、Antigravity、Droid 与 Grok 由官方内置插件提供（`plugins/riffet/cursor/`、`plugins/riffet/antigravity/`、`plugins/riffet/droid/`、`plugins/riffet/grok/`）；`apps/server/src/native` 保留跨后端的持久投递调度，`terminal` 管理 `riffet-mux`（默认，见 `crates/riffet-mux/` 与 `docs/RIFFET-MUX.md`）和 `tmux` 双宿主及 PTY（`observe()` 是服务端的终端输出观察接口），`workspace` 处理文件与附件，`git` 处理 Diff、Checkpoint 和 worktree，`settings` 处理配置及 CLI 管理。`store.ts` 保存工作台状态并负责数据库迁移，`app.ts` 组装受认证保护的 API。
+`apps/server/src/backends` 定义共享 native driver、注册表、profile 和调度接缝，内置 Codex、Claude、DSH、Pi、Chat 适配器（TRAE CLI 是 Codex 驱动的一个 flavor，见 `backends/codex/flavors.ts`），并把插件提供的 Agent 后端挂入同一注册表（`plugin-backend.ts`）；Cursor、Antigravity、Droid 与 Grok 由官方内置插件提供（`plugins/riffet/cursor/`、`plugins/riffet/antigravity/`、`plugins/riffet/droid/`、`plugins/riffet/grok/`）；`apps/server/src/native` 保留跨后端的持久投递调度，`terminal` 管理 `riffet-mux` 宿主及 PTY（见 `crates/riffet-mux/` 与 `docs/RIFFET-MUX.md`，`observe()` 是服务端的终端输出观察接口），`workspace` 处理文件与附件，`git` 处理 Diff、Checkpoint 和 worktree，`settings` 处理配置及 CLI 管理。`store.ts` 保存工作台状态并负责数据库迁移，`app.ts` 组装受认证保护的 API。
 
 ### 服务端分层
 

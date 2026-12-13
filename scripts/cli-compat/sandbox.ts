@@ -5,7 +5,7 @@ import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { listRiffetTmuxServers } from '../../apps/server/src/terminal/orphans.js';
+import { listRiffetMuxDaemons } from '../../apps/server/src/terminal/orphans.js';
 import { gitEnvironment } from '../../apps/server/src/update/git.js';
 
 const execFileAsync = promisify(execFile);
@@ -92,8 +92,8 @@ export interface CompatSandboxOptions {
   skillDirectory?: string;
   /**
    * When true, creates the sandbox under the OS account’s `~/.cache/riffet-cli-compat` instead of `tmpdir()`.
-   * Needed by restart scenarios (`restart-idle` / `restart-mid-turn`) because `app.close()` kills tmux
-   * servers whose stateDir lives inside the system temp directory.
+   * Needed by restart scenarios (`restart-idle` / `restart-mid-turn`) because `app.close()` kills `riffet-mux`
+   * daemons whose stateDir lives inside the system temp directory.
    */
   persistentStateDir?: boolean;
   /** Leave temporary files intact on disk after `cleanup()` for post-mortem inspection. */
@@ -101,7 +101,7 @@ export interface CompatSandboxOptions {
 }
 
 export interface CompatSandboxCleanupResult {
-  leakedTmux: boolean;
+  leakedMux: boolean;
 }
 
 export interface CompatSandbox {
@@ -116,11 +116,11 @@ export interface CompatSandbox {
   readonly agentPath: string;
   readonly persistentStateDir: boolean;
   readonly keep: boolean;
-  /** Registers a cleanup hook (e.g. closing an in-process server) run before tmux/disk cleanup. */
+  /** Registers a cleanup hook (e.g. closing an in-process server) run before mux/disk cleanup. */
   registerCleanup(fn: () => Promise<void> | void): void;
   /** Tracks a child process spawned by a scenario so `cleanup()` guarantees it is reaped. */
   trackChild(child: ChildProcess): void;
-  /** Gracefully stops registered services, cleans isolated tmux & processes, and deletes the sandbox. */
+  /** Gracefully stops registered services, cleans isolated `riffet-mux` daemons & processes, and deletes the sandbox. */
   cleanup(): Promise<CompatSandboxCleanupResult>;
 }
 
@@ -349,27 +349,20 @@ async function initIsolatedGitProject(projectDir: string, skillDirectory: string
   return { imagePath, skillPath, agentPath };
 }
 
-async function killIsolatedTmuxSocket(socketPath: string): Promise<void> {
-  if (process.platform === 'win32') return;
-  if (!existsSync(socketPath)) return;
-  await execFileAsync('tmux', ['-S', socketPath, 'kill-server'], { timeout: 3_000 }).catch(() => undefined);
-}
-
-async function findLeakedTmuxForStateDir(stateDir: string): Promise<number[]> {
+async function findLeakedMuxForStateDir(stateDir: string): Promise<number[]> {
   if (process.platform === 'win32') return [];
   const stateCanonical = canonicalizePath(stateDir);
-  const socketRaw = join(stateDir, 'tmux.sock');
-  const servers = await listRiffetTmuxServers();
+  const daemons = await listRiffetMuxDaemons();
   // createCompatSandbox gives the terminal a canonical stateDir. Compare its argv before
   // doing any filesystem work so a test never inspects another instance's state or socket.
-  return servers.filter(server => server.socket === socketRaw || server.stateDir === stateCanonical
-    || isSameOrInside(server.socket, stateCanonical)).map(server => server.pid);
+  return daemons.filter(daemon => daemon.stateDir === stateCanonical || daemon.stateDir === stateDir
+    || isSameOrInside(daemon.socket, stateCanonical)).map(daemon => daemon.pid);
 }
 
 /**
- * Process groups whose command line names a path in the sandbox. The CLIs leave detached helpers that the
- * tmux kill never reaches: Codex app-servers run in their own group by design (they outlive a service
- * restart) and carry the sandbox's hook paths in argv. The runner's own group is never included.
+ * Process groups whose command line names a path in the sandbox. The CLIs leave detached helpers that
+ * terminal host cleanup never reaches: Codex app-servers run in their own group by design (they outlive
+ * a service restart) and carry the sandbox's hook paths in argv. The runner's own group is never included.
  */
 async function sandboxProcessGroups(roots: readonly string[]): Promise<number[]> {
   if (process.platform === 'win32') return [];
@@ -502,8 +495,8 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
       unregisterActive?.();
       unregisterActive = undefined;
       if (cleaned) {
-        const remaining = await findLeakedTmuxForStateDir(stateDir);
-        return { leakedTmux: remaining.length > 0 };
+        const remaining = await findLeakedMuxForStateDir(stateDir);
+        return { leakedMux: remaining.length > 0 };
       }
       cleaned = true;
       const cleanupErrors: unknown[] = [];
@@ -521,11 +514,8 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
       }
       trackedChildren.clear();
 
-      const socketPath = join(stateDir, 'tmux.sock');
-      await killIsolatedTmuxSocket(socketPath);
-
-      const leakedPids = await findLeakedTmuxForStateDir(stateDir);
-      let leakedTmux = leakedPids.length > 0;
+      const leakedPids = await findLeakedMuxForStateDir(stateDir);
+      let leakedMux = leakedPids.length > 0;
       if (leakedPids.length > 0) {
         for (const pid of leakedPids) {
           try {
@@ -534,8 +524,8 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
             // already gone
           }
         }
-        await killIsolatedTmuxSocket(socketPath);
-        const afterForce = await findLeakedTmuxForStateDir(stateDir);
+        await new Promise(resolveDelay => setTimeout(resolveDelay, 150));
+        const afterForce = await findLeakedMuxForStateDir(stateDir);
         for (const pid of afterForce) {
           try {
             process.kill(pid, 'SIGKILL');
@@ -543,8 +533,8 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
             // already gone
           }
         }
-        // Keep `leakedTmux = true` if a tmux server survived graceful shutdown.
-        leakedTmux = true;
+        // Keep `leakedMux = true` if a riffet-mux daemon survived graceful shutdown.
+        leakedMux = true;
       }
 
       const stray = await stopSandboxProcesses([...new Set([root, canonicalRoot])]);
@@ -557,7 +547,7 @@ export async function createCompatSandbox(options: CompatSandboxOptions): Promis
       }
       if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Failed to clean up compat sandbox services', { cause: cleanupErrors[0] });
 
-      return { leakedTmux };
+      return { leakedMux };
     },
   };
 

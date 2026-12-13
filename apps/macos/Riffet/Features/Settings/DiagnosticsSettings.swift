@@ -63,10 +63,10 @@ struct DiagnosticsExportSection: View {
         busy = false
     }
 
-    /// tmux and the tailnet are the machine's, so they are asked of the server, not of an Agent's plugin.
+    /// riffet-mux and the tailnet are the machine's, so they are asked of the server, not of an Agent's plugin.
     private func machineObject(_ report: MachineReport) -> [String: Any] {
-        [
-            "tmux": report.tmux,
+        var object: [String: Any] = [
+            "mux": report.mux?.boolValue ?? false,
             "warnings": Array(report.warnings),
             "checkedAt": report.checkedAt,
             "tailscale": [
@@ -77,6 +77,16 @@ struct DiagnosticsExportSection: View {
                 "message": report.tailscale.message,
             ] as [String: Any],
         ]
+        if let muxInfo = report.muxInfo {
+            object["muxInfo"] = [
+                "status": muxInfo.status,
+                "version": muxInfo.version ?? "",
+                "buildHash": muxInfo.buildHash ?? "",
+                "bundled": muxInfo.bundled?.boolValue ?? false,
+                "reason": muxInfo.reason ?? "",
+            ] as [String: Any]
+        }
+        return object
     }
 
     private func settingsObject(_ settings: AppSettings?) -> [String: Any] {
