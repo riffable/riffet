@@ -112,19 +112,73 @@ function locateUnboxedComposer(grid: CellGrid, footerY: number): SurfaceComposer
 }
 
 function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
+  const lastContent = lastRowMatching(grid, /\S/);
+  if (lastContent < 1) return undefined;
   const footerY = lastRowMatching(grid, FOOTER);
-  if (footerY < 1) return undefined;
-  return locateBoxedComposer(grid, footerY) ?? locateUnboxedComposer(grid, footerY);
+  if (footerY < 1 || footerY !== lastContent) return undefined;
+  const boxed = locateBoxedComposer(grid, footerY);
+  const composer = boxed ?? locateUnboxedComposer(grid, footerY);
+  if (!composer) return undefined;
+  // Only blank rows (plus a single closing box border when an unboxed fallback matched a
+  // mismatched-width test frame) may sit between the composer and the bottom footer bar.
+  let sawBottomBorder = Boolean(boxed);
+  for (let y = composer.bottom; y < footerY; y++) {
+    const line = grid.rowText(y) ?? '';
+    if (!line.trim()) continue;
+    if (!sawBottomBorder && y === composer.bottom && BOX_BOTTOM.test(line)) {
+      sawBottomBorder = true;
+      continue;
+    }
+    return undefined;
+  }
+  return composer;
 }
 
-function locateOverlay(grid: CellGrid): SurfaceZone | undefined {
-  for (let y = 0; y < grid.rows; y++) {
-    const line = grid.rowText(y) ?? '';
-    if (APPROVAL.test(line) || line.includes(TRUST)) {
-      return rowBand(grid, y, y + 1);
+const APPROVAL_CARD_ROW = /^\s*┃/;
+const MAX_APPROVAL_CARD_ROWS = 16;
+
+function detectGrokOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): { zone: SurfaceZone; kind: 'approval' | 'trust' } | undefined {
+  if (composer) {
+    // Grok renders approval cards directly above the live composer box, with every card row
+    // carrying the `┃` border. Stop immediately at the first non-card prose row so transcript
+    // quotes of `┃  ›` or folder trust text above the composer never lock out input.
+    let y = composer.top - 1;
+    if (y >= 0 && BOX_TOP.test(grid.rowText(y) ?? '')) y -= 1;
+    let blanks = 0;
+    while (y >= 0 && !(grid.rowText(y) ?? '').trim() && blanks < 2) { y -= 1; blanks += 1; }
+    let inspected = 0;
+    let found = -1;
+    let consecutiveBlanks = 0;
+    while (y >= 0 && inspected < MAX_APPROVAL_CARD_ROWS) {
+      const line = grid.rowText(y) ?? '';
+      if (!line.trim()) {
+        if (inspected === 0 || ++consecutiveBlanks > 1) break;
+        y -= 1;
+        inspected += 1;
+        continue;
+      }
+      consecutiveBlanks = 0;
+      if (!APPROVAL_CARD_ROW.test(line)) break;
+      if (APPROVAL.test(line)) found = y;
+      y -= 1;
+      inspected += 1;
     }
+    return found >= 0 ? { zone: rowBand(grid, found, found + 1)!, kind: 'approval' } : undefined;
+  }
+  // Without a composer, inspect only the bottom foreground region (up to 16 non-empty rows).
+  let seen = 0;
+  for (let y = grid.rows - 1; y >= 0 && seen < MAX_APPROVAL_CARD_ROWS; y--) {
+    const line = grid.rowText(y) ?? '';
+    if (!line.trim()) continue;
+    seen += 1;
+    if (APPROVAL.test(line)) return { zone: rowBand(grid, y, y + 1)!, kind: 'approval' };
+    if (line.includes(TRUST)) return { zone: rowBand(grid, y, y + 1)!, kind: 'trust' };
   }
   return undefined;
+}
+
+function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
+  return detectGrokOverlay(grid, composer)?.zone;
 }
 
 function locateStatus(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined {
@@ -269,11 +323,12 @@ export function grokComposerEmpty(surface: GrokSurface): boolean {
 }
 
 function buildGrokSurface(frame: TerminalSurfaceFrame, reading: SurfaceReading): GrokSurface {
-  const plain = frame.grid.plainText();
-  const lines = plain.split('\n');
-  const approval = lines.some(line => APPROVAL.test(line));
-  const trust = lines.some(line => line.includes(TRUST));
   const unusable = frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated;
+  // Derive approval/trust from the exact same zone-scoped detector as `locateOverlay` so
+  // transcript quotes never diverge from `reading.keyboard`.
+  const overlay = unusable ? undefined : detectGrokOverlay(frame.grid, reading.zones.composer);
+  const approval = overlay?.kind === 'approval';
+  const trust = overlay?.kind === 'trust';
   const signals = unusable
     ? { busyFooter: false, busyStatus: false, queued: false, retrying: false }
     : zoneBusySignals(frame.grid, reading.zones);

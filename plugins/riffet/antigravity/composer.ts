@@ -15,15 +15,29 @@ const RULE = /^[─━]{8,}[ \t]*$/;
 const PROMPT = /^ *> ?/;
 const HIDDEN_ROWS = /^↑ ([1-9]\d*) more lines?$/;
 const MODE_HINT = /^[A-Z][A-Za-z-]* mode: .* \(shift\+tab to cycle\)$/;
+const CHECKBOX_CHOICE = /^\s*>\s*\[[ xX]\]\s*\S/;
 const CHOICE = /^\s*>\s*(?:\[[ xX]\]|\d+\.\s+\S)/;
 const SURVEY = /^\s*How's the CLI experience so far\?/i;
 const MENU_KEYS = /↑\/↓|\benter Confirm\b|\benter Toggle\b/i;
 const TASK_ROW = /^ +(?:● \[\d{2}:\d{2}:\d{2}\]|(?:●|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒○✓✗]) (?:Agent|Swarm)\([^)\n]+\))/;
+const TRANSCRIPT_BULLET = /^\s*[●▸⚙]\s+\S/;
+const COMPOSER_FOOTER = /\b(?:auto|plan|default|accept-edits|bypass)\s+·\s+|\?\s+for shortcuts\b|\(shift\+tab\b/i;
 
 function rules(grid: CellGrid): number[] {
   const rows: number[] = [];
   for (let y = 0; y < grid.rows; y++) if (RULE.test(grid.rowText(y) ?? '')) rows.push(y);
   return rows;
+}
+
+function ruleWidth(grid: CellGrid, y: number): number {
+  return (grid.rowText(y) ?? '').trimEnd().length;
+}
+
+function hasComposerFooter(grid: CellGrid, below: number): boolean {
+  for (let y = below; y < Math.min(grid.rows, below + 4); y++) {
+    if (COMPOSER_FOOTER.test(grid.rowText(y) ?? '')) return true;
+  }
+  return false;
 }
 
 function taskBlock(grid: CellGrid, top: number, bottom: number): boolean {
@@ -40,14 +54,21 @@ function taskBlock(grid: CellGrid, top: number, bottom: number): boolean {
 /** agy draws its rule pairs at column zero. Only the background task block may follow the composer. */
 function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
   const borders = rules(grid);
+  const lastBorder = borders.at(-1);
   let top = borders.at(-2);
-  let bottom = borders.at(-1);
-  if (top === undefined || bottom === undefined) return;
+  let bottom = lastBorder;
+  if (top === undefined || bottom === undefined || lastBorder === undefined) return;
+  // A real bottom border never sits above transcript turn output (e.g. a markdown rule pair
+  // quoted in scrollback while the composer itself is off-screen).
+  for (let y = lastBorder + 1; y < grid.rows; y++) {
+    if (TRANSCRIPT_BULLET.test(grid.rowText(y) ?? '')) return;
+  }
   if (!PROMPT.test(grid.rowText(top + 1) ?? '') && taskBlock(grid, top + 1, bottom)) {
     bottom = top;
     top = borders.at(-3);
   }
   if (top === undefined || top + 1 >= bottom) return;
+  if (ruleWidth(grid, top) !== ruleWidth(grid, bottom)) return;
   const row = top + 1;
   const match = PROMPT.exec(grid.rowText(row) ?? '');
   if (!match) return;
@@ -69,14 +90,25 @@ function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
 }
 
 function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
-  const onboarding = onboardingScreen(grid.plainText());
+  // Onboarding screens replace the composer completely; transcript text quoting them above a live
+  // composer must never lock out input.
+  if (!composer && onboardingScreen(grid.plainText())) {
+    for (let y = 0; y < grid.rows; y++) {
+      if (/^(?:Welcome to Antigravity CLI!|Terms of Service & Data Use) *$/.test(grid.rowText(y) ?? '')) {
+        return rowBand(grid, y, y + 1);
+      }
+    }
+  }
+  // Never mistake a user's numbered list draft (`> 1. Fix ...`) inside the composer for a choice menu.
+  // A bare checkbox row inside rules (`> [x] Yes`) counts as a dialog only when no composer footer sits below.
+  if (composer && CHECKBOX_CHOICE.test(grid.rowText(composer.input.top) ?? '') && !hasComposerFooter(grid, composer.bottom)) {
+    return rowBand(grid, composer.input.top, composer.input.top + 1);
+  }
   const lastRule = lastRowMatching(grid, RULE);
-  for (let y = 0; y < grid.rows; y++) {
+  const start = composer?.bottom ?? lastRule + 1;
+  for (let y = start; y < grid.rows; y++) {
     const line = grid.rowText(y) ?? '';
-    const input = composer && y >= composer.input.top && y < composer.input.bottom;
-    if ((onboarding && /^(?:Welcome to Antigravity CLI!|Terms of Service & Data Use) *$/.test(line))
-      || (input && y === composer.input.top && CHOICE.test(line))
-      || (y >= (composer?.bottom ?? lastRule + 1) && (CHOICE.test(line) || SURVEY.test(line) || MENU_KEYS.test(line)))) {
+    if (CHOICE.test(line) || SURVEY.test(line) || MENU_KEYS.test(line)) {
       return rowBand(grid, y, y + 1);
     }
   }

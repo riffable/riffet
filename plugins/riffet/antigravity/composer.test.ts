@@ -204,3 +204,70 @@ it('honors native softWrapped rows via matchGridWrappedRows in composerHolds and
   expect(matchesDraftCodec(frame, reading, 'abcdefghijkl', AGY_DRAFT_CODEC)).toBe(true);
   expect(matchesDraftCodec(frame, reading, 'abcdefghij\nkl', AGY_DRAFT_CODEC)).toBe(false);
 });
+
+it('keeps numbered/checkbox user drafts editable and ignores quoted onboarding or transcript rules', () => {
+  const footer = '                                    auto · Gemini 4 Neon · high';
+  // Numbered user prompts must never self-lock as a choice dialog.
+  const numbered = read(`${rule}\n> 1. Fix the login bug\n  2. Add tests\n${rule}\n${footer}`, {
+    cursorVisible: true, cursorX: 14, cursorY: 2,
+  });
+  expect(numbered).toMatchObject({
+    keyboard: 'main_composer',
+    foreground: 'ready',
+    draft: 'foreignDraft',
+    draftText: '1. Fix the login bug\n2. Add tests',
+  });
+  expect(editableComposer(numbered)).toBe(true);
+
+  // Checkbox text inside a live composer with a status footer remains editable, while a bare
+  // checkbox prompt without a composer footer still registers as a dialog.
+  const checkboxDraft = read(`${rule}\n> [x] Ship the fix\n${rule}\n${footer}`, {
+    cursorVisible: true, cursorX: 18, cursorY: 1,
+  });
+  expect(checkboxDraft).toMatchObject({
+    keyboard: 'main_composer',
+    draft: 'foreignDraft',
+    draftText: '[x] Ship the fix',
+  });
+  expect(editableComposer(read(`${rule}\n> [x] Yes\n${rule}`))).toBe(false);
+
+  // Quoting onboarding text in transcript prose above a live composer must not lock out input.
+  const quotedOnboarding = [
+    'Welcome to Antigravity CLI!',
+    'Choose your color scheme:',
+    '  > terminal',
+    rule,
+    '> hello',
+    rule,
+    footer,
+  ].join('\n');
+  expect(read(quotedOnboarding, { cursorVisible: true, cursorX: 7, cursorY: 4 })).toMatchObject({
+    keyboard: 'main_composer',
+    draft: 'foreignDraft',
+    draftText: 'hello',
+  });
+
+  // Markdown horizontal rules in transcript scrollback above assistant output are not a composer.
+  const transcriptRules = [
+    rule,
+    '> quoted markdown line',
+    rule,
+    '● Assistant continued answering below the divider.',
+  ].join('\n');
+  expect(read(transcriptRules)).toMatchObject({
+    keyboard: 'unknown',
+    reason: 'missing_composer',
+  });
+
+  // Rules of mismatched widths cannot form a composer box.
+  const mismatchedRules = [
+    '─'.repeat(24),
+    '> hello',
+    rule,
+    footer,
+  ].join('\n');
+  expect(read(mismatchedRules)).toMatchObject({
+    keyboard: 'unknown',
+    reason: 'missing_composer',
+  });
+});

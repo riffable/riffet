@@ -48,3 +48,4 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 - 启动后 hook 无反应：确认 `homes/<profileId>/config.toml` 有 `[[hooks.*]]`，且用 `--trust` 启动（未信任的文件夹不执行 hook）。
 - 端点不通时 Grok 无限重试且不触发 `StopFailure`，状态保持忙碌并附重试告警，点停止中断；`requestInterrupt` 会立刻打断等待就绪中的发送，避免与停止争会话锁。
 - 换提供商后续聊失败：核对 `~/.grok/agent-host/sessions` 与各提供商目录下 `agent-host/sessions` 是否为同一链接。
+- 正文引用 `Do you trust the contents of this directory?` 或 `┃  ›` 导致误锁审批/信任卡：`screen.ts#detectGrokOverlay` 为唯一判定源——有主输入框时仅扫描贴紧 `composer.top` 上沿的连续 `┃` 审批卡且忽略信任提示，无输入框时只扫底部 16 行；`locateComposer` 要求底栏位于屏幕最末非空行且与输入框之间无正文穿插。

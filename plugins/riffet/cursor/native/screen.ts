@@ -75,6 +75,7 @@ function cliError(below: readonly string[]): string | undefined {
 }
 
 const WORKSPACE_LINE = /^\s{1,4}(?:~(?=$|\s|\/)|\/(?![/*])\S)/;
+const WORKSPACE_BRANCH = /\s·\s+\S/;
 const PROMPT_BAR = /^\s*→(\s|$)/;
 
 /**
@@ -102,23 +103,121 @@ const BUSY_STATUS = /^\s*(?:Working|Running|Thinking)\b.*\s+ctrl\+c\s+to\s+stop\
  * Another Ctrl+C while it shows quits the CLI.
  */
 const EXIT_HINT = /^\s*Press Ctrl\+C again to exit\s*$/i;
+const BOX_EDGE = /^\s*[┌╭└╰][─━]+[┐╮┘╯]\s*$/;
+const MAX_COMPOSER_TAIL_ROWS = 16;
+
+interface FooterSpan {
+  /** First row of the status block (`workspace - 1` on wide panes; earlier when wrapped on narrow panes). */
+  readonly statusStart: number;
+  /** Index of the workspace path line in `tail`. */
+  readonly workspace: number;
+}
 
 /**
- * The status line's index in [tail]: the line above the workspace line. A failed turn's error sits
- * below the footer and can wrap onto a path, which looks like a workspace line too, so a footer
- * right above an `Error:` line (with the prompt bar over it) wins over a lower look-alike.
+ * Walk upward from `afterComposer` to locate the live `→` prompt bar, skipping optional below-composer
+ * hints (`ctrl+r`, `N tasks`) and stopping before unrelated transcript chrome (spinners, box edges, errors).
  */
-function statusLine(tail: readonly string[]): number {
-  const error = tail.findLastIndex(line => CLI_ERROR.test(line));
-  if (error >= 2 && WORKSPACE_LINE.test(tail[error - 1]!) && !/^\s*→/.test(tail[error - 2]!)
-    && tail.slice(Math.max(0, error - 8), error - 2).some(line => PROMPT_BAR.test(line))) return error - 2;
-  for (let index = tail.length - 2; index >= 0; index -= 1) {
-    // A real workspace footer never sits above the live `→` prompt bar (e.g. a wrapped `/compact`
-    // or `/path` line in the transcript above a slash command menu).
-    if (WORKSPACE_LINE.test(tail[index + 1]!) && !/^\s*→/.test(tail[index]!)
-      && !tail.slice(index + 2).some(line => PROMPT_BAR.test(line))) return index;
+function findComposerPrompt(tail: readonly PaneRow[], afterComposer: number): number {
+  let end = afterComposer - 1;
+  while (end >= 0 && BELOW_COMPOSER.test(tail[end]!.text)) end -= 1;
+  const floor = Math.max(0, end - MAX_COMPOSER_TAIL_ROWS);
+  for (let index = end; index >= floor; index -= 1) {
+    const text = tail[index]!.text;
+    if (PROMPT_BAR.test(text)) return index;
+    if (SPINNER_LINE.test(text) || BUSY_STATUS.test(text) || BOX_EDGE.test(text)
+      || CLI_ERROR.test(text) || SUBVIEW_TITLE.test(text) || SUBVIEW_GONE.test(text)) return -1;
   }
   return -1;
+}
+
+/** Whether the first non-space cell on row `y` carries SGR dim (as Cursor's status/workspace footer does). */
+function rowStartsDim(grid: CellGrid, y: number): boolean {
+  for (let x = 0; x < grid.cols; x++) {
+    const cell = grid.cell(x, y);
+    if (!cell || !cell.char.trim()) continue;
+    return cell.style.dim;
+  }
+  return false;
+}
+
+/**
+ * Expand a wrapped status row upward when a narrow pane (e.g. 45 cols) wraps the model/permission
+ * status bar over 2–5 physically contiguous rows separated from the composer by a blank row or hint.
+ * A complete single-line status row (left/right separated by 3+ spaces) never walks upward, so
+ * multiline drafts with blank lines or attachment paths directly above it are never absorbed.
+ */
+function resolveStatusStart(grid: CellGrid, tail: readonly PaneRow[], workspace: number): number {
+  const direct = workspace - 1;
+  const directText = tail[direct]!.text.trim();
+  if (/\S\s{3,}\S/.test(directText)) return direct;
+  const indent = /^(\s*)/.exec(tail[workspace]!.text)?.[1] ?? '';
+  const directDim = grid.styleAvailable && rowStartsDim(grid, tail[direct]!.y);
+  let top = direct;
+  while (top > 0 && workspace - top < 5) {
+    const prev = tail[top - 1]!;
+    const curr = tail[top]!;
+    if (prev.y !== curr.y - 1) break;
+    if (indent && !prev.text.startsWith(indent)) break;
+    if (grid.styleAvailable && directDim && !rowStartsDim(grid, prev.y)) break;
+    if (PROMPT_BAR.test(prev.text) || BELOW_COMPOSER.test(prev.text)
+      || WORKSPACE_LINE.test(prev.text)
+      || SPINNER_LINE.test(prev.text) || BUSY_STATUS.test(prev.text)
+      || OVERLAY.test(prev.text) || FEEDBACK_PROMPT.test(prev.text)) break;
+    top -= 1;
+  }
+  if (top === direct) return direct;
+  const above = top > 0 ? tail[top - 1] : undefined;
+  return above && (above.y < tail[top]!.y - 1 || BELOW_COMPOSER.test(above.text)) ? top : direct;
+}
+
+/** Only wrapped branch continuations or a trailing CLI `Error:` block may follow the workspace line. */
+function validFooterTail(tail: readonly PaneRow[], workspace: number): boolean {
+  const after = tail.slice(workspace + 1);
+  if (!after.length) return true;
+  if (after.some(row => PROMPT_BAR.test(row.text) || OVERLAY.test(row.text)
+    || FEEDBACK_PROMPT.test(row.text) || LOGIN_PROMPT.test(row.text)
+    || SELECTED_COMMAND_ROW.test(row.text))) return false;
+  const errorIndex = after.findIndex(row => CLI_ERROR.test(row.text));
+  if (errorIndex >= 0) {
+    return errorIndex <= 2 && after.length - errorIndex <= CLI_ERROR_LINES + 4;
+  }
+  return after.length <= 2
+    && after.every((row, i) => row.y === (i === 0 ? tail[workspace]!.y : after[i - 1]!.y) + 1);
+}
+
+/**
+ * Locate the bottom-anchored status+workspace footer in [tail].
+ *
+ * Hard invariants:
+ * - A real workspace footer never sits above the live `→` prompt bar (wrapped `/compact` or `/path`
+ *   lines in transcript prose above a slash command menu cannot shadow the footer or menu).
+ * - A `CLI_ERROR` in the transcript above the composer never hijacks footer detection.
+ * - Without a `→` prompt bar above it, a bare `/path` prose line with no ` · <branch>` marker is
+ *   not promoted to a workspace footer.
+ */
+function findFooter(grid: CellGrid, tail: readonly PaneRow[]): FooterSpan | undefined {
+  const lines = tail.map(row => row.text);
+  const error = lines.findLastIndex(line => CLI_ERROR.test(line));
+  if (error >= 2 && !lines.slice(error + 1).some(line => PROMPT_BAR.test(line))
+    && lines.length - error <= CLI_ERROR_LINES + 4) {
+    for (let ws = error - 1; ws >= Math.max(1, error - 3); ws -= 1) {
+      if (!WORKSPACE_LINE.test(lines[ws]!) || /^\s*→/.test(lines[ws - 1]!)) continue;
+      const statusStart = resolveStatusStart(grid, tail, ws);
+      if (statusStart >= 0 && findComposerPrompt(tail, statusStart) >= 0) {
+        return { statusStart, workspace: ws };
+      }
+    }
+  }
+  for (let index = lines.length - 2; index >= 0; index -= 1) {
+    const ws = index + 1;
+    if (!WORKSPACE_LINE.test(lines[ws]!) || /^\s*→/.test(lines[index]!)) continue;
+    if (!validFooterTail(tail, ws)) continue;
+    const statusStart = resolveStatusStart(grid, tail, ws);
+    const hasPromptAbove = findComposerPrompt(tail, statusStart) >= 0;
+    if (!hasPromptAbove && !WORKSPACE_BRANCH.test(lines[ws]!)) continue;
+    return { statusStart, workspace: ws };
+  }
+  return undefined;
 }
 
 /**
@@ -159,7 +258,7 @@ const OVERLAY = /^\s*(?:│\s*)?(?:Question \d+ of \d+\b|Run this command(?: out
 
 interface PaneRow { y: number; text: string }
 
-function tailRows(grid: CellGrid, end = grid.rows, count = 14): PaneRow[] {
+function tailRows(grid: CellGrid, end = grid.rows, count = 24): PaneRow[] {
   const tail: PaneRow[] = [];
   for (let y = end - 1; y >= 0 && tail.length < count; y--) {
     const text = grid.rowText(y)?.trimEnd();
@@ -179,22 +278,38 @@ function tailRows(grid: CellGrid, end = grid.rows, count = 14): PaneRow[] {
  *
  * The prompt bar is still the composer; without the footer the menu is what ends it.
  */
-const SELECTED_COMMAND_ROW = /^ +→ +\/([\w:.-]+)(?: {2,}\S.*)?$/;
+const SELECTED_COMMAND_ROW = /^ +→ +\/([\w:.-]+)(?: +.*)?$/;
+const UNSELECTED_COMMAND_ROW = /^ {4,}\/[\w:.-]+(?:\s.*)?$/;
+const WRAPPED_COMMAND_DESC = /^ {12,}\S/;
 const COMMAND_DRAFT = /^ *→ +(\/[\w:.-]+)(?: +.*)?$/;
 
-/** Find the highlighted command below its draft, including menus with only one result. */
-function commandMenu(tail: readonly string[]): number {
+interface CommandMenuSpan {
+  readonly menuTop: number;
+  readonly selected: number;
+}
+
+/**
+ * Find the highlighted command below its draft, including single-result menus, non-first highlights
+ * (when the user moved down in the list), and narrow-pane wrapped item descriptions.
+ */
+function commandMenu(tail: readonly string[]): CommandMenuSpan | undefined {
   const selected = tail.findLastIndex(line => SELECTED_COMMAND_ROW.test(line));
-  if (selected < 1 || tail.slice(selected + 1).some(line => !/^ {4,}\//.test(line))) return -1;
-  const draft = COMMAND_DRAFT.exec(tail[selected - 1]!);
+  if (selected < 1) return undefined;
+  const trailing = tail.slice(selected + 1);
+  if (trailing.some(line => !UNSELECTED_COMMAND_ROW.test(line) && !WRAPPED_COMMAND_DESC.test(line))) return undefined;
+  let menuTop = selected;
+  while (menuTop > 1 && (UNSELECTED_COMMAND_ROW.test(tail[menuTop - 1]!) || WRAPPED_COMMAND_DESC.test(tail[menuTop - 1]!))) {
+    menuTop -= 1;
+  }
+  const draft = COMMAND_DRAFT.exec(tail[menuTop - 1]!);
   const item = SELECTED_COMMAND_ROW.exec(tail[selected]!);
-  return draft && item && `/${item[1]}`.startsWith(draft[1]!) ? selected : -1;
+  return draft && item && `/${item[1]}`.startsWith(draft[1]!) ? { menuTop, selected } : undefined;
 }
 
 interface CursorLayout {
   readonly tail: readonly PaneRow[];
   readonly lines: readonly string[];
-  readonly status: number;
+  readonly footer: FooterSpan | undefined;
   readonly afterComposer: number;
   readonly prompt: PaneRow | undefined;
   readonly exitArmed: boolean;
@@ -210,15 +325,14 @@ function layout(grid: CellGrid): CursorLayout {
   const tail = tailRows(grid);
   const lines = tail.map(row => row.text);
   const exitArmed = EXIT_HINT.test(lines.at(-1) ?? '');
-  const menu = !exitArmed ? commandMenu(lines) : -1;
-  const status = menu >= 0 ? -1 : statusLine(lines);
-  const afterComposer = exitArmed ? tail.length - 1 : menu >= 0 ? menu : status;
-  const floor = Math.max(0, afterComposer - 6);
-  const bar = afterComposer < 0 ? -1 : tail.slice(floor, afterComposer).findLastIndex(row => PROMPT_BAR.test(row.text));
-  const prompt = bar < 0 ? undefined : tail[floor + bar];
-  const subview = status < 0 && !exitArmed ? parseSubview(lines) : undefined;
-  const selectedCommand = menu >= 0 ? SELECTED_COMMAND_ROW.exec(lines[menu]!)?.[1] : undefined;
-  const result: CursorLayout = { tail, lines, status, afterComposer, prompt, exitArmed, subview, selectedCommand };
+  const menu = !exitArmed ? commandMenu(lines) : undefined;
+  const footer = menu ? undefined : findFooter(grid, tail);
+  const afterComposer = exitArmed ? tail.length - 1 : menu ? menu.menuTop : footer ? footer.statusStart : -1;
+  const bar = afterComposer < 0 ? -1 : findComposerPrompt(tail, afterComposer);
+  const prompt = bar < 0 ? undefined : tail[bar];
+  const subview = !footer && !exitArmed ? parseSubview(lines) : undefined;
+  const selectedCommand = menu ? SELECTED_COMMAND_ROW.exec(lines[menu.selected]!)?.[1] : undefined;
+  const result: CursorLayout = { tail, lines, footer, afterComposer, prompt, exitArmed, subview, selectedCommand };
   layoutCache.set(grid, result);
   return result;
 }
@@ -257,14 +371,15 @@ export const CURSOR_SURFACE_PROFILE: TuiSurfaceProfile = {
   locateOverlay(grid, composer) {
     const { tail, subview } = layout(grid);
     if (subview) return rowBand(grid, tail.at(-1)!.y, grid.rows);
-    const candidates = tail.slice(-10);
     const selection = composer && APPROVAL_CHOICE.test(grid.rowText(composer.top) ?? '');
-    const overlay = candidates.find(row => {
-      if (composer && row.y <= composer.top && !selection) return false;
-      return OVERLAY.test(row.text) || FEEDBACK_PROMPT.test(row.text) || LOGIN_PROMPT.test(row.text);
-    });
     // Feedback replaces the composer, so a stale footer must not confer focus.
     if (composer && FEEDBACK_PROMPT.test(grid.rowText(composer.top) ?? '')) return composer;
+    const candidates = composer && !selection
+      ? tail.filter(row => row.y >= composer.bottom)
+      : tail.slice(-10);
+    const overlay = candidates.find(row =>
+      OVERLAY.test(row.text) || FEEDBACK_PROMPT.test(row.text) || (!composer && LOGIN_PROMPT.test(row.text)),
+    );
     if (overlay) return rowBand(grid, overlay.y, grid.rows);
   },
   foreground(grid, { composer }) {
@@ -310,11 +425,11 @@ export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: Surf
     || reading.reason === 'geometry_unknown' || reading.reason === 'stale_frame') {
     return { reading, state: { phase: 'attention', footer: false }, controls: { exitArmed: false, stoppable: false }, login: false, feedback: false, followUpTray: { kind: 'unknown' } };
   }
-  const { lines, status, exitArmed, subview, prompt, selectedCommand } = layout(grid);
+  const { lines, footer, exitArmed, subview, prompt, selectedCommand } = layout(grid);
   const { composer } = reading.zones;
-  const feedback = lines.slice(-3).some(line => FEEDBACK_PROMPT.test(line));
-  const login = status < 0 && lines.some(line => LOGIN_PROMPT.test(line));
   const atComposer = reading.keyboard === 'main_composer' && composer !== undefined;
+  const feedback = !atComposer && lines.slice(-3).some(line => FEEDBACK_PROMPT.test(line));
+  const login = !atComposer && !footer && !subview && lines.slice(-4).some(line => LOGIN_PROMPT.test(line));
   const barLines = atComposer ? Array.from({ length: composer.bottom - composer.top },
     (_, index) => (grid.rowText(composer.top + index) ?? '').trimEnd()) : undefined;
   const abovePrompt = prompt && tailRows(grid, prompt.y, 40).map(row => row.text);
@@ -325,12 +440,15 @@ export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: Surf
     stoppable: !exitArmed && barLines !== undefined && hintOffset(barLines[0]!) !== undefined,
     ...(queue ? { followUps: queue } : {}),
   };
-  const state: ScreenState = { phase, footer: status >= 0 && !exitArmed, ...(subview ? { subview } : {}) };
-  if (state.footer) {
-    const [left, right] = lines[status]!.trim().split(/\s{3,}/);
+  const state: ScreenState = { phase, footer: footer !== undefined && !exitArmed, ...(subview ? { subview } : {}) };
+  if (state.footer && footer) {
+    const statusText = footer.workspace - footer.statusStart === 1
+      ? lines[footer.statusStart]!.trim()
+      : lines.slice(footer.statusStart, footer.workspace).map(line => line.trim()).join(' ');
+    const [left, right] = statusText.split(/\s{3,}/);
     const model = left?.replace(/\s·\s\d+(?:\.\d+)?%(?:\s·.*)?$/, '').trim();
     const permission = right?.trim();
-    const error = cliError(lines.slice(status + 2));
+    const error = cliError(lines.slice(footer.workspace + 1));
     if (model) state.model = model;
     if (permission) state.permission = permission;
     if (error) state.error = error;

@@ -114,6 +114,61 @@ describe('claude code screen markers', () => {
     const screen = ['● It printed:', '', '> some quoted output', '', '  and then stopped.'].join('\n');
     expect(CLAUDE_CODE_READY_PATTERN.test(screen)).toBe(false);
   });
+
+  it('ignores poisoned prose quoting overlay hints or short markdown dividers', () => {
+    const proseHintAboveComposer = [
+      rule,
+      '⏺ Note: dialogs end with · Enter to confirm · Esc to cancel at the bottom.',
+      '',
+      rule,
+      '❯ ',
+      rule,
+      '  ⏵⏵ auto mode on',
+    ].join('\n');
+    expect(claudeSurface(proseHintAboveComposer)).toMatchObject({
+      keyboard: 'main_composer',
+      draft: false,
+    });
+
+    // Transcript bullet between a full-width rule and a quoted hint line is not a stacked panel.
+    const bulletInProse = [
+      rule,
+      '⏺ Summary of keyboard shortcuts:',
+      'Enter to confirm · Esc to cancel',
+      '',
+      rule,
+      '❯ ',
+      rule,
+      '  ⏵⏵ auto mode on',
+    ].join('\n');
+    expect(claudeSurface(bulletInProse)).toMatchObject({
+      keyboard: 'main_composer',
+      draft: false,
+    });
+
+    // Short markdown rules in a wide pane without a real composer must not pose as a boxed composer.
+    const shortMarkdownQuote = [
+      ' '.repeat(100),
+      '─────',
+      '> quoted block',
+      '─────',
+      'Select login method:',
+    ].join('\n');
+    expect(readSurface(claudeStringFrame(shortMarkdownQuote, { cols: 100 }), CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'unknown',
+      reason: 'missing_composer',
+    });
+
+    // Prose mentioning `· Esc to close` without a composer is not a standalone dialog overlay.
+    const standaloneProse = [
+      rule,
+      'Pressing Esc works · Esc to close when done.',
+    ].join('\n');
+    expect(readSurface(claudeStringFrame(standaloneProse, { cols: 100 }), CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'unknown',
+      reason: 'missing_composer',
+    });
+  });
 });
 
 // `send` presses Enter once, 80 ms after the paste, and that press is the whole submission. When the

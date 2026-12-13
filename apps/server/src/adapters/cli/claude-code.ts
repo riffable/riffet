@@ -230,6 +230,7 @@ function locateBoxedComposer(grid: CellGrid): SurfaceComposer | undefined {
   if (!bounds) return undefined;
   const left = firstContentColumn(grid, bounds.bottom);
   const right = endContentColumn(grid, bounds.bottom);
+  if (left !== 0 || right - left < Math.min(grid.cols, 16)) return undefined;
   if (firstContentColumn(grid, bounds.top) !== left || endContentColumn(grid, bounds.top) !== right) return undefined;
   if (claudeComposerHiddenRows(grid.rowText(bounds.top) ?? '')) {
     const inputLeft = left + 2;
@@ -325,21 +326,41 @@ function locateStatus(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | 
   return { top, bottom: tail + 1, left: 0, right };
 }
 
+const OVERLAY_HINT_CLAUSE = /^(?:Enter|Esc(?:\/\w+)*|Space|Tab|Shift\+Tab|Tab\/Arrow keys|ctrl\+\w|↑\/↓|←\/→|←|→|x|n) to [\w]+(?:[ /-]+[\w]+)*$/i;
+
+function isOverlayHintLine(line: string): boolean {
+  const clauses = line.trim().split(/\s+·\s+/);
+  return clauses.length > 0 && clauses.every(clause => OVERLAY_HINT_CLAUSE.test(clause));
+}
+
 function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
   const end = lastContentRow(grid, composer?.top);
   const footer = grid.rowText(end)?.trim() ?? '';
-  const stacked = composer && /(?:^| · )Enter to (?:apply|confirm|continue|stay)\b/.test(footer)
-    && /(?:^| · )Esc to (?:cancel|close|go back)\b/.test(footer);
-  const standalone = !composer && (/(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/.test(footer)
-    || readBackgroundPanel(grid) !== undefined);
+  const hintLine = isOverlayHintLine(footer);
+  const stacked = Boolean(
+    composer
+    && end >= 0
+    && composer.top - end <= 3
+    && hintLine
+    && /(?:^| · )Enter to (?:apply|confirm|continue|stay)\b/.test(footer)
+    && /(?:^| · )Esc to (?:cancel|close|go back)\b/.test(footer),
+  );
+  const standalone = !composer && (
+    (hintLine && /(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/.test(footer))
+    || readBackgroundPanel(grid) !== undefined
+  );
   if (!stacked && !standalone) return undefined;
-  // A stacked panel preserves the underlying composer. Require its own matching width rule.
+  // A stacked panel preserves the underlying composer. Require its own matching width rule and
+  // reject transcript prose above a bare horizontal divider.
   for (let y = end - 1; y >= 0; y -= 1) {
     const text = grid.rowText(y) ?? '';
-    if (!/^\s*[─━▔]{3,}\s*$/.test(text)) continue;
+    if (!/^\s*[─━▔]{3,}\s*$/.test(text)) {
+      if (stacked && /^(?:⏺|●|❯\s)/.test(text.trimStart())) return undefined;
+      continue;
+    }
     const left = firstContentColumn(grid, y);
     const right = endContentColumn(grid, y);
-    if (!stacked || (left === composer.left && right === composer.right)) return { top: y, bottom: end + 1, left, right };
+    if (!stacked || (left === composer!.left && right === composer!.right)) return { top: y, bottom: end + 1, left, right };
     break;
   }
   return undefined;

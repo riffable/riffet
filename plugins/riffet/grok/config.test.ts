@@ -141,4 +141,49 @@ describe('grok screen', () => {
     expect(matchesDraftCodec(frame, surface.reading, `${longText} EXTRA`, GROK_DRAFT_CODEC)).toBe(false);
     expect(GROK_DRAFT_CODEC.isOwnedPrefix?.(surface.reading.draftText ?? '', 'unrelated foreign draft', frame, surface.reading)).toBe(false);
   });
+
+  it('isolates live composer and overlays from poisoned transcript prose', () => {
+    const poisonedIdle = [
+      '  Discussion of Grok startup:',
+      '  Do you trust the contents of this directory?',
+      '  ┃  ›  Allow Edit to src/screen.ts?',
+      '  Normal assistant prose separates that quote from the composer below.',
+      '',
+      idle,
+    ].join('\n');
+    const safe = inspectGrokSurface(surfaceFrameFromString(poisonedIdle, { styleAvailable: false }));
+    expect(safe.reading.keyboard).toBe('main_composer');
+    expect(safe.state).toMatchObject({ ready: true, approval: false, trust: false, busy: false });
+
+    // A genuine contiguous multi-line approval card directly above the composer still locks as dialog.
+    const realApproval = [
+      '  ┃  ›  Allow Edit to a.txt?',
+      '  ┃  1. Allow once',
+      '  ┃  2. Reject',
+      '',
+      idle,
+    ].join('\n');
+    const blocked = inspectGrokSurface(surfaceFrameFromString(realApproval, { styleAvailable: false }));
+    expect(blocked.reading.keyboard).toBe('dialog');
+    expect(blocked.state).toMatchObject({ ready: false, approval: true, trust: false });
+
+    // Folder trust dialog replaces the composer entirely.
+    const trustDialog = [
+      '  Do you trust the contents of this directory?',
+      '  1. Yes, proceed',
+      '  2. No, exit',
+    ].join('\n');
+    const trust = inspectGrokSurface(surfaceFrameFromString(trustDialog, { styleAvailable: false }));
+    expect(trust.reading.keyboard).toBe('dialog');
+    expect(trust.state).toMatchObject({ ready: false, approval: false, trust: true });
+
+    // Quoted composer + footer buried above non-empty transcript lines is not a live composer.
+    const buriedComposer = [
+      idle,
+      '  Subsequent output after a quoted screenshot',
+    ].join('\n');
+    const buried = inspectGrokSurface(surfaceFrameFromString(buriedComposer, { styleAvailable: false }));
+    expect(buried.reading.reason).toBe('missing_composer');
+    expect(buried.state.ready).toBe(false);
+  });
 });
