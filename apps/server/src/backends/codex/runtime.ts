@@ -2,7 +2,7 @@ import type { ModelInfo, NativeActivity, NativeInteraction, NativeInteractionRes
 import type { CodexAppServerClient, CodexAppServerFactory, JsonRpcServerRequest } from '../shared/codex-app-server.js';
 import { CodexDraftStream, type CodexDraftOptions } from './drafts.js';
 import { codexFlavor, type CodexFlavor } from './flavors.js';
-import type { CodexObservation } from './observation.js';
+import type { CodexObservation, CodexUntrustedHook } from './observation.js';
 import { parseNativeModelSelection } from '../shared/model-selection.js';
 import { TurnTracker, turnPhaseOf } from '../shared/turn-tracker.js';
 import { AppError } from '../../errors.js';
@@ -124,6 +124,11 @@ export class CodexSessionRuntime implements CodexThreadReader {
     runtimeHooks?: NativeRuntimeHooks,
     /** Reports what shell commands change in the working tree (`observation.ts`); only Codex itself has the hooks it needs. */
     observation?: CodexObservation,
+    /** Session-scoped memory of external hooks the reader chose to leave untrusted. */
+    hookSkip?: {
+      isSkipped(hook: Pick<CodexUntrustedHook, 'key' | 'currentHash'>): boolean;
+      markSkipped(hooks: readonly Pick<CodexUntrustedHook, 'key' | 'currentHash'>[]): void;
+    },
   ) {
     this.detachObservation = observation?.attach(session.id, () => this.nativeSessionId);
     // These describe the process we connected to. A later profile edit must not retroactively
@@ -177,6 +182,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       onServerRequest: request => this.onServerRequest(request),
       onExit: error => this.onExit(error),
       onProcessExit: () => { void this.processExited().catch(error => this.sync.noteHistoryFailure(error)); },
+      noteUntrustedHooks: hooks => this.interactions.noteUntrustedHooks(hooks),
     });
     this.settings = new CodexSettings({
       host,
@@ -255,6 +261,8 @@ export class CodexSessionRuntime implements CodexThreadReader {
         const meter = this.metering.active(turnId);
         if (meter) noteRequestWaitEnd(meter, requestId);
       },
+      isHookSkipped: hook => hookSkip?.isSkipped(hook) ?? false,
+      markHooksSkipped: hooks => hookSkip?.markSkipped(hooks),
     }, this.connection);
     this.terminal = new CodexTerminal({
       host,
@@ -507,6 +515,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
    */
   async switchProfile(replacement: CodexSessionRuntime, steps: ProfileSwitchSteps): Promise<CodexSessionRuntime> {
     const sessionId = this.session.id;
+    const hadTerminal = await this.terminal.isRunning();
     let released = false;
     try {
       await replacement.start();
@@ -519,7 +528,9 @@ export class CodexSessionRuntime implements CodexThreadReader {
       const updated = this.host.updateSession(sessionId, { configPending: false, terminalId: undefined });
       this.host.emit(sessionId, { type: 'session', session: updated });
       await steps.bind(replacement).catch(error => replacement.profileSwitchFailed(steps.describe(error)));
-      await replacement.terminal.ensureTui().catch(error => replacement.profileSwitchFailed(steps.describe(error)));
+      if (hadTerminal) {
+        await replacement.terminal.ensureTui().catch(error => replacement.profileSwitchFailed(steps.describe(error)));
+      }
       steps.succeeded();
       return replacement;
     } catch (error) {
@@ -533,7 +544,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
           await restored.start();
           await restored.openOrResume({ model: steps.previousModel });
           await steps.bind(restored);
-          await restored.terminal.ensureTui();
+          if (hadTerminal) await restored.terminal.ensureTui();
         } catch { /* The persisted source binding and original thread remain recoverable. */ }
       }
       restored.profileSwitchFailed(steps.describe(error));

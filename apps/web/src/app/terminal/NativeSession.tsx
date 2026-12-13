@@ -382,8 +382,17 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const openSubagent = useCallback((target: SubagentTarget) => setSubagentStack([target]), []);
   const currentSubagent = subagentSplit ? subagentStack[0]?.toolCallId : undefined;
   const renderer = useMemo<SubagentRenderer>(() => ({ open: openSubagent, current: currentSubagent }), [openSubagent, currentSubagent]);
+  const archived = Boolean(session.archivedAt);
+  const held = Boolean(session.terminalHold);
+  const nativeModelCatalogUnavailable = Boolean(session.model) && (catalogLoading || Boolean(catalogError) || catalog.length === 0);
+  const terminalStarting = reopening || repairingNativeModel;
+  const reopenDisabled = archived || serverOffline || held || terminalStarting || nativeModelCatalogUnavailable;
   /** The reader asked for the terminal: it opens over a subagent page as well; one beside the conversation stays. */
-  const openTerminal = useCallback(() => { if (!subagentSplit) setSubagentStack([]); openDrawer(); }, [openDrawer, subagentSplit]);
+  const openTerminal = useCallback(() => {
+    if (!subagentSplit) setSubagentStack([]);
+    if (!terminalLive && !reopenDisabled) void reopen();
+    openDrawer();
+  }, [openDrawer, subagentSplit, terminalLive, reopenDisabled, reopen]);
   const openNestedSubagent = useCallback((target: SubagentTarget) => setSubagentStack((stack) => (
     stack.at(-1)?.toolCallId === target.toolCallId ? stack : [...stack, target].slice(-8)
   )), []);
@@ -403,8 +412,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const resolveMention = useCallback((path: string) => resolveFileMention(path, conversationFiles(latestTimeline.current, root, touchedCache.current)), [root]);
   const fileAccess = useMemo(() => ({ projectId: session.projectId, open: onOpenPath, resolve: resolveMention }), [session.projectId, onOpenPath, resolveMention]);
 
-  const archived = Boolean(session.archivedAt);
-  const held = Boolean(session.terminalHold);
   const confirmContinueNativeRun = useCallback(async (run: Run) => {
     const recovery = native.recoveries[run.id];
     if (!recovery?.canContinue) return;
@@ -457,7 +464,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const steerUnavailable = submitIntent === 'steer' && (native.control
     ? !native.control.activeTurn?.canSteer || native.hasUncertainSubmission || Boolean(interaction)
     : !backendCapabilities?.supportsSteer || !native.status.activeTurn || native.hasUncertainSubmission || Boolean(interaction));
-  const nativeModelCatalogUnavailable = Boolean(session.model) && (catalogLoading || Boolean(catalogError) || catalog.length === 0);
   // Why the model/permission controls are unavailable, so the mobile sheet can answer a tap with a
   // reason instead of the dead button that also dropped the keyboard (see `pickerBlockReason`).
   // What is left that truly blocks a switch: an archived conversation and a request already in
@@ -470,19 +476,25 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     catalogUnavailable: catalogLoading || Boolean(catalogError) || catalog.length === 0,
     switching: false,
   });
-  const reopenDisabled = archived || serverOffline || held || reopening || repairingNativeModel || nativeModelCatalogUnavailable;
   const turnAction = useTurnAction({ sessionId: session.id, working, serverOffline, actionDisabledReason: serverAvailability.actionDisabledReason, onLaunched, onError });
 
-  const terminalPane = (className: string, actions?: ReactNode, leading?: ReactNode, floatingDots = false) => terminal
-    ? <Suspense fallback={<div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-fg-3"><Spinner /><Trans>正在加载终端…</Trans></div>}><TerminalView key={terminal.id} terminal={terminal} active showTitle={false} autoFocus={!mobileViewport} floatingDots={floatingDots} onChanged={onTerminalChanged} onError={onError} className={className} actions={actions} leading={leading} /></Suspense>
-    : null;
+  const terminalLoading = <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-fg-3"><Spinner /><Trans>正在加载终端…</Trans></div>;
+  const terminalPane = (className: string, actions?: ReactNode, leading?: ReactNode, floatingDots = false) => terminalStarting
+    ? terminalLoading
+    : terminal
+      ? <Suspense fallback={terminalLoading}><TerminalView key={terminal.id} terminal={terminal} active showTitle={false} autoFocus={!mobileViewport} floatingDots={floatingDots} onChanged={onTerminalChanged} onError={onError} className={className} actions={actions} leading={leading} /></Suspense>
+      : null;
 
   const { historyLoad, feedbackScope, banners, standingNotices, transientNotices, startupNotice, infoNotice } = useNativeSessionNotices({
     native, sessionError: session.error, sessionId: session.id, projectId: session.projectId, live, backendLabel, view, phase, connectionNotice, providerFailureOwnedByAction,
     requiredActionDiagnostic, mobileViewport, archived, starting, sendingInitial, terminalBound, working, progressVisible, turnProgress,
   });
 
-  const changeView = useCallback((next: SessionView) => { setView(next); onViewChange?.(next); }, [onViewChange]);
+  const changeView = useCallback((next: SessionView) => {
+    setView(next);
+    onViewChange?.(next);
+    if (next === 'terminal' && supportsTerminal && !terminalLive && !reopenDisabled) void reopen();
+  }, [onViewChange, supportsTerminal, terminalLive, reopenDisabled, reopen]);
   // A message asked for by a search result or a plugin's view is read in the transcript.
   const askedFocus = useRef(focus);
   useEffect(() => {
@@ -492,7 +504,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   }, [focus, onViewChange]);
   const switchNativeView = () => {
     if (mobileViewport && live && view === 'chat') {
-      openDrawer();
+      openTerminal();
       return;
     }
     changeView(view === 'chat' ? 'terminal' : 'chat');
@@ -549,7 +561,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     session, selection, capabilities: backendCapabilities, provider,
     catalog, working, assistantMain, canFork: !assistant && !!onLaunched, discussionAllowed, paneActive, timeline: timelineRef,
     openQuery: name => setDialog({ name, scope: queryScope }),
-    openTerminal: supportsTerminal && terminalLive ? () => { changeView('chat'); openTerminal(); } : undefined,
+    openTerminal: supportsTerminal && (terminalLive || !reopenDisabled) ? () => { changeView('chat'); openTerminal(); } : undefined,
     openHandoff: !assistant && !session.handedOffTo && onLaunched ? () => setDialog('handoff') : undefined,
     recipientAlive, openPicker, changeModel, changeMode, fork: note => turnAction('fork', undefined, note || undefined),
     discuss: source => { changeView('chat'); discuss(source); }, openDiscussion, onSessionChanged, onError, send: native.send, submit, sendLater,
@@ -834,7 +846,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
                 connected={native.connected && !serverOffline}
                 onRespond={respondInteraction}
                 onSync={native.syncInteraction}
-                onOpenTerminal={supportsTerminal ? openDrawer : undefined}
+                onOpenTerminal={supportsTerminal && (terminalLive || !reopenDisabled) ? openTerminal : undefined}
               />
             </div>
           )}
@@ -858,7 +870,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
       {/* Opened by the reader or by an agent waiting on the terminal; either way it grows in, and its
           bottom gap travels with it so the composer below never moves on its own. */}
       {!mobileViewport && (
-        <Collapse open={drawer && terminalLive} className="shrink-0">
+        <Collapse open={drawer && (terminalLive || terminalStarting)} className="shrink-0">
           <ContentColumn outside className="flex h-[min(50dvh,720px)] flex-col pb-2">
             {terminalPane('min-h-0 flex-1 overflow-hidden rounded-card border border-line', (
               <Tip label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })}><Button size="icon-xs" variant="quiet" aria-label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })} onClick={closeDrawer}><IconChevronDown /></Button></Tip>
@@ -868,7 +880,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
       )}
 
       {mobileViewport && (
-        <Dialog open={drawer && terminalLive && !subagentPage} onOpenChange={(open) => { if (!open) closeDrawer(); }}>
+        <Dialog open={drawer && (terminalLive || terminalStarting) && !subagentPage} onOpenChange={(open) => { if (!open) closeDrawer(); }}>
           <DialogContent mobileFullscreen hideClose aria-describedby={undefined} className="p-0">
             <DialogTitle className="sr-only"><Trans>{backendLabel} 终端</Trans></DialogTitle>
             {terminalPane('min-h-0 flex-1 overflow-hidden', (

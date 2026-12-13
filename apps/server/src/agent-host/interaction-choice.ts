@@ -343,7 +343,7 @@ export function parseCursorApprovalHistory(screen: string, history: string, term
  * permission title, these bound which hint-closed surfaces can become actionable cards.
  */
 const COMMAND_PERMISSION_TITLE = /^Would you like to run the following command\?$/;
-const HINTED_TITLES = /^(?:Accessing workspace:|Managed settings require approval|Trust gateway|Hooks need review|Implement this plan\.?|Choose what happens to the current task\.?|Review hooks$|Ready to code\?|Claude wants to exit plan mode|Exit plan mode\?|Review plan$|Update available\b)/;
+const HINTED_TITLES = /^(?:Accessing workspace:|Folder access$|Managed settings require approval|Trust gateway|Hooks need review|Implement this plan\.?|Choose what happens to the current task\.?|Review hooks$|Ready to code\?|Claude wants to exit plan mode|Exit plan mode\?|Review plan$|Update available\b)/;
 const AUTO_MODE_INVITATION = 'Teach auto mode about your environment?';
 const AUTO_MODE_EXISTING = 'You already have auto-mode entries — add to them, or start fresh?';
 const AUTO_MODE_OPTIONS = [

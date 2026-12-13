@@ -274,7 +274,8 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       await assertTaskWorkspaceAvailable(project);
       if(session.archivedAt)throw new AppError('ARCHIVED_SESSION','Restore this conversation before running it',409);
       if(restartFingerprint&&!nativeBackends.catalog.traits(backendIdOf(session)).appliesLaunchBinding)throw new AppError('NATIVE_LAUNCH_ABORTED','This backend does not support applying launch settings',409);
-      const opened=await nativeBackends.ensure(session,{restartFingerprint,restartAddress});
+      const hadLiveTerminal=Boolean(session.terminalId&&store.findTerminal(session.terminalId)?.state!=='exited');
+      const opened=await nativeBackends.ensure(session,{restartFingerprint,restartAddress,attachTerminal:!restartFingerprint||hadLiveTerminal});
       if(startsWithBareTerminal(session.backendId)&&opened.terminal)return opened.terminal;
       return {session:opened.session,status:opened.status,...(opened.nativeSessionId?{nativeSessionId:opened.nativeSessionId}:{}),...(opened.terminal?{terminal:opened.terminal}:{})};
     });}finally{releaseSessionStart();}

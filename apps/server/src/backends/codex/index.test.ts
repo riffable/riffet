@@ -4596,7 +4596,7 @@ describe('Codex transcript identity across runtime rebuilds', () => {
   it.each([
     { flavor: codexFlavor, noAltScreen: true },
     { flavor: traexFlavor, noAltScreen: false },
-  ])('$flavor.label launches the app-server and TUI without bypassing hook review before the first send', async ({ flavor, noAltScreen }) => {
+  ])('$flavor.label keeps TUI lazy on open/send and launches it on demand without bypassing hook review', async ({ flavor, noAltScreen }) => {
     const shared = flavor.id === 'codex' ? { unixSocket: true, remoteUnix: true } : { wsAuth: true, remoteWs: true };
     const probe = vi.spyOn(codexConfig, 'probeAppServer').mockResolvedValue({
       ...fakeProbe, ...shared, appServer: true, noAltScreen,
@@ -4612,12 +4612,17 @@ describe('Codex transcript identity across runtime rebuilds', () => {
     try {
       await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
       await h.send('cmd-first-send');
-      expect(launch).toHaveBeenCalledTimes(1);
-      expect(lookup).toHaveBeenCalledWith(h.session.terminalId, h.session.id, expect.objectContaining({ deadline: expect.any(Number) }));
+      expect(launch).toHaveBeenCalledTimes(0);
       expect(h.factoryCalls).toHaveLength(1);
       expect(h.transport!.requestParams.filter(request => request.method === 'turn/start')).toHaveLength(1);
-      const spec = (launch.mock.calls[0] as unknown as [Session, Project, { args: string[] }])[2];
       expect(h.factoryCalls[0]!.args).not.toContain('--dangerously-bypass-hook-trust');
+
+      await h.adapter.openOrResume(h.host, h.session, h.project, h.profile, { attachTerminal: true });
+      expect(launch).toHaveBeenCalledTimes(1);
+      await h.send('cmd-second-send');
+      expect(launch).toHaveBeenCalledTimes(1);
+      expect(lookup).toHaveBeenCalledWith(h.session.terminalId, h.session.id, expect.objectContaining({ deadline: expect.any(Number) }));
+      const spec = (launch.mock.calls[0] as unknown as [Session, Project, { args: string[] }])[2];
       expect(spec.args).not.toContain('--dangerously-bypass-hook-trust');
       expect(spec.args).toContain('-c');
       expect(spec.args.includes('--no-alt-screen')).toBe(noAltScreen);
@@ -4625,6 +4630,98 @@ describe('Codex transcript identity across runtime rebuilds', () => {
     } finally {
       await h.adapter.close(h.host);
       probe.mockRestore();
+    }
+  });
+
+  it('surfaces external untrusted hooks over the protocol and writes hooks.state or skips per session', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-codex-hook-review-'));
+    let hooks = [
+      {
+        key: '/workspace/.codex/hooks.json:session_start:0:0',
+        eventName: 'sessionStart',
+        command: 'echo project-hook',
+        source: 'project',
+        sourcePath: '/workspace/.codex/hooks.json',
+        enabled: true,
+        currentHash: 'sha256:hash-v1',
+        trustStatus: 'untrusted',
+      },
+    ];
+    const batchWrites: Array<Record<string, unknown>> = [];
+    const h = makeHarness({
+      onTransport: transport => {
+        const original = transport.request.bind(transport);
+        transport.request = async <T = unknown>(method: string, params?: unknown): Promise<T> => {
+          if (method === 'hooks/list') {
+            return { data: [{ cwd: h.project.cwd, hooks: structuredClone(hooks) }] } as T;
+          }
+          if (method === 'config/batchWrite') {
+            batchWrites.push(structuredClone(params as Record<string, unknown>));
+            const edits = ((params as { edits?: Array<{ value?: Record<string, { trusted_hash?: string }> }> })?.edits) ?? [];
+            for (const edit of edits) {
+              for (const [key, entry] of Object.entries(edit.value ?? {})) {
+                hooks = hooks.map(item => item.key === key && item.currentHash === entry.trusted_hash
+                  ? { ...item, trustStatus: 'trusted' } : item);
+              }
+            }
+            return {} as T;
+          }
+          return await original(method, params);
+        };
+      },
+    });
+    const adapter = new CodexBackendAdapter(h.factory, codexFlavor, undefined, { stateDir });
+    try {
+      const opened = await adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      expect(opened.status?.phase).toBe('attention');
+      const card = opened.status?.interaction;
+      expect(card).toMatchObject({
+        transport: 'protocol',
+        kind: 'confirmation',
+        title: 'Hooks need review',
+      });
+      expect(card?.message).toContain('echo project-hook');
+      expect(card?.actions.map(action => action.id)).toEqual(['trust_all', 'continue_untrusted']);
+
+      // Deferring skips this exact (key, hash) for the session without writing hooks.state.
+      const skipped = await adapter.respond(h.host, h.session, h.profile, {
+        interactionId: card!.id, revision: card!.revision, requestId: 'req-skip', action: 'continue_untrusted',
+      });
+      expect(skipped).toEqual({ status: 'completed' });
+      expect(batchWrites).toHaveLength(0);
+      expect(adapter.status(h.host, h.session).phase).toBe('idle');
+      expect(adapter.interaction(h.host, h.session)).toBeUndefined();
+
+      // Reconnecting with the same unchanged hook stays skipped; changing its hash prompts again.
+      h.transport!.disconnect();
+      const reconnected = await adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      expect(reconnected.status?.phase).toBe('idle');
+
+      hooks = [{ ...hooks[0]!, currentHash: 'sha256:hash-v2', command: 'echo updated-hook' }];
+      h.transport!.disconnect();
+      const updated = await adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      expect(updated.status?.phase).toBe('attention');
+      const nextCard = updated.status!.interaction!;
+      expect(nextCard.id).not.toBe(card!.id);
+      expect(nextCard.message).toContain('echo updated-hook');
+
+      // Trusting writes hooks.state via config/batchWrite and clears the card.
+      const trusted = await adapter.respond(h.host, h.session, h.profile, {
+        interactionId: nextCard.id, revision: nextCard.revision, requestId: 'req-trust', action: 'trust_all',
+      });
+      expect(trusted).toEqual({ status: 'completed' });
+      expect(batchWrites).toEqual([{
+        edits: [{
+          keyPath: 'hooks.state',
+          value: { '/workspace/.codex/hooks.json:session_start:0:0': { trusted_hash: 'sha256:hash-v2' } },
+          mergeStrategy: 'upsert',
+        }],
+      }]);
+      expect(adapter.status(h.host, h.session).phase).toBe('idle');
+    } finally {
+      await adapter.close(h.host);
+      await h.adapter.close(h.host);
+      await rm(stateDir, { recursive: true, force: true });
     }
   });
 

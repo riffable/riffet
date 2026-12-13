@@ -8,7 +8,7 @@ import { AppError } from '../../errors.js';
 import type { PluginRegistry } from '../../plugins/registry.js';
 import type { NativeAppServerRuntime, NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import type { CodexFlavor } from './flavors.js';
-import { NotificationGate, type CodexObservation } from './observation.js';
+import { NotificationGate, type CodexObservation, type CodexUntrustedHook } from './observation.js';
 import { conversationServerOptions, spawnConversationServer, type CodexWarm } from './launch.js';
 import { prepareTraeStandingHome } from './standing-home.js';
 import { credentialDirFor, matchesRuntimeFingerprint, runtimeFingerprintFor, runtimeScopeFingerprintFor } from './config.js';
@@ -53,6 +53,7 @@ export interface CodexConnectionContext {
   onServerRequest(request: JsonRpcServerRequest): Promise<unknown>;
   onExit(error: Error): void;
   onProcessExit(): void;
+  noteUntrustedHooks?(hooks: readonly CodexUntrustedHook[]): void;
 }
 
 /**
@@ -434,8 +435,9 @@ export class CodexConnection {
       const value = await owned.hook.recover({ ...this.runtimeContext(binding.fingerprint), id: saved.id, address: this.client.remoteAddress }).catch(() => undefined);
       if (value) this.sidecar = { owner: owned.owner, value };
     }
-    // Riffet's observation hooks run only once confirmed; a conversation without a TUI is confirmed here.
-    await ctx.observation?.trust(this.client, ctx.project.cwd).catch(() => undefined);
+    // Confirm Riffet's own observation hooks and surface any other untrusted hooks via the protocol
+    // interaction card so the reader can review them without needing a companion TUI.
+    await ctx.observation?.trust(this.client, ctx.project.cwd, hooks => ctx.noteUntrustedHooks?.(hooks)).catch(() => undefined);
     await terminal.endpointState(true);
     this.noteAppServerUse();
   }

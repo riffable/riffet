@@ -364,6 +364,8 @@ export interface NativeBackendOpenOptions {
   /** Explicitly replace this exact launch binding; retries must not stop a newer backend. */
   restartFingerprint?: string;
   restartAddress?: string;
+  /** Explicitly attach a companion interactive TUI (e.g. user opened the terminal view). */
+  attachTerminal?: boolean;
   initialPrompt?: string;
   /**
    * Called right before a process carrying `initialPrompt` is spawned, and awaited; the caller

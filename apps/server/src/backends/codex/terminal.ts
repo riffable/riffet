@@ -59,6 +59,13 @@ export class CodexTerminal {
   get endpointStateValue(): TerminalEndpointState { return this.state; }
   get appearancePending(): boolean { return this.pendingAppearance; }
 
+  /** Whether this runtime currently has a live companion TUI attached. */
+  async isRunning(): Promise<boolean> {
+    if (!this.terminalId) return false;
+    try { return (await this.ctx.host.terminal.get(this.terminalId)).state === 'running'; }
+    catch { return false; }
+  }
+
   /** The session names a terminal this runtime did not know: its endpoint is checked again. */
   adoptTerminal(id: string | undefined): void {
     if (id && id !== this.terminalId) {

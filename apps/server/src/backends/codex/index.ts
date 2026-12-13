@@ -49,7 +49,7 @@ import { isKnownBlockingTitle } from '../../agent-host/interaction-choice.js';
 import { CodexSessionRuntime, type NativeRuntimeHooks } from './runtime.js';
 import { newTopicBoundary } from './transcript-source.js';
 import { codexStanding, type CodexStanding } from './standing.js';
-import { codexObservation, type CodexObservation } from './observation.js';
+import { codexObservation, type CodexObservation, type CodexUntrustedHook } from './observation.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 
 const startNativeAppServer: CodexAppServerFactory = async options => {
@@ -124,6 +124,8 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   private readonly restarting = new Set<string>();
   private readonly profileSwitchTimers = new Map<string, NodeJS.Timeout>();
   private readonly profileSwitchFailures = new Set<string>();
+  /** External hooks the user explicitly chose to leave untrusted for a session (`key\0hash`). */
+  private readonly skippedHooks = new Map<string, Set<string>>();
   private readonly listeners: CodexListeners;
   private readonly journalFeeds: CodexJournalFeeds;
   readonly streamDiscussion?: NativeBackendDriver['streamDiscussion'];
@@ -305,6 +307,18 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     this.profileSwitchTimers.set(sessionId, timer);
   }
 
+  private hookSkipFor(sessionId: string) {
+    const token = (hook: Pick<CodexUntrustedHook, 'key' | 'currentHash'>) => `${hook.key}\0${hook.currentHash}`;
+    return {
+      isSkipped: (hook: Pick<CodexUntrustedHook, 'key' | 'currentHash'>) => this.skippedHooks.get(sessionId)?.has(token(hook)) ?? false,
+      markSkipped: (hooks: readonly Pick<CodexUntrustedHook, 'key' | 'currentHash'>[]) => {
+        let skipped = this.skippedHooks.get(sessionId);
+        if (!skipped) this.skippedHooks.set(sessionId, skipped = new Set());
+        for (const hook of hooks) skipped.add(token(hook));
+      },
+    };
+  }
+
   /** Called only for a saved user selection, under the same lock as sends and configuration. */
   private async applyProfileSwitch(host: NativeBackendHost, sessionId: string): Promise<boolean> {
     const session = host.getSession(sessionId);
@@ -334,14 +348,14 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     catch (error) { throw new AppError('NATIVE_PROFILE_SWITCH_FAILED', safeProviderError(error, target.config), 502); }
     // A fresh, unloaded process validates the target launch before the old writer is released.
     // Its snapshot deliberately has no old socket/TUI binding to accidentally reattach.
-    const replacement = new CodexSessionRuntime(host, { ...session, nativeRuntime: undefined, terminalId: undefined }, project, target, this.startAppServer, this.flavor, this.runtimeHooks, this.observation);
+    const replacement = new CodexSessionRuntime(host, { ...session, nativeRuntime: undefined, terminalId: undefined }, project, target, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(sessionId));
     this.restarting.add(sessionId);
     const task = Promise.resolve().then(() => previous.switchProfile(replacement, {
       feed: () => this.journalFeeds.feedOf(sessionId),
       publish: runtime => { this.runtimes.set(sessionId, runtime); },
       bind: runtime => this.listeners.bind(sessionId, runtime),
       restore: () => {
-        const restored = new CodexSessionRuntime(host, { ...host.getSession(sessionId), nativeRuntime: undefined, terminalId: undefined }, project, source, this.startAppServer, this.flavor, this.runtimeHooks, this.observation);
+        const restored = new CodexSessionRuntime(host, { ...host.getSession(sessionId), nativeRuntime: undefined, terminalId: undefined }, project, source, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(sessionId));
         restored.attachFeed(this.journalFeeds.feedOf(sessionId));
         this.runtimes.set(sessionId, restored);
         return restored;
@@ -383,7 +397,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         const promise = Promise.resolve().then(async () => {
           if (!await previous.connection.restartBackend(options.restartFingerprint!, options.restartAddress!)) return previous;
           this.runtimes.delete(session.id);
-          const replacement = new CodexSessionRuntime(host, host.getSession(session.id), project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation);
+          const replacement = new CodexSessionRuntime(host, host.getSession(session.id), project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(session.id));
           replacement.attachFeed(this.journalFeeds.feedOf(session.id));
           await replacement.start();
           this.runtimes.set(session.id, replacement);
@@ -400,7 +414,9 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         return { ...(runtime.nativeSessionId ? { nativeSessionId: runtime.nativeSessionId } : {}), ...(runtime.terminalId ? { terminalId: runtime.terminalId } : {}), status: runtime.status };
       }
       const nativeSessionId = await runtime.openOrResume();
-      await runtime.terminal.ensureTui();
+      // The companion TUI is started on demand (when the reader opens the terminal view) so protocol
+      // conversations stay isolated from TUI-only startup screens.
+      if (options.attachTerminal) await runtime.terminal.ensureTui();
       // A colour change recorded while no runtime was loaded (or a TUI from before it) applies now.
       await runtime.terminal.relaunchTuiForAppearance();
       const terminalId = runtime.terminalId;
@@ -425,7 +441,6 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         throw new AppError(blocked.code, blocked.message, 409);
       }
       const nativeSessionId = await runtime.openOrResume();
-      await runtime.terminal.ensureTui();
       const { input, images, renderedText } = await renderInput(host, request.input);
       const standing = this.standingOf(host, request.project, request.session);
       const skills = command ? [] : await this.skills.inputs(runtime.transport, request.project.cwd, request.profile, sourceText, false, standing);
@@ -490,6 +505,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       // The journal's reader must not bring up a runtime of its own while the thread changes hands.
       this.restarting.add(sessionId);
       try {
+        const hadTerminal = await runtime.terminal.isRunning();
         const left = await runtime.leaveThread();
         const stored = host.getSession(sessionId);
         host.updateSession(sessionId, { previousNativeSessionIds: [...(stored.previousNativeSessionIds ?? []), left].slice(-MAX_PREVIOUS_NATIVE_SESSIONS), terminalId: undefined });
@@ -498,7 +514,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         await runtime.dispose(host, { keepRunning: true });
         const next = await this.ensureRuntime(host, host.getSession(sessionId), request.project, request.profile, true);
         await next.openOrResume();
-        await next.terminal.ensureTui();
+        if (hadTerminal) await next.terminal.ensureTui();
       } finally {
         this.restarting.delete(sessionId);
       }
@@ -608,16 +624,17 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   async respond(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
-    if (!session.nativeSessionId) return { status: 'uncertain', message: `This ${this.label} session has no native thread yet.` };
     return await host.withSessionLock(session.id, async () => {
-      profile = this.activeProfile(host, host.getSession(session.id), profile);
+      const current = host.getSession(session.id);
+      profile = this.activeProfile(host, current, profile);
       // A request that arrived on this runtime's own socket proves it owns the waiting turn, so its
       // answer goes back the same way. Re-verifying the TUI endpoint guards new writes; for a reply it
       // only lets a slow or failed process scan turn a valid answer into a conflict.
       const live = this.runtimes.get(session.id);
       if (live?.holdsInteraction(response.interactionId)) return await live.respond(response);
-      const project = host.getProject(session.projectId);
-      const runtime = await this.ensureRuntime(host, session, project, profile, true);
+      if (!current.nativeSessionId) return { status: 'uncertain', message: `This ${this.label} session has no native thread yet.` };
+      const project = host.getProject(current.projectId);
+      const runtime = await this.ensureRuntime(host, current, project, profile, true);
       if (!runtime.connection.canRunWith(project, profile)) {
         const blocked = runtime.connection.deferWriteBlocked(project, profile);
         return { status: 'uncertain', message: blocked.message };
@@ -817,6 +834,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     clearTimeout(this.profileSwitchTimers.get(sessionId));
     this.profileSwitchTimers.delete(sessionId);
     this.profileSwitchFailures.delete(sessionId);
+    this.skippedHooks.delete(sessionId);
     const pending = this.creating.get(sessionId);
     if (pending) await pending.promise.catch(() => undefined);
     this.listeners.clear(sessionId);
@@ -864,6 +882,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     this.sideChats.abort();
     for (const timer of this.profileSwitchTimers.values()) clearTimeout(timer);
     this.profileSwitchTimers.clear();
+    this.skippedHooks.clear();
     this.closeTask = (async () => {
       await this.warm.close();
       await Promise.allSettled([...this.creating.values()].map(entry => entry.promise));
@@ -913,7 +932,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         // socket and let the verified terminal endpoint select the existing owner below.
         await current.dispose(host, { keepRunning: true });
       }
-      const runtime = new CodexSessionRuntime(host, session, project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation);
+      const runtime = new CodexSessionRuntime(host, session, project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(session.id));
       runtime.attachFeed(this.journalFeeds.feedOf(session.id));
       await runtime.start({ reconnectOnly, warm: () => this.takeWarm(host, session, project, profile) });
       this.runtimes.set(session.id, runtime);
