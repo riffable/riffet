@@ -21,6 +21,7 @@ export interface CommandObservation { state: 'unsupported' | 'inactive' | 'untru
 export interface MachineMuxInfo {
   status: 'ok' | 'missing' | 'unsupported';
   version?: string;
+  buildHash?: string;
   bundled?: boolean;
   reason?: string;
 }

@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { macMemoryPressure, type ProcessSnapshot } from '../process/index.js';
 
-/** The roots of one conversation's processes: its CLI's pane process, its app-server's process group. */
-export interface AgentProcessRoots { panePid?: number; appServerPgid?: number }
+/** The roots of one conversation's processes: its CLI's pane process, its terminal host daemon (`riffet-mux`), and its app-server's process group. */
+export interface AgentProcessRoots { panePid?: number; daemonPid?: number; appServerPgid?: number }
 
 /** Order-independent resident memory attribution separating per-conversation exclusive trees from shared processes. */
 export interface AgentMemoryBreakdown<K> {
@@ -31,7 +31,7 @@ export function agentMemoryBreakdown<K>(
   const { rows, children, groups } = table;
   const ownersByPid = new Map<number, K[]>();
 
-  for (const [key, { panePid, appServerPgid }] of roots) {
+  for (const [key, { panePid, daemonPid, appServerPgid }] of roots) {
     exclusive.set(key, 0);
     const seen = new Set<number>();
     const pending = [
@@ -47,6 +47,12 @@ export function agentMemoryBreakdown<K>(
       else ownersByPid.set(pid, [key]);
       const kids = children.get(pid);
       if (kids) pending.push(...kids);
+    }
+    if (daemonPid && !seen.has(daemonPid) && rows.has(daemonPid)) {
+      seen.add(daemonPid);
+      const owners = ownersByPid.get(daemonPid);
+      if (owners) owners.push(key);
+      else ownersByPid.set(daemonPid, [key]);
     }
   }
 

@@ -3,7 +3,7 @@ use crate::protocol::{
     KIND_INPUT_BYTES, KIND_RES_JSON, MAX_FRAME_PAYLOAD,
 };
 use crate::server::{run_serve, write_file_atomic_0600, ServeConfig};
-use crate::{MUX_VERSION, VT_VERSION};
+use crate::{MUX_BUILD_HASH, MUX_VERSION, PROTOCOL_VERSION, VT_VERSION};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, Write};
@@ -164,7 +164,22 @@ pub fn run_cli<I: IntoIterator<Item = String>>(args: I) -> i32 {
 
     match args[1].as_str() {
         "version" | "--version" | "-V" => {
-            println!("riffet-mux {} (libghostty-vt {})", MUX_VERSION, VT_VERSION);
+            if args.get(2).map(|s| s.as_str()) == Some("--json") {
+                println!(
+                    "{}",
+                    json!({
+                        "version": MUX_VERSION,
+                        "vtVersion": VT_VERSION,
+                        "protocolVersion": PROTOCOL_VERSION,
+                        "buildHash": MUX_BUILD_HASH,
+                    })
+                );
+            } else {
+                println!(
+                    "riffet-mux {} (libghostty-vt {}, build {})",
+                    MUX_VERSION, VT_VERSION, MUX_BUILD_HASH
+                );
+            }
             0
         }
         "pty-stdio" => match pty_stdio::run(&args[2..]) {
@@ -976,6 +991,12 @@ fn cmd_inspect(args: &[String]) -> i32 {
         .get("memoryUsageBytes")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
+    let rss = metrics.get("processRssBytes").and_then(|v| v.as_u64());
+    let vt_heap = metrics.get("vtHeapBytes").and_then(|v| v.as_u64());
+    let build_hash = metrics
+        .get("buildHash")
+        .and_then(|v| v.as_str())
+        .or_else(|| status.get("buildHash").and_then(|v| v.as_str()));
     let uptime = metrics
         .get("uptimeMs")
         .and_then(|v| v.as_u64())
@@ -1002,9 +1023,18 @@ fn cmd_inspect(args: &[String]) -> i32 {
         .get("pollWakeups")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
+    let rss_str = rss
+        .map(|b| format!(" rss={}B", b))
+        .unwrap_or_default();
+    let heap_str = vt_heap
+        .map(|b| format!(" vtHeap={}B", b))
+        .unwrap_or_default();
+    let build_str = build_hash
+        .map(|h| format!(" build={}", &h[..h.len().min(12)]))
+        .unwrap_or_default();
     println!(
-        "Metrics:  mem={}B uptime={}ms seq={} rev={} quiet={}ms clients={} subs={} drops={} wakeups={}",
-        mem, uptime, seq, rev, quiet, clients, subs, drops, wakeups
+        "Metrics:  mem={}B{}{} uptime={}ms seq={} rev={} quiet={}ms clients={} subs={} drops={} wakeups={}{}",
+        mem, rss_str, heap_str, uptime, seq, rev, quiet, clients, subs, drops, wakeups, build_str
     );
 
     if rec_status

@@ -40,6 +40,23 @@ export interface AgentProcessUsage {
   /** When the idle rule stops it, if nothing retains it by then. Absent while retained or when idle reclaim is off. */
   reclaimAt?: string;
 }
+/** One `riffet-mux` daemon whose resident memory crossed the warning or critical ceiling. */
+export interface MuxDaemonAnomaly {
+  pid: number;
+  terminalId: string;
+  sessionId?: string;
+  rssBytes: number;
+  vtMemoryUsageBytes?: number;
+  stale: boolean;
+  severity: 'warning' | 'critical';
+}
+/** Aggregate health of running `riffet-mux` daemons observed during the reclaimer's last pass. */
+export interface MuxDaemonHealthReport {
+  count: number;
+  totalRssBytes: number;
+  staleCount: number;
+  anomalous: MuxDaemonAnomaly[];
+}
 /** The reclaimer's last pass: the limits it applied and every conversation CLI it found running. */
 export interface AgentProcessReport {
   checkedAt: string;
@@ -52,6 +69,8 @@ export interface AgentProcessReport {
   pressure: 'normal' | 'warning' | 'critical';
   /** Least recently used first. */
   agents: AgentProcessUsage[];
+  /** Present when at least one `riffet-mux` daemon is running. */
+  muxDaemons?: MuxDaemonHealthReport;
 }
 /** A 10-second bucket of the service's own load. */
 export interface ServiceMonitorSample {

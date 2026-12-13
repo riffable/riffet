@@ -1,3 +1,4 @@
+use crate::allocator::ghostty_allocator;
 use crate::ffi::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -867,7 +868,7 @@ impl VtEngine {
         let cols = cols.max(1);
         let rows = rows.max(1);
         let mut terminal: GhosttyTerminal = ptr::null_mut();
-        let rc = unsafe { ghostty_terminal_new(ptr::null(), &mut terminal, cols, rows) };
+        let rc = unsafe { ghostty_terminal_new(ghostty_allocator(), &mut terminal, cols, rows) };
         if rc != GHOSTTY_SUCCESS || terminal.is_null() {
             return Err(format!("ghostty_terminal_new failed: {}", rc));
         }
@@ -927,16 +928,17 @@ impl VtEngine {
         let mut mouse_event: GhosttyMouseEvent = ptr::null_mut();
 
         unsafe {
-            let init_ok = ghostty_render_state_new(ptr::null(), &mut render_state)
+            let alloc = ghostty_allocator();
+            let init_ok = ghostty_render_state_new(alloc, &mut render_state)
                 == GHOSTTY_SUCCESS
-                && ghostty_render_state_row_iterator_new(ptr::null(), &mut row_iter)
+                && ghostty_render_state_row_iterator_new(alloc, &mut row_iter)
                     == GHOSTTY_SUCCESS
-                && ghostty_render_state_row_cells_new(ptr::null(), &mut row_cells)
+                && ghostty_render_state_row_cells_new(alloc, &mut row_cells)
                     == GHOSTTY_SUCCESS
-                && ghostty_key_encoder_new(ptr::null(), &mut key_encoder) == GHOSTTY_SUCCESS
-                && ghostty_key_event_new(ptr::null(), &mut key_event) == GHOSTTY_SUCCESS
-                && ghostty_mouse_encoder_new(ptr::null(), &mut mouse_encoder) == GHOSTTY_SUCCESS
-                && ghostty_mouse_event_new(ptr::null(), &mut mouse_event) == GHOSTTY_SUCCESS;
+                && ghostty_key_encoder_new(alloc, &mut key_encoder) == GHOSTTY_SUCCESS
+                && ghostty_key_event_new(alloc, &mut key_event) == GHOSTTY_SUCCESS
+                && ghostty_mouse_encoder_new(alloc, &mut mouse_encoder) == GHOSTTY_SUCCESS
+                && ghostty_mouse_event_new(alloc, &mut mouse_event) == GHOSTTY_SUCCESS;
             if !init_ok {
                 if !mouse_event.is_null() {
                     ghostty_mouse_event_free(mouse_event);
@@ -1682,11 +1684,12 @@ impl VtEngine {
     pub fn format_screen(&self, opts: &RiffetGhosttyFormatScreenOpts) -> Result<Vec<u8>, String> {
         let mut out_ptr: *mut u8 = ptr::null_mut();
         let mut out_len: usize = 0;
+        let alloc = ghostty_allocator();
         let rc = unsafe {
             riffet_ghostty_format_screen(
                 self.terminal,
                 opts as *const RiffetGhosttyFormatScreenOpts,
-                ptr::null(),
+                alloc,
                 &mut out_ptr,
                 &mut out_len,
             )
@@ -1700,7 +1703,7 @@ impl VtEngine {
         let bytes = unsafe {
             let slice = std::slice::from_raw_parts(out_ptr, out_len);
             let vec = slice.to_vec();
-            ghostty_free(ptr::null(), out_ptr, out_len);
+            ghostty_free(alloc, out_ptr, out_len);
             vec
         };
         Ok(bytes)
@@ -1727,11 +1730,12 @@ impl VtEngine {
         let mut out_len: usize = 0;
         let mut total_scrollback_rows: usize = 0;
         let mut returned_rows: usize = 0;
+        let alloc = ghostty_allocator();
         let rc = unsafe {
             riffet_ghostty_format_scrollback_range(
                 self.terminal,
                 &opts as *const RiffetGhosttyScrollbackRangeOpts,
-                ptr::null(),
+                alloc,
                 &mut out_ptr,
                 &mut out_len,
                 &mut total_scrollback_rows,
@@ -1748,7 +1752,7 @@ impl VtEngine {
             unsafe {
                 let slice = std::slice::from_raw_parts(out_ptr, out_len);
                 let vec = slice.to_vec();
-                ghostty_free(ptr::null(), out_ptr, out_len);
+                ghostty_free(alloc, out_ptr, out_len);
                 vec
             }
         } else {
@@ -1856,7 +1860,7 @@ impl VtEngine {
         }
 
         let mut raw_search: GhosttySearch = ptr::null_mut();
-        let rc = unsafe { ghostty_search_new(ptr::null(), &mut raw_search, self.terminal) };
+        let rc = unsafe { ghostty_search_new(ghostty_allocator(), &mut raw_search, self.terminal) };
         if rc != GHOSTTY_SUCCESS || raw_search.is_null() {
             return Err(format!("ghostty_search_new failed: {}", rc));
         }

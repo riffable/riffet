@@ -1,3 +1,4 @@
+use crate::allocator::ghostty_allocator;
 use crate::ffi::*;
 use crate::vt::{
     AppearanceConfig, CapabilityProfile, VtEngine, DEFAULT_CONTINUATION_MAX_BYTES,
@@ -21,10 +22,11 @@ impl Drop for SnapshotDecoderGuard {
 /// Encode the complete terminal state (primary & alternate screens, scrollback,
 /// modes, styles, cursor, and non-ground continuation bytes) to a binary snapshot.
 pub fn encode_snapshot(vt: &VtEngine) -> Result<Vec<u8>, String> {
+    let alloc = ghostty_allocator();
     let mut out_ptr: *mut u8 = ptr::null_mut();
     let mut out_len: usize = 0;
     let rc = unsafe {
-        ghostty_snapshot_encode_alloc(vt.terminal, ptr::null(), &mut out_ptr, &mut out_len)
+        ghostty_snapshot_encode_alloc(vt.terminal, alloc, &mut out_ptr, &mut out_len)
     };
     if rc != GHOSTTY_SUCCESS {
         return Err(format!("ghostty_snapshot_encode_alloc failed: {}", rc));
@@ -38,7 +40,7 @@ pub fn encode_snapshot(vt: &VtEngine) -> Result<Vec<u8>, String> {
         } else {
             Vec::new()
         };
-        ghostty_free(ptr::null(), out_ptr, out_len);
+        ghostty_free(alloc, out_ptr, out_len);
         vec
     };
     if bytes.is_empty() {
@@ -65,7 +67,7 @@ pub fn decode_snapshot(
     let mut raw_decoder: GhosttySnapshotDecoder = ptr::null_mut();
     let rc = unsafe {
         ghostty_snapshot_decoder_new_buf(
-            ptr::null(),
+            ghostty_allocator(),
             &mut raw_decoder,
             bytes.as_ptr(),
             bytes.len(),

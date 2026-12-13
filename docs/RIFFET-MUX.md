@@ -58,6 +58,7 @@
 - 固定引用官方发布的 `libghostty-vt` 离线源码包与依赖包（基准版本 `vt-1.0.2`），构建前以 Ghostty 官方公钥校验 `SHA256SUMS.minisig` 与 `SHA256SUMS`，离线编译，不从 Git 主干浮动拉取。
 - **许可证核对**：`libghostty-vt` 为 MIT，其锁定的 `uucode` 依赖包含 `Unicode-3.0`（均符合 [外部依赖规范](guide/dependencies.md) 免审批要求）；静态链接后将版权与许可文本纳入 `dist/THIRD_PARTY_NOTICES.md`、`apps/macos/Riffet/Resources/Acknowledgements.md` 以及 `scripts/runtime-package.ts`。
 - **构建安全**：以保留边界与安全断言的模式编译 `libghostty-vt`（具体优化/安全标志在 P0 实测确认性能开销），确保遇到畸形 VT 输入时只中止当前单终端宿主。
+- **统一分配器与稳态 RSS 门禁**：`libghostty-vt` 静态构建默认未链接 libc，其默认分配器会回落至 Zig `SmpAllocator`（在多核单线程递增扩容场景下会触发相位锁定 slab 泵导致无界匿名内存增长）。`crates/riffet-mux/src/allocator.rs` 将所有 C API 分配器参数在类型层强制绑定为 `&'static GhosttyAllocator` 转发至 Rust 全局分配器；`scripts/build-libghostty-vt.sh` 在本机与交叉编译双分支均拦截 `libghostty-vt.a` 定义任何 libc 分配器/VM 符号；`hello`/`status`/`metrics` 与 `riffet-mux version` 统一暴露 `buildHash` 与真实进程 `processRssBytes` / `vtHeapBytes`，并由集成测试与 `build-mux` CI 的稳态 RSS 压测门禁守护。
 - **共享进程原语（`crates/riffet-proc-core`）**：与 `crates/riffet-process` 共用仅依赖 `libc` 的零特权库 [crates/riffet-proc-core](../crates/riffet-proc-core/src/lib.rs)，统一 `start_id`（`v1:` 实例启动标识）、`memory_info`（macOS `ri_phys_footprint` / Linux `VmRSS`）、`verify_peer_uid` 与 Linux cgroup v2 `Scope`；`riffet-mux` 不链接 `riffet-process` 也不引入 Mach 审核令牌符号。
 - **唯一上游补丁（alt 屏只读导出隐藏 primary）**：
   - `vt-1.0.2` 的稳定 C ABI 已直接提供 `GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES`、`GHOSTTY_TERMINAL_DATA_VT_GROUND`、`GHOSTTY_TERMINAL_OPT_WRITE_PTY`、设备属性/颜色配置、`ghostty_render_state_*` / `grid_ref_*`、`GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP`、`ghostty_key_encoder_*` 与 `ghostty_terminal_paste`。
@@ -68,7 +69,7 @@
 
 ### 4.1 线协议与排障子命令
 - **帧结构**：9 字节二进制帧头 `[len: u32le][kind: u8][reqId: u32le][payload]`（定义见 `crates/riffet-mux/src/protocol.rs`）。高频输入与输出帧走二进制 payload（`KIND_INPUT_BYTES` 为裸字节、`KIND_EVT_OUTPUT` 为 24 字节定长头 + 裸字节、`KIND_RES_BYTES` 为 4 字节元信息长度 + JSON 元信息 + 裸字节）；控制请求、响应与事件帧使用 UTF-8 JSON 编码（`KIND_REQ_JSON`、`KIND_RES_JSON`、`KIND_EVT_JSON`）。
-- **握手**：连接后先交换 `hello(clientVersion, supportedProtocolRange, ownerPid)` → `{ daemonVersion, protocolVersion, capabilities, terminalId, pid, daemonStart }`（`create` 与 `status` 同步上报 `daemonStart` / `childStart` 及可选 cgroup v2 资源统计）。
+- **握手**：连接后先交换 `hello(clientVersion, supportedProtocolRange, ownerPid)` → `{ daemonVersion, buildHash, protocolVersion, capabilities, terminalId, pid, daemonStart, childStart }`（`status` 与 `metrics` 同步上报 `daemonStart` / `childStart`、`buildHash` 及内存统计）。
 - **请求集**（op 名采用 `snake_case`，见 `crates/riffet-mux/src/server.rs`）：
   - 生命周期：`create`、`status`、`kill(signal, graceMs)`、`ack_destroy`（兼容别名 `ackDestroy`）；
   - 数据流：`subscribe(wantSeed, maxScrollbackRows)`、`unsubscribe`、原始输入帧（`KIND_INPUT_BYTES`）、`paste(text)`、`send_keys(keys)`、`resize(cols, rows)`、`set_appearance(fg, bg, scheme)`；
@@ -138,7 +139,7 @@
 - **跳过“给 npm 内置静态 tmux”的过渡期**，直接投入 P0–P4 交付 `riffet-mux`。
 - **源码与工具链边界**：
   - 源码位于仓库内 `crates/riffet-mux/` 与共享零特权原语库 `crates/riffet-proc-core/`（锁定 `vt-1.0.2` 离线编译脚本）。
-  - `scripts/build-mux.mjs` 与 `scripts/build-process.mjs` 共用 `scripts/native-build-lib.mjs` 计算包含 `crates/riffet-proc-core/` 的统一源码 SHA-256，与 `riffet-process` / `riffet-task` 编译期内嵌的 64 位 `buildHash` 保持逐字节一致；`riffet doctor` 同时校验产物新鲜度与 `process:task-hosts` 存活状态。
+  - `scripts/build-mux.mjs` 与 `scripts/build-process.mjs` 共用 `scripts/native-build-lib.mjs` 计算包含 `crates/riffet-proc-core/` 的统一源码 SHA-256，与 `riffet-mux`、`riffet-process`、`riffet-task` 编译期内嵌的 64 位 `buildHash` 保持逐字节一致；`riffet doctor` 同时校验产物新鲜度与 `mux:daemons`、`process:task-hosts` 存活状态。
   - CI 中 Zig（版本随 `vt-1.0.2` 锁定）仅用于编译 `libghostty-vt` 静态库；日常 TS/Web/Mac/Mobile 开发按锁定校验和自动拉取缓存的预编译 `riffet-mux` 二进制，不要求本机安装 Rust 或 Zig。`pnpm build:mux` 只在 Release 二进制由同一份 crate 源码编出时直接采用（比对发版标签下 `crates/riffet-mux/` 与 `crates/riffet-proc-core/` 的源码指纹）；源码已在发版后改动时，本机有 Rust 就本地编译，没有就仍用 Release 二进制并提示缺少之后新增的能力。暂存的元数据记录的是二进制自己的源码指纹，`--check` 和 `riffet doctor` 据此判断是否过期。
 - **首批 4 个目标平台**：`darwin-arm64`、`darwin-x64`、`linux-x64`（musl 静态编译）、`linux-arm64`（musl 静态编译）。其余未支持平台在 `riffet doctor` 中明确报告不支持，不长期维持 `tmux` 回退分支。
 - **npm 分发（`scripts/pack-npm.mjs`）**：

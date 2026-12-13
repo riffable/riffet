@@ -39,6 +39,7 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - `mux` 路径的 `subscribe` 必须使用 `mux-client.ts` 的同步线序回调 `onWireResolve`：在 `RES_BYTES(seq = N)` 帧边界处先排空 `<= N` 输出再发送快照解除 `seeding`，不能等异步 `Promise.then` 否则紧随其后的 `EVT_OUTPUT(seq = N + 1)` 会在 `seeding` 仍为 `true` 时被静默丢弃。
 - `mux` 路径在无 viewer 暂停字节推流（`muxSubscribed === false`）时，`SurfaceFrameCache` 必须跳过基于 Node 冻结计数的缓存命中并直接采用宿主返回的权威 `outputRevision` / `quietMs`，同时 `attachMux` 事件回调必须带 `!runtime` 守卫防止握手期间早到事件污染状态。
 - `mux` 创建终端前必须清理外层继承的 `TMUX` 与 `TMUX_PANE` 环境变量；`protocol <= 4` viewer 的 `QueryStripper` 只在写入快照前 `reset()`，喂入快照后不得立即清空状态，以保留快照末尾可能跨界的半截查询序列。
+- `crates/riffet-mux` 的所有 `libghostty-vt` FFI 分配接口类型签名强制要求 `&'static GhosttyAllocator`（经 `crates/riffet-mux/src/allocator.rs` 转发至 Rust 全局分配器），严禁传 `null` 回落至 Zig `SmpAllocator`；`scripts/build-libghostty-vt.sh` 对本机与交叉编译产物均强制拦截 `libghostty-vt.a` 导出任意 libc 分配器/VM 符号。
 
 ## 外部行为
 
@@ -69,3 +70,4 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - 终端状态在 `terminals` 表（`apps/server/src/store.ts`），`epoch` 在退出与被预热认领时递增。
 - 已就绪的 CLI 正常退出却被标为启动失败：检查 `stream.ts#detectStartupError`。`tmux -C` 异步附着或重连后，`source.output` 只含附着之后的增量输出，`source.agentReady` 可能仍为 `false`；判定启动失败前必须先读保留 pane 检查 `behaviour.ready`，不能单凭增量流文本命中 `startupError` 就短路跳过。
 - CLI 已退出但会话一直显示启动中时，检查 `stream.ts#attach`。`pane-died` 只会分离当时已附着的客户端。控制连接就绪后要通过同一条连接再查一次 pane，补上附着前漏掉的退出。
+- `riffet-mux` 进程真实 RSS 显著高于 `memoryUsageBytes`（VT 页面占用）或持续上涨：先用 `riffet doctor`、`riffet-mux inspect --socket <sock>`（同时看 `processRssBytes`/`vtHeapBytes`/`buildHash`）或 `scripts/riffet-restart.sh --check` 确认是否仍有旧版持久守护进程未重建；新构建通过 `crates/riffet-mux/src/allocator.rs` 统一走 Rust 全局分配器，规避 Zig `SmpAllocator` 在多核单线程场景下的相位锁定 slab 泵泄漏，并由 `integration_steady_state_rss_and_vt_heap_stay_bounded` 门禁守护。

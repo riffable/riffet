@@ -23,7 +23,7 @@ pub type GhosttyKeyEvent = *mut c_void;
 pub type GhosttySearch = *mut c_void;
 pub type GhosttyMouseEncoder = *mut c_void;
 pub type GhosttyMouseEvent = *mut c_void;
-pub type GhosttyAllocator = c_void;
+pub use crate::allocator::{GhosttyAllocator, GhosttyAllocatorVtable};
 
 pub type GhosttyCell = u64;
 pub type GhosttyRow = u64;
@@ -757,10 +757,10 @@ pub type GhosttyTerminalUnknownSequenceFn = extern "C" fn(
 );
 
 extern "C" {
-    pub fn ghostty_free(allocator: *const GhosttyAllocator, ptr: *mut u8, len: usize);
+    pub fn ghostty_free(allocator: &'static GhosttyAllocator, ptr: *mut u8, len: usize);
 
     pub fn ghostty_terminal_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         terminal: *mut GhosttyTerminal,
         cols: u16,
         rows: u16,
@@ -804,7 +804,7 @@ extern "C" {
     ) -> GhosttyResult;
 
     pub fn ghostty_render_state_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         state: *mut GhosttyRenderState,
     ) -> GhosttyResult;
     pub fn ghostty_render_state_free(state: GhosttyRenderState);
@@ -825,7 +825,7 @@ extern "C" {
     ) -> GhosttyResult;
 
     pub fn ghostty_render_state_row_iterator_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         out_iterator: *mut GhosttyRenderStateRowIterator,
     ) -> GhosttyResult;
     pub fn ghostty_render_state_row_iterator_free(iterator: GhosttyRenderStateRowIterator);
@@ -843,7 +843,7 @@ extern "C" {
     ) -> GhosttyResult;
 
     pub fn ghostty_render_state_row_cells_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         out_cells: *mut GhosttyRenderStateRowCells,
     ) -> GhosttyResult;
     pub fn ghostty_render_state_row_cells_free(cells: GhosttyRenderStateRowCells);
@@ -858,7 +858,7 @@ extern "C" {
     pub fn ghostty_row_get(row: GhosttyRow, data: i32, out: *mut c_void) -> GhosttyResult;
 
     pub fn ghostty_key_encoder_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         encoder: *mut GhosttyKeyEncoder,
     ) -> GhosttyResult;
     pub fn ghostty_key_encoder_free(encoder: GhosttyKeyEncoder);
@@ -880,7 +880,7 @@ extern "C" {
     ) -> GhosttyResult;
 
     pub fn ghostty_key_event_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         event: *mut GhosttyKeyEvent,
     ) -> GhosttyResult;
     pub fn ghostty_key_event_free(event: GhosttyKeyEvent);
@@ -902,7 +902,7 @@ extern "C" {
 
     // Search
     pub fn ghostty_search_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         out_search: *mut GhosttySearch,
         terminal: GhosttyTerminal,
     ) -> GhosttyResult;
@@ -921,7 +921,7 @@ extern "C" {
 
     // Mouse event & encoder
     pub fn ghostty_mouse_event_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         event: *mut GhosttyMouseEvent,
     ) -> GhosttyResult;
     pub fn ghostty_mouse_event_free(event: GhosttyMouseEvent);
@@ -951,7 +951,7 @@ extern "C" {
     pub fn ghostty_mouse_event_get_position(event: GhosttyMouseEvent) -> GhosttyMousePosition;
 
     pub fn ghostty_mouse_encoder_new(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         encoder: *mut GhosttyMouseEncoder,
     ) -> GhosttyResult;
     pub fn ghostty_mouse_encoder_free(encoder: GhosttyMouseEncoder);
@@ -976,12 +976,12 @@ extern "C" {
     // Snapshot encode & decode (ghostty/vt/snapshot.h)
     pub fn ghostty_snapshot_encode_alloc(
         terminal: GhosttyTerminal,
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         out_ptr: *mut *mut u8,
         out_len: *mut usize,
     ) -> GhosttyResult;
     pub fn ghostty_snapshot_decoder_new_buf(
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         decoder: *mut GhosttySnapshotDecoder,
         ptr: *const u8,
         len: usize,
@@ -1001,7 +1001,7 @@ extern "C" {
     pub fn riffet_ghostty_format_screen(
         terminal: GhosttyTerminal,
         opts: *const RiffetGhosttyFormatScreenOpts,
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         out_ptr: *mut *mut u8,
         out_len: *mut usize,
     ) -> GhosttyResult;
@@ -1012,7 +1012,7 @@ extern "C" {
     pub fn riffet_ghostty_format_scrollback_range(
         terminal: GhosttyTerminal,
         opts: *const RiffetGhosttyScrollbackRangeOpts,
-        allocator: *const GhosttyAllocator,
+        allocator: &'static GhosttyAllocator,
         out_ptr: *mut *mut u8,
         out_len: *mut usize,
         out_total_scrollback_rows: *mut usize,

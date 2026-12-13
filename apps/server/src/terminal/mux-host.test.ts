@@ -483,6 +483,62 @@ describe('riffet-mux binary framing & native CellGrid contract', () => {
     ]);
   });
 
+  it('threads daemonPid, buildHash, and vtMemoryUsageBytes through paneProcessSnapshot', async () => {
+    const newClient = {
+      isClosed: false,
+      requestJson: vi.fn(async () => ({
+        terminalId: 'term-new',
+        daemonPid: 4001,
+        childPid: 4002,
+        cols: 80,
+        rows: 24,
+        buildHash: 'ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789',
+        memoryUsageBytes: 1_048_576,
+      })),
+    } as unknown as MuxSessionClient;
+    const legacyClient = {
+      isClosed: false,
+      requestJson: vi.fn(async () => ({
+        terminalId: 'term-old',
+        daemonPid: 4101,
+        childPid: 4102,
+        cols: 80,
+        rows: 24,
+      })),
+    } as unknown as MuxSessionClient;
+
+    const runtime = new Map<string, TerminalRuntime>([
+      ['term-new', { mux: newClient } as unknown as TerminalRuntime],
+      ['term-old', { mux: legacyClient } as unknown as TerminalRuntime],
+    ]);
+    const host = new MuxHost({
+      stateDir: '/tmp',
+      socketDirectory: '/tmp',
+      runtime,
+      getTerminalIds: () => new Map([
+        ['term-new', { id: 'term-new', host: 'mux', state: 'running' } as never],
+        ['term-old', { id: 'term-old', host: 'mux', state: 'running' } as never],
+      ]),
+    });
+
+    const snap = await host.paneProcessSnapshot();
+    expect(snap.missingIds).toEqual([]);
+    expect(snap.panes).toEqual([
+      {
+        terminalId: 'term-new',
+        pid: 4002,
+        daemonPid: 4001,
+        buildHash: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+        vtMemoryUsageBytes: 1_048_576,
+      },
+      {
+        terminalId: 'term-old',
+        pid: 4102,
+        daemonPid: 4101,
+      },
+    ]);
+  });
+
   it('threads daemonStart, childStart, cgroupMemoryBytes, and cgroupOomKills through paneProcessSnapshot', async () => {
     const scopedClient = {
       isClosed: false,

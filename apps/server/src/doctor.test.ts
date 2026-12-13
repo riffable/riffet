@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { surfaceFrameFromString, type SurfaceReading } from '@riffet/plugin-api/kit';
-import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
-import { compatSignalChecks, evaluateTaskHostsCheck, runtimeProcessCheck, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
+import { SERVER_BUDGET, TERMINAL_BUDGET } from '../../../packages/contracts/src/index.js';
+import { compatSignalChecks, evaluateMuxDaemonsCheck, evaluateTaskHostsCheck, runtimeProcessCheck, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
+import { parseMuxBuildHash } from './terminal/mux-bin.js';
 import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal, recordSurfaceUnknown } from './compat-signals.js';
 import { cliVersionStatus, versionAtLeast } from './backends/shared/cli-version.js';
 import { readSurfaceDriftSamples } from './surface-drift.js';
@@ -268,6 +269,47 @@ describe('doctor', () => {
     });
     expect(unavailable.detail).toContain('native queries unavailable');
     expect(unavailable.detail).toContain('host control only');
+  });
+
+  it('parses riffet-mux build hashes from version output and classifies running daemons by RSS and drift', () => {
+    const hash = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    expect(parseMuxBuildHash(`riffet-mux 0.1.0 (libghostty-vt 1.0.2, build ${hash.toUpperCase()})`)).toBe(hash);
+    expect(parseMuxBuildHash('riffet-mux 0.1.0 (libghostty-vt 1.0.2)')).toBeUndefined();
+    expect(parseMuxBuildHash('riffet-mux 0.1.0 (build short)')).toBeUndefined();
+
+    const MIB = 1024 * 1024;
+    expect(evaluateMuxDaemonsCheck([], hash)).toBeUndefined();
+
+    const healthy = evaluateMuxDaemonsCheck([
+      { pid: 101, rssBytes: 8 * MIB, buildHash: hash, statusAnswered: true },
+      { pid: 102, rssBytes: 16 * MIB, buildHash: hash, statusAnswered: true },
+    ], hash);
+    expect(healthy).toEqual({
+      id: 'mux:daemons',
+      label: 'riffet-mux daemons',
+      status: 'ok',
+      detail: '2 running · total 24 MiB RSS',
+    });
+
+    const stale = evaluateMuxDaemonsCheck([
+      { pid: 101, rssBytes: 10 * MIB, buildHash: hash, statusAnswered: true },
+      { pid: 102, rssBytes: 10 * MIB, statusAnswered: true },
+    ], hash);
+    expect(stale).toMatchObject({ id: 'mux:daemons', status: 'warn' });
+    expect(stale?.detail).toContain('1 on an older binary (pid 102)');
+    expect(stale?.fix).toBeTruthy();
+
+    const warnRss = evaluateMuxDaemonsCheck([
+      { pid: 201, rssBytes: TERMINAL_BUDGET.muxRssWarnBytes, buildHash: hash, statusAnswered: true },
+    ], hash);
+    expect(warnRss).toMatchObject({ id: 'mux:daemons', status: 'warn' });
+    expect(warnRss?.detail).toContain('1 high RSS (pid 201 256 MiB)');
+
+    const critRss = evaluateMuxDaemonsCheck([
+      { pid: 301, rssBytes: TERMINAL_BUDGET.muxRssCriticalBytes + 64 * MIB, buildHash: hash, statusAnswered: true },
+    ], hash);
+    expect(critRss).toMatchObject({ id: 'mux:daemons', status: 'fail' });
+    expect(critRss?.detail).toContain('1 critical (pid 301 1088 MiB)');
   });
 
   it('warns in runtimeProcessCheck when addon and task-host build hashes differ', () => {

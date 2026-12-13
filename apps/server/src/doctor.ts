@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SERVER_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET, TERMINAL_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
 export type { MachineReport };
 import { type DoctorCheck, type DoctorStatus } from '@riffet/plugin-api';
 import { detectTailscale, resolveCliExecutable, tmuxTooOld } from '@riffet/plugin-api/kit';
@@ -20,6 +20,9 @@ import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
 import { TMUX_MIN_VERSION } from './terminal/control.js';
 import { isMuxSourceCheckout, muxOriginLabel, preferredTerminalHost, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
+import { muxRequestOnce } from './terminal/mux-client.js';
+import type { MuxStatus } from './terminal/mux-host.js';
+import { listRiffetMuxDaemons } from './terminal/orphans.js';
 import { inWsl, onWindowsDrive } from './wsl.js';
 import { BUNDLED_NODE } from './version.js';
 import { PluginRegistry } from './plugins/registry.js';
@@ -351,6 +354,15 @@ export function runtimeTerminalChecks(input: {
   return checks;
 }
 
+export interface InspectedMuxDaemon {
+  pid: number;
+  terminalId?: string;
+  rssBytes: number;
+  buildHash?: string;
+  vtMemoryUsageBytes?: number;
+  statusAnswered: boolean;
+}
+
 function formatRssMiB(bytes: number): string {
   const mib = bytes / (1024 * 1024);
   if (mib >= 10 || mib === 0 || Number.isInteger(mib)) return `${Math.round(mib)} MiB`;
@@ -359,6 +371,89 @@ function formatRssMiB(bytes: number): string {
 
 function canonicalPath(path: string): string {
   try { return realpathSync(path); } catch { return resolve(path); }
+}
+
+/** Classifies running `riffet-mux` daemons for one state directory by RSS ceilings and build hash drift. */
+export function evaluateMuxDaemonsCheck(
+  daemons: readonly InspectedMuxDaemon[],
+  expectedBuildHash?: string,
+): DoctorCheck | undefined {
+  if (!daemons.length) return undefined;
+  const expected = expectedBuildHash?.trim().toLowerCase() || undefined;
+  const totalRssBytes = daemons.reduce((sum, daemon) => sum + daemon.rssBytes, 0);
+  const critical = daemons.filter(daemon => daemon.rssBytes >= TERMINAL_BUDGET.muxRssCriticalBytes);
+  const warning = daemons.filter(
+    daemon => daemon.rssBytes >= TERMINAL_BUDGET.muxRssWarnBytes && daemon.rssBytes < TERMINAL_BUDGET.muxRssCriticalBytes,
+  );
+  const stale = expected
+    ? daemons.filter(daemon => daemon.statusAnswered && daemon.buildHash?.toLowerCase() !== expected)
+    : [];
+
+  const status: DoctorStatus = critical.length > 0 ? 'fail' : (warning.length > 0 || stale.length > 0) ? 'warn' : 'ok';
+  const parts = [`${daemons.length} running`, `total ${formatRssMiB(totalRssBytes)} RSS`];
+  if (critical.length > 0) {
+    parts.push(`${critical.length} critical (${critical.map(d => `pid ${d.pid} ${formatRssMiB(d.rssBytes)}`).join(', ')})`);
+  }
+  if (warning.length > 0) {
+    parts.push(`${warning.length} high RSS (${warning.map(d => `pid ${d.pid} ${formatRssMiB(d.rssBytes)}`).join(', ')})`);
+  }
+  if (stale.length > 0) {
+    parts.push(`${stale.length} on an older binary (${stale.map(d => `pid ${d.pid}`).join(', ')})`);
+  }
+
+  let fix: string | undefined;
+  if (critical.length > 0 || warning.length > 0) {
+    fix = stale.length > 0
+      ? 'Close or recreate high-RSS/older-binary terminals, or stop idle sessions so they restart on a fresh current riffet-mux binary.'
+      : 'Close or recreate the high-RSS terminal(s), or stop idle sessions so they restart on a fresh riffet-mux daemon.';
+  } else if (stale.length > 0) {
+    fix = 'Persistent terminals keep their existing riffet-mux binary across server restarts; close or recreate those terminals to switch to the current binary.';
+  }
+
+  return {
+    id: 'mux:daemons',
+    label: 'riffet-mux daemons',
+    status,
+    detail: parts.join(' · '),
+    ...(fix ? { fix } : {}),
+  };
+}
+
+/** Inspects live `riffet-mux` daemons belonging to `stateDir` for RSS anomalies and binary build-hash drift. */
+export async function muxDaemonsCheck(
+  stateDir: string,
+  machine: DoctorMachineReport,
+  sample?: ProcessSnapshot,
+): Promise<DoctorCheck[]> {
+  const table = sample ?? await snapshot();
+  if (!table) return [];
+  const daemons = await listRiffetMuxDaemons(table);
+  const targetStateDir = canonicalPath(stateDir);
+  const matching = daemons.filter(daemon => canonicalPath(daemon.stateDir ?? dirname(daemon.socket)) === targetStateDir);
+  if (!matching.length) return [];
+
+  const inspected = await Promise.all(matching.map(async (daemon): Promise<InspectedMuxDaemon> => {
+    const rssBytes = table.rows.get(daemon.pid)?.rssBytes ?? 0;
+    const status = await muxRequestOnce<MuxStatus>(daemon.socket, 'status', {}, 1_000).catch(() => undefined);
+    const buildHash = typeof status?.buildHash === 'string' && status.buildHash.trim()
+      ? status.buildHash.trim().toLowerCase()
+      : undefined;
+    const vtMemoryUsageBytes = typeof status?.memoryUsageBytes === 'number' && Number.isFinite(status.memoryUsageBytes)
+      ? status.memoryUsageBytes
+      : undefined;
+    return {
+      pid: daemon.pid,
+      ...(daemon.terminalId ? { terminalId: daemon.terminalId } : {}),
+      rssBytes,
+      ...(buildHash ? { buildHash } : {}),
+      ...(vtMemoryUsageBytes !== undefined ? { vtMemoryUsageBytes } : {}),
+      statusAnswered: status !== undefined,
+    };
+  }));
+
+  const expectedBuildHash = machine.muxInfo?.status === 'ok' ? machine.muxInfo.buildHash : undefined;
+  const check = evaluateMuxDaemonsCheck(inspected, expectedBuildHash);
+  return check ? [check] : [];
 }
 
 export interface InspectedTaskHost {
@@ -492,11 +587,16 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
     hasLegacyTmuxSocket: existsSync(join(input.stateDir, 'tmux.sock')),
   });
   const processTable = await snapshot();
-  const taskHostChecks = processTable ? await taskHostsCheck(input.stateDir, processTable) : [];
+  const [daemonChecks, taskHostChecks] = processTable
+    ? await Promise.all([
+        muxDaemonsCheck(input.stateDir, input.machine, processTable),
+        taskHostsCheck(input.stateDir, processTable),
+      ])
+    : [[], []];
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, ...terminalChecks] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, ...terminalChecks, ...daemonChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: inWsl() ? 'Install and sign in to an Agent CLI inside this WSL distribution.' : 'Install and sign in to at least one of the CLIs above.' }],

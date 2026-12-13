@@ -204,6 +204,7 @@ export class ServiceMonitor {
     const panes = new Map<number, string>();
     const owned = new Map<number, OwnedProcess>();
     const muxParents = new Set<number>();
+    const daemonTerminals = new Map<number, string>();
     for (const pane of tmux.panes) {
       const { pid, daemonPid, terminalId, childStart, daemonStart } = pane;
       const paneRow = rows.get(pid);
@@ -211,7 +212,10 @@ export class ServiceMonitor {
       panes.set(pid, terminalId);
       const daemonRow = daemonPid ? rows.get(daemonPid) : undefined;
       if (daemonStart && daemonRow && daemonRow.start !== daemonStart) continue;
-      if (daemonPid && daemonRow && paneRow?.ppid === daemonPid) muxParents.add(daemonPid);
+      if (daemonPid && daemonRow && paneRow?.ppid === daemonPid) {
+        muxParents.add(daemonPid);
+        daemonTerminals.set(daemonPid, terminalId);
+      }
     }
     const visit = (root: number, rootKind: ServiceProcess['kind'], session?: Pick<ServiceProcess, 'sessionId' | 'sessionTitle' | 'backendId'>) => {
       const pending: Array<[number, string | undefined]> = [[root, undefined]];
@@ -219,7 +223,7 @@ export class ServiceMonitor {
         const [pid, inheritedTerminal] = pending.pop()!;
         const row = rows.get(pid);
         if (!row || owned.has(pid)) continue;
-        const terminalId = panes.get(pid) ?? inheritedTerminal;
+        const terminalId = panes.get(pid) ?? daemonTerminals.get(pid) ?? inheritedTerminal;
         const kind = pid === process.pid ? 'server' : pid === tmux.serverPid ? 'tmux' : panes.has(pid) ? 'agent' : pid === root ? rootKind : 'child';
         const canTerminate = canTerminateInstance && table.complete && pid > 1 && kind !== 'server' && kind !== 'tmux' && !muxParents.has(pid) && !row.name.startsWith('riffet-task');
         const info: ServiceProcess = {
@@ -256,7 +260,10 @@ export class ServiceMonitor {
       if (childStart && paneRow && paneRow.start !== childStart) continue;
       const daemonRow = daemonPid ? rows.get(daemonPid) : undefined;
       if (daemonStart && daemonRow && daemonRow.start !== daemonStart) continue;
-      if (daemonPid && muxParents.has(daemonPid) && paneRow?.ppid === daemonPid) visit(pid, 'agent');
+      if (daemonPid && muxParents.has(daemonPid) && paneRow?.ppid === daemonPid) {
+        if (!owned.has(daemonPid)) visit(daemonPid, 'child');
+        if (!owned.has(pid)) visit(pid, 'agent');
+      }
     }
     return owned;
   }

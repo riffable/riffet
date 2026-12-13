@@ -223,26 +223,43 @@ if [[ ! -f "${STAGE_DIR}/lib/libghostty-vt.a" ]]; then
   exit 1
 fi
 
-# Verify patched symbols exist in static archive
+# Verify required patched symbols exist and no libc allocator/VM symbols are exported
+# (applies uniformly to both native and cross-compiled static archives).
+verify_archive_symbols() {
+  local archive="$1"
+  local nm_bin="$2"
+  local nm_out
+  nm_out="$("${nm_bin}" -g "${archive}" 2>/dev/null || true)"
+  if [[ -z "${nm_out}" ]]; then
+    echo "ERROR: ${nm_bin} produced empty symbol table for ${archive}" >&2
+    exit 1
+  fi
+  for req_sym in ghostty_terminal_new riffet_ghostty_format_screen riffet_ghostty_get_screen_state riffet_ghostty_format_scrollback_range; do
+    if ! grep -Eq " [TW] _?${req_sym}$" <<< "${nm_out}"; then
+      echo "ERROR: required symbol ${req_sym} missing from libghostty-vt.a" >&2
+      exit 1
+    fi
+  done
+  local hijacked
+  hijacked="$(grep -E ' [TWBDRVG] _?(malloc|calloc|realloc|free|reallocarray|posix_memalign|aligned_alloc|memalign|valloc|pvalloc|cfree|mmap|mmap64|munmap|mremap|brk|sbrk)$' <<< "${nm_out}" || true)"
+  if [[ -n "${hijacked}" ]]; then
+    echo "ERROR: libghostty-vt.a defines libc allocator/VM symbol(s) that can hijack host linkage:" >&2
+    echo "${hijacked}" >&2
+    exit 1
+  fi
+}
+
 if [[ -z "${RIFFET_VT_ZIG_TARGET:-}" || "${RIFFET_VT_ZIG_TARGET}" == "${HOST_TRIPLE}" ]]; then
-  NM_OUT="$(nm -g "${STAGE_DIR}/lib/libghostty-vt.a" 2>/dev/null || true)"
-  if ! grep -q "riffet_ghostty_format_screen" <<< "${NM_OUT}"; then
-    echo "ERROR: patched symbol riffet_ghostty_format_screen missing from libghostty-vt.a" >&2
-    exit 1
-  fi
-  if grep -Eq ' [TW] (calloc|free)$' <<< "${NM_OUT}"; then
-    echo "ERROR: libghostty-vt.a exports libc allocator stub (calloc/free), which hijacks glibc dynamic links" >&2
-    exit 1
-  fi
+  verify_archive_symbols "${STAGE_DIR}/lib/libghostty-vt.a" "${NM:-nm}"
 else
   CROSS_NM="${NM:-llvm-nm}"
   if command -v "${CROSS_NM}" >/dev/null 2>&1; then
-    if NM_OUT="$("${CROSS_NM}" -g "${STAGE_DIR}/lib/libghostty-vt.a" 2>/dev/null)" && [[ -n "${NM_OUT}" ]]; then
-      if ! grep -q "riffet_ghostty_format_screen" <<< "${NM_OUT}"; then
-        echo "ERROR: patched symbol riffet_ghostty_format_screen missing from libghostty-vt.a" >&2
-        exit 1
-      fi
-    fi
+    verify_archive_symbols "${STAGE_DIR}/lib/libghostty-vt.a" "${CROSS_NM}"
+  elif command -v nm >/dev/null 2>&1; then
+    verify_archive_symbols "${STAGE_DIR}/lib/libghostty-vt.a" "nm"
+  else
+    echo "ERROR: no nm/llvm-nm available to verify cross-compiled libghostty-vt.a symbols" >&2
+    exit 1
   fi
 fi
 

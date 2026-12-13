@@ -2593,6 +2593,144 @@ read _step3
     let _ = ctrl.request_json(&json!({ "op": "ack_destroy" }));
 }
 
+/// Regression test for two real allocator leaks:
+/// 1. `wuffs` weak `calloc`/`free` stubs hijacking glibc `free()` on Linux.
+/// 2. Zig 0.17.1 `SmpAllocator` phase-locked slab pump on multi-core hosts under repeated
+///    `read_text` / `subscribe(wantSeed)` / `read_scrollback_range` / `export_snapshot` calls.
+///
+/// Measures real OS `processRssBytes` and `vtHeapBytes` (not only Ghostty's `memoryUsageBytes`)
+/// across a sustained steady-state workload and asserts zero unbounded growth.
+#[test]
+fn integration_steady_state_rss_and_vt_heap_stay_bounded() {
+    let ver_out = Command::new(bin_path())
+        .args(["version", "--json"])
+        .output()
+        .expect("run riffet-mux version --json");
+    assert!(ver_out.status.success());
+    let ver_json: serde_json::Value =
+        serde_json::from_slice(&ver_out.stdout).expect("valid version --json");
+    let expected_hash = ver_json["buildHash"].as_str().expect("buildHash string");
+    assert_eq!(expected_hash.len(), 64, "buildHash must be 64-char sha256 hex");
+    assert!(expected_hash.chars().all(|c| c.is_ascii_hexdigit()));
+
+    let tmp = TempMuxDir::new("steady-rss");
+    let host = SpawnedHost::start(&tmp.path, "rss-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let hello = client.request_json(&json!({ "op": "hello" })).unwrap();
+    assert_eq!(hello["ok"], true);
+    assert_eq!(hello["buildHash"], expected_hash);
+
+    // Emit 1500 styled lines so formatted output exceeds Zig SmpAllocator's 32 KiB slab threshold.
+    let script = r#"
+i=0
+while [ $i -lt 1500 ]; do
+    printf '\033[38;2;120;200;80mLINE_%05d abcdefghijklmnopqrstuvwxyz 0123456789\033[0m\r\n' "$i"
+    i=$((i + 1))
+done
+printf 'STEADY_RSS_READY\r\n'
+sleep 60
+"#;
+    let create_res = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 100,
+            "rows": 40,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" },
+            "scrollbackMaxBytes": 8 * 1024 * 1024,
+            "scrollbackMaxLines": 10_000
+        }))
+        .unwrap();
+    assert_eq!(create_res["ok"], true);
+    wait_for_text(&mut client, "STEADY_RSS_READY", Duration::from_secs(10));
+
+    // Warm up allocator arenas and caches before sampling steady-state baseline.
+    for _ in 0..40 {
+        let r = client
+            .request_json(&json!({ "op": "read_text", "mode": "styled", "scrollbackRows": 1200 }))
+            .unwrap();
+        assert_eq!(r["ok"], true);
+        let r_tail = client
+            .request_json(&json!({ "op": "read_text", "mode": "tail", "scrollbackRows": 200 }))
+            .unwrap();
+        assert_eq!(r_tail["ok"], true);
+        let (sub_meta, _seed) = client
+            .request_bytes(&json!({ "op": "subscribe", "wantSeed": true, "maxScrollbackRows": 1200 }))
+            .unwrap();
+        assert_eq!(sub_meta["ok"], true);
+        let sf = client
+            .request_json(&json!({ "op": "surface_frame", "deltaOnly": true }))
+            .unwrap();
+        assert_eq!(sf["ok"], true);
+    }
+
+    let m0 = client.request_json(&json!({ "op": "metrics" })).unwrap();
+    assert_eq!(m0["ok"], true);
+    assert_eq!(m0["buildHash"], expected_hash);
+    let rss0 = m0["processRssBytes"].as_u64().expect("processRssBytes");
+    let heap0 = m0["vtHeapBytes"].as_u64().expect("vtHeapBytes");
+    assert!(rss0 > 0, "processRssBytes must be positive");
+    assert!(heap0 > 0, "vtHeapBytes must track active VtEngine allocations");
+
+    let st0 = client.request_json(&json!({ "op": "status" })).unwrap();
+    assert_eq!(st0["buildHash"], expected_hash);
+    assert!(st0["processRssBytes"].as_u64().unwrap_or(0) > 0);
+
+    // Sustained high-frequency formatting, seed, scrollback paging, and snapshot cycles.
+    // Under SmpAllocator on 64-core Linux, 500 cycles alone leaked > 20 MiB linearly.
+    for i in 0..500 {
+        let r = client
+            .request_json(&json!({ "op": "read_text", "mode": "styled", "scrollbackRows": 1200 }))
+            .unwrap();
+        assert_eq!(r["ok"], true);
+        let r_tail = client
+            .request_json(&json!({ "op": "read_text", "mode": "tail", "scrollbackRows": 200 }))
+            .unwrap();
+        assert_eq!(r_tail["ok"], true);
+        let sf = client
+            .request_json(&json!({ "op": "surface_frame", "deltaOnly": true }))
+            .unwrap();
+        assert_eq!(sf["ok"], true);
+        if i % 5 == 0 {
+            let (sub_meta, _seed) = client
+                .request_bytes(&json!({ "op": "subscribe", "wantSeed": true, "maxScrollbackRows": 1200 }))
+                .unwrap();
+            assert_eq!(sub_meta["ok"], true);
+            let (sb_meta, _sb) = client
+                .request_bytes(&json!({ "op": "read_scrollback_range", "startRow": 0, "rowCount": 400, "mode": "vt" }))
+                .unwrap();
+            assert_eq!(sb_meta["ok"], true);
+        }
+        if i % 25 == 0 {
+            let (snap_meta, _snap) = client
+                .request_bytes(&json!({ "op": "export_snapshot" }))
+                .unwrap();
+            assert_eq!(snap_meta["ok"], true);
+        }
+    }
+
+    let m1 = client.request_json(&json!({ "op": "metrics" })).unwrap();
+    let rss1 = m1["processRssBytes"].as_u64().expect("processRssBytes after");
+    let heap1 = m1["vtHeapBytes"].as_u64().expect("vtHeapBytes after");
+    let rss_growth = rss1.saturating_sub(rss0);
+    let heap_growth = heap1.saturating_sub(heap0);
+
+    assert!(
+        rss_growth < 8 * 1024 * 1024,
+        "steady-state processRssBytes grew unexpectedly: before={rss0} after={rss1} (+{rss_growth}B)"
+    );
+    assert!(
+        heap_growth < 256 * 1024,
+        "steady-state vtHeapBytes grew unexpectedly: before={heap0} after={heap1} (+{heap_growth}B)"
+    );
+
+    let _ = client.request_json(&json!({ "op": "kill", "signal": "SIGKILL", "graceMs": 0 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
 #[test]
 fn integration_instance_identity_and_explicit_cgroup_root_validation() {
     let tmp = TempMuxDir::new("inst-id");

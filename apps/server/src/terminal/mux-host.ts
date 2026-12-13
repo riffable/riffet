@@ -87,6 +87,10 @@ export interface MuxStatus {
   passwordInput?: boolean;
   progress?: TerminalProgress | null;
   meta?: Record<string, string>;
+  buildHash?: string;
+  memoryUsageBytes?: number;
+  processRssBytes?: number;
+  vtHeapBytes?: number;
   cgroupEvents?: string;
   cgroupMemoryBytes?: number;
   cgroupOomKills?: number;
@@ -98,6 +102,9 @@ export interface MuxPaneProcess {
   daemonPid?: number;
   daemonStart?: string;
   childStart?: string;
+  buildHash?: string;
+  vtMemoryUsageBytes?: number;
+  processRssBytes?: number;
   cgroupEvents?: string;
   cgroupMemoryBytes?: number;
   cgroupOomKills?: number;
@@ -946,8 +953,8 @@ export class MuxHost {
   }
 
   /**
-   * Probes every non-exited `mux` terminal: returns live `{ terminalId, pid }` entries plus `missingIds`
-   * for terminals confirmed absent (socket gone) or dead. Transient timeouts leave a terminal unknown.
+   * Probes every non-exited `mux` terminal: returns live `{ terminalId, pid, daemonPid?, buildHash?, vtMemoryUsageBytes? }`
+   * entries plus `missingIds` for terminals confirmed absent (socket gone) or dead. Transient timeouts leave a terminal unknown.
    */
   async paneProcessSnapshot(timeoutMs = 2_000): Promise<{ panes: MuxPaneProcess[]; missingIds: string[] }> {
     const muxTerminals = [...this.deps.getTerminalIds().values()].filter(t => t.host === 'mux' && t.state !== 'exited');
@@ -968,6 +975,15 @@ export class MuxHost {
           const childStart = typeof st.childStart === 'string' && st.childStart.trim()
             ? st.childStart.trim()
             : undefined;
+          const buildHash = typeof st.buildHash === 'string' && st.buildHash.trim()
+            ? st.buildHash.trim().toLowerCase()
+            : undefined;
+          const vtMemoryUsageBytes = typeof st.memoryUsageBytes === 'number' && Number.isFinite(st.memoryUsageBytes) && st.memoryUsageBytes >= 0
+            ? st.memoryUsageBytes
+            : undefined;
+          const processRssBytes = typeof st.processRssBytes === 'number' && Number.isFinite(st.processRssBytes) && st.processRssBytes >= 0
+            ? st.processRssBytes
+            : undefined;
           const cgroupEvents = typeof st.cgroupEvents === 'string' && st.cgroupEvents.trim()
             ? st.cgroupEvents.trim()
             : undefined;
@@ -983,6 +999,9 @@ export class MuxHost {
             ...(st.daemonPid ? { daemonPid: st.daemonPid } : {}),
             ...(daemonStart ? { daemonStart } : {}),
             ...(childStart ? { childStart } : {}),
+            ...(buildHash ? { buildHash } : {}),
+            ...(vtMemoryUsageBytes !== undefined ? { vtMemoryUsageBytes } : {}),
+            ...(processRssBytes !== undefined ? { processRssBytes } : {}),
             ...(cgroupEvents ? { cgroupEvents } : {}),
             ...(cgroupMemoryBytes !== undefined ? { cgroupMemoryBytes } : {}),
             ...(cgroupOomKills !== undefined ? { cgroupOomKills } : {}),

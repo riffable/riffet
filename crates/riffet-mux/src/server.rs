@@ -1,3 +1,4 @@
+use crate::allocator;
 use crate::ffi::{
     GHOSTTY_FORMATTER_FORMAT_PLAIN, GHOSTTY_FORMATTER_FORMAT_VT,
     GHOSTTY_TERMINAL_SCREEN_ALTERNATE, GHOSTTY_TERMINAL_SCREEN_PRIMARY,
@@ -16,7 +17,7 @@ use crate::vt::{
     parse_color_value, AppearanceConfig, CapabilityProfile, VtEngine,
     DEFAULT_SCROLLBACK_MAX_BYTES, DEFAULT_SCROLLBACK_MAX_LINES,
 };
-use crate::{MUX_VERSION, PROTOCOL_VERSION, VT_VERSION};
+use crate::{MUX_BUILD_HASH, MUX_VERSION, PROTOCOL_VERSION, VT_VERSION};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File};
@@ -1732,6 +1733,7 @@ impl MuxHost {
                 let mut body = json!({
                     "ok": true,
                     "daemonVersion": MUX_VERSION,
+                    "buildHash": MUX_BUILD_HASH,
                     "vtVersion": VT_VERSION,
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": capabilities,
@@ -2026,10 +2028,13 @@ impl MuxHost {
                     .unwrap_or(false);
                 let subscribers = self.clients.iter().filter(|c| c.subscribed).count();
                 let created_at = self.pty_created_at_ms.unwrap_or(self.started_at_ms);
+                let proc_mem = proc_info::self_memory_info();
+                let vt_heap_bytes = allocator::vt_heap_bytes();
                 let mut body = json!({
                     "ok": true,
                     "terminalId": self.config.terminal_id,
                     "daemonPid": std::process::id(),
+                    "buildHash": MUX_BUILD_HASH,
                     "created": self.pty.is_some(),
                     "restored": self.pty.is_none() && self.vt.is_some(),
                     "createdAt": created_at,
@@ -2054,12 +2059,19 @@ impl MuxHost {
                     "progress": self.tracked_progress,
                     "subscribers": subscribers,
                     "memoryUsageBytes": memory_usage_bytes,
+                    "vtHeapBytes": vt_heap_bytes,
                     "vtProcessingError": vt_processing_error,
                     "cursorAtPrompt": cursor_at_prompt,
                     "ptyWriteQueueBytes": self.pty_write_queued_bytes,
                     "outputDrops": self.total_output_drops,
                     "pollWakeups": self.poll_wakeups,
                 });
+                if let Some(mem) = proc_mem {
+                    body["processRssBytes"] = json!(mem.rss_bytes);
+                    if let Some(anon) = mem.anon_rss_bytes {
+                        body["processAnonRssBytes"] = json!(anon);
+                    }
+                }
                 if let Some(ref start) = self.daemon_start {
                     body["daemonStart"] = json!(start);
                 }
@@ -2101,9 +2113,14 @@ impl MuxHost {
                     .filter(|c| c.subscribed && !c.closing)
                     .count();
                 let clients = self.clients.iter().filter(|c| !c.closing).count();
+                let proc_mem = proc_info::self_memory_info();
                 let mut body = json!({
                     "ok": true,
+                    "buildHash": MUX_BUILD_HASH,
                     "memoryUsageBytes": memory_usage_bytes,
+                    "vtHeapBytes": allocator::vt_heap_bytes(),
+                    "vtHeapPeakBytes": allocator::vt_heap_peak_bytes(),
+                    "vtHeapAllocs": allocator::vt_heap_allocs(),
                     "vtProcessingError": vt_processing_error,
                     "cursorAtPrompt": cursor_at_prompt,
                     "ptyWriteQueueBytes": self.pty_write_queued_bytes,
@@ -2116,6 +2133,12 @@ impl MuxHost {
                     "outputRevision": self.output_revision,
                     "quietMs": self.quiet_ms(),
                 });
+                if let Some(mem) = proc_mem {
+                    body["processRssBytes"] = json!(mem.rss_bytes);
+                    if let Some(anon) = mem.anon_rss_bytes {
+                        body["processAnonRssBytes"] = json!(anon);
+                    }
+                }
                 if let Some(ref scope) = self.cgroup_scope {
                     if let Some(stats) = scope.memory_stats() {
                         if let Some(bytes) = stats.current_bytes {

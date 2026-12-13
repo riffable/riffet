@@ -13,11 +13,21 @@ import { NativeBackendRegistry } from '../backends/registry.js';
 import { NativeBackendService } from '../backends/service.js';
 import { CodexAppServer } from '../backends/shared/codex-app-server.js';
 import { TranscriptIngest } from '../sync/ingest.js';
-import type { NativeStatus, Session } from '../../../../packages/contracts/src/index.js';
+import { TERMINAL_BUDGET, type NativeStatus, type Session } from '../../../../packages/contracts/src/index.js';
 import { Store } from '../store.js';
 import type { ProcessRow, ProcessSnapshot } from '../process/index.js';
 import { agentMemory, agentMemoryBreakdown, type AgentProcessRoots } from './agent-processes.js';
 import { AgentReclaimer, type AgentReclaimDeps } from './reclaim.js';
+
+const processMock = vi.hoisted(() => ({ snapshot: undefined as ProcessSnapshot | undefined }));
+
+vi.mock('../process/index.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../process/index.js')>();
+  return {
+    ...actual,
+    snapshot: async (deadline?: number) => processMock.snapshot ?? actual.snapshot(deadline),
+  };
+});
 
 vi.mock('../backends/shared/app-server-daemons.js', async importOriginal => ({
   ...await importOriginal<typeof import('../backends/shared/app-server-daemons.js')>(),
@@ -302,12 +312,150 @@ server.listen(listen.slice('unix://'.length));
     expect(stopped).toEqual([terminalId]);
     expect(disposed).toEqual([session.id]);
   });
+
+  it('passes daemonPid into memory roots, reclaims runaway riffet-mux on resumable idle/subscribed sessions without interrupting active turns, and tracks stale/anomalous daemons', async () => {
+    const MIB = 1024 * 1024;
+    const expectedHash = 'a'.repeat(64);
+    const oldHash = 'b'.repeat(64);
+    const store = new Store(':memory:');
+    const project = store.createProject('/tmp/reclaim-mux-watchdog', 'Mux watchdog');
+    const makeSession = (state?: Session['state']) => {
+      const session = store.createSession({ projectId: project.id, kind: 'native', mode: 'agent', backendId: 'claude', nativeSessionId: randomUUID() });
+      const terminalId = `terminal-${session.id}`;
+      store.saveTerminal({ id: terminalId, projectId: project.id, sessionId: session.id, title: 'claude', kind: 'native', host: 'mux', state: 'running', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: ago(HOUR) });
+      return store.updateSession(session.id, { terminalId, lastActivityAt: ago(5 * MINUTE), ...(state ? { state } : {}) });
+    };
+
+    const subscribedRunaway = makeSession();
+    const busyRunaway = makeSession('running');
+    const staleWarn = makeSession();
+    const healthy = makeSession();
+
+    const viewers = new Set<string>([subscribedRunaway.terminalId!]);
+    const stopped: string[] = [];
+    const disposed: string[] = [];
+    const logs: Array<{ message: string; fields: Record<string, unknown> }> = [];
+    const seenRoots: Array<ReadonlyMap<string, AgentProcessRoots>> = [];
+
+    let staleWarnRss = TERMINAL_BUDGET.muxRssWarnBytes + 32 * MIB;
+    const buildPanes = () => [
+      { terminalId: subscribedRunaway.terminalId!, pid: 6102, daemonPid: 6101, buildHash: expectedHash, vtMemoryUsageBytes: 8 * MIB },
+      { terminalId: busyRunaway.terminalId!, pid: 6202, daemonPid: 6201, buildHash: expectedHash, vtMemoryUsageBytes: 12 * MIB },
+      { terminalId: staleWarn.terminalId!, pid: 6302, daemonPid: 6301, buildHash: oldHash, vtMemoryUsageBytes: 6 * MIB },
+      { terminalId: healthy.terminalId!, pid: 6402, daemonPid: 6401, buildHash: expectedHash, vtMemoryUsageBytes: 4 * MIB },
+    ].filter(pane => !stopped.includes(pane.terminalId));
+
+    const updateSnapshot = () => {
+      processMock.snapshot = makeSnapshot([
+        { pid: 6101, ppid: 1, rssBytes: TERMINAL_BUDGET.muxRssCriticalBytes + 64 * MIB },
+        { pid: 6102, ppid: 6101, rssBytes: 20 * MIB },
+        { pid: 6201, ppid: 1, rssBytes: TERMINAL_BUDGET.muxRssCriticalBytes + 128 * MIB },
+        { pid: 6202, ppid: 6201, rssBytes: 30 * MIB },
+        { pid: 6301, ppid: 1, rssBytes: staleWarnRss },
+        { pid: 6302, ppid: 6301, rssBytes: 25 * MIB },
+        { pid: 6401, ppid: 1, rssBytes: 16 * MIB },
+        { pid: 6402, ppid: 6401, rssBytes: 20 * MIB },
+      ]);
+    };
+
+    const reclaimer = new AgentReclaimer({
+      store,
+      terminal: {
+        hasViewer: (id: string) => viewers.has(id),
+        paneActivity: async () => new Map(),
+        paneProcesses: async () => ({ panes: buildPanes() }),
+        paneText: async () => PROMPT,
+        reapStraySessions: async () => [],
+        stop: async (id: string) => { stopped.push(id); store.updateTerminal(id, { state: 'exited' }); },
+      } as unknown as AgentReclaimDeps['terminal'],
+      nativeBackends: {
+        catalog: { traits: () => ({ resumesByNativeId: true, resumeNeedsActivity: true }) },
+        hasListeners: () => false,
+        appServerRuntime: () => undefined,
+        status: () => ({ phase: 'offline' }),
+        dispose: async (id: string) => { disposed.push(id); },
+      } as unknown as AgentReclaimDeps['nativeBackends'],
+      runtime: { withDetachedSession: (_id: string, fn: () => Promise<unknown>) => fn() } as unknown as AgentReclaimDeps['runtime'],
+      settings: () => ({ idleReclaimMinutes: 360, maxAgentMemoryMb: 0 }),
+      log: (message, fields) => { logs.push({ message, fields }); },
+      memory: async roots => {
+        seenRoots.push(new Map(roots));
+        return agentMemory(roots, processMock.snapshot);
+      },
+      pressure: async () => 'normal',
+      muxBuildHash: async () => expectedHash,
+    });
+
+    try {
+      updateSnapshot();
+      // Pass 1: subscribedRunaway is reclaimed despite viewer + recent activity + unobserved screen;
+      // busyRunaway has active work so it is NOT reclaimed and stays in anomalous; staleWarn is flagged stale + warning.
+      const first = await reclaimer.tick(NOW);
+      expect(first.reclaimed).toEqual([subscribedRunaway.id]);
+      expect(stopped).toEqual([subscribedRunaway.terminalId]);
+      expect(disposed).toEqual([subscribedRunaway.id]);
+
+      // Verify daemonPid was threaded into memory roots for every mux terminal.
+      expect(seenRoots[0]?.get(subscribedRunaway.id)).toEqual({ panePid: 6102, daemonPid: 6101 });
+      expect(seenRoots[0]?.get(busyRunaway.id)).toEqual({ panePid: 6202, daemonPid: 6201 });
+      expect(seenRoots[0]?.get(staleWarn.id)).toEqual({ panePid: 6302, daemonPid: 6301 });
+      expect(seenRoots[0]?.get(healthy.id)).toEqual({ panePid: 6402, daemonPid: 6401 });
+
+      const report = reclaimer.report()!;
+      expect(report.muxDaemons).toEqual({
+        count: 3,
+        totalRssBytes: (TERMINAL_BUDGET.muxRssCriticalBytes + 128 * MIB) + staleWarnRss + 16 * MIB,
+        staleCount: 1,
+        anomalous: [
+          {
+            pid: 6201,
+            terminalId: busyRunaway.terminalId!,
+            sessionId: busyRunaway.id,
+            rssBytes: TERMINAL_BUDGET.muxRssCriticalBytes + 128 * MIB,
+            vtMemoryUsageBytes: 12 * MIB,
+            stale: false,
+            severity: 'critical',
+          },
+          {
+            pid: 6301,
+            terminalId: staleWarn.terminalId!,
+            sessionId: staleWarn.id,
+            rssBytes: staleWarnRss,
+            vtMemoryUsageBytes: 6 * MIB,
+            stale: true,
+            severity: 'warning',
+          },
+        ],
+      });
+      expect(logs).toContainEqual(expect.objectContaining({
+        message: 'reclaimed runaway riffet-mux daemon',
+        fields: expect.objectContaining({ sessionId: subscribedRunaway.id, terminalId: subscribedRunaway.terminalId, pid: 6101 }),
+      }));
+      expect(logs.filter(entry => entry.message === 'stale riffet-mux daemons running')).toHaveLength(1);
+      expect(logs.filter(entry => entry.message === 'riffet-mux memory anomaly')).toHaveLength(3);
+
+      // Pass 2: unchanged RSS & stale PID set should NOT emit duplicate anomaly or stale logs.
+      const logsBeforePass2 = logs.length;
+      await reclaimer.tick(NOW + 5 * MINUTE);
+      expect(logs.slice(logsBeforePass2).filter(entry => entry.message === 'stale riffet-mux daemons running')).toHaveLength(0);
+      expect(logs.slice(logsBeforePass2).filter(entry => entry.message === 'riffet-mux memory anomaly')).toHaveLength(0);
+
+      // Pass 3: growing staleWarn by muxRssLogStepBytes re-logs that daemon's anomaly.
+      staleWarnRss += TERMINAL_BUDGET.muxRssLogStepBytes;
+      updateSnapshot();
+      const logsBeforePass3 = logs.length;
+      await reclaimer.tick(NOW + 10 * MINUTE);
+      expect(logs.slice(logsBeforePass3).filter(entry => entry.message === 'riffet-mux memory anomaly')).toEqual([
+        expect.objectContaining({ fields: expect.objectContaining({ pid: 6301, severity: 'warning', rssBytes: staleWarnRss }) }),
+      ]);
+    } finally {
+      processMock.snapshot = undefined;
+      store.close();
+    }
+  });
 });
 
-function makeSnapshot(
-  specs: Array<{ pid: number; ppid: number; pgid?: number; rssBytes: number; name?: string }>,
-  complete = true,
-): ProcessSnapshot {
+function makeSnapshot(specs: Array<{ pid: number; ppid: number; pgid?: number; rssBytes: number }>, complete = true): ProcessSnapshot {
   const rows = new Map<number, ProcessRow>();
   const children = new Map<number, number[]>();
   const groups = new Map<number, number[]>();
@@ -318,9 +466,9 @@ function makeSnapshot(
       ppid: spec.ppid,
       pgid,
       uid: 1000,
-      start: `v1:linux:boot:pid:[1]:${spec.pid}`,
-      startSec: 1_700_000_000,
-      name: spec.name ?? 'node',
+      start: `v1:test:boot:${spec.pid}`,
+      startSec: 1,
+      name: `proc-${spec.pid}`,
       rssBytes: spec.rssBytes,
       cpuSeconds: 0,
       elapsedSec: 10,
@@ -406,6 +554,30 @@ describe('agentMemoryBreakdown & agentMemory', () => {
     expect(nestedBreakdown.sharedBytes).toBe(50);
     expect(nestedBreakdown.totalBytes).toBe(150);
     expect(new Set(nestedBreakdown.sharedPids.get(101))).toEqual(new Set(['parent', 'child']));
+  });
+
+  it('includes daemonPid RSS without walking daemon siblings and deduplicates overlapping PIDs', () => {
+    const table = makeSnapshot([
+      { pid: 500, ppid: 1, pgid: 500, rssBytes: 256 * 1024 },
+      { pid: 501, ppid: 500, pgid: 501, rssBytes: 100 * 1024 },
+      { pid: 502, ppid: 501, pgid: 501, rssBytes: 50 * 1024 },
+      // Unrelated sibling under daemonPid must not be pulled in by daemonPid alone.
+      { pid: 599, ppid: 500, pgid: 599, rssBytes: 999 * 1024 },
+    ]);
+    const roots = new Map<string, AgentProcessRoots>([
+      ['s1', { panePid: 501, daemonPid: 500 }],
+    ]);
+    const breakdown = agentMemoryBreakdown(roots, table);
+    expect(breakdown.exclusive.get('s1')).toBe((256 + 100 + 50) * 1024);
+    expect(breakdown.sharedBytes).toBe(0);
+    expect(breakdown.totalBytes).toBe((256 + 100 + 50) * 1024);
+    expect(agentMemory(roots, table).get('s1')).toBe((256 + 100 + 50) * 1024);
+
+    // Degenerate overlap where daemonPid === panePid does not double-count or skip pane descendants.
+    const overlap = new Map<string, AgentProcessRoots>([
+      ['s1', { panePid: 501, daemonPid: 501 }],
+    ]);
+    expect(agentMemory(overlap, table).get('s1')).toBe((100 + 50) * 1024);
   });
 
   it('returns empty maps and zero totals when snapshot is undefined or incomplete', () => {

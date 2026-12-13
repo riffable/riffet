@@ -11,6 +11,7 @@ export type MuxBinaryOrigin = 'env' | 'bundled' | 'prebuilt' | 'source' | 'local
 export interface MachineMuxInfo {
   status: 'ok' | 'missing' | 'unsupported';
   version?: string;
+  buildHash?: string;
   bundled?: boolean;
   origin?: MuxBinaryOrigin;
   path?: string;
@@ -204,6 +205,27 @@ function parseMuxVersion(output: string): string | undefined {
   return match?.[1] ?? line;
 }
 
+/** Extracts the embedded source build hash from `<bin> version` output (`build <hex>`). */
+export function parseMuxBuildHash(output: string): string | undefined {
+  const match = /\bbuild\s+([0-9a-f]{12,64})\b/i.exec(output);
+  return match?.[1]?.toLowerCase();
+}
+
+/**
+ * Synchronously returns the resolved `riffet-mux` binary's build hash when available from
+ * staged metadata (`.meta.json`) or the latest `probeMux()` cache, without spawning a process.
+ */
+export function currentMuxBuildHash(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const resolved = resolveMuxBinary(env);
+  if (!resolved) return undefined;
+  const metaHash = readStagedMeta(resolved.path)?.sourceHash?.trim().toLowerCase();
+  if (metaHash) return metaHash;
+  if (cachedProbe && cachedProbe.bin === resolved.path && cachedProbe.info.buildHash) {
+    return cachedProbe.info.buildHash;
+  }
+  return undefined;
+}
+
 /** Probe the local `riffet-mux` binary by executing `<bin> version`, cached for 10 seconds. */
 export async function probeMux(options?: { fresh?: boolean; cwd?: string }): Promise<MachineMuxInfo> {
   const resolved = resolveMuxBinary();
@@ -229,11 +251,15 @@ export async function probeMux(options?: { fresh?: boolean; cwd?: string }): Pro
       timeout: PROBE_TIMEOUT_MS,
       maxBuffer: 16 * 1024,
     });
-    const version = parseMuxVersion(stdout || stderr);
+    const output = stdout || stderr;
+    const version = parseMuxVersion(output);
+    const metaHash = readStagedMeta(bin)?.sourceHash?.trim().toLowerCase() || undefined;
+    const buildHash = parseMuxBuildHash(output) ?? metaHash;
     const stale = origin ? isBinaryStale(bin, origin) : false;
     const info: MachineMuxInfo = {
       status: 'ok',
       ...(version ? { version } : {}),
+      ...(buildHash ? { buildHash } : {}),
       bundled,
       ...(origin ? { origin } : {}),
       ...(stale ? { stale: true } : {}),

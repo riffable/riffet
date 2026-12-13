@@ -141,6 +141,12 @@ export const TERMINAL_BUDGET = {
   muxOutputTailBytes: 512 * KIB,
   /** How long a `riffet-mux` daemon stays alive after child exit awaiting `ackDestroy` (ms). */
   muxDeadRetentionMs: 5 * 60_000,
+  /** Single `riffet-mux` daemon RSS warning threshold. */
+  muxRssWarnBytes: 256 * MIB,
+  /** Hard runaway-leak RSS threshold for a single `riffet-mux` daemon. */
+  muxRssCriticalBytes: 1024 * MIB,
+  /** Minimum additional RSS growth before re-logging an ongoing warning for the same PID. */
+  muxRssLogStepBytes: 128 * MIB,
 } as const;
 
 /**

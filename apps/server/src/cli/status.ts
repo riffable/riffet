@@ -142,7 +142,7 @@ export async function status(options: { stateDir: string; json?: boolean }): Pro
     printJson({
       running: true, pid: record.pid, version: state?.version ?? null, build: state?.build ?? null, startedAt: record.startedAt,
       url: serverUrl(record), host: record.host, port: record.port, network: networkUrls(record), auth: authenticated(record),
-      managedBy: state?.managedBy ?? null, stateDir: dir, terminalHost: { host: terminalHost.host, fallback: terminalHost.fallback, stale: terminalHost.stale, mux: terminalHost.mux }, sessions: counts ?? null, update: availableUpdate(dir, state?.build) ?? null,
+      managedBy: state?.managedBy ?? null, stateDir: dir, terminalHost: { host: terminalHost.host, fallback: terminalHost.fallback, stale: terminalHost.stale, ...(terminalHost.mux.buildHash ? { buildHash: terminalHost.mux.buildHash } : {}), mux: terminalHost.mux }, sessions: counts ?? null, update: availableUpdate(dir, state?.build) ?? null,
       ...(crash ? { lastCrash: crash } : {}),
       ...(recentGuard ? { crashGuard: recentGuard } : {}),
     });
