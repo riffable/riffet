@@ -71,6 +71,7 @@ crates/riffet-mux/dist/
 /bin/mux/
 
 
+crates/riffet-proc-core/target/
 crates/riffet-process/target/
 crates/riffet-process/dist/
 /bin/process/
