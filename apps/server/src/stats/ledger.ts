@@ -8,6 +8,7 @@ import { mergeObservation, observationComplete, observationValue } from './obser
 
 const TERMINAL_STATES = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const MIGRATION_MARKER = 'stats-migration-v1';
+const CLAUDE_SUBAGENT_MIGRATION_MARKER = 'stats-claude-subagent-v2';
 /** How long after a run settles its provider may still report usage for it. */
 const RUN_SETTLE_GRACE_MS = 120_000;
 
@@ -62,6 +63,7 @@ export class StatsLedger implements StatsSink {
       if (TERMINAL_STATES.has(run.state)) this.refreshRun(run.id);
     });
     this.migrate();
+    this.migrateClaudeSubagents();
     try {
       const sessions = store.db.prepare('SELECT DISTINCT session_id FROM usage_observations WHERE run_id IS NULL').all() as Array<{ session_id: string }>;
       for (const session of sessions) this.reconcileObservations(session.session_id);
@@ -543,6 +545,32 @@ export class StatsLedger implements StatsSink {
       });
       this.changed();
     } catch (error) { console.error(`[riffet] stats migration ${MIGRATION_MARKER} failed; retrying on next start:`, error); }
+  }
+
+  /**
+   * One-time cleanup of legacy Claude subagent rows sourced from `<task-notification>` `<subagent_tokens>`,
+   * which only reported a child's final single API request as `output_tokens` and omitted input/cache
+   * breakdown. Per-request subagent steps are populated from `subagents/agent-*.jsonl` via `metrics-v6`.
+   */
+  private migrateClaudeSubagents(): void {
+    try {
+      if (this.store.getSetting(CLAUDE_SUBAGENT_MIGRATION_MARKER, false)) return;
+      let removed = 0;
+      this.store.transaction(() => {
+        const affected = this.store.db.prepare(`SELECT DISTINCT run_id FROM usage_steps
+          WHERE backend_id='claude' AND agent_kind='subagent' AND native_session_id IS NULL
+            AND input_tokens IS NULL AND cache_read_tokens IS NULL AND cache_write_tokens IS NULL
+            AND run_id IS NOT NULL`).all() as Array<{ run_id: string }>;
+        removed = Number(this.store.db.prepare(`DELETE FROM usage_steps
+          WHERE backend_id='claude' AND agent_kind='subagent' AND native_session_id IS NULL
+            AND input_tokens IS NULL AND cache_read_tokens IS NULL AND cache_write_tokens IS NULL`).run().changes);
+        for (const row of affected) {
+          try { this.writeRunFacts(row.run_id); } catch { /* run may have been pruned */ }
+        }
+        this.store.setSetting(CLAUDE_SUBAGENT_MIGRATION_MARKER, true);
+      });
+      if (removed > 0) this.changed();
+    } catch (error) { console.error(`[riffet] stats migration ${CLAUDE_SUBAGENT_MIGRATION_MARKER} failed; retrying on next start:`, error); }
   }
 
   /** Notifies `/api/stats/stream` subscribers when auxiliary telemetry writes new rows. */

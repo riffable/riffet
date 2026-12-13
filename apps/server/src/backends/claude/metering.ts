@@ -7,12 +7,13 @@ import type { ClaudeStepMeasurement } from './step-meter.js';
 
 /**
  * One settled Claude request for the ledger. `stepId` for a parent response is `message.id` from
- * the JSONL; a subagent notice uses `subagent:<tool-use-id>`, else the task id, else the row uuid.
+ * the JSONL; a subagent response uses `subagent:<toolUseId|agentId>:<messageId>`.
  */
 export function claudeUsageRecord(step: ClaudeStepMeasurement): UsageRecord {
   return {
     stepId: step.stepId,
     ...(step.nativeMessageId ? { nativeMessageId: step.nativeMessageId } : {}),
+    ...(step.nativeSessionId ? { nativeSessionId: step.nativeSessionId } : {}),
     ...(step.model ? { model: step.model } : {}),
     ...(step.agentKind === 'subagent' ? { agentKind: 'subagent' as const } : {}),
     ...(step.subagentType ? { subagentType: step.subagentType } : {}),
@@ -77,7 +78,7 @@ export class ClaudeStepMetering {
    */
   publish(steps: ClaudeStepMeasurement[], turnEnded: boolean, serving = true): void {
     for (const step of steps) {
-      const settled = step.agentKind === 'subagent' || !step.live || turnEnded;
+      const settled = !step.live || turnEnded;
       this.recordClaudeUsage(step, settled);
       if (!serving || step.agentKind === 'subagent') continue;
       const signature = `${step.outputTokens}:${step.reasoningTokens ?? ''}:${Math.round(step.startedAt)}:${Math.round(step.endedAt)}:${step.live ? 1 : 0}`;
@@ -103,8 +104,8 @@ export class ClaudeStepMetering {
   }
 
   /**
-   * One settled Claude request. `stepId` for a parent response is `message.id` from the JSONL.
-   * A subagent notice uses `subagent:<tool-use-id>`, else the task id, else the row uuid.
+   * One settled Claude request. `stepId` for a parent response is `message.id` from the JSONL;
+   * a subagent response uses `subagent:<toolUseId|agentId>:<messageId>`.
    */
   private recordClaudeUsage(step: ClaudeStepMeasurement, settled: boolean): void {
     if (!settled) return;

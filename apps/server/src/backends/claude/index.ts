@@ -27,7 +27,7 @@ import type { UsageTranscript } from '../../stats/types.js';
 import { ClaudeStepMetering, claudeHistoryMetrics, claudeUsageRecord, runForClaudeStep } from './metering.js';
 import { findClaudeTranscript, forkClaudeTranscript } from './transcript-files.js';
 import { readClaudeImage } from './image-snapshots.js';
-import { readClaudeMeasurements } from './step-meter.js';
+import { claudeSubagentFingerprint, listClaudeSubagentFiles, readClaudeMeasurements } from './step-meter.js';
 import { mapRow, type MapperState } from './row-mapper.js';
 import { claudeSamePrompt, type ClaudeRow } from './rows.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource, hasClaudeConversation } from './transcript-source.js';
@@ -717,14 +717,16 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   private async usageTranscript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined> {
     signal?.throwIfAborted();
     // A watched conversation hands every settled response to the ledger as it reads the file; a second
-    // full parse here (hundreds of ms for a long one) would only find the same rows. Reported as
-    // unchanged, it is read once the runtime is gone and the generation has moved on.
-    if (this.runtimes.get(session.id)?.recordsUsage) return undefined;
+    // full parse here (hundreds of ms for a long one) would only find the same rows. Allow one v6 pass
+    // for conversations whose cursor predates subagent JSONL metering.
+    if (known?.startsWith('metrics-v6:') && this.runtimes.get(session.id)?.recordsUsage) return undefined;
     const nativeSessionId = session.nativeSessionId;
     const file = nativeSessionId ? await findClaudeTranscript(configDirOf(profile), nativeSessionId, undefined, signal) : undefined;
     signal?.throwIfAborted();
     if (!nativeSessionId || !file) return known === 'none' ? undefined : { generation: 'none', entries: [] };
     const info = await captureTranscriptFile(file);
+    const subagentFiles = await listClaudeSubagentFiles(file, signal);
+    signal?.throwIfAborted();
     const cursor = decode(servingClaudeCursor(host, session) ?? null);
     const journalEnded = cursor?.f === (session.previousNativeSessionIds?.length ?? 0) && cursor.i === info.ino && cursor.o === info.size
       && cursorTurn(cursor.s)?.open === false && await sameFile(file, cursor);
@@ -732,14 +734,15 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     const terminalMayWrite = terminal ? terminal.state !== 'exited' : Boolean(session.terminalId && !host.findTerminal);
     const quiet = !terminalMayWrite && Date.now() - info.mtimeMs >= TRANSCRIPT_QUIET_MS;
     const settled = journalEnded || quiet;
-    const generation = `metrics-v5:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${settled ? 'settled' : 'pending'}`;
+    const subagents = claudeSubagentFingerprint(subagentFiles);
+    const generation = `metrics-v6:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${settled ? 'settled' : 'pending'}:${subagents}`;
     if (generation === known) return undefined;
     const steering = new DeferredSteerInputs(host, { backendId, sessionId: session.id, currentTarget: () => undefined });
     // Streamed: a transcript runs to hundreds of megabytes, and only the meter's state is kept (docs/guide/performance.md §3.8).
     const measured = await readClaudeMeasurements(file, session, {
       additionalContext: (text, nativeId, createdAt) => steering.receiptEvents(text, nativeId, createdAt),
-    }, info, signal);
-    const steps = measured.filter(step => step.agentKind === 'subagent' || !step.live || settled);
+    }, info, signal, { subagentFiles, terminalMayWrite, quietMs: TRANSCRIPT_QUIET_MS });
+    const steps = measured.filter(step => !step.live || (step.agentKind !== 'subagent' && settled));
     claudeHistoryMetrics(host, session, steps);
     const entries = steps
       .map(step => {

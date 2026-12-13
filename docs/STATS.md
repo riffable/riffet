@@ -158,9 +158,7 @@ Claude 按精确消息身份补录历史指标，补录保留原 run 时间；�
 估算后续重读仍受覆盖，完整事实发生冲突时恢复原估算。没有 run 的事实不按时间猜归属，之后可按原生回合或
 精确请求 receipt 绑定；总量仍保留，绑定前不覆盖已有 run 的估算。整轮投影不改变原有请求级计量行为。
 
-**子 agent**：Claude 的 `<usage>` 带 `subagent_tokens` 与 `duration_ms`（`claude/activity.ts` 的 `taskNotification`），Codex/DSH 读子 agent
-transcript。一律记 `agent_kind = subagent` 挂父 run；若某 provider 的父级 usage 已包含子 agent 用量，只记子 agent 明细、
-父级扣除，**实现时逐后端核对，并各配一条防重复计的测试**。
+**子 agent**：Claude、Codex 与 DSH 均直接读各自子 agent 的 transcript（Claude 读 `subagents/agent-*.jsonl`，按 `message.id` 去重采集完整输入/缓存/输出，不采用 `<task-notification>` 里只含最后单次请求的 `<subagent_tokens>`）。一律记 `agent_kind = subagent` 挂父 run；若某 provider 的父级 usage 已包含子 agent 用量，只记子 agent 明细、父级扣除，**实现时逐后端核对，并各配一条防重复计的测试**。
 
 ### 3.3 时间分桶
 

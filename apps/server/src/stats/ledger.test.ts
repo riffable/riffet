@@ -384,6 +384,27 @@ describe('StatsLedger', () => {
     expect(store.getSetting('stats-migration-v1', false)).toBe(true);
   });
 
+  it('cleans legacy Claude task-notification subagent rows once while preserving per-request subagent steps', () => {
+    const { store, session, run } = setup();
+    const base = Date.parse(run.createdAt);
+    complete(store, run.id, { inputSentAt: base, completedAt: base + 4000 });
+    const first = new StatsLedger(store);
+    first.recordUsage(session.id, run.id, { stepId: 'msg_1', inputTokens: 100, outputTokens: 20, tokenSource: 'provider', startedAt: base + 10 });
+    first.recordUsage(session.id, run.id, { stepId: 'subagent:tool-legacy', agentKind: 'subagent', outputTokens: 450_000, tokenSource: 'provider', startedAt: base + 20 });
+    first.recordUsage(session.id, run.id, { stepId: 'subagent:tool-1:child_1', agentKind: 'subagent', nativeSessionId: 'child1', inputTokens: 500, cacheReadTokens: 8000, outputTokens: 40, tokenSource: 'provider', startedAt: base + 30 });
+    expect(facts(store, run.id)).toMatchObject({ output_tokens: 450_060, subagents: 2 });
+
+    // Re-run migration as if upgrading from a DB before stats-claude-subagent-v2.
+    store.setSetting('stats-claude-subagent-v2', false);
+    new StatsLedger(store);
+    expect(store.getSetting('stats-claude-subagent-v2', false)).toBe(true);
+    expect(steps(store).map(row => row.step_key)).toEqual([
+      `claude:${session.id}:msg_1`,
+      `claude:${session.id}:subagent:tool-1:child_1`,
+    ]);
+    expect(facts(store, run.id)).toMatchObject({ input_tokens: 600, cache_read_tokens: 8000, output_tokens: 60, subagents: 1 });
+  });
+
   it('never lets a backfilled step replace a live one', () => {
     const { store, session, run } = setup();
     const ledger = new StatsLedger(store);

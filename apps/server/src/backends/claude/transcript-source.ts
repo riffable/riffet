@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import { captureTranscriptFile, transcriptLines } from '../shared/transcript-file.js';
-import type { ClaudeStepMeasurement } from './step-meter.js';
+import type { ClaudeStepMeasurement, ClaudeSubagentContext, ClaudeToolParent } from './step-meter.js';
 import type { NativeActivity, NativeWorkbenchEvent, Run, Session } from '../../../../../packages/contracts/src/index.js';
 import { activityId, activityOfEvent } from '../../journal/activity.js';
 import { subagentMetaId, type LaneWriter, type TranscriptSource, type TurnEndStatus } from '../../journal/ingest.js';
@@ -526,6 +526,11 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     reconcile(w);
     if (w.scratch) reconcile(w.scratch);
     const byAgent = new Map(metas.map(meta => [meta.agentId, meta.toolUseId]));
+    const metaByAgent = new Map(metas.map(meta => [meta.agentId, meta]));
+    const mainParents = new Map<string, ClaudeToolParent>([
+      ...(decode(w.cursor)?.s.meter?.toolParents ?? []),
+      ...(decode(w.scratch?.cursor ?? null)?.s.meter?.toolParents ?? []),
+    ]);
     const available = new Set(byAgent.values());
     for (const id of recent.keys()) if (!available.has(id)) recent.delete(id);
     const exited = this.options.exited?.();
@@ -574,7 +579,8 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       if (cursor && !await this.repairs.repairReadImages(child, [meta.file], cursor, signal)) { caughtUp = false; continue; }
       cursor = decode(child.cursor);
       if (signal?.aborted) return false;
-      const reader = new LaneRead(this, child, cursor ?? fresh(0, 0), false);
+      const subagent = this.subagentContext(meta, metaByAgent, mainParents, lane.owner);
+      const reader = new LaneRead(this, child, cursor ?? fresh(0, 0), false, undefined, true, subagent);
       const { done, read } = await reader.run([meta.file], budget, signal);
       if (signal?.aborted) return false;
       budget -= read;
@@ -593,6 +599,37 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       }
     }
     return caughtUp;
+  }
+
+  private subagentContext(
+    meta: SubagentMeta,
+    metaByAgent: ReadonlyMap<string, SubagentMeta>,
+    mainParents: ReadonlyMap<string, ClaudeToolParent>,
+    owner: LaneWriter,
+  ): ClaudeSubagentContext {
+    let root = meta;
+    const seen = new Set<string>([meta.agentId]);
+    while (root.parentAgentId && !seen.has(root.parentAgentId)) {
+      const parentMeta = metaByAgent.get(root.parentAgentId);
+      if (!parentMeta) break;
+      seen.add(parentMeta.agentId);
+      root = parentMeta;
+    }
+    const rootParent = mainParents.get(root.toolUseId);
+    const directParent = meta.parentAgentId
+      ? new Map(decode(owner.cursor)?.s.meter?.toolParents ?? []).get(meta.toolUseId)
+      : rootParent;
+    const subagentType = meta.info.subagentType ?? directParent?.subagentType;
+    const commandId = directParent?.commandId ?? rootParent?.commandId;
+    const nativeMessageId = directParent?.nativeMessageId ?? rootParent?.nativeMessageId;
+    return {
+      agentId: meta.agentId,
+      toolUseId: meta.toolUseId,
+      ...(subagentType ? { subagentType } : {}),
+      ...(directParent?.stepId ? { parentStepId: directParent.stepId } : {}),
+      ...(commandId ? { commandId } : {}),
+      ...(nativeMessageId ? { nativeMessageId } : {}),
+    };
   }
 
   private ownerTerminal(owner: LaneWriter, agentId: string): { status: TurnEndStatus; endedAt: string } | undefined {

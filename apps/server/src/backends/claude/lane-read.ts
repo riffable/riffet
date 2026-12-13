@@ -1,6 +1,6 @@
 import { firstHumanMessage } from '../../session-title.js';
 import { claudeGoalChange } from './goal.js';
-import { ClaudeStepMeter, type ClaudeMeterCheckpoint } from './step-meter.js';
+import { ClaudeStepMeter, type ClaudeMeterCheckpoint, type ClaudeSubagentContext } from './step-meter.js';
 import type { NativeModelFallback, SessionGoal } from '../../../../../packages/contracts/src/index.js';
 import { constants } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
@@ -268,12 +268,12 @@ export class LaneRead {
     return cursor ? new LaneRead(source, target, cursor, true, target === writer ? undefined : writer) : undefined;
   }
 
-  constructor(private readonly source: ClaudeTranscriptSource, private readonly w: LaneWriter, cursor: Cursor, private readonly main: boolean, private readonly importing?: LaneWriter, private readonly serving = true) {
+  constructor(private readonly source: ClaudeTranscriptSource, private readonly w: LaneWriter, cursor: Cursor, private readonly main: boolean, private readonly importing?: LaneWriter, private readonly serving = true, subagent?: ClaudeSubagentContext) {
     const { m, t, r, d, x } = cursor.s;
     this.metadata = cursor.s.metadata ?? {};
     this.firstHumanAllowed = !importing && (cursor.f === 0 && cursor.o === source.start(0) || this.metadata.fromStart === true);
     if (this.firstHumanAllowed && main) this.metadata.fromStart = true;
-    this.meter = main && source.hooks.measurements ? new ClaudeStepMeter(false, cursor.s.meter) : undefined;
+    this.meter = (main || subagent) && source.hooks.measurements ? new ClaudeStepMeter(false, cursor.s.meter, subagent) : undefined;
     this.lifecycle = cursor.lifecycle;
     const putBlob = source.hooks.putBlob;
     const tracker = m.x ? ClaudeActivities.restore(source.sessionId, { ...(putBlob ? { putBlob } : {}) }, m.x, { retainEnded: RETAIN_ENDED })
@@ -574,6 +574,7 @@ export class LaneRead {
     const marker = row.type === 'user' && claudeRowOwesStep(row) === false;
     const { visible, activities, at } = this.map(row, start, length);
     if (m.turnId !== before && !marker && m.turnId) this.open(m.turnId, uuid, at, start, {});
+    this.meter?.add(row, visible);
     this.place(visible, activities, uuid, at, start);
     const failure = claudeApiFailure(row);
     if (failure && this.turn?.open) this.end('failed', at, failure);
