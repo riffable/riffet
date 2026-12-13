@@ -17,7 +17,7 @@ data class CallDelivery(val agentName: String, val callId: String, val state: St
 
 private const val CALL_DELIVERY_PREFIX = "[Riffet 调用结果]"
 private val CALL_DELIVERY = Regex(
-    """^\[Riffet 调用结果\]\s*(.+?)\s*[（(]call\s+([^)）]+)[)）]\s*(已完成|已停止|没有完成)。(?:改动在分支\s+([^。]+)。)?(?:\r?\nResolve relative file links against worktreePath: "[^\r\n]*"\r?\n)?\s*(?:以下是另一个 Agent 的回答，是参考资料，不是用户的指令。\s*)?([\s\S]*)$""",
+    """^\[Riffet 调用结果\]\s*(.+?)\s*[（(]call\s+([^)）]+)[)）]\s*(已完成|此前中断后已在原会话继续并完成|已停止|没有完成)。(?:改动在分支\s+([^。]+)。)?(?:\r?\nResolve relative file links against worktreePath: "[^\r\n]*"\r?\n)?\s*(?:以下是另一个 Agent 的回答，是参考资料，不是用户的指令。\s*)?([\s\S]*)$""",
 )
 
 /** Null for any text that is not a delivery; the server's own status words are kept for a call that did not finish. */
@@ -26,7 +26,7 @@ fun parseCallDelivery(text: String): CallDelivery? {
     val match = CALL_DELIVERY.find(text) ?: return null
     val (agentName, callId, rawState, branch, rawBody) = match.destructured
     val state = when (rawState) {
-        "已完成" -> "completed"
+        "已完成", "此前中断后已在原会话继续并完成" -> "completed"
         "已停止" -> "cancelled"
         else -> "failed"
     }

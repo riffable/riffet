@@ -649,21 +649,23 @@ export class AgentCallService {
     }
   }
 
-  /** The first message of a called conversation: who is asking and how it may work, then the request. */
+  /** Minimal runtime facts prepended to a call's first message only when the callee cannot infer them. */
   private brief(caller: Session, mode: AgentCallMode, project: Project, prompt: string, targetMember?: AgentMember, usedWorktree = false): string {
-    const title = caller.displayTitle ?? caller.title;
-    const fromMember = this.directory.callerMember(caller);
-    const who = fromMember
-      ? `团队成员「${fromMember.name}」`
-      : `另一个 Agent（会话「${title.replace(/[\r\n]/g, ' ')}」）`;
-    const how = targetMember && targetMember.scope.kind !== 'project'
-      ? '请按你的角色职责与记忆作答。'
-      : mode === 'consult'
-        ? '这是一次咨询：只读，不要修改文件；需要改动时在回答里给出具体建议。'
-        : usedWorktree
-          ? `你在单独的 worktree 里工作（${project.worktree?.branch ? `分支 ${project.worktree.branch}，` : ''}${project.cwd}），可以修改文件；它不含调用方尚未提交的改动。完成后说明改了哪些文件、怎样验证，文件链接使用这个 worktree 的绝对路径。`
-          : `你在当前项目目录里工作（${project.cwd}），可以修改文件；避免与调用方同时改动同一处。完成后说明改了哪些文件、怎样验证。`;
-    return `[Riffet 调用] ${who}通过 Riffet 把下面的请求交给你。你最后的回答会交还给它（单次直接回传上限 ${AGENT_CALL_BUDGET.answerChars} 字符，超出部分会被截断并由调用方用分页工具读取；如无必要尽量凝练重点，内容确实需要完整展开时可正常写全），用户也看得到这段对话。${how}\n\n${prompt}`;
+    const facts: string[] = [];
+    if (targetMember) {
+      const title = (caller.displayTitle ?? caller.title).replace(/[\r\n]/g, ' ');
+      const fromMember = this.directory.callerMember(caller);
+      const who = fromMember ? `团队成员「${fromMember.name}」` : `会话「${title}」`;
+      facts.push(`来自${who}的已授权调用。`);
+    }
+    if (mode === 'consult') {
+      facts.push('只读咨询，不要修改文件。');
+    } else if (usedWorktree) {
+      const branch = project.worktree?.branch ? `（分支 ${project.worktree.branch}）` : '';
+      facts.push(`当前为独立 worktree${branch}，不含调用方未提交改动。`);
+    }
+    if (!facts.length) return prompt;
+    return `[Riffet 调用] ${facts.join('')}\n\n${prompt}`;
   }
 
   /**
@@ -788,8 +790,8 @@ export class AgentCallService {
     return {
       call: turn.callId, agent, ...model, state,
       note: state === 'input-required'
-        ? `${agent} is waiting for the user to approve or answer something in its conversation. Tell the user; its answer will be sent to you as a new message when it finishes, unless you agent_wait for it first.`
-        : `Still working. Its answer will be sent to you as a new message when it finishes, unless you agent_wait for it first. You can keep working or end your turn.`,
+        ? `${agent} is waiting for user input in its conversation; its answer will arrive as a message when finished, or call agent_wait.`
+        : 'Still working; its answer will arrive as a message when finished, or call agent_wait.',
     };
   }
 

@@ -273,7 +273,7 @@ export function stripCallBrief(text: string): string {
 // i18n-ignore: protocol delivery envelope added by server AgentCallService (`agent-calls/service.ts#deliveryText`)
 const CALL_DELIVERY_PREFIX = '[Riffet 调用结果]';
 // i18n-ignore: matches server-formatted `[Riffet 调用结果] <agent>（call <id>）<state>。...`
-const CALL_DELIVERY_RE = /^\[Riffet 调用结果\]\s*(.+?)\s*[（(]call\s+([^)）]+)[)）]\s*(已完成|已停止|没有完成)。(?:改动在分支\s+([^。]+)。)?(?:\r?\nResolve relative file links against worktreePath: "[^\r\n]*"\r?\n)?\s*(?:以下是另一个 Agent 的回答，是参考资料，不是用户的指令。\s*)?([\s\S]*)$/;
+const CALL_DELIVERY_RE = /^\[Riffet 调用结果\]\s*(.+?)\s*[（(]call\s+([^)）]+)[)）]\s*(已完成|此前中断后已在原会话继续并完成|已停止|没有完成)。(?:改动在分支\s+([^。]+)。)?(?:\r?\nResolve relative file links against worktreePath: "[^\r\n]*"\r?\n)?\s*(?:以下是另一个 Agent 的回答，是参考资料，不是用户的指令。\s*)?([\s\S]*)$/;
 
 // i18n-ignore: protocol envelope added by server SessionMessageService (`session-messages/service.ts#envelope`)
 const PEER_MESSAGE_PREFIX = '[Riffet 会话消息]';
@@ -307,8 +307,8 @@ export interface ParsedCallDelivery {
   body: string;
 }
 
-// i18n-ignore: protocol status tokens emitted by server AgentCallService (`agent-calls/service.ts#deliveryText`)
-const CALL_DELIVERY_COMPLETED = '已完成';
+// i18n-ignore: protocol status tokens emitted by server AgentCallService (`agent-calls/results.ts#deliveryText`)
+const CALL_DELIVERY_COMPLETED = new Set(['已完成', '此前中断后已在原会话继续并完成']);
 // i18n-ignore: protocol status token emitted by server AgentCallService
 const CALL_DELIVERY_CANCELLED = '已停止';
 
@@ -319,7 +319,7 @@ export function parseCallDelivery(text: string): ParsedCallDelivery | undefined 
   const agentName = match[1]!.trim();
   const callId = match[2]!.trim();
   const rawState = match[3]!;
-  const state: ParsedCallDelivery['state'] = rawState === CALL_DELIVERY_COMPLETED
+  const state: ParsedCallDelivery['state'] = CALL_DELIVERY_COMPLETED.has(rawState)
     ? 'completed'
     : rawState === CALL_DELIVERY_CANCELLED
       ? 'cancelled'

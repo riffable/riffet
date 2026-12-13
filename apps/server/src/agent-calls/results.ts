@@ -76,7 +76,7 @@ function clipAnswer(text: string, max: number, ref: { call: string; runId: strin
   const page = sliceWindow(text, 0, max);
   const nextOffset = page.nextOffset ?? page.text.length;
   return {
-    answer: `${page.text}\n\n[Riffet：回答共 ${text.length} 个字符，已返回前 ${page.text.length} 个字符；剩余部分请用 agent_read（call: ${JSON.stringify(ref.call)}, runId: ${JSON.stringify(ref.runId)}, offset: ${nextOffset}）分页读取，无需再用 agent_call 续问。]`,
+    answer: `${page.text}\n\n[已截断：显示前 ${page.text.length}/${text.length} 字符，其余用 agent_read(call: ${JSON.stringify(ref.call)}, runId: ${JSON.stringify(ref.runId)}, offset: ${nextOffset}) 读取]`,
     truncated: true,
     totalChars: text.length,
     nextOffset,
