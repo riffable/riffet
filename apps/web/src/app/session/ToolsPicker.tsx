@@ -458,8 +458,10 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
   );
   if (inMenu) {
     // Says what is on only when something differs from the default.
+    // align="end" grows the flyout upward from the last row; alignOffset -4 (menuSurface's p-1
+    // bottom padding) flushes its outer bottom edge with the parent menu's outer bottom edge.
     return (
-      <MenuSub icon={<IconPuzzle />} label={label} value={count || offCount ? summary : undefined} disabled={disabled} onOpenChange={(next) => { setOpen(next); if (next) { setChangedKind('none'); load(); } }} className="w-[min(22rem,calc(100vw-24px))]">
+      <MenuSub icon={<IconPuzzle />} label={label} value={count || offCount ? summary : undefined} disabled={disabled} align="end" alignOffset={-4} onOpenChange={(next) => { setOpen(next); if (next) { setChangedKind('none'); load(); } }} className="w-[min(22rem,calc(100vw-24px))]">
         {items}
       </MenuSub>
     );
@@ -481,7 +483,7 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
           {count > 0 && <span className="hidden tabular-nums md:inline">{count}</span>}
         </DropdownMenuTrigger>
       </Tip>
-      <DropdownMenuContent side="top" align="start" className="max-h-[min(60dvh,420px)] w-[min(22rem,calc(100vw-24px))] overflow-y-auto">
+      <DropdownMenuContent side="top" align="start" className="w-[min(22rem,calc(100vw-24px))] overflow-y-auto">
         {items}
       </DropdownMenuContent>
     </DropdownMenu>

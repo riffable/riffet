@@ -32,7 +32,7 @@ export function PopoverContent({ className, children, sideOffset = 6, align = 's
     <Primitive.Portal>
       <Primitive.Content
         ref={contentRef} sideOffset={sideOffset} align={align} collisionPadding={8} hideWhenDetached={hideWhenDetached}
-        className={cn(menuSurface, 'ui-popover-content max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain p-0', className, 'max-w-[calc(100vw-16px)]', mobileSheet && 'ui-floating-sheet')}
+        className={cn(menuSurface, 'ui-popover-content overflow-y-auto overscroll-contain p-0', className, 'max-w-[calc(100vw-16px)]', mobileSheet && 'ui-floating-sheet')}
         onOpenAutoFocus={(event) => {
           onOpenAutoFocus?.(event);
           if (!event.defaultPrevented && window.matchMedia(MOBILE_LAYOUT_QUERY).matches) {

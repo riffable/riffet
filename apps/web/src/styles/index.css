@@ -2140,8 +2140,9 @@ html:root {
   }
   .ui-popover-content,
   .ui-dropdown-content {
-    /* Radix measures the space on the chosen side, including the visual viewport. */
-    max-height: min(var(--radix-popper-available-height), calc(var(--app-height, 100dvh) - 16px));
+    /* Radix measures the space on the chosen side, including the visual viewport. The fallback
+       keeps max-height valid (and capped) before measurement or if the variable is missing. */
+    max-height: min(var(--radix-popper-available-height, 100dvh), calc(var(--app-height, 100dvh) - 16px));
     overflow-y: auto;
     overscroll-behavior: contain;
   }

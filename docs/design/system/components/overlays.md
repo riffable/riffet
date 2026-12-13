@@ -2,7 +2,9 @@
 
 盖在内容之上的表面：`DropdownMenu`、`Popover`、`Dialog`，以及它们在手机上的底部面板形态。选哪一种见 [patterns.md](../patterns.md) 的浮层一节。画面在 `/design/components/overlays`，实现在 `apps/web/src/components/ui/`。Tip 与 toast 属于 [反馈](feedback.md)。
 
-共用：菜单与弹出层共用 `menuSurface`（`dropdown-menu.tsx:52`）：`bg-popover`、`rounded-menu`、`shadow-pop`、内边距 4、最小宽 176，进入动画从触发点的方向滑入加缩放；弹窗共用 `shadow-pop`、`rounded-floating`、`bg-elevated`。层级取 `--z-menu`、`--z-dialog` 等变量。
+共用：菜单与弹出层共用 `menuSurface`（`dropdown-menu.tsx:61`）：`bg-popover`、`rounded-menu`、`shadow-pop`、内边距 4、最小宽 176，进入动画从触发点的方向滑入加缩放；弹窗共用 `shadow-pop`、`rounded-floating`、`bg-elevated`。层级取 `--z-menu`、`--z-dialog` 等变量。
+
+高度契约：`menuSurface` 自带 `max-h-[min(72dvh,640px,var(--radix-popper-available-height,100dvh),calc(var(--app-height,100dvh)-16px))]`，菜单、子菜单（`MenuSub`）、Popover 因此统一不会变成铺满整屏的长列表：先取合理比例（72dvh）与像素上限（640px），再用 Floating UI 实测可用高度和 `--app-height/dvh-16` 为矮窗/键盘让位；变量未就绪时回退 `100dvh`。手机底部 sheet 由 `.ui-floating-sheet` 的 `app-height-48` 覆盖。触发器靠近屏幕底部的子菜单传 `align="end"`，让飞层相对触发器底边向上展开，避免被 shift 吸附到屏幕底边。调用方需要更矮的上限时传自己的 `max-h-*`，tailwind-merge 会替换默认值；不要删掉兜底直接写裸 `var(--radix-…-available-height)`，变量缺失时会退化成 `max-height: none`。长列表由表面自身 `overflow-y-auto` 滚动。
 
 ## DropdownMenu
 
