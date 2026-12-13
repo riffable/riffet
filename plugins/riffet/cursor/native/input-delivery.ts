@@ -42,6 +42,8 @@ const CURSOR_PASTE_ATTEMPTS = 3;
 const CURSOR_PASTE_RETRY_MS = 1_500;
 /** Ctrl+U presses spent emptying a mangled draft: two per row of a paste that came in as plain text, with room to spare. */
 const CURSOR_DISCARD_PRESS_LIMIT = 80;
+/** cursor-agent treats Enter within 35 ms of >= 3 rapid stdin events (`ft.current >= 3`) as a pasted newline. */
+const CURSOR_CHUNK_SUBMIT_SETTLE_MS = 50;
 
 type ReadControlSurface = () => Promise<CursorSurface | undefined>;
 type SurfaceWake = (notify: () => void) => () => void;
@@ -98,8 +100,10 @@ export async function writePrompt(control: AgentTerminalControl, read: ReadContr
   for (let attempt = 1; ; attempt += 1) {
     let surface: CursorSurface | undefined;
     let shown = false;
+    let lastPasteAt = 0;
     for (let index = 0; index < chunks.length; index += 1) {
       await control.paste(chunks[index]!, false);
+      lastPasteAt = Date.now();
       const prefix = chunks.slice(0, index + 1);
       ({ surface, shown } = await waitForComposerChunks(read, text, prefix, index === chunks.length - 1, wake));
       if (!shown) break;
@@ -107,7 +111,13 @@ export async function writePrompt(control: AgentTerminalControl, read: ReadContr
     if (!surface?.barLines || surface.state.phase !== 'idle' || surface.controls.followUps) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI input could not be verified; the message was not submitted', 409);
     }
-    if (shown) return await submitPaste(control, read, text, wake);
+    if (shown) {
+      if (chunks.length > 1) {
+        const waitMs = CURSOR_CHUNK_SUBMIT_SETTLE_MS - (Date.now() - lastPasteAt);
+        if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+      }
+      return await submitPaste(control, read, text, wake);
+    }
     if (cursorComposerEmpty(surface)) throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor did not show the pasted message', 409);
     const draft = surface.reading.draftText?.replace(/\s+/g, '');
     if (!draft || !isOwnedPasteDraft(draft, prompt)) {

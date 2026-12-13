@@ -351,8 +351,8 @@ const CLAUDE_OVERLAY_REGIONS: readonly SurfaceOverlayRule[] = [
       const footer = endRow.text.trim();
       if (
         !isOverlayHintLine(footer)
-        || !/(?:^| · )Enter to (?:apply|confirm|continue|stay)\b/.test(footer)
-        || !/(?:^| · )Esc to (?:cancel|close|go back)\b/.test(footer)
+        || !/(?:^| · )Enter to (?:apply|confirm|continue|stay)\b/i.test(footer)
+        || !/(?:^| · )Esc to (?:cancel|close|go back)\b/i.test(footer)
       ) return undefined;
       // A stacked panel preserves the underlying composer. Require its own matching width rule inside the slice.
       for (let y = endRow.y - 1; y >= slice.top; y -= 1) {
@@ -376,7 +376,7 @@ const CLAUDE_OVERLAY_REGIONS: readonly SurfaceOverlayRule[] = [
       const footer = endRow.text.trim();
       const bgPanel = readBackgroundPanelSlice(slice);
       const hintLine = isOverlayHintLine(footer)
-        && /(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/.test(footer);
+        && /(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/i.test(footer);
       if (!hintLine && !bgPanel) return undefined;
       for (let y = endRow.y - 1; y >= slice.top; y -= 1) {
         if (!OVERLAY_RULE_PATTERN.test(slice.rowText(y) ?? '')) continue;
@@ -434,6 +434,10 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
       if (/^⎿\s+(?:Diff panel (?:shown|hidden)|Resize your terminal to at least \d+ columns to show the diff panel)$/.test(notice)) return 'ready';
     }
     if (/^❯\s+\/tui fullscreen\s*$/.test(header) && /^ {2}⎿\s+Already using the fullscreen renderer\.\s*$/.test(tail)) return 'ready';
+    if (/^※ recap:\s/.test(header)) {
+      const notice = Array.from({ length: status.bottom - status.top }, (_, i) => row(status.top + i).trim()).join(' ');
+      if (/\(disable recaps in \/config\)$/.test(notice)) return 'ready';
+    }
     // During startup Ink paints the logo in stages. Its version, model and cwd occupy three rows,
     // and a partial logo can leave the cwd indented like a wrapped answer.
     const banner = /^[▀-▟\s]*(?:\/|~\/|[A-Za-z]:\\)/.test(tail)
@@ -596,7 +600,7 @@ export function claudeFooterFocused(screen: string): boolean {
 }
 
 function footerFocused(lines: string[]): boolean {
-  return lines.some(line => /↑\/↓ to select|Enter to view tasks/.test(line));
+  return lines.some(line => /↑\/↓ to select|Enter to view tasks/i.test(line));
 }
 
 /**
@@ -670,7 +674,7 @@ export type ClaudeBackgroundScreen =
   | { kind: 'empty'; closable: boolean };
 
 function dialogCloseHint(footer: string): boolean {
-  return /\bEsc(?:\/\w+)* to close\b/.test(footer);
+  return /\bEsc(?:\/\w+)* to close\b/i.test(footer);
 }
 
 export function claudeBackgroundScreen(screen: string | CellGrid | undefined): ClaudeBackgroundScreen | undefined {
@@ -721,6 +725,6 @@ export function claudeBackgroundControls(grid: CellGrid) {
     return row ? [{ label: row[2]!, selected: Boolean(row[1]) }] : [];
   });
   const selected = rows.filter(row => row.selected);
-  return rows.length === view.active && selected.length === 1 && view.closable && /Enter to view/.test(footer)
+  return rows.length === view.active && selected.length === 1 && view.closable && /Enter to view/i.test(footer)
     ? { ...view, labels: rows.map(row => row.label), focus: selected[0]!.label } : undefined;
 }

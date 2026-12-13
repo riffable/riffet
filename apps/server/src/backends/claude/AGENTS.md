@@ -56,3 +56,4 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 - 重启后无引导按钮：冷回放不发 `activeTurn`，待主线程工具 hook 到达由 `runtime.ts#adoptPublishedTurn` 补发，否则 `runtime.ts#steerTarget` 返 `STEER_TARGET_CHANGED`。
 - 停止未确认或 `native_stop_target_changed`：核对 `screen-fixtures.test.ts`、`native-stops:<会话 id>` 与 `repeatableStop`（`apps/server/src/native/actor-interrupt.ts#beginInterrupt`）；CLI 自开回合由 `stops.ts#assertExpectedStop` 先认 `stopping`；残留提示查 `stops.ts#stopMainTurn` 的 `quiet` 与 `turnNotice`。
 - 压缩状态异常：按 `PreCompact` 活动 ID 核对服务车道与尾窗字节重放，失败/中断先撤提示、journal 写败交轮询重试。
+- `2.1.346` 后台面板底栏改为小写（`enter to view · esc to close`），提示正则均大小写不敏感（`apps/server/src/adapters/cli/claude-code.ts`），样本在 `fixtures/screens/2.1.346/background-list.txt`。

@@ -51,6 +51,8 @@ const PAGER_HEADER = /^[\s─-]*(Shells|Subagents)[\s─-]*$/;
 const ELAPSED = /\s{2,}(?:\d+d )?(?:\d+h )?(?:\d+m )?\d+s$/;
 
 const STEP_TIMEOUT_MS = 3_000;
+const PILL_SETTLE_MS = 1_200;
+const RECENT_TASK_MS = 3_000;
 const NAV_POLL_MS = 40;
 const SETTLE_TIMEOUT_MS = 8_000;
 const TASKS_PILL_LABEL = 'tasks-pill';
@@ -346,9 +348,31 @@ export async function stopTask(
       throw new AppError('CLI_BUSY', 'The CLI cannot take this now; try again shortly', 409);
     }
     if (!cursorComposerEmpty(surface)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; clear it to stop a background task', 409);
-    const footer = reading.zones.footer;
-    const screen = initial.grid.plainText();
-    if (!footer || !lines(screen).slice(footer.top, footer.bottom).some(line => PILL.test(line))) {
+    const wake = createCursorSurfaceWake(port.terminals, terminalId, CURSOR_INTERACTION_WATCH_OPTIONS);
+    const pillCount = (frame: TerminalSurfaceFrame): number => {
+      const checked = inspectCursorSurface(frame);
+      const zone = checked.reading.zones.footer;
+      if (!zone) return 0;
+      for (const line of lines(frame.grid.plainText()).slice(zone.top, zone.bottom)) {
+        const match = PILL.exec(line);
+        if (match) return Number(match[1]);
+      }
+      return 0;
+    };
+    const startedMs = target.startedAt ? Date.parse(target.startedAt) : Number.NaN;
+    const freshlyStarted = Number.isFinite(startedMs) && Date.now() - startedMs < RECENT_TASK_MS;
+    const minPill = Math.max(1, target.peers.length);
+    let readyFrame = initial;
+    if (pillCount(readyFrame) < minPill && freshlyStarted) {
+      // The CLI's footer task pill refreshes on a 500 ms timer; a stop right after launch can beat the first paint.
+      await waitFor(async () => {
+        const next = await captureRaw();
+        if (!next || !sameFrameBinding(initial, next)) return false;
+        readyFrame = next;
+        return pillCount(next) >= minPill;
+      }, { timeoutMs: PILL_SETTLE_MS, intervalMs: NAV_POLL_MS, wake }).catch(() => undefined);
+    }
+    if (pillCount(readyFrame) < 1) {
       throw new AppError('ACTIVITY_ENDED', 'The CLI lists no running background task', 409);
     }
 
@@ -361,7 +385,6 @@ export async function stopTask(
           CURSOR_INTERACTION_WATCH_OPTIONS,
         )
       : undefined;
-    const wake = createCursorSurfaceWake(port.terminals, terminalId, CURSOR_INTERACTION_WATCH_OPTIONS);
 
     let captureError: unknown;
     const guardedCapture = async (): Promise<TerminalSurfaceFrame | undefined> => {

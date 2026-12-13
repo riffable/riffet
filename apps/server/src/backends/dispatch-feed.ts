@@ -166,7 +166,7 @@ export class DispatchFeed {
       statuses = statuses.then(async () => {
         if (moved) await this.readEnd(sessionId, left, () => closed);
         deliver(message);
-      });
+      }).catch(() => undefined);
     });
     const offEvents = service.watchEvents(sessionId, event => deliver({ type: 'events', events: [event] }));
     const offFeed = feed.subscribe((id, lane) => id === sessionId && lane === 'main', batch => {
@@ -186,7 +186,7 @@ export class DispatchFeed {
     const { service, feed, store: { journal } } = this.deps;
     const deadline = Date.now() + TURN_END_WAIT_MS;
     for (;;) {
-      await service.drainTranscript(sessionId);
+      await service.drainTranscript(sessionId).catch(() => undefined);
       await feed.delivered();
       const { key } = servingKey(journal, sessionId, 'main');
       const open = turnId !== undefined && journal.locate(key, turnMetaId(turnId, 'started')) !== undefined && !hasTurnEnded(journal, key, turnId);

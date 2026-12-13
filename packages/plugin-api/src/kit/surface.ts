@@ -343,7 +343,12 @@ function composerFocus(frame: TerminalSurfaceFrame, composer: SurfaceComposer, s
 function dimHint(cells: readonly Cell[], profile: TuiSurfaceProfile): boolean {
   const first = cells[0];
   if (!first || /^\s$/u.test(first.char)) return false;
-  const dim = (cell: Cell) => cell.style.dim && !cell.style.inverse && !cell.style.bold && !cell.style.underline;
+  // Differential TUI renderers (e.g. Ink) skip over already-blank spaces with CSI C instead of repainting dim spaces.
+  const unstyledSpace = (cell: Cell) => /^\s$/u.test(cell.char)
+    && cell.style.fg === 'default' && cell.style.bg === 'default'
+    && !cell.style.inverse && !cell.style.bold && !cell.style.underline;
+  const dim = (cell: Cell) => (cell.style.dim && !cell.style.inverse && !cell.style.bold && !cell.style.underline)
+    || unstyledSpace(cell);
   const mutedFg = (cell: Cell) => !cell.style.inverse && !cell.style.bold && !cell.style.underline && cell.style.bg === 'default'
     && (cell.style.fg === 'default' ? /^\s$/u.test(cell.char)
       : cell.style.fg.kind === 'indexed' && (cell.style.fg.value === 8 || (cell.style.fg.value >= 240 && cell.style.fg.value <= 250)));

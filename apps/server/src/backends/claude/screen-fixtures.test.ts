@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { stripTerminalSequences, SurfaceTracker } from '@riffet/plugin-api/kit';
 import {
   CLAUDE_SURFACE_PROFILE, claudeStringFrame,
-  claudeAgentRows, claudeBackgroundScreen, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
+  claudeAgentRows, claudeBackgroundControls, claudeBackgroundScreen, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
   claudeSurface, claudeTasksEntryShown, claudeViewsSubagent,
 } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
@@ -221,6 +221,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   'background-list': screen => {
     expect(claudeComposerText(screen)).toBeUndefined();
     expect(claudeBackgroundScreen(screen)).toMatchObject({ kind: 'list', active: expect.any(Number), closable: true });
+    expect(claudeBackgroundControls(claudeStringFrame(screen).grid)).toMatchObject({ kind: 'list', closable: true, focus: expect.any(String) });
     expect(claudeAgentRows(screen)).toEqual([]);
   },
   'background-task': screen => {

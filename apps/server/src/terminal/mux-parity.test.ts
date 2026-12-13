@@ -1102,6 +1102,35 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
       for (const backend of BACKENDS) expect(Object.keys(matrix[backend]).sort(), backend).toEqual([...FRAME_CLASSES].sort());
     });
 
+    it('2D: dynamic multi-word dim suggestion and recap notice read as placeholder/ready through real riffet-mux', async () => {
+      const claudeRule = `\x1b[38;5;244m${'─'.repeat(100)}\x1b[0m`;
+      const { muxFrame, reading } = await readOnMux('claude/dynamic-dim-suggestion', {
+        profile: CLAUDE_SURFACE_PROFILE,
+        frame: paintFrame([
+          '\x1b[38;5;246m✻ Cooked for 4m 46s · done 12:57 AM\x1b[0m',
+          '',
+          '\x1b[38;5;246m※ recap: 已完成浏览器插件修复，所有测试通过。 (disable\x1b[0m',
+          '\x1b[38;5;246m  recaps in /config)\x1b[0m',
+          '',
+          claudeRule,
+          // Ink's differential renderer skips over blank spaces with CSI C, leaving inter-word spaces unstyled.
+          '❯ \x1b[2m帮我跑一下\x1b[0m\x1b[1C\x1b[2mpnpm\x1b[0m\x1b[1C\x1b[2mbuild\x1b[0m',
+          claudeRule,
+          '  \x1b[38;5;211m⏵⏵ bypass permissions on\x1b[0m',
+        ], {}, { cursorX: 2, cursorY: 6 }),
+      });
+      // Confirm the inter-word space skipped by CSI C stays unstyled in riffet-mux, exercising dimHint directly.
+      expect(muxFrame.grid.cell(12, 6)?.char).toBe(' ');
+      expect(muxFrame.grid.cell(12, 6)?.style.dim).toBe(false);
+      expect(reading).toMatchObject({
+        keyboard: 'main_composer',
+        foreground: 'ready',
+        background: 'none',
+        draft: 'placeholder',
+        draftText: '帮我跑一下 pnpm build',
+      });
+    }, 30_000);
+
     const cells = BACKENDS.flatMap(backend => FRAME_CLASSES.map(frameClass => [backend, frameClass] as const));
     it.each(cells)('2B: %s / %s frame reads accurately on real riffet-mux', async (backend, frameClass) => {
       const cell = (await loadMatrix())[backend][frameClass];

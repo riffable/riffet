@@ -140,7 +140,7 @@ export interface TurnControls {
 const FEEDBACK_PROMPT = /^\s*→\s*Tell the agent what to do instead\b/;
 
 const EMPTY_PROMPT = /^(?:Add a follow-up(?:\s+—\s+\/plan to review and build)?|Plan, search, build anything)$/;
-const BELOW_COMPOSER = /^\s*(?:ctrl\+r to review changed files|\d+ tasks?(?: · Enter to view jobs)?)\s*$/i;
+const BELOW_COMPOSER = /^\s*(?:ctrl\+r to review changed files|\d+ tasks?(?: · Enter to view jobs)?|(?:Plan|Ask) \(shift\+tab to cycle\))\s*$/i;
 const STOP_HINT = /\s{2,}ctrl\+c\s+to\s+stop\s*$/i;
 const APPROVAL_CHOICE = /^\s*→\s+(?:Proceed \(y\)|Reject & propose changes\b|Add .+ to allowlist\?|Run Everything \(shift\+tab\))/;
 const OVERLAY = /^\s*(?:│\s*)?(?:Question \d+ of \d+\b|Run this command(?: outside the sandbox)?\?|Write to this file\?|Do you want to run\b|Allow (?:this |command\b)|Type to filter\s+•\s+Enter to select|Tasks \(\d+ tasks?\))|[↑↓]\/[^\s]*[↑↓] options? · Esc to skip\b/i;

@@ -234,8 +234,9 @@ describe('compat-manifest consistency', () => {
 describe('resolveAntigravityManifestUrl', () => {
   it('resolves platform/arch dynamically with darwin_arm64 fallback', () => {
     expect(resolveAntigravityManifestUrl('darwin', 'arm64')).toMatch(/\/darwin_arm64\.json$/);
-    expect(resolveAntigravityManifestUrl('darwin', 'x64')).toMatch(/\/darwin_x64\.json$/);
-    expect(resolveAntigravityManifestUrl('linux', 'x64')).toMatch(/\/linux_x64\.json$/);
+    expect(resolveAntigravityManifestUrl('darwin', 'x64')).toMatch(/\/darwin_amd64\.json$/);
+    expect(resolveAntigravityManifestUrl('linux', 'x64')).toMatch(/\/linux_amd64\.json$/);
+    expect(resolveAntigravityManifestUrl('linux', 'arm64')).toMatch(/\/linux_arm64\.json$/);
     expect(resolveAntigravityManifestUrl('win32', 'x64')).toMatch(/\/darwin_arm64\.json$/);
   });
 });

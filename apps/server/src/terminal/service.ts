@@ -8,6 +8,8 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { AppError, requireString } from '../errors.js';
+import { snapshot, type ProcessRow } from '../process/index.js';
+import { stopInstances } from '../process/stop.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
 import { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
@@ -752,6 +754,29 @@ export class TerminalService {
     await this.stopRestored(id, undefined, expectedEpoch);
   }
 
+  /** Descendants that left the pane's process group (e.g. detached MCP helpers) when cgroup v2 is unavailable. */
+  private async detachedDescendants(id: string): Promise<ProcessRow[]> {
+    const rootPid = await this.panePid(id).catch(() => undefined);
+    if (!rootPid || rootPid <= 1 || rootPid === process.pid) return [];
+    const table = await snapshot().catch(() => undefined);
+    const root = table?.rows.get(rootPid);
+    if (!table || !root) return [];
+    const seen = new Set<number>([rootPid]);
+    const queue = [rootPid];
+    const detached: ProcessRow[] = [];
+    while (queue.length) {
+      const pid = queue.shift()!;
+      for (const childPid of table.children.get(pid) ?? []) {
+        if (seen.has(childPid) || childPid <= 1 || childPid === process.pid) continue;
+        seen.add(childPid);
+        queue.push(childPid);
+        const row = table.rows.get(childPid);
+        if (row && row.pgid !== root.pgid) detached.push(row);
+      }
+    }
+    return detached;
+  }
+
   private async stopRestored(id: string, expectedWarmupOwner?: string, expectedEpoch?: number): Promise<boolean> {
     const info = this.store.getTerminal(id);
     if (expectedWarmupOwner !== undefined && (!isWarmupTerminal(info) || info.warmup.ownerToken !== expectedWarmupOwner)) return false;
@@ -767,7 +792,9 @@ export class TerminalService {
     this.store.updateTerminal(id, { ownerId: undefined, epoch: info.epoch + 1 });
     try {
       const force = expectedEpoch !== undefined;
+      const detached = force ? await this.detachedDescendants(id) : [];
       await this.host.kill(id, force);
+      if (detached.length) await stopInstances(detached, { force: true }).catch(() => undefined);
       const currentRuntime = this.runtime.get(id);
       if (currentRuntime) {
         this.runtime.delete(id);

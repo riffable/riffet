@@ -134,6 +134,10 @@ describe('TUI surface', () => {
     expect(readSurface(frame(), profile).draft).toBe('empty');
     expect(readSurface(frame('', novelHint, { cursorVisible: false }), profile).draft).toBe('placeholder');
     expect(readSurface(frame('', '\x1b[2mDifferent hint\x1b[0m'), profile).draft).toBe('placeholder');
+    // Differential TUI renderers (e.g. Ink) skip over already-blank spaces between dimmed words with CSI C.
+    expect(readSurface(frame('', '\x1b[2m帮我跑一下\x1b[0m \x1b[2mpnpm\x1b[0m \x1b[2mbuild\x1b[0m'), profile).draft).toBe('placeholder');
+    expect(readSurface(frame('', '\x1b[7mN\x1b[0;2mew\x1b[0m \x1b[2mwording\x1b[0m', { cursorVisible: false }), profile).draft).toBe('placeholder');
+    expect(readSurface(frame('', '\x1b[2mhello\x1b[0m\x1b[41m \x1b[0m\x1b[2mworld\x1b[0m'), profile).draft).toBe('foreignDraft');
     expect(readSurface(frame('', 'New wording in CLI 2.2'), profile).draft).toBe('foreignDraft');
     expect(readSurface(frame('', '\x1b[2mPartial\x1b[0m edit'), profile).draft).toBe('foreignDraft');
     expect(readSurface(frame('', '  ', { cursorX: 4 }), profile).draft).toBe('foreignDraft');

@@ -82,7 +82,7 @@ export const codexFlavor: CodexFlavor = {
   executableEnv: 'CODEX_CLI',
   command: 'codex',
   // The help probe gates the capabilities. Newest recording: fixtures/app-server/0.172.0.
-  cliVersions: { testedThrough: '0.177.3' },
+  cliVersions: { testedThrough: '0.177.4' },
   messageTag: { request: 'clientUserMessageId', echo: 'clientId' },
   defaults: { defaultPermission: 'on-request' },
   permissions: [

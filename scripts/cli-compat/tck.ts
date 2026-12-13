@@ -4128,6 +4128,11 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
     });
     sandbox.registerCleanup(async () => {
       if (server) {
+        if (sandbox.persistentStateDir) {
+          for (const item of server.services.store.listTerminals()) {
+            if (item.state !== 'exited') await server.services.terminal.stop(item.id).catch(() => undefined);
+          }
+        }
         await server.close();
         server = undefined;
       }

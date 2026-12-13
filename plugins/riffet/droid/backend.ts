@@ -41,7 +41,7 @@ const DROID_TRAITS = {
  * The help probe gates `stream-jsonrpc`. 1.21.1 has been exercised through Riffet's queued sends,
  * targeted interrupt, and recovery of a conversation created by 1.6.0.
  */
-export const DROID_CLI_VERSIONS: CliVersionRange = { testedThrough: '1.21.1' };
+export const DROID_CLI_VERSIONS: CliVersionRange = { testedThrough: '1.33.0' };
 
 export class DroidBackend implements AgentBackend {
   readonly protocolVersion = AGENT_PROTOCOL_VERSION;
