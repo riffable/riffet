@@ -12,6 +12,18 @@ function createTempDir(prefix = 'riffet-module-ctx-'): string {
   return dir;
 }
 
+function markRiffetRepo(dir: string): void {
+  mkdirSync(join(dir, 'scripts'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'riffet', private: true }));
+  writeFileSync(join(dir, 'scripts', 'aif.ts'), 'export {};\n');
+}
+
+function createRiffetRepo(): string {
+  const dir = createTempDir();
+  markRiffetRepo(dir);
+  return dir;
+}
+
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
@@ -20,7 +32,7 @@ afterEach(() => {
 
 describe('ModuleContextInjector', () => {
   it('finds the deepest enclosing AGENTS.md with module frontmatter and ignores plain AGENTS.md', () => {
-    const repo = createTempDir();
+    const repo = createRiffetRepo();
     mkdirSync(join(repo, '.git'), { recursive: true });
     mkdirSync(join(repo, 'pkg', 'core', 'nested'), { recursive: true });
 
@@ -66,7 +78,7 @@ describe('ModuleContextInjector', () => {
   });
 
   it('deduplicates per (session, module) and resets on resetSession', () => {
-    const repo = createTempDir();
+    const repo = createRiffetRepo();
     mkdirSync(join(repo, 'mod'), { recursive: true });
     writeFileSync(join(repo, 'mod', 'AGENTS.md'), [
       '---',
@@ -107,7 +119,7 @@ describe('ModuleContextInjector', () => {
   });
 
   it('respects the 500-token cap, prioritizes target-matching bullets, preserves backtick spans, and includes matching co-change rules', () => {
-    const repo = createTempDir();
+    const repo = createRiffetRepo();
     mkdirSync(join(repo, 'svc'), { recursive: true });
 
     const fillerInvariants = Array.from({ length: 18 }, (_, i) =>
@@ -158,7 +170,7 @@ describe('ModuleContextInjector', () => {
   });
 
   it('never splits an inline backtick span when truncating a single oversized bullet', () => {
-    const repo = createTempDir();
+    const repo = createRiffetRepo();
     mkdirSync(join(repo, 'mod'), { recursive: true });
     writeFileSync(join(repo, 'mod', 'AGENTS.md'), [
       '---',
@@ -183,7 +195,7 @@ describe('ModuleContextInjector', () => {
   });
 
   it('reloads AGENTS.md when mtime changes', () => {
-    const repo = createTempDir();
+    const repo = createRiffetRepo();
     mkdirSync(join(repo, 'mod'), { recursive: true });
     const docPath = join(repo, 'mod', 'AGENTS.md');
     const target = join(repo, 'mod', 'item.ts');
@@ -217,7 +229,7 @@ describe('ModuleContextInjector', () => {
   });
 
   it('returns undefined when disabled by env var, when no module AGENTS.md exists, or on invalid paths', () => {
-    const repo = createTempDir();
+    const repo = createRiffetRepo();
     mkdirSync(join(repo, '.git'), { recursive: true });
     mkdirSync(join(repo, 'plain'), { recursive: true });
     const plainFile = join(repo, 'plain', 'index.ts');
@@ -250,7 +262,7 @@ describe('ModuleContextInjector', () => {
   });
 
   it('evicts least-recently-used sessions when maxSessions cap is reached', () => {
-    const repo = createTempDir();
+    const repo = createRiffetRepo();
     mkdirSync(join(repo, 'mod'), { recursive: true });
     writeFileSync(join(repo, 'mod', 'AGENTS.md'), [
       '---',
@@ -272,7 +284,7 @@ describe('ModuleContextInjector', () => {
   });
 
   it('stops at nested .git boundaries and resolves repo-relative co-change rules inside nested worktrees', () => {
-    const repo = createTempDir();
+    const repo = createRiffetRepo();
     mkdirSync(join(repo, '.git'), { recursive: true });
     writeFileSync(join(repo, 'AGENTS.md'), [
       '---',
@@ -286,6 +298,7 @@ describe('ModuleContextInjector', () => {
     const emptyWt = join(repo, '.claude', 'worktrees', 'wt-empty');
     mkdirSync(join(emptyWt, 'src'), { recursive: true });
     writeFileSync(join(emptyWt, '.git'), 'gitdir: /tmp/fake\n');
+    markRiffetRepo(emptyWt);
     const emptyTarget = join(emptyWt, 'src', 'a.ts');
     writeFileSync(emptyTarget, 'export {};\n');
 
@@ -293,6 +306,7 @@ describe('ModuleContextInjector', () => {
     const wt = join(repo, '.claude', 'worktrees', 'wt-mod');
     mkdirSync(join(wt, 'apps', 'web', 'src'), { recursive: true });
     writeFileSync(join(wt, '.git'), 'gitdir: /tmp/fake\n');
+    markRiffetRepo(wt);
     writeFileSync(join(wt, 'apps', 'web', 'src', 'AGENTS.md'), [
       '---',
       'module: web.wt',
@@ -315,5 +329,28 @@ describe('ModuleContextInjector', () => {
     expect(snippet).toContain('[AIF module: web.wt (apps/web/src/AGENTS.md)]');
     expect(snippet).toContain('## co-change');
     expect(snippet).toContain('Keep a and b aligned.');
+  });
+
+  it('ignores non-Riffet repositories even when they contain AGENTS.md with module frontmatter', () => {
+    const otherRepo = createTempDir('other-repo-');
+    mkdirSync(join(otherRepo, '.git'), { recursive: true });
+    mkdirSync(join(otherRepo, 'src'), { recursive: true });
+    writeFileSync(join(otherRepo, 'package.json'), JSON.stringify({ name: 'acme-app' }));
+    writeFileSync(join(otherRepo, 'src', 'AGENTS.md'), [
+      '---',
+      'module: acme.core',
+      '---',
+      '## 不变量',
+      '- External repo rule must not be injected.',
+    ].join('\n'));
+    const target = join(otherRepo, 'src', 'index.ts');
+    writeFileSync(target, 'export const ok = true;\n');
+
+    const injector = new ModuleContextInjector();
+    expect(injector.contextForTool('sess-ext', target, otherRepo)).toBeUndefined();
+
+    // Even a package named "riffet" without scripts/aif.ts is ignored.
+    writeFileSync(join(otherRepo, 'package.json'), JSON.stringify({ name: 'riffet' }));
+    expect(injector.contextForTool('sess-ext', target, otherRepo)).toBeUndefined();
   });
 });

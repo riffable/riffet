@@ -6,7 +6,7 @@ import { canonicalPathSync, isWithinPath } from '@riffet/plugin-api/kit';
 const DEFAULT_MAX_SESSIONS = 256;
 const DEFAULT_MAX_DOC_CACHE = 256;
 const DEFAULT_MAX_TOKENS = 500;
-const DEFAULT_MAX_ANCESTOR_DEPTH = 12;
+const DEFAULT_MAX_ANCESTOR_DEPTH = 16;
 const MIN_TRUNCATED_BULLET_TOKENS = 20;
 
 const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---(?:\n|$)/;
@@ -51,6 +51,12 @@ interface CachedDoc {
   mtimeMs: number;
   size: number;
   parsed: ParsedModuleDoc | null;
+}
+
+interface CachedProjectCheck {
+  mtimeMs: number;
+  size: number;
+  isRiffet: boolean;
 }
 
 /** Rough token count matching AIF CLI: CJK characters count 1 each, all other characters 1 per 4. */
@@ -353,12 +359,12 @@ function renderSnippet(sections: SnippetSections): string {
 }
 
 const MAX_MODULE_DOC_BYTES = 256 * 1024;
+const MAX_PACKAGE_JSON_BYTES = 64 * 1024;
 
-function findNearestGitRoot(startDir: string, maxDepth: number, stopDir?: string): string | undefined {
+function findNearestGitRoot(startDir: string, maxDepth: number): string | undefined {
   let dir = startDir;
   for (let depth = 0; depth <= maxDepth; depth += 1) {
     if (existsSync(join(dir, '.git'))) return dir;
-    if (stopDir && dir === stopDir) break;
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -385,11 +391,12 @@ function lruSet<K, V>(map: Map<K, V>, key: K, value: V, capacity: number): void 
 }
 
 /**
- * Repo-agnostic, in-memory AIF module context injector for agent tool hooks.
+ * In-memory AIF module context injector for Riffet repositories.
  *
- * Resolves the deepest enclosing `AGENTS.md` with YAML `module:` frontmatter for a target file,
- * builds a compact snippet (<= `maxTokens`), and deduplicates per `(sessionId, agentId, module)`
- * until the session ends or compacts.
+ * Only activates when the target file belongs to a Riffet repository (root `package.json` with
+ * `"name": "riffet"` and `scripts/aif.ts`), resolves the deepest enclosing `AGENTS.md` with YAML
+ * `module:` frontmatter, builds a compact snippet (<= `maxTokens`), and deduplicates per
+ * `(sessionId, agentId, module)` until the session ends or compacts.
  */
 export class ModuleContextInjector {
   private readonly maxSessions: number;
@@ -400,6 +407,7 @@ export class ModuleContextInjector {
 
   private readonly injectedByScope = new Map<string, Set<string>>();
   private readonly docCache = new Map<string, CachedDoc>();
+  private readonly projectCache = new Map<string, CachedProjectCheck>();
 
   constructor(options: ModuleContextInjectorOptions = {}) {
     this.maxSessions = Math.max(1, options.maxSessions ?? DEFAULT_MAX_SESSIONS);
@@ -411,7 +419,8 @@ export class ModuleContextInjector {
 
   /**
    * Return compact module context for a tool targeting `targetPath`, or `undefined` when disabled,
-   * no enclosing AIF module exists, or this module was already injected for the current session scope.
+   * outside a Riffet project, no enclosing AIF module exists, or this module was already injected
+   * for the current session scope.
    */
   contextForTool(
     sessionId: string,
@@ -445,14 +454,16 @@ export class ModuleContextInjector {
       ? canonicalWorkspace
       : undefined;
 
-    const found = this.findDeepestModuleDoc(startDir, stopDir);
+    const repoRoot = findNearestGitRoot(startDir, this.maxAncestorDepth) ?? stopDir;
+    if (!repoRoot || !this.isRiffetProject(repoRoot)) return undefined;
+
+    const found = this.findDeepestModuleDoc(startDir, repoRoot);
     if (!found) return undefined;
 
     const scopeKey = agentId ? `${sessionId}\0${agentId}` : sessionId;
     const seen = lruGet(this.injectedByScope, scopeKey);
     if (seen?.has(found.docPath)) return undefined;
 
-    const repoRoot = findNearestGitRoot(found.docDir, this.maxAncestorDepth, stopDir) ?? stopDir;
     const snippet = this.formatSnippet(found.doc, found.docPath, found.docDir, canonicalTarget, repoRoot);
     if (!snippet) return undefined;
 
@@ -476,6 +487,39 @@ export class ModuleContextInjector {
   clear(): void {
     this.injectedByScope.clear();
     this.docCache.clear();
+    this.projectCache.clear();
+  }
+
+  private isRiffetProject(repoRoot: string): boolean {
+    const pkgPath = join(repoRoot, 'package.json');
+    const aifScriptPath = join(repoRoot, 'scripts', 'aif.ts');
+    let pkgStat;
+    let aifStat;
+    try {
+      pkgStat = statSync(pkgPath);
+      aifStat = statSync(aifScriptPath);
+    } catch {
+      this.projectCache.delete(repoRoot);
+      return false;
+    }
+    if (!pkgStat.isFile() || !aifStat.isFile()) return false;
+
+    const cached = lruGet(this.projectCache, repoRoot);
+    if (cached && cached.mtimeMs === pkgStat.mtimeMs && cached.size === pkgStat.size) {
+      return cached.isRiffet;
+    }
+
+    let isRiffet = false;
+    if (pkgStat.size <= MAX_PACKAGE_JSON_BYTES) {
+      try {
+        const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: unknown };
+        isRiffet = parsed?.name === 'riffet';
+      } catch {
+        isRiffet = false;
+      }
+    }
+    lruSet(this.projectCache, repoRoot, { mtimeMs: pkgStat.mtimeMs, size: pkgStat.size, isRiffet }, this.maxDocCache);
+    return isRiffet;
   }
 
   private resolveStartDirectory(canonicalTarget: string): string | undefined {

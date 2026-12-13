@@ -157,13 +157,16 @@ describe('Claude hook routes and path canonicalization', () => {
 });
 
 describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
-  it('injects module context once per module on PreToolUse and resets on compact and SessionEnd', async () => {
+  it('injects module context once per module on write tools in Riffet repos, skips Read, and resets on compact and SessionEnd', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'riffet-claude-aif-'));
     dirs.push(repo);
     const configDir = join(repo, '.claude');
     const modDir = join(repo, 'src', 'payments');
     mkdirSync(join(configDir, 'projects'), { recursive: true });
+    mkdirSync(join(repo, 'scripts'), { recursive: true });
     mkdirSync(modDir, { recursive: true });
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'riffet', private: true }));
+    writeFileSync(join(repo, 'scripts', 'aif.ts'), 'export {};\n');
 
     writeFileSync(join(modDir, 'AGENTS.md'), [
       '---',
@@ -187,6 +190,17 @@ describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
     const nativeSessionId = '33333333-3333-4333-8333-333333333333';
     const { routes } = createHookRoutes(configDir, nativeSessionId, repo);
 
+    // Read must NOT trigger module context injection.
+    const readBeforeEdit = await routes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: nativeSessionId,
+      cwd: repo,
+      tool_name: 'Read',
+      tool_use_id: 'tool-0',
+      tool_input: { file_path: chargeFile },
+    }, 'd-aif-0', new AbortController().signal);
+    expect(readBeforeEdit).toEqual({});
+
     // First Edit in module injects PreToolUse additionalContext.
     const first = await routes.handleHook({
       hook_event_name: 'PreToolUse',
@@ -207,24 +221,24 @@ describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
     expect(firstCtx).toContain('扣款必须使用幂等键');
     expect(firstCtx).toContain('`src/audit/log.ts`');
 
-    // Second Read in the same module is deduplicated.
+    // Second Edit in the same module is deduplicated.
     const second = await routes.handleHook({
       hook_event_name: 'PreToolUse',
       session_id: nativeSessionId,
       cwd: repo,
-      tool_name: 'Read',
+      tool_name: 'Edit',
       tool_use_id: 'tool-2',
       tool_input: { file_path: refundFile },
     }, 'd-aif-2', new AbortController().signal);
     expect(second).toEqual({});
 
-    // A subagent receives its own once-per-module injection, then deduplicates.
+    // A subagent receives its own once-per-module injection on write tools, then deduplicates.
     const subagentFirst = await routes.handleHook({
       hook_event_name: 'PreToolUse',
       session_id: nativeSessionId,
       agent_id: 'sub-1',
       cwd: repo,
-      tool_name: 'Read',
+      tool_name: 'Edit',
       tool_use_id: 'tool-3',
       tool_input: { file_path: refundFile },
     }, 'd-aif-3', new AbortController().signal);
@@ -235,7 +249,7 @@ describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
       },
     });
 
-    // Compaction SessionStart resets dedup so the next file tool injects again.
+    // Compaction SessionStart resets dedup so the next write tool injects again.
     await routes.handleHook({
       hook_event_name: 'SessionStart',
       session_id: nativeSessionId,
@@ -288,5 +302,37 @@ describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
       tool_input: { command: 'ls' },
     }, 'd-aif-8', new AbortController().signal);
     expect(bash).toEqual({});
+  });
+
+  it('does not inject module context for non-Riffet projects even on Edit', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'other-claude-aif-'));
+    dirs.push(repo);
+    const configDir = join(repo, '.claude');
+    const modDir = join(repo, 'src', 'payments');
+    mkdirSync(join(configDir, 'projects'), { recursive: true });
+    mkdirSync(modDir, { recursive: true });
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'other-project' }));
+    writeFileSync(join(modDir, 'AGENTS.md'), [
+      '---',
+      'module: payments.core',
+      '---',
+      '## 不变量',
+      '- Should not inject outside Riffet.',
+    ].join('\n'));
+    const chargeFile = join(modDir, 'charge.ts');
+    writeFileSync(chargeFile, 'export function createCharge() {}\n');
+
+    const nativeSessionId = '44444444-4444-4444-8444-444444444444';
+    const { routes } = createHookRoutes(configDir, nativeSessionId, repo);
+
+    const reply = await routes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: nativeSessionId,
+      cwd: repo,
+      tool_name: 'Edit',
+      tool_use_id: 'tool-ext-1',
+      tool_input: { file_path: chargeFile },
+    }, 'd-aif-ext-1', new AbortController().signal);
+    expect(reply).toEqual({});
   });
 });

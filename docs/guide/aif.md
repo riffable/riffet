@@ -382,7 +382,7 @@ AIF 2.2 进展（2026-12-13）：
 AIF 3.0 进展（2026-12-13，运行时主动闭环）：
 - 已完成：
   - **工具调用路径埋点与会话级范围**：`apps/server/src/stats/schema.ts` 为 `tool_calls` 无版本号增量加列 `kind` 与 `target_path`，`apps/server/src/stats/ledger.ts` 从 `locations`、`content` diff 与 `rawInput` 提取并在 `tool_call_update` 中保留/补全，`apps/server/src/stats/query.ts` 提供 `sessionEditedPaths` 与 `aifToolMetrics`；`scripts/aif-runtime.ts` 通过 `RIFFET_SESSION_ID` 或 `RIFFET_MCP_CREDENTIAL_FILE` 读取本会话改动文件，使 `aif context` / `verify` 不再串入多会话工作区改动，并在 `aif report` 输出本机「首次编辑前调用数」与模块明细。
-  - **通用会话内主动注入**：`apps/server/src/backends/shared/module-context.ts#ModuleContextInjector` 在服务端 `kit` 层（`apps/server/src/backends/shared/`）实现仓库无关的向上查找 `AGENTS.md`（含 `module:` frontmatter）、按文件相关性裁剪（≤ 500 token）、`(sessionId, agentId, module)` 去重与 mtime 缓存，已接入 `apps/server/src/backends/claude/hook-routes.ts` 的 `PreToolUse`（压缩 `SessionStart` 与 `SessionEnd` 自动重置，可通过 `RIFFET_DISABLE_AIF_HOOK_INJECT=1` 关闭）。
+  - **会话内主动注入（仅 Riffet 项目写操作）**：`apps/server/src/backends/shared/module-context.ts#ModuleContextInjector` 在服务端 `kit` 层（`apps/server/src/backends/shared/`）校验目标属于 Riffet 仓库（根目录 `package.json` 的 `name` 为 `riffet` 且存在 `scripts/aif.ts`）后，向上查找 `AGENTS.md`（含 `module:` frontmatter）、按文件相关性裁剪（≤ 500 token）、`(sessionId, agentId, module)` 去重与 mtime 缓存，已接入 `apps/server/src/backends/claude/hook-routes.ts` 的 `PreToolUse`（仅 `Write`/`Edit`/`MultiEdit`/`NotebookEdit`，不触发 `Read`；压缩 `SessionStart` 与 `SessionEnd` 自动重置，可通过 `RIFFET_DISABLE_AIF_HOOK_INJECT=1` 关闭）。
   - **锚点未复核与规则生命周期闭环**：`aif context` 自动提示晚于模块文档改动的锚点文件（§5.3）；`aif context` / `verify` 在 `~/.local/share/riffet/aif/usage.json` 累计模块与同改规则触发次数，`aif report` 汇总高频同改规则与 180 天未触发退役候选（§5.7）。
 
 阶段 0 顺延的两项：rollout 文件里有完整的系统指令和用户自己的全局指令，入库前要按解析器实际读取的记录类型做白名单，不能只做文本替换；hook 通道由 `observation.ts` 在启动 CLI 时挂载，录制需要同时运行它的 hook 服务。两项都放到阶段 1。
@@ -429,7 +429,7 @@ AIF 3.0 进展（2026-12-13，运行时主动闭环）：
 | 2026-12-13 | AIF 2.2：基线文件增长改为 `+100` 有效行阶梯上限（宽限内警告、超出报错），并为模块 `AGENTS.md` 正文引入 `2500` token / `+500` 宽限棘轮（`docTokens`） | 纯警告无法阻止历史基线文件连续膨胀超过 +200 行；仅限 80 行也拦不住把几千字压成单行长段导致 `aif context` 被撑爆。阶梯宽限既避免无关改动被迫当场大拆，又给膨胀设下硬天花板 |
 | 2026-12-13 | `aif context` 省略空节、按改动范围优先保留命中条目并做反引号/锚点保真截断；`aif report` 同族重复提高到 `≥ 10` 行，`coupling` 排除生成物与 KMP `*Test/` | 旧截断按 60 字符硬切会切碎 `` `file#symbol` `` 并留下空小节标题浪费预算；短 helper、生成契约文件（如 `Budgets.kt`）与 `commonTest/` 夹具会淹没周报里的真实信号 |
 | 2026-12-13 | `scripts/` 纳入 `COVERED` 并新增 `scripts/AGENTS.md`；`scripts/aif.ts` 按职责拆出 `scripts/aif-context.ts`、`scripts/aif-signals.ts` 与 `scripts/aif-runtime.ts` | 工程脚本本身也会超限和漂移，治理工具应遵守与业务代码相同的模块归属与 1000 有效行边界 |
-| 2026-12-13 | AIF 3.0：在 `stats` 的 `tool_calls` 增量记录 `kind` 与 `target_path`，在 `backends/shared/` 提供仓库无关的 `ModuleContextInjector` 接入 Claude `PreToolUse`，并在 `aif` 接入本机 `workbench.db` 指标、§5.3 锚点未复核提示与 §5.7 本地触发退役计数 | 2.x 仍依赖 agent 自觉跑命令且缺乏理解成本度量；把上下文注入与路径统计做到运行时，同时保持对任意仓库通用、无额外依赖、不向公开仓库写入本地数据 |
+| 2026-12-13 | AIF 3.0：在 `stats` 的 `tool_calls` 增量记录 `kind` 与 `target_path`，在 `backends/shared/` 提供 `ModuleContextInjector` 接入 Claude `PreToolUse`（仅写工具、仅 Riffet 项目生效），并在 `aif` 接入本机 `workbench.db` 指标、§5.3 锚点未复核提示与 §5.7 本地触发退役计数 | 2.x 仍依赖 agent 自觉跑命令且缺乏理解成本度量；把上下文注入与路径统计做到运行时，同时限制注入仅在 Riffet 项目编辑文件时触发，避免干扰只读排查与外部项目 |
 
 ## 11. 对现有文件的改动
 
@@ -438,7 +438,7 @@ AIF 3.0 进展（2026-12-13，运行时主动闭环）：
 | `AGENTS.md` | 已改：「命令」一节的对照表换成 `aif context` 与 `verify`；新增 fix 尾注要求；预热键的提醒改为指向 `SessionLaunchInput` |
 | `scripts/aif.ts`、`scripts/aif-context.ts`、`scripts/aif-signals.ts`、`scripts/aif-runtime.ts`、`scripts/aif-baseline.json`、`scripts/AGENTS.md` | 已加：模块、上下文打包、信号与棘轮评估、运行时指标与触发计数、验证、检查、提交归因与 `scripts/` 模块文档 |
 | `apps/server/src/stats/schema.ts`、`ledger.ts`、`query.ts` | 已改：`tool_calls` 增量加列 `kind` / `target_path`，提供会话改动文件列表与首次编辑前调用数查询 |
-| `apps/server/src/backends/shared/module-context.ts`、`apps/server/src/backends/claude/hook-routes.ts` | 已加/改：仓库无关模块上下文发现与每会话单次自动注入（`PreToolUse`） |
+| `apps/server/src/backends/shared/module-context.ts`、`apps/server/src/backends/claude/hook-routes.ts` | 已加/改：Riffet 项目模块上下文发现与写工具每会话单次自动注入（`PreToolUse`） |
 | `packages/plugin-api/src/kit/surface-release.ts` | 已加：跨后端/插件共用的防 TOCTOU 终端释放校验 `verifyTerminalInputRelease` |
 | `scripts/record.ts`、`apps/server/src/backends/codex/recording.ts` | 已加：录制入口、录制与回放 |
 | `apps/server/src/backends/codex/AGENTS.md`、`recordings.test.ts`、`fixtures/` | 已加：首个模块文档、回放测试与录制数据 |

@@ -31,17 +31,6 @@ function editedPath(payload: Record<string, unknown>, fallbackCwd?: string): str
   return base ? resolve(base, raw) : raw;
 }
 
-/** The file path targeted by a file read/edit tool call, resolved against the hook's working directory when relative. */
-function fileToolTargetPath(payload: Record<string, unknown>, fallbackCwd?: string): string | undefined {
-  if (!['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Read'].includes(string(payload.tool_name) ?? '')) return undefined;
-  const input = asRecord(payload.tool_input);
-  const raw = string(input?.file_path) ?? string(input?.path) ?? string(input?.notebook_path);
-  if (!raw) return undefined;
-  if (isAbsolute(raw)) return raw;
-  const base = string(payload.cwd) ?? fallbackCwd;
-  return base ? resolve(base, raw) : raw;
-}
-
 /** Merge additional context into a PreToolUse allow reply without disturbing existing fields. */
 function attachPreToolUseContext(reply: Record<string, unknown>, additionalContext: string): Record<string, unknown> {
   const existing = asRecord(reply.hookSpecificOutput) ?? {};
@@ -407,15 +396,14 @@ export class ClaudeHookRoutes {
       await this.deps.observer?.begin(toolId, string(payload.cwd) ?? this.deps.project.cwd, string(asRecord(payload.tool_input)?.command), sessionId);
     }
     const reply: Record<string, unknown> = {};
-    const targetPath = fileToolTargetPath(payload, this.deps.project.cwd);
-    if (targetPath) {
+    if (editing) {
       try {
         const hookCwd = string(payload.cwd);
         const projectCwd = this.deps.project.cwd;
         const workspaceRoot = projectCwd && (!hookCwd || isWithinCanonicalSync(projectCwd, hookCwd))
           ? projectCwd
           : (hookCwd ?? projectCwd);
-        const injected = this.moduleContext.contextForTool(sessionId, targetPath, workspaceRoot, string(payload.agent_id));
+        const injected = this.moduleContext.contextForTool(sessionId, editing, workspaceRoot, string(payload.agent_id));
         if (injected) return attachPreToolUseContext(reply, injected);
       } catch {
         // Module context lookup must never delay or break tool execution.
