@@ -96,7 +96,7 @@ fingerprint() {
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
-    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-process 2>/dev/null \
+    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-process crates/riffet-proc-core 2>/dev/null \
       | xargs -0 stat -f '%m %z %N' 2>/dev/null)
   } | shasum | awk '{print $1}'
 }

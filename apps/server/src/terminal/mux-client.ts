@@ -80,6 +80,7 @@ export interface SpawnMuxDaemonOptions {
   stateDir: string;
   terminalId: string;
   deadRetentionMs?: number;
+  cgroupRoot?: string;
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
 }
@@ -196,13 +197,17 @@ export function spawnMuxDaemon(options: SpawnMuxDaemonOptions): Promise<{ pid: n
     '--state-dir', options.stateDir,
     '--terminal-id', options.terminalId,
     '--dead-retention-ms', String(deadRetentionMs),
+    ...(options.cgroupRoot ? ['--cgroup-root', options.cgroupRoot] : []),
   ];
+  const daemonEnv: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
+  delete daemonEnv.RIFFET_TERMINAL_CGROUP_ROOT;
+  delete daemonEnv.RIFFET_TASK_CGROUP_ROOT;
 
   return new Promise<{ pid: number }>((resolve, reject) => {
     const child = spawn(options.bin, args, {
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      ...(options.env ? { env: options.env } : {}),
+      env: daemonEnv,
     });
 
     let settled = false;

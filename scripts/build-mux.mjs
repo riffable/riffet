@@ -16,13 +16,22 @@
 //   RIFFET_OFFLINE=1                            (skip network download attempts)
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  computeCrateTreeHash,
+  isExecutable,
+  newestCrateInputMtimeMs,
+  readMeta,
+  resolveCargoBin,
+  writeMetaAtomic,
+} from './native-build-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CRATE_DIR = join(ROOT, 'crates', 'riffet-mux');
+const MUX_FIXED_HASH_FILES = ['Cargo.toml', 'Cargo.lock', 'build.rs', 'scripts/build-libghostty-vt.sh'];
+const PROC_CORE_FIXED_HASH_FILES = ['Cargo.toml'];
 const REPO_SLUG = 'riffable/riffet';
 const SUPPORTED_PLATFORMS = new Set(['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64']);
 const FETCH_META_TIMEOUT_MS = 6_000;
@@ -56,38 +65,20 @@ export function stagedMetaPath(root = ROOT, platformKey = currentPlatformKey()) 
   return join(root, 'bin', 'mux', `riffet-mux-${platformKey}.meta.json`);
 }
 
-function isExecutable(candidate) {
-  if (!candidate || !existsSync(candidate)) return false;
-  try {
-    accessSync(candidate, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
+function muxHashSpecs(crateDir = CRATE_DIR) {
+  return [
+    { dir: crateDir, fixedFiles: MUX_FIXED_HASH_FILES, subdirs: ['src', 'patches'] },
+    { dir: join(crateDir, '..', 'riffet-proc-core'), fixedFiles: PROC_CORE_FIXED_HASH_FILES, subdirs: ['src'], prefix: '../riffet-proc-core/' },
+  ];
 }
 
-function collectSourceFiles(dir, baseDir, outFiles) {
-  if (!existsSync(dir)) return;
-  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectSourceFiles(full, baseDir, outFiles);
-    } else if (entry.isFile()) {
-      outFiles.push(relative(baseDir, full).replaceAll('\\', '/'));
-    }
-  }
-}
-
-/** Files outside `src/` and `patches/` that change the `riffet-mux` binary. */
-const FIXED_INPUTS = ['Cargo.toml', 'Cargo.lock', 'build.rs', 'scripts/build-libghostty-vt.sh'];
-
-function digestInputs(files, read) {
+function digestGitEntries(entries, readBlob) {
+  entries.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   const hash = createHash('sha256');
-  for (const rel of [...files].sort()) {
+  for (const { rel, gitPath } of entries) {
     hash.update(rel);
     hash.update('\0');
-    hash.update(read(rel));
+    hash.update(readBlob(gitPath));
     hash.update('\0');
   }
   return hash.digest('hex');
@@ -95,22 +86,18 @@ function digestInputs(files, read) {
 
 /** Deterministic SHA-256 over every file that affects the `riffet-mux` binary. */
 export function computeMuxSourceHash(crateDir = CRATE_DIR) {
-  const files = [];
-  for (const fixed of FIXED_INPUTS) {
-    if (existsSync(join(crateDir, fixed))) files.push(fixed);
-  }
-  collectSourceFiles(join(crateDir, 'src'), crateDir, files);
-  collectSourceFiles(join(crateDir, 'patches'), crateDir, files);
-  return digestInputs(files, (rel) => readFileSync(join(crateDir, rel)));
+  return computeCrateTreeHash(muxHashSpecs(crateDir));
 }
 
 /**
- * The same fingerprint for the sources a release was built from: `crates/riffet-mux/` at the
- * release tag, read from git. Undefined when this checkout does not have the tag.
+ * The same fingerprint for the sources a release was built from: `crates/riffet-mux/` (plus
+ * `crates/riffet-proc-core/` when present) at the release tag, read from git. Undefined when
+ * this checkout does not have the tag.
  */
 export function releaseSourceHash(tag, root = ROOT) {
   if (!tag || !/^v\d/.test(tag)) return undefined;
-  const crate = 'crates/riffet-mux/';
+  const muxPrefix = 'crates/riffet-mux/';
+  const procCorePrefix = 'crates/riffet-proc-core/';
   const git = (args, encoding) => execFileSync('git', args, {
     cwd: root,
     encoding,
@@ -119,13 +106,25 @@ export function releaseSourceHash(tag, root = ROOT) {
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   try {
-    const files = git(['ls-tree', '-r', '--name-only', `refs/tags/${tag}`, '--', crate], 'utf8')
+    const listed = git(['ls-tree', '-r', '--name-only', `refs/tags/${tag}`, '--', muxPrefix, procCorePrefix], 'utf8')
       .split('\n')
-      .filter(Boolean)
-      .map((path) => path.slice(crate.length))
-      .filter((rel) => FIXED_INPUTS.includes(rel) || rel.startsWith('src/') || rel.startsWith('patches/'));
-    if (files.length === 0) return undefined;
-    return digestInputs(files, (rel) => git(['cat-file', 'blob', `refs/tags/${tag}:${crate}${rel}`]));
+      .filter(Boolean);
+    const entries = [];
+    for (const gitPath of listed) {
+      if (gitPath.startsWith(muxPrefix)) {
+        const rel = gitPath.slice(muxPrefix.length);
+        if (MUX_FIXED_HASH_FILES.includes(rel) || rel.startsWith('src/') || rel.startsWith('patches/')) {
+          entries.push({ rel, gitPath });
+        }
+      } else if (gitPath.startsWith(procCorePrefix)) {
+        const rel = gitPath.slice(procCorePrefix.length);
+        if (PROC_CORE_FIXED_HASH_FILES.includes(rel) || rel.startsWith('src/')) {
+          entries.push({ rel: `../riffet-proc-core/${rel}`, gitPath });
+        }
+      }
+    }
+    if (entries.length === 0) return undefined;
+    return digestGitEntries(entries, (gitPath) => git(['cat-file', 'blob', `refs/tags/${tag}:${gitPath}`]));
   } catch {
     return undefined;
   }
@@ -142,26 +141,7 @@ function stagedIsCurrent(meta, sourceHash) {
 }
 
 function newestSourceMtimeMs(crateDir = CRATE_DIR) {
-  const files = [];
-  for (const fixed of FIXED_INPUTS) {
-    if (existsSync(join(crateDir, fixed))) files.push(fixed);
-  }
-  collectSourceFiles(join(crateDir, 'src'), crateDir, files);
-  collectSourceFiles(join(crateDir, 'patches'), crateDir, files);
-  let newest = 0;
-  for (const rel of files) {
-    const mtime = statSync(join(crateDir, rel)).mtimeMs;
-    if (mtime > newest) newest = mtime;
-  }
-  return newest;
-}
-
-function readMeta(metaPath) {
-  try {
-    return JSON.parse(readFileSync(metaPath, 'utf8'));
-  } catch {
-    return undefined;
-  }
+  return newestCrateInputMtimeMs(muxHashSpecs(crateDir));
 }
 
 function probeBinaryVersion(binPath) {
@@ -187,23 +167,6 @@ function probeTmuxVersion() {
   }
 }
 
-/** Resolves `cargo` from PATH or `~/.cargo/bin/cargo` (for shells that have not sourced `~/.cargo/env`). */
-function resolveCargoBin() {
-  try {
-    const res = spawnSync('cargo', ['--version'], { stdio: 'ignore', timeout: 3_000 });
-    if (res.status === 0) return { bin: 'cargo' };
-  } catch { /* fall through */ }
-  const fallbackDir = join(homedir(), '.cargo', 'bin');
-  const fallbackBin = join(fallbackDir, 'cargo');
-  if (isExecutable(fallbackBin)) {
-    try {
-      const res = spawnSync(fallbackBin, ['--version'], { stdio: 'ignore', timeout: 3_000 });
-      if (res.status === 0) return { bin: fallbackBin, extraPathDir: fallbackDir };
-    } catch { /* ignore */ }
-  }
-  return undefined;
-}
-
 function hasGithubCli() {
   try {
     const res = spawnSync('gh', ['--version'], { encoding: 'utf8', timeout: 2_000 });
@@ -215,7 +178,7 @@ function hasGithubCli() {
 
 function hasLocalCrateChanges() {
   try {
-    const text = execFileSync('git', ['status', '--porcelain', '--', 'crates/riffet-mux'], {
+    const text = execFileSync('git', ['status', '--porcelain', '--', 'crates/riffet-mux', 'crates/riffet-proc-core'], {
       cwd: ROOT,
       encoding: 'utf8',
       timeout: 5_000,
@@ -253,7 +216,7 @@ function stageBinary(sourcePath, destPath, metaPath, meta) {
     throw new Error(`staged binary at ${sourcePath} failed \`version\` verification`);
   }
   renameSync(tmpPath, destPath);
-  writeFileSync(metaPath, `${JSON.stringify({ ...meta, version, updatedAt: new Date().toISOString() }, null, 2)}\n`);
+  writeMetaAtomic(metaPath, { ...meta, version, updatedAt: new Date().toISOString() }, `.${process.pid}.tmp`);
   return version;
 }
 

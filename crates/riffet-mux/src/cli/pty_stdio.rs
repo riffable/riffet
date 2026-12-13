@@ -30,6 +30,7 @@ pub(super) fn run(args: &[String]) -> io::Result<i32> {
         rows: rows.parse().map_err(|_| io::ErrorKind::InvalidInput)?,
         cell_width_px: 0,
         cell_height_px: 0,
+        cgroup_join_fd: None,
     })?;
     let mut exit = None;
     let result = relay(&pty, &signals, &mut exit);

@@ -196,6 +196,7 @@ pub struct ServeConfig {
     pub dead_retention_ms: u64,
     pub uncreated_ttl_ms: u64,
     pub detach_stdio: bool,
+    pub cgroup_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -548,6 +549,10 @@ fn min_poll_timeout(current: libc::c_int, candidate: libc::c_int) -> libc::c_int
 
 struct MuxHost {
     config: ServeConfig,
+    daemon_start: Option<String>,
+    child_start: Option<String>,
+    cgroup_scope: Option<proc_info::cgroup::Scope>,
+    cgroup_events: Option<String>,
     start_mono: Instant,
     started_at_ms: u64,
     pty_created_at_ms: Option<u64>,
@@ -594,8 +599,13 @@ impl MuxHost {
     fn new(config: ServeConfig) -> Self {
         let now = Instant::now();
         let started_at_ms = Self::wall_ms();
+        let daemon_start = proc_info::self_start_id().ok();
         Self {
             config,
+            daemon_start,
+            child_start: None,
+            cgroup_scope: None,
+            cgroup_events: None,
             start_mono: now,
             started_at_ms,
             pty_created_at_ms: None,
@@ -1378,6 +1388,9 @@ impl MuxHost {
         let grace_ms = grace_ms.min(MAX_KILL_GRACE_MS);
 
         if self.child_exited || self.pty.is_none() {
+            if let Some(ref mut scope) = self.cgroup_scope {
+                let _ = scope.stop();
+            }
             if exit_after {
                 self.request_exit();
             }
@@ -1426,6 +1439,9 @@ impl MuxHost {
                     if let Some(ref pty) = self.pty {
                         pty.escalate_sigkill();
                     }
+                    if let Some(ref mut scope) = self.cgroup_scope {
+                        let _ = scope.stop();
+                    }
                     ks.stage = KillStage::SigkillDrain {
                         deadline: now + Duration::from_millis(KILL_SIGKILL_DRAIN_MS),
                     };
@@ -1444,6 +1460,9 @@ impl MuxHost {
             let stage = if sig == libc::SIGKILL || grace_ms == 0 {
                 if let Some(ref pty) = self.pty {
                     pty.escalate_sigkill();
+                }
+                if let Some(ref mut scope) = self.cgroup_scope {
+                    let _ = scope.stop();
                 }
                 KillStage::SigkillDrain {
                     deadline: now + Duration::from_millis(KILL_SIGKILL_DRAIN_MS),
@@ -1519,6 +1538,9 @@ impl MuxHost {
             if let Some(ref pty) = self.pty {
                 pty.escalate_sigkill();
             }
+            if let Some(ref mut scope) = self.cgroup_scope {
+                let _ = scope.stop();
+            }
             if let Some(ref mut ks) = self.pending_kill {
                 ks.stage = KillStage::SigkillDrain {
                     deadline: Instant::now() + Duration::from_millis(KILL_SIGKILL_DRAIN_MS),
@@ -1535,6 +1557,9 @@ impl MuxHost {
             if let Some(ref mut pty) = self.pty {
                 pty.close_master();
                 pty.signal_group(libc::SIGKILL);
+            }
+            if let Some(ref mut scope) = self.cgroup_scope {
+                let _ = scope.stop();
             }
             if let Some(ref mut ks) = self.pending_kill {
                 ks.stage = KillStage::MasterClosedReap {
@@ -1586,6 +1611,9 @@ impl MuxHost {
         self.broadcast_event(&ev);
 
         if let Some(ks) = self.pending_kill.take() {
+            if let Some(ref mut scope) = self.cgroup_scope {
+                let _ = scope.stop();
+            }
             for (cid, req_id) in ks.reply_targets {
                 self.send_kill_reply_by_id(cid, req_id);
             }
@@ -1670,45 +1698,50 @@ impl MuxHost {
         let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
         match op {
             "hello" => {
-                let reply = Frame::res_json(
-                    req_id,
-                    &json!({
-                        "ok": true,
-                        "daemonVersion": MUX_VERSION,
-                        "vtVersion": VT_VERSION,
-                        "protocolVersion": PROTOCOL_VERSION,
-                        "capabilities": [
-                            "seed",
-                            "continuation",
-                            "surface_frame",
-                            "read_text",
-                            "paste",
-                            "send_keys",
-                            "appearance",
-                            "osc133",
-                            "sync_frame",
-                            "output_tail",
-                            "dual_lane_backpressure",
-                            "nonblocking_kill",
-                            "confirmed_exit",
-                            "metrics",
-                            "surface_delta",
-                            "surface_watch",
-                            "surface_overscan",
-                            "scrollback_paging",
-                            "search",
-                            "mouse_encode",
-                            "command_blocks",
-                            "modern_events",
-                            "sync_paced_stream",
-                            "capability_profiles",
-                            "snapshot",
-                            "recording"
-                        ],
-                        "terminalId": self.config.terminal_id,
-                        "pid": std::process::id(),
-                    }),
-                );
+                let capabilities: &[&str] = &[
+                    "seed",
+                    "continuation",
+                    "surface_frame",
+                    "read_text",
+                    "paste",
+                    "send_keys",
+                    "appearance",
+                    "osc133",
+                    "sync_frame",
+                    "output_tail",
+                    "dual_lane_backpressure",
+                    "nonblocking_kill",
+                    "confirmed_exit",
+                    "metrics",
+                    "surface_delta",
+                    "surface_watch",
+                    "surface_overscan",
+                    "scrollback_paging",
+                    "search",
+                    "mouse_encode",
+                    "command_blocks",
+                    "modern_events",
+                    "sync_paced_stream",
+                    "capability_profiles",
+                    "snapshot",
+                    "recording",
+                    "instance_identity",
+                    #[cfg(target_os = "linux")]
+                    "cgroup_scope",
+                ];
+                let mut body = json!({
+                    "ok": true,
+                    "daemonVersion": MUX_VERSION,
+                    "vtVersion": VT_VERSION,
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": capabilities,
+                    "terminalId": self.config.terminal_id,
+                    "pid": std::process::id(),
+                });
+                if let Some(ref start) = self.daemon_start {
+                    body["daemonStart"] = json!(start);
+                }
+                let reply = Frame::res_json(req_id, &body);
                 self.clients[client_idx].enqueue_control(&reply);
             }
 
@@ -1717,18 +1750,25 @@ impl MuxHost {
                 if let Some(ref pty) = self.pty {
                     let cols = self.vt.as_ref().map(|v| v.cols()).unwrap_or(0);
                     let rows = self.vt.as_ref().map(|v| v.rows()).unwrap_or(0);
-                    let reply = Frame::res_json(
-                        req_id,
-                        &json!({
-                            "ok": true,
-                            "created": false,
-                            "alreadyCreated": true,
-                            "pid": pty.pid,
-                            "cols": cols,
-                            "rows": rows,
-                            "alive": !self.child_exited,
-                        }),
-                    );
+                    let mut body = json!({
+                        "ok": true,
+                        "created": false,
+                        "alreadyCreated": true,
+                        "pid": pty.pid,
+                        "cols": cols,
+                        "rows": rows,
+                        "alive": !self.child_exited,
+                    });
+                    if let Some(ref start) = self.daemon_start {
+                        body["daemonStart"] = json!(start);
+                    }
+                    if let Some(ref start) = self.child_start {
+                        body["childStart"] = json!(start);
+                    }
+                    if let Some(ref ev) = self.cgroup_events {
+                        body["cgroupEvents"] = json!(ev);
+                    }
+                    let reply = Frame::res_json(req_id, &body);
                     self.clients[client_idx].enqueue_control(&reply);
                     return;
                 }
@@ -1854,6 +1894,47 @@ impl MuxHost {
                     }
                 }
 
+                let mut pending_cgroup: Option<(proc_info::cgroup::Scope, String)> = None;
+                let mut cgroup_join_fd: Option<RawFd> = None;
+                if let Some(ref root) = self.config.cgroup_root {
+                    let leaf_name =
+                        sanitize_cgroup_leaf_name(&self.config.terminal_id, std::process::id());
+                    let scope = match proc_info::cgroup::Scope::create(root, &leaf_name, false) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            let reply = Frame::res_json(
+                                req_id,
+                                &json!({
+                                    "ok": false,
+                                    "error": format!(
+                                        "cgroup scope creation failed under {}: {}",
+                                        root.display(),
+                                        e
+                                    ),
+                                }),
+                            );
+                            self.clients[client_idx].enqueue_control(&reply);
+                            return;
+                        }
+                    };
+                    let (join_fd, dev, ino) = match scope.registration() {
+                        Ok(r) => r,
+                        Err(e) => {
+                            let reply = Frame::res_json(
+                                req_id,
+                                &json!({
+                                    "ok": false,
+                                    "error": format!("cgroup scope registration failed: {}", e),
+                                }),
+                            );
+                            self.clients[client_idx].enqueue_control(&reply);
+                            return;
+                        }
+                    };
+                    cgroup_join_fd = Some(join_fd);
+                    pending_cgroup = Some((scope, format!("{}:{}", dev, ino)));
+                }
+
                 let spawn_res = PtyChild::spawn(PtySpawnSpec {
                     command,
                     args: &args,
@@ -1864,6 +1945,7 @@ impl MuxHost {
                     rows,
                     cell_width_px: vt.cell_width_px(),
                     cell_height_px: vt.cell_height_px(),
+                    cgroup_join_fd,
                 });
                 drop(secret_env_map);
                 let pty = match spawn_res {
@@ -1879,6 +1961,11 @@ impl MuxHost {
                 };
 
                 let child_pid = pty.pid;
+                self.child_start = proc_info::start_id(child_pid).ok();
+                if let Some((scope, events)) = pending_cgroup {
+                    self.cgroup_scope = Some(scope);
+                    self.cgroup_events = Some(events);
+                }
                 if let Some(c) = cwd {
                     self.tracked_cwd = c.to_string();
                 }
@@ -1892,18 +1979,25 @@ impl MuxHost {
                 self.pty_created_at_ms = Some(Self::wall_ms());
                 self.note_activity();
 
-                let reply = Frame::res_json(
-                    req_id,
-                    &json!({
-                        "ok": true,
-                        "created": true,
-                        "alreadyCreated": false,
-                        "pid": child_pid,
-                        "cols": cols,
-                        "rows": rows,
-                        "alive": true,
-                    }),
-                );
+                let mut body = json!({
+                    "ok": true,
+                    "created": true,
+                    "alreadyCreated": false,
+                    "pid": child_pid,
+                    "cols": cols,
+                    "rows": rows,
+                    "alive": true,
+                });
+                if let Some(ref start) = self.daemon_start {
+                    body["daemonStart"] = json!(start);
+                }
+                if let Some(ref start) = self.child_start {
+                    body["childStart"] = json!(start);
+                }
+                if let Some(ref ev) = self.cgroup_events {
+                    body["cgroupEvents"] = json!(ev);
+                }
+                let reply = Frame::res_json(req_id, &body);
                 self.clients[client_idx].enqueue_control(&reply);
             }
 
@@ -1932,43 +2026,60 @@ impl MuxHost {
                     .unwrap_or(false);
                 let subscribers = self.clients.iter().filter(|c| c.subscribed).count();
                 let created_at = self.pty_created_at_ms.unwrap_or(self.started_at_ms);
-                let reply = Frame::res_json(
-                    req_id,
-                    &json!({
-                        "ok": true,
-                        "terminalId": self.config.terminal_id,
-                        "daemonPid": std::process::id(),
-                        "created": self.pty.is_some(),
-                        "restored": self.pty.is_none() && self.vt.is_some(),
-                        "createdAt": created_at,
-                        "alive": self.pty.is_some() && !self.child_exited,
-                        "paneDead": self.child_exited,
-                        "exitConfirmed": self.child_exited,
-                        "childPid": self.pty.as_ref().map(|p| p.pid),
-                        "cols": cols,
-                        "rows": rows,
-                        "alternateScreen": alt,
-                        "outputSeq": self.output_seq,
-                        "outputRevision": self.output_revision,
-                        "lastOutputAtMs": self.last_output_wall_ms,
-                        "quietMs": self.quiet_ms(),
-                        "syncActive": sync_active,
-                        "exitCode": self.exit_code,
-                        "signal": self.exit_signal,
-                        "title": self.tracked_title,
-                        "cwd": self.tracked_cwd,
-                        "fgCommand": self.tracked_fg_command,
-                        "passwordInput": self.tracked_password_input,
-                        "progress": self.tracked_progress,
-                        "subscribers": subscribers,
-                        "memoryUsageBytes": memory_usage_bytes,
-                        "vtProcessingError": vt_processing_error,
-                        "cursorAtPrompt": cursor_at_prompt,
-                        "ptyWriteQueueBytes": self.pty_write_queued_bytes,
-                        "outputDrops": self.total_output_drops,
-                        "pollWakeups": self.poll_wakeups,
-                    }),
-                );
+                let mut body = json!({
+                    "ok": true,
+                    "terminalId": self.config.terminal_id,
+                    "daemonPid": std::process::id(),
+                    "created": self.pty.is_some(),
+                    "restored": self.pty.is_none() && self.vt.is_some(),
+                    "createdAt": created_at,
+                    "alive": self.pty.is_some() && !self.child_exited,
+                    "paneDead": self.child_exited,
+                    "exitConfirmed": self.child_exited,
+                    "childPid": self.pty.as_ref().map(|p| p.pid),
+                    "cols": cols,
+                    "rows": rows,
+                    "alternateScreen": alt,
+                    "outputSeq": self.output_seq,
+                    "outputRevision": self.output_revision,
+                    "lastOutputAtMs": self.last_output_wall_ms,
+                    "quietMs": self.quiet_ms(),
+                    "syncActive": sync_active,
+                    "exitCode": self.exit_code,
+                    "signal": self.exit_signal,
+                    "title": self.tracked_title,
+                    "cwd": self.tracked_cwd,
+                    "fgCommand": self.tracked_fg_command,
+                    "passwordInput": self.tracked_password_input,
+                    "progress": self.tracked_progress,
+                    "subscribers": subscribers,
+                    "memoryUsageBytes": memory_usage_bytes,
+                    "vtProcessingError": vt_processing_error,
+                    "cursorAtPrompt": cursor_at_prompt,
+                    "ptyWriteQueueBytes": self.pty_write_queued_bytes,
+                    "outputDrops": self.total_output_drops,
+                    "pollWakeups": self.poll_wakeups,
+                });
+                if let Some(ref start) = self.daemon_start {
+                    body["daemonStart"] = json!(start);
+                }
+                if let Some(ref start) = self.child_start {
+                    body["childStart"] = json!(start);
+                }
+                if let Some(ref ev) = self.cgroup_events {
+                    body["cgroupEvents"] = json!(ev);
+                }
+                if let Some(ref scope) = self.cgroup_scope {
+                    if let Some(stats) = scope.memory_stats() {
+                        if let Some(bytes) = stats.current_bytes {
+                            body["cgroupMemoryBytes"] = json!(bytes);
+                        }
+                        if let Some(kills) = stats.oom_kills {
+                            body["cgroupOomKills"] = json!(kills);
+                        }
+                    }
+                }
+                let reply = Frame::res_json(req_id, &body);
                 self.clients[client_idx].enqueue_control(&reply);
             }
 
@@ -1990,24 +2101,32 @@ impl MuxHost {
                     .filter(|c| c.subscribed && !c.closing)
                     .count();
                 let clients = self.clients.iter().filter(|c| !c.closing).count();
-                let reply = Frame::res_json(
-                    req_id,
-                    &json!({
-                        "ok": true,
-                        "memoryUsageBytes": memory_usage_bytes,
-                        "vtProcessingError": vt_processing_error,
-                        "cursorAtPrompt": cursor_at_prompt,
-                        "ptyWriteQueueBytes": self.pty_write_queued_bytes,
-                        "outputDrops": self.total_output_drops,
-                        "pollWakeups": self.poll_wakeups,
-                        "subscribers": subscribers,
-                        "clients": clients,
-                        "uptimeMs": self.mono_ms(),
-                        "outputSeq": self.output_seq,
-                        "outputRevision": self.output_revision,
-                        "quietMs": self.quiet_ms(),
-                    }),
-                );
+                let mut body = json!({
+                    "ok": true,
+                    "memoryUsageBytes": memory_usage_bytes,
+                    "vtProcessingError": vt_processing_error,
+                    "cursorAtPrompt": cursor_at_prompt,
+                    "ptyWriteQueueBytes": self.pty_write_queued_bytes,
+                    "outputDrops": self.total_output_drops,
+                    "pollWakeups": self.poll_wakeups,
+                    "subscribers": subscribers,
+                    "clients": clients,
+                    "uptimeMs": self.mono_ms(),
+                    "outputSeq": self.output_seq,
+                    "outputRevision": self.output_revision,
+                    "quietMs": self.quiet_ms(),
+                });
+                if let Some(ref scope) = self.cgroup_scope {
+                    if let Some(stats) = scope.memory_stats() {
+                        if let Some(bytes) = stats.current_bytes {
+                            body["cgroupMemoryBytes"] = json!(bytes);
+                        }
+                        if let Some(kills) = stats.oom_kills {
+                            body["cgroupOomKills"] = json!(kills);
+                        }
+                    }
+                }
+                let reply = Frame::res_json(req_id, &body);
                 self.clients[client_idx].enqueue_control(&reply);
             }
 
@@ -2908,6 +3027,9 @@ impl MuxHost {
                 let alt = vt.is_alternate_screen();
                 if self.pty.is_some() && self.child_exited {
                     self.pty = None;
+                    self.child_start = None;
+                    self.cgroup_scope = None;
+                    self.cgroup_events = None;
                     self.child_exited = false;
                     self.exited_at = None;
                     self.exit_code = None;
@@ -3247,6 +3369,22 @@ impl MuxHost {
             }
         }
     }
+}
+
+fn sanitize_cgroup_leaf_name(terminal_id: &str, pid: u32) -> String {
+    let mut sanitized: String = terminal_id
+        .bytes()
+        .filter(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+        .map(|b| b as char)
+        .collect();
+    if sanitized.is_empty() {
+        sanitized = pid.to_string();
+    }
+    let mut leaf = format!("riffet-mux-{}", sanitized);
+    if leaf.len() > 120 {
+        leaf.truncate(120);
+    }
+    leaf
 }
 
 struct ZeroizeMapGuard(Option<BTreeMap<String, String>>);
@@ -3910,6 +4048,23 @@ mod tests {
     use std::process::{Command, Stdio};
 
     #[test]
+    fn sanitize_cgroup_leaf_name_enforces_charset_fallback_and_max_len() {
+        assert_eq!(
+            sanitize_cgroup_leaf_name("term-1_alpha", 42),
+            "riffet-mux-term-1_alpha"
+        );
+        assert_eq!(
+            sanitize_cgroup_leaf_name("../bad/name.with spaces!", 42),
+            "riffet-mux-badnamewithspaces"
+        );
+        assert_eq!(sanitize_cgroup_leaf_name("///...", 4242), "riffet-mux-4242");
+        let long = "a".repeat(200);
+        let leaf = sanitize_cgroup_leaf_name(&long, 99);
+        assert_eq!(leaf.len(), 120);
+        assert!(proc_info::cgroup::is_valid_leaf_name(&leaf));
+    }
+
+    #[test]
     fn reap_timeout_leaves_the_child_tracked_until_the_real_exit() {
         let mut host = MuxHost::new(ServeConfig {
             socket_path: PathBuf::new(),
@@ -3918,6 +4073,7 @@ mod tests {
             dead_retention_ms: 30_000,
             uncreated_ttl_ms: 30_000,
             detach_stdio: false,
+            cgroup_root: None,
         });
         // Hold a real child at a pipe read while expiring its RPC deadline.
         let mut child = Command::new("/bin/sh")

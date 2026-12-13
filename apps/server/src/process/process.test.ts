@@ -13,11 +13,14 @@ import {
   canTerminateInstance,
   details,
   hasLaunchMarker,
+  listRiffetTaskHosts,
   loopbackListeners,
   loopbackPorts,
   nativeProcessAvailable,
   probe,
+  probeTaskHostVersion,
   processBinaryInfo,
+  processBuildHash,
   processDiagnostics,
   ProcessControls,
   sameBoot,
@@ -26,6 +29,7 @@ import {
   waitExit,
   type ProcessRow,
 } from './index.js';
+import { cgroupPopulated, delegatedCgroupRoot } from './cgroup.js';
 import { stopInstances } from './stop.js';
 
 const spawned: ChildProcess[] = [];
@@ -110,6 +114,63 @@ describe('process identity helpers', () => {
     const originalProbes = diag1.probes;
     diag1.probes = 999_999;
     expect(processDiagnostics().probes).toBe(originalProbes);
+  });
+
+  it('validates processBuildHash and probeTaskHostVersion gracefully across pre- and post-rebuild binaries', () => {
+    const info = processBinaryInfo();
+    if (processBuildHash !== undefined) {
+      expect(processBuildHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(info.buildHash).toBe(processBuildHash);
+    } else {
+      expect(info.buildHash).toBeUndefined();
+    }
+
+    const hostVersion = probeTaskHostVersion();
+    if (hostVersion !== undefined) {
+      if (hostVersion.version !== undefined) {
+        expect(hostVersion.version.length).toBeGreaterThan(0);
+      }
+      if (hostVersion.buildHash !== undefined) {
+        expect(hostVersion.buildHash).toMatch(/^[0-9a-f]{64}$/);
+      }
+    }
+  });
+
+  it('rejects unset, non-cgroup, traversal, and nonexistent paths in delegatedCgroupRoot and cgroupPopulated', async () => {
+    const envVar = 'RIFFET_TEST_CGROUP_ROOT';
+    const previous = process.env[envVar];
+    try {
+      delete process.env[envVar];
+      expect(await delegatedCgroupRoot(envVar)).toBeUndefined();
+
+      for (const invalid of [
+        '/tmp',
+        '/var/tmp',
+        '/sys/fs/cgroup',
+        '/sys/fs/cgroup/',
+        '/sys/fs/cgroup/../tmp',
+        '/sys/fs/cgroup/riffet-nonexistent-test-cgroup-root',
+      ]) {
+        process.env[envVar] = invalid;
+        expect(await delegatedCgroupRoot(envVar)).toBeUndefined();
+      }
+    } finally {
+      if (previous === undefined) delete process.env[envVar];
+      else process.env[envVar] = previous;
+    }
+
+    expect(await cgroupPopulated('/tmp/riffet-nonexistent-cgroup-leaf', '0:0')).toBeUndefined();
+  });
+
+  it('returns an empty list from listRiffetTaskHosts when no task host rows are present', async () => {
+    const hosts = await listRiffetTaskHosts({
+      rows: new Map(),
+      children: new Map(),
+      groups: new Map(),
+      complete: true,
+      sampledAt: Date.now(),
+    });
+    expect(hosts).toEqual([]);
   });
 });
 

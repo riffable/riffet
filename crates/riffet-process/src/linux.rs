@@ -10,7 +10,7 @@ struct Clock {
     hz: f64,
     page: u64,
     boot: u64,
-    scope: String,
+    scope: &'static str,
 }
 
 fn clock() -> io::Result<&'static Clock> {
@@ -20,20 +20,19 @@ fn clock() -> io::Result<&'static Clock> {
     }
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    let id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    let ns = fs::read_link("/proc/self/ns/pid")?;
+    let scope = riffet_proc_core::boot_scope()?;
     let boot = fs::read_to_string("/proc/stat")?
         .lines()
         .find_map(|s| s.strip_prefix("btime ")?.parse().ok())
         .ok_or_else(invalid)?;
-    if hz <= 0 || page <= 0 || id.trim().is_empty() {
+    if hz <= 0 || page <= 0 {
         return Err(invalid());
     }
     Ok(CLOCK.get_or_init(|| Clock {
         hz: hz as f64,
         page: page as u64,
         boot,
-        scope: format!("v1:linux:{}:{}", id.trim(), ns.display()),
+        scope,
     }))
 }
 
@@ -128,10 +127,7 @@ pub fn argv(pid: i32, limit: usize) -> io::Result<Vec<String>> {
         .collect()
 }
 pub fn cwd(pid: i32) -> io::Result<String> {
-    fs::read_link(format!("/proc/{pid}/cwd"))?
-        .into_os_string()
-        .into_string()
-        .map_err(|_| invalid())
+    riffet_proc_core::cwd_strict(pid)
 }
 pub fn exe(pid: i32) -> io::Result<String> {
     fs::read_link(format!("/proc/{pid}/exe"))?

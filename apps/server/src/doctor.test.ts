@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { surfaceFrameFromString, type SurfaceReading } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
-import { compatSignalChecks, runtimeProcessCheck, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
+import { compatSignalChecks, evaluateTaskHostsCheck, runtimeProcessCheck, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
 import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal, recordSurfaceUnknown } from './compat-signals.js';
 import { cliVersionStatus, versionAtLeast } from './backends/shared/cli-version.js';
 import { readSurfaceDriftSamples } from './surface-drift.js';
@@ -268,5 +268,64 @@ describe('doctor', () => {
     });
     expect(unavailable.detail).toContain('native queries unavailable');
     expect(unavailable.detail).toContain('host control only');
+  });
+
+  it('warns in runtimeProcessCheck when addon and task-host build hashes differ', () => {
+    const hashA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const hashB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+    const matched = runtimeProcessCheck({
+      processReady: true,
+      info: { nativeAvailable: true, taskHostInstalled: true, canTerminate: true, stale: false, buildHash: hashA },
+      taskHostBuildHash: hashA.toUpperCase(),
+      platform: 'linux',
+    });
+    expect(matched.status).toBe('ok');
+
+    const onlyAddon = runtimeProcessCheck({
+      processReady: true,
+      info: { nativeAvailable: true, taskHostInstalled: true, canTerminate: true, stale: false, buildHash: hashA },
+      platform: 'linux',
+    });
+    expect(onlyAddon.status).toBe('ok');
+
+    const mismatched = runtimeProcessCheck({
+      processReady: true,
+      info: { nativeAvailable: true, taskHostInstalled: true, canTerminate: true, stale: false, buildHash: hashA },
+      taskHostBuildHash: hashB,
+      platform: 'linux',
+    });
+    expect(mismatched).toMatchObject({
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+    });
+    expect(mismatched.detail).toContain('build hash mismatch');
+    expect(mismatched.fix).toBeTruthy();
+  });
+
+  it('summarizes running riffet-task hosts in evaluateTaskHostsCheck', () => {
+    const MIB = 1024 * 1024;
+    expect(evaluateTaskHostsCheck([])).toBeUndefined();
+
+    expect(evaluateTaskHostsCheck([
+      { pid: 701, taskId: 'task-1', rssBytes: 4 * MIB, treeMode: false },
+      { pid: 702, taskId: 'task-2', rssBytes: 6 * MIB, treeMode: false },
+    ])).toEqual({
+      id: 'process:task-hosts',
+      label: 'riffet-task hosts',
+      status: 'ok',
+      detail: '2 running · total 10 MiB RSS',
+    });
+
+    expect(evaluateTaskHostsCheck([
+      { pid: 701, taskId: 'task-1', rssBytes: 4 * MIB, treeMode: true },
+      { pid: 702, taskId: 'task-2', rssBytes: 8 * MIB, treeMode: false },
+    ])).toEqual({
+      id: 'process:task-hosts',
+      label: 'riffet-task hosts',
+      status: 'ok',
+      detail: '2 running · total 12 MiB RSS · 1 tree-scoped',
+    });
   });
 });

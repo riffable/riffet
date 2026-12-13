@@ -16,7 +16,7 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { createServer } = require('node:net');
 const { once } = require('node:events');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 
 const suffix = process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime ? '-musl' : '';
 const tag = `${process.platform}-${process.arch}${suffix}`;
@@ -96,6 +96,14 @@ async function checkTaskHost() {
 
 async function check() {
   assert.throws(() => native(123), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' });
+  assert.match(native.buildHash, /^[0-9a-f]{64}$/);
+  const info = await ask('info');
+  assert.equal(typeof info.version, 'string');
+  assert(info.version.length > 0);
+  assert.equal(info.buildHash, native.buildHash);
+  const taskInfo = JSON.parse(execFileSync(taskBin, ['version', '--json'], { encoding: 'utf8' }));
+  assert.equal(taskInfo.version, info.version);
+  assert.equal(taskInfo.buildHash, native.buildHash);
   const pid = process.pid;
   const row = await ask('probe', {pid});
   assert.equal(row.pid, pid);

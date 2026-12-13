@@ -5,6 +5,7 @@
 
 extern char *riffet_query(const char *);
 extern void riffet_release(char *);
+extern const char *riffet_build_hash(void);
 
 struct request {
     napi_async_work work;
@@ -78,5 +79,9 @@ NAPI_MODULE_INIT() {
     napi_get_boolean(env, support && strcmp(support, "true") == 0, &available);
     if (support) riffet_release(support);
     napi_set_named_property(env, fn, "canSignal", available);
+    napi_value build_hash;
+    if (napi_create_string_utf8(env, riffet_build_hash(), NAPI_AUTO_LENGTH, &build_hash) == napi_ok) {
+        napi_set_named_property(env, fn, "buildHash", build_hash);
+    }
     return fn;
 }

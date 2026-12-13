@@ -20,6 +20,7 @@ import { preferredTerminalHost } from './mux-bin.js';
 import { MAX_UNIX_SOCKET_PATH_BYTES } from './mux-client.js';
 import {
   MuxHost,
+  type MuxPaneProcess,
   type MuxSearchResult,
   type MuxSurfaceFramePayload,
   type MuxSurfaceWatchOptions,
@@ -857,7 +858,7 @@ export class TerminalService {
   tail(id: string, rows: number): Promise<{ text: string; cols: number } | undefined> { return this.inspector.tail(id, rows); }
   paneText(id: string, timeoutMs = 2000): Promise<string | undefined> { return this.inspector.paneText(id, timeoutMs); }
   reapStraySessions(minAgeMs: number, now = Date.now(), timeoutMs = 2000): Promise<string[]> { return this.inspector.reapStraySessions(minAgeMs, now, timeoutMs); }
-  paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: Array<{ terminalId: string; pid: number; daemonPid?: number }>; muxMissingIds?: string[] }> { return this.inspector.paneProcesses(timeoutMs); }
+  paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: MuxPaneProcess[]; muxMissingIds?: string[] }> { return this.inspector.paneProcesses(timeoutMs); }
   viewerCount(): number { return this.streams.viewerCount(); }
   hasViewer(id: string): boolean { return this.streams.hasViewer(id); }
   inspectPane(terminalId: string, sessionId: string, options: { deadline: number; select: (argv: string[], launchMarker: string | undefined) => boolean }): Promise<PaneProcess[] | undefined> {

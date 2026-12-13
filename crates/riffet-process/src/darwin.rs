@@ -39,28 +39,6 @@ fn info<T>(pid: i32, flavor: i32) -> io::Result<T> {
     Ok(unsafe { data.assume_init() })
 }
 
-fn scope() -> io::Result<&'static str> {
-    static BOOT: OnceLock<String> = OnceLock::new();
-    if let Some(boot) = BOOT.get() {
-        return Ok(boot);
-    }
-    let mut bytes = [0u8; 64];
-    let mut len = bytes.len();
-    let n = unsafe {
-        libc::sysctlbyname(
-            c"kern.bootsessionuuid".as_ptr(),
-            bytes.as_mut_ptr().cast(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if n != 0 || len <= 1 || len > bytes.len() {
-        return Err(invalid());
-    }
-    let boot = std::str::from_utf8(&bytes[..len - 1]).map_err(|_| invalid())?;
-    Ok(BOOT.get_or_init(|| boot.into()))
-}
 #[allow(deprecated)]
 fn timebase() -> io::Result<(u32, u32)> {
     static TIMEBASE: OnceLock<libc::mach_timebase_info> = OnceLock::new();
@@ -101,8 +79,8 @@ pub fn row(pid: i32) -> io::Result<Option<Row>> {
         .map_err(|_| invalid())?
         .as_secs_f64();
     let start = format!(
-        "v1:darwin:{}:{}:{}",
-        scope()?,
+        "{}:{}:{}",
+        riffet_proc_core::boot_scope()?,
         b.pbi_start_tvsec,
         b.pbi_start_tvusec
     );
@@ -119,19 +97,16 @@ pub fn row(pid: i32) -> io::Result<Option<Row>> {
         name,
         start,
         start_sec: b.pbi_start_tvsec,
-        rss_bytes: t.pti_resident_size,
+        rss_bytes: riffet_proc_core::memory_info(pid)
+            .map(|m| m.rss_bytes)
+            .unwrap_or(t.pti_resident_size),
         cpu_seconds: seconds,
         elapsed_sec: (now - b.pbi_start_tvsec as f64 - b.pbi_start_tvusec as f64 / 1e6).max(0.),
     }))
 }
 
 pub fn cwd(pid: i32) -> io::Result<String> {
-    let paths: libc::proc_vnodepathinfo = info(pid, libc::PROC_PIDVNODEPATHINFO)?;
-    let path = text(paths.pvi_cdir.vip_path.as_flattened());
-    if path.is_empty() {
-        return Err(invalid());
-    }
-    Ok(path)
+    riffet_proc_core::cwd_strict(pid)
 }
 
 pub fn exe(pid: i32) -> io::Result<String> {

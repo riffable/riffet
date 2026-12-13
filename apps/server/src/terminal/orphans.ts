@@ -22,6 +22,7 @@ export interface TmuxServerProcess {
 
 export interface MuxDaemonProcess {
   pid: number;
+  start?: string;
   /** Seconds since it started. */
   ageSec: number;
   socket: string;
@@ -139,11 +140,13 @@ export async function sweepOrphanMuxDaemons(options: OrphanSweepOptions, sample?
     if (!(daemon.ageSec * 1000 >= options.graceMs)) continue;
     if (ownSocketDir && canonical(dirname(daemon.socket)) === ownSocketDir) continue;
     if (ownStateDir && daemon.stateDir && canonical(daemon.stateDir) === ownStateDir) continue;
+    const row = table.rows.get(daemon.pid);
+    if (!row || (daemon.start && row.start !== daemon.start)) continue;
     // A live parent still owns a detached host, even before a test server creates its state lock.
-    const parent = table.rows.get(daemon.pid)?.ppid;
+    const parent = row.ppid;
     if (parent && parent > 1 && processExists(parent)) continue;
     if (!muxDaemonUnreachable(daemon, temps)) continue;
-    if (!options.dryRun && !await terminateInstance(table.rows.get(daemon.pid)!, 'SIGTERM')) continue;
+    if (!options.dryRun && !await terminateInstance(row, 'SIGTERM')) continue;
     ended.push(daemon);
   }
   return ended;
@@ -168,7 +171,7 @@ export async function listRiffetMuxDaemons(sample?: ProcessSnapshot): Promise<Mu
     if (!socket) return undefined;
     const stateDir = option(argv, '--state-dir');
     const terminalId = option(argv, '--terminal-id');
-    return { pid: row.pid, ageSec: row.elapsedSec, socket, ...(stateDir ? { stateDir } : {}), ...(terminalId ? { terminalId } : {}) };
+    return { pid: row.pid, start: row.start, ageSec: row.elapsedSec, socket, ...(stateDir ? { stateDir } : {}), ...(terminalId ? { terminalId } : {}) };
   });
   return daemons.filter((daemon): daemon is MuxDaemonProcess => Boolean(daemon));
 }

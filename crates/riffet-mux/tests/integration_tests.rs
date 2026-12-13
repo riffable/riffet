@@ -54,6 +54,16 @@ impl SpawnedHost {
         dead_retention_ms: u64,
         uncreated_ttl_ms: Option<u64>,
     ) -> Self {
+        Self::start_with_opts(dir, id, dead_retention_ms, uncreated_ttl_ms, None)
+    }
+
+    fn start_with_opts(
+        dir: &Path,
+        id: &str,
+        dead_retention_ms: u64,
+        uncreated_ttl_ms: Option<u64>,
+        cgroup_root: Option<&Path>,
+    ) -> Self {
         let sock_dir = dir.join("sockets");
         let state_dir = dir.join("state");
         let sock = sock_dir.join(format!("{id}.sock"));
@@ -72,6 +82,10 @@ impl SpawnedHost {
         if let Some(ttl) = uncreated_ttl_ms {
             args.push("--uncreated-ttl-ms".to_string());
             args.push(ttl.to_string());
+        }
+        if let Some(cg) = cgroup_root {
+            args.push("--cgroup-root".to_string());
+            args.push(cg.to_str().unwrap().to_string());
         }
 
         let mut child = Command::new(bin_path())
@@ -2577,4 +2591,130 @@ read _step3
 
     let _ = ctrl.request_json(&json!({ "op": "kill", "graceMs": 500 }));
     let _ = ctrl.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_instance_identity_and_explicit_cgroup_root_validation() {
+    let tmp = TempMuxDir::new("inst-id");
+    let host = SpawnedHost::start(&tmp.path, "id-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    // 1. `hello` reports `instance_identity` capability (and `cgroup_scope` on Linux) + v1: daemonStart
+    let hello = client.request_json(&json!({ "op": "hello" })).unwrap();
+    assert_eq!(hello["ok"], true);
+    let caps: Vec<&str> = hello["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        caps.contains(&"instance_identity"),
+        "hello.capabilities missing instance_identity: {caps:?}"
+    );
+    #[cfg(target_os = "linux")]
+    assert!(
+        caps.contains(&"cgroup_scope"),
+        "hello.capabilities missing cgroup_scope on Linux: {caps:?}"
+    );
+
+    let daemon_start = hello["daemonStart"]
+        .as_str()
+        .expect("hello must include daemonStart")
+        .to_string();
+    assert!(
+        daemon_start.starts_with("v1:"),
+        "daemonStart must be v1: format, got {daemon_start:?}"
+    );
+    let expected_daemon_start =
+        riffet_proc_core::start_id(host.pid as i32).expect("host start_id");
+    assert_eq!(daemon_start, expected_daemon_start);
+
+    // 2. `create` returns v1: childStart and matching daemonStart
+    let create1 = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", "echo ID_READY; sleep 30"],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    assert_eq!(create1["ok"], true, "create1={create1}");
+    assert_eq!(create1["alreadyCreated"], false);
+    assert_eq!(create1["daemonStart"].as_str(), Some(daemon_start.as_str()));
+    let child_pid = create1["pid"].as_i64().expect("child pid") as i32;
+    let child_start = create1["childStart"]
+        .as_str()
+        .expect("create must include childStart")
+        .to_string();
+    assert!(
+        child_start.starts_with("v1:"),
+        "childStart must be v1: format, got {child_start:?}"
+    );
+
+    wait_for_text(&mut client, "ID_READY", Duration::from_secs(5));
+
+    let expected_child_start =
+        riffet_proc_core::start_id(child_pid).expect("child start_id from riffet_proc_core");
+    assert_eq!(child_start, expected_child_start);
+
+    // Idempotent second `create` also returns matching daemonStart and childStart
+    let create2 = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", "echo SHOULD_NOT_RUN"],
+            "env": { "PATH": "/usr/bin:/bin" }
+        }))
+        .unwrap();
+    assert_eq!(create2["ok"], true);
+    assert_eq!(create2["alreadyCreated"], true);
+    assert_eq!(create2["daemonStart"].as_str(), Some(daemon_start.as_str()));
+    assert_eq!(create2["childStart"].as_str(), Some(child_start.as_str()));
+
+    // 3. `status` returns matching daemonStart and childStart
+    let st = client.request_json(&json!({ "op": "status" })).unwrap();
+    assert_eq!(st["ok"], true);
+    assert_eq!(st["daemonStart"].as_str(), Some(daemon_start.as_str()));
+    assert_eq!(st["childStart"].as_str(), Some(child_start.as_str()));
+    assert_eq!(st["childPid"].as_i64(), Some(child_pid as i64));
+
+    let _ = client.request_json(&json!({ "op": "kill", "signal": "SIGKILL", "graceMs": 0 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+
+    // 4. Explicit --cgroup-root pointing to an invalid/non-delegated directory must fail `create`
+    let bad_cg_dir = tmp.path.join("not-a-cgroup");
+    fs::create_dir_all(&bad_cg_dir).unwrap();
+    let cg_host =
+        SpawnedHost::start_with_opts(&tmp.path, "cg-bad", 30_000, None, Some(&bad_cg_dir));
+    let mut cg_client = MuxClient::connect(&cg_host.sock).unwrap();
+    let bad_create = cg_client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", "echo SHOULD_FAIL"],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    assert_eq!(
+        bad_create["ok"], false,
+        "explicit invalid --cgroup-root must reject create: {bad_create}"
+    );
+    assert!(
+        bad_create["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("cgroup scope"),
+        "expected cgroup scope error message, got: {bad_create}"
+    );
+    let _ = cg_client.request_json(&json!({ "op": "ack_destroy" }));
 }

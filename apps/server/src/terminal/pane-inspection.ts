@@ -4,7 +4,8 @@ import { AppError } from '../errors.js';
 import { details, mapProcesses, snapshot, type ProcessSnapshot } from '../process/index.js';
 import type { Store } from '../store.js';
 import { stopInstances } from '../process/stop.js';
-import type { MuxHost } from './mux-host.js';
+import type { MuxHost, MuxPaneProcess } from './mux-host.js';
+export type { MuxPaneProcess };
 import { SurfaceFrameCache } from './surface-frame.js';
 import { TmuxTerminalHost, type TerminalHost } from './terminal-host.js';
 import {
@@ -191,14 +192,14 @@ export class PaneInspector {
    * The private tmux server and each pane's own process (across both tmux and `riffet-mux`), for the
    * service monitor, reclaimer, and external CLI ownership attribution.
    */
-  async paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: Array<{ terminalId: string; pid: number; daemonPid?: number }>; muxMissingIds?: string[] }> {
+  async paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: MuxPaneProcess[]; muxMissingIds?: string[] }> {
     const [tmuxOutput, muxSnapshot] = await Promise.all([
       this.deps.runTmux(['list-panes', '-a', '-F', '#{pid} #{session_name} #{pane_pid}'], timeoutMs).catch(() => undefined),
       this.deps.muxHost
-        ? this.deps.muxHost.paneProcessSnapshot(timeoutMs).catch(() => ({ panes: [], missingIds: [] }))
-        : Promise.resolve({ panes: [], missingIds: [] }),
+        ? this.deps.muxHost.paneProcessSnapshot(timeoutMs).catch(() => ({ panes: [] as MuxPaneProcess[], missingIds: [] as string[] }))
+        : Promise.resolve({ panes: [] as MuxPaneProcess[], missingIds: [] as string[] }),
     ]);
-    const panes: Array<{ terminalId: string; pid: number; daemonPid?: number }> = [...muxSnapshot.panes];
+    const panes: MuxPaneProcess[] = [...muxSnapshot.panes];
     const seen = new Set(panes.map(pane => pane.terminalId));
     let serverPid: number | undefined;
     if (tmuxOutput) {

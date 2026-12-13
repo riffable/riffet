@@ -67,24 +67,34 @@ export function isMuxSourceCheckout(): boolean {
   return muxSourceCheckoutRoot() !== undefined;
 }
 
-function collectCrateFiles(dir: string, crateDir: string, out: string[]): void {
+const compareByteOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+function isRegularFile(path: string): boolean {
+  try { return statSync(path).isFile(); }
+  catch { return false; }
+}
+
+function collectCrateFiles(dir: string, baseDir: string, out: string[], prefix = ''): void {
   if (!existsSync(dir)) return;
-  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareByteOrder(a.name, b.name));
   for (const entry of entries) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) collectCrateFiles(full, crateDir, out);
-    else if (entry.isFile()) out.push(relative(crateDir, full).replaceAll('\\', '/'));
+    if (entry.isDirectory()) collectCrateFiles(full, baseDir, out, prefix);
+    else if (entry.isFile()) out.push(`${prefix}${relative(baseDir, full).replaceAll('\\', '/')}`);
   }
 }
 
 function crateInputFiles(crateDir: string): string[] {
   const files: string[] = [];
   for (const fixed of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'scripts/build-libghostty-vt.sh']) {
-    if (existsSync(join(crateDir, fixed))) files.push(fixed);
+    if (isRegularFile(join(crateDir, fixed))) files.push(fixed);
   }
   collectCrateFiles(join(crateDir, 'src'), crateDir, files);
   collectCrateFiles(join(crateDir, 'patches'), crateDir, files);
-  files.sort();
+  const procCoreDir = join(crateDir, '..', 'riffet-proc-core');
+  if (isRegularFile(join(procCoreDir, 'Cargo.toml'))) files.push('../riffet-proc-core/Cargo.toml');
+  collectCrateFiles(join(procCoreDir, 'src'), procCoreDir, files, '../riffet-proc-core/');
+  files.sort(compareByteOrder);
   return files;
 }
 

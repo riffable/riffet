@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 const TOKEN_BYTES: usize = 32;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const BUILD_HASH: &str = env!("RIFFET_PROCESS_BUILD_HASH");
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn wake(_: libc::c_int) {
@@ -245,7 +247,7 @@ fn run() -> io::Result<()> {
         .ok_or(io::ErrorKind::InvalidInput)?;
     let mut scope = if tree {
         let root = args.next().ok_or(io::ErrorKind::InvalidInput)?;
-        Some(Scope::create(Path::new(&root), &dir)?)
+        Some(scope::create_task_scope(Path::new(&root), &dir)?)
     } else {
         None
     };
@@ -304,9 +306,70 @@ fn run() -> io::Result<()> {
     Ok(())
 }
 
+fn version_output(args: &[std::ffi::OsString]) -> Option<String> {
+    match args {
+        [flag] if flag == "--version" || flag == "-V" || flag == "version" => {
+            Some(format!("riffet-task {VERSION} (build {BUILD_HASH})"))
+        }
+        [flag, mode]
+            if (flag == "version" || flag == "--version" || flag == "-V") && mode == "--json" =>
+        {
+            Some(format!(
+                "{{\"version\":\"{VERSION}\",\"buildHash\":\"{BUILD_HASH}\"}}"
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(output) = version_output(&args) {
+        println!("{output}");
+        return;
+    }
     if let Err(e) = run() {
         eprintln!("riffet-task: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn os(items: &[&str]) -> Vec<OsString> {
+        items.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn version_cli_formats_plain_and_json() {
+        let plain = format!("riffet-task {VERSION} (build {BUILD_HASH})");
+        assert_eq!(version_output(&os(&["--version"])).as_deref(), Some(plain.as_str()));
+        assert_eq!(version_output(&os(&["-V"])).as_deref(), Some(plain.as_str()));
+        assert_eq!(version_output(&os(&["version"])).as_deref(), Some(plain.as_str()));
+
+        let json = format!("{{\"version\":\"{VERSION}\",\"buildHash\":\"{BUILD_HASH}\"}}");
+        assert_eq!(
+            version_output(&os(&["version", "--json"])).as_deref(),
+            Some(json.as_str())
+        );
+        assert_eq!(
+            version_output(&os(&["--version", "--json"])).as_deref(),
+            Some(json.as_str())
+        );
+        assert_eq!(
+            version_output(&os(&["-V", "--json"])).as_deref(),
+            Some(json.as_str())
+        );
+
+        assert_eq!(BUILD_HASH.len(), 64);
+        assert!(BUILD_HASH
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(version_output(&os(&[])).is_none());
+        assert!(version_output(&os(&["/tmp/dir", "100", "/bin/sh"])).is_none());
+        assert!(version_output(&os(&["version", "100", "/bin/sh"])).is_none());
     }
 }

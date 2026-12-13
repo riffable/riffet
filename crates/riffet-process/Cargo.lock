@@ -39,10 +39,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "riffet-proc-core"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "riffet-process"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "riffet-proc-core",
  "serde",
  "serde_json",
 ]

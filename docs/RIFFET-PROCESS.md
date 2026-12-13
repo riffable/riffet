@@ -1,15 +1,15 @@
 # Riffet Process 设计与 SOTA 验收方案
 
-Linux 和 macOS 服务端使用 [Rust 进程库](../crates/riffet-process/src/lib.rs)、[Node-API 绑定](../crates/riffet-process/binding.c) 和 [任务宿主](../crates/riffet-process/src/bin/riffet-task.rs)。默认以登录用户运行，无全局常驻进程。Linux x64 已完成本机集成验证。下文区分当前实现、历史问题和后续验收目标。
+Linux 和 macOS 服务端使用 [共享进程原语库](../crates/riffet-proc-core/src/lib.rs)、[Rust 进程库](../crates/riffet-process/src/lib.rs)、[Node-API 绑定](../crates/riffet-process/binding.c) 和 [任务宿主](../crates/riffet-process/src/bin/riffet-task.rs)。默认以登录用户运行，无全局常驻进程。Linux x64 已完成本机集成验证。下文区分当前实现、历史问题和后续验收目标。
 
 ## 当前实现与验证
 
-- 在源码目录运行 `pnpm build:process`，需要 Rust、C 编译器和 Node 开发头文件。非标准安装可设置 NODE_INCLUDE_DIR。开发和生产构建都会准备二进制并写入 `.meta.json` 源码哈希，源码过期时由 `riffet doctor` 检出。发布包在 bin/process 下带对应架构的任务宿主和原生模块。启动后用 `riffet doctor --json` 查看 riffet-process 的查询、任务宿主与控制能力。
+- 在源码目录运行 `pnpm build:process`，需要 Rust、C 编译器和 Node 开发头文件。非标准安装可设置 NODE_INCLUDE_DIR。`scripts/build-process.mjs` 与 `scripts/build-mux.mjs` 共享 [scripts/native-build-lib.mjs](../scripts/native-build-lib.mjs) 计算包含 `crates/riffet-proc-core/` 的统一源码哈希并写入 `.meta.json`，`riffet-process`、`riffet-task`（`version --json`）与 `riffet-mux` 编译期均内嵌 64 位十六进制 `buildHash`，源码过期时由 `riffet doctor` 检出。发布包在 bin/process 下带对应架构的任务宿主和原生模块。启动后用 `riffet doctor --json` 查看 riffet-process 的查询、任务宿主（含 `task:hosts` 存活宿主巡检）与控制能力。
 - [查询层](../apps/server/src/process/index.ts) 在后台执行原生查询，同时到达的同用户进程表查询共享一次采集，各自保留截止时间；`details` 支持按需读取 `argv`、`cwd` 与 `exe`。Linux 用 procfs 和 pidfd，macOS 用 libproc 和 sysctl。监控展示自身进程树、终端和已验证的 App Server。CPU 首样显示进程启动以来的均值，后续按同一实例的相邻样本计算。Agent 内存统计按独占与共享进程拆分（`agentMemoryBreakdown`），避免 `agentMemory` 结果受会话遍历顺序影响。
 - 监控列表为可停止实例保留短期引用。Linux 使用 pidfd，macOS 从任务端口取得审核令牌并探测按令牌发送信号的能力。停止时复核归属、启动标识和进程组。引用在 JS 与 Rust 两侧均设数量与 TTL 上限（Rust 侧兜底回收超时未释放的引用），并随服务生命周期释放。权限或系统能力不足时关闭该实例的停止操作。旧客户端缺少实例标识时服务端拒绝请求。终端和后台任务由各自宿主控制。
 - [任务恢复](TASKS.md) 已实现放行前登记、独立任务组、日志直写、退出记录、取消与重启接管。私有 FIFO 分别用于退出唤醒和取消，取消核对启动凭据、宿主身份和文件身份。宿主在组外，只有宿主收取子进程结果。健康任务无逐任务定期扫描。源码缺任务宿主时保留 sh 兼容启动，服务重启后不能凭旧 PGID 自动取消。
 - Mux 在未收取退出结果时保留重连入口，远程交互 Shell 用 [pty-stdio](../crates/riffet-mux/src/cli/pty_stdio.rs)。Codex 和 Antigravity 核验 127.0.0.1 的监听归属。插件只能查询已绑定终端中核实的唯一 CLI；`@riffet/plugin-api/kit` 提供原生进程表桥接，收口 Pi、Cursor、Antigravity 与 Droid 的外部会话及祖先探测，未加载原生模块时回退 `ps` 与 `pgrep`。源码升级在未加载绑定时保留旧版 ps 和 lsof 路径。
-- 任务默认跟踪主命令。提供方设置 `TaskPlan.completion = 'tree'` 时，Linux 宿主在放行前将命令移入独占的 cgroup v2 子组，等子组清空后才收尾。服务端需配置 `RIFFET_TASK_CGROUP_ROOT`，委派条件见[任务文档](TASKS.md)。条件不足时拒绝启动。宿主丢失后，服务端只凭原组已清空或系统已重启的证据解除互斥，保留未知退出结果。
+- 任务默认跟踪主命令。提供方设置 `TaskPlan.completion = 'tree'` 时，Linux 宿主复用 [crates/riffet-proc-core/src/cgroup.rs](../crates/riffet-proc-core/src/cgroup.rs) 的 cgroup v2 `Scope` 在放行前将命令移入独占子组，等子组清空后才收尾。服务端需配置 `RIFFET_TASK_CGROUP_ROOT`，委派条件见[任务文档](TASKS.md)；`riffet-mux` 同样复用该 `Scope` 支持可选 `--cgroup-root`（`RIFFET_TERMINAL_CGROUP_ROOT`）。条件不足时拒绝启动。宿主丢失后，服务端只凭原组已清空或系统已重启的证据解除互斥，保留未知退出结果。
 - [实例停止](../apps/server/src/process/stop.ts) 在宽限期前取得引用，TERM 与 KILL 使用相同引用，并通过 `waitExit`（Linux `pidfd` + `poll`，macOS `kqueue NOTE_EXIT`）按实例等待退出以减少 `stopInstances` 的轮询。Codex 和 TRAE 启动器已被回收时，按原组号找到的候选后代还需匹配本次启动的随机标记。插件只在直属组长尚未被回收时发送组信号。插件工具明确中止时立即强停，超时或输出超限时先发送 TERM。
 - **待办**。macOS arm64、x64 交叉编译检查已通过，真机的权限、签名、监听归属、实例停止、重启恢复与性能留待验证。需基于最新二进制完成一轮完整无中断的 24 小时长稳测试。除按实例等待的 `waitExit` 外的持久推送式事件订阅、批量扫描迁入专用线程（隔离 libuv 线程池）与进程层观测指标、无法核实而持续持锁任务的手动解除跟踪交互、升级回滚以及与 `sysinfo` / `psutil` 的跨平台性能对照仍需按 §5 验收。
 
@@ -123,10 +123,10 @@ Linux x64，Node 24.20.0，发布构建。独立 PID 命名空间内有 10,000 �
 
 **实现选择**
 
-- Rust 进程库放在 crates/riffet-process，Node 通过 [Node-API 异步接口](https://nodejs.org/api/n-api.html#napi_create_async_work) 调用。扫描在后台线程执行，限制并发，主线程只接收所需结果。进程库不链接终端渲染库。`riffet-mux` 保留独立的极简 [proc_info.rs](../crates/riffet-mux/src/proc_info.rs)（MIT 许可、静态 musl 构建，不引入 `port.c` 的 Mach 审核令牌符号），不直接链接 `riffet-process`。
+- 零特权 OS 原语抽离至共享库 [crates/riffet-proc-core](../crates/riffet-proc-core/src/lib.rs)（仅依赖 `libc`，提供统一的 `start_id`、`memory_info`——macOS `ri_phys_footprint` / Linux `VmRSS`、`verify_peer_uid` 及 Linux cgroup v2 [Scope](../crates/riffet-proc-core/src/cgroup.rs)），供 `riffet-process` 与 `riffet-mux` 共同链接；`riffet-mux` 上报 `daemonStart` / `childStart`，不直接链接 `riffet-process` 也不引入 `port.c` 的 Mach 审核令牌符号。Rust 进程库放在 `crates/riffet-process`，Node 通过 [Node-API 异步接口](https://nodejs.org/api/n-api.html#napi_create_async_work) 调用。扫描在后台线程执行，限制并发，主线程只接收所需结果，不链接终端渲染库。
 - Linux 从 [/proc 的 stat](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html) 取原始启动 tick，结合本次系统启动标识和 PID 命名空间。macOS 使用 [libproc 对应的 XNU 结构](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h) 取启动秒和微秒、父进程、进程组与资源数据。原始值无损保存，时间展示单独转换。主机重启使旧控制凭据失效。
 - 任务沿用现有 SQLite JSON，新增带版本的实例信息。旧任务的本地时间字符串和 Claude 的 UTC procStart 分开兼容。秒级文本只辅助识别，禁止拿它给旧 PID 补发强停。旧记录无法比较时继续等原退出文件。保留外部 CLI 原有格式。
-- 发布先验证 macOS、Linux 的 x64 和 arm64，Linux 按 Node 实际加载环境验证 glibc 和 musl。复用 Mux 的构建与校验流程，同步修改共享源码哈希、开发构建检测、CI 触发范围和发布清单。加载失败时保留已托管事件和退出文件，无法核实的能力返回明确原因。Windows 保留现状。
+- 发布先验证 macOS、Linux 的 x64 和 arm64，Linux 按 Node 实际加载环境验证 glibc 和 musl。复用 Mux 的构建与校验流程（共享 `scripts/native-build-lib.mjs` 计算含 `crates/riffet-proc-core/` 的统一源码哈希，编译期在 `riffet-process`、`riffet-task` 与 `riffet-mux` 内嵌 64 位 `buildHash`），同步维护开发构建检测、CI 触发范围和发布清单。加载失败时保留已托管事件和退出文件，无法核实的能力返回明确原因。Windows 保留现状。
 
 ### 查询与开销
 

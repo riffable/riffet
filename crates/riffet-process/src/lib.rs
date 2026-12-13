@@ -13,6 +13,9 @@ mod os;
 #[path = "darwin.rs"]
 mod os;
 
+pub const PROCESS_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const PROCESS_BUILD_HASH: &str = env!("RIFFET_PROCESS_BUILD_HASH");
+
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
@@ -80,6 +83,10 @@ fn encode(value: impl Serialize) -> Option<String> {
 
 fn query(q: Request) -> Option<String> {
     match q.op.as_str() {
+        "info" => encode(json!({
+            "version": PROCESS_VERSION,
+            "buildHash": PROCESS_BUILD_HASH,
+        })),
         "ports" if q.pid > 0 && !q.start.is_empty() => {
             if start(q.pid).ok()? != q.start {
                 return None;
@@ -321,6 +328,13 @@ pub unsafe extern "C" fn riffet_release(result: *mut c_char) {
     drop(unsafe { CString::from_raw(result) });
 }
 
+#[no_mangle]
+pub extern "C" fn riffet_build_hash() -> *const c_char {
+    concat!(env!("RIFFET_PROCESS_BUILD_HASH"), "\0")
+        .as_ptr()
+        .cast()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +372,21 @@ mod tests {
     fn ask(value: Value) -> Option<String> {
         let request: Request = serde_json::from_value(value).unwrap();
         query(request)
+    }
+
+    #[test]
+    fn info_reports_version_and_build_hash() {
+        let raw = ask(json!({"op": "info"})).expect("info op returns json");
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["version"].as_str(), Some(PROCESS_VERSION));
+        let hash = parsed["buildHash"].as_str().expect("buildHash string");
+        assert_eq!(hash, PROCESS_BUILD_HASH);
+        assert_eq!(hash.len(), 64);
+        assert!(hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        let ffi_hash = unsafe { CStr::from_ptr(riffet_build_hash()) }
+            .to_str()
+            .unwrap();
+        assert_eq!(ffi_hash, PROCESS_BUILD_HASH);
     }
 
     #[test]

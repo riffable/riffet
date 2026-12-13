@@ -1,37 +1,18 @@
-import { constants } from 'node:fs';
-import { access, open, realpath, rmdir, statfs } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { realpath, rmdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { cgroupPopulated, delegatedCgroupRoot } from '../process/cgroup.js';
 import { nativeProcessAvailable, probe, sameBoot, sameScope, taskHostBinary } from '../process/index.js';
-
-const CGROUP2_SUPER_MAGIC = 0x63677270;
 
 /** Only the operator's service configuration can authorise a delegation. The
  * task host additionally checks ownership, type and rights on open descriptors. */
 export async function taskTreeRoot(): Promise<string | undefined> {
-  const root = process.env.RIFFET_TASK_CGROUP_ROOT;
-  if (process.platform !== 'linux' || !nativeProcessAvailable || !taskHostBinary() ||
-      !root?.startsWith('/sys/fs/cgroup/') || root !== resolve(root)) return undefined;
-  try {
-    if (await realpath(root) !== root || (await statfs(root)).type !== CGROUP2_SUPER_MAGIC) return undefined;
-    await access(root, constants.W_OK);
-    await access(join(root, 'cgroup.kill'));
-    return root;
-  } catch { return undefined; }
+  if (!nativeProcessAvailable || !taskHostBinary()) return undefined;
+  return delegatedCgroupRoot('RIFFET_TASK_CGROUP_ROOT');
 }
 
 /** Bind evidence to the actual kernfs file opened by the host before fork. */
-export async function treePopulated(path: string, expected: string): Promise<boolean | undefined> {
-  try {
-    const events = await open(join(path, 'cgroup.events'), constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const info = await events.stat({ bigint: true });
-      if (`${info.dev}:${info.ino}` !== expected) return undefined;
-      const lines = (await events.readFile('utf8')).split('\n');
-      if (lines.includes('populated 0')) return false;
-      if (lines.includes('populated 1')) return true;
-    } finally { await events.close(); }
-  } catch { /* Missing or unreadable evidence keeps the task open. */ }
-  return undefined;
+export function treePopulated(path: string, expected: string): Promise<boolean | undefined> {
+  return cgroupPopulated(path, expected);
 }
 
 /** Last resort after a lost host. Never reconstruct signal authority from a

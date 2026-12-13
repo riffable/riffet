@@ -1,8 +1,9 @@
+import { spawnSync } from 'node:child_process';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setProcessTableProvider, type ProcessEntry } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET as budget } from '../../../../packages/contracts/src/budgets.js';
@@ -39,9 +40,21 @@ export interface ProcessBinaryInfo {
   canTerminate: boolean;
   stale: boolean;
   origin?: string;
+  buildHash?: string;
 }
 
-type Binding = { (input: string): Promise<string | undefined>; canSignal: boolean };
+export interface TaskHostProcess {
+  pid: number;
+  start: string;
+  ageSec: number;
+  rssBytes: number;
+  taskDir: string;
+  stateDir: string;
+  taskId: string;
+  treeMode: boolean;
+}
+
+type Binding = { (input: string): Promise<string | undefined>; canSignal: boolean; buildHash?: string };
 const here = dirname(fileURLToPath(import.meta.url));
 // The installed CLI is in dist/, the development module in apps/server/src/process/.
 const base = resolve(here, here.endsWith('/src/process') ? '../../../..' : '..', 'bin/process');
@@ -61,6 +74,10 @@ function load(): Binding | undefined {
 const binding = load();
 export const canTerminateInstance = binding?.canSignal === true;
 export const nativeProcessAvailable = Boolean(binding);
+export const processBuildHash: string | undefined =
+  typeof binding?.buildHash === 'string' && /^[0-9a-f]{64}$/i.test(binding.buildHash)
+    ? binding.buildHash.toLowerCase()
+    : undefined;
 
 const diagnostics: ProcessDiagnostics = {
   probes: 0,
@@ -80,23 +97,33 @@ export function processDiagnostics(): ProcessDiagnostics {
   return { ...diagnostics };
 }
 
-function collectCrateFiles(dir: string, crateDir: string, out: string[]): void {
+const compareByteOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+function collectCrateFiles(dir: string, baseDir: string, out: string[], prefix = ''): void {
   if (!existsSync(dir)) return;
-  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareByteOrder(a.name, b.name));
   for (const entry of entries) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) collectCrateFiles(full, crateDir, out);
-    else if (entry.isFile()) out.push(relative(crateDir, full).replaceAll('\\', '/'));
+    if (entry.isDirectory()) collectCrateFiles(full, baseDir, out, prefix);
+    else if (entry.isFile()) out.push(`${prefix}${relative(baseDir, full).replaceAll('\\', '/')}`);
   }
+}
+
+function isRegularFile(path: string): boolean {
+  try { return statSync(path).isFile(); }
+  catch { return false; }
 }
 
 function processCrateInputFiles(crateDir: string): string[] {
   const files: string[] = [];
   for (const fixed of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'binding.c', 'port.c']) {
-    if (existsSync(join(crateDir, fixed))) files.push(fixed);
+    if (isRegularFile(join(crateDir, fixed))) files.push(fixed);
   }
   collectCrateFiles(join(crateDir, 'src'), crateDir, files);
-  files.sort();
+  const procCoreDir = join(crateDir, '..', 'riffet-proc-core');
+  if (isRegularFile(join(procCoreDir, 'Cargo.toml'))) files.push('../riffet-proc-core/Cargo.toml');
+  collectCrateFiles(join(procCoreDir, 'src'), procCoreDir, files, '../riffet-proc-core/');
+  files.sort(compareByteOrder);
   return files;
 }
 
@@ -149,7 +176,36 @@ export function processBinaryInfo(): ProcessBinaryInfo {
     canTerminate: canTerminateInstance,
     stale,
     ...(origin ? { origin } : {}),
+    ...(processBuildHash ? { buildHash: processBuildHash } : {}),
   };
+}
+
+/** Probes `<riffet-task> version --json`, returning `undefined` for missing/older binaries or errors. */
+export function probeTaskHostVersion(): { version?: string; buildHash?: string } | undefined {
+  const bin = taskHostBinary();
+  if (!bin) return undefined;
+  try {
+    const result = spawnSync(bin, ['version', '--json'], {
+      encoding: 'utf8',
+      timeout: 3_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (result.error || result.status !== 0 || !result.stdout) return undefined;
+    const parsed = JSON.parse(result.stdout.trim()) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const record = parsed as Record<string, unknown>;
+    const version = typeof record.version === 'string' && record.version.trim() ? record.version.trim() : undefined;
+    const buildHash = typeof record.buildHash === 'string' && /^[0-9a-f]{64}$/i.test(record.buildHash.trim())
+      ? record.buildHash.trim().toLowerCase()
+      : undefined;
+    if (!version && !buildHash) return undefined;
+    return {
+      ...(version ? { version } : {}),
+      ...(buildHash ? { buildHash } : {}),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 async function query<T>(request: object): Promise<T | undefined> {
@@ -266,6 +322,37 @@ export async function mapProcesses<Row, T>(rows: readonly Row[], read: (row: Row
     }
   }));
   return results;
+}
+
+/** Lists live `riffet-task` host processes visible in `table`. */
+export async function listRiffetTaskHosts(table: ProcessSnapshot): Promise<TaskHostProcess[]> {
+  const candidates = [...table.rows.values()].filter(
+    row => row.pid !== process.pid && row.name.startsWith('riffet-task'),
+  );
+  const hosts = await mapProcesses(candidates, async (row): Promise<TaskHostProcess | undefined> => {
+    const argv = (await details(row, ['argv']))?.argv;
+    if (!argv || !/^riffet-task(?:-.+)?$/.test(basename(argv[0] ?? ''))) return undefined;
+    const taskDir = argv[1];
+    if (!taskDir) return undefined;
+    const treeMode = argv[2] === '--tree-v1';
+    const grace = treeMode ? argv[3] : argv[2];
+    if (!grace || !/^\d+$/.test(grace)) return undefined;
+    const taskId = basename(taskDir);
+    if (!taskId) return undefined;
+    const parent = dirname(taskDir);
+    const stateDir = basename(parent) === 'tasks' ? dirname(parent) : parent;
+    return {
+      pid: row.pid,
+      start: row.start,
+      ageSec: row.elapsedSec,
+      rssBytes: row.rssBytes,
+      taskDir,
+      stateDir,
+      taskId,
+      treeMode,
+    };
+  });
+  return hosts.filter((item): item is TaskHostProcess => Boolean(item));
 }
 
 /** Keep an OS reference from list display through confirmation, scoped to one server. */

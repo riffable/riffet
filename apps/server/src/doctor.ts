@@ -1,10 +1,10 @@
-import { probe, processBinaryInfo, type ProcessBinaryInfo } from './process/index.js';
+import { listRiffetTaskHosts, probe, probeTaskHostVersion, processBinaryInfo, snapshot, type ProcessBinaryInfo, type ProcessSnapshot } from './process/index.js';
 import { constants as fsConstants, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SERVER_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
 export type { MachineReport };
@@ -351,10 +351,60 @@ export function runtimeTerminalChecks(input: {
   return checks;
 }
 
+function formatRssMiB(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 10 || mib === 0 || Number.isInteger(mib)) return `${Math.round(mib)} MiB`;
+  return `${mib.toFixed(1)} MiB`;
+}
+
+function canonicalPath(path: string): string {
+  try { return realpathSync(path); } catch { return resolve(path); }
+}
+
+export interface InspectedTaskHost {
+  pid: number;
+  taskId?: string;
+  rssBytes: number;
+  treeMode: boolean;
+}
+
+/** Summarizes running `riffet-task` hosts for one state directory. */
+export function evaluateTaskHostsCheck(hosts: readonly InspectedTaskHost[]): DoctorCheck | undefined {
+  if (!hosts.length) return undefined;
+  const totalRssBytes = hosts.reduce((sum, host) => sum + host.rssBytes, 0);
+  const treeScoped = hosts.filter(host => host.treeMode).length;
+  const parts = [`${hosts.length} running`, `total ${formatRssMiB(totalRssBytes)} RSS`];
+  if (treeScoped > 0) parts.push(`${treeScoped} tree-scoped`);
+  return {
+    id: 'process:task-hosts',
+    label: 'riffet-task hosts',
+    status: 'ok',
+    detail: parts.join(' · '),
+  };
+}
+
+/** Inspects live `riffet-task` hosts belonging to `stateDir`. */
+export async function taskHostsCheck(stateDir: string, sample?: ProcessSnapshot): Promise<DoctorCheck[]> {
+  const table = sample ?? await snapshot();
+  if (!table) return [];
+  const hosts = await listRiffetTaskHosts(table);
+  const targetStateDir = canonicalPath(stateDir);
+  const matching = hosts.filter(host => canonicalPath(host.stateDir) === targetStateDir);
+  if (!matching.length) return [];
+  const check = evaluateTaskHostsCheck(matching.map(host => ({
+    pid: host.pid,
+    taskId: host.taskId,
+    rssBytes: host.rssBytes,
+    treeMode: host.treeMode,
+  })));
+  return check ? [check] : [];
+}
+
 /** Process observation and task-host check for the Runtime section, including source-checkout staleness. */
 export function runtimeProcessCheck(input: {
   processReady: boolean;
   info?: ProcessBinaryInfo;
+  taskHostBuildHash?: string;
   platform?: NodeJS.Platform;
 }): DoctorCheck {
   const info = input.info ?? processBinaryInfo();
@@ -383,6 +433,17 @@ export function runtimeProcessCheck(input: {
       status: 'warn',
       detail: `${parts.join(', ')} (stale: crates/riffet-process/ changed since this binary was built)`,
       fix: 'Run pnpm build:process to rebuild riffet-process from the updated source.',
+    };
+  }
+  const addonHash = info.buildHash?.trim().toLowerCase() || undefined;
+  const hostHash = input.taskHostBuildHash?.trim().toLowerCase() || undefined;
+  if (addonHash && hostHash && addonHash !== hostHash) {
+    return {
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      detail: `${parts.join(', ')} (addon and task host build hash mismatch: ${addonHash.slice(0, 12)} vs ${hostHash.slice(0, 12)})`,
+      fix: 'Reinstall Riffet or run pnpm build:process so the native addon and riffet-task are built from the same source.',
     };
   }
   return {
@@ -420,15 +481,22 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const core = await backendChecks(input.settings);
   const processInfo = processBinaryInfo();
   const processReady = processInfo.nativeAvailable && (await probe(process.pid)).kind === 'found';
-  const processCheck = runtimeProcessCheck({ processReady, info: processInfo });
+  const taskHostVersion = processInfo.taskHostInstalled ? probeTaskHostVersion() : undefined;
+  const processCheck = runtimeProcessCheck({
+    processReady,
+    info: processInfo,
+    ...(taskHostVersion?.buildHash ? { taskHostBuildHash: taskHostVersion.buildHash } : {}),
+  });
   const terminalChecks = runtimeTerminalChecks({
     machine: input.machine,
     hasLegacyTmuxSocket: existsSync(join(input.stateDir, 'tmux.sock')),
   });
+  const processTable = await snapshot();
+  const taskHostChecks = processTable ? await taskHostsCheck(input.stateDir, processTable) : [];
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...terminalChecks] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, ...terminalChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: inWsl() ? 'Install and sign in to an Agent CLI inside this WSL distribution.' : 'Install and sign in to at least one of the CLIs above.' }],

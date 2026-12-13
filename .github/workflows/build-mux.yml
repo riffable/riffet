@@ -9,7 +9,9 @@ on:
     branches: ['**']
     paths: &mux-paths
       - 'crates/riffet-mux/**'
+      - 'crates/riffet-proc-core/**'
       - 'crates/riffet-process/**'
+      - 'scripts/native-build-lib.mjs'
       - 'scripts/build-process.mjs'
       - '.github/workflows/build-mux.yml'
   pull_request:
@@ -164,8 +166,9 @@ jobs:
               apk add --no-cache nodejs-dev nodejs musl-dev gcc
               mkdir /build
               cd /build
-              mkdir -p scripts crates/riffet-process
-              cp /src/scripts/build-process.mjs scripts/
+              mkdir -p scripts crates/riffet-process crates/riffet-proc-core
+              cp /src/scripts/native-build-lib.mjs /src/scripts/build-process.mjs scripts/
+              cp -r /src/crates/riffet-proc-core/Cargo.toml /src/crates/riffet-proc-core/src /build/crates/riffet-proc-core/
               cd /src/crates/riffet-process
               cp -r Cargo.* src build.rs binding.c port.c smoke.cjs /build/crates/riffet-process/
               cd /build
@@ -218,6 +221,7 @@ jobs:
           done
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
             "$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}" version || "$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}" --version
+            "$RUNNER_TEMP/out/riffet-task-${{ matrix.platform }}" version --json | jq -e '.buildHash | test("^[0-9a-f]{64}$")' >/dev/null
           fi
 
       - name: Verify Linux static musl binaries (zero missing dylibs + glibc & alpine containers)
@@ -244,6 +248,7 @@ jobs:
           glibc_max="$({ readelf --version-info "$node_addon" 2>/dev/null | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' || true; } | sort -Vu | tail -n 1)"
           echo "GLIBC max version for $(basename "$node_addon"): ${glibc_max:-none}"
           "$bin" version || "$bin" --version
+          "$task_bin" version --json | jq -e '.buildHash | test("^[0-9a-f]{64}$")' >/dev/null
           docker run --rm -v "$RUNNER_TEMP/out:/mux:ro" debian:bookworm-slim sh -c "/mux/riffet-mux-${{ matrix.platform }} version || /mux/riffet-mux-${{ matrix.platform }} --version"
           docker run --rm -v "$RUNNER_TEMP/out:/mux:ro" alpine:3.21 sh -c "/mux/riffet-mux-${{ matrix.platform }} version || /mux/riffet-mux-${{ matrix.platform }} --version"
           for image in debian:bookworm-slim alpine:3.21; do

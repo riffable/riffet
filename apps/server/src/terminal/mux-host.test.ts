@@ -482,4 +482,70 @@ describe('riffet-mux binary framing & native CellGrid contract', () => {
       ['search', { needle: 'err', maxMatches: 100 }],
     ]);
   });
+
+  it('threads daemonStart, childStart, cgroupMemoryBytes, and cgroupOomKills through paneProcessSnapshot', async () => {
+    const scopedClient = {
+      isClosed: false,
+      requestJson: vi.fn(async () => ({
+        terminalId: 'term-scoped',
+        daemonPid: 5001,
+        daemonStart: 'v1:linux:boot-1:pid:[4026531836]:1000',
+        childPid: 5002,
+        childStart: 'v1:linux:boot-1:pid:[4026531836]:1005',
+        cols: 80,
+        rows: 24,
+        cgroupEvents: '26:999',
+        cgroupMemoryBytes: 67_108_864,
+        cgroupOomKills: 0,
+      })),
+    } as unknown as MuxSessionClient;
+    const malformedClient = {
+      isClosed: false,
+      requestJson: vi.fn(async () => ({
+        terminalId: 'term-invalid',
+        daemonPid: 5101,
+        daemonStart: '   ',
+        childPid: 5102,
+        childStart: '',
+        cols: 80,
+        rows: 24,
+        cgroupMemoryBytes: -1,
+        cgroupOomKills: Number.NaN,
+      })),
+    } as unknown as MuxSessionClient;
+
+    const runtime = new Map<string, TerminalRuntime>([
+      ['term-scoped', { mux: scopedClient } as unknown as TerminalRuntime],
+      ['term-invalid', { mux: malformedClient } as unknown as TerminalRuntime],
+    ]);
+    const host = new MuxHost({
+      stateDir: '/tmp',
+      socketDirectory: '/tmp',
+      runtime,
+      getTerminalIds: () => new Map([
+        ['term-scoped', { id: 'term-scoped', host: 'mux', state: 'running' } as never],
+        ['term-invalid', { id: 'term-invalid', host: 'mux', state: 'running' } as never],
+      ]),
+    });
+
+    const snap = await host.paneProcessSnapshot();
+    expect(snap.missingIds).toEqual([]);
+    expect(snap.panes).toEqual([
+      {
+        terminalId: 'term-scoped',
+        pid: 5002,
+        daemonPid: 5001,
+        daemonStart: 'v1:linux:boot-1:pid:[4026531836]:1000',
+        childStart: 'v1:linux:boot-1:pid:[4026531836]:1005',
+        cgroupEvents: '26:999',
+        cgroupMemoryBytes: 67_108_864,
+        cgroupOomKills: 0,
+      },
+      {
+        terminalId: 'term-invalid',
+        pid: 5102,
+        daemonPid: 5101,
+      },
+    ]);
+  });
 });

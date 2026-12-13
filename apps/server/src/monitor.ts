@@ -201,11 +201,17 @@ export class ServiceMonitor {
     if (!table || (requireComplete && !table.complete)) return undefined;
     const { rows, children } = table;
     const daemons = await listWorkbenchAppServers(appServerCredentialDirs(), table).catch(() => []);
-    const panes = new Map(tmux.panes.map(pane => [pane.pid, pane.terminalId]));
+    const panes = new Map<number, string>();
     const owned = new Map<number, OwnedProcess>();
     const muxParents = new Set<number>();
-    for (const { pid, daemonPid } of tmux.panes) {
-      if (daemonPid && rows.get(pid)?.ppid === daemonPid) muxParents.add(daemonPid);
+    for (const pane of tmux.panes) {
+      const { pid, daemonPid, terminalId, childStart, daemonStart } = pane;
+      const paneRow = rows.get(pid);
+      if (childStart && paneRow && paneRow.start !== childStart) continue;
+      panes.set(pid, terminalId);
+      const daemonRow = daemonPid ? rows.get(daemonPid) : undefined;
+      if (daemonStart && daemonRow && daemonRow.start !== daemonStart) continue;
+      if (daemonPid && daemonRow && paneRow?.ppid === daemonPid) muxParents.add(daemonPid);
     }
     const visit = (root: number, rootKind: ServiceProcess['kind'], session?: Pick<ServiceProcess, 'sessionId' | 'sessionTitle' | 'backendId'>) => {
       const pending: Array<[number, string | undefined]> = [[root, undefined]];
@@ -244,8 +250,13 @@ export class ServiceMonitor {
     visit(process.pid, 'server');
     if (tmux.serverPid) visit(tmux.serverPid, 'tmux');
     // A Mux daemon can outlive the server that started it.
-    for (const { pid, daemonPid } of tmux.panes) {
-      if (daemonPid && muxParents.has(daemonPid) && rows.get(pid)?.ppid === daemonPid) visit(pid, 'agent');
+    for (const pane of tmux.panes) {
+      const { pid, daemonPid, childStart, daemonStart } = pane;
+      const paneRow = rows.get(pid);
+      if (childStart && paneRow && paneRow.start !== childStart) continue;
+      const daemonRow = daemonPid ? rows.get(daemonPid) : undefined;
+      if (daemonStart && daemonRow && daemonRow.start !== daemonStart) continue;
+      if (daemonPid && muxParents.has(daemonPid) && paneRow?.ppid === daemonPid) visit(pid, 'agent');
     }
     return owned;
   }

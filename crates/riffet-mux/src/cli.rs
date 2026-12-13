@@ -198,7 +198,7 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
          \x20 riffet-mux version\n\
-         \x20 riffet-mux serve --socket <sockPath> --state-dir <stateDir> --terminal-id <id> [--dead-retention-ms 300000] [--uncreated-ttl-ms 30000] [--no-detach]\n\
+         \x20 riffet-mux serve --socket <sockPath> --state-dir <stateDir> --terminal-id <id> [--dead-retention-ms 300000] [--uncreated-ttl-ms 30000] [--cgroup-root <dir>] [--no-detach]\n\
          \x20 riffet-mux pty-stdio <shell> <cols> <rows>  (fd 3: cols, rows as u16le)\n\
          \x20 riffet-mux list --socket-dir <dir>\n\
          \x20 riffet-mux capture --socket <sockPath> [--scrollback N] [--styled]\n\
@@ -217,6 +217,7 @@ fn cmd_serve(args: &[String]) -> i32 {
     let mut dead_retention_ms: u64 = 300_000;
     let mut uncreated_ttl_ms: u64 = 30_000;
     let mut detach_stdio = true;
+    let mut cgroup_root: Option<PathBuf> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -253,6 +254,10 @@ fn cmd_serve(args: &[String]) -> i32 {
                 }
                 i += 2;
             }
+            "--cgroup-root" if i + 1 < args.len() => {
+                cgroup_root = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
             "--no-detach" => {
                 detach_stdio = false;
                 i += 1;
@@ -278,6 +283,7 @@ fn cmd_serve(args: &[String]) -> i32 {
         dead_retention_ms,
         uncreated_ttl_ms,
         detach_stdio,
+        cgroup_root,
     };
     if let Err(e) = run_serve(cfg) {
         eprintln!("serve error: {}", e);

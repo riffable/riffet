@@ -14,6 +14,7 @@ import {
   type MuxSurfaceFramePayload,
 } from './mux-surface.js';
 import { AppError } from '../errors.js';
+import { delegatedCgroupRoot } from '../process/cgroup.js';
 import { terminalAppearanceTone } from './appearance.js';
 import { normalizeTerminalKeys } from './key-names.js';
 import { muxExecutable } from './mux-bin.js';
@@ -61,7 +62,9 @@ export interface MuxStatus {
   terminalId?: string;
   paneId?: string;
   daemonPid?: number;
+  daemonStart?: string;
   childPid?: number;
+  childStart?: string;
   cols: number;
   rows: number;
   alive?: boolean;
@@ -84,6 +87,20 @@ export interface MuxStatus {
   passwordInput?: boolean;
   progress?: TerminalProgress | null;
   meta?: Record<string, string>;
+  cgroupEvents?: string;
+  cgroupMemoryBytes?: number;
+  cgroupOomKills?: number;
+}
+
+export interface MuxPaneProcess {
+  terminalId: string;
+  pid: number;
+  daemonPid?: number;
+  daemonStart?: string;
+  childStart?: string;
+  cgroupEvents?: string;
+  cgroupMemoryBytes?: number;
+  cgroupOomKills?: number;
 }
 
 export interface MuxSubscribeResult {
@@ -294,18 +311,23 @@ export class MuxHost {
       throw new AppError('MUX_MISSING', 'riffet-mux binary is not installed or not executable', 503);
     }
     const sockPath = this.socketPath(options.terminalId);
+    const cgroupRoot = await delegatedCgroupRoot('RIFFET_TERMINAL_CGROUP_ROOT');
     const { pid: daemonPid } = await spawnMuxDaemon({
       bin,
       socketPath: sockPath,
       stateDir: this.deps.stateDir,
       terminalId: options.terminalId,
       deadRetentionMs: TERMINAL_BUDGET.muxDeadRetentionMs,
+      ...(cgroupRoot ? { cgroupRoot } : {}),
     });
 
     let client: MuxSessionClient | undefined;
     try {
       client = await this.connect(options.terminalId, {}, 5_000, daemonPid);
       const agent = isAgentTerminal(options.kind);
+      const childEnv: Record<string, string> = { ...(options.env ?? {}) };
+      delete childEnv.RIFFET_TERMINAL_CGROUP_ROOT;
+      delete childEnv.RIFFET_TASK_CGROUP_ROOT;
       const created = await client.requestJson<{ paneId?: string; pid?: number; childPid?: number }>('create', {
         terminalId: options.terminalId,
         command: options.command,
@@ -313,7 +335,7 @@ export class MuxHost {
         cwd: options.cwd,
         cols: options.cols,
         rows: options.rows,
-        env: options.env ?? {},
+        env: childEnv,
         ...(options.secretEnv && Object.keys(options.secretEnv).length ? { secretEnv: options.secretEnv } : {}),
         ...(options.appearance ? {
           appearance: {
@@ -927,9 +949,9 @@ export class MuxHost {
    * Probes every non-exited `mux` terminal: returns live `{ terminalId, pid }` entries plus `missingIds`
    * for terminals confirmed absent (socket gone) or dead. Transient timeouts leave a terminal unknown.
    */
-  async paneProcessSnapshot(timeoutMs = 2_000): Promise<{ panes: Array<{ terminalId: string; pid: number; daemonPid?: number }>; missingIds: string[] }> {
+  async paneProcessSnapshot(timeoutMs = 2_000): Promise<{ panes: MuxPaneProcess[]; missingIds: string[] }> {
     const muxTerminals = [...this.deps.getTerminalIds().values()].filter(t => t.host === 'mux' && t.state !== 'exited');
-    const panes: Array<{ terminalId: string; pid: number; daemonPid?: number }> = [];
+    const panes: MuxPaneProcess[] = [];
     const missingIds: string[] = [];
     await Promise.all(muxTerminals.map(async terminal => {
       try {
@@ -940,7 +962,31 @@ export class MuxHost {
           return;
         }
         if (st.childPid && st.childPid > 0) {
-          panes.push({ terminalId: terminal.id, pid: st.childPid, ...(st.daemonPid ? { daemonPid: st.daemonPid } : {}) });
+          const daemonStart = typeof st.daemonStart === 'string' && st.daemonStart.trim()
+            ? st.daemonStart.trim()
+            : undefined;
+          const childStart = typeof st.childStart === 'string' && st.childStart.trim()
+            ? st.childStart.trim()
+            : undefined;
+          const cgroupEvents = typeof st.cgroupEvents === 'string' && st.cgroupEvents.trim()
+            ? st.cgroupEvents.trim()
+            : undefined;
+          const cgroupMemoryBytes = typeof st.cgroupMemoryBytes === 'number' && Number.isFinite(st.cgroupMemoryBytes) && st.cgroupMemoryBytes >= 0
+            ? st.cgroupMemoryBytes
+            : undefined;
+          const cgroupOomKills = typeof st.cgroupOomKills === 'number' && Number.isFinite(st.cgroupOomKills) && st.cgroupOomKills >= 0
+            ? st.cgroupOomKills
+            : undefined;
+          panes.push({
+            terminalId: terminal.id,
+            pid: st.childPid,
+            ...(st.daemonPid ? { daemonPid: st.daemonPid } : {}),
+            ...(daemonStart ? { daemonStart } : {}),
+            ...(childStart ? { childStart } : {}),
+            ...(cgroupEvents ? { cgroupEvents } : {}),
+            ...(cgroupMemoryBytes !== undefined ? { cgroupMemoryBytes } : {}),
+            ...(cgroupOomKills !== undefined ? { cgroupOomKills } : {}),
+          });
         }
       } catch (error) {
         if (muxTargetMissing(error)) {
@@ -952,7 +998,7 @@ export class MuxHost {
   }
 
   /** Lists `{ terminalId, pid }` for every live `mux` terminal hosted by this service. */
-  async paneProcesses(timeoutMs = 2_000): Promise<Array<{ terminalId: string; pid: number; daemonPid?: number }>> {
+  async paneProcesses(timeoutMs = 2_000): Promise<MuxPaneProcess[]> {
     return (await this.paneProcessSnapshot(timeoutMs)).panes;
   }
 

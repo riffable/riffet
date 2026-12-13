@@ -1,91 +1,26 @@
 #!/usr/bin/env node
 // Build the Node-API binding and the task host from the same Rust sources.
-import { createHash } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { computeCrateTreeHash, readMeta, resolveCargoBin, writeMetaAtomic } from './native-build-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const CRATE_DIR = join(ROOT, 'crates/riffet-process');
 const FIXED_HASH_FILES = ['Cargo.toml', 'Cargo.lock', 'build.rs', 'binding.c', 'port.c'];
+const PROC_CORE_FIXED_HASH_FILES = ['Cargo.toml'];
 
-function collectSourceFiles(dir, baseDir, outFiles) {
-  if (!existsSync(dir)) return;
-  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectSourceFiles(full, baseDir, outFiles);
-    } else if (entry.isFile()) {
-      outFiles.push(relative(baseDir, full).replaceAll('\\', '/'));
-    }
-  }
+function processHashSpecs(crateDir = CRATE_DIR) {
+  return [
+    { dir: crateDir, fixedFiles: FIXED_HASH_FILES, subdirs: ['src'] },
+    { dir: join(crateDir, '..', 'riffet-proc-core'), fixedFiles: PROC_CORE_FIXED_HASH_FILES, subdirs: ['src'], prefix: '../riffet-proc-core/' },
+  ];
 }
 
 /** Deterministic SHA-256 over every file that affects the native process addon and task host. */
 export function computeProcessSourceHash(crateDir = CRATE_DIR) {
-  const files = [];
-  for (const fixed of FIXED_HASH_FILES) {
-    if (existsSync(join(crateDir, fixed))) files.push(fixed);
-  }
-  collectSourceFiles(join(crateDir, 'src'), crateDir, files);
-  files.sort();
-  const hash = createHash('sha256');
-  for (const rel of files) {
-    hash.update(rel);
-    hash.update('\0');
-    hash.update(readFileSync(join(crateDir, rel)));
-    hash.update('\0');
-  }
-  return hash.digest('hex');
-}
-
-function isExecutable(candidate) {
-  if (!candidate || !existsSync(candidate)) return false;
-  try {
-    accessSync(candidate, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Resolves `cargo` from PATH or `~/.cargo/bin/cargo` (for shells that have not sourced `~/.cargo/env`). */
-function resolveCargoBin() {
-  try {
-    const res = spawnSync('cargo', ['--version'], { stdio: 'ignore', timeout: 3_000 });
-    if (res.status === 0) return { bin: 'cargo' };
-  } catch { /* fall through */ }
-  const fallbackDir = join(homedir(), '.cargo', 'bin');
-  const fallbackBin = join(fallbackDir, 'cargo');
-  if (isExecutable(fallbackBin)) {
-    try {
-      const res = spawnSync(fallbackBin, ['--version'], { stdio: 'ignore', timeout: 3_000 });
-      if (res.status === 0) return { bin: fallbackBin, extraPathDir: fallbackDir };
-    } catch { /* ignore */ }
-  }
-  return undefined;
-}
-
-function readMeta(metaPath) {
-  try {
-    return JSON.parse(readFileSync(metaPath, 'utf8'));
-  } catch {
-    return undefined;
-  }
-}
-
-function writeMetaAtomic(metaPath, payload, tempSuffix) {
-  const tmp = `${metaPath}${tempSuffix}`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`);
-    renameSync(tmp, metaPath);
-  } catch (error) {
-    rmSync(tmp, { force: true });
-    throw error;
-  }
+  return computeCrateTreeHash(processHashSpecs(crateDir));
 }
 
 function printHelp() {

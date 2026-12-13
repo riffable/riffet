@@ -25,6 +25,7 @@ pub struct PtySpawnSpec<'a> {
     pub rows: u16,
     pub cell_width_px: u32,
     pub cell_height_px: u32,
+    pub cgroup_join_fd: Option<RawFd>,
 }
 
 /// Platform-agnostic interface for a spawned pseudo-terminal child process.
@@ -324,6 +325,25 @@ impl UnixPty {
                     if libc::chdir(c.as_ptr()) != 0 {
                         write_err_and_exit(err_pipe[1]);
                     }
+                }
+
+                if let Some(join_fd) = spec.cgroup_join_fd {
+                    let zero: [u8; 1] = [b'0'];
+                    let written = libc::write(join_fd, zero.as_ptr().cast(), 1);
+                    if written != 1 {
+                        if written < 0 {
+                            write_err_and_exit(err_pipe[1]);
+                        }
+                        let err: i32 = libc::EIO;
+                        let bytes = err.to_ne_bytes();
+                        let _ = libc::write(
+                            err_pipe[1],
+                            bytes.as_ptr() as *const libc::c_void,
+                            bytes.len(),
+                        );
+                        libc::_exit(126);
+                    }
+                    libc::close(join_fd);
                 }
 
                 libc::execve(program_c.as_ptr(), argv_ptrs.as_ptr(), envp_ptrs.as_ptr());
