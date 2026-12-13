@@ -369,8 +369,14 @@ class SessionStore(
 
     val loadingHistory: StateFlow<Boolean> = Projection(core.state) { it.loadingHistory }
 
+    /** True while a newer-history page (`loadNewer`) is being fetched for the open conversation. */
+    val loadingNewerHistory: StateFlow<Boolean> = Projection(core.state) { it.loadingNewerHistory }
+
     /** Set when an older page failed; reaching the top stops retrying until [retryHistory]. */
     val historyError: StateFlow<String?> = Projection(core.state) { it.historyError }
+
+    /** Set when a newer page failed; reaching the bottom stops retrying until [retryNewerHistory]. */
+    val newerHistoryError: StateFlow<String?> = Projection(core.state) { it.newerHistoryError }
 
     private val timelines: TimelineCache? = timelineCache
 
@@ -461,6 +467,11 @@ class SessionStore(
     /** Sync v3: back to the newest rows after paging or jumping away from them. */
     fun jumpToLatest() {
         sync.jumpToLatest()
+    }
+
+    /** Sync v3: reports which end of the resident window the reader is nearer to, guiding eviction. */
+    fun setReaderAtEnd(atEnd: Boolean) {
+        sync.setReaderAtEnd(atEnd)
     }
 
     /** [toolCallId]'s subagent lane, streamed while collected. */
@@ -1107,6 +1118,11 @@ class SessionStore(
         if (core.value.connection is RiffetConnectionState.Failed) retry() else loadOlder()
     }
 
+    fun retryNewerHistory() {
+        core.update { it.copy(newerHistoryError = null) }
+        if (core.value.connection is RiffetConnectionState.Failed) retry() else loadNewer()
+    }
+
     /**
      * Fetches the page before the oldest event of [toolCallId]'s transcript and prepends it.
      *
@@ -1117,8 +1133,20 @@ class SessionStore(
      */
     fun loadOlderSubagent(toolCallId: String) = sync.loadOlderLane(toolCallId)
 
-    /** Clears the child paging failure so the reader may retry the top of the page. */
-    fun clearSubagentError() = sync.clearLaneError()
+    /** Fetches the page after the newest held event of [toolCallId]'s lane while away from its tail. */
+    fun loadNewerSubagent(toolCallId: String) = sync.loadNewerLane(toolCallId)
+
+    /** Returns [toolCallId]'s lane to its newest rows after bottom eviction. */
+    fun jumpToLatestSubagent(toolCallId: String) = sync.jumpToLatestLane(toolCallId)
+
+    /** Reports which end of [toolCallId]'s window the reader is nearer to, guiding eviction. */
+    fun setSubagentReaderAtEnd(toolCallId: String, atEnd: Boolean) = sync.setLaneReaderAtEnd(toolCallId, atEnd)
+
+    /** Clears the child paging failure so the reader may retry the top or bottom of the page. */
+    fun clearSubagentError() = sync.clearLaneError(null)
+
+    /** Clears paging errors on [toolCallId]'s child lane specifically. */
+    fun clearSubagentError(toolCallId: String) = sync.clearLaneError(toolCallId)
 
     /* --------------------------------------------------------------------------------------- */
     /* Composer: upload, send, queue, retry, answer                                             */

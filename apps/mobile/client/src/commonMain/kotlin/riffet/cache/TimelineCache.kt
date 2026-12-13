@@ -441,7 +441,7 @@ class TimelineCache(
         return CachedTimeline(read, rows, sizes)
     }
 
-    /** Keep the newest rows in the window. A save can supply known wire sizes.
+    /** Keep the newest whole-`pos` groups in the window. A save can supply known wire sizes.
      * On load, return those sizes in row order without encoding every line twice. */
     private fun capped(
         ordered: List<TimelineRow>,
@@ -450,15 +450,34 @@ class TimelineCache(
         measured: MutableList<Int>? = null,
     ): List<TimelineRow> {
         var bytes = 0L
+        var rows = 0
+        var hasPlaced = false
         var first = ordered.size
-        for (position in ordered.indices.reversed()) {
-            val row = ordered[position]
-            val size = known?.get(row.key) ?: (lines.length(row) - LINE_FRAME)
-            bytes += size + LINE_FRAME
-            if (first < ordered.size && bytes > window.bytes) break
-            first = position
-            measured?.add(size)
-            if (ordered.size - first >= window.rows) break
+        var end = ordered.size
+        while (end > 0) {
+            val pos = ordered[end - 1].pos
+            var start = end
+            var groupBytes = 0L
+            val groupSizes = if (measured != null) ArrayList<Int>() else null
+            while (start > 0 && ordered[start - 1].pos == pos) {
+                start -= 1
+                val row = ordered[start]
+                val size = known?.get(row.key) ?: (lines.length(row) - LINE_FRAME)
+                groupBytes += size + LINE_FRAME
+                groupSizes?.add(size)
+            }
+            val groupRows = end - start
+            val groupIsPlaced = pos < riffet.core.PENDING_ROW_POS
+            // Keep at least one placed `pos` group when placed rows exist so the stored window retains its paging anchor.
+            val overBudget = rows + groupRows > window.rows || bytes + groupBytes > window.bytes
+            if (first < ordered.size && overBudget && (hasPlaced || !groupIsPlaced)) break
+            rows += groupRows
+            bytes += groupBytes
+            if (groupIsPlaced) hasPlaced = true
+            first = start
+            if (groupSizes != null) measured!!.addAll(groupSizes)
+            end = start
+            if (rows >= window.rows && hasPlaced) break
         }
         measured?.reverse()
         return ordered.subList(first, ordered.size)
@@ -611,8 +630,10 @@ private fun replay(text: String, source: Sequence<String> = text.lineSequence(),
     return Replay(rows.values.toList().inPositionOrder(), lines, ops, clean, id)
 }
 
+private val ROW_POSITION_ORDER = compareBy<TimelineRow> { it.pos }.thenBy { it.event.createdAt }.thenBy { it.key }
+
 private fun List<TimelineRow>.inPositionOrder(): List<TimelineRow> =
-    if ((1 until size).all { this[it - 1].pos <= this[it].pos }) this else sortedBy { it.pos }
+    if ((1 until size).all { ROW_POSITION_ORDER.compare(this[it - 1], this[it]) <= 0 }) this else sortedWith(ROW_POSITION_ORDER)
 
 /** Log lines by row key: the ones read from the log ([known], without their newline), others encoded once asked for. */
 private class Lines(private val known: Map<String, String> = emptyMap()) {

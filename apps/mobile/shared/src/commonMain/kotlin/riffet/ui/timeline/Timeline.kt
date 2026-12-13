@@ -42,9 +42,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.graphics.Color
@@ -64,6 +66,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import riffet.core.PENDING_ROW_POS
 import riffet.core.ReasoningChannel
 import riffet.core.TimelineItem
 import riffet.core.timelineItemTime
@@ -135,6 +138,22 @@ internal fun Timeline(
     /** Whether the list follows the tail; hoisted so the host can offer 回到最新 and resume on send. */
     follow: TimelineFollow = remember { TimelineFollow() },
     viewportHeld: Boolean = false,
+    /** Older rows exist above the resident window. */
+    hasOlderHistory: Boolean = false,
+    /** Newer rows exist below the resident window (window evicted bottom or jumped to an older turn). */
+    hasNewerHistory: Boolean = false,
+    /** True while a newer-history page (`onReachBottom`) is in flight. */
+    loadingNewerHistory: Boolean = false,
+    /** Called when the reader approaches the bottom of a window with [hasNewerHistory]. */
+    onReachBottom: (() -> Unit)? = null,
+    /** Re-arms [onReachBottom] when newer-paging state changes while still near the bottom. */
+    reachBottomKey: Any? = null,
+    /** Reports which end of the resident window the reader is nearer to, guiding over-budget eviction. */
+    onReaderAtEndChanged: ((Boolean) -> Unit)? = null,
+    /** Loads the window around a row `pos` when a [focus] target lies outside the resident window. */
+    onJumpToPos: ((Long) -> Unit)? = null,
+    /** Called once [focus] finishes landing (and flashing) so the host can clear transient jump state. */
+    onFocusSettled: ((TimelineFocusTarget) -> Unit)? = null,
 ) {
     riffet.ui.page.TraceLifecycle("timeline")
     val openedSession = LocalSessionReferenceStore.current?.openSession?.collectAsState()?.value
@@ -160,12 +179,24 @@ internal fun Timeline(
     WarmTranscriptViewport(state) { entries }
     val reachTop by rememberUpdatedState(onReachTop)
     val reachKey by rememberUpdatedState(reachTopKey)
+    val reachBottom by rememberUpdatedState(onReachBottom)
+    val reachBottomState by rememberUpdatedState(reachBottomKey)
+    val hasOlderNow by rememberUpdatedState(hasOlderHistory)
+    val hasNewerNow by rememberUpdatedState(hasNewerHistory)
+    val loadingNewerNow by rememberUpdatedState(loadingNewerHistory)
+    val readerAtEndCallback by rememberUpdatedState(onReaderAtEndChanged)
+    val jumpToPosNow by rememberUpdatedState(onJumpToPos)
+    val focusSettledNow by rememberUpdatedState(onFocusSettled)
     val toggleProcess by rememberUpdatedState(onToggleProcess)
     // Rows animate out and move only for a moment after the reader folds or unfolds a turn: at any
     // other time (streaming, following) nothing may slide underneath them.
     val scope = rememberCoroutineScope()
     var folding by remember { mutableStateOf(false) }
     val foldReset = remember { arrayOfNulls<Job>(1) }
+    // Fallback scroll anchor preservation runs in LazyColumn's `Modifier.layout` (pre-measure, zero
+    // composition side effects). When the first visible item's key still exists in `layout.entries`,
+    // Compose's own `LazyListScrollPosition` handles index shift natively without disrupting drags.
+    val anchorTracker = remember(state) { ScrollAnchorTracker() }
     val foldByReader: (TimelineRow.Process) -> Unit = remember(motion, reduced) {
         { row ->
             // Every toggle is launched on its own and always applied; only the end of the window is
@@ -208,34 +239,57 @@ internal fun Timeline(
 
     LaunchedEffect(focus, focusFadeMillis, motion) {
         val target = focus ?: return@LaunchedEffect
-        // The wait starts once the transcript has rows: a slow load is not a missing message.
-        snapshotFlow { entries.isNotEmpty() }.first { it }
-        var unfolded = false
-        val located = withTimeoutOrNull(FOCUS_WAIT_MILLIS) {
-            snapshotFlow { entries }.mapNotNull { current ->
-                val exact = current.indexOfFirst { entry ->
-                    entrySequence(entry) == target.sequence ||
-                        (entry is TimelineEntry.ToolRun && entry.items.any { it.event.sequence == target.sequence })
-                }
-                if (exact >= 0) return@mapNotNull exact
-                // A tool call inside a folded turn has no entry until the turn is unfolded; once.
-                if (!unfolded) {
-                    val header = current.firstOrNull { entry ->
-                        entry is TimelineEntry.ProcessHeader && !entry.open && entry.row.items.any { it.event.sequence == target.sequence }
-                    } as TimelineEntry.ProcessHeader?
-                    if (header != null) {
-                        unfolded = true
-                        toggleProcess(header.row)
+        anchorTracker.focusLanding = true
+        val index = try {
+            // The wait starts once the transcript has rows: a slow load is not a missing message.
+            snapshotFlow { entries.isNotEmpty() }.first { it }
+            var unfolded = false
+            var jumped = false
+            val located = withTimeoutOrNull(FOCUS_WAIT_MILLIS) {
+                snapshotFlow { entries }.mapNotNull { current ->
+                    val exact = current.indexOfFirst { entry ->
+                        entrySequence(entry) == target.sequence ||
+                            (entry is TimelineEntry.ToolRun && entry.items.any { it.event.sequence == target.sequence })
                     }
-                }
-                null
-            }.first()
-        } ?: entries.indexOfLast { (entrySequence(it) ?: Long.MAX_VALUE) <= target.sequence }.takeIf { it >= 0 }
-        val index = located ?: return@LaunchedEffect
-        // Whatever arrives next must not pull the reader away from what they came to see.
-        follow.following = false
-        state.scrollToItem(index)
-        flashRow(entries.getOrNull(index)?.key)
+                    if (exact >= 0) return@mapNotNull exact
+                    // A tool call inside a folded turn has no entry until the turn is unfolded; once.
+                    if (!unfolded) {
+                        val header = current.firstOrNull { entry ->
+                            entry is TimelineEntry.ProcessHeader && !entry.open && entry.row.items.any { it.event.sequence == target.sequence }
+                        } as TimelineEntry.ProcessHeader?
+                        if (header != null) {
+                            unfolded = true
+                            toggleProcess(header.row)
+                            return@mapNotNull null
+                        }
+                    }
+                    // A search hit or outline turn outside the resident window asks Sync v3 for `around`.
+                    if (!jumped && jumpToPosNow != null) {
+                        val firstSeq = current.firstNotNullOfOrNull { entrySequence(it)?.takeIf { seq -> seq < PENDING_ROW_POS } }
+                        val lastSeq = current.asReversed().firstNotNullOfOrNull { entrySequence(it)?.takeIf { seq -> seq < PENDING_ROW_POS } }
+                        val outsideBefore = firstSeq != null && target.sequence < firstSeq && hasOlderNow
+                        val outsideAfter = lastSeq != null && target.sequence > lastSeq && hasNewerNow
+                        if (outsideBefore || outsideAfter) {
+                            jumped = true
+                            jumpToPosNow?.invoke(target.sequence)
+                        }
+                    }
+                    null
+                }.first()
+            } ?: entries.indexOfLast { (entrySequence(it) ?: Long.MAX_VALUE) <= target.sequence }.takeIf { it >= 0 }
+            val resolved = located ?: return@LaunchedEffect
+            // Whatever arrives next must not pull the reader away from what they came to see.
+            follow.following = false
+            state.scrollToItem(resolved)
+            resolved
+        } finally {
+            anchorTracker.focusLanding = false
+        }
+        try {
+            flashRow(entries.getOrNull(index)?.key)
+        } finally {
+            focusSettledNow?.invoke(target)
+        }
     }
 
     val pin = remember { TailPin() }
@@ -307,33 +361,65 @@ internal fun Timeline(
         val wanted = if (height <= view / 2) info.beforeContentPadding + (view - height) / 2 else info.beforeContentPadding + view / 4
         state.scrollBy(top - wanted)
     }
-    LaunchedEffect(state) {
-        // Only the reader's *own* gesture changes the intent to follow. Deriving it from
-        // `canScrollForward` alone would be wrong in both directions: content arriving grows the
-        // list and would look like a scroll, and a list too short to scroll reports "at the end"
-        // without anyone having asked to be there.
-        // A drag interaction excludes the list's own jumps and animated catch-up.
-        snapshotFlow { Triple(readerDragging, state.canScrollForward, pin.animating) }
-            .collect { (dragging, canScrollForward, ownScroll) ->
+    LaunchedEffect(state, follow, layout.entries) {
+        val delta = anchorTracker.pendingDelta
+        if (delta == 0f) return@LaunchedEffect
+        withFrameNanos { }
+        anchorTracker.pendingDelta = 0f
+        if (!follow.following && !readerDragging) state.dispatchRawDelta(delta)
+    }
+    LaunchedEffect(state, follow) {
+        // Only the reader's *own* gesture changes the intent to follow. Reaching the bottom of an
+        // evicted older window (`hasNewerNow == true`) is NOT the live tail: keep `following = false`
+        // so `onReachBottom` pages newer rows in seamlessly until the true live end is reached.
+        snapshotFlow { Triple(readerDragging, state.canScrollForward || hasNewerNow, pin.animating) }
+            .collect { (dragging, awayFromLiveEnd, ownScroll) ->
                 if (dragging && !ownScroll) {
-                    if (canScrollForward || !state.canScrollBackward) follow.following = false
+                    if (awayFromLiveEnd || !state.canScrollBackward) follow.following = false
                     else follow.resume()
                 }
             }
     }
-    LaunchedEffect(state) {
+    LaunchedEffect(state, follow) {
+        // Tell the sliding window which end the reader is nearer to, so over-budget eviction always
+        // drops rows from the far end and never yanks rows out from under the reader.
+        snapshotFlow {
+            val measured = entries.isNotEmpty() && state.layoutInfo.visibleItemsInfo.isNotEmpty()
+            follow.following || (measured && state.rowsBelowViewport() <= state.rowsAboveViewport())
+        }.collect { atEnd -> readerAtEndCallback?.invoke(atEnd) }
+    }
+    LaunchedEffect(state, follow) {
         // Read older pages only after the reader leaves the tail. A short collapsed transcript can
         // fit on screen even with a full window; paging it while following would evict the newest rows.
         // The size re-arms after a page lands and the host's [reachTopKey] after request state moves.
         snapshotFlow {
             // Before the first measure both `canScroll*` read false, which would pass for "fits on screen".
             val measured = entries.isNotEmpty() && state.layoutInfo.visibleItemsInfo.isNotEmpty()
+            val viewport = state.layoutInfo.viewportSize.height
             val near = measured && !follow.following && (
-                state.rowsAboveViewport() <= TOP_PREFETCH_SCREENS * state.layoutInfo.viewportSize.height ||
+                state.firstVisibleItemIndex <= TOP_PREFETCH_ITEMS ||
+                    state.rowsAboveViewport() <= TOP_PREFETCH_SCREENS * viewport ||
                     (!state.canScrollBackward && !state.canScrollForward)
                 )
             Triple(near, entries.size, reachKey)
         }.collect { (near, _, _) -> if (near) reachTop?.invoke() }
+    }
+    LaunchedEffect(state, follow) {
+        // While away from the live head (`hasNewerHistory`) and not already jumping back to live
+        // (`!follow.following`), scrolling down toward the end of the resident window loads newer pages.
+        snapshotFlow {
+            val info = state.layoutInfo
+            val visible = info.visibleItemsInfo
+            val measured = entries.isNotEmpty() && visible.isNotEmpty()
+            val lastVisibleIdx = visible.lastOrNull()?.index ?: 0
+            val remaining = (info.totalItemsCount - 1 - lastVisibleIdx).coerceAtLeast(0)
+            val near = measured && !follow.following && hasNewerNow && !loadingNewerNow && (
+                remaining <= BOTTOM_PREFETCH_ITEMS ||
+                    state.rowsBelowViewport() <= BOTTOM_PREFETCH_SCREENS * info.viewportSize.height ||
+                    !state.canScrollForward
+                )
+            Triple(near, entries.size, reachBottomState)
+        }.collect { (near, _, _) -> if (near) reachBottom?.invoke() }
     }
     LaunchedEffect(Unit) {
         snapshotFlow { entries.isNotEmpty() }.first { it }
@@ -350,8 +436,10 @@ internal fun Timeline(
         if (!follow.following && seenTail != null && tail != seenTail) follow.unread = true
         seenTail = tail
     }
-    // Keyed on `following` too: resuming (the button, a send) goes back to the tail at once.
-    LaunchedEffect(tail, selecting, follow.following) {
+    // Keyed on `following` and `hasNewerHistory` too: when jumping back from an older evicted window,
+    // wait for the latest window to land (`!hasNewerHistory`) instead of scrolling to the stale window's
+    // bottom and clearing `pin.resuming` prematurely.
+    LaunchedEffect(tail, selecting, follow.following, hasNewerHistory) {
         if (!follow.following) {
             pin.wasFollowing = false
             pin.resuming = false
@@ -363,7 +451,7 @@ internal fun Timeline(
             pin.wasFollowing = true
             pin.resuming = true
         }
-        if (selecting || entries.isEmpty()) return@LaunchedEffect
+        if (selecting || entries.isEmpty() || hasNewerHistory) return@LaunchedEffect
         // Jump to the last entry, then to its end: a long answer is taller than the screen, and
         // its newest line — not its first — is what the reader is waiting for. `scrollBy` clamps
         // at the end of the content, so the large delta only means "all the way". A reader's drag
@@ -396,12 +484,12 @@ internal fun Timeline(
     // right back, a frame behind the change. A resume's travel, a selection and the reader's own
     // scroll or fling are left alone.
     val holding by rememberUpdatedState(selecting)
-    LaunchedEffect(state) {
+    LaunchedEffect(state, follow) {
         snapshotFlow {
             Triple(
                 state.layoutInfo.viewportSize.height,
                 state.canScrollForward,
-                follow.following && !holding && !foldingNow && !pin.animating && !state.isScrollInProgress && !readerDragging && entries.isNotEmpty(),
+                follow.following && !hasNewerNow && !holding && !foldingNow && !pin.animating && !state.isScrollInProgress && !readerDragging && entries.isNotEmpty(),
             )
         }.collect { (_, overhang, ready) ->
             // A block opening under the reader's finger grows downward from its header, which stays put:
@@ -438,7 +526,58 @@ internal fun Timeline(
     CompositionLocalProvider(LocalListSettled provides settled) {
     LazyColumn(
         state = state,
-        modifier = modifier.riffetMaterialSource(key = follow, enabled = riffet.ui.page.pageShowsGlass).nestedScroll(nestedDrag)
+        modifier = modifier
+            .layout { measurable, constraints ->
+                if (layout.entries !== anchorTracker.lastEntries) {
+                    Snapshot.withoutReadObservation {
+                        val prev = anchorTracker.lastEntries
+                        val next = layout.entries
+                        anchorTracker.lastEntries = next
+                        if (!follow.following && !foldingNow && !anchorTracker.focusLanding && find == null && prev.isNotEmpty() && next.isNotEmpty()) {
+                            val visible = state.layoutInfo.visibleItemsInfo
+                            if (visible.isNotEmpty()) {
+                                val firstIdx = state.firstVisibleItemIndex
+                                val anchorItem = visible.firstOrNull { it.index == firstIdx } ?: visible.first()
+                                if (next.none { it.key == anchorItem.key }) {
+                                    val nextIndexByKey = HashMap<String, Int>(next.size * 2)
+                                    val nextIndexByItem = HashMap<String, Int>(next.size * 2)
+                                    next.forEachIndexed { idx, entry ->
+                                        nextIndexByKey[entry.key] = idx
+                                        for (itemKey in entry.anchorItemKeys()) nextIndexByItem.putIfAbsent(itemKey, idx)
+                                    }
+                                    var restored = false
+                                    for (item in visible) {
+                                        if (item.index < anchorItem.index) continue
+                                        val keyStr = item.key as? String ?: continue
+                                        val matched = nextIndexByKey[keyStr] ?: run {
+                                            val prevEntry = prev.getOrNull(item.index)?.takeIf { it.key == keyStr }
+                                                ?: prev.firstOrNull { it.key == keyStr }
+                                            prevEntry?.anchorItemKeys()?.firstNotNullOfOrNull { nextIndexByItem[it] }
+                                        }
+                                        if (matched != null) {
+                                            if (item.offset <= 0) {
+                                                state.requestScrollToItem(matched, (-item.offset).coerceAtLeast(0))
+                                                anchorTracker.pendingDelta = 0f
+                                            } else {
+                                                state.requestScrollToItem(matched, 0)
+                                                anchorTracker.pendingDelta = -item.offset.toFloat()
+                                            }
+                                            restored = true
+                                            break
+                                        }
+                                    }
+                                    if (!restored && firstIdx > 0) {
+                                        state.requestScrollToItem(firstIdx.coerceAtMost(next.lastIndex), state.firstVisibleItemScrollOffset)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            }
+            .riffetMaterialSource(key = follow, enabled = riffet.ui.page.pageShowsGlass).nestedScroll(nestedDrag)
             .pointerInput(nestedDrag) { with(nestedDrag) { clearOnRelease() } }
             .onPlaced { listPlace[0] = it },
         // Every tail state clears the composer's edge by the same small amount. A larger
@@ -452,11 +591,11 @@ internal fun Timeline(
             key = { it.key },
             contentType = { it.contentType },
         ) { entry ->
-            // A row that arrives — streamed, unfolded, or an older page — fades in; the rows on
-            // screen when the list first lays out do not. With 新内容淡入 off only an unfolding
-            // turn's rows do. No placement animation, so streamed rows never slide around
-            // underneath the reader; only the reader's own fold or unfold (`folding`) moves rows.
-            val itemModifier = if (fadeIn || entry is TimelineEntry.ProcessChild || entry is TimelineEntry.ToolRun) {
+            // Fade-in applies only to live rows arriving at the tail while following, or to a turn
+            // the reader explicitly unfolds. History pages (`loadOlder` / `loadNewer`) and jumps paint
+            // immediately at full opacity so scrolling through long history never flashes blank white.
+            val allowFadeIn = folding || (fadeIn && follow.following && !hasNewerHistory && !pin.resuming)
+            val itemModifier = if (allowFadeIn) {
                 Modifier.animateItem(
                     fadeInSpec = tween(fadeMillis, easing = motion.Standard),
                     placementSpec = if (folding && !reduced) motion.spatial<IntOffset>() else null,
@@ -503,6 +642,13 @@ private class TailPin {
     var wasFollowing = true
     var resuming = false
     var animating by mutableStateOf(false)
+}
+
+/** Tracks the previous layout's entry list so fallback scroll re-anchoring runs before measure. */
+private class ScrollAnchorTracker {
+    var lastEntries: List<TimelineEntry> = emptyList()
+    var pendingDelta: Float = 0f
+    var focusLanding: Boolean = false
 }
 
 /**
@@ -592,18 +738,36 @@ private fun TimelineEntry.live(): Boolean = when (this) {
 /** A scroll offset beyond any row: the list's measure clamps it to the end of the content. */
 private const val PAST_THE_END = 1_000_000
 
-/** How far above the viewport (in viewports) the oldest loaded row may be before older history is read. */
+/** How far above/below the viewport (in viewports or entry count) paging prefetches the next page. */
 private const val TOP_PREFETCH_SCREENS = 2
+private const val BOTTOM_PREFETCH_SCREENS = 2
+private const val TOP_PREFETCH_ITEMS = 6
+private const val BOTTOM_PREFETCH_ITEMS = 6
 
 /**
- * Pixels between the top of the viewport and the oldest loaded row, estimated with the average
- * height of the rows on screen: the rows above are not measured.
+ * Pixels between the top of the viewport and the oldest loaded row, estimated with the capped
+ * average height of the rows on screen (capping prevents a single multi-screen Markdown answer
+ * from exaggerating the distance above by 5-10x and suppressing top prefetch).
  */
 private fun LazyListState.rowsAboveViewport(): Float {
     val visible = layoutInfo.visibleItemsInfo
     if (visible.isEmpty()) return 0f
-    val average = visible.sumOf { it.size }.toFloat() / visible.size
+    val viewport = layoutInfo.viewportSize.height.coerceAtLeast(1)
+    val average = (visible.sumOf { it.size }.toFloat() / visible.size).coerceAtMost(viewport * 0.75f)
     return firstVisibleItemIndex * average + firstVisibleItemScrollOffset
+}
+
+/** Estimated pixels between the bottom of the viewport and the newest loaded row. */
+private fun LazyListState.rowsBelowViewport(): Float {
+    val info = layoutInfo
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty()) return 0f
+    val viewport = info.viewportSize.height.coerceAtLeast(1)
+    val last = visible.last()
+    val remaining = (info.totalItemsCount - 1 - last.index).coerceAtLeast(0)
+    val overhang = (last.offset + last.size - info.viewportEndOffset).coerceAtLeast(0)
+    val average = (visible.sumOf { it.size }.toFloat() / visible.size).coerceAtMost(viewport * 0.75f)
+    return remaining * average + overhang
 }
 
 /** A message the transcript brings into view once; [token] tells a repeated request apart. */
@@ -648,8 +812,8 @@ private fun TimelineEntry.marksFind(key: String): Boolean {
         (item is TimelineItem.Thought && item.channel == ReasoningChannel.NARRATION)
 }
 
-/** How long a focus waits for its message to be on screen before settling for the nearest one. */
-private const val FOCUS_WAIT_MILLIS = 2_500L
+/** How long a focus waits for its message (or an `around` history page) before settling for the nearest one. */
+private const val FOCUS_WAIT_MILLIS = 5_000L
 
 /** The event an entry starts at; a footer has none of its own. */
 private fun entrySequence(entry: TimelineEntry): Long? = when (entry) {

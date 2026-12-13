@@ -259,6 +259,7 @@ internal class TranscriptRefresh(private val collectJobs: Boolean = false) {
     var jobs = emptyList<NativeJob>()
         private set
     private var previousItems = emptyList<TimelineItem>()
+    private var previousByKey = emptyMap<String, TimelineItem>()
     private var previousCriticalRows = emptyMap<String, Any>()
     private var previousTranscriptRevision = 0L
     private var previouslyAwayFromLatest = false
@@ -266,6 +267,7 @@ internal class TranscriptRefresh(private val collectJobs: Boolean = false) {
 
     fun clearRows() {
         previousItems = emptyList()
+        previousByKey = emptyMap()
         previousCriticalRows = emptyMap()
         previousStopping = emptySet()
         jobs = emptyList()
@@ -288,18 +290,22 @@ internal class TranscriptRefresh(private val collectJobs: Boolean = false) {
                 previousItems.lastOrNull()?.event?.sequence ?: Long.MAX_VALUE
             } else Long.MAX_VALUE
             val criticalRows = HashMap<String, Any>()
+            val nextByKey = HashMap<String, TimelineItem>(items.size * 2)
             val jobsByCall = if (collectJobs) LinkedHashMap<String, NativeJob>() else null
             items.forEachIndexed { index, item ->
+                nextByKey[item.key] = item
                 val job = (item as? TimelineItem.Tool)?.job
                 if (jobsByCall != null && job != null) jobsByCall.getOrPut(job.toolCallId) { job }
                 val old = previousCriticalRows[item.key]
-                val value = if (item === previousItems.getOrNull(index)) old else criticalRowValue(item)
+                val sameInstance = item === previousItems.getOrNull(index) || item === previousByKey[item.key]
+                val value = if (sameInstance) old else criticalRowValue(item)
                 if (value != old && (old != null || item.event.sequence in historyStart..historyEnd)) critical = true
                 if (value != null) criticalRows[item.key] = value
             }
             if (!critical && !requested && previousCriticalRows.keys.any { it !in criticalRows }) critical = true
             jobs = jobsByCall?.values?.toList().orEmpty()
             previousItems = items
+            previousByKey = nextByKey
             previousCriticalRows = criticalRows
         }
         if (critical) criticalRevision++
@@ -387,6 +393,12 @@ data class SubagentPresentation(
     val error: String? = null,
     val criticalRefreshRevision: Long = 0,
     val requestedRefreshRevision: Long = 0,
+    /** Newer rows exist beyond the child's resident window (`SessionStore.loadNewerSubagent`). */
+    val hasAfter: Boolean = false,
+    val loadingOlder: Boolean = false,
+    val loadingNewer: Boolean = false,
+    val olderError: String? = null,
+    val newerError: String? = null,
 )
 
 /**
@@ -438,7 +450,7 @@ fun subagentPresentation(
             val running = transcript?.running == true || activeFromLive
             val grouping = updateTimelineGrouping(previous, lane.items, running)
             val problem = transcript?.status?.takeIf { it in problemChildTurns } to lane.error
-            refresh.update(grouping.items, lane.transcriptRevision, stopping = stopping, criticalStateChanged = problem != previousProblem)
+            refresh.update(grouping.items, lane.transcriptRevision, hasNewerHistory = lane.hasAfter, stopping = stopping, criticalStateChanged = problem != previousProblem)
             previous = grouping
             previousProblem = problem
             prepare(grouping)
@@ -446,6 +458,11 @@ fun subagentPresentation(
                 toolCallId, transcript, info, lane.items, grouping, running, lane.loaded, lane.hasBefore, lane.error,
                 criticalRefreshRevision = refresh.criticalRevision,
                 requestedRefreshRevision = refresh.requestedRevision,
+                hasAfter = lane.hasAfter,
+                loadingOlder = lane.loadingOlder,
+                loadingNewer = lane.loadingNewer,
+                olderError = lane.olderError,
+                newerError = lane.newerError,
             ))
         }
     }.flowOn(context)

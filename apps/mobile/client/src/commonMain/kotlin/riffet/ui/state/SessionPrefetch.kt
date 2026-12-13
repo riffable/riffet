@@ -80,7 +80,7 @@ internal class SessionPrefetch(
                     delta -> {
                         target.install(stored.meta.generation, stored.rows, stored.meta.hasBefore, sizes = stored.sizes)
                         target.drain()
-                        target.apply(changes.rows, changes.deletes.orEmpty())
+                        target.apply(changes.rows, changes.deletes.orEmpty(), seq = changes.to ?: changes.headSeq)
                         val (changed, deleted) = target.drain()
                         TimelineSnapshot(session.id, MAIN_LANE, changes.generation, changes.to ?: changes.headSeq, target.hasBefore, target.list, changed, deleted, activity = stamp, sizes = target.sizes())
                     }

@@ -281,10 +281,46 @@ fun buildTimelineGrouping(
     val rows = mutableListOf<TimelineRow>()
     val rowOfItem = IntArray(items.size)
     val rowFirstItem = ArrayList<Int>()
+    val usedProcessKeys = HashSet<String>()
     var groupStart = -1
     var groupTurnKey = ""
     var groupLastIndex = -1
     var lastTurnKey = ""
+
+    fun processBlockKey(first: Int): String {
+        val firstItem = items[first]
+        val laneTurn = firstItem.event.turn?.takeIf { it.isNotEmpty() }
+        val base = if (laneTurn != null) {
+            // Key the first process block of a server-folded turn by its lane turn (matching web's
+            // `turn-process:${laneTurn}`), and any later segment by the same-turn separator right
+            // before it, so paging older rows into a split turn never changes the block's key or
+            // breaks Compose LazyColumn scroll anchoring and fold state.
+            var separator: String? = null
+            var probe = first - 1
+            while (probe >= 0 && items[probe].event.turn == laneTurn) {
+                val earlier = items[probe]
+                val isOpeningPrompt = earlier is TimelineItem.User &&
+                    earlier.run?.isSteer() != true &&
+                    (probe == 0 || items[probe - 1].event.turn != laneTurn)
+                val earlierRow = rows[rowOfItem[probe]]
+                if (!isOpeningPrompt && earlierRow !is TimelineRow.Process) {
+                    separator = earlier.key
+                    break
+                }
+                probe -= 1
+            }
+            if (separator != null) "turn-process:$laneTurn:after:$separator" else "turn-process:$laneTurn"
+        } else {
+            "process:${firstItem.key}"
+        }
+        if (usedProcessKeys.add(base)) return base
+        var suffix = 1
+        while (true) {
+            val candidate = "$base#$suffix"
+            if (usedProcessKeys.add(candidate)) return candidate
+            suffix += 1
+        }
+    }
 
     fun addRow(row: TimelineRow, first: Int, last: Int) {
         for (index in first..last) rowOfItem[index] = rows.size
@@ -298,8 +334,18 @@ fun buildTimelineGrouping(
         groupStart = -1
         addRow(
             processRow(
-                items, first, groupLastIndex, groupTurnKey, activeTurns, turnKeys, analysis.lastIndexByTurn, processingTurn,
-                groupTurnKey in interruptedTurns, groupTurnKey in outcomeUnknownTurns, groupTurnKey in finalAnswerIndexByTurn,
+                key = processBlockKey(first),
+                items = items,
+                first = first,
+                last = groupLastIndex,
+                turnKey = groupTurnKey,
+                activeTurns = activeTurns,
+                turnKeys = turnKeys,
+                lastIndexByTurn = analysis.lastIndexByTurn,
+                processingTurn = processingTurn,
+                interrupted = groupTurnKey in interruptedTurns,
+                outcomeUnknown = groupTurnKey in outcomeUnknownTurns,
+                hasFinalAnswer = groupTurnKey in finalAnswerIndexByTurn,
                 beforeSteer = groupLastIndex < (lastSteerIndexByTurn[groupTurnKey] ?: -1),
                 followedByAnswer = followedByAnswer(groupLastIndex, groupTurnKey),
             ),
@@ -431,6 +477,7 @@ private fun latestAnswerText(items: List<TimelineItem>, turnKeys: List<String>, 
 
 /** One turn's process block over `items[first..last]`; shared by the full grouping and the patch. */
 private fun processRow(
+    key: String,
     items: List<TimelineItem>,
     first: Int,
     last: Int,
@@ -474,8 +521,10 @@ private fun processRow(
     }
     val held = interrupted || outcomeUnknown || beforeSteer
     val hasIncompleteTools = grouped.any { it is TimelineItem.Tool && toolItemLiveness(it, stale = !running).incomplete }
+    val firstTimed = grouped.firstOrNull { it !is TimelineItem.Activity } ?: grouped.first()
+    val lastTimed = grouped.lastOrNull { it !is TimelineItem.Activity } ?: grouped.last()
     return TimelineRow.Process(
-        key = "process:${grouped.first().key}",
+        key = key,
         turnKey = turnKey,
         items = grouped,
         running = running,
@@ -484,8 +533,8 @@ private fun processRow(
         endsTurn = ends,
         toolCount = grouped.count { isToolRunItem(it) },
         issueCount = issueCount,
-        startedAt = timelineItemTime(grouped.first { it !is TimelineItem.Activity }),
-        endedAt = timelineItemTime(grouped.last { it !is TimelineItem.Activity }),
+        startedAt = timelineItemTime(firstTimed),
+        endedAt = timelineItemTime(lastTimed),
         answerText = answerText,
         // Interrupted, outcome-unknown and steered-after work stays expanded; only a confirmed stop labels "已停止".
         interrupted = held,
@@ -556,8 +605,15 @@ fun updateTimelineGrouping(
             // `interrupted` folds in the turn's stop, an unknown outcome and a later steer; any of
             // them keeps it true here, and a stop that ends the turn keeps `stopped` too.
             is TimelineRow.Process -> processRow(
-                items, first, last, row.turnKey,
-                previous.activeTurns, previous.turnKeys, previous.lastIndexByTurn, previous.processingTurn,
+                key = row.key,
+                items = items,
+                first = first,
+                last = last,
+                turnKey = row.turnKey,
+                activeTurns = previous.activeTurns,
+                turnKeys = previous.turnKeys,
+                lastIndexByTurn = previous.lastIndexByTurn,
+                processingTurn = previous.processingTurn,
                 interrupted = row.stopped,
                 outcomeUnknown = row.interrupted && !row.stopped,
                 hasFinalAnswer = row.turnKey in previous.finalAnswerTurns,

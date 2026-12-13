@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +49,7 @@ import riffet.ui.timeline.resolveFileMention
 import riffet.ui.timeline.conversationFiles
 import riffet.ui.focus.blurOnTap
 import riffet.ui.timeline.Timeline
+import riffet.ui.timeline.TimelineFollow
 import riffet.ui.timeline.TimelineRhythm
 import riffet.ui.timeline.layoutTimeline
 import riffet.ui.timeline.TimelineLayout
@@ -98,7 +100,7 @@ internal fun SubagentScreen(
         subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown)
     }
     val feed = key(stream) { stream.collectAsState(initial = null) }
-    val listState = rememberLazyListState()
+    val listState = key(target.toolCallId) { rememberLazyListState() }
     val page by rememberScrollSnapshot(
         listState = listState,
         scopeKey = stream,
@@ -106,6 +108,8 @@ internal fun SubagentScreen(
         publishWhileScrolling = { shown, next ->
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
                 shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
+                shown?.loadingOlder != next?.loadingOlder || shown?.loadingNewer != next?.loadingNewer ||
+                shown?.olderError != next?.olderError || shown?.newerError != next?.newerError ||
                 (shown?.items.isNullOrEmpty() && !next?.items.isNullOrEmpty())
         },
     )
@@ -116,6 +120,7 @@ internal fun SubagentScreen(
     val anotherLaneLoading = loadingLane != null && loadingLane != target.toolCallId
     val error by store.subagentError.collectAsState()
     val folds = remember(target.toolCallId) { ProcessFolds() }
+    val follow = remember(target.toolCallId) { TimelineFollow() }
     // Keyed by the child: opening another subagent must not inherit this one's folds or scroll.
     val previous = remember(target.toolCallId) { PreviousTimeline() }
     val items = page?.items.orEmpty()
@@ -131,14 +136,18 @@ internal fun SubagentScreen(
     }
     val subtitle = listOfNotNull(type, stateLabel).joinToString(" · ").ifEmpty { null }
     val entering = !riffet.ui.page.LocalPageContentReady.current
+    val hasOlderHistory = page?.hasBefore == true
+    val hasNewerHistory = page?.hasAfter == true
+    val loadingOlderHistory = page?.loadingOlder == true
+    val loadingNewerHistory = page?.loadingNewer == true
     val grouping = page?.grouping.takeUnless { entering }
     // The gaps are baked into the entries, so a new 会话间距 lays the transcript out again.
     val spacing = TimelineRhythm.scale
-    val layout = remember(grouping, entering, folds, folds.version, spacing) {
+    val layout = remember(grouping, entering, folds, folds.version, spacing, hasOlderHistory) {
         if (entering) previous.layout ?: TimelineLayout(emptyList(), IntArray(0))
         else {
             val rows = grouping?.rows.orEmpty()
-            layoutTimeline(rows, previous.layout, folds::isOpen).also { previous.layout = it }
+            layoutTimeline(rows, previous.layout, folds::isOpen, hasOlderHistory = hasOlderHistory).also { previous.layout = it }
         }
     }
 
@@ -199,9 +208,16 @@ internal fun SubagentScreen(
                         root = project?.cwd,
                         onOpenFile = { path, line -> onOpenFile?.invoke(path, line) },
                         listState = listState,
-                        // The child pages its own lane the way the parent pages the main one.
-                        onReachTop = { if (page?.hasBefore == true && !anotherLaneLoading) store.loadOlderSubagent(target.toolCallId) },
-                        reachTopKey = listOf(anotherLaneLoading, page?.hasBefore, items.firstOrNull()?.key, page?.requestedRefreshRevision),
+                        // The child pages its own lane bidirectionally the way the parent pages the main one.
+                        onReachTop = { if (hasOlderHistory && !anotherLaneLoading) store.loadOlderSubagent(target.toolCallId) },
+                        reachTopKey = listOf(anotherLaneLoading, loadingOlderHistory, hasOlderHistory, items.firstOrNull()?.key, page?.requestedRefreshRevision),
+                        follow = follow,
+                        hasOlderHistory = hasOlderHistory,
+                        hasNewerHistory = hasNewerHistory,
+                        loadingNewerHistory = loadingNewerHistory,
+                        onReachBottom = { if (hasNewerHistory && !loadingNewerHistory) store.loadNewerSubagent(target.toolCallId) },
+                        reachBottomKey = listOf(loadingNewerHistory, hasNewerHistory, items.lastOrNull()?.key, page?.requestedRefreshRevision),
+                        onReaderAtEndChanged = { atEnd -> store.setSubagentReaderAtEnd(target.toolCallId, atEnd) },
                     )
                     streamError != null -> TranscriptMessage(
                         modifier = Modifier.fillMaxSize().padding(chromePadding),
@@ -217,19 +233,43 @@ internal fun SubagentScreen(
                     }
                     else -> Box(Modifier.fillMaxSize().padding(chromePadding)) { EmptySubagent() }
                 }
-                val pillError = error ?: streamError.takeIf { items.isNotEmpty() }
-                HistoryPill(
-                    error = pillError,
-                    onRetry = {
-                        if (error != null) {
-                            store.clearSubagentError()
-                            store.loadOlderSubagent(target.toolCallId)
-                        } else {
-                            retryNonce++
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = chromePadding.calculateTopPadding() + 8.dp),
-                )
+                val olderError = page?.olderError ?: error
+                val newerError = page?.newerError
+                val pillError = olderError ?: newerError ?: streamError.takeIf { items.isNotEmpty() }
+                if (!entering) {
+                    HistoryPill(
+                        error = pillError,
+                        onRetry = {
+                            when {
+                                olderError != null -> {
+                                    store.clearSubagentError(target.toolCallId)
+                                    store.loadOlderSubagent(target.toolCallId)
+                                }
+                                newerError != null -> {
+                                    store.clearSubagentError(target.toolCallId)
+                                    store.loadNewerSubagent(target.toolCallId)
+                                }
+                                else -> retryNonce++
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = chromePadding.calculateTopPadding() + 8.dp),
+                        loading = loadingOlderHistory || loadingNewerHistory,
+                    )
+                    val awayFromTail by remember(follow, listState, hasNewerHistory) {
+                        derivedStateOf { (!follow.following && listState.canScrollForward) || hasNewerHistory }
+                    }
+                    if (items.isNotEmpty()) {
+                        JumpToLatest(
+                            visible = awayFromTail,
+                            unread = follow.unread,
+                            onClick = {
+                                store.jumpToLatestSubagent(target.toolCallId)
+                                follow.resume()
+                            },
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(chromePadding).padding(end = 8.dp, bottom = 8.dp),
+                        )
+                    }
+                }
             }
         }
     }

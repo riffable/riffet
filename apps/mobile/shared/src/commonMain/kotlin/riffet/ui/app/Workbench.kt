@@ -605,18 +605,20 @@ internal fun Workbench(
                 val child = inlineSubagent.takeIf { panes?.detailsDocked == true && open != null }
                 if (child != null && open != null) {
                     val back = { inlineSubagent = null }
-                    SubagentScreen(
-                        store = store, target = child, project = list.projects.firstOrNull { it.id == open.projectId },
-                        onBack = back, onReturnToSession = back, api = api,
-                        onOpenFile = { path, line ->
-                            navigation.fileTarget = FileTarget(path, line)
-                            navigation.panel = ProjectPanel.FILES
-                        },
-                        onOpenVisualization = { path ->
-                            navigation.fileTarget = FileTarget(path, null, visualization = true)
-                            navigation.panel = ProjectPanel.FILES
-                        },
-                    )
+                    androidx.compose.runtime.key(child.toolCallId) {
+                        SubagentScreen(
+                            store = store, target = child, project = list.projects.firstOrNull { it.id == open.projectId },
+                            onBack = back, onReturnToSession = back, api = api,
+                            onOpenFile = { path, line ->
+                                navigation.fileTarget = FileTarget(path, line)
+                                navigation.panel = ProjectPanel.FILES
+                            },
+                            onOpenVisualization = { path ->
+                                navigation.fileTarget = FileTarget(path, null, visualization = true)
+                                navigation.panel = ProjectPanel.FILES
+                            },
+                        )
+                    }
                 } else if (open != null) {
                     SessionDetailsPane(
                         store = store,

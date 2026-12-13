@@ -737,6 +737,7 @@ class SessionSyncTest {
             val pageEntered = CompletableDeferred<Unit>()
             val releasePage = java.util.concurrent.CountDownLatch(1)
             val dials = java.util.concurrent.atomic.AtomicInteger()
+            val latestCalls = java.util.concurrent.atomic.AtomicInteger()
             val server = serve { request ->
                 when {
                     request.path.endsWith("/sync") -> if (dials.incrementAndGet() == 1) {
@@ -751,6 +752,10 @@ class SessionSyncTest {
                         releasePage.await()
                         json("""{"generation":"g1","rows":[${row("z", 0, 1)}],"hasBefore":false,"hasAfter":true}""")
                     }
+                    request.query["before"] == "9007199254740991" -> {
+                        latestCalls.incrementAndGet()
+                        json("""{"generation":"g1","rows":[${row("d", 4, 4)},${row("e", 5, 5)},${row("f", 6, 6)}],"hasBefore":true,"hasAfter":false}""")
+                    }
                     else -> json("""{"error":{"code":"UNEXPECTED","message":"${request.path} ${request.query}"}}""", 400)
                 }
             }
@@ -759,17 +764,22 @@ class SessionSyncTest {
             try {
                 store.select(session)
                 withTimeout(5_000) { store.timeline.first { it.lastOrNull()?.key == "e" } }
+                store.flush()
+                withTimeout(5_000) {
+                    while (cache.meta("s1")?.lastSeq != 5L) delay(20)
+                }
+
                 store.loadOlder()
                 withTimeout(5_000) { store.hasNewerHistory.first { it } }
                 assertEquals(listOf("a", "b", "c"), store.timeline.value.map { it.key }, "reopen=$reopen")
                 withTimeout(5_000) { store.loadingHistory.first { !it } }
+                // Flushing while away from the head (`hasAfter = true`) must NOT overwrite the resumable live-tail cache.
                 store.flush()
-                withTimeout(5_000) {
-                    while (cache.meta("s1")?.hasAfter != true) delay(20)
-                }
-                val stored = assertNotNull(cache.load("s1"))
-                assertTrue(stored.meta.hasAfter)
-                assertNull(stored.meta.lastSeq, "An older window must not resume at the stream's head")
+                delay(50)
+                val storedWhileAway = assertNotNull(cache.load("s1"))
+                assertFalse(storedWhileAway.meta.hasAfter, "Live-tail cache must not be overwritten by an evicted older window")
+                assertEquals(5L, storedWhileAway.meta.lastSeq)
+                assertEquals(listOf("c", "d", "e"), storedWhileAway.rows.map { it.key })
 
                 store.loadOlder()
                 withTimeout(5_000) { pageEntered.await() }
@@ -777,14 +787,10 @@ class SessionSyncTest {
                 withTimeout(5_000) { store.timeline.first { it.lastOrNull()?.key == "f" } }
                 withTimeout(5_000) { store.hasNewerHistory.first { !it } }
                 releasePage.countDown()
-                store.flush()
-                withTimeout(5_000) {
-                    while (cache.meta("s1")?.lastSeq != 6L) delay(20)
-                }
-                assertFalse(assertNotNull(cache.load("s1")).meta.hasAfter)
+                delay(50)
                 assertEquals(listOf("d", "e", "f"), store.timeline.value.map { it.key }, "reopen=$reopen")
-                assertTrue(server.dials().last().query["after"] == null, "Returning to latest needs a new snapshot")
-                assertEquals(2, dials.get(), "reopen=$reopen")
+                assertEquals(1, latestCalls.get(), "Returning to latest uses HTTP without tearing down the live stream")
+                assertEquals(1, dials.get(), "Live SSE stream stays open across jumpToLatest (reopen=$reopen)")
                 assertEquals(emptyList(), server.v2Calls())
             } finally {
                 releasePage.countDown()
@@ -1302,6 +1308,248 @@ class SessionSyncTest {
             assertEquals(listOf("user:child", "child-answer"), page.items.map { it.key })
             assertEquals("Audit parity", page.info?.title)
             assertEquals("Explore", page.info?.type)
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun bidirectionalPagingLoadsNewerAdvancesPastOversizedInclusiveRowAndPreservesWholePosGroups(): Unit = runBlocking {
+        val fromQueries = mutableListOf<String>()
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseOpen(
+                    hello("g1"),
+                    // Cap = 4: initial window holds pos 200 (2 rows sharing pos 200) and pos 300 (2 rows).
+                    snapshot(
+                        "g1", 4,
+                        row("b1", 200, 1), row("b2", 200, 2),
+                        row("c1", 300, 3), row("c2", 300, 4),
+                        hasBefore = true,
+                    ),
+                    ping,
+                )
+                request.query["before"] == "200" -> json(
+                    """{"generation":"g1","rows":[${row("a1", 100, 1)},${row("a2", 100, 2)}],"hasBefore":false,"hasAfter":true}""",
+                )
+                request.query["from"] == "200" -> {
+                    fromQueries += "200"
+                    // Simulate oversized exempt row at pos 200 stalling inclusive `from=200`.
+                    json("""{"generation":"g1","rows":[${row("b1", 200, 1)},${row("b2", 200, 2)}],"hasBefore":true,"hasAfter":true}""")
+                }
+                request.query["from"] == "201" -> {
+                    fromQueries += "201"
+                    json("""{"generation":"g1","rows":[${row("c1", 300, 3)},${row("c2", 300, 4)}],"hasBefore":true,"hasAfter":false}""")
+                }
+                else -> json("""{"error":{"code":"UNEXPECTED","message":"${request.path} ${request.query}"}}""", 400)
+            }
+        }
+        val cache = TimelineCache(InMemoryLocalFiles(), server.api.baseUrl, window = SyncWindow(rows = 4, bytes = 1_048_576))
+        val store = store(server, cache)
+        try {
+            store.select(session)
+            withTimeout(5_000) { store.timeline.first { it.size == 4 } }
+            // Reader scrolled up: loadOlder prepends pos 100 (2 rows) and evicts WHOLE pos 300 group (2 rows).
+            store.setReaderAtEnd(false)
+            store.loadOlder()
+            withTimeout(5_000) { store.hasNewerHistory.first { it } }
+            assertEquals(listOf("a1", "a2", "b1", "b2"), store.timeline.value.map { it.key })
+
+            // Reader scrolls back down: loadNewer detects inclusive stall at from=200 and advances to from=201.
+            store.setReaderAtEnd(true)
+            store.loadNewer()
+            withTimeout(5_000) { store.hasNewerHistory.first { !it } }
+            assertEquals(listOf("b1", "b2", "c1", "c2"), store.timeline.value.map { it.key })
+            assertEquals(listOf("200", "201"), fromQueries)
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun inFlightPageReconcilesConcurrentSseDeletesAndUpdatesAndFencesStaleEdge(): Unit = runBlocking {
+        val pageStarted = CompletableDeferred<Unit>()
+        val releasePage = java.util.concurrent.CountDownLatch(1)
+        val sseQueue = java.util.concurrent.LinkedBlockingQueue<Pair<String, String>>()
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseStream(
+                    sseQueue,
+                    hello("g1"),
+                    snapshot("g1", 3, row("c", 30, 3), row("d", 40, 3), hasBefore = true),
+                )
+                request.query["before"] == "30" -> {
+                    pageStarted.complete(Unit)
+                    releasePage.await()
+                    // Stale HTTP page cut before SSE seq 4..5 deleted "a" and updated "b" to seq 5.
+                    json("""{"generation":"g1","rows":[${row("a", 10, 1, "stale-deleted")},${row("b", 20, 2, "old-text")}],"hasBefore":false,"hasAfter":true}""")
+                }
+                else -> json("""{"error":{"code":"UNEXPECTED","message":"${request.path} ${request.query}"}}""", 400)
+            }
+        }
+        val cache = TimelineCache(InMemoryLocalFiles(), server.api.baseUrl, window = SyncWindow(rows = 10, bytes = 1_048_576))
+        val store = store(server, cache)
+        try {
+            store.select(session)
+            withTimeout(5_000) { store.timeline.first { it.map { row -> row.key } == listOf("c", "d") } }
+            store.setReaderAtEnd(false)
+            store.loadOlder()
+            withTimeout(5_000) { pageStarted.await() }
+            // While `before=30` is in flight, SSE deletes "a" (pos 10) and updates "b" (pos 20, seq 5).
+            sseQueue.put("rows" to """{"type":"rows","generation":"g1","from":4,"to":5,"upserts":[${row("b", 20, 5, "fresh-text")}],"deletes":["a"]}""")
+            delay(100)
+            releasePage.countDown()
+            withTimeout(5_000) { store.timeline.first { it.any { item -> item.key == "b" } } }
+            assertEquals(listOf("b", "c", "d"), store.timeline.value.map { it.key }, "Deleted row 'a' must not resurrect")
+            val updated = store.timeline.value.first { it.key == "b" } as TimelineItem.Assistant
+            assertEquals("fresh-text", updated.text, "Newer SSE version of 'b' must beat stale HTTP page")
+        } finally {
+            releasePage.countDown()
+            sseQueue.put("" to "")
+            store.clear()
+        }
+    }
+
+    @Test
+    fun readerAtTopProtectsTopRowsFromLiveEvictionAndPendingRowsNeverCauseFalseHasAfter(): Unit = runBlocking {
+        val sseQueue = java.util.concurrent.LinkedBlockingQueue<Pair<String, String>>()
+        val pendingPos = PENDING_ROW_POS
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseStream(
+                    sseQueue,
+                    hello("g1"),
+                    snapshot(
+                        "g1", 3,
+                        row("a", 10, 1), row("b", 20, 2),
+                        userRow("user:pending", pendingPos, 3, "queued-next"),
+                        hasBefore = true,
+                    ),
+                )
+                request.query["before"] == "10" -> json(
+                    """{"generation":"g1","rows":[${row("z", 5, 1)}],"hasBefore":false,"hasAfter":true}""",
+                )
+                else -> json("""{"error":{"code":"UNEXPECTED","message":"${request.path} ${request.query}"}}""", 400)
+            }
+        }
+        // Cap = 4: 2 placed + 1 pending + 1 prepended = 4 (all fit without evicting pending or setting hasAfter!).
+        val cache = TimelineCache(InMemoryLocalFiles(), server.api.baseUrl, window = SyncWindow(rows = 4, bytes = 1_048_576))
+        val store = store(server, cache)
+        try {
+            store.select(session)
+            withTimeout(5_000) { store.timeline.first { it.size == 3 } }
+            store.setReaderAtEnd(false)
+            store.loadOlder()
+            withTimeout(5_000) { store.timeline.first { it.firstOrNull()?.key == "z" } }
+            assertFalse(store.hasNewerHistory.value, "Pending row must not trigger premature bottom eviction when window fits")
+            assertEquals(listOf("z", "a", "b", "user:pending"), store.timeline.value.map { it.key })
+
+            // Live SSE adds new row "c" pushing past cap=4 while reader is at top (`readerAtEnd = false`):
+            // eviction must drop from BOTTOM (protecting "z" at top!) and flip hasNewerHistory = true.
+            sseQueue.put("rows" to """{"type":"rows","generation":"g1","from":4,"to":4,"upserts":[${row("c", 30, 4)}]}""")
+            withTimeout(5_000) { store.hasNewerHistory.first { it } }
+            assertEquals("z", store.timeline.value.first().key, "Top row under reader must survive live SSE eviction")
+        } finally {
+            sseQueue.put("" to "")
+            store.clear()
+        }
+    }
+
+    @Test
+    fun jumpToPreemptsInFlightLoadOlderAnd409DoesNotRetryOrSetHistoryError(): Unit = runBlocking {
+        val olderEntered = CompletableDeferred<Unit>()
+        val releaseOlder = java.util.concurrent.CountDownLatch(1)
+        val conflictCalls = java.util.concurrent.atomic.AtomicInteger()
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseOpen(
+                    hello("g1"),
+                    snapshot("g1", 5, row("d", 40, 4), row("e", 50, 5), hasBefore = true),
+                    ping,
+                )
+                request.query["before"] == "40" -> {
+                    olderEntered.complete(Unit)
+                    releaseOlder.await()
+                    json("""{"generation":"g1","rows":[${row("c", 30, 3)}],"hasBefore":true,"hasAfter":true}""")
+                }
+                request.query["around"] == "10" -> json(
+                    """{"generation":"g1","rows":[${row("a", 10, 1)},${row("b", 20, 2)}],"hasBefore":false,"hasAfter":true}""",
+                )
+                else -> json("""{"error":{"code":"UNEXPECTED","message":"${request.path} ${request.query}"}}""", 400)
+            }
+        }
+        val store = store(server)
+        try {
+            store.select(session)
+            withTimeout(5_000) { store.timeline.first { it.lastOrNull()?.key == "e" } }
+            store.loadOlder()
+            withTimeout(5_000) { olderEntered.await() }
+            // jumpTo must cancel the in-flight loadOlder instead of being dropped.
+            store.jumpTo(10)
+            withTimeout(5_000) { store.timeline.first { it.map { r -> r.key } == listOf("a", "b") } }
+            releaseOlder.countDown()
+            delay(50)
+            assertEquals(listOf("a", "b"), store.timeline.value.map { it.key })
+
+            // Verify 409 aborts immediately without 3x retry or error banner.
+            val server409 = serve { req ->
+                when {
+                    req.path.endsWith("/sync") -> sseOpen(hello("g1"), snapshot("g1", 1, row("x", 10, 1), hasBefore = true), ping)
+                    req.query["before"] == "10" -> {
+                        conflictCalls.incrementAndGet()
+                        json("""{"error":{"code":"SYNC_GENERATION_CHANGED","message":"rotated"}}""", 409)
+                    }
+                    else -> json("{}", 404)
+                }
+            }
+            val store409 = store(server409)
+            try {
+                store409.select(session)
+                withTimeout(5_000) { store409.timeline.first { it.singleOrNull()?.key == "x" } }
+                store409.loadOlder()
+                withTimeout(5_000) { store409.loadingHistory.first { !it } }
+                assertEquals(1, conflictCalls.get(), "409 SYNC_GENERATION_CHANGED must not retry")
+                assertNull(store409.historyError.value, "409 SYNC_GENERATION_CHANGED must not set historyError")
+            } finally {
+                store409.clear()
+            }
+        } finally {
+            releaseOlder.countDown()
+            store.clear()
+        }
+    }
+
+    @Test
+    fun helloWithTruncatedOutlineFetchesFullOutlineFromServer(): Unit = runBlocking {
+        val outlineCalls = java.util.concurrent.atomic.AtomicInteger()
+        val server = serve { request ->
+            when (request.path) {
+                "/api/v3/sessions/s1/sync" -> sseOpen(
+                    "hello" to """{"type":"hello","protocol":3,"lane":"main","generation":"g1","headSeq":2,"mode":"snapshot","session":$SESSION_JSON,"status":{"phase":"idle"},"runs":[],"activities":[],"outline":{"turnCount":3,"turns":[{"turn":"t3","turnId":"id3","startPos":300,"endPos":350,"status":"completed","at":"2026-01-01T00:02:00Z","preview":"Third","rows":2}]}}""",
+                    snapshot("g1", 2, row("r3", 300, 2)),
+                    ping,
+                )
+                "/api/v3/sessions/s1/outline" -> {
+                    outlineCalls.incrementAndGet()
+                    assertEquals("g1", request.query["generation"])
+                    json(
+                        """{"turnCount":3,"turns":[
+                            {"turn":"t1","turnId":"id1","startPos":100,"endPos":150,"status":"completed","at":"2026-01-01T00:00:00Z","preview":"First","rows":2},
+                            {"turn":"t2","turnId":"id2","startPos":200,"endPos":250,"status":"completed","at":"2026-01-01T00:01:00Z","preview":"Second","rows":2},
+                            {"turn":"t3","turnId":"id3","startPos":300,"endPos":350,"status":"completed","at":"2026-01-01T00:02:00Z","preview":"Third","rows":2}
+                        ]}""",
+                    )
+                }
+                else -> json("{}", 404)
+            }
+        }
+        val store = store(server)
+        try {
+            store.select(session)
+            val full = withTimeout(5_000) { store.outline.first { it != null && it.turns.size == 3 } }
+            assertEquals(3L, full?.turnCount)
+            assertEquals(listOf("t1", "t2", "t3"), full?.turns?.map { it.turn })
+            assertEquals(1, outlineCalls.get())
         } finally {
             store.clear()
         }

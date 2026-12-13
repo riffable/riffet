@@ -69,10 +69,11 @@ internal fun ActivityRow(item: TimelineItem.Activity) {
     val type = TimelineTheme.type
     val actions = LocalActivityActions.current
     val background = activity.kind == NativeActivityKind.BACKGROUND_TASK
+    val compaction = activity.kind == NativeActivityKind.COMPACTION
     var open by rememberSaveable(item.key) { mutableStateOf(false) }
-    // The clock only reads in a background task's open detail; the folded row shows no time.
+    // Live elapsed clock runs for active compaction rows (inline) and open background task details.
     val visibility = riffet.ui.theme.rememberVisualWorkVisibility()
-    val now = rememberTickingNow(active = activity.status.active && background && open, visible = visibility.visible)
+    val now = rememberTickingNow(active = activity.status.active && (compaction || (background && open)), visible = visibility.visible)
     val view = activityView(activity, stopping = actions?.stopping?.contains(activity.id) == true, nowMillis = now)
 
     if (activity.kind == NativeActivityKind.LOCAL_COMMAND && !activity.task?.command.isNullOrBlank()) {
@@ -96,6 +97,8 @@ internal fun ActivityRow(item: TimelineItem.Activity) {
     var confirming by remember { mutableStateOf(false) }
     val outcome = if (background) backgroundOutcome(activity) else null
     val tokens = if (background) null else compactionTokens(activity)
+    val compactionClock = if (compaction && view.running) view.stats else null
+    val clockStyle = remember(type) { type.caption.copy(fontFeatureSettings = "tnum") }
     TimelineDisclosure(
         modifier = Modifier.visualWorkVisibility(visibility),
         open = open,
@@ -113,12 +116,13 @@ internal fun ActivityRow(item: TimelineItem.Activity) {
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        // A compaction's token figures describe the row, so they travel with the title; a task's
-        // outcome is worth a word only when it is not the expected one.
-        inline = if (outcome != null || tokens != null) {
+        // A compaction's token figures or live elapsed clock describe the row, so they travel with the title;
+        // a task's outcome is worth a word only when it is not the expected one.
+        inline = if (outcome != null || tokens != null || compactionClock != null) {
             {
                 if (outcome != null) RowOutcome(outcome)
                 if (tokens != null) Text(tokens, style = type.caption, color = colors.fg3, maxLines = 1)
+                if (compactionClock != null) Text(compactionClock, style = clockStyle, color = colors.fg3, maxLines = 1)
             }
         } else null,
         // Only what is still going or can be acted on keeps the right edge.

@@ -29,7 +29,12 @@ data class SyncWindow(
             pageBytes = 512L * KIB,
         )
 
-        val PHONE = SyncWindow(rows = LANE_WINDOW_PHONE_ROWS, bytes = LANE_WINDOW_PHONE_BYTES)
+        val PHONE = SyncWindow(
+            rows = LANE_WINDOW_PHONE_ROWS,
+            bytes = LANE_WINDOW_PHONE_BYTES,
+            pageRows = 200,
+            pageBytes = 512L * KIB,
+        )
     }
 }
 

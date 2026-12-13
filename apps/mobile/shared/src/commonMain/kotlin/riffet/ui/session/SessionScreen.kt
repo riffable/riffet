@@ -93,6 +93,7 @@ import riffet.contracts.NativeContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import riffet.contracts.NativeActivityKind
 import riffet.contracts.NativeStatus
 import riffet.contracts.NativeStatusPhase
 import riffet.contracts.RunStatus
@@ -340,9 +341,12 @@ fun SessionScreen(
     val sendState by store.sendState.collectAsState()
     val interaction by store.interaction.collectAsState()
     val loadingHistory by store.loadingHistory.collectAsState()
+    val loadingNewerHistory by store.loadingNewerHistory.collectAsState()
     val historyError by store.historyError.collectAsState()
+    val newerHistoryError by store.newerHistoryError.collectAsState()
     val history by store.history.collectAsState()
     val hasNewerHistory by store.hasNewerHistory.collectAsState()
+    val outline by store.outline.collectAsState()
     val colors = LocalRiffetColors.current
 
     // A live `session` frame updates the session in place; fall back to the host's copy until then.
@@ -424,11 +428,14 @@ fun SessionScreen(
         store.find.state.map { s -> s.target?.takeIf { s.open }?.let { FindLanding(it.key, s.needle, it.nth, it.request) } }.distinctUntilChanged()
     }.collectAsState(null)
     var latestJump by remember(current.id) { mutableStateOf(0) }
+    var activeFocus by remember(current.id) { mutableStateOf(focus) }
+    var turnJumpToken by remember(current.id) { mutableStateOf(0L) }
+    LaunchedEffect(focus) { activeFocus = focus }
     // Waiting, the interaction card and errors read directly from the store. The rows and docks
     // share a snapshot, so the turn rail and footer always describe the rows that are on screen.
     val presentation = rememberScrollSnapshot(
         listState = listState,
-        scopeKey = listOf(presenter, current.id, focus, findLanding?.request, latestJump, sendState.interrupting),
+        scopeKey = listOf(presenter, current.id, activeFocus, findLanding?.request, latestJump, sendState.interrupting),
         latest = { presentationFeed.value?.takeIf { it.sessionId == current.id } },
         publishWhileScrolling = { shown, next ->
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
@@ -447,12 +454,15 @@ fun SessionScreen(
     val folds = remember(current.id) { ProcessFolds() }
     // The gaps are baked into the entries, so a new 会话间距 lays the transcript out again.
     val spacing = TimelineRhythm.scale
+    val hasOlderHistory = history?.hasMore == true
     val grouping = presentation?.grouping.takeIf { entered }
-    val layout = remember(grouping, entered, folds, folds.version, spacing) {
+    val layout = remember(grouping, entered, folds, folds.version, spacing, hasOlderHistory) {
         if (!entered) previous.layout ?: TimelineLayout(emptyList(), IntArray(0))
         else {
             val rows = grouping?.rows.orEmpty()
-            traced("riffet.timeline.layout") { layoutTimeline(rows, previous.layout, folds::isOpen) }.also { previous.layout = it }
+            traced("riffet.timeline.layout") {
+                layoutTimeline(rows, previous.layout, folds::isOpen, hasOlderHistory = hasOlderHistory)
+            }.also { previous.layout = it }
         }
     }
     val viewportKey = Triple(adaptive?.windowWidth, adaptive?.windowHeight, adaptive?.fold?.vertical)
@@ -483,9 +493,20 @@ fun SessionScreen(
         plan = stringResource(Res.string.session_turn_plan),
         image = stringResource(Res.string.session_turn_image),
     )
-    val ticks = remember(grouping, entered, layout, turnLabels) {
+    val queuedRunIds by remember(openSession, current.id) {
+        derivedStateOf {
+            openSession.value.takeIf { it.sessionId == current.id }?.queued?.mapTo(HashSet()) { it.id }.orEmpty()
+        }
+    }
+    val sessionOutline = outline?.takeIf { it.sessionId == null || it.sessionId == current.id }
+    val ticks = remember(grouping, entered, layout, turnLabels, sessionOutline, queuedRunIds, hasOlderHistory) {
         if (!entered) previous.ticks else {
-            val next = buildTurnTicks(grouping?.rows.orEmpty(), grouping?.activeTurns.orEmpty(), turnLabels).map { tick ->
+            val rows = grouping?.rows.orEmpty()
+            val active = grouping?.activeTurns.orEmpty()
+            val outlined = sessionOutline?.takeIf { it.turns.isNotEmpty() }?.let {
+                buildOutlineTurnTicks(it, rows, layout.rowStart, active, turnLabels, queuedRunIds, hasOlderHistory)
+            }?.takeIf { list -> list.isNotEmpty() && (rows.isEmpty() || list.any { it.index >= 0 }) }
+            val next = outlined ?: buildTurnTicks(rows, active, turnLabels).map { tick ->
                 tick.copy(index = layout.rowStart.getOrElse(tick.index) { tick.index })
             }
             (previous.ticks.takeIf { it == next } ?: next).also { previous.ticks = it }
@@ -494,20 +515,22 @@ fun SessionScreen(
     // `derivedStateOf`, not `remember`: the value is a function of the scroll position, so it must
     // re-evaluate as the reader scrolls. `remember(ticks, listState)` would compute it once and the
     // navigator would never move (the underlying `listState` object never changes identity).
-    // The web's `TurnRail` rules: at the tail the last turn is current, otherwise the turn whose row
-    // crosses a reading line just under the top. The top edge alone would name the previous turn
-    // whenever its answer's footer is still peeking in above the newest prompt.
+    // The web's `TurnRail` rules: at the live tail the last turn is current, otherwise the turn
+    // whose row crosses a reading line just under the top. Unloaded outline turns carry `index = -1`.
     val readingLine = with(LocalDensity.current) { 96.dp.toPx() }
-    val activeTurnIndex by remember(ticks, listState, readingLine) {
+    val activeTurnIndex by remember(ticks, listState, readingLine, hasNewerHistory) {
         derivedStateOf {
-            if (!listState.canScrollForward) return@derivedStateOf ticks.lastIndex.coerceAtLeast(0)
+            if (ticks.isEmpty()) return@derivedStateOf 0
+            if (!hasNewerHistory && !listState.canScrollForward) return@derivedStateOf ticks.lastIndex
             val info = listState.layoutInfo
             val line = minOf(readingLine, (info.viewportEndOffset - info.viewportStartOffset) * 0.2f)
             val anchor = info.visibleItemsInfo.lastOrNull { it.offset <= line }?.index ?: listState.firstVisibleItemIndex
-            ticks.indexOfLast { it.index <= anchor }.coerceAtLeast(0)
+            val hit = ticks.indexOfLast { it.index in 0..anchor }
+            if (hit >= 0) hit else ticks.indexOfFirst { it.index >= 0 }.coerceAtLeast(0)
         }
     }
-    // Compaction has its own progress row, and an open interaction says what the turn needs.
+    // Compaction has its own progress row; only fall back to the footer indicator when no running
+    // compaction activity row is currently rendered in the transcript (matches web's `showsRunningCompaction`).
     val foreground by remember(openSession, current.id) {
         derivedStateOf {
             val snapshot = openSession.value
@@ -517,9 +540,11 @@ fun SessionScreen(
     val stopping = sendState.interrupting || foreground?.phase == "stopping"
     val resumingTurn = running?.native?.standing?.status == RunStatus.RESUMING || running?.native?.stage == "resuming" || (resuming && !stopping)
     val sendingTurn = !resumingTurn && (running?.native?.standing?.status == RunStatus.SENDING || running?.native?.stage == "sending")
-    val compactingTurn = status?.activity?.compacting == true && !stopping
+    val serverCompacting = status?.activity?.compacting == true || presentation?.dock?.compacting == true
+    val timelineCompacting = remember(layout) { showsRunningCompaction(layout.entries) }
+    val compactingTurn = status?.activity?.compacting == true && !stopping && !timelineCompacting
     val workingVisible = stopping || resumingTurn || sendingTurn || compactingTurn ||
-        (presentation?.showsWorking == true && !presentation.dock.compacting && interaction == null && foreground?.phase != "attention")
+        (presentation?.showsWorking == true && !(serverCompacting && timelineCompacting) && !presentation.dock.compacting && interaction == null && foreground?.phase != "attention")
     val progressLabel = L10n.turnProgressTitle(foreground?.progress?.kind, current.agent?.let { roster.settingsLabel(it) })
     // Delegated work that outlives the turn; the presenter keeps it zero while the main agent works.
     val delegatedAgents = presentation?.delegatedAgents ?: 0
@@ -941,6 +966,7 @@ fun SessionScreen(
                     riffet.shared.PromptContextReference(kind = "session", sessionId = it.sessionId, fromRunId = it.fromRunId)
                 }.orEmpty()
                 (writeScope ?: scope).launch {
+                    activeFocus = null
                     latestJump++
                     store.jumpToLatest()
                     follow.resume()
@@ -971,9 +997,10 @@ fun SessionScreen(
                         Snapshot.withoutReadObservation {
                             if (!follow.following || sheet != null) {
                                 val index = listState.firstVisibleItemIndex
+                                val offset = listState.firstVisibleItemScrollOffset
                                 val key = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
                                 val anchor = layout.entries.indexOfFirst { it.key == key }
-                                if (anchor >= 0) listState.requestScrollToItem(anchor)
+                                if (anchor >= 0) listState.requestScrollToItem(anchor, offset)
                             }
                         }
                     }
@@ -1184,6 +1211,7 @@ fun SessionScreen(
                             background = presentation?.backgroundSubagents ?: 0,
                             // What the reader just sent is what they want to watch.
                             onSubmit = {
+                                activeFocus = null
                                 latestJump++
                                 store.jumpToLatest()
                                 follow.resume()
@@ -1197,10 +1225,13 @@ fun SessionScreen(
                         enter = pageMotion.reveal(), exit = pageMotion.conceal()) {
                         Box(Modifier.fillMaxSize()) {
                             HistoryPill(
-                                error = historyError,
-                                onRetry = store::retryHistory,
+                                error = historyError ?: newerHistoryError,
+                                onRetry = {
+                                    if (historyError != null) store.retryHistory() else store.retryNewerHistory()
+                                },
                                 modifier = Modifier.align(Alignment.TopCenter).padding(top = chromePadding.calculateTopPadding() + 8.dp),
                                 syncing = cachedAt != null,
+                                loading = loadingHistory || loadingNewerHistory,
                             )
                             TurnNavigator(
                                 ticks = ticks,
@@ -1208,7 +1239,15 @@ fun SessionScreen(
                                 onJump = { position ->
                                     ticks.getOrNull(position)?.let { tick ->
                                         follow.pause()
-                                        scope.launch { listState.animateScrollToItemNear(tick.index) }
+                                        if (tick.index >= 0 && tick.startLoaded) {
+                                            activeFocus = null
+                                            scope.launch { listState.animateScrollToItemNear(tick.index) }
+                                        } else if (tick.pos != null) {
+                                            // Delegate `store.jumpTo(pos)` exclusively to Timeline's focus effect so
+                                            // only one `AROUND` request is fired and `focusLanding` fences re-anchoring.
+                                            turnJumpToken += 1
+                                            activeFocus = TimelineFocusTarget(tick.pos, turnJumpToken)
+                                        }
                                     }
                                 },
                                 modifier = Modifier.align(Alignment.TopEnd).padding(top = chromePadding.calculateTopPadding() + 4.dp, end = 8.dp),
@@ -1221,6 +1260,7 @@ fun SessionScreen(
                                 visible = awayFromTail,
                                 unread = follow.unread,
                                 onClick = {
+                                    activeFocus = null
                                     latestJump++
                                     store.jumpToLatest()
                                     follow.resume()
@@ -1347,10 +1387,20 @@ fun SessionScreen(
                                 reachTopKey = remember(loadingHistory, history?.hasMore, history?.cursor, historyError) {
                                     listOf(loadingHistory, history?.hasMore, history?.cursor, historyError)
                                 },
-                                focus = focus,
+                                focus = activeFocus,
                                 find = findLanding,
                                 follow = follow,
                                 viewportHeld = sheet != null,
+                                hasOlderHistory = hasOlderHistory,
+                                hasNewerHistory = hasNewerHistory,
+                                loadingNewerHistory = loadingNewerHistory,
+                                onReachBottom = store::loadNewer,
+                                reachBottomKey = remember(loadingNewerHistory, hasNewerHistory, newerHistoryError, visible.lastOrNull()?.key) {
+                                    listOf(loadingNewerHistory, hasNewerHistory, newerHistoryError, visible.lastOrNull()?.key)
+                                },
+                                onReaderAtEndChanged = store::setReaderAtEnd,
+                                onJumpToPos = store::jumpTo,
+                                onFocusSettled = { settled -> if (activeFocus == settled) activeFocus = null },
                             )
                             }
                         }
@@ -1859,6 +1909,25 @@ private fun noticeSeverity(kind: SettingsNoticeKind): Int = when (kind) {
     SettingsNoticeKind.WARNING -> 1
     SettingsNoticeKind.INFO -> 2
     SettingsNoticeKind.SUCCESS -> 3
+}
+
+/**
+ * Mirrors web's `showsRunningCompaction`: inspects **rendered** entries (ignoring compaction rows
+ * hidden inside a collapsed `Process` block) so the footer fallback only steps aside when an active
+ * compaction row is actually visible on screen.
+ */
+private fun showsRunningCompaction(entries: List<riffet.ui.timeline.TimelineEntry>): Boolean {
+    for (index in entries.indices.reversed()) {
+        val item = when (val entry = entries[index]) {
+            is riffet.ui.timeline.TimelineEntry.Row -> (entry.row as? riffet.ui.timeline.TimelineRow.Single)?.item
+            is riffet.ui.timeline.TimelineEntry.ProcessChild -> entry.item
+            else -> null
+        }
+        if (item is riffet.core.TimelineItem.Activity && item.activity.kind == NativeActivityKind.COMPACTION) {
+            return item.activity.status.active
+        }
+    }
+    return false
 }
 
 /** The working line. It alone reads the status feed's output rate, so a rate frame recomposes only this. */

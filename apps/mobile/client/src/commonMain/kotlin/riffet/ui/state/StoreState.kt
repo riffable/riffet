@@ -100,9 +100,13 @@ internal data class StoreState(
     /** Advances when a page or a full row requested by the reader is published. */
     val transcriptRevision: Long = 0,
     val loadingHistory: Boolean = false,
+    val loadingNewerHistory: Boolean = false,
     val historyError: String? = null,
-    /** Bumped whenever the history paging state is replaced, so an overtaken page cannot clear the flag. */
+    val newerHistoryError: String? = null,
+    /** Bumped whenever the older history paging state is replaced, so an overtaken page cannot clear the flag. */
     val historyRequest: Long = 0L,
+    /** Bumped whenever the newer history paging state is replaced. */
+    val newerHistoryRequest: Long = 0L,
     /** Automatic redials spent on the open session's history failing to sync. */
     val historyRetries: Int = 0,
     val send: ComposerSendState = ComposerSendState(),
@@ -315,7 +319,16 @@ internal data class StoreState(
 
     /** Paging state replaced wholesale: whatever page was in flight no longer belongs to it. */
     fun droppingHistory(next: NativeHistoryState?): StoreState =
-        copy(history = next, hasNewerHistory = false, historyRequest = historyRequest + 1, loadingHistory = false, historyError = null)
+        copy(
+            history = next,
+            hasNewerHistory = false,
+            historyRequest = historyRequest + 1,
+            newerHistoryRequest = newerHistoryRequest + 1,
+            loadingHistory = false,
+            loadingNewerHistory = false,
+            historyError = null,
+            newerHistoryError = null,
+        )
 
     /** Keep the inbox and its actions while waiting for a new hello. Live progress expires with the stream. */
     fun withoutLiveStatus(): StoreState {
