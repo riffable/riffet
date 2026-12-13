@@ -15,7 +15,6 @@ import riffet.ui.page.PaneSheetGap
 import riffet.ui.page.PaneStatus
 import riffet.ui.page.PaneStatusMark
 import riffet.ui.page.PaneTiles
-import riffet.ui.page.rememberPaneTint
 import riffet.ui.design.SidePaneAvatar
 import riffet.ui.design.SidePaneBarMark
 import riffet.ui.design.SidePaneMark
@@ -133,8 +132,10 @@ internal fun SessionDetailsPane(
     controller: SessionDetailController?,
     onOpenGit: (() -> Unit)?,
     onOpenFiles: (() -> Unit)?,
+    onOpenFile: ((path: String, line: Int?) -> Unit)? = null,
     /** Opens this session’s terminal, after an explicit start when needed. */
     onOpenTerminal: ((terminalId: String) -> Unit)?,
+    marks: riffet.ui.state.SessionMarks? = null,
     onRename: () -> Unit,
     /** Opens 会话内查找 over the conversation; the host closes this drawer first. */
     onFind: (() -> Unit)?,
@@ -159,6 +160,10 @@ internal fun SessionDetailsPane(
     val status by store.status.collectAsState()
     val connection by store.connection.collectAsState()
     val blockage by store.blockage.collectAsState()
+    val outputs by store.outputs.collectAsState()
+    val context by store.context.collectAsState()
+    val sessionMarks = marks?.bySession?.collectAsState()?.value?.get(current.id).orEmpty()
+    var contextOpen by remember(current.id) { mutableStateOf(false) }
     val runtimeControl = status?.runtimeControl?.takeIf {
         blockage == null && selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live && !it.actions.isNullOrEmpty()
     }
@@ -235,7 +240,7 @@ internal fun SessionDetailsPane(
                 subtitle = current.shownTitle,
                 onBack = { showAll = null },
             )
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = metrics.controlInset * 2)) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
                 when (shownAll) {
                     WorkKind.SUBAGENTS -> SubagentSection(subTasks, store, onOpenSubagent, limit = null) {}
                     WorkKind.TASKS -> TaskSection(subTasks.tasks, store, limit = null) {}
@@ -256,7 +261,7 @@ internal fun SessionDetailsPane(
                 barMark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member, folded = true) else AgentGlyph(backendWire, SidePaneBarMark.dp) },
                 onMore = { moreOpen = true },
                 onClose = onClose,
-                tint = if (member != null) riffet.ui.team.memberPaneTint(member.member) else rememberPaneTint(),
+                tint = null,
                 modifier = Modifier.weight(1f),
             ) {
                 // At most one notice, and only for an exception.
@@ -285,6 +290,61 @@ internal fun SessionDetailsPane(
                 if (subTasks.subagents.isNotEmpty()) SubagentSection(subTasks, store, onOpenSubagent, limit = InlineWork) { showAll = WorkKind.SUBAGENTS }
                 if (subTasks.tasks.isNotEmpty()) TaskSection(subTasks.tasks, store, limit = InlineWork) { showAll = WorkKind.TASKS }
 
+                val outputItems = outputs?.items.orEmpty()
+                if (!quickChat && !inAssistant && outputItems.isNotEmpty()) {
+                    val totalOutputs = outputs?.total?.toInt() ?: outputItems.size
+                    PaneSection(stringResource(Res.string.session_outputs), figure = totalOutputs.toString()) {
+                        outputItems.take(5).forEach { file ->
+                            val fileName = file.path.substringAfterLast('/')
+                            val parent = file.path.substringBeforeLast('/', "").ifEmpty { null }
+                            val delta = buildString {
+                                if (file.added > 0) append("+${file.added}")
+                                if (file.removed > 0) {
+                                    if (isNotEmpty()) append(" ")
+                                    append("-${file.removed}")
+                                }
+                            }.ifEmpty { file.status.orEmpty() }
+                            PaneRow(
+                                title = fileName,
+                                subtitle = parent,
+                                subtitleMono = true,
+                                leading = { PaneIcon(RiffetIcons.FileText) },
+                                value = delta.takeIf { it.isNotEmpty() },
+                                onClick = {
+                                    if (onOpenFile != null) onOpenFile(file.path, null)
+                                    else onOpenGit?.invoke()
+                                },
+                            )
+                        }
+                        if (totalOutputs > 5 && onOpenGit != null) {
+                            PaneRow(
+                                title = stringResource(Res.string.session_outputs_more, totalOutputs),
+                                tone = LocalRiffetColors.current.accent,
+                                onClick = onOpenGit,
+                            )
+                        }
+                    }
+                }
+
+                if (sessionMarks.isNotEmpty()) {
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    val copiedLabel = stringResource(Res.string.plugin_copied)
+                    PaneSection(stringResource(Res.string.session_marks), figure = sessionMarks.size.toString()) {
+                        sessionMarks.take(5).forEach { mark ->
+                            val snippet = mark.snapshot.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                            PaneRow(
+                                title = snippet.ifEmpty { mark.snapshot.sessionTitle },
+                                subtitle = mark.note?.takeIf { it.isNotBlank() },
+                                leading = { PaneIcon(RiffetIcons.Bookmark) },
+                                onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(mark.snapshot.text))
+                                    snackbar?.show(copiedLabel)
+                                },
+                            )
+                        }
+                    }
+                }
+
                 if (runtimeControl != null) {
                     PaneGap()
                     PaneSection {
@@ -307,7 +367,8 @@ internal fun SessionDetailsPane(
                     val branch = project?.worktree?.branch?.removePrefix("refs/heads/")?.takeIf { it.isNotBlank() }
                     val workspace = project?.takeIf { !quickChat && !inAssistant }
                     val tags = current.tags.takeIf { it.isNotEmpty() && !inAssistant }
-                    if (workspace != null || approvalName != null || tags != null) PaneSection(stringResource(Res.string.session_details)) {
+                    val shownContext = context?.takeUnless { quickChat }
+                    if (workspace != null || approvalName != null || tags != null || shownContext != null) PaneSection(stringResource(Res.string.session_details)) {
                         workspace?.let {
                             PaneRow(
                                 title = if (it.worktree != null) stringResource(Res.string.session_project_with_worktree, it.name) else it.name,
@@ -317,12 +378,20 @@ internal fun SessionDetailsPane(
                                 leading = { PaneIcon(RiffetIcons.Folder) },
                             )
                         }
+                        shownContext?.let { usage ->
+                            PaneRow(
+                                title = stringResource(Res.string.session_context),
+                                leading = { riffet.ui.pickers.ContextGlyph(usage = usage, size = 18.dp) },
+                                value = "${riffet.ui.pickers.percentOf(usage)}%",
+                                onClick = { contextOpen = true },
+                            )
+                        }
                         approvalName?.let { PaneRow(stringResource(Res.string.session_permission), leading = { PaneIcon(RiffetIcons.Shield) }, value = it) }
                         tags?.let { PaneRow(stringResource(Res.string.session_tags), leading = { PaneIcon(RiffetIcons.Tag) }, value = it.joinToString(stringResource(Res.string.session_tag_separator))) }
                     }
                 }
 
-                val now = platformNowMillis()
+                val now = riffet.ui.timeline.rememberTickingNow(active = true)
                 val created = relativeTimeAgo(current.createdAt, now)
                 val active = relativeTimeAgo(activityAt(current), now)
                 if (created != null) PaneFootnote(
@@ -331,6 +400,17 @@ internal fun SessionDetailsPane(
                 PaneEnd()
             }
         }
+    }
+
+    if (contextOpen && context != null) {
+        val canCompact = current.archivedAt == null && current.terminalHold == null && !quickChat && connection is RiffetConnectionState.Live
+        riffet.ui.pickers.ContextBreakdownSheet(
+            usage = context!!,
+            onDismiss = { contextOpen = false },
+            onCompact = if (canCompact) ({
+                terminalScope.launch { store.enqueue("/compact", emptyList(), emptyList()) }
+            }) else null,
+        )
     }
 
     if (moreOpen) {
@@ -446,12 +526,13 @@ private fun earlierSubagents(loaded: List<SubagentEntry>, lanes: List<SessionLan
     val known = loaded.mapTo(HashSet()) { it.toolCallId }
     val working = activities.mapNotNullTo(HashSet()) { it.toolCallId }
     return lanes.mapNotNull { lane ->
-        val id = lane.toolCallId?.takeIf { it.isNotBlank() } ?: lane.lane.removePrefix("sub:")
-        if (id.isBlank() || id in known) return@mapNotNull null
+        val id = lane.lane.removePrefix("sub:").takeIf { it.isNotBlank() } ?: lane.toolCallId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        if (id in known) return@mapNotNull null
         known += id
         val type = lane.subagentType?.trim()?.takeIf { it.isNotEmpty() }
         val name = lane.title?.trim()?.takeIf { it.isNotEmpty() } ?: type ?: "subagent"
-        SubagentEntry(id, name, detail = type?.takeIf { it != name }, state = if (id in working) SubagentState.RUNNING else SubagentState.DONE)
+        val isRunning = id in working || (lane.toolCallId != null && lane.toolCallId in working)
+        SubagentEntry(id, name, detail = type?.takeIf { it != name }, state = if (isRunning) SubagentState.RUNNING else SubagentState.DONE)
     }
 }
 

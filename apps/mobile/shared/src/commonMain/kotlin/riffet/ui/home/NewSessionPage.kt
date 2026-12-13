@@ -94,7 +94,7 @@ internal class NewSessionFold(private val ime: WindowInsets, private val density
 }
 
 @Composable
-private fun rememberNewSessionFold(): NewSessionFold {
+internal fun rememberNewSessionFold(): NewSessionFold {
     val ime = WindowInsets.ime
     val density = LocalDensity.current
     return remember(ime, density) { NewSessionFold(ime, density, with(density) { NewSessionFoldDistance.toPx() }) }
@@ -140,7 +140,11 @@ private fun NewSessionTopBar(place: NewSessionPlace, fold: NewSessionFold, onOpe
                 PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), onOpenMenu, tint = colors.fg)
             }
         },
-        actions = { Spacer(Modifier.width(metrics.controlHeight)) },
+        actions = {
+            if (LocalTabletPanes.current?.sidebarDocked != true) {
+                Spacer(Modifier.width(metrics.controlHeight))
+            }
+        },
         title = {
             Box(
                 Modifier.fillMaxWidth()
@@ -173,7 +177,7 @@ internal const val FoldHandover = 0.4f
  * The scene learns how far the page runs on below it (its lights spread over the whole page) while placing.
  */
 @Composable
-private fun NewSessionStage(insets: PaddingValues, scene: @Composable (below: () -> Int) -> Unit, bottom: @Composable () -> Unit) {
+internal fun NewSessionStage(insets: PaddingValues, scene: @Composable (below: () -> Int) -> Unit, bottom: @Composable () -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics
     val tabBar = LocalTabContentBottomPadding.current
     val windowHeight = LocalWindowInfo.current.containerSize.height

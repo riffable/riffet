@@ -266,6 +266,12 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
             }
         }
         val run = item.run
+        val retryFailed = LocalRetryFailedRun.current
+        val failedRetryable = run != null && retryFailed != null &&
+            (run.prompt.isNotBlank() || !run.native?.input?.attachmentIds.isNullOrEmpty()) &&
+            (run.state == riffet.contracts.RunState.FAILED ||
+                run.native?.standing?.status == riffet.contracts.RunStatus.TASK_FAILED ||
+                run.native?.standing?.status == riffet.contracts.RunStatus.SEND_FAILED)
         if (messageCheckBlockage != null && controlStore != null) {
             TextButton(enabled = !blockagePending && controlConnection is riffet.ui.state.RiffetConnectionState.Live, onClick = {
                 scope.launch {
@@ -291,6 +297,10 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                         Text(if (checked!!.queuedRunIds.isEmpty()) stringResource(Res.string.composer_continue) else stringResource(Res.string.composer_continue_queued, checked!!.queuedRunIds.size), style = type.caption)
                     }
                 }
+            }
+        } else if (failedRetryable) {
+            TextButton(onClick = { retryFailed(run) }) {
+                Text(stringResource(Res.string.session_retry_turn), style = type.caption)
             }
         }
         if (confirmContinue && checked != null && recoveryStore != null) {

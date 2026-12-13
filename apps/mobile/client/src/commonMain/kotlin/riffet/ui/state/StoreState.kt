@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import riffet.contracts.InboxEntry
+import riffet.contracts.NativeActivitySummary
 import riffet.contracts.NativeContext
 import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeQueueHoldReason
@@ -17,8 +18,10 @@ import riffet.contracts.NativeStatus
 import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Run
 import riffet.contracts.RunState
+import riffet.contracts.RunStatus
 import riffet.contracts.Session
 import riffet.contracts.SessionControlSnapshot
+import riffet.contracts.SessionGoal
 import riffet.contracts.SessionState
 import riffet.core.StoredSubagent
 import riffet.core.canRetry
@@ -35,6 +38,7 @@ import riffet.core.isWaiting
 import riffet.core.standing
 import riffet.core.TimelineItem
 import riffet.core.timelineTurnKeys
+import riffet.core.userRowKey
 import riffet.ui.composer.OutboxEntry
 
 /**
@@ -244,7 +248,11 @@ internal data class StoreState(
         if (snapshot.activeTurn == null && snapshot.held == null) return queued
         val pending = waiting.filter { run ->
             val native = run.native
-            native?.fingerprint == "client-pending" && run.isSubmitting() && !run.isSteer() &&
+            // Keep both local submitting sends and freshly accepted QUEUED runs (whose HTTP/RunUpsert
+            // arrived just ahead of SyncFrame.Control) in the dock until the control inbox names them.
+            val localSubmitting = native?.fingerprint == "client-pending" && run.isSubmitting()
+            val acceptedQueued = run.standing()?.status == RunStatus.QUEUED
+            (localSubmitting || acceptedQueued) && !run.isSteer() &&
                 run.id !in claimed && run.commandId !in claimed
         }
         return if (pending.isEmpty()) queued else queued + pending
@@ -528,6 +536,41 @@ class OpenedTimeline(
         other.hasNewerHistory == hasNewerHistory
 
     override fun hashCode(): Int = (sessionId.hashCode() * 31 + loaded.hashCode()) * 31 + timeline.size
+}
+
+/**
+ * Every store-owned input [riffet.ui.timeline.TimelinePresenter] reads, projected from one atomic
+ * [StoreState] snapshot so `timeline`, `queued`, `working`, and `status` never tear across `combine()`.
+ */
+internal data class PresenterSnapshot(
+    val opened: OpenedTimeline,
+    val queuedRunIds: Set<String>,
+    val queuedKeys: Set<String>,
+    val working: Boolean,
+    val activeTurnId: String?,
+    val subagents: List<StoredSubagent>,
+    val activity: NativeActivitySummary?,
+    val stopping: Set<String>,
+    val goal: SessionGoal?,
+) {
+    companion object {
+        fun from(state: StoreState): PresenterSnapshot {
+            val queued = state.queued
+            val queuedRunIds = if (queued.isEmpty()) emptySet() else queued.mapTo(HashSet(queued.size)) { it.id }
+            val queuedKeys = if (queued.isEmpty()) emptySet() else queued.mapTo(HashSet(queued.size), ::userRowKey)
+            return PresenterSnapshot(
+                opened = OpenedTimeline(state.selected?.id, state.loaded, state.timeline, state.transcriptRevision, state.hasNewerHistory, state.epoch),
+                queuedRunIds = queuedRunIds,
+                queuedKeys = queuedKeys,
+                working = state.isWorking(),
+                activeTurnId = state.status?.activeTurnId,
+                subagents = state.subagents,
+                activity = state.status?.activity,
+                stopping = state.stoppingActivities,
+                goal = state.selected?.goal,
+            )
+        }
+    }
 }
 
 /**

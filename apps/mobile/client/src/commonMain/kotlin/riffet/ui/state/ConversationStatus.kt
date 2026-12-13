@@ -46,9 +46,8 @@ fun supportsNativeTerminal(capabilities: NativeBackendCapabilities?, backend: Na
     } ?: (backend == NativeBackendId.CURSOR)
 
 /**
- * Whether the conversation is live. One that lives in its terminal ([requiresLiveTerminal]) is live, and takes a
- * message, only while it has a terminal that has not gone offline, as on web; starting and reconnecting still
- * take messages, which the server queues until the terminal is ready.
+ * Whether the conversation's runtime is currently live. Controls terminal and optional resume
+ * affordances — durable message sends auto-resume offline/hibernated runtimes on the server, as on web.
  */
 fun nativeConversationLive(session: Session, status: NativeStatus?, requiresLiveTerminal: Boolean): Boolean {
     val live = if (status != null) status.phase != NativeStatusPhase.OFFLINE else session.state.active

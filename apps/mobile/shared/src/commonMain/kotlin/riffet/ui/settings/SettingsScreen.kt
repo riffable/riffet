@@ -297,10 +297,17 @@ internal fun SettingsScreen(
                         SettingsSection.PLUGINS -> Unit
                         SettingsSection.DEVICES -> DevicesSection(api)
                         SettingsSection.CONNECTION -> {
-                            SettingsGroup("") {
-                                SettingsNavigationRow(stringResource(Res.string.settings_pair_device), "", RiffetIcons.Plus) { pages.push(SettingsPageRoute.PairDevice) }
-                            }
-                            PairedServersSection(connection, onPaired, onRepair, onDisconnected, operationScope, connectionOperation)
+                            PairedServersSection(
+                                connection = connection,
+                                onPaired = onPaired,
+                                onPair = onRepair,
+                                onDisconnected = onDisconnected,
+                                operationScope = operationScope,
+                                connectionOperation = connectionOperation,
+                                selfName = cover.server.takeIf { it.isNotBlank() },
+                            )
+                            LinkedServersSection(api)
+                            ConnectedDevicesSection(api) { pages.push(SettingsPageRoute.PairDevice) }
                         }
                         SettingsSection.SERVICE -> Unit
                         SettingsSection.DIAGNOSTICS -> Unit

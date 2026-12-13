@@ -76,6 +76,18 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
             val full = expanded[held.key]?.takeIf { it.seq == held.seq }
             val row = full ?: held
             val run = rowRun(row, byId, byCommand)
+            val body = row.body
+            // A pending=queued row stands in for a queued/submitting Run before the CLI echoes it.
+            // Without its live Run (pre-Hello restored cache / prefetch / row ahead of Run), or after
+            // the Run has been withdrawn (cancelled, edited back, replaced by steer — matches web
+            // `sync/rows.ts`), never leak it into the transcript body.
+            if (body is TimelineRow.Body.User && body.pending == TimelineRow.Pending.QUEUED && (run == null || run.isWithdrawn())) {
+                if (run != null) {
+                    covered += row.key
+                    row.runId?.let(covered::add)
+                }
+                continue
+            }
             val previous = items[row.key]
             val shown = failureShown(run)
             val item = if (previous != null && previous.row === row && previous.run == run &&
@@ -85,7 +97,7 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
                 timeline += item
                 cached[row.key] = CachedItem(row, run, item)
             }
-            if (row.body is TimelineRow.Body.User) {
+            if (body is TimelineRow.Body.User) {
                 covered += row.key
                 row.runId?.let(covered::add)
             }
@@ -160,7 +172,10 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
             val key = userRowKey(run)
             if (key in covered || run.id in covered) continue
             val awaitingHandoff = key in handoffGenerations && !window.hasAfter
-            if (!awaitingHandoff && !needsLocalRow(run)) continue
+            val localOnly = run.native?.fingerprint == "client-pending" || key == receiptKey
+            // Before the server's first snapshot establishes a window generation, only synthesize rows
+            // for this device's own pending sends / opening receipt — not server runs from Hello.
+            if (!awaitingHandoff && (!needsLocalRow(run) || (generation == null && !localOnly))) continue
             val index = localRowIndex(run, timeline, window, awaitingHandoff) ?: continue
             val previous = items[key]
             val shown = failureShown(run)

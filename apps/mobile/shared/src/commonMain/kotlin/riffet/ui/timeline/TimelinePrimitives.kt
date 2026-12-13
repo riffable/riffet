@@ -212,6 +212,7 @@ internal fun FileDownloadButton(path: String, size: Dp = 32.dp) {
 internal val LocalQuote = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal val LocalRunRecoveryStore = staticCompositionLocalOf<riffet.ui.state.SessionStore?> { null }
 internal val LocalRestoreNativeRun = staticCompositionLocalOf<((riffet.contracts.Run) -> Unit)?> { null }
+internal val LocalRetryFailedRun = androidx.compose.runtime.compositionLocalOf<((riffet.contracts.Run) -> Unit)?> { null }
 
 /** Saving and unsaving an answer (收藏), provided by a transcript whose host has a [riffet.ui.state.SessionMarks]. */
 internal class MarkActions(

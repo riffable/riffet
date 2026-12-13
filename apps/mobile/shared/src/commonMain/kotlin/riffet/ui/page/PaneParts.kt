@@ -51,8 +51,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
@@ -70,9 +68,7 @@ import riffet.ui.design.SidePaneTileGap
 import riffet.ui.design.SidePaneTileHeight
 import riffet.ui.design.SidePaneTileLabelGap
 import riffet.ui.design.SidePaneTintDark
-import riffet.ui.design.SidePaneTintEnd
 import riffet.ui.design.SidePaneTintLight
-import riffet.ui.design.SidePaneTintSolid
 import riffet.ui.design.SidePaneTitleInset
 import riffet.ui.design.SidePaneTitleTop
 import riffet.ui.pickers.LocalPickerHost
@@ -387,15 +383,7 @@ internal fun PaneIdentity(
     val fold = remember { PaneFoldLine() }
     Box(modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(scroll)
-                .drawBehind {
-                    if (tint != null) {
-                        val solid = (topInset + SidePaneTintSolid.dp).toPx()
-                        val end = (topInset + SidePaneTintEnd.dp).toPx()
-                        drawRect(Brush.verticalGradient(0f to tint, solid / end to tint, 1f to tint.copy(alpha = 0f), endY = end),
-                            size = Size(size.width, end))
-                    }
-                },
+            Modifier.fillMaxSize().verticalScroll(scroll),
         ) {
             Spacer(Modifier.height(topInset + if (tablet) metrics.barHeight + metrics.controlInset / 2 else SidePaneHeadTop.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { mark() }

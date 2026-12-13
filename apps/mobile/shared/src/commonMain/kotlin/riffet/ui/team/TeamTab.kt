@@ -1,8 +1,6 @@
 package riffet.ui.team
 
-import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.runtime.Composable
-import riffet.ui.page.LocalTabletPanes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
@@ -12,8 +10,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.isSpecified
 import riffet.contracts.AgentMember
 import riffet.contracts.Session
 import riffet.shared.MemberRowState
@@ -22,10 +18,8 @@ import riffet.shared.memberSessions
 import riffet.shared.sortTeamMembers
 import riffet.ui.composer.ComposerFocusRequest
 import riffet.ui.composer.LocalComposerFocusRequest
-import riffet.ui.design.materialBackdropEnabled
 import riffet.ui.session.SessionHeader
 import riffet.ui.state.SessionStore
-import riffet.ui.theme.LocalRiffetMotion
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.team_new_topic
@@ -64,7 +58,6 @@ internal fun TeamTab(
     page: @Composable (AgentMember, SessionHeader) -> Unit,
 ) {
     val list by store.list.collectAsState()
-    val motion = LocalRiffetMotion.current
     val sorted = remember(members, list.settings?.teamMemberOrder) { sortTeamMembers(members, list.settings?.teamMemberOrder) }
     val states = remember(sorted, members, list.projects, list.sessions, list.objectServers) {
         sorted.associate { it.id to memberRowState(it, list.projects, list.sessions, members, list.objectServers) }
@@ -75,13 +68,6 @@ internal fun TeamTab(
     val topics = remember(current, list.sessions) { if (current.continuous) null else memberSessions(current, list.sessions) }
     val anchor = remember { TeamHeaderAnchor() }
     val focusRequest = remember { ComposerFocusRequest() }
-
-    // The member's colour, crossfading with the name when the member changes.
-    val tint = teamTint(rememberMemberHue(current))
-    val bar = animatePremultipliedColorAsState(tint.bar, motion.medium(), label = "teamBar")
-    val glow = animatePremultipliedColorAsState(tint.glow.takeIf { it.isSpecified } ?: tint.bar.copy(alpha = 0f), motion.medium(), label = "teamGlow")
-    val glass = materialBackdropEnabled && LocalTabletPanes.current == null
-    val glowShown = rememberUpdatedState(glass)
 
     val newTopicLabel = stringResource(Res.string.team_new_topic)
     val model = rememberUpdatedState(TeamBar(current, sorted, states, panelOpen, topics?.let { list ->
@@ -94,10 +80,11 @@ internal fun TeamTab(
     }
     val latestDetails = rememberUpdatedState(onOpenDetails)
     val latestMenu = rememberUpdatedState(onOpenMenu)
+    // Plain page-toned header matching the Sessions list (no tinted color band or glow).
     val header = remember {
         SessionHeader(
-            tint = { bar.value },
-            glow = { if (glowShown.value) glow.value else Color.Unspecified },
+            tint = null,
+            glow = null,
             content = { status ->
                 val shown = model.value
                 TeamHeader(

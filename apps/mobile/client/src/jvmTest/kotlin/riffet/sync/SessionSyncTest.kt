@@ -1112,6 +1112,201 @@ class SessionSyncTest {
         }
     }
 
+    @Test
+    fun cachedQueuedRowNeverLeaksIntoTranscriptBeforeOrAfterHello(): Unit = runBlocking {
+        val dialEntered = CompletableDeferred<Unit>()
+        val releaseDial = java.util.concurrent.CountDownLatch(1)
+        val queuedRun = runJson("r-queued", "c-queued", state = "queued", delivery = "queued")
+        val control = controlSnapshotJson(
+            revision = 1,
+            placement = "queued",
+            id = "r-queued",
+            commandId = "c-queued",
+            actions = """["edit","cancel"]""",
+            canStop = true,
+            active = true,
+        )
+        val server = serve { request ->
+            when (request.path) {
+                "/api/v3/sessions/s1/sync" -> {
+                    dialEntered.complete(Unit)
+                    releaseDial.await()
+                    sseOpen(
+                        hello("g1", mode = "delta", headSeq = 2, phase = "busy", runs = "[$queuedRun]", control = control),
+                        ping,
+                    )
+                }
+                else -> json("{}", 404)
+            }
+        }
+        val cache = TimelineCache(InMemoryLocalFiles(), server.api.baseUrl)
+        val cachedRows = listOf(
+            RiffetJson.instance.decodeFromString(TimelineRow.serializer(), row("a1", 1, 1, "already sent")),
+            RiffetJson.instance.decodeFromString(
+                TimelineRow.serializer(),
+                userRow("user:c-queued", PENDING_ROW_POS, 2, "still queued", runId = "r-queued", pending = "queued"),
+            ),
+        )
+        cache.save(
+            TimelineSnapshot(
+                sessionId = "s1",
+                generation = "g1",
+                lastSeq = 2,
+                hasBefore = false,
+                hasAfter = false,
+                rows = cachedRows,
+                synced = true,
+            ),
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        val store = SessionStore(
+            api = server.api,
+            scope = scope,
+            outboxStore = InMemoryOutboxStore(),
+            creationOutbox = NativeSessionCreationOutbox(InMemoryLocalFiles(), server.api.baseUrl),
+            timelineCache = cache,
+        )
+        val presenter = TimelinePresenter(store, scope)
+        val seenKeys = java.util.Collections.synchronizedList(mutableListOf<List<String>>())
+        val collectJob = scope.launch {
+            presenter.content.collect { frame ->
+                if (frame != null) seenKeys += frame.grouping.items.map { it.key }
+            }
+        }
+        try {
+            store.select(session)
+            withTimeout(5_000) { dialEntered.await() }
+            // Restored cache published while SSE Hello has not arrived yet: queued row stays out of the transcript.
+            val cachedFrame = withTimeout(5_000) { presenter.content.first { it != null && it.loaded } }
+            assertEquals(listOf("a1"), cachedFrame!!.grouping.items.map { it.key })
+            assertEquals(listOf("a1"), store.timeline.value.map { it.key })
+
+            releaseDial.countDown()
+            withTimeout(5_000) { store.queued.first { list -> list.map { it.id } == listOf("r-queued") } }
+            withTimeout(5_000) { store.connection.first { it is RiffetConnectionState.Live } }
+            delay(100)
+            // After Hello + delta caught up, queued message lives strictly in the queue dock, never in the transcript.
+            assertEquals(listOf("r-queued"), store.queued.value.map { it.id })
+            assertEquals(listOf("a1"), presenter.content.value?.grouping?.items?.map { it.key })
+            assertTrue(
+                seenKeys.none { "user:c-queued" in it },
+                "Queued row must never appear in any presented frame, saw: $seenKeys",
+            )
+        } finally {
+            releaseDial.countDown()
+            collectJob.cancel()
+            store.clear()
+        }
+    }
+
+    @Test
+    fun withdrawnQueuedRowNeverFlashesIntoTranscriptBeforeRowDeleteArrives(): Unit = runBlocking {
+        val queuedRun = runJson("r-q1", "c-q1", state = "queued", delivery = "queued")
+        val withdrawnRun = runJson("r-q1", "c-q1", state = "cancelled", delivery = "cancelled")
+        val controlQueued = controlSnapshotJson(
+            revision = 1,
+            placement = "queued",
+            id = "r-q1",
+            commandId = "c-q1",
+            actions = """["edit","cancel"]""",
+            canStop = true,
+            active = true,
+        )
+        val controlEmpty = """{"revision":2,"runtime":"ready","activeTurn":{"phase":"running","canStop":true,"canSteer":false},"inbox":[],"capabilities":{"canStop":true,"canSteer":false,"canSendNow":false},"activity":{}}"""
+        val server = serve { request ->
+            when (request.path) {
+                "/api/v3/sessions/s1/sync" -> sseOpen(
+                    hello("g1", phase = "busy", runs = "[$queuedRun]", control = controlQueued),
+                    snapshot(
+                        "g1",
+                        2,
+                        row("a1", 1, 1, "working"),
+                        userRow("user:c-q1", PENDING_ROW_POS, 2, "withdraw me", runId = "r-q1", pending = "queued"),
+                    ),
+                    "run" to """{"type":"run","run":$withdrawnRun}""",
+                    controlFrame(controlEmpty),
+                    ping,
+                )
+                else -> json("{}", 404)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        val store = SessionStore(
+            api = server.api,
+            scope = scope,
+            outboxStore = InMemoryOutboxStore(),
+            creationOutbox = NativeSessionCreationOutbox(InMemoryLocalFiles(), server.api.baseUrl),
+        )
+        val presenter = TimelinePresenter(store, scope)
+        val seenKeys = java.util.Collections.synchronizedList(mutableListOf<List<String>>())
+        val collectJob = scope.launch {
+            presenter.content.collect { frame ->
+                if (frame != null) seenKeys += frame.grouping.items.map { it.key }
+            }
+        }
+        try {
+            store.select(session)
+            withTimeout(5_000) { store.control.first { it?.revision == 2L } }
+            delay(100)
+            assertEquals(emptyList(), store.queued.value)
+            assertEquals(listOf("a1"), store.timeline.value.map { it.key })
+            assertEquals(listOf("a1"), presenter.content.value?.grouping?.items?.map { it.key })
+            assertTrue(
+                seenKeys.none { "user:c-q1" in it },
+                "Withdrawn queued row must never flash into any presented frame, saw: $seenKeys",
+            )
+        } finally {
+            collectJob.cancel()
+            store.clear()
+        }
+    }
+
+    @Test
+    fun earlierSubagentOutsideMainWindowStreamsContentWithoutStoredTranscript(): Unit = runBlocking {
+        val server = serve { request ->
+            when {
+                request.path == "/api/v3/sessions/s1/sync" && request.query["lane"] == "main" -> sseOpen(
+                    hello("g1"),
+                    snapshot("g1", 1, row("recent", 1, 1, "main tail"), hasBefore = true),
+                    ping,
+                )
+                request.path == "/api/v3/sessions/s1/sync" && request.query["lane"] == "sub:call-old" -> sseOpen(
+                    hello("g1"),
+                    snapshot("g1", 2, userRow("user:child", 1, 1, "inspect code"), row("child-answer", 2, 2, "found root cause")),
+                    ping,
+                )
+                request.path == "/api/sessions/s1/trace" -> json(
+                    """{"lanes":[{"lane":"sub:call-old","toolCallId":"call-old","title":"Audit parity","subagentType":"Explore","count":2}]}""",
+                )
+                else -> json("{}", 404)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        val store = SessionStore(
+            api = server.api,
+            scope = scope,
+            outboxStore = InMemoryOutboxStore(),
+            creationOutbox = NativeSessionCreationOutbox(InMemoryLocalFiles(), server.api.baseUrl),
+        )
+        try {
+            store.select(session)
+            withTimeout(5_000) { store.timeline.first { it.singleOrNull()?.key == "recent" } }
+            store.refreshSubagentLanes()
+            withTimeout(5_000) { store.subagentLanes.first { it?.lanes?.size == 1 } }
+            assertTrue(store.subagents.value.isEmpty(), "Earlier subagent is outside the main window")
+
+            val page = withTimeout(5_000) {
+                riffet.ui.timeline.subagentPresentation(store, "call-old").first { it.loaded && it.items.size == 2 }
+            }
+            assertNull(page.transcript)
+            assertEquals(listOf("user:child", "child-answer"), page.items.map { it.key })
+            assertEquals("Audit parity", page.info?.title)
+            assertEquals("Explore", page.info?.type)
+        } finally {
+            store.clear()
+        }
+    }
+
     private companion object {
         const val HEALTH_V3 = """{"ok":true,"version":"1.0.0","protocol":{"version":3,"features":["sync-v3"]}}"""
     }

@@ -399,6 +399,7 @@ internal fun Workbench(
                     onOpenSession = openSession,
                     onOpenSubagent = { target -> openSubagent(target, panes) },
                     onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
+                    onOpenGit = { navigation.panel = ProjectPanel.GIT },
                     onOpenAgentSettings = if (api != null && open.agent != "chat" && !list.objectServers.containsKey(open.id)) ({
                         launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(open, launchOnly))
                     }) else null,
@@ -628,7 +629,12 @@ internal fun Workbench(
                             navigation.fileTarget = null
                             navigation.panel = ProjectPanel.FILES
                         },
+                        onOpenFile = { path, line ->
+                            navigation.fileTarget = FileTarget(path, line)
+                            navigation.panel = ProjectPanel.FILES
+                        },
                         onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
+                        marks = installed.marks,
                         onRename = { renaming = true },
                         onFind = {
                             navigation.detailsOpen = false
@@ -689,7 +695,7 @@ internal fun Workbench(
                             // (or its setup card) once the projects are known, and 团队's conversation or fresh member's page.
                             mergedTabs = buildSet {
                                 if (homeProject != null || list.loaded && list.error == null) add(HomeTab.NEW_SESSION)
-                                if (team != null && (teamMain != null || teamCurrent?.continuous == false)) add(HomeTab.ASSISTANT)
+                                if (team != null) add(HomeTab.ASSISTANT)
                             },
                             position = { tabPager.currentPage + tabPager.currentPageOffsetFraction },
                             heading = { HomeTab.entries[tabSwipe.heading] }) {
@@ -706,6 +712,7 @@ internal fun Workbench(
                                 userScrollEnabled = false,
                                 pagerState = tabPager,
                                 followFinger = true,
+                                isSwiping = { tabSwipe.isSwiping },
                                 beyondViewportPageCount = warmRadius,
                             ) { page ->
                                 val shown = HomeTab.entries[page]
@@ -795,7 +802,7 @@ internal fun Workbench(
                                                         ) }
                                                     },
                                                     page = { member, header ->
-                                                        TabComposerDock(enabled = !member.continuous, merged = true) { MemberPage(
+                                                        TabComposerDock(enabled = !layout.tablet, merged = true) { MemberPage(
                                                             store = store,
                                                             api = api,
                                                             member = member,

@@ -2,10 +2,13 @@ package riffet.ui.home
 
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.ToggleChip
 import riffet.ui.settings.SettingsNoticeKind
 import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,10 +16,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -24,7 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.ui.design.RiffetProgressIndicator as CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -47,14 +47,13 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.BrowseResult
 import riffet.shared.RiffetApi
-import riffet.ui.favorites.FavoriteToggle
 import riffet.ui.favorites.FolderFavoriteChips
 import riffet.ui.favorites.rememberFolderFavorites
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.AnimatedSheetNotice
 import riffet.ui.pickers.OptionRow
 import riffet.ui.pickers.PickerOverlay
-import riffet.ui.settings.SettingsSwitch
+import riffet.ui.pickers.SheetInset
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetPageMotion
 import riffet.ui.theme.LocalRiffetColors
@@ -66,7 +65,6 @@ import riffet_mobile.shared.generated.resources.session_choose_directory_title
 import riffet_mobile.shared.generated.resources.session_empty_directory
 import riffet_mobile.shared.generated.resources.session_home_directory
 import riffet_mobile.shared.generated.resources.session_loading
-import riffet_mobile.shared.generated.resources.session_parent_directory
 import riffet_mobile.shared.generated.resources.session_refresh
 import riffet_mobile.shared.generated.resources.session_show_hidden_files
 import riffet_mobile.shared.generated.resources.session_use_directory
@@ -140,39 +138,78 @@ internal fun DirectoryPickerSheet(
     LaunchedEffect(Unit) { load(initialPath) }
 
     val crumbs = remember(result?.path) { browseCrumbs(result?.path.orEmpty()) }
+    val crumbScroll = rememberScrollState()
+    LaunchedEffect(result?.path, crumbs.size) {
+        crumbScroll.scrollTo(crumbScroll.maxValue)
+    }
 
+    val surfaces = LocalRiffetSurfaces.current
     val title = if (serverLabel != null) "${stringResource(Res.string.session_choose_directory_title)} · $serverLabel" else stringResource(Res.string.session_choose_directory_title)
     PickerOverlay(
         title = title,
-        subtitle = result?.let { browseDisplayPath(it.path, it.home) } ?: stringResource(Res.string.session_loading),
         onDismiss = onDismiss,
         fullHeight = true,
     ) {
-        // The two absolute jumps the web offers as shortcuts, plus a refresh. Only the home
-        // shortcut is unconditional: this sheet cannot know whether a `Documents` or `workspace`
-        // folder exists on the host, and a button that is guaranteed to fail is worse than none.
+        // Single unified tonal path bar: Home shortcut, vertically-centred auto-scrolled breadcrumbs,
+        // and pinned refresh action.
         Row(
-            modifier = Modifier.fillMaxWidth().riffetHorizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = SheetInset)
+                .padding(bottom = metrics.controlInset / 2)
+                .height(metrics.buttonHeight)
+                .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
+                .background(surfaces.input)
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            DirectoryChip(
-                icon = RiffetIcons.House,
-                label = stringResource(Res.string.session_home_directory),
-                enabled = result != null && !loading,
-                onClick = { load(result?.home) },
-            )
-            Spacer(Modifier.width(8.dp))
-            DirectoryChip(
-                icon = RiffetIcons.FolderOpen,
-                label = stringResource(Res.string.session_parent_directory),
-                enabled = result?.parent != null && !loading,
-                onClick = { load(result?.parent) },
-            )
-            Spacer(Modifier.width(8.dp))
-            if (showFavorites) result?.let { FavoriteToggle(favorites, it.path) }
             Box(
                 modifier = Modifier
-                    .size(metrics.controlHeight)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, enabled = result != null && !loading) { load(result?.home) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(RiffetIcons.House, contentDescription = stringResource(Res.string.session_home_directory), tint = colors.fg2, modifier = Modifier.size(16.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .riffetHorizontalScroll(crumbScroll),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (crumbs.isEmpty()) {
+                    Text(
+                        text = stringResource(Res.string.session_loading),
+                        style = typography.caption,
+                        color = colors.fg3,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                } else crumbs.forEachIndexed { index, crumb ->
+                    if (index > 0) {
+                        Icon(RiffetIcons.ChevronRight, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(12.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
+                            .clickable(role = Role.Button, enabled = !loading) { load(crumb.path) }
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = crumb.label,
+                            style = typography.caption.copy(fontFamily = FontFamily.Monospace),
+                            color = if (index == crumbs.lastIndex) colors.fg else colors.fg2,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button, enabled = result != null && !loading) { load(result?.path) },
                 contentAlignment = Alignment.Center,
@@ -185,48 +222,19 @@ internal fun DirectoryPickerSheet(
             }
         }
 
-        // Breadcrumbs, scrollable rather than truncated: a deep path is exactly where someone needs
-        // to jump back two levels instead of walking up one at a time.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .riffetHorizontalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            crumbs.forEachIndexed { index, crumb ->
-                if (index > 0) {
-                    Icon(RiffetIcons.ChevronRight, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(12.dp))
-                }
-                Text(
-                    text = crumb.label,
-                    style = typography.caption.copy(fontFamily = FontFamily.Monospace),
-                    color = if (index == crumbs.lastIndex) colors.fg else colors.fg2,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                        .clickable(role = Role.Button, enabled = !loading) { load(crumb.path) }
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                )
-            }
-        }
-
-        // Favorite folders, shared with every device: a tap goes there, a long press manages one.
+        // Favorite folders, shown only when the user has saved any.
         if (showFavorites) FolderFavoriteChips(
             favorites,
             currentPath = result?.path,
             onOpen = { load(it.path) },
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = SheetInset, vertical = 4.dp),
         )
 
         AnimatedSheetNotice(failure, SettingsNoticeKind.ERROR)
         if (showFavorites) AnimatedSheetNotice(favorites.error, SettingsNoticeKind.ERROR)
         AnimatedSheetNotice(error, SettingsNoticeKind.ERROR)
 
-        // Each directory follows the global page motion, reversing direction when going up.
-        // The previous listing stays (dimmed) until the next one has been read, so a slow host shows
-        // the place you left rather than an empty sheet; a refresh of the same path updates in place.
+        // Initial load fades cleanly; navigating into/out of subdirectories follows directional motion.
         val dim by animateFloatAsState(if (loading && result != null) 0.5f else 1f, motion.effects(), label = "listingDim")
         AnimatedContent(
             targetState = result,
@@ -235,8 +243,8 @@ internal fun DirectoryPickerSheet(
             transitionSpec = {
                 val from = initialState?.path
                 val to = targetState?.path
-                // An ancestor navigates back; a child or a jump to home or a favourite goes forward.
-                pageMotion.transition(forward = from == null || to == null || !from.startsWith(to.trimEnd('/') + "/"))
+                if (from == null || to == null) pageMotion.revealTransition()
+                else pageMotion.transition(forward = !from.startsWith(to.trimEnd('/') + "/"))
             },
             label = "directoryListing",
         ) { listing ->
@@ -260,9 +268,6 @@ internal fun DirectoryPickerSheet(
                         icon = RiffetIcons.Folder,
                         selected = false,
                         onClick = { load(path) },
-                        trailing = if (showFavorites) ({ FavoriteToggle(favorites, path) }) else null,
-                        // Hidden folders are dimmed by the same tone the web gives them, so "why is this
-                        // one grey" has an answer without a legend.
                         tone = if (entry.hidden) colors.fg3 else null,
                     )
                 }
@@ -272,21 +277,24 @@ internal fun DirectoryPickerSheet(
                             text = stringResource(Res.string.session_empty_directory),
                             style = typography.bodySmall,
                             color = colors.fg3,
-                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            modifier = Modifier.fillMaxWidth().padding(SheetInset),
                         )
                     }
                 }
             }
         }
 
-        HorizontalDivider(color = colors.line)
+        // Clean borderless footer: compact toggle chip on the left, primary confirm action on the right.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = metrics.controlInset),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
         ) {
-            SettingsSwitch(checked = showHidden, onCheckedChange = { showHidden = it })
-            Text(text = stringResource(Res.string.session_show_hidden_files), style = typography.label, color = colors.fg2, maxLines = 1)
+            ToggleChip(
+                label = stringResource(Res.string.session_show_hidden_files),
+                selected = showHidden,
+                onToggle = { showHidden = it },
+            )
             Spacer(Modifier.weight(1f))
             HomeActionButton(
                 label = if (busy) stringResource(Res.string.session_using_directory) else stringResource(Res.string.session_use_directory),
@@ -297,12 +305,3 @@ internal fun DirectoryPickerSheet(
         }
     }
 }
-
-/** A labelled shortcut in the sheet's top row. */
-@Composable
-private fun DirectoryChip(
-    icon: ImageVector,
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) = riffet.ui.design.ChipButton(label, active = false, onClick = onClick, icon = icon, enabled = enabled, trailingIcon = null)

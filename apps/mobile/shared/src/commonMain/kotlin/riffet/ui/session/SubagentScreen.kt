@@ -1,6 +1,7 @@
 package riffet.ui.session
 
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.design.rememberScrollSnapshot
 import riffet.ui.page.PageTopBar
 import riffet.ui.page.RiffetPageScaffold
@@ -22,8 +23,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -50,7 +53,9 @@ import riffet.ui.timeline.layoutTimeline
 import riffet.ui.timeline.TimelineLayout
 import riffet.ui.timeline.subagentPresentation
 import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.session_connection_failed
 import riffet_mobile.shared.generated.resources.session_failed
+import riffet_mobile.shared.generated.resources.session_retry
 import riffet_mobile.shared.generated.resources.session_subagent_empty
 import riffet_mobile.shared.generated.resources.session_subagent_finished
 import riffet_mobile.shared.generated.resources.session_subagent_pending
@@ -84,8 +89,12 @@ internal fun SubagentScreen(
 ) {
     val colors = LocalRiffetColors.current
     val interaction by store.interaction.collectAsState()
+    val openSession by store.openSession.collectAsState()
+    var retryNonce by remember(target.toolCallId) { mutableIntStateOf(0) }
     // The child's projection and grouping run off the main thread, as on iOS (`subagentPresentation`).
-    val stream = remember(store, target.toolCallId) {
+    // Keying on session/epoch ensures the child lane attaches cleanly if the parent session was still
+    // opening, and bumping retryNonce re-dials a failed child stream from scratch.
+    val stream = remember(store, target.toolCallId, openSession.sessionId, openSession.epoch, retryNonce) {
         subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown)
     }
     val feed = key(stream) { stream.collectAsState(initial = null) }
@@ -101,6 +110,8 @@ internal fun SubagentScreen(
         },
     )
     val transcript = page?.transcript
+    val loaded = page?.loaded == true
+    val streamError = page?.error
     val loadingLane by store.loadingSubagent.collectAsState()
     val anotherLaneLoading = loadingLane != null && loadingLane != target.toolCallId
     val error by store.subagentError.collectAsState()
@@ -113,7 +124,7 @@ internal fun SubagentScreen(
     val title = page?.info?.title ?: target.name
     val type = page?.info?.type?.takeIf { it != title }
     val stateLabel = when {
-        transcript == null -> null
+        transcript == null && !loaded -> null
         running -> stringResource(Res.string.session_subagent_running)
         failed -> stringResource(Res.string.session_failed)
         else -> stringResource(Res.string.session_subagent_finished)
@@ -174,9 +185,12 @@ internal fun SubagentScreen(
             },
         ) { chromePadding ->
             Box(modifier = Modifier.fillMaxSize()) {
+                // Sync v3 streams the child lane (`sub:<id>`) directly even when its spawning call has
+                // scrolled out of the main lane window (`transcript == null`). Drive visibility from
+                // the child lane's own `items`, `loaded`, and `error` instead of gating on `transcript`.
                 when {
-                    entering || transcript == null || items.isEmpty() -> Box(Modifier.fillMaxSize().padding(chromePadding)) { EmptySubagent() }
-                    else -> Timeline(
+                    entering -> Box(Modifier.fillMaxSize())
+                    items.isNotEmpty() -> Timeline(
                         contentPadding = chromePadding,
                         layout = layout,
                         tail = items.lastOrNull(),
@@ -189,12 +203,30 @@ internal fun SubagentScreen(
                         onReachTop = { if (page?.hasBefore == true && !anotherLaneLoading) store.loadOlderSubagent(target.toolCallId) },
                         reachTopKey = listOf(anotherLaneLoading, page?.hasBefore, items.firstOrNull()?.key, page?.requestedRefreshRevision),
                     )
+                    streamError != null -> TranscriptMessage(
+                        modifier = Modifier.fillMaxSize().padding(chromePadding),
+                        title = stringResource(Res.string.session_connection_failed),
+                        body = streamError,
+                        action = stringResource(Res.string.session_retry) to { retryNonce++ },
+                    )
+                    !loaded -> Box(
+                        modifier = Modifier.fillMaxSize().padding(chromePadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        RiffetProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    }
+                    else -> Box(Modifier.fillMaxSize().padding(chromePadding)) { EmptySubagent() }
                 }
+                val pillError = error ?: streamError.takeIf { items.isNotEmpty() }
                 HistoryPill(
-                    error = error,
+                    error = pillError,
                     onRetry = {
-                        store.clearSubagentError()
-                        store.loadOlderSubagent(target.toolCallId)
+                        if (error != null) {
+                            store.clearSubagentError()
+                            store.loadOlderSubagent(target.toolCallId)
+                        } else {
+                            retryNonce++
+                        }
                     },
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = chromePadding.calculateTopPadding() + 8.dp),
                 )

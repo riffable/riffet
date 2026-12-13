@@ -42,6 +42,7 @@ import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.floatingShadow
 import riffet.ui.design.materialContentBackground
 import riffet.ui.home.ProjectPickerSheet
 import riffet.ui.icons.Icon
@@ -59,7 +60,6 @@ import riffet_mobile.shared.generated.resources.setup_agent
 import riffet_mobile.shared.generated.resources.setup_no_agent
 import riffet_mobile.shared.generated.resources.setup_pick_project
 import riffet_mobile.shared.generated.resources.setup_project
-import riffet_mobile.shared.generated.resources.setup_project_hint
 import riffet_mobile.shared.generated.resources.setup_server
 
 /** Where one setup step stands. */
@@ -186,14 +186,7 @@ private fun AgentBody(lookup: AgentLookup, onRecheck: () -> Unit) {
 
 @Composable
 private fun ProjectBody(onPick: () -> Unit) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-        Text(
-            stringResource(Res.string.setup_project_hint), style = LocalRiffetTypography.current.bodySmall, color = LocalRiffetColors.current.fg3,
-            modifier = Modifier.padding(horizontal = metrics.controlInset / 2),
-        )
-        RiffetButton(stringResource(Res.string.setup_pick_project), onPick, primary = true, modifier = Modifier.fillMaxWidth())
-    }
+    RiffetButton(stringResource(Res.string.setup_pick_project), onPick, primary = true, modifier = Modifier.fillMaxWidth())
 }
 
 /**
@@ -204,14 +197,18 @@ private fun ProjectBody(onPick: () -> Unit) {
 private fun SetupIsland(steps: List<Pair<String, StepState>>, body: @Composable () -> Unit) {
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
+    val surfaces = LocalRiffetSurfaces.current
     // In the merged dock the card runs on down behind the tab bar, as the composer it stands in for does.
     val dockMerge = riffet.ui.page.LocalTabDockMerge.current
     val shape = dockMerge?.shape(style.composerRadius) ?: RoundedCornerShape(style.composerRadius)
+    val fill = if (style.components.surfaces.card == riffet.ui.design.CardPresentation.STEPPED) surfaces.floating else surfaces.card
     Column(
         Modifier.fillMaxWidth()
             .dockHangRoom(dockMerge)
+            .then(if (style.components.surfaces.card == riffet.ui.design.CardPresentation.STEPPED)
+                Modifier.floatingShadow(shape, outlined = dockMerge == null) else Modifier)
             .clip(shape)
-            .background(materialContentBackground(LocalRiffetSurfaces.current.card), shape)
+            .background(materialContentBackground(fill), shape)
             .dockHangSurface(dockMerge)
             .animateContentSize(LocalRiffetMotion.current.spatial()),
     ) {

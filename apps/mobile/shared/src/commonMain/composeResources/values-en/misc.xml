@@ -141,6 +141,11 @@
     <string name="composer_attachment_upload_failed">Could not upload attachment</string>
     <string name="composer_placeholder_online">Send a message…</string>
     <string name="composer_placeholder_offline">Offline; you can draft a message</string>
+    <string name="composer_placeholder_archived">Session archived</string>
+    <string name="composer_steer_unavailable">Cannot add to the current task right now</string>
+    <string name="composer_queue_instead">Queue instead</string>
+    <string name="composer_mention_files">Files</string>
+    <string name="composer_compact_context">Compact context</string>
     <string name="composer_steer_action">Add to current task</string>
     <string name="composer_send_queued">Queue send</string>
     <string name="composer_send">Send</string>

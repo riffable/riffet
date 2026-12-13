@@ -55,6 +55,15 @@
     <string name="session_history_sync_failed">History sync failed</string>
     <string name="session_older_failed">Failed to load older messages</string>
     <string name="session_working">Working</string>
+    <string name="session_resuming">Resuming</string>
+    <string name="session_sending">Sending</string>
+    <string name="session_projectless_task">No project</string>
+    <string name="session_outputs">Changed files</string>
+    <string name="session_outputs_more">View all %1$d files</string>
+    <string name="session_marks">Marks</string>
+    <string name="session_context">Context</string>
+    <string name="session_model_fallback">Model fell back to %1$s</string>
+    <string name="session_retry_turn">Retry</string>
     <plurals name="session_delegated_agents">
         <item quantity="one">%1$d subagent running</item>
         <item quantity="other">%1$d subagents running</item>
@@ -176,7 +185,7 @@
     <string name="session_attachment_upload_failed">Could not upload the attachment</string>
     <string name="session_create_session_failed">Could not create the session</string>
     <string name="session_default_model">Default model</string>
-    <string name="session_task_placeholder">Describe the task</string>
+    <string name="session_task_placeholder">Describe the task…</string>
     <string name="session_recent_sessions">Recent sessions</string>
     <string name="session_switch_project">Switch project</string>
     <string name="session_choose_other_directory">Choose another directory…</string>

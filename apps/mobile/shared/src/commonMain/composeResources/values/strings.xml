@@ -226,6 +226,24 @@
     <string name="settings_forget_server_body">仅删除本机配对凭据，再次连接需重新配对。</string>
     <string name="settings_forget_failed">无法忘记服务器</string>
     <string name="settings_forget">忘记</string>
+    <string name="settings_linked_servers">多机互联</string>
+    <string name="settings_connected_devices">已配对设备</string>
+    <string name="settings_device_online">在线</string>
+    <string name="settings_device_offline">离线</string>
+    <string name="settings_device_last_seen">最后在线 %1$s</string>
+    <string name="settings_device_control_on">允许操作</string>
+    <string name="settings_device_revoke">移除设备</string>
+    <string name="settings_device_revoke_title">移除「%1$s」？</string>
+    <string name="settings_device_revoke_body">移除后该设备需重新配对。</string>
+    <string name="settings_device_revoke_failed">无法移除设备</string>
+    <string name="settings_devices_inactive">%1$d 台久未在线</string>
+    <string name="settings_devices_revoke_all">全部移除</string>
+    <string name="settings_devices_revoke_all_title">移除 %1$d 台设备？</string>
+    <string name="settings_link_both">双向</string>
+    <string name="settings_link_outbound">可操作对方</string>
+    <string name="settings_link_inbound">对方可操作</string>
+    <string name="settings_link_readonly">仅查看</string>
+    <string name="settings_link_incompatible">版本不兼容</string>
 
     <!-- Unsaved changes -->
     <string name="settings_keep_editing">继续编辑</string>

@@ -104,7 +104,7 @@ internal fun compactTokens(value: Long): String = when {
 private fun ratioOf(usage: NativeContext): Float =
     (usage.used.toDouble() / usage.size.toDouble()).coerceIn(0.0, 1.0).toFloat()
 
-private fun percentOf(usage: NativeContext): Int = (usage.used.toDouble() / usage.size * 100).roundToInt()
+internal fun percentOf(usage: NativeContext): Int = (usage.used.toDouble() / usage.size * 100).roundToInt()
 
 @Composable
 private fun titleOf(usage: NativeContext): String = if (usage.limitKind == "compaction") stringResource(Res.string.pickers_context_compaction) else stringResource(Res.string.pickers_context_title)
@@ -205,7 +205,12 @@ private fun ContextRing(ratio: Float, tone: Color, size: Dp) {
 
 /** The web's popover body, as a sheet: the ratio, the stacked breakdown, then the per-part list. */
 @Composable
-internal fun ContextBreakdownSheet(usage: NativeContext, onDismiss: () -> Unit, onBack: (() -> Unit)? = null) {
+internal fun ContextBreakdownSheet(
+    usage: NativeContext,
+    onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    onCompact: (() -> Unit)? = null,
+) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
@@ -299,6 +304,13 @@ internal fun ContextBreakdownSheet(usage: NativeContext, onDismiss: () -> Unit, 
                         modifier = Modifier.width(metrics.iconSlot + metrics.rowPadding),
                     )
                 }
+            }
+            if (onCompact != null) {
+                riffet.ui.design.RiffetButton(
+                    text = stringResource(Res.string.composer_compact_context),
+                    onClick = { onCompact(); onDismiss() },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = metrics.controlInset),
+                )
             }
         }
     }

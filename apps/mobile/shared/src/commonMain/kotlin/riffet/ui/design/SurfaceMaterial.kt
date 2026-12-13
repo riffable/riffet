@@ -392,7 +392,8 @@ internal fun Modifier.riffetMaterial(
 ): Modifier {
     val environment = LocalMaterial.current
     val continuous = role == MaterialRole.TOP_BAR || role == MaterialRole.BOTTOM_BAR
-    if (environment.material == SurfaceMaterial.SOLID || environment.boundary != MaterialBoundary.NONE) {
+    val hasWallpaper = riffet.ui.theme.LocalAppearanceResources.current?.background != null
+    if (environment.material == SurfaceMaterial.SOLID || environment.boundary != MaterialBoundary.NONE || (role == MaterialRole.SHEET && !hasWallpaper)) {
         val inherited = environment.material != SurfaceMaterial.SOLID && environment.boundary == MaterialBoundary.SURFACE
         val innerBackground = when {
             inherited && continuous -> Color.Transparent

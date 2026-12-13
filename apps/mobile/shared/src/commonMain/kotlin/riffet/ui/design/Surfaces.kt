@@ -104,7 +104,7 @@ internal fun riffetSurfaces(colors: RiffetColors, dark: Boolean, recipe: Surface
             else if (recipe.neutralFills) colors.fg.copy(alpha = if (dark) 0.1f else 0.05f)
             else colors.bgMuted.copy(alpha = if (dark) 0.8f else 0.5f)),
         navigation = color("navigation", floating.copy(alpha = recipe.navigationAlpha)),
-        scrim = color("scrim", Color.Black.copy(alpha = recipe.scrimAlpha)),
+        scrim = color("scrim", Color.Black.copy(alpha = if (dark) (recipe.scrimAlpha * 1.8f).coerceAtMost(0.6f) else recipe.scrimAlpha)),
         // The theme's colour one step deeper (riffet-style.md §4): the solid fill of every primary action and switch.
         primaryAction = color("primaryAction", colors.primary),
         primaryActionContent = color("primaryActionContent", colors.primaryFg),

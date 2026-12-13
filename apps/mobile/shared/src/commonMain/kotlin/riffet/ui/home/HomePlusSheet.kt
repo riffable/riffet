@@ -15,10 +15,8 @@ import riffet.ui.pickers.PickerSheetFrame
 import riffet.ui.pickers.SheetActionRow
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.external_import_action
-import riffet_mobile.shared.generated.resources.home_plus_import_hint
 import riffet_mobile.shared.generated.resources.home_plus_open_terminal
 import riffet_mobile.shared.generated.resources.home_plus_photos
-import riffet_mobile.shared.generated.resources.home_plus_shell_on
 import riffet_mobile.shared.generated.resources.session_files
 
 /**
@@ -54,13 +52,11 @@ internal fun HomePlusSheet(
             if (onTerminal != null) SheetActionRow(
                 label = stringResource(Res.string.home_plus_open_terminal),
                 icon = RiffetIcons.Terminal,
-                description = terminalServer?.let { stringResource(Res.string.home_plus_shell_on, it) },
                 onClick = { act(onTerminal) },
             )
             if (onImport != null) SheetActionRow(
                 label = stringResource(Res.string.external_import_action),
                 icon = RiffetIcons.Clock,
-                description = stringResource(Res.string.home_plus_import_hint),
                 onClick = { act(onImport) },
             )
             Spacer(Modifier.height(metrics.controlInset))

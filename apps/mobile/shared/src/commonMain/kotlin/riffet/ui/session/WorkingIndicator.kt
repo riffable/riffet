@@ -50,6 +50,8 @@ import riffet_mobile.shared.generated.resources.session_delegated_both
 import riffet_mobile.shared.generated.resources.session_delegated_workflows
 import riffet_mobile.shared.generated.resources.session_delegated_workflows_part
 import riffet_mobile.shared.generated.resources.session_delegated_agents_part
+import riffet_mobile.shared.generated.resources.session_resuming
+import riffet_mobile.shared.generated.resources.session_sending
 import riffet_mobile.shared.generated.resources.session_working
 
 /**
@@ -72,6 +74,9 @@ internal fun WorkingIndicator(
     run: Run?,
     outputRate: OutputRate?,
     stopping: Boolean = false,
+    resuming: Boolean = false,
+    sending: Boolean = false,
+    compacting: Boolean = false,
     progressLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -111,6 +116,9 @@ internal fun WorkingIndicator(
         Spacer(Modifier.width(metrics.controlInset / 2))
         val label = when {
             stopping -> L10n.uiText("activity.state.stopping")
+            resuming -> stringResource(Res.string.session_resuming)
+            sending -> stringResource(Res.string.session_sending)
+            compacting -> L10n.uiText("activity.compaction.running")
             progressLabel != null -> progressLabel
             else -> stringResource(Res.string.session_working)
         }

@@ -273,6 +273,7 @@ internal class SessionSync(
     /** Skip only the current transport backoff. A dial already on the wire keeps its queue. */
     fun wake() {
         currentDial?.wake()
+        scope.launch { lanesLock.withLock { lanes.values.forEach { it.currentDial?.wake() } } }
     }
 
     private fun stopStream() {
@@ -421,16 +422,39 @@ internal class SessionSync(
                 hooks.applySession(frame.session)
                 val entries = hooks.pendingEntries(frame.runs)
                 if (core.value.dial != token || main !== lane) return
-                core.reduceDial(token) { state ->
-                    state.withServerRuns(frame.runs, entries).copy(
-                        interactionObservation = state.interactionObservation + if (generationChanged) 1 else 0,
-                        status = frame.status.copy(interaction = frame.interaction),
-                        interaction = frame.interaction,
-                        // A hello starts the revision over: adopt this snapshot even when its revision
-                        // is lower than the one the previous stream held, and clear it when absent.
-                        control = frame.control,
-                        context = frame.context?.let { measuredContext(state.selected, state.sessionId, it) } ?: state.context,
-                    )
+                // Rebuild the timeline atomically with Hello's runs and control snapshot so queued
+                // rows and user-row Run links are never out of phase with StoreState.queued.
+                val deltaCaughtUp = lock.withLock {
+                    if (core.value.dial != token || main !== lane) return@withLock false
+                    val caughtUp = lane.rows.hello(frame)
+                    val built = withContext(background) {
+                        val state = core.value
+                        val nextRuns = state.withServerRuns(frame.runs, entries).runs
+                        val receiptKey = state.createdReceipts[lane.sessionId]?.let(::userRowKey)
+                        traced("riffet.sync.build") { lane.build(nextRuns, receiptKey) }
+                    }
+                    if (core.value.dial != token || main !== lane) return@withLock false
+                    lane.pendingPublication = false
+                    if (_truncated.value != built.truncated) _truncated.value = built.truncated
+                    _head.value = lane.rows.applied?.seq ?: 0L
+                    core.reduceDial(token) { state ->
+                        val withRuns = state.withServerRuns(frame.runs, entries)
+                        val next = if (withRuns.history?.generation != built.history?.generation) withRuns.droppingHistory(built.history) else withRuns.copy(history = built.history)
+                        next.copy(
+                            timeline = built.timeline.reuseIfUnchanged(state.timeline),
+                            hasNewerHistory = built.hasAfter,
+                            loaded = next.loaded || built.history != null || (next.createdReceipts.containsKey(next.sessionId ?: "") && built.timeline.isNotEmpty()),
+                            subagents = if (built.subagents == next.subagents) next.subagents else built.subagents,
+                            interactionObservation = next.interactionObservation + if (generationChanged) 1 else 0,
+                            status = frame.status.copy(interaction = frame.interaction),
+                            interaction = frame.interaction,
+                            // A hello starts the revision over: adopt this snapshot even when its revision
+                            // is lower than the one the previous stream held, and clear it when absent.
+                            control = frame.control,
+                            context = frame.context?.let { measuredContext(next.selected, next.sessionId, it) } ?: next.context,
+                        )
+                    }
+                    caughtUp
                 }
                 hooks.observeStops(lane.sessionId, frame.control, true)
                 if (core.value.dial != token || main !== lane) return
@@ -438,7 +462,7 @@ internal class SessionSync(
                 _liveActivities.value = frame.activities
                 _outline.value = SyncOutlineState(frame.outline.turnCount, frame.outline.turns)
                 _outputs.value = frame.outputs
-                if (lock.withLock { lane.rows.hello(frame) }) caughtUp(token, lane)
+                if (deltaCaughtUp) caughtUp(token, lane)
             }
             is SyncFrame.Snapshot -> {
                 lock.withLock {
@@ -479,12 +503,47 @@ internal class SessionSync(
             is SyncFrame.Runs -> {
                 val entries = hooks.pendingEntries(frame.runs)
                 if (core.value.dial != token || main !== lane) return
-                core.reduceDial(token) { it.withServerRuns(frame.runs, entries) }
+                lock.withLock {
+                    if (core.value.dial != token || main !== lane) return@withLock
+                    val built = withContext(background) {
+                        val state = core.value
+                        val nextRuns = state.withServerRuns(frame.runs, entries).runs
+                        val receiptKey = state.createdReceipts[lane.sessionId]?.let(::userRowKey)
+                        traced("riffet.sync.build") { lane.build(nextRuns, receiptKey) }
+                    }
+                    if (core.value.dial != token || main !== lane) return@withLock
+                    lane.pendingPublication = false
+                    if (_truncated.value != built.truncated) _truncated.value = built.truncated
+                    core.reduceDial(token) { state ->
+                        state.withServerRuns(frame.runs, entries).copy(
+                            timeline = built.timeline.reuseIfUnchanged(state.timeline),
+                            subagents = if (built.subagents == state.subagents) state.subagents else built.subagents,
+                        )
+                    }
+                }
                 pruneMetrics(frame.runs)
             }
             is SyncFrame.RunUpsert -> {
                 hooks.upsertEntries(frame.run)
-                core.reduceDial(token) { state -> if (frame.run.sessionId == state.sessionId) state.upsertRun(frame.run) else state }
+                lock.withLock {
+                    if (core.value.dial != token || main !== lane || frame.run.sessionId != core.value.sessionId) return@withLock
+                    val built = withContext(background) {
+                        val state = core.value
+                        val nextRuns = state.upsertRun(frame.run).runs
+                        val receiptKey = state.createdReceipts[lane.sessionId]?.let(::userRowKey)
+                        traced("riffet.sync.build") { lane.build(nextRuns, receiptKey) }
+                    }
+                    if (core.value.dial != token || main !== lane) return@withLock
+                    lane.pendingPublication = false
+                    if (_truncated.value != built.truncated) _truncated.value = built.truncated
+                    core.reduceDial(token) { state ->
+                        if (frame.run.sessionId != state.sessionId) state
+                        else state.upsertRun(frame.run).copy(
+                            timeline = built.timeline.reuseIfUnchanged(state.timeline),
+                            subagents = if (built.subagents == state.subagents) state.subagents else built.subagents,
+                        )
+                    }
+                }
             }
             is SyncFrame.Activities -> _liveActivities.value = frame.live
             is SyncFrame.Outline -> _outline.update { held ->
@@ -576,7 +635,7 @@ internal class SessionSync(
         core.reduceDial(token) { state ->
             val next = if (state.history?.generation != built.history?.generation) state.droppingHistory(built.history) else state.copy(history = built.history)
             next.copy(
-                timeline = built.timeline,
+                timeline = built.timeline.reuseIfUnchanged(state.timeline),
                 cachedAt = meta?.syncedAt ?: state.cachedAt,
                 context = if (meta == null) state.context else state.context ?: measuredContext(state.selected, state.sessionId, meta.context),
                 hasNewerHistory = built.hasAfter,
@@ -870,6 +929,7 @@ internal class SessionSync(
         var refs = 0
         var job: Job? = null
         var historyJob: Job? = null
+        var currentDial: SyncDial? = null
         private var items = HashMap<String, CachedItem>()
 
         fun start() {
@@ -877,18 +937,26 @@ internal class SessionSync(
                 try {
                     redialOnOverflow {
                         val cursor = lock.withLock { rows.applied }
-                        SyncDial(this, api.syncStream(sessionId, lane, window, cursor), background).consume { frame ->
-                            lock.withLock {
-                                withContext(background) {
-                                    val changed = when (frame) {
-                                        is SyncFrame.Hello -> rows.hello(frame).let { false }
-                                        is SyncFrame.Snapshot -> rows.snapshot(frame)
-                                        is SyncFrame.Rows -> rows.rows(frame)
-                                        is SyncFrame.Reset -> rows.reset().let { false }
-                                        else -> false
+                        val dial = SyncDial(this, api.syncStream(sessionId, lane, window, cursor), background)
+                        lanesLock.withLock { currentDial = dial }
+                        try {
+                            dial.consume { frame ->
+                                lock.withLock {
+                                    withContext(background) {
+                                        val changed = when (frame) {
+                                            is SyncFrame.Hello -> rows.hello(frame).let { false }
+                                            is SyncFrame.Snapshot -> rows.snapshot(frame)
+                                            is SyncFrame.Rows -> rows.rows(frame)
+                                            is SyncFrame.Reset -> rows.reset().let { false }
+                                            else -> false
+                                        }
+                                        if (changed) publish()
                                     }
-                                    if (changed) publish()
                                 }
+                            }
+                        } finally {
+                            withContext(NonCancellable) {
+                                lanesLock.withLock { if (currentDial === dial) currentDial = null }
                             }
                         }
                     }
@@ -965,3 +1033,10 @@ internal fun syncFailureText(error: Throwable): String = when (error) {
     is SyncRejectedException -> L10n.serverError(error.code, emptyMap(), error.message.orEmpty())
     else -> L10n.uiText("sync.serverUnreachable")
 }.ifBlank { L10n.uiText("sync.connectionFailed") }
+
+/** Keep [previous]'s list identity when every item instance is unchanged, avoiding redundant presentation passes. */
+private fun List<TimelineItem>.reuseIfUnchanged(previous: List<TimelineItem>): List<TimelineItem> {
+    if (size != previous.size) return this
+    for (index in indices) if (this[index] !== previous[index]) return this
+    return previous
+}

@@ -139,7 +139,7 @@ fun DownloadsScreen(
         AnimatedContent(
             targetState = items.isEmpty(),
             modifier = Modifier.fillMaxSize(),
-            transitionSpec = { pageMotion.transition() },
+            transitionSpec = { pageMotion.revealTransition() },
             label = "downloads-surface",
         ) { empty ->
             if (empty) {

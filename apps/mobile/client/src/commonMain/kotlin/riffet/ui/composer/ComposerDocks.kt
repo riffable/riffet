@@ -87,14 +87,28 @@ fun visibleTimeline(
     timeline: List<TimelineItem>,
     queuedRunIds: Set<String>,
     dockOwnsPlan: Boolean,
+): List<TimelineItem> = visibleTimeline(timeline, queuedRunIds, dockOwnsPlan, emptySet())
+
+internal fun visibleTimeline(
+    timeline: List<TimelineItem>,
+    queuedRunIds: Set<String>,
+    dockOwnsPlan: Boolean,
+    queuedKeys: Set<String>,
 ): List<TimelineItem> {
     val mergedActivities = timeline.mapNotNull { (it as? TimelineItem.Tool)?.activity?.let { activity -> activity.id to activity.toolCallId } }.toSet()
-    if (queuedRunIds.isEmpty() && !dockOwnsPlan && mergedActivities.isEmpty()) return timeline
+    val hasQueued = queuedRunIds.isNotEmpty() || queuedKeys.isNotEmpty()
+    if (!hasQueued && !dockOwnsPlan && mergedActivities.isEmpty()) return timeline
     val visible = timeline.filter { item ->
         if (item is TimelineItem.Activity && (item.activity.id to item.activity.toolCallId) in mergedActivities) return@filter false
-        if ((queuedRunIds.isNotEmpty() || dockOwnsPlan) && item.kind == TimelineItemKind.PLAN) return@filter false
-        val runId = (item as? TimelineItem.User)?.run?.id
-        runId == null || runId !in queuedRunIds
+        if ((hasQueued || dockOwnsPlan) && item.kind == TimelineItemKind.PLAN) return@filter false
+        if (item is TimelineItem.User) {
+            val runId = item.run?.id
+            if (runId != null && runId in queuedRunIds) return@filter false
+            val eventRunId = item.event.runId
+            if (eventRunId != null && eventRunId in queuedRunIds) return@filter false
+            if (queuedKeys.isNotEmpty() && item.key in queuedKeys) return@filter false
+        }
+        true
     }
     return if (visible.size == timeline.size) timeline else visible
 }

@@ -95,6 +95,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import riffet.contracts.NativeStatus
 import riffet.contracts.NativeStatusPhase
+import riffet.contracts.RunStatus
 import riffet.contracts.Session
 import riffet.shared.SessionUpdate
 import riffet.contracts.SessionState
@@ -107,6 +108,7 @@ import riffet.ui.state.supportsNativeTerminal
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import riffet.shared.RiffetApi
+import riffet.shared.nativeSetModel
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.LocalTabletPanes
 import riffet.ui.design.AdaptiveReadingWidth
@@ -200,14 +202,18 @@ import riffet_mobile.shared.generated.resources.pickers_approval_title
 import riffet_mobile.shared.generated.resources.pickers_tools_next_launch
 import riffet_mobile.shared.generated.resources.pickers_tools_title
 import riffet_mobile.shared.generated.resources.session_cancel
+import riffet_mobile.shared.generated.resources.session_changes
+import riffet_mobile.shared.generated.resources.session_context
 import riffet_mobile.shared.generated.resources.session_history_sync_failed
 import riffet_mobile.shared.generated.resources.session_connection_failed
 import riffet_mobile.shared.generated.resources.session_info_actions
 import riffet_mobile.shared.generated.resources.session_mark_failed
 import riffet_mobile.shared.generated.resources.session_mode
 import riffet_mobile.shared.generated.resources.session_model
+import riffet_mobile.shared.generated.resources.session_model_fallback
 import riffet_mobile.shared.generated.resources.session_no_messages
 import riffet_mobile.shared.generated.resources.session_not_set
+import riffet_mobile.shared.generated.resources.session_terminal
 import riffet_mobile.shared.generated.resources.app_back
 import riffet_mobile.shared.generated.resources.assistant_title
 import riffet_mobile.shared.generated.resources.session_open_sidebar
@@ -269,6 +275,8 @@ fun SessionScreen(
     onOpenSubagent: ((SubagentTarget) -> Unit)? = null,
     /** Opens the session's terminal; used by interaction cards that must be answered there. */
     onOpenTerminal: ((terminalId: String) -> Unit)? = null,
+    /** Opens the project's Git changes panel (e.g. from `/diff`). */
+    onOpenGit: (() -> Unit)? = null,
     /** Opens settings on the server that owns the conversation. */
     onOpenAgentSettings: ((launchOnly: Boolean) -> Unit)? = null,
     /** A message to scroll to once, e.g. the search hit this screen was opened for. */
@@ -507,8 +515,11 @@ fun SessionScreen(
         }
     }
     val stopping = sendState.interrupting || foreground?.phase == "stopping"
-    val workingVisible = stopping || presentation?.showsWorking == true && !presentation.dock.compacting
-        && interaction == null && foreground?.phase != "attention"
+    val resumingTurn = running?.native?.standing?.status == RunStatus.RESUMING || running?.native?.stage == "resuming" || (resuming && !stopping)
+    val sendingTurn = !resumingTurn && (running?.native?.standing?.status == RunStatus.SENDING || running?.native?.stage == "sending")
+    val compactingTurn = status?.activity?.compacting == true && !stopping
+    val workingVisible = stopping || resumingTurn || sendingTurn || compactingTurn ||
+        (presentation?.showsWorking == true && !presentation.dock.compacting && interaction == null && foreground?.phase != "attention")
     val progressLabel = L10n.turnProgressTitle(foreground?.progress?.kind, current.agent?.let { roster.settingsLabel(it) })
     // Delegated work that outlives the turn; the presenter keeps it zero while the main agent works.
     val delegatedAgents = presentation?.delegatedAgents ?: 0
@@ -645,6 +656,22 @@ fun SessionScreen(
                 resuming = true
                 scope.launch {
                     try {
+                        // Align with web `useNativeLifecycle.reopen`: normalize an outdated stored model before reopening.
+                        val stored = current.model
+                        val catalogList = detail?.catalog.orEmpty()
+                        if (!stored.isNullOrBlank() && catalogList.isNotEmpty() && current.archivedAt == null) {
+                            val resolved = riffet.ui.pickers.resolveModelSelection(catalogList, stored)
+                            val normalized = riffet.ui.pickers.catalogSelection(catalogList, resolved.model, resolved.params)
+                            if (normalized.isNotBlank() && normalized != stored) {
+                                try {
+                                    api.forServer(api.serverOf(current.id)).nativeSetModel(current.id, normalized)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Throwable) {
+                                    // Non-fatal: let resumeSelected proceed with the existing model.
+                                }
+                            }
+                        }
                         store.resumeSelected(current.id)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -652,6 +679,35 @@ fun SessionScreen(
                         snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: resumeFailed)
                     } finally {
                         resuming = false
+                    }
+                }
+            }
+        }
+    } else {
+        null
+    }
+    var openingTerminal by remember(current.id) { mutableStateOf(false) }
+    val canStartTerminal = api != null && current.archivedAt == null && current.terminalHold == null &&
+        supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR)
+    val openSessionTerminal: (() -> Unit)? = if (!quickChat && onOpenTerminal != null && (current.terminalId != null || canStartTerminal)) {
+        {
+            val existing = current.terminalId
+            if (existing != null) onOpenTerminal(existing)
+            else if (api != null && !openingTerminal) {
+                openingTerminal = true
+                scope.launch {
+                    try {
+                        val result = store.resumeSelected(current.id)
+                        val id = result.session?.takeIf { it.id == current.id }?.terminalId
+                            ?: result.terminal?.takeIf { it.sessionId == current.id }?.id
+                        if (id != null && store.selected.value?.id == current.id) onOpenTerminal(id)
+                        else if (id == null) snackbar?.show(resumeFailed)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Throwable) {
+                        snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: resumeFailed)
+                    } finally {
+                        openingTerminal = false
                     }
                 }
             }
@@ -748,10 +804,19 @@ fun SessionScreen(
             ),
         )
     }
+    val fallbackNotice = (status?.modelFallback ?: control?.modelFallback)?.let { fb ->
+        val text = fb.reason?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.session_model_fallback, fb.model)
+        FeedbackValue("fallback:${fb.model}:$text", SessionBanner("notice", text, SettingsNoticeKind.WARNING))
+    }
+    val approvalWarningNotice = (status?.approvalWarning ?: control?.approvalWarning)?.values?.firstOrNull { it.isNotBlank() }?.let { warn ->
+        FeedbackValue("approvalWarn:$warn", SessionBanner("notice", warn, SettingsNoticeKind.WARNING))
+    }
     val bannerSource = listOfNotNull(
         connectionMessage?.let { FeedbackValue("connection:$it", SessionBanner("connection", it, SettingsNoticeKind.WARNING)) },
         historyMessage?.let { FeedbackValue("history:$it", SessionBanner("history", it, SettingsNoticeKind.WARNING)) },
         nativeNotice?.let { FeedbackValue("notice:$it", SessionBanner("notice", it, if (noticeLevel == "error") SettingsNoticeKind.ERROR else SettingsNoticeKind.WARNING)) },
+        fallbackNotice,
+        approvalWarningNotice,
         profileBanner,
         runtimeBanner,
     )
@@ -850,6 +915,10 @@ fun SessionScreen(
     }
     val truncatedKeys = store.truncatedRows.collectAsState()
     val truncatedRows = remember(store, truncatedKeys) { riffet.ui.timeline.TruncatedRows(truncatedKeys, store::expandRow) }
+    val barCovers by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+    val remoteOffline by remember(store, current.id) {
+        store.list.map { riffet.ui.home.serverBadgeFor(current.id, it)?.offline == true }.distinctUntilChanged()
+    }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value)?.offline == true)
     CompositionLocalProvider(
         LocalFileAccess provides fileAccess,
         LocalSubagentOpen provides openSubagentPage,
@@ -861,7 +930,25 @@ fun SessionScreen(
         } },
         LocalRunRecoveryStore provides store.takeIf { capabilities?.supportsRecovery == true },
         LocalRestoreNativeRun provides { run -> restoreRun = run },
-        LocalTerminalOpen provides current.terminalId?.let { id -> onOpenTerminal?.let { open -> { open(id) } } },
+        riffet.ui.timeline.LocalRetryFailedRun provides if (current.archivedAt == null && current.terminalHold == null && !remoteOffline && connection is RiffetConnectionState.Live) ({ failedRun ->
+            val retryPrompt = failedRun.prompt.trim()
+            val retryAttachments = failedRun.native?.input?.attachmentIds.orEmpty().map {
+                riffet.contracts.Attachment(id = it, name = it, mimeType = "application/octet-stream", size = 0L, path = "")
+            }
+            if (retryPrompt.isNotEmpty() || retryAttachments.isNotEmpty()) {
+                val retryFiles = failedRun.native?.input?.context?.map { riffet.shared.PromptContextReference(it.path, it.line) }.orEmpty()
+                val retryRefs = failedRun.native?.input?.references?.map {
+                    riffet.shared.PromptContextReference(kind = "session", sessionId = it.sessionId, fromRunId = it.fromRunId)
+                }.orEmpty()
+                (writeScope ?: scope).launch {
+                    latestJump++
+                    store.jumpToLatest()
+                    follow.resume()
+                    store.enqueue(retryPrompt, retryAttachments, retryFiles + retryRefs)
+                }
+            }
+        }) else null,
+        LocalTerminalOpen provides openSessionTerminal,
         LocalMarkActions provides markActions,
     ) {
         Box(
@@ -897,6 +984,7 @@ fun SessionScreen(
                 scrollAway = scrollAway,
                 bottomBarScrollsAway = true,
                 splitConversation = tabletop,
+                solidTopBar = !barCovers,
                 topBarTint = header?.tint,
                 glow = header?.glow,
                 // A solid bar closes on a hairline once the transcript runs under it.
@@ -968,6 +1056,8 @@ fun SessionScreen(
                                     store.respondInteraction(response)
                                 },
                                 onSync = { store.syncInteraction() },
+                                onExtend = { interactionId -> store.extendInteraction(interactionId) },
+                                onOpenTerminal = openSessionTerminal,
                                 compactDock = tightDock || smallWindow,
                             )
                         }
@@ -994,18 +1084,85 @@ fun SessionScreen(
 
                         // The composer is always mounted, even while the stream is down: a draft is still useful,
                         // and the send button reports the disconnected state instead of disappearing.
-                        val remoteOffline by remember(store, current.id) {
-                            store.list.map { riffet.ui.home.serverBadgeFor(current.id, it)?.offline == true }.distinctUntilChanged()
-                        }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value)?.offline == true)
+                        val modelCmdDesc = stringResource(Res.string.session_select_model)
+                        val planCmdDesc = stringResource(Res.string.session_mode)
+                        val contextCmdDesc = stringResource(Res.string.session_context)
+                        val diffCmdDesc = stringResource(Res.string.session_changes)
+                        val terminalCmdDesc = stringResource(Res.string.session_terminal)
+                        val detailsCmdDesc = stringResource(Res.string.session_details)
+                        val renameCmdDesc = stringResource(Res.string.session_rename_session)
+                        val workbenchSlashItems = remember(
+                            quickChat, context != null, onOpenGit != null, openSessionTerminal != null, controller != null,
+                            modelCmdDesc, planCmdDesc, contextCmdDesc, diffCmdDesc, terminalCmdDesc, detailsCmdDesc, renameCmdDesc,
+                        ) {
+                            buildList {
+                                if (controller != null) add(riffet.contracts.NativeSlashItem("model", modelCmdDesc))
+                                if (!quickChat && controller != null) add(riffet.contracts.NativeSlashItem("plan", planCmdDesc))
+                                if (context != null && !quickChat) add(riffet.contracts.NativeSlashItem("context", contextCmdDesc))
+                                if (onOpenGit != null && !quickChat) add(riffet.contracts.NativeSlashItem("diff", diffCmdDesc))
+                                if (openSessionTerminal != null) add(riffet.contracts.NativeSlashItem("terminal", terminalCmdDesc))
+                                add(riffet.contracts.NativeSlashItem("status", detailsCmdDesc))
+                                if (controller != null) add(riffet.contracts.NativeSlashItem("rename", renameCmdDesc, hint = "<title>"))
+                            }
+                        }
                         Composer(
                             store = store,
                             session = current,
                             writeScope = writeScope,
                             packs = assistantPacks,
                             mentions = riffet.ui.composer.rememberMentionTargets(api, store, current),
+                            api = api,
+                            workbenchCommands = workbenchSlashItems,
+                            onWorkbenchCommand = { cmd, arg ->
+                                when (cmd) {
+                                    "model" -> {
+                                        sheet = if (detail != null) SessionSheet.Model else SessionSheet.Settings
+                                        true
+                                    }
+                                    "plan" -> {
+                                        val planOption = capabilities?.modes?.firstOrNull { it.id.equals("plan", ignoreCase = true) }
+                                        if (arg.equals("off", ignoreCase = true)) {
+                                            val defaultMode = capabilities?.modes?.firstOrNull { !it.id.equals("plan", ignoreCase = true) }?.id
+                                            if (defaultMode != null && controller != null) controller.setMode(defaultMode)
+                                        } else if (planOption != null && controller != null && arg.isEmpty()) {
+                                            controller.setMode(planOption.id)
+                                        } else {
+                                            sheet = SessionSheet.Mode
+                                        }
+                                        true
+                                    }
+                                    "context" -> {
+                                        if (context != null) { contextOpen = true; true } else false
+                                    }
+                                    "diff" -> {
+                                        if (onOpenGit != null) { onOpenGit(); true } else false
+                                    }
+                                    "terminal" -> {
+                                        if (openSessionTerminal != null) { openSessionTerminal(); true } else false
+                                    }
+                                    "status", "details" -> {
+                                        onOpenDetails(); true
+                                    }
+                                    "rename" -> {
+                                        if (arg.isNotBlank() && controller != null) {
+                                            controller.update(SessionUpdate(title = arg))
+                                            true
+                                        } else {
+                                            // Bare `/rename` without a title: open details pane rather than sending literal `/rename` to the provider.
+                                            onOpenDetails()
+                                            true
+                                        }
+                                    }
+                                    else -> false
+                                }
+                            },
+                            onOpenTerminal = openSessionTerminal,
                             capabilities = capabilities,
-                            acceptsMessages = !remoteOffline && (detail?.capabilities?.requiresLiveTerminal != true || conversation.live),
+                            // Durable sends auto-resume hibernated/offline runtimes on the server (matching web NativeSession.tsx).
+                            acceptsMessages = !remoteOffline,
                             serverOffline = remoteOffline,
+                            archived = current.archivedAt != null,
+                            configSwitching = detail?.switching == true || conversation.starting,
                             settings = ComposerSettings(
                                 label = currentModelLabel.ifEmpty { stringResource(Res.string.session_select_model) },
                                 icon = null,
@@ -1094,11 +1251,8 @@ fun SessionScreen(
                 AnimatedContent(
                     targetState = body,
                     modifier = Modifier.fillMaxSize(),
-                    // Fixed-size slot: the keyboard resizes it every frame, which a size animation would lag behind.
-                    transitionSpec = {
-                        if (initialState == TranscriptBody.ENTERING) pageMotion.revealTransition()
-                        else pageMotion.transition()
-                    },
+                    // Fixed-size slot: in-place state reveals (loading/empty/transcript) always fade, never slide horizontally.
+                    transitionSpec = { pageMotion.revealTransition() },
                     label = "transcript",
                 ) { state ->
                     when (state) {
@@ -1172,7 +1326,18 @@ fun SessionScreen(
                                 // The turn navigator scrolls this same state, so a tap actually moves the transcript.
                                 listState = listState,
                                 footer = if (workingVisible) {
-                                    { WorkingFooter(store, run = running, live = connection is RiffetConnectionState.Live, stopping = stopping, progressLabel = progressLabel) }
+                                    {
+                                        WorkingFooter(
+                                            store = store,
+                                            run = running,
+                                            live = connection is RiffetConnectionState.Live,
+                                            stopping = stopping,
+                                            resuming = resumingTurn,
+                                            sending = sendingTurn,
+                                            compacting = compactingTurn,
+                                            progressLabel = progressLabel,
+                                        )
+                                    }
                                 } else if (delegatedAgents + delegatedWorkflows > 0) {
                                     { DelegatedWorkIndicator(agents = delegatedAgents, workflows = delegatedWorkflows, onClick = onOpenDetails) }
                                 } else {
@@ -1351,7 +1516,17 @@ fun SessionScreen(
         }
     }
     if (contextOpen && context != null) {
-        ContextBreakdownSheet(usage = context, onDismiss = { contextOpen = false }, onBack = { contextOpen = false; sheet = SessionSheet.Settings })
+        val canCompact = current.archivedAt == null && current.terminalHold == null && !remoteOffline && !quickChat && connection is RiffetConnectionState.Live
+        ContextBreakdownSheet(
+            usage = context,
+            onDismiss = { contextOpen = false },
+            onBack = { contextOpen = false; sheet = SessionSheet.Settings },
+            onCompact = if (canCompact) ({
+                (writeScope ?: scope).launch {
+                    store.enqueue("/compact", emptyList(), emptyList())
+                }
+            }) else null,
+        )
     }
 }
 
@@ -1426,7 +1601,7 @@ private fun SessionTopBar(
     val metrics = LocalInterfaceStyle.current.metrics
     Row(
         modifier = Modifier.fillMaxWidth()
-            .height(if (tablet) metrics.barHeight + metrics.controlInset / 2 else 64.dp)
+            .height(if (tablet) metrics.barHeight + metrics.controlInset / 2 else metrics.barHeight)
             .padding(horizontal = if (tablet) metrics.pageInset else 4.dp)
             .padding(top = if (tablet) (metrics.barHeight - metrics.controlHeight).coerceAtLeast(0.dp) / 2 else 0.dp),
         verticalAlignment = if (tablet) Alignment.Top else Alignment.CenterVertically,
@@ -1625,7 +1800,7 @@ private fun WaitingRow(content: WaitingContent, action: Pair<String, () -> Unit>
 }
 
 @Composable
-private fun TranscriptMessage(
+internal fun TranscriptMessage(
     modifier: Modifier = Modifier,
     title: String,
     body: String? = null,
@@ -1688,10 +1863,27 @@ private fun noticeSeverity(kind: SettingsNoticeKind): Int = when (kind) {
 
 /** The working line. It alone reads the status feed's output rate, so a rate frame recomposes only this. */
 @Composable
-private fun WorkingFooter(store: SessionStore, run: riffet.contracts.Run?, live: Boolean, stopping: Boolean, progressLabel: String?) {
+private fun WorkingFooter(
+    store: SessionStore,
+    run: riffet.contracts.Run?,
+    live: Boolean,
+    stopping: Boolean,
+    resuming: Boolean,
+    sending: Boolean,
+    compacting: Boolean,
+    progressLabel: String?,
+) {
     val feed = store.outputRate.collectAsStateWhileStarted()
-    val rate = if (live && !stopping && progressLabel == null) feed.value else null
-    WorkingIndicator(run = run, outputRate = rate, stopping = stopping, progressLabel = progressLabel)
+    val rate = if (live && !stopping && !resuming && !sending && !compacting && progressLabel == null) feed.value else null
+    WorkingIndicator(
+        run = run,
+        outputRate = rate,
+        stopping = stopping,
+        resuming = resuming,
+        sending = sending,
+        compacting = compacting,
+        progressLabel = progressLabel,
+    )
 }
 
 /** How much of a message a quote carries into the draft. */
@@ -1704,8 +1896,8 @@ private const val QUOTE_LIMIT = 200
  */
 @androidx.compose.runtime.Stable
 class SessionHeader internal constructor(
-    internal val tint: () -> androidx.compose.ui.graphics.Color,
-    internal val glow: () -> androidx.compose.ui.graphics.Color,
+    internal val tint: (() -> androidx.compose.ui.graphics.Color)? = null,
+    internal val glow: (() -> androidx.compose.ui.graphics.Color)? = null,
     internal val content: @Composable (status: @Composable () -> Unit) -> Unit,
 )
 

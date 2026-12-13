@@ -158,8 +158,8 @@ internal fun teamTint(hue: Color?): TeamTint {
     val glass = materialBackdropEnabled
     return remember(hue, page, soft, glass) {
         if (glass) TeamTint(
-            bar = hue?.let { lerp(page, it, 0.10f) } ?: soft,
-            glow = hue?.let { lerp(page, it, 0.11f) } ?: soft,
+            bar = hue?.let { lerp(page, it, 0.08f) } ?: soft,
+            glow = Color.Unspecified,
         ) else TeamTint(bar = hue?.let { lerp(page, it, 0.07f) } ?: lerp(page, soft, 0.7f), glow = Color.Unspecified)
     }
 }

@@ -257,21 +257,11 @@ fun PairingScreen(
                 },
             ) {
                 val failure = error
-                if (failure != null && failure.field == PairingField.PAGE) PairingBanner(failure)
+                if (failure != null && failure.field == PairingField.PAGE) {
+                    PairingBanner(failure)
+                    Spacer(Modifier.height(16.dp))
+                }
 
-                DiscoverySection(
-                    discovering = discovering,
-                    servers = discovered,
-                    selected = address,
-                    enabled = !pairing,
-                    onPick = { server ->
-                        address = formatServerAddress(server.host, server.port)
-                        serverName = server.name
-                        error = null
-                    },
-                )
-
-                Spacer(Modifier.height(16.dp))
                 RiffetTextField(
                     value = address,
                     onValueChange = {
@@ -320,6 +310,19 @@ fun PairingScreen(
                 )
                 if (failure != null && failure.field == PairingField.CODE) FieldError(failure)
                 SettingsFootnote(stringResource(Res.string.pairing_connect_hint))
+
+                Spacer(Modifier.height(16.dp))
+                DiscoverySection(
+                    discovering = discovering,
+                    servers = discovered,
+                    selected = address,
+                    enabled = !pairing,
+                    onPick = { server ->
+                        address = formatServerAddress(server.host, server.port)
+                        serverName = server.name
+                        error = null
+                    },
+                )
             }
 
             PairingRoute.Scan -> ScannerPage(

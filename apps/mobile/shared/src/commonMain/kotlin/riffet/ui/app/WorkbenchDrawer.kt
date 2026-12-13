@@ -7,7 +7,6 @@ import riffet.ui.page.PaneEnd
 import riffet.ui.page.PaneIcon
 import riffet.ui.page.PaneRow
 import riffet.ui.page.PaneSection
-import riffet.ui.page.rememberPaneTint
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.PageBarAction
 
@@ -56,8 +55,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -114,8 +111,6 @@ import riffet.ui.design.SidePaneServerDot
 import riffet.ui.design.SidePaneServerHeight
 import riffet.ui.design.SidePaneServerTop
 import riffet.ui.design.SidePaneTilesTop
-import riffet.ui.design.SidePaneTintEnd
-import riffet.ui.design.SidePaneTintSolid
 import riffet.ui.favorites.favoriteName
 import riffet.ui.favorites.rememberFolderFavorites
 import riffet.ui.home.projectsForServer
@@ -181,15 +176,17 @@ internal fun WorkbenchDrawer(
 ) {
     val page = LocalRiffetSurfaces.current.page
     val topInset = LocalPaneTopInset.current
-    val tint = rememberPaneTint()
     // Not saveable: a reopened drawer starts at the top, not at an offset saved against content that arrives later.
     val scroll = remember { ScrollState(0) }
-    val selfName = store?.list?.collectAsState()?.value?.let(::selfServerName)
+    val listSnapshot = store?.list?.collectAsState()?.value
+    val selfName = listSnapshot?.let(::selfServerName)
+    val linkedPeers = remember(listSnapshot?.servers) { listSnapshot?.servers.orEmpty().filter { it.self != true } }
+    val linkedStatus = listSnapshot?.linkedStatus.orEmpty()
     if (tabletContent != null && tabletSettings != null) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(topInset))
             ServerRow(api, selfName, connection, status, onPaired, onRepair, operationScope, connectionOperation,
-                onAddServer = onAddServer, usage = { close ->
+                onAddServer = onAddServer, linkedPeers = linkedPeers, linkedStatus = linkedStatus, usage = { close ->
                     if (figures != null) Usage(figures) {
                         close()
                         onStats()
@@ -213,16 +210,21 @@ internal fun WorkbenchDrawer(
         }
         return
     }
-    Column(
-        Modifier.fillMaxSize().drawBehind {
-            // The paper holds through the server line, then fades into the panel over the head's own fade length.
-            val solid = (topInset + (SidePaneServerTop + SidePaneServerHeight).dp).toPx()
-            val end = solid + (SidePaneTintEnd - SidePaneTintSolid).dp.toPx()
-            drawRect(Brush.verticalGradient(0f to tint, solid / end to tint, 1f to tint.copy(alpha = 0f), endY = end), size = Size(size.width, end))
-        },
-    ) {
+    Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(topInset))
-        ServerRow(api, selfName, connection, status, onPaired, onRepair, operationScope, connectionOperation)
+        ServerRow(
+            api = api,
+            selfName = selfName,
+            connection = connection,
+            status = status,
+            onPaired = onPaired,
+            onRepair = onRepair,
+            operationScope = operationScope,
+            connectionOperation = connectionOperation,
+            onAddServer = onAddServer,
+            linkedPeers = linkedPeers,
+            linkedStatus = linkedStatus,
+        )
         Box(Modifier.fillMaxWidth().weight(1f)) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
                 Spacer(Modifier.height(SidePaneTilesTop.dp))
@@ -231,11 +233,10 @@ internal fun WorkbenchDrawer(
                 if (store != null) RecentProjects(store, onProject)
                 PaneEnd()
             }
-            // The scrolling middle fades into what lies behind it at whichever edge has more to show: the paper above, the
-            // panel above the foot card. No line.
+            // The scrolling middle fades cleanly into the uniform panel surface at whichever edge has more to show. No line.
             Box(Modifier.fillMaxWidth().height(SidePaneFadeTop.dp).align(Alignment.TopCenter)
                 .graphicsLayer { alpha = (scroll.value / SidePaneFadeTop.dp.toPx()).coerceIn(0f, 1f) }
-                .background(Brush.verticalGradient(listOf(tint, tint.copy(alpha = 0f)))))
+                .background(Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)))))
             Box(Modifier.fillMaxWidth().height(SidePaneFadeBottom.dp).align(Alignment.BottomCenter)
                 .graphicsLayer { alpha = ((scroll.maxValue - scroll.value) / SidePaneFadeBottom.dp.toPx()).coerceIn(0f, 1f) }
                 .background(Brush.verticalGradient(listOf(page.copy(alpha = 0f), page))))
@@ -471,6 +472,8 @@ private fun ServerRow(
     operationScope: CoroutineScope,
     connectionOperation: MutableState<String?>,
     onAddServer: (() -> Unit)? = null,
+    linkedPeers: List<riffet.contracts.ServerInfo> = emptyList(),
+    linkedStatus: Map<String, riffet.contracts.LinkedServerStatus> = emptyMap(),
     usage: (@Composable (() -> Unit) -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
@@ -503,31 +506,41 @@ private fun ServerRow(
     }
     // Before any server there is no state to show.
     val dot = if (api == null) colors.fg4 else tint
-    val tablet = onAddServer != null
+    val tablet = riffet.ui.page.LocalTabletPanes.current != null
     val anchor = if (tablet) remember { PickerAnchor() } else null
     var failedServer by remember(connection, current) { mutableStateOf<String?>(null) }
-    val switcher = tablet || others.isNotEmpty()
+    val switcher = tablet || others.isNotEmpty() || onAddServer != null || linkedPeers.isNotEmpty()
     Row(
         Modifier.fillMaxWidth().pickerAnchor(anchor)
             .padding(top = if (tablet) 0.dp else SidePaneServerTop.dp)
             .heightIn(min = if (tablet) metrics.barHeight else SidePaneServerHeight.dp)
-            .then(if (switcher) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(Res.string.settings_paired_servers)) { picking = true } else Modifier)
-            // The dot on the left edge of the cards' row icons, the name right after it; with other servers paired, a small
-            // chevron follows the name as on the new-session page's project name.
-            .padding(horizontal = if (tablet) metrics.pageInset + metrics.controlInset / 3 else GroupInset + metrics.rowPadding),
+            // The dot on the left edge of the cards' row icons, the name right after it; with server actions available,
+            // a small chevron follows the name and a trailing `+` connects a new server in one tap.
+            .padding(
+                start = if (tablet) metrics.pageInset + metrics.controlInset / 3 else GroupInset + metrics.rowPadding,
+                end = if (!tablet && onAddServer != null) GroupInset else if (tablet) metrics.pageInset + metrics.controlInset / 3 else GroupInset + metrics.rowPadding,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusDot(dot, SidePaneServerDot.dp)
-        Spacer(Modifier.width(metrics.controlInset / 2))
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f)
+                .heightIn(min = metrics.controlHeight)
+                .then(if (switcher) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(Res.string.settings_paired_servers)) { picking = true } else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusDot(dot, SidePaneServerDot.dp)
+            Spacer(Modifier.width(metrics.controlInset / 2))
             Text(
                 selfName ?: here?.displayName ?: current?.substringAfter("://")?.trimEnd('/') ?: "Riffet",
                 style = type.barTitle, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
             )
             if (switcher) Icon(RiffetIcons.ChevronDown, contentDescription = null, tint = colors.fg3,
                 modifier = Modifier.padding(start = metrics.controlInset / 3).size(metrics.smallIconSize))
+            if (label != null) Text(label, style = type.bodySmall, color = colors.fg3, maxLines = 1, modifier = Modifier.padding(start = metrics.controlInset / 2))
         }
-        if (label != null) Text(label, style = type.bodySmall, color = colors.fg3, maxLines = 1, modifier = Modifier.padding(start = metrics.controlInset / 2))
+        if (!tablet && onAddServer != null) {
+            PageBarAction(RiffetIcons.Plus, stringResource(Res.string.settings_pair_new_server), onAddServer, tint = colors.fg2)
+        }
     }
     if (picking && switcher) {
         val rows: @Composable () -> Unit = {
@@ -573,16 +586,50 @@ private fun ServerRow(
                     )
                 }
         }
-        if (onAddServer != null) {
+        if (tablet) {
             RiffetDropdownMenu(expanded = true, onDismissRequest = { picking = false }, anchor = anchor, panelWidth = AdaptiveSwitcherWidth) {
                 SectionLabel(stringResource(Res.string.settings_group_server), strong = true)
                 rows()
-                PaneRow(stringResource(Res.string.tablet_add_server), leading = { PaneIcon(RiffetIcons.Plus) },
+                if (onAddServer != null) PaneRow(stringResource(Res.string.tablet_add_server), leading = { PaneIcon(RiffetIcons.Plus) },
                     onClick = { picking = false; onAddServer() })
                 usage?.invoke { picking = false }
             }
         } else PickerOverlay(title = stringResource(Res.string.settings_paired_servers), onDismiss = { picking = false }) {
-            Group { rows() }
+            Group {
+                rows()
+                if (onAddServer != null) {
+                    GroupRow(
+                        title = stringResource(Res.string.settings_pair_new_server),
+                        leading = { Icon(RiffetIcons.Plus, null, tint = colors.accent, modifier = Modifier.size(metrics.iconSize)) },
+                        titleColor = colors.accent,
+                        onClick = { picking = false; onAddServer() },
+                    )
+                }
+            }
+            if (linkedPeers.isNotEmpty()) {
+                Spacer(Modifier.height(metrics.controlInset))
+                PaneSection(stringResource(Res.string.settings_linked_servers)) {
+                    linkedPeers.forEach { peer ->
+                        val online = riffet.shared.ToolGroups.isServerOnline(peer, linkedStatus)
+                        val dotColor = when {
+                            !peer.compatible -> colors.danger
+                            online -> colors.success
+                            else -> colors.fg4
+                        }
+                        val statusText = when {
+                            !peer.compatible -> stringResource(Res.string.settings_link_incompatible)
+                            online -> stringResource(Res.string.settings_device_online)
+                            else -> stringResource(Res.string.settings_device_offline)
+                        }
+                        PaneRow(
+                            title = peer.alias?.takeIf { it.isNotBlank() } ?: peer.name,
+                            leading = { StatusDot(dotColor, SidePaneServerDot.dp) },
+                            trailing = { DrawerValue(statusText, phrase = true) },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(metrics.controlInset))
         }
     }
 }

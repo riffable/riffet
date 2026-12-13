@@ -190,7 +190,10 @@ internal class TabSwipe(
     val heading: Int get() = committed ?: pager.targetPage
 
     /** The drag in progress; each drag keeps its own distance and release, so a quick next one cannot take them. */
-    private var drag: Drag? = null
+    private var drag by mutableStateOf<Drag?>(null)
+
+    /** True while a finger swipe or its settle is driving the pager (false on bottom-bar taps). */
+    val isSwiping: Boolean get() = drag != null || committed != null
 
     private inner class Drag(val from: Int) : SwipeDrag {
         /** Wakes the scroll session; the distance itself adds up in [pending], so none is lost. */
@@ -457,6 +460,7 @@ internal fun HomeShell(
     val opened = rememberUpdatedState(dock && navOpen)
     chrome.dockOpen = animateFloatAsState(if (opened.value) 1f else 0f, motion.effects(), label = "dockOpen")
     PageBackHandler(enabled = dock && navOpen) { navOpen = false }
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
     Layout(
         contents = listOf(
             {
@@ -487,6 +491,7 @@ internal fun HomeShell(
                     val shown by remember { derivedStateOf { latestHeading() } }
                     val gesture = WindowInsets.navigationBars.getBottom(density).toFloat()
                     val faces = HomeTab.entries.map { tabFace(it) }
+                    val tabScrimColor = if (shown == HomeTab.SETTINGS) surfaces.groupedPage else surfaces.page
                     RiffetTabBar(
                         items = HomeTab.entries.mapIndexed { index, entry ->
                             TabBarItem(faces[index].icon, faces[index].selected, faces[index].label, badge(entry, waiting, teamWaiting))
@@ -499,6 +504,7 @@ internal fun HomeShell(
                         merge = { merge.value },
                         position = { latestPosition() },
                         onUnfold = { navOpen = true },
+                        scrimColor = tabScrimColor,
                         // The page is padded off the gesture bar; the bar's colour runs under it anyway.
                         modifier = Modifier
                             .then(if (barShown) Modifier.snackbarBottomBar(barHeight) else Modifier.leaving())
@@ -507,15 +513,44 @@ internal fun HomeShell(
                     )
                 }
             },
+            {
+                // Keep the system 3-button / gesture navigation bar area readable even while ScrollAway hides the tab bar.
+                val latestHeading by rememberUpdatedState(heading)
+                val shown by remember { derivedStateOf { latestHeading() } }
+                val hasWallpaper = riffet.ui.theme.LocalAppearanceResources.current?.background != null
+                val navHeight = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+                if (!hasWallpaper && navHeight > 0.dp && barShown) {
+                    val navColor = if (shown == HomeTab.SETTINGS) surfaces.groupedPage else surfaces.page
+                    val fade = 10.dp
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(navHeight + fade)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    0f to navColor.copy(alpha = 0f),
+                                    0.25f to navColor.copy(alpha = 0.94f),
+                                    1f to navColor,
+                                ),
+                            ),
+                    )
+                }
+            },
         ),
         modifier = Modifier.fillMaxSize(),
-    ) { (page, bar), constraints ->
+    ) { (page, bar, navScrim), constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
+        val navPx = navBottomPx
+        val fadePx = 10.dp.roundToPx()
         val barPlaceable = bar.firstOrNull()?.measure(constraints.copy(minWidth = width, minHeight = 0))
+        val navScrimPlaceable = navScrim.firstOrNull()?.measure(Constraints.fixed(width, navPx + fadePx))
         val pagePlaceable = page.first().measure(Constraints.fixed(width, height))
         layout(width, height) {
             pagePlaceable.place(0, 0)
+            // HomeTabs is inset above navigationBars while RiffetPageScaffold draws behind them via coverSystemBars;
+            // place the scrim starting just above the bar's bottom edge so it covers the actual 3-button nav strip.
+            navScrimPlaceable?.place(0, height - fadePx)
             barPlaceable?.place(0, height - barPlaceable.height)
         }
     }

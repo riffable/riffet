@@ -431,7 +431,11 @@ private fun RegularToolRow(
             // reader's finger.
             open = if (opensPage) false else open,
             onToggle = {
-                if (opensPage) subagentOpen?.invoke(view.id, title) else open = !open
+                if (opensPage && subagentOpen != null) {
+                    val laneId = item.subagent?.lane?.removePrefix("sub:")?.takeIf { it.isNotEmpty() }
+                        ?: view.id.removePrefix("subagent-activity:")
+                    subagentOpen(laneId, title)
+                } else open = !open
             },
             danger = failed,
             leading = { RunningMark(running) { ToolIcon(toolIcon(row.icon), tint = if (failed) colors.danger else colors.fg4) } },

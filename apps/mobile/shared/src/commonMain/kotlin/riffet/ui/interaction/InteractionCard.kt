@@ -128,6 +128,8 @@ fun InteractionCard(
     modifier: Modifier = Modifier,
     inlineApproval: Boolean = false,
     compactDock: Boolean = false,
+    onExtend: (suspend (interactionId: String) -> NativeInteraction)? = null,
+    onOpenTerminal: (() -> Unit)? = null,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -281,10 +283,31 @@ fun InteractionCard(
 
     val questionIndex = shown.questionIndex
     val questionCount = shown.questionCount
-    val lastQuestion = questionIndex != null && questionCount != null && questionIndex >= questionCount
+    // Matches web (`NativeInteractionCard.tsx`): a single question with no counter is the final submit.
+    val lastQuestion = questionCount == null || questionIndex == null || questionIndex >= questionCount
     var showingApproval by remember(interaction.id) { mutableStateOf(false) }
-    val approval = shown.kind == NativeInteractionKind.PERMISSION || shown.kind == NativeInteractionKind.PLAN ||
-        shown.kind == NativeInteractionKind.CONFIRMATION || shown.kind == NativeInteractionKind.CHOICE
+    var extending by remember(interaction.id) { mutableStateOf(false) }
+    val extendDeadline: (() -> Unit)? = onExtend?.let { extendFn ->
+        {
+            if (!extending) {
+                extending = true
+                scope.launch {
+                    try {
+                        val updated = extendFn(shown.id)
+                        update { it.interactionChanged(updated) }
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Throwable) {
+                    } finally {
+                        extending = false
+                    }
+                }
+            }
+        }
+    }
+    // Only scoped PERMISSION reviews and multi-section PLAN previews fold into ApprovalCard;
+    // CHOICE and CONFIRMATION render 1-tap inline on the card directly, matching web.
+    val approval = shown.kind == NativeInteractionKind.PERMISSION || shown.kind == NativeInteractionKind.PLAN
     if (inlineApproval) {
         shown.inlineApprovalActions()?.let { (decline, approve) ->
             Column(modifier) {
@@ -325,7 +348,7 @@ fun InteractionCard(
             )
         }
         if (showingApproval) PickerOverlay(title = shown.title, onDismiss = { showingApproval = false }) {
-            InteractionCard(interaction, connected, onRespond, onSync)
+            InteractionCard(interaction, connected, onRespond, onSync, onExtend = onExtend, onOpenTerminal = onOpenTerminal)
         }
         return
     }
@@ -344,6 +367,9 @@ fun InteractionCard(
             onChangeOther = ::changeOther,
             onRetry = ::retry,
             onSync = ::sync,
+            extending = extending,
+            onExtend = extendDeadline,
+            onOpenTerminal = onOpenTerminal,
             modifier = modifier,
         )
         return
@@ -448,23 +474,32 @@ fun InteractionCard(
                                 else RadioButton(checked, onClick = null, enabled = interactive)
                             }
                             // The row owns activation; marks only render its state.
-                            Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = designMetrics.controlHeight)
-                                    .clip(shape)
-                                    .then(if (recipe.focusBorder && focused) Modifier.border(designMetrics.focusWidth, LocalRiffetSurfaces.current.focus, shape) else Modifier)
-                                    .then(selection).padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (!recipe.selectionAtEnd) mark()
-                                Text(option.label, style = if (recipe.grouped) typography.body else typography.bodySmall,
-                                    color = when {
-                                        !interactive -> LocalRiffetSurfaces.current.disabledContent
-                                        // The mark says which is chosen; the label stays ink.
-                                        else -> colors.fg
-                                    }, modifier = Modifier.weight(1f))
-                                if (recipe.selectionAtEnd) {
-                                    Spacer(Modifier.width(12.dp))
-                                    mark()
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = designMetrics.controlHeight)
+                                        .clip(shape)
+                                        .then(if (recipe.focusBorder && focused) Modifier.border(designMetrics.focusWidth, LocalRiffetSurfaces.current.focus, shape) else Modifier)
+                                        .then(selection).padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (!recipe.selectionAtEnd) mark()
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(option.label, style = if (recipe.grouped) typography.body else typography.bodySmall,
+                                            color = when {
+                                                !interactive -> LocalRiffetSurfaces.current.disabledContent
+                                                else -> colors.fg
+                                            })
+                                        if (!option.description.isNullOrBlank()) {
+                                            Text(option.description.orEmpty(), style = typography.caption, color = colors.fg3)
+                                        }
+                                    }
+                                    if (recipe.selectionAtEnd) {
+                                        Spacer(Modifier.width(12.dp))
+                                        mark()
+                                    }
+                                }
+                                if (!option.preview.isNullOrBlank() && (checked || options.size <= 3)) {
+                                    OptionPreviewBlock(option.preview.orEmpty())
                                 }
                             }
                         }
@@ -549,6 +584,8 @@ fun InteractionCard(
             verifyNotice?.let { Text(text = it, style = typography.caption, color = colors.warning) }
         }
 
+        ExpiryCountdownRow(shown = shown, connected = connected, extending = extending, onExtend = extendDeadline)
+
         if (!isQuestion && !selectsOptions) {
             // The CLI's own choices, in its own order. The focused row leads; a clearly negative
             // row is tinted as destructive and a clearly affirmative one as safe, so the two are
@@ -598,7 +635,7 @@ fun InteractionCard(
         }
 
         if (state.canSync) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (submission?.phase == SubmissionPhase.UNKNOWN) {
                     PlainAction(stringResource(Res.string.timeline_retry), ActionTone.PRIMARY, state.canRetry && connected) { retry() }
                 }
@@ -607,6 +644,9 @@ fun InteractionCard(
                     ActionTone.NORMAL,
                     !state.syncing,
                 ) { sync() }
+                if (onOpenTerminal != null) {
+                    PlainAction(stringResource(Res.string.session_terminal), ActionTone.NORMAL, true, onClick = onOpenTerminal)
+                }
             }
         }
     }
@@ -628,6 +668,9 @@ private fun ApprovalCard(
     onChangeOther: (String) -> Unit,
     onRetry: () -> Unit,
     onSync: () -> Unit,
+    extending: Boolean,
+    onExtend: (() -> Unit)?,
+    onOpenTerminal: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val style = LocalInterfaceStyle.current
@@ -681,10 +724,11 @@ private fun ApprovalCard(
                 }
             }
             if (!shown.message.isNullOrBlank()) {
-                Text(shown.message.orEmpty(), style = typography.monoSmall, color = colors.fg2,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis,
+                Text(shown.message.orEmpty(), style = if (shown.kind == NativeInteractionKind.PLAN) typography.bodySmall else typography.monoSmall, color = colors.fg2,
+                    maxLines = if (shown.kind == NativeInteractionKind.PLAN) 5 else 3, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().background(surfaces.floating, RoundedCornerShape(style.controlRadius)).padding(8.dp))
             }
+            ExpiryCountdownRow(shown = shown, connected = connected, extending = extending, onExtend = onExtend)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 PlainAction(stringResource(Res.string.session_details), ActionTone.NORMAL, true, neutral = true, onClick = onOpen)
                 shownQuick.sortedBy { !refuses(it) }.forEach { action ->
@@ -692,15 +736,19 @@ private fun ApprovalCard(
                         posting = action.id == posting, neutral = true, onClick = { onSubmit(action.id) })
                 }
             }
-            ApprovalNotices(state, connected, verifyNotice, onRetry, onSync)
+            ApprovalNotices(state, connected, verifyNotice, onRetry, onSync, onOpenTerminal = onOpenTerminal)
         }
     }
 
     if (showingDetails) {
-        PickerOverlay(title = stringResource(Res.string.timeline_interaction_approval), onDismiss = onDismiss, fullHeight = true) {
+        val overlayTitle = if (shown.kind == NativeInteractionKind.PERMISSION) stringResource(Res.string.timeline_interaction_approval) else title
+        PickerOverlay(title = overlayTitle, onDismiss = onDismiss, fullHeight = true) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                SelectableText { Text(title, style = typography.title, color = colors.fg) }
+                if (overlayTitle != title) {
+                    SelectableText { Text(title, style = typography.title, color = colors.fg) }
+                }
+                ExpiryCountdownRow(shown = shown, connected = connected, extending = extending, onExtend = onExtend)
                 if (!shown.message.isNullOrBlank()) {
                     SelectableText {
                         if (shown.kind == NativeInteractionKind.PLAN) {
@@ -716,15 +764,24 @@ private fun ApprovalCard(
                     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         shown.options.forEach { option ->
                             val checked = option.id in selectedOptions
-                            Row(Modifier.fillMaxWidth().heightIn(min = style.metrics.controlHeight)
-                                .selectable(checked, enabled = connected && !busy,
-                                    role = if (shown.multiple == true) Role.Checkbox else Role.RadioButton,
-                                    onClick = { selectedAction = null; onSelectOption(option.id) }).padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.Top) {
-                                if (shown.multiple == true) Checkbox(checked, onCheckedChange = null, enabled = connected && !busy)
-                                else RadioButton(checked, onClick = null, enabled = connected && !busy)
-                                Text(option.label, style = typography.body, color = colors.fg,
-                                    modifier = Modifier.weight(1f).padding(start = 8.dp))
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = style.metrics.controlHeight)
+                                    .selectable(checked, enabled = connected && !busy,
+                                        role = if (shown.multiple == true) Role.Checkbox else Role.RadioButton,
+                                        onClick = { selectedAction = null; onSelectOption(option.id) }).padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.Top) {
+                                    if (shown.multiple == true) Checkbox(checked, onCheckedChange = null, enabled = connected && !busy)
+                                    else RadioButton(checked, onClick = null, enabled = connected && !busy)
+                                    Column(Modifier.weight(1f).padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(option.label, style = typography.body, color = colors.fg)
+                                        if (!option.description.isNullOrBlank()) {
+                                            Text(option.description.orEmpty(), style = typography.caption, color = colors.fg3)
+                                        }
+                                    }
+                                }
+                                if (!option.preview.isNullOrBlank() && (checked || shown.options.size <= 3)) {
+                                    OptionPreviewBlock(option.preview.orEmpty())
+                                }
                             }
                         }
                     }
@@ -809,7 +866,7 @@ private fun ApprovalCard(
                         }
                     }
                 }
-                ApprovalNotices(state, connected, verifyNotice, onRetry, onSync, compact = false)
+                ApprovalNotices(state, connected, verifyNotice, onRetry, onSync, compact = false, onOpenTerminal = onOpenTerminal)
             }
             val chosen = if (selectsOptions) reviewedAuxiliaryActions.firstOrNull { it.id == selectedAction }
                 ?: shown.actions.firstOrNull { carriesSelection(shown, it.id) }
@@ -848,6 +905,7 @@ private fun ApprovalNotices(
     onRetry: () -> Unit,
     onSync: () -> Unit,
     compact: Boolean = true,
+    onOpenTerminal: (() -> Unit)? = null,
 ) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
@@ -878,10 +936,76 @@ private fun ApprovalNotices(
             }
             PlainAction(stringResource(if (state.syncing) Res.string.timeline_interaction_syncing else Res.string.timeline_interaction_sync),
                 ActionTone.NORMAL, !state.syncing, neutral = true, onClick = onSync)
+            if (onOpenTerminal != null) {
+                PlainAction(stringResource(Res.string.session_terminal), ActionTone.NORMAL, true, neutral = true, onClick = onOpenTerminal)
+            }
         }
     }
     // On the card the offline note sits in the title row; the reader has no such row.
     if (!connected && !compact) Text(stringResource(Res.string.timeline_interaction_disconnected), style = typography.caption, color = colors.fg3)
+}
+
+@Composable
+private fun OptionPreviewBlock(preview: String) {
+    val style = LocalInterfaceStyle.current
+    val surfaces = LocalRiffetSurfaces.current
+    val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(style.controlRadius))
+            .background(surfaces.floating)
+            .heightIn(max = 160.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+    ) {
+        SelectableText {
+            Text(preview, style = typography.monoSmall, color = colors.fg2)
+        }
+    }
+}
+
+@Composable
+private fun ExpiryCountdownRow(
+    shown: NativeInteraction,
+    connected: Boolean,
+    extending: Boolean,
+    onExtend: (() -> Unit)?,
+) {
+    val expiresMs = riffet.ui.timeline.instantMillis(shown.expiresAt) ?: return
+    val extendableMs = riffet.ui.timeline.instantMillis(shown.extendableUntil)
+    var expired by remember(shown.id, shown.expiresAt) { mutableStateOf(false) }
+    val now = riffet.ui.timeline.rememberTickingNow(active = !expired)
+    val remainingSec = ((expiresMs - now) / 1_000L).coerceAtLeast(0L)
+    if (remainingSec == 0L && !expired) expired = true
+    val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
+    val canExtend = onExtend != null && extendableMs != null && remainingSec > 0L && expiresMs < extendableMs - 5_000L
+    val urgent = remainingSec <= 30L
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.timeline_interaction_expires_in, riffet.ui.timeline.formatElapsed(remainingSec)),
+            style = typography.caption,
+            color = if (urgent) colors.warning else colors.fg3,
+            modifier = Modifier.weight(1f),
+        )
+        if (canExtend) {
+            PlainAction(
+                label = stringResource(if (extending) Res.string.timeline_interaction_extending else Res.string.timeline_interaction_extend),
+                tone = ActionTone.NORMAL,
+                enabled = connected && !extending,
+                posting = extending,
+                neutral = true,
+                onClick = onExtend,
+            )
+        }
+    }
 }
 
 private enum class WaitingNote { NONE, SUBMITTING, OFFLINE }

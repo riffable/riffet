@@ -68,9 +68,6 @@ private class ChromeInsets : PaddingValues {
     override fun calculateBottomPadding() = value.calculateBottomPadding()
 }
 
-/** How much more of its own colour a tinted top bar lays over its material. */
-private const val TintedBarVeil = 0.55f
-
 /**
  * These insets and a fixed margin, added when the values are read. Summing them while composing
  * would tie the caller's composition to every change of the insets.
@@ -129,9 +126,6 @@ internal fun RiffetPageScaffold(
     val barColor = topBarTint?.invoke() ?: pageColor()
     val topSurface = Modifier.extendChromeInset(topInset, above = true)
         .then(if (solidTopBar) Modifier.background(barColor) else Modifier.riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, barColor))
-        // A tinted bar carries a name and a status line over a conversation: it veils the blur further, so what scrolls
-        // under it is colour, not words.
-        .then(if (topBarTint != null && !solidTopBar) Modifier.tintedBarVeil(barColor) else Modifier)
         .padding(top = bars.calculateTopPadding())
     val bottomSurface = Modifier.extendChromeInset(bottomInset, above = false)
         .then(if (floatingBottomBar) Modifier else Modifier.riffetMaterial(MaterialRole.BOTTOM_BAR, RectangleShape, pageColor()))
@@ -140,6 +134,7 @@ internal fun RiffetPageScaffold(
     val capture = rememberMaterialCapture()
     val insets = remember { ChromeInsets() }
     val edgeRow = pageColor()
+    val hasWallpaper = riffet.ui.theme.LocalAppearanceResources.current?.background != null
     val bodyModifier = Modifier.fillMaxSize()
         .then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)
         // An opaque page already supplies the base inside the source. Keep the matte for translucent themes.
@@ -218,9 +213,26 @@ internal fun RiffetPageScaffold(
                 }
             }.single().measure(Constraints.fixed(constraints.maxWidth, readingHeight))
         }
+        val navScrimFadePx = 10.dp.roundToPx()
+        val navScrim = if (extendSystemBars && bottomBar == null && bottomInset > 0 && !hasWallpaper && edgeRow.alpha >= 1f) {
+            subcompose("navScrim") {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to edgeRow.copy(alpha = 0f),
+                                0.28f to edgeRow.copy(alpha = 0.94f),
+                                1f to edgeRow,
+                            ),
+                        ),
+                )
+            }.single().measure(Constraints.fixed(constraints.maxWidth, bottomInset + navScrimFadePx))
+        } else null
         layout(constraints.maxWidth, constraints.maxHeight) {
             body.place(0, 0)
             floating?.place(0, 0)
+            navScrim?.place(0, constraints.maxHeight - navScrimFadePx)
             top.place(0, 0)
             bottom.place(0, dockTop)
         }
@@ -228,11 +240,6 @@ internal fun RiffetPageScaffold(
 }
 
 internal val LocalTightTabletopDock = compositionLocalOf { false }
-
-/** Tint the blur without obscuring the shapes beneath it. */
-private fun Modifier.tintedBarVeil(color: Color): Modifier = drawBehind {
-    drawRect(color.copy(alpha = color.alpha * TintedBarVeil))
-}
 
 /** How far down the page [RiffetPageScaffold]'s glow reaches. */
 private val GlowHeight = 330.dp

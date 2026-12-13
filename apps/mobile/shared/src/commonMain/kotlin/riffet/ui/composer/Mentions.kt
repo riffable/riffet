@@ -61,25 +61,24 @@ class MentionTargets(val members: List<MentionMember>, val agents: List<MentionA
 private fun mentionedIn(text: String, name: String): Boolean =
     Regex("(?:^|\\s)@" + Regex.escape(name) + "(?=$|[\\s,.;:!?，。；：！？、])").containsMatchIn(text)
 
-/** The targets for [session]; null where `@` does not call anyone (no team members on the server, a quick chat). */
+/** The targets for [session]; null where `@` does not call anyone (a quick chat or no available agents/members). */
 @Composable
 internal fun rememberMentionTargets(api: RiffetApi?, store: SessionStore, session: Session): MentionTargets? {
     val list by store.list.collectAsState()
-    val members = list.teamMembers ?: return null
     if (session.agent == null || session.agent == "chat") return null
+    val members = list.teamMembers.orEmpty()
     val backends: State<List<riffet.contracts.NativeBackendCatalogEntry>> = produceState(emptyList(), api, list.backendRevision) {
         value = api?.let { client -> runCatching { client.backends() }.getOrDefault(emptyList()) }.orEmpty()
     }
-    val own = memberOf(session, list.projects, members)
+    val own = if (members.isNotEmpty()) memberOf(session, list.projects, members) else null
     return remember(members, backends.value, own?.id, list.projects) {
-        MentionTargets(
-            members = sortTeamMembers(members).filter { it.archivedAt == null && it.id != own?.id }.map { member ->
-                MentionMember(member, member.takeIf { it.scope.kind == "project" }
-                    ?.let { m -> list.projects.firstOrNull { it.id == m.scope.projectIds?.firstOrNull() }?.name })
-            },
-            agents = backends.value.filter { it.available && it.agent != "chat" }
-                .map { MentionAgent(it.agent, it.label.ifBlank { riffet.shared.AgentRoster.fallbackAgentName(it.agent) }) },
-        )
+        val visibleMembers = sortTeamMembers(members).filter { it.archivedAt == null && it.id != own?.id }.map { member ->
+            MentionMember(member, member.takeIf { it.scope.kind == "project" }
+                ?.let { m -> list.projects.firstOrNull { it.id == m.scope.projectIds?.firstOrNull() }?.name })
+        }
+        val visibleAgents = backends.value.filter { it.available && it.agent != "chat" }
+            .map { MentionAgent(it.agent, it.label.ifBlank { riffet.shared.AgentRoster.fallbackAgentName(it.agent) }) }
+        if (visibleMembers.isEmpty() && visibleAgents.isEmpty()) null else MentionTargets(visibleMembers, visibleAgents)
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import riffet.ui.design.AdaptiveDetailsWidth
 import riffet.ui.design.AdaptiveDockedSidebarMinWidth
 import riffet.ui.design.MaterialRole
@@ -222,16 +223,22 @@ internal fun SideDrawers(
                 .swipeSurface(drawerSwipes),
         ) {
             // Page and panel share one horizontal edge at every animation frame.
+            val pageScrim = LocalRiffetSurfaces.current.scrim
             Box(Modifier.fillMaxSize().offset { IntOffset(((start.value - end.value) * pageShift).roundToInt(), 0) }
                 .then(if (panelVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
                 content()
                 if (panelVisible) {
-                    Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                        detectTapGestures {
-                            if (start.value > 0f) latestStartChange(false)
-                            if (end.value > 0f) latestEndChange(false)
+                    Box(Modifier.fillMaxSize().coverSystemBars()
+                        .drawBehind {
+                            val progress = maxOf(start.value, end.value)
+                            if (progress > 0f) drawRect(pageScrim.copy(alpha = pageScrim.alpha * 0.45f * progress))
                         }
-                    })
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                if (start.value > 0f) latestStartChange(false)
+                                if (end.value > 0f) latestEndChange(false)
+                            }
+                        })
                 }
             }
 
@@ -360,7 +367,7 @@ internal fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: (() -> Unit)?
         bottom = safe.calculateBottomPadding(),
     )
     val tablet = LocalTabletPanes.current != null
-    val raised = tablet && surface.dark
+    val raised = surface.dark
     val base = if (raised) surface.groupedCard else surface.groupedPage
     val card = if (raised) colors.bgMuted else surface.groupedCard
     val inset: @Composable () -> Unit = {

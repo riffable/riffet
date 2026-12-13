@@ -108,7 +108,10 @@
     <string name="timeline_interaction_disconnected">Disconnected. Reconnect to submit.</string>
     <string name="timeline_interaction_terminal_required">Action needed in the terminal</string>
     <string name="timeline_interaction_answer_in_terminal">Answer in terminal</string>
-    <string name="timeline_interaction_terminal_fallback">This interaction cannot be shown reliably on a phone. Open the terminal for this session on the Mac, answer there, then come back and sync.</string>
+    <string name="timeline_interaction_terminal_fallback">This interaction cannot be shown reliably on a phone. Open the terminal for this session on the server, answer there, then come back and sync.</string>
+    <string name="timeline_interaction_expires_in">Auto-declines in %1$s</string>
+    <string name="timeline_interaction_extend">Extend</string>
+    <string name="timeline_interaction_extending">Extending…</string>
 
     <!-- Terminal page -->
     <string name="timeline_terminal_connecting">Connecting</string>

@@ -141,6 +141,7 @@ import riffet.contracts.SessionControlSnapshot
 import riffet.shared.PromptContextReference
 import riffet.contracts.NativeContext
 import riffet.ui.pickers.ContextGlyph
+import riffet.shared.find
 import riffet.shared.rankedSessionReferences
 import riffet.shared.sessionReference
 import riffet.ui.focus.keepsFocusOnTap
@@ -243,10 +244,14 @@ fun Composer(
     restoreRun: Run? = null,
     onRestoreHandled: (Run) -> Unit = {},
     capabilities: NativeBackendCapabilities? = null,
-    /** False while the conversation cannot take a message, e.g. its CLI waits to be resumed: sending is off, the prompt stays. */
+    /** False while the conversation cannot take a message (e.g. linked server offline). */
     acceptsMessages: Boolean = true,
     /** The conversation's linked server is offline; with this device's own connection down, the prompt says offline. */
     serverOffline: Boolean = false,
+    /** True when the session is archived: locks input and send with an archived prompt. */
+    archived: Boolean = false,
+    /** True while a model/mode/config switch or startup is settling: keeps drafting open, holds Send. */
+    configSwitching: Boolean = false,
     /** Background subagents running while the main agent is idle ([riffet.ui.timeline.TimelinePresentation.backgroundSubagents]). */
     background: Int = 0,
     /** A message is on its way: the transcript resumes following its tail. */
@@ -256,6 +261,14 @@ fun Composer(
     packs: List<riffet.contracts.AssistantPack> = emptyList(),
     /** The members and Agents `@` can call; null where it calls no one. */
     mentions: MentionTargets? = null,
+    /** API client for `@` project file search. */
+    api: riffet.shared.RiffetApi? = null,
+    /** Intercepts workbench-local `/` commands (e.g. /model, /plan, /diff, /terminal, /context, /rename). Returns true if handled. */
+    onWorkbenchCommand: ((command: String, arg: String) -> Boolean)? = null,
+    /** Extra workbench `/` commands offered in the slash popup. */
+    workbenchCommands: List<riffet.contracts.NativeSlashItem> = emptyList(),
+    /** Auto-opens the session terminal when a terminal-output slash command is submitted. */
+    onOpenTerminal: (() -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -273,9 +286,8 @@ fun Composer(
     val canStopStartingRun by store.canStopStartingRun.collectAsState()
     val connection by store.connection.collectAsState()
     val connectionView by store.connectionView.collectAsState()
-    // Catching up still sends (an uncertain result is the outbox's); only a server known to be gone does not.
-    val connected = acceptsMessages && connectionView.canSend
-    // A conversation waiting to be resumed is not offline: the header offers 恢复, as on iOS.
+    // Catching up still sends (an uncertain result is the outbox's); only archived or a server known to be gone does not.
+    val connected = !archived && acceptsMessages && connectionView.canSend
     val offline = serverOffline || !connectionView.canSend
 
     val drafts = LocalComposerDrafts.current
@@ -397,16 +409,31 @@ fun Composer(
     val noDictation = remember { MutableStateFlow(DictationState()) }
     val dictationState by (dictation?.state ?: noDictation).collectAsState()
 
-    val steer = store.prefersSteerWhileRunning() && slashSubmission(text, slash, capabilities) == SlashSubmission.MESSAGE
+    val canSteerNow = control?.activeTurn?.canSteer != false && !configSwitching && status?.profilePending != true
+    val wantsSteer = store.prefersSteerWhileRunning() && slashSubmission(text, slash, capabilities) == SlashSubmission.MESSAGE
+    val steer = wantsSteer && canSteerNow
+    val steerUnavailable = wantsSteer && !canSteerNow && control?.activeTurn != null
     fun submit(enqueue: Boolean = false) {
         val prompt = text.trim()
-        if (prompt.isEmpty() || uploading || !connected || awaitingSubmission) return
+        if (prompt.isEmpty() || uploading || !connected || configSwitching || awaitingSubmission) return
+        if (!enqueue && prompt.startsWith("/") && onWorkbenchCommand != null) {
+            val parts = prompt.substring(1).trim().split(Regex("\\s+"), limit = 2)
+            val cmd = parts.firstOrNull().orEmpty().lowercase()
+            val arg = parts.getOrNull(1).orEmpty().trim()
+            if (cmd.isNotEmpty() && onWorkbenchCommand(cmd, arg)) {
+                localError = null
+                text = ""
+                drafts?.save(session.id, draft)
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                return
+            }
+        }
         val submission = slashSubmission(prompt, slash, capabilities)
         if (submission == SlashSubmission.REJECT) {
             localError = { L10n.errorText("COMMAND_UNAVAILABLE").orEmpty() }
             return
         }
-        val queue = enqueue || submission != SlashSubmission.MESSAGE
+        val queue = enqueue || steerUnavailable || submission != SlashSubmission.MESSAGE
         localError = null
         store.clearComposerMessages()
         onSubmit()
@@ -422,6 +449,7 @@ fun Composer(
                 val retained = attachments.mapTo(mutableSetOf()) { it.id }
                 thumbnails = thumbnails.filterKeys { it in retained }
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                if (submission == SlashSubmission.TERMINAL) onOpenTerminal?.invoke()
             }
         }
     }
@@ -482,11 +510,45 @@ fun Composer(
         }
 
         // A terminal holding the conversation is its only writer: the bar takes the card's place.
+        if (steerUnavailable && text.isNotBlank() && connected && !configSwitching) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .besideTabDock()
+                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
+                    .background(LocalRiffetSurfaces.current.card)
+                    .padding(horizontal = metrics.controlInset, vertical = metrics.controlInset / 3),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+            ) {
+                Text(
+                    text = stringResource(Res.string.composer_steer_unavailable),
+                    style = typography.caption,
+                    color = colors.fg2,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                riffet.ui.design.RiffetTextButton(onClick = { submit(enqueue = true) }) {
+                    Text(stringResource(Res.string.composer_queue_instead), style = typography.caption)
+                }
+            }
+        }
+
         if (session.terminalHold != null) TerminalHoldBar(store = store, sessionId = session.id, modifier = Modifier.besideTabDock()) else ComposerCard(
             modifier = Modifier.besideTabDock(),
             text = text,
             onTextChange = { text = it },
-            placeholder = stringResource(if (offline) Res.string.composer_placeholder_offline else if (steer) Res.string.composer_placeholder_steer else if (working) Res.string.composer_placeholder_queued else Res.string.composer_placeholder_online),
+            placeholder = stringResource(
+                when {
+                    archived -> Res.string.composer_placeholder_archived
+                    offline -> Res.string.composer_placeholder_offline
+                    steer -> Res.string.composer_placeholder_steer
+                    working -> Res.string.composer_placeholder_queued
+                    else -> Res.string.composer_placeholder_online
+                },
+            ),
+            inputEnabled = !archived,
             attachments = attachments,
             thumbnails = thumbnails,
             uploading = uploading,
@@ -494,14 +556,14 @@ fun Composer(
                 attachments = attachments.filterNot { it.id == id }
                 thumbnails = thumbnails - id
             },
-            onAttach = if (picker.available) ({ picker.launch() }) else null,
+            onAttach = if (!archived && picker.available) ({ picker.launch() }) else null,
             settings = settings,
             running = working || turnCanStop || canStopStartingRun,
             background = background,
             onStop = if (sendState.interrupting || stopAvailable) ({ scope.launch { store.interrupt(session.id) } }) else null,
             stopping = sendState.interrupting,
             stopEnabled = stopEnabled,
-            sendEnabled = connected && text.isNotBlank() && !uploading && !busy && !awaitingSubmission && !dictationState.active,
+            sendEnabled = connected && !configSwitching && text.isNotBlank() && !uploading && !busy && !awaitingSubmission && !dictationState.active,
             sendBusy = sendState.sending,
             onSend = { submit() },
             onQueue = if (steer) ({ submit(enqueue = true) }) else null,
@@ -509,6 +571,7 @@ fun Composer(
             allowCompact = riffet.ui.page.LocalTabletPanes.current == null,
             focusRequester = inputFocus,
             slash = slash,
+            extraCommands = workbenchCommands,
             sessionCandidates = if (supportsSessionReferences) sessionList.sessions else emptyList(),
             sessionProjects = sessionList.projects,
             referenceSessionId = session.id,
@@ -523,6 +586,17 @@ fun Composer(
                 reference.sessionId?.let(open)
             } },
             onRemoveSessionReference = { reference -> references = references - reference },
+            onSearchFiles = remember(api, session.id, session.projectId, archived) {
+                val projectId = session.projectId
+                if (api != null && projectId != null && !archived) ({ query: String ->
+                    api.forServer(api.serverOf(session.id)).find(projectId, query)
+                }) else null
+            },
+            onReferenceFile = { path ->
+                if (references.none { it.kind != "session" && it.path == path }) {
+                    references = references + PromptContextReference(path = path, title = path.substringAfterLast('/'))
+                }
+            },
             dictation = dictation,
             mentions = mentions,
             mentionTokens = mentions?.tokens.orEmpty(),
@@ -617,9 +691,12 @@ internal fun ComposerCard(
     stopping: Boolean = false,
     stopEnabled: Boolean = false,
     allowCompact: Boolean = false,
+    inputEnabled: Boolean = true,
     focusRequester: FocusRequester = remember { FocusRequester() },
     /** The `/` menu's catalog; null offers no menu. */
     slash: NativeSlashCatalog? = null,
+    /** Workbench-local `/` commands merged into the slash menu. */
+    extraCommands: List<riffet.contracts.NativeSlashItem> = emptyList(),
     sessionCandidates: List<Session> = emptyList(),
     sessionProjects: List<riffet.contracts.Project> = emptyList(),
     referenceSessionId: String? = null,
@@ -628,6 +705,10 @@ internal fun ComposerCard(
     onReferenceSession: ((Session) -> Unit)? = null,
     onOpenSessionReference: ((PromptContextReference) -> Unit)? = null,
     onRemoveSessionReference: ((PromptContextReference) -> Unit)? = null,
+    /** Searches project files for `@` mentions. */
+    onSearchFiles: (suspend (query: String) -> List<riffet.contracts.FileEntry>)? = null,
+    /** Attaches a picked project file path as a prompt context reference. */
+    onReferenceFile: ((path: String) -> Unit)? = null,
     /** Voice input; null leaves the mic out (voice input is off, or this host cannot record). */
     dictation: DictationController? = null,
     /** The members and Agents `@` offers above the sessions; null offers none. */
@@ -811,17 +892,55 @@ internal fun ComposerCard(
             else -> {}
         }
     }
-    val trigger = if (slash != null && focused && value.selection.collapsed) detectSlashTrigger(value.text, value.selection.start) else null
-    val slashGroups = if (slash != null && trigger != null) slash.groupsFor(trigger) else emptyList()
+    val trigger = if ((slash != null || extraCommands.isNotEmpty()) && focused && value.selection.collapsed) detectSlashTrigger(value.text, value.selection.start) else null
+    val slashGroups = remember(slash, extraCommands, trigger) {
+        if (trigger == null) emptyList() else buildList {
+            val base = slash?.groupsFor(trigger).orEmpty()
+            val providerCmdNames = base.filter { !it.first }.flatMap { it.second }.mapTo(mutableSetOf()) { it.name.lowercase() }
+            val matchedExtra = if (trigger.start == 0) {
+                extraCommands.filter { item ->
+                    item.name.lowercase() !in providerCmdNames &&
+                        (trigger.query.isEmpty() || item.name.contains(trigger.query, ignoreCase = true) ||
+                            item.description.orEmpty().contains(trigger.query, ignoreCase = true))
+                }
+            } else emptyList()
+            if (matchedExtra.isNotEmpty()) {
+                val existingCmds = base.firstOrNull { !it.first }?.second.orEmpty()
+                add(false to (matchedExtra + existingCmds))
+                base.filter { it.first }.forEach(::add)
+            } else {
+                addAll(base)
+            }
+        }
+    }
     var referenceHighlight by remember { mutableStateOf(0) }
     var dismissedMention by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    val mention = if ((onReferenceSession != null || mentions != null) && focused && value.selection.collapsed && dismissedMention != (value.text to value.selection.start))
+    val mention = if ((onReferenceSession != null || mentions != null || onSearchFiles != null) && focused && value.selection.collapsed && dismissedMention != (value.text to value.selection.start))
         mentionPattern.find(value.text.take(value.selection.start)) else null
     val mentionQuery = mention?.groupValues?.get(1)
     val mentionStart = mentionQuery?.let { value.selection.start - it.length - 1 }
     // Ranks every session: only while an @ mention is open, and once per query, not per keystroke.
     val referenceItems = remember(sessionCandidates, sessionProjects, mentionQuery, referenceSessionId, referenceProjectId) {
         if (mentionQuery == null) emptyList() else rankedSessionReferences(sessionCandidates, sessionProjects, mentionQuery, referenceSessionId, referenceProjectId)
+    }
+    var fileItems by remember { mutableStateOf<List<riffet.contracts.FileEntry>>(emptyList()) }
+    val latestSearchFiles by rememberUpdatedState(onSearchFiles)
+    val canSearchFiles = onSearchFiles != null
+    LaunchedEffect(mentionQuery, canSearchFiles) {
+        val search = latestSearchFiles
+        val q = mentionQuery
+        if (search == null || q == null) {
+            fileItems = emptyList()
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(180)
+        fileItems = try {
+            search(q).filter { it.kind == riffet.contracts.FileEntryKind.FILE }.take(8)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     val mentionNeedle = mentionQuery.orEmpty()
@@ -871,8 +990,7 @@ internal fun ComposerCard(
         }
     }
 
-    val raisedHero = hero && LocalInterfaceStyle.current.components.surfaces.card == riffet.ui.design.CardPresentation.STEPPED &&
-        !LocalRiffetSurfaces.current.dark
+    val raisedHero = hero && LocalInterfaceStyle.current.components.surfaces.card == riffet.ui.design.CardPresentation.STEPPED
     // The 团队 tab's dock: the card's surface hangs down behind the tab bar, which keeps the page's room as it was.
     val dockMerge = riffet.ui.page.LocalTabDockMerge.current
     // On the session page, the body yields space to the footer and scrolls when the keyboard shrinks
@@ -986,7 +1104,30 @@ internal fun ComposerCard(
                         }
                     }
                 }
-                if (referenceItems.isNotEmpty() || mentions == null) Text(stringResource(Res.string.session_reference_group), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
+                if (fileItems.isNotEmpty() && onReferenceFile != null) {
+                    Text(stringResource(Res.string.composer_mention_files), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
+                    fileItems.forEach { entry ->
+                        riffet.ui.design.RiffetTextButton(onClick = {
+                            onReferenceFile(entry.path)
+                            if (mentionStart != null) {
+                                val next = value.text.removeRange(mentionStart, value.selection.start)
+                                field = TextFieldValue(next, TextRange(mentionStart)); onTextChange(next)
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+                                Icon(RiffetIcons.FileText, null, tint = colors.fg3, modifier = Modifier.size(16.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.name, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val parent = entry.path.substringBeforeLast('/', "")
+                                    if (parent.isNotEmpty()) {
+                                        Text(parent, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (referenceItems.isNotEmpty() || (mentions == null && fileItems.isEmpty())) Text(stringResource(Res.string.session_reference_group), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
                 referenceItems.forEach { candidate ->
                     riffet.ui.design.RiffetTextButton(onClick = {
                         onReferenceSession?.invoke(candidate)
@@ -1002,7 +1143,7 @@ internal fun ComposerCard(
                         }
                     }
                 }
-                if (referenceItems.isEmpty() && mentionMembers.isEmpty() && mentionAgents.isEmpty()) Text(stringResource(Res.string.session_reference_no_match), style = typography.caption, color = colors.fg3, modifier = Modifier.padding(8.dp))
+                if (referenceItems.isEmpty() && mentionMembers.isEmpty() && mentionAgents.isEmpty() && fileItems.isEmpty()) Text(stringResource(Res.string.session_reference_no_match), style = typography.caption, color = colors.fg3, modifier = Modifier.padding(8.dp))
             }
             SlashMenuDivider()
         }
@@ -1038,8 +1179,9 @@ internal fun ComposerCard(
             Box(Modifier.weight(1f)) {
             BasicTextField(
                 value = value,
+                enabled = inputEnabled,
                 // In voice mode the text is read; touching it goes back to the keyboard.
-                readOnly = dictating || voice,
+                readOnly = !inputEnabled || dictating || voice,
                 minLines = if (hero) heroMinLines else 1,
                 onValueChange = { incoming ->
                     val next = withMentionDeleted(value, incoming, mentionTokens)
@@ -1098,7 +1240,7 @@ internal fun ComposerCard(
                         .padding(horizontal = metrics.inputInset, vertical = metrics.controlInset * 2 / 3),
                         contentAlignment = if (hero) Alignment.TopStart else Alignment.CenterStart) {
                         if (value.text.isEmpty() && !voice) {
-                            Text(text = placeholder, style = typography.input, color = colors.fg3,
+                            Text(text = placeholder, style = typography.input, color = colors.fg3.copy(alpha = 0.78f),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         inner()

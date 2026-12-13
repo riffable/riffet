@@ -193,8 +193,10 @@ import riffet_mobile.shared.generated.resources.session_default_model
 import riffet_mobile.shared.generated.resources.session_mode
 import riffet_mobile.shared.generated.resources.session_model
 import riffet_mobile.shared.generated.resources.session_new_session
+import riffet_mobile.shared.generated.resources.session_load_projects_failed
 import riffet_mobile.shared.generated.resources.session_no_directory
 import riffet_mobile.shared.generated.resources.session_permission
+import riffet_mobile.shared.generated.resources.session_projectless_task
 import riffet_mobile.shared.generated.resources.session_provider_not_read
 import riffet_mobile.shared.generated.resources.session_provider_unavailable
 import riffet_mobile.shared.generated.resources.session_refresh
@@ -266,6 +268,7 @@ fun ProjectHome(
     // one. This mirrors the web, where `Workbench` owns the picker for both callers.
     var pickerOpen by remember { mutableStateOf(false) }
     var projectSheet by remember { mutableStateOf(false) }
+    var projectless by rememberSaveable { mutableStateOf(false) }
     var projectAnchor by remember { mutableStateOf<PickerAnchor?>(null) }
     var serverSheet by remember { mutableStateOf(false) }
     var pickedServerId by rememberSaveable { mutableStateOf("") }
@@ -342,14 +345,15 @@ fun ProjectHome(
 
     // The configuration follows the server's settings while the page is up; an unchanged key reads
     // nothing, so coming back to the tab costs no request.
-    LaunchedEffect(configs, activeProject?.id, activeProject?.system) {
+    LaunchedEffect(configs, activeProject?.id, activeProject?.system, projectless) {
         configs.task.useServerScope(
-            activeProject?.let { if (it.system == "task-workspace") ToolGroups.PROJECTLESS_SCOPE else it.id },
+            if (projectless) ToolGroups.PROJECTLESS_SCOPE
+            else activeProject?.let { if (it.system == "task-workspace") ToolGroups.PROJECTLESS_SCOPE else it.id },
         )
     }
-    LaunchedEffect(configs, activeProject?.id, list.settings, list.backendRevision, activeServerId) {
-        if (activeProject != null || activeServerId.isNotEmpty()) {
-            configs.task.sync(activeProject?.id, list.settings, list.backendRevision, activeServerId)
+    LaunchedEffect(configs, activeProject?.id, list.settings, list.backendRevision, activeServerId, projectless) {
+        if (projectless || activeProject != null || activeServerId.isNotEmpty()) {
+            configs.task.sync(if (projectless) null else activeProject?.id, list.settings, list.backendRevision, activeServerId)
         }
     }
 
@@ -368,14 +372,19 @@ fun ProjectHome(
     val last = remember { arrayOfNulls<Project>(1) }
     activeProject?.let { last[0] = it }
     val shown = when {
-        activeProject != null || needsRemoteDirectory -> HomeShown.Composer
+        projectless || activeProject != null || needsRemoteDirectory -> HomeShown.Composer
         !list.loaded -> HomeShown.Loading
         list.error != null -> HomeShown.Failed
         else -> HomeShown.Setup
     }
     val brand = stringResource(Res.string.onboarding_brand)
+    val projectlessTitle = stringResource(Res.string.session_projectless_task)
     val place = when (shown) {
-        HomeShown.Composer -> if (needsRemoteDirectory) NewSessionPlace(
+        HomeShown.Composer -> if (projectless) NewSessionPlace(
+            title = projectlessTitle,
+            onTitle = { anchor -> projectAnchor = anchor; projectSheet = true },
+            server = serverName, online = serverOnline, running = 0, onServer = openServers,
+        ) else if (needsRemoteDirectory) NewSessionPlace(
             title = stringResource(Res.string.session_add_directory), onTitle = openPicker?.let { open -> { _ -> open() } },
             server = serverName, online = serverOnline, onServer = openServers,
         ) else NewSessionPlace(
@@ -399,7 +408,7 @@ fun ProjectHome(
         NewSessionPage(place = place, onOpenMenu = onOpenMenu) {
             AnimatedContent(
                 targetState = shown,
-                transitionSpec = { pageMotion.transition() using null },
+                transitionSpec = { pageMotion.revealTransition() using null },
                 label = "homeContent",
             ) { state ->
                 when (state) {
@@ -421,7 +430,8 @@ fun ProjectHome(
                         store = store,
                         listState = listState,
                         api = api,
-                        target = if (needsRemoteDirectory) null else (activeProject ?: last[0]),
+                        target = if (projectless || needsRemoteDirectory) null else (activeProject ?: last[0]),
+                        projectless = projectless,
                         config = configs.task,
                         slot = {},
                         onOpenSession = onOpenSession,
@@ -445,18 +455,24 @@ fun ProjectHome(
             )
         }
 
-        if (projectSheet && activeProject != null) {
+        if (projectSheet && (activeProject != null || projectless)) {
             val scopedProjects = remember(list.projects, list.objectServers, activeServerId, homeServerOptions.isNotEmpty()) {
                 if (homeServerOptions.isNotEmpty()) projectsForServer(list.projects, list.objectServers, activeServerId)
                 else list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
             }
             ProjectPickerSheet(
                 projects = scopedProjects,
-                selectedId = activeProject.id,
-                onSelect = { picked -> if (picked != null && picked.id != activeProject.id) onSelectProject(picked) },
+                selectedId = if (projectless) null else activeProject?.id,
+                onSelect = { picked ->
+                    projectless = false
+                    if (picked != null && picked.id != activeProject?.id) onSelectProject(picked)
+                },
+                onSelectProjectless = { projectless = true },
+                projectlessSelected = projectless,
                 onDismiss = { projectSheet = false },
                 anchor = projectAnchor,
                 onChooseDirectory = if (api != null) ({
+                    projectless = false
                     bindError = null
                     pickerOpen = true
                 }) else null,
@@ -483,12 +499,21 @@ fun ProjectHome(
 private fun HomeEmptyState(error: String?, canAdd: Boolean, onAdd: () -> Unit, onRefresh: () -> Unit) {
     riffet.ui.design.EmptyState(
         message = error,
-        icon = RiffetIcons.Folder,
-        title = stringResource(Res.string.session_no_directory),
+        icon = if (error != null) RiffetIcons.Refresh else RiffetIcons.Folder,
+        title = stringResource(if (error != null) Res.string.session_load_projects_failed else Res.string.session_no_directory),
         fill = false,
         actions = {
-            riffet.ui.design.RiffetButton(stringResource(Res.string.session_add_directory), onAdd, enabled = canAdd, primary = true)
-            riffet.ui.design.RiffetButton(stringResource(Res.string.session_refresh), onRefresh)
+            riffet.ui.design.RiffetButton(
+                stringResource(if (error != null) Res.string.session_refresh else Res.string.session_add_directory),
+                if (error != null) onRefresh else onAdd,
+                enabled = error != null || canAdd,
+                primary = true,
+            )
+            if (error != null && canAdd) {
+                riffet.ui.design.RiffetButton(stringResource(Res.string.session_add_directory), onAdd)
+            } else if (error == null) {
+                riffet.ui.design.RiffetButton(stringResource(Res.string.session_refresh), onRefresh)
+            }
         },
     )
 }
@@ -586,8 +611,9 @@ private fun HomeContent(
     store: SessionStore,
     listState: State<SessionListState>,
     api: RiffetApi?,
-    /** The project the next session starts in; null while a newly picked linked server has no project yet. */
+    /** The project the next session starts in; null while a newly picked linked server has no project yet or for projectless tasks. */
     target: Project?,
+    projectless: Boolean = false,
     config: HomeConfig,
     /** Above the composer: where the session starts. */
     slot: @Composable () -> Unit,
@@ -738,7 +764,9 @@ private fun HomeContent(
             }
             return@rememberAttachmentPicker
         }
-        val uploadProject = target?.id ?: return@rememberAttachmentPicker
+        val canAttachNow = target != null || (projectless && activeServerId.isEmpty())
+        if (!canAttachNow) return@rememberAttachmentPicker
+        val uploadProject = target?.id
         scope.launch {
             uploading = true
             error = null
@@ -771,10 +799,11 @@ private fun HomeContent(
     DisposableEffect(prewarm) { onDispose { prewarm.close() } }
 
     fun create() {
-        val project = target ?: return
+        val project = target
+        if (project == null && !projectless) return
         val prompt = text.trim()
         if (prompt.isEmpty() || creating || uploading || serverUnavailableReason != null) return
-        if (slashSubmission(prompt, config.slashFor(project.id, activeServerId), config.capabilities) == SlashSubmission.REJECT) {
+        if (slashSubmission(prompt, config.slashFor(project?.id, activeServerId), config.capabilities) == SlashSubmission.REJECT) {
             creationError = L10n.errorText("COMMAND_UNAVAILABLE")
             return
         }
@@ -785,7 +814,7 @@ private fun HomeContent(
         val unchanged = draft.captureRevision()
         val submittedText = text
         val submittedFiles = attachments
-        val submittedReferences = references
+        val submittedReferences = if (project == null) references.filter { it.kind == "session" } else references
         val agent = config.agent
         val profile = config.profileId
         val model = config.model
@@ -799,7 +828,7 @@ private fun HomeContent(
                     draftId = if (drafts?.temporary == true) "external:$draftId" else draftId,
                     serverId = activeServerId,
                     agentMemberId = member?.id,
-                    projectId = project.id,
+                    projectId = project?.id,
                     prompt = prompt,
                     attachments = submittedFiles,
                     backendId = config.backendId,
@@ -919,7 +948,7 @@ private fun HomeContent(
                             thumbnails = thumbnails - id
                         },
                         onAttach = when {
-                            target == null -> null
+                            target == null && !(projectless && activeServerId.isEmpty()) && newSession == null -> null
                             // The 新会话 tab's `+` opens the panel: attachments, then the terminal entries.
                             newSession != null -> ({ plusOpen = true })
                             picker.available -> ({ picker.launch() })
@@ -936,7 +965,7 @@ private fun HomeContent(
                             error = config.catalogError != null,
                             anchorModifier = Modifier.pickerAnchor(modelAnchor),
                         ),
-                        sendEnabled = api != null && target != null && serverUnavailableReason == null && text.isNotBlank() && !uploading && !creating && !config.catalogLoading,
+                        sendEnabled = api != null && (target != null || projectless) && serverUnavailableReason == null && text.isNotBlank() && !uploading && !creating && !config.catalogLoading,
                         sendBusy = creating,
                         onSend = ::create,
                         dictation = dictation,
@@ -1004,15 +1033,25 @@ private fun HomeContent(
         )
     }
 
+    // Quick Chat requires a project (`SessionStore.prepareDraftCreation`), so switch away from it in projectless mode.
+    LaunchedEffect(projectless, config.backendId, config.backends) {
+        if (projectless && config.backendId == NativeBackendId.CHAT) {
+            config.backends.firstOrNull { it.available && it.backendId != NativeBackendId.CHAT }?.let {
+                config.selectAgent(it.agent, target?.id, list.settings, activeServerId)
+            }
+        }
+    }
+
+    val canAttach = target != null || (projectless && activeServerId.isEmpty())
     if (plusOpen && newSession != null) HomePlusSheet(
-        title = target?.name.orEmpty(),
+        title = member?.name ?: target?.name ?: stringResource(Res.string.session_projectless_task),
         onDismiss = { plusOpen = false },
-        onPhotos = if (picker.available) picker::launchMedia else null,
-        onFiles = if (picker.available) picker::launch else null,
+        onPhotos = if (picker.available && canAttach) picker::launchMedia else null,
+        onFiles = if (picker.available && canAttach) picker::launch else null,
         uploading = uploading,
-        onTerminal = if (targetApi != null && target != null) ::openShell else null,
+        onTerminal = if (newSession.allowTerminal && targetApi != null && target != null) ::openShell else null,
         terminalServer = newSession.serverName,
-        onImport = onImport,
+        onImport = if (newSession.allowTerminal) onImport else null,
     )
 
     sheet?.let { page ->
@@ -1028,11 +1067,12 @@ private fun HomeContent(
                 add(SendSettingRow(label = stringResource(Res.string.pickers_tools_title), value = toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null), icon = RiffetIcons.Puzzle) { sheet = HomeSheet.Tools })
             }
         }
+        val selectableBackends = if (projectless) config.backends.filterNot { it.backendId == NativeBackendId.CHAT } else config.backends
         val agents = ModelPanelAgents(
-            items = agentChips(config.backends, activeServerId),
+            items = agentChips(selectableBackends, activeServerId),
             selected = config.agent,
             onSelect = { name ->
-                config.backends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, target?.id, list.settings, activeServerId) }
+                selectableBackends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, target?.id, list.settings, activeServerId) }
             },
         )
         // A pick applies its choice first and the sheet then slides away on its own
@@ -1115,8 +1155,8 @@ private enum class HomeShown { Loading, Failed, Setup, Composer }
 /** The pages of the composer's one sheet, by depth: the model panel, its 更多设置, and what those rows open. */
 private enum class HomeSheet { Model, Settings, Mode, Approval, Tools }
 
-/** The 新会话 tab's composer (mobile.md §9.13): [serverName] is where 打开终端 opens its shell. */
-internal class NewSessionDock(val serverName: String?)
+/** The 新会话 / 成员 tab's bottom-docked composer: [serverName] is where 打开终端 opens its shell. */
+internal class NewSessionDock(val serverName: String?, val allowTerminal: Boolean = true)
 
 /** What the assistant's page adds to the home composer: the setup cards under it, and what to do once the first message is sent. */
 internal class AssistantHomeParts(
@@ -1199,7 +1239,7 @@ internal fun memberSettings(settings: riffet.contracts.AppSettings?, member: rif
     return base.withAssistantChoice(riffet.shared.AssistantChoice.of(backend, target.profileId, target.model))
 }
 
-/** A member's composer: the home composer started in the member's project, its conversations kept to that member. */
+/** A member's composer: isomorphic with the new-session composer, started in the member's project. */
 @Composable
 internal fun MemberComposer(
     store: SessionStore,
@@ -1214,6 +1254,7 @@ internal fun MemberComposer(
         store = store, listState = store.list.collectAsStateWhileShown(), api = api, target = project, config = config, slot = {},
         onOpenSession = onOpenSession, onImport = null, onOpenTerminal = { _, _ -> },
         contentPadding = contentPadding, assistant = parts,
+        newSession = NewSessionDock(serverName = null, allowTerminal = false),
     )
 }
 

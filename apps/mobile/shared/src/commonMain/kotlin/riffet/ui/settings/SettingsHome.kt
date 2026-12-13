@@ -81,8 +81,6 @@ import riffet.ui.design.SettingsCoverListTop
 import riffet.ui.design.SettingsCoverNameOut
 import riffet.ui.design.SettingsCoverNameShrink
 import riffet.ui.design.SettingsCoverNameTop
-import riffet.ui.design.SettingsCoverPaperDark
-import riffet.ui.design.SettingsCoverPaperLight
 import riffet.ui.design.SettingsCoverParallax
 import riffet.ui.design.SettingsCoverServerOut
 import riffet.ui.design.SettingsCoverServerTop
@@ -96,7 +94,6 @@ import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetDarkTheme
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.theme.oklch
 import riffet.ui.theme.toOklab
 import riffet.ui.theme.toOklch
 import riffet.ui.timeline.StatusDot
@@ -134,7 +131,7 @@ internal fun SettingsHomePage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val typography = LocalRiffetTypography.current
-    CompositionLocalProvider(LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall, caption = typography.bodySmall)) {
+    CompositionLocalProvider(LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall)) {
         GroupedSurfaces {
             val categoryPane = LocalTabletSettingsDismiss.current != null
             val page = if (categoryPane) LocalRiffetSurfaces.current.groupedCard else pageColor()
@@ -394,11 +391,12 @@ private fun CoverAvatar(
 private fun rememberCoverPaper(): Color {
     val dark = LocalRiffetDarkTheme.current
     val accent = LocalRiffetColors.current.accent
-    return remember(dark, accent) {
-        val (lightness, chroma) = if (dark) SettingsCoverPaperDark else SettingsCoverPaperLight
-        val (_, accentChroma, hue) = accent.toOklch()
-        val tint = (accentChroma / ReferenceAccentChroma).coerceIn(0f, 1f)
-        oklch(lightness, chroma * tint, hue)
+    val page = LocalRiffetSurfaces.current.page
+    return remember(dark, accent, page) {
+        val (_, accentChroma, _) = accent.toOklch()
+        val strength = (accentChroma / ReferenceAccentChroma).coerceIn(0f, 1f)
+        // Blend into the actual page color so pure-black AMOLED never gets a grey wash.
+        lerp(page, accent, (if (dark) 0.08f else 0.06f) * strength)
     }
 }
 

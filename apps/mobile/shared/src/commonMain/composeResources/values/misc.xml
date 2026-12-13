@@ -141,6 +141,11 @@
     <string name="composer_attachment_upload_failed">无法上传附件</string>
     <string name="composer_placeholder_online">发送消息…</string>
     <string name="composer_placeholder_offline">离线，可先编写消息</string>
+    <string name="composer_placeholder_archived">会话已归档</string>
+    <string name="composer_steer_unavailable">当前任务暂不接受补充</string>
+    <string name="composer_queue_instead">加入队列</string>
+    <string name="composer_mention_files">文件</string>
+    <string name="composer_compact_context">压缩上下文</string>
     <string name="composer_steer_action">补充到当前任务</string>
     <string name="composer_send_queued">排队发送</string>
     <string name="composer_send">发送</string>

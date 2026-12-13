@@ -248,8 +248,7 @@ private fun HoldOverlay(session: HoldSession, state: DictationState, active: Boo
     val density = LocalDensity.current
     val failed = state.phase == DictationPhase.Failed
     run {
-        // The dark themes' scrim is twice the light one, as the web's dialogs: on a near-black page a light dim reads as none.
-        val scrim = if (surfaces.dark) surfaces.scrim.copy(alpha = (surfaces.scrim.alpha * 2).coerceAtMost(1f)) else surfaces.scrim
+        val scrim = surfaces.scrim
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // The scrim and the bubble fade; nothing moves on the way in, since a phone that drops a rise's first frames shows
             // it as a jump.

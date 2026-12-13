@@ -1,6 +1,5 @@
 package riffet.ui.home
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
@@ -46,6 +45,8 @@ internal fun ProjectPickerSheet(
     onSelect: (Project?) -> Unit,
     onDismiss: () -> Unit,
     onChooseDirectory: (() -> Unit)? = null,
+    onSelectProjectless: (() -> Unit)? = null,
+    projectlessSelected: Boolean = false,
     anchor: PickerAnchor? = null,
 ) {
     var browse by remember { mutableStateOf(false) }
@@ -78,6 +79,25 @@ internal fun ProjectPickerSheet(
                 modifier = Modifier.padding(horizontal = SheetInset, vertical = metrics.controlInset / 2),
             )
             Column(Modifier.fillMaxWidth().weight(1f, fill = searchable).verticalScroll(rememberScrollState()).padding(bottom = metrics.controlInset)) {
+                val hasTopActions = query.isBlank() && (onChooseDirectory != null || onSelectProjectless != null)
+                if (onChooseDirectory != null && query.isBlank()) {
+                    OptionRow(
+                        label = stringResource(Res.string.session_choose_other_directory),
+                        icon = RiffetIcons.FolderPlus,
+                        selected = false,
+                        tone = LocalRiffetColors.current.accent,
+                        onClick = { browse = true; host?.dismiss?.invoke() },
+                    )
+                }
+                if (onSelectProjectless != null && query.isBlank()) {
+                    OptionRow(
+                        label = stringResource(Res.string.session_projectless_task),
+                        icon = RiffetIcons.Message,
+                        selected = projectlessSelected,
+                        onClick = { onSelectProjectless(); host?.dismiss?.invoke() },
+                    )
+                }
+                if (hasTopActions && shown.isNotEmpty()) Separator()
                 shown.forEach { (project, nested) ->
                     val description = if (project.worktree != null) null else directoryHint(project)
                     Box(if (nested && query.isBlank()) Modifier.padding(start = metrics.rowPadding) else Modifier) {
@@ -90,26 +110,16 @@ internal fun ProjectPickerSheet(
                         )
                     }
                 }
-                if (onChooseDirectory != null && query.isBlank()) {
-                    Separator()
-                    if (onChooseDirectory != null && query.isBlank()) OptionRow(
-                        label = stringResource(Res.string.session_choose_other_directory),
-                        icon = RiffetIcons.FolderPlus,
-                        selected = false,
-                        tone = LocalRiffetColors.current.accent,
-                        onClick = { browse = true; host?.dismiss?.invoke() },
-                    )
-                }
             }
         }
     }
 }
 
-/** Sets the scope row and the action row apart from the directory list. */
+/** Sets the scope row and the action row apart from the directory list by spacing alone (no divider lines). */
 @Composable
 private fun Separator() {
     val metrics = LocalInterfaceStyle.current.metrics
-    Box(Modifier.fillMaxWidth().padding(vertical = metrics.controlInset / 2).height(metrics.hairlineWidth).background(LocalRiffetColors.current.line))
+    Box(Modifier.fillMaxWidth().height(metrics.controlInset))
 }
 
 /** Origins in order, each followed by its worktrees; a worktree whose origin is gone lists on its own. */

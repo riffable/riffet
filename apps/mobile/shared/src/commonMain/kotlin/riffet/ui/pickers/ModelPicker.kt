@@ -249,7 +249,7 @@ internal fun ModelPickerPages(
     val title = stringResource(if (agentRow != null) Res.string.pmodel_title_agent else Res.string.pmodel_title)
 
     val host = LocalPickerHost.current
-    val fillList = !LocalAnchoredPicker.current
+    val fillList = false
     // A pick has already been applied by the time this runs; it only lets the sheet leave.
     val dismiss: () -> Unit = { host?.dismiss?.invoke() }
     // Hoisted so the list keeps its scroll position while a parameter's list covers it.
@@ -265,7 +265,7 @@ internal fun ModelPickerPages(
             PickerPage(
                 title = pickerParamTitle(shownParam),
                 subtitle = pickerOptionLabel(shownParam, shownParam.value),
-                fullHeight = true,
+                fullHeight = false,
                 onBack = { listParamId = null },
             ) {
                 shownParam.description?.let { description ->
@@ -294,7 +294,7 @@ internal fun ModelPickerPages(
             // A picker panel (mobile.md §2.5, as iOS's): what the list belongs to fixed at the top, the
             // model's parameters and the way on to the other settings fixed at the bottom, only the
             // models scrolling in between.
-            PickerPage(title = title, subtitle = sourceLabel, fullHeight = true, onBack = onBack, actions = onMore?.let { more -> {
+            PickerPage(title = title, subtitle = sourceLabel, fullHeight = false, onBack = onBack, actions = onMore?.let { more -> {
                 // The rest of the send settings: low use, so the header's one action rather than a row or a chip.
                 SheetBarAction(RiffetIcons.Ellipsis, stringResource(Res.string.pmodel_more), more)
             } }) {

@@ -68,6 +68,16 @@ fun TimelineItem.toolCallId(): String? {
     return value.content.takeIf { it.isNotEmpty() }
 }
 
+/**
+ * Canonical subagent lane id (`sub:` stripped): prefers the server-bound `row.body.subagent.lane`
+ * over raw `toolCallId`, and strips `subagent-activity:` prefixes so Sync v3 child streams dial
+ * the exact lane the server maintains.
+ */
+fun TimelineItem.subagentLaneId(): String? {
+    val bound = (this as? TimelineItem.Tool)?.subagent?.lane?.removePrefix("sub:")?.takeIf { it.isNotEmpty() }
+    return bound ?: toolCallId()?.removePrefix("subagent-activity:")?.takeIf { it.isNotEmpty() }
+}
+
 /** The web's `firstLine`: the label of last resort for a Task call that carries no description. */
 private fun firstLine(text: String): String =
     text.split('\n').firstOrNull { it.isNotBlank() }?.trim().orEmpty()
@@ -157,7 +167,7 @@ fun subagentEntries(items: List<TimelineItem>, stored: List<StoredSubagent> = em
     val entries = LinkedHashMap<String, SubagentEntry>()
     val activationTimes = HashMap<String, Long>()
     for (item in items) {
-        val id = item.toolCallId() ?: continue
+        val id = item.subagentLaneId() ?: continue
         val subagent = item.event.data["subagent"] as? JsonObject ?: continue
         parseMillis(item.event.createdAt)?.let { activationTimes[id] = it }
         val type = text(subagent["type"])?.takeIf { it.isNotBlank() }

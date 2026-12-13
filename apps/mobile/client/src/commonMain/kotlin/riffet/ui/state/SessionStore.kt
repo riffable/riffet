@@ -199,6 +199,9 @@ class SessionStore(
     val openedTimeline: StateFlow<OpenedTimeline> = Projection(core.state) {
         OpenedTimeline(it.selected?.id, it.loaded, it.timeline, it.transcriptRevision, it.hasNewerHistory, it.epoch)
     }
+
+    /** Single atomic snapshot for [riffet.ui.timeline.TimelinePresenter] so `timeline`, `queued`, `working` and `status` never tear. */
+    internal val presenterSnapshot: StateFlow<PresenterSnapshot> = Projection(core.state, project = PresenterSnapshot::from)
     val status: StateFlow<NativeStatus?> = Projection(core.state) { it.status }
 
     /**
@@ -873,7 +876,7 @@ class SessionStore(
         draftId: String,
         serverId: String,
         agentMemberId: String?,
-        projectId: String,
+        projectId: String?,
         prompt: String,
         attachments: List<Attachment>,
         backendId: NativeBackendId?,
@@ -886,8 +889,8 @@ class SessionStore(
         toolGroups: List<String>?,
         extensionsOff: List<String>?,
     ): PendingSessionCreation {
-        val current = lists.captureTarget(projectId)
-        check(current() && api.serverOf(projectId).orEmpty() == serverId) { L10n.uiText("composer.error.sessionMissing") }
+        val current = if (projectId != null) lists.captureTarget(projectId) else lists.captureServer(serverId.ifEmpty { null })
+        check(current() && (projectId == null || api.serverOf(projectId).orEmpty() == serverId)) { L10n.uiText("composer.error.sessionMissing") }
         val body = creationInput(agentMemberId, projectId, prompt, attachments, backendId, backendProfileId, model, mode, approval, context, agentId, toolGroups, extensionsOff)
         val request = withContext(outboxIO) { creations.persist(body, serverId, draftId) }
         if (!current()) throw CancellationException("Server selection changed")
@@ -1337,6 +1340,10 @@ class SessionStore(
     /** Asks the server what the CLI is showing right now; used by the card's "同步". */
     @Throws(Exception::class)
     suspend fun syncInteraction(): NativeInteraction? = interactions.syncInteraction()
+
+    /** Extends the pending protocol interaction's deadline and applies the authoritative revision. */
+    @Throws(Exception::class)
+    suspend fun extendInteraction(interactionId: String): NativeInteraction = interactions.extendInteraction(interactionId)
 
     /** Clears the composer's error/notice lines, e.g. when the user starts a new attempt. */
     fun clearComposerMessages() = composer.clearComposerMessages()

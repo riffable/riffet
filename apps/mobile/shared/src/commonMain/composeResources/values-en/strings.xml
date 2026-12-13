@@ -226,6 +226,24 @@
     <string name="settings_forget_server_body">Only the pairing credential on this device is deleted; connecting again requires pairing.</string>
     <string name="settings_forget_failed">Could not forget the server</string>
     <string name="settings_forget">Forget</string>
+    <string name="settings_linked_servers">Linked servers</string>
+    <string name="settings_connected_devices">Paired devices</string>
+    <string name="settings_device_online">Online</string>
+    <string name="settings_device_offline">Offline</string>
+    <string name="settings_device_last_seen">Last seen %1$s</string>
+    <string name="settings_device_control_on">Control enabled</string>
+    <string name="settings_device_revoke">Remove device</string>
+    <string name="settings_device_revoke_title">Remove “%1$s”?</string>
+    <string name="settings_device_revoke_body">This device will need to pair again.</string>
+    <string name="settings_device_revoke_failed">Could not remove device</string>
+    <string name="settings_devices_inactive">%1$d inactive</string>
+    <string name="settings_devices_revoke_all">Remove all</string>
+    <string name="settings_devices_revoke_all_title">Remove %1$d devices?</string>
+    <string name="settings_link_both">Bidirectional</string>
+    <string name="settings_link_outbound">Outbound</string>
+    <string name="settings_link_inbound">Inbound</string>
+    <string name="settings_link_readonly">View only</string>
+    <string name="settings_link_incompatible">Incompatible</string>
 
     <!-- Unsaved changes -->
     <string name="settings_keep_editing">Keep editing</string>

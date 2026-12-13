@@ -109,6 +109,7 @@ internal fun UnconnectedWorkbench(
                     onExtensions = {},
                     operationScope = scope,
                     connectionOperation = navigation.connectionOperation,
+                    onAddServer = { navigation.drawerOpen = false; navigation.requestPairing() },
                 )
             },
             endDrawer = {},
@@ -119,7 +120,7 @@ internal fun UnconnectedWorkbench(
                 AnimatedContent(
                     targetState = navigation.tab,
                     modifier = Modifier.coverSystemBars(tabInsets),
-                    transitionSpec = { pageMotion.transition(forward = targetState.ordinal > initialState.ordinal) },
+                    transitionSpec = { pageMotion.revealTransition() },
                     label = "tab",
                 ) { shown ->
                     val active = rememberUpdatedState(LocalPageActive.current && shown == navigation.tab)

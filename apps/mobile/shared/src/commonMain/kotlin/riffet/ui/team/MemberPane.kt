@@ -292,7 +292,7 @@ internal fun MemberPaneStandalone(entries: MemberPaneEntries, store: SessionStor
             barMark = { MemberPaneMark(member, folded = true) },
             onMore = { moreOpen = true },
             onClose = onClose,
-            tint = memberPaneTint(member),
+            tint = null,
         ) {
             Spacer(Modifier.height(SidePaneTilesTop.dp))
             MemberPaneTiles(entries)

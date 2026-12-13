@@ -222,7 +222,7 @@ internal fun StatsScreen(
             dashboardIsEmpty(dashboard.summary, dashboard.series) -> StatsPhase.EMPTY
             else -> StatsPhase.CONTENT
         }
-        AnimatedContent(phase, Modifier.fillMaxSize(), transitionSpec = { pageMotion.transition() }, label = "stats-body") { shown ->
+        AnimatedContent(phase, Modifier.fillMaxSize(), transitionSpec = { pageMotion.revealTransition() }, label = "stats-body") { shown ->
             when (shown) {
                 StatsPhase.LOADING -> androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(chromeInsets)) { StatsSkeleton() }
                 StatsPhase.BLANK -> Spacer(Modifier.fillMaxSize())

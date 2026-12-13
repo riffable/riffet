@@ -108,7 +108,10 @@
     <string name="timeline_interaction_disconnected">连接断开，重连后再提交</string>
     <string name="timeline_interaction_terminal_required">需要你在终端中操作</string>
     <string name="timeline_interaction_answer_in_terminal">在终端中回答</string>
-    <string name="timeline_interaction_terminal_fallback">这个交互无法在手机上可靠呈现。请在 Mac 上打开该会话的终端作答，然后回到这里同步。</string>
+    <string name="timeline_interaction_terminal_fallback">这个交互无法在手机上可靠呈现。请在服务端打开该会话的终端作答，然后回到这里同步。</string>
+    <string name="timeline_interaction_expires_in">%1$s 后自动拒绝</string>
+    <string name="timeline_interaction_extend">延长</string>
+    <string name="timeline_interaction_extending">延长中…</string>
 
     <!-- Terminal page -->
     <string name="timeline_terminal_connecting">连接中</string>

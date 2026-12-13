@@ -75,6 +75,8 @@ internal fun RiffetTabPager(
     userScrollEnabled: Boolean = true,
     pagerState: PagerState? = null,
     followFinger: Boolean = false,
+    /** When provided, horizontal sliding is used only while finger-swiping; tab taps crossfade in place. */
+    isSwiping: (() -> Boolean)? = null,
     beyondViewportPageCount: Int = 0,
     content: @Composable (Int) -> Unit,
 ) {
@@ -127,13 +129,34 @@ internal fun RiffetTabPager(
         // trailing lambda would silently bind to the last parameter if that ever changes.
         pageContent = { page ->
             Box(Modifier.fillMaxSize().graphicsLayer {
-                if (!followFinger && (pageMotion.animation == PageAnimation.FADE || pageMotion.animation == PageAnimation.SCALE)) {
-                    val signedOffset = page - state.currentPage - state.currentPageOffsetFraction
-                    val progress = abs(signedOffset)
-                    translationX = -signedOffset * size.width * pageDirection
-                    alpha = pageMotion.alpha(progress)
-                    scaleX = pageMotion.scale(progress)
-                    scaleY = scaleX
+                val tapCrossfade = isSwiping != null && !isSwiping()
+                val signedOffset = page - state.currentPage - state.currentPageOffsetFraction
+                val progress = abs(signedOffset)
+                // Only hold pages in place while they are actively fading (progress < 1f).
+                // Settled off-screen pages (progress >= 1f) must keep translationX = 0f so
+                // invisible beyondViewport pages never sit over the active tab and eat touches.
+                if (tapCrossfade) {
+                    if (progress < 1f) {
+                        translationX = -signedOffset * size.width * pageDirection
+                        alpha = (1f - progress).coerceIn(0f, 1f)
+                    } else {
+                        translationX = 0f
+                        alpha = 0f
+                    }
+                    scaleX = 1f
+                    scaleY = 1f
+                } else if (!followFinger && (pageMotion.animation == PageAnimation.FADE || pageMotion.animation == PageAnimation.SCALE)) {
+                    if (progress < 1f) {
+                        translationX = -signedOffset * size.width * pageDirection
+                        alpha = pageMotion.alpha(progress)
+                        scaleX = pageMotion.scale(progress)
+                        scaleY = scaleX
+                    } else {
+                        translationX = 0f
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                    }
                 } else {
                     translationX = 0f
                     alpha = 1f

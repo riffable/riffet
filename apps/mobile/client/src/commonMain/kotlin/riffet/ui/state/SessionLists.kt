@@ -167,7 +167,7 @@ internal class SessionLists(
         if (!current()) throw CancellationException("Server selection changed")
     }
 
-    private fun captureServer(owner: String?): () -> Boolean {
+    fun captureServer(owner: String?): () -> Boolean {
         val instance = lifetime
         val peer = owner?.let(peers::get)
         return { instance === lifetime && (owner == null || peer != null && !peer.retired && peers[owner] === peer) }

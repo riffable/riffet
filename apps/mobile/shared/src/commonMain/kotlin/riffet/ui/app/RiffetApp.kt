@@ -451,7 +451,9 @@ fun RiffetApp(
                                         CompositionLocalProvider(LocalTerminalOpen provides openTerminal) {
                                             SubagentScreen(
                                                 store = store, target = page.target,
-                                                project = store.list.collectAsState().value.projects.firstOrNull { it.id == navigation.session?.projectId },
+                                                project = store.list.collectAsState().value.projects.firstOrNull {
+                                                    it.id == (navigation.session?.projectId ?: parent?.projectId)
+                                                },
                                                 onBack = back,
                                                 onReturnToSession = { navigation.subagent = null },
                                                 onOpenFile = { path, line ->

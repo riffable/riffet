@@ -108,6 +108,8 @@ internal fun RiffetTabBar(
      * 0 its own island, 1 bare icons over the card, as wide as the card. Read while laying out and drawing only.
      */
     merge: () -> Float = { 0f },
+    /** The underlying tab page's surface tone for the bottom scrim fade (e.g. groupedPage on Settings). */
+    scrimColor: androidx.compose.ui.graphics.Color = surfaces.page,
 ) {
     val style = LocalInterfaceStyle.current
     val recipe = style.components.navigation
@@ -234,10 +236,11 @@ internal fun RiffetTabBar(
                 val top = -18.dp.toPx()
                 val bottom = size.height + gesture
                 val scrimBrush = Brush.verticalGradient(
-                    0f to s.page.copy(alpha = 0f),
-                    0.42f to s.page.copy(alpha = 0.68f),
-                    0.78f to s.page.copy(alpha = 0.92f),
-                    1f to s.page.copy(alpha = 0.96f),
+                    0f to scrimColor.copy(alpha = 0f),
+                    0.35f to scrimColor.copy(alpha = 0.72f),
+                    0.68f to scrimColor.copy(alpha = 0.96f),
+                    0.82f to scrimColor,
+                    1f to scrimColor,
                     startY = top,
                     endY = bottom,
                 )
@@ -247,8 +250,9 @@ internal fun RiffetTabBar(
                 // top edge shows no step beside the card across the screen's width.
                 val below = size.height - metrics.tabBarGap.toPx()
                 val belowBrush = Brush.verticalGradient(
-                    0f to s.page.copy(alpha = 0f),
-                    1f to s.page.copy(alpha = 0.96f),
+                    0f to scrimColor.copy(alpha = 0f),
+                    0.6f to scrimColor,
+                    1f to scrimColor,
                     startY = below,
                     endY = bottom,
                 )

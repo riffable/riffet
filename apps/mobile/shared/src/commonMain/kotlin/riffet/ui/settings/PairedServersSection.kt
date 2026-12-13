@@ -51,6 +51,7 @@ internal fun PairedServersSection(
     onDisconnected: () -> Unit,
     operationScope: CoroutineScope? = null,
     connectionOperation: MutableState<String?> = remember { mutableStateOf<String?>(null) },
+    selfName: String? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -103,67 +104,66 @@ internal fun PairedServersSection(
         }
     }
     val ordered = servers.sortedWith(compareByDescending<PairedServer> { it.baseUrl == current }.thenByDescending { it.lastUsedAt })
-    if (loading || ordered.isNotEmpty()) {
-        SettingsGroup(stringResource(Res.string.settings_paired_servers)) {
-            if (loading) Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
-            ordered.forEach { server ->
-                key(server.origin) {
-                    var menu by remember { mutableStateOf(false) }
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 72.dp)
-                            .semantics { selected = server.baseUrl == current }
-                            .clickable(enabled = busy == null, role = Role.RadioButton) { connect(server) }
-                            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
-                            when {
-                                busy == server.origin -> Spinner(size = 18.dp)
-                                else -> riffet.ui.design.SelectionMark(server.baseUrl == current, enabled = busy == null)
-                            }
+    SettingsGroup(stringResource(Res.string.settings_paired_servers)) {
+        if (loading) Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
+        ordered.forEach { server ->
+            key(server.origin) {
+                val isCurrent = server.baseUrl == current
+                val shownName = (if (isCurrent) selfName else null) ?: server.displayName
+                var menu by remember { mutableStateOf(false) }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 72.dp)
+                        .semantics { selected = isCurrent }
+                        .clickable(enabled = busy == null, role = Role.RadioButton) { connect(server) }
+                        .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
+                        when {
+                            busy == server.origin -> Spinner(size = 18.dp)
+                            else -> riffet.ui.design.SelectionMark(isCurrent, enabled = busy == null)
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(server.displayName, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(2.dp))
-                            Text(server.baseUrl, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            error?.takeIf { it.first == server.origin }?.let {
-                                if (it.second == needsRepair) {
-                                    // The one remedy is pairing again, so the state is that action.
-                                    RiffetTextButton(onClick = { onPair(server.baseUrl) }, enabled = busy == null) {
-                                        Text(stringResource(Res.string.settings_pair_again))
-                                    }
-                                } else {
-                                    Text(it.second, style = typography.caption, color = colors.danger)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(shownName, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(2.dp))
+                        Text(server.baseUrl, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        error?.takeIf { it.first == server.origin }?.let {
+                            if (it.second == needsRepair) {
+                                // The one remedy is pairing again, so the state is that action.
+                                RiffetTextButton(onClick = { onPair(server.baseUrl) }, enabled = busy == null) {
+                                    Text(stringResource(Res.string.settings_pair_again))
                                 }
+                            } else {
+                                Text(it.second, style = typography.caption, color = colors.danger)
                             }
                         }
-                        Box {
-                            RiffetIconButton(onClick = { menu = true }, enabled = busy == null) {
-                                Icon(RiffetIcons.Ellipsis, stringResource(Res.string.settings_paired_actions), tint = colors.fg2, modifier = Modifier.size(20.dp))
-                            }
-                            RiffetDropdownMenu(menu, { menu = false }) {
-                                Text(server.baseUrl, style = typography.caption, color = colors.fg3, modifier = Modifier.widthIn(max = 280.dp).padding(horizontal = 16.dp, vertical = 8.dp))
-                                RiffetMenuItem(stringResource(Res.string.session_rename), {
-                                    menu = false
-                                    renameName = server.name.orEmpty()
-                                    renameError = null
-                                    renamingOrigin = server.origin
-                                }, icon = RiffetIcons.Pencil)
-                                RiffetMenuItem(stringResource(Res.string.settings_pair_again), { menu = false; onPair(server.baseUrl) }, icon = RiffetIcons.Refresh)
-                                RiffetMenuSeparator()
-                                RiffetMenuItem(stringResource(Res.string.settings_forget_server), { menu = false; forgetting = server }, icon = RiffetIcons.Trash, danger = true)
-                            }
+                    }
+                    Box {
+                        RiffetIconButton(onClick = { menu = true }, enabled = busy == null) {
+                            Icon(RiffetIcons.Ellipsis, stringResource(Res.string.settings_paired_actions), tint = colors.fg2, modifier = Modifier.size(20.dp))
+                        }
+                        RiffetDropdownMenu(menu, { menu = false }) {
+                            Text(server.baseUrl, style = typography.caption, color = colors.fg3, modifier = Modifier.widthIn(max = 280.dp).padding(horizontal = 16.dp, vertical = 8.dp))
+                            RiffetMenuItem(stringResource(Res.string.session_rename), {
+                                menu = false
+                                renameName = server.name.orEmpty()
+                                renameError = null
+                                renamingOrigin = server.origin
+                            }, icon = RiffetIcons.Pencil)
+                            RiffetMenuItem(stringResource(Res.string.settings_pair_again), { menu = false; onPair(server.baseUrl) }, icon = RiffetIcons.Refresh)
+                            RiffetMenuSeparator()
+                            RiffetMenuItem(stringResource(Res.string.settings_forget_server), { menu = false; forgetting = server }, icon = RiffetIcons.Trash, danger = true)
                         }
                     }
                 }
             }
         }
-    }
-    SettingsGroup("") {
         riffet.ui.design.GroupRow(
             title = stringResource(Res.string.settings_pair_new_server),
-            leading = { Icon(RiffetIcons.Plus, null, tint = colors.fg2, modifier = Modifier.size(metrics.iconSize)) },
+            leading = { Icon(RiffetIcons.Plus, null, tint = colors.accent, modifier = Modifier.size(metrics.iconSize)) },
+            titleColor = colors.accent,
             enabled = busy == null, role = Role.Button, onClick = { onPair(null) },
         )
     }
@@ -240,6 +240,256 @@ internal fun PairedServersSection(
                             busy = null
                         }
                     }
+            },
+        )
+    }
+}
+
+/** Servers linked with the currently connected server (`GET /api/servers`). */
+@Composable
+internal fun LinkedServersSection(api: RiffetApi) {
+    val colors = LocalRiffetColors.current
+    var revision by remember(api) { mutableIntStateOf(0) }
+    var peers by remember(api) { mutableStateOf<List<riffet.contracts.ServerInfo>?>(null) }
+    var error by remember(api) { mutableStateOf<String?>(null) }
+    LaunchedEffect(api, revision) {
+        try {
+            peers = api.servers().filter { it.self != true }
+            error = null
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Throwable) {
+            error = failure.message?.takeIf { it.isNotBlank() }
+            if (peers == null) peers = emptyList()
+        }
+    }
+    val list = peers.orEmpty()
+    if (list.isEmpty() && error == null) return
+    SettingsGroup(stringResource(Res.string.settings_linked_servers)) {
+        error?.let { msg ->
+            PageBanner(msg, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry)) { revision++ }
+        }
+        list.forEach { server ->
+            val dotColor = when {
+                !server.compatible -> colors.danger
+                server.online -> colors.success
+                else -> colors.fg4
+            }
+            val statusText = when {
+                !server.compatible -> stringResource(Res.string.settings_link_incompatible)
+                server.online -> stringResource(Res.string.settings_device_online)
+                else -> stringResource(Res.string.settings_device_offline)
+            }
+            val direction = when {
+                server.inbound && server.outbound -> stringResource(Res.string.settings_link_both)
+                server.outbound -> stringResource(Res.string.settings_link_outbound)
+                server.inbound -> stringResource(Res.string.settings_link_inbound)
+                else -> stringResource(Res.string.settings_link_readonly)
+            }
+            val subtitle = listOfNotNull(
+                server.note?.takeIf { it.isNotBlank() },
+                direction,
+            ).joinToString(" · ")
+            riffet.ui.design.GroupRow(
+                title = server.alias?.takeIf { it.isNotBlank() } ?: server.name,
+                subtitle = subtitle,
+                leading = { riffet.ui.timeline.StatusDot(dotColor, 8.dp) },
+                value = statusText,
+            )
+        }
+    }
+}
+
+/** Unseen this long, a device record is folded away, matching web `DevicesSection.tsx` (7 days). */
+private const val DEVICE_IDLE_MILLIS = 7L * 24 * 60 * 60 * 1000L
+
+/** Devices paired with the currently connected server (`GET /api/devices`), with revoke and pair-new-device in one group. */
+@Composable
+internal fun ConnectedDevicesSection(api: RiffetApi, onPairDevice: () -> Unit) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val scope = rememberCoroutineScope()
+    var revision by remember(api) { mutableIntStateOf(0) }
+    var devices by remember(api) { mutableStateOf<List<riffet.shared.PublicDevice>?>(null) }
+    var error by remember(api) { mutableStateOf<String?>(null) }
+    var revoking by remember(api) { mutableStateOf<riffet.shared.PublicDevice?>(null) }
+    var revokingIdle by remember(api) { mutableStateOf(false) }
+    var idleOpen by remember(api) { mutableStateOf(false) }
+    var busyId by remember(api) { mutableStateOf<String?>(null) }
+    val revokeFailed = stringResource(Res.string.settings_device_revoke_failed)
+    val now = riffet.ui.timeline.rememberTickingNow(active = true, intervalMillis = 60_000L)
+
+    LaunchedEffect(api, revision) {
+        try {
+            devices = api.devices().sortedWith(
+                compareByDescending<riffet.shared.PublicDevice> { it.online }
+                    .thenByDescending { it.lastSeenAt ?: it.createdAt },
+            )
+            error = null
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Throwable) {
+            error = failure.message?.takeIf { it.isNotBlank() }
+            if (devices == null) devices = emptyList()
+        }
+    }
+
+    @Composable
+    fun deviceRow(device: riffet.shared.PublicDevice) {
+        key(device.id) {
+            val icon = when (device.platform?.lowercase()) {
+                "android", "ios" -> RiffetIcons.Smartphone
+                "mac", "macos", "windows", "linux" -> RiffetIcons.Monitor
+                else -> RiffetIcons.Globe
+            }
+            val seenAgo = (device.lastSeenAt ?: device.createdAt).let { riffet.ui.sessionlist.relativeTimeAgo(it, now) }
+            val statusParts = listOfNotNull(
+                if (device.online) stringResource(Res.string.settings_device_online)
+                else seenAgo?.let { stringResource(Res.string.settings_device_last_seen, it) },
+                stringResource(Res.string.settings_device_control_on).takeIf { device.allowControl },
+            )
+            var menu by remember { mutableStateOf(false) }
+            riffet.ui.design.GroupRow(
+                title = device.name,
+                subtitle = statusParts.joinToString(" · ").takeIf { it.isNotEmpty() },
+                leading = {
+                    Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
+                        Icon(icon, null, tint = if (device.online) colors.fg else colors.fg3, modifier = Modifier.size(metrics.iconSize))
+                    }
+                },
+                trailing = {
+                    if (busyId == device.id) {
+                        Spinner(size = metrics.smallIconSize)
+                    } else {
+                        Box {
+                            RiffetIconButton(onClick = { menu = true }, enabled = busyId == null) {
+                                Icon(RiffetIcons.Ellipsis, stringResource(Res.string.settings_paired_actions), tint = colors.fg2, modifier = Modifier.size(20.dp))
+                            }
+                            RiffetDropdownMenu(menu, { menu = false }) {
+                                RiffetMenuItem(
+                                    text = stringResource(Res.string.settings_device_revoke),
+                                    onClick = { menu = false; revoking = device },
+                                    icon = RiffetIcons.Trash,
+                                    danger = true,
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    val all = devices
+    val (activeDevices, idleDevices) = remember(all, now) {
+        if (all == null) emptyList<riffet.shared.PublicDevice>() to emptyList()
+        else all.partition { device ->
+            if (device.online) true
+            else {
+                val seenMs = riffet.ui.timeline.instantMillis(device.lastSeenAt ?: device.createdAt)
+                seenMs == null || (now - seenMs) <= DEVICE_IDLE_MILLIS
+            }
+        }
+    }
+
+    SettingsGroup(stringResource(Res.string.settings_connected_devices)) {
+        error?.let { msg ->
+            PageBanner(msg, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry)) { revision++ }
+        }
+        if (all == null) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp), contentAlignment = Alignment.Center) { Spinner(size = 18.dp) }
+        } else {
+            activeDevices.forEach { deviceRow(it) }
+        }
+        riffet.ui.design.GroupRow(
+            title = stringResource(Res.string.settings_pair_device),
+            leading = { Icon(RiffetIcons.Plus, null, tint = colors.accent, modifier = Modifier.size(metrics.iconSize)) },
+            titleColor = colors.accent,
+            chevron = true,
+            role = Role.Button,
+            onClick = onPairDevice,
+        )
+    }
+
+    if (idleDevices.isNotEmpty()) {
+        SettingsGroup("") {
+            riffet.ui.design.GroupRow(
+                title = stringResource(Res.string.settings_devices_inactive, idleDevices.size),
+                leading = { Icon(if (idleOpen) RiffetIcons.ChevronDown else RiffetIcons.ChevronRight, null, tint = colors.fg3, modifier = Modifier.size(metrics.smallIconSize)) },
+                trailing = if (idleOpen) ({
+                    RiffetTextButton(enabled = busyId == null, onClick = { revokingIdle = true }) {
+                        Text(stringResource(Res.string.settings_devices_revoke_all), color = colors.danger)
+                    }
+                }) else null,
+                onClick = { idleOpen = !idleOpen },
+            )
+            if (idleOpen) {
+                idleDevices.forEach { deviceRow(it) }
+            }
+        }
+    }
+
+    if (revokingIdle && idleDevices.isNotEmpty()) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_devices_revoke_all_title, idleDevices.size),
+            message = stringResource(Res.string.settings_device_revoke_body),
+            confirmLabel = stringResource(Res.string.settings_devices_revoke_all),
+            danger = true,
+            enabled = busyId == null,
+            onDismiss = { if (busyId == null) revokingIdle = false },
+            onConfirm = {
+                if (busyId != null) return@ConfirmDialog
+                busyId = "idle-batch"
+                error = null
+                scope.launch {
+                    var revokedAny = false
+                    try {
+                        idleDevices.forEach {
+                            api.revokeDevice(it.id)
+                            revokedAny = true
+                        }
+                        revokingIdle = false
+                        idleOpen = false
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (failure: Throwable) {
+                        error = failure.message?.takeIf { it.isNotBlank() } ?: revokeFailed
+                        revokingIdle = false
+                    } finally {
+                        if (revokedAny) revision++
+                        busyId = null
+                    }
+                }
+            },
+        )
+    }
+
+    revoking?.let { target ->
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_device_revoke_title, target.name),
+            message = stringResource(Res.string.settings_device_revoke_body),
+            confirmLabel = stringResource(Res.string.settings_device_revoke),
+            danger = true,
+            enabled = busyId == null,
+            onDismiss = { if (busyId == null) revoking = null },
+            onConfirm = {
+                if (busyId != null) return@ConfirmDialog
+                busyId = target.id
+                error = null
+                scope.launch {
+                    try {
+                        api.revokeDevice(target.id)
+                        revoking = null
+                        revision++
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (failure: Throwable) {
+                        error = failure.message?.takeIf { it.isNotBlank() } ?: revokeFailed
+                        revoking = null
+                    } finally {
+                        busyId = null
+                    }
+                }
             },
         )
     }
