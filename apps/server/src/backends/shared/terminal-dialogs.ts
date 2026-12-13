@@ -25,11 +25,14 @@ interface DialogWatchEntry {
   timer?: NodeJS.Timeout;
   unwatch?: () => void;
   watchedTerminalId?: string;
+  pushGeneration: number;
+  idleTicks: number;
 }
 
 export class TerminalDialogObserver {
   private readonly interactions: NativeInteractions;
   private readonly dialogs = new Map<string, NativeInteraction>();
+  private readonly frameIds = new Map<string, { terminalId: string; epoch: number; frameId: number }>();
   private readonly pumps = new Map<string, DialogWatchEntry>();
 
   /**
@@ -58,10 +61,19 @@ export class TerminalDialogObserver {
 
   private observeFrame(session: Session, frame: TerminalSurfaceFrame): NativeInteraction | undefined {
     if (!session.terminalId || session.archivedAt || frame.terminalId !== session.terminalId) return this.cachedDialog(session);
-    if (frame.paneDead) { this.dialogs.delete(session.id); return undefined; }
+    if (frame.paneDead) {
+      this.dialogs.delete(session.id);
+      this.frameIds.delete(session.id);
+      return undefined;
+    }
     if (frame.paneInMode || frame.truncated || frame.grid.truncated || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) {
       return this.cachedDialog(session);
     }
+    const seen = this.frameIds.get(session.id);
+    if (seen && seen.terminalId === frame.terminalId && seen.epoch === frame.epoch && frame.frameId < seen.frameId) {
+      return this.cachedDialog(session);
+    }
+    this.frameIds.set(session.id, { terminalId: frame.terminalId, epoch: frame.epoch, frameId: frame.frameId });
     const observed = this.interactions.observe(frame.grid.plainText(), { id: frame.terminalId, epoch: frame.epoch })?.interaction;
     const dialog = observed && (this.endorses?.(session, observed) ?? true) ? observed : undefined;
     if (dialog) this.dialogs.set(session.id, dialog);
@@ -74,14 +86,22 @@ export class TerminalDialogObserver {
    * previous answer: a capture that failed is not evidence that the dialog went away.
    */
   async refresh(session: Session): Promise<NativeInteraction | undefined> {
-    if (!session.terminalId || session.archivedAt) { this.dialogs.delete(session.id); return undefined; }
+    if (!session.terminalId || session.archivedAt) {
+      this.dialogs.delete(session.id);
+      this.frameIds.delete(session.id);
+      return undefined;
+    }
     const info = await this.terminal.get(session.terminalId).catch(() => undefined);
     // A failed lookup is not evidence either: only a terminal that is known to be gone drops the
     // dialog, so a transient error cannot flicker a live card away mid-answer.
     if (!info) return this.cachedDialog(session);
-    if (info.state !== 'running') { this.dialogs.delete(session.id); return undefined; }
+    if (info.state !== 'running') {
+      this.dialogs.delete(session.id);
+      this.frameIds.delete(session.id);
+      return undefined;
+    }
     if (this.terminal.surfaceFrame) {
-      const frame = await this.terminal.surfaceFrame(info.id).catch(() => undefined);
+      const frame = await this.terminal.surfaceFrame(info.id, { fresh: true }).catch(() => undefined);
       if (!frame || frame.terminalId !== info.id || frame.epoch !== info.epoch) {
         return this.cachedDialog(session);
       }
@@ -106,6 +126,8 @@ export class TerminalDialogObserver {
   }
 
   merge(session: Session, status: NativeStatus): NativeStatus {
+    // Never resurrect a cached screen dialog onto an offline session whose CLI/terminal already exited.
+    if (status.phase === 'offline') return status;
     const { interaction } = this.select(session, status.interaction);
     return interaction && interaction !== status.interaction ? { ...status, phase: 'attention', interaction } : status;
   }
@@ -137,7 +159,7 @@ export class TerminalDialogObserver {
    */
   watch(sessionId: string, read: () => Session, onChange: () => void): void {
     if (this.pumps.has(sessionId)) return;
-    const entry: DialogWatchEntry = {};
+    const entry: DialogWatchEntry = { pushGeneration: 0, idleTicks: 0 };
     this.pumps.set(sessionId, entry);
 
     let reading = false;
@@ -145,8 +167,11 @@ export class TerminalDialogObserver {
       if (reading) return;
       reading = true;
       const previous = this.dialogs.get(sessionId)?.id;
+      const startGen = entry.pushGeneration;
       void this.refresh(read())
-        .then(dialog => { if (previous !== dialog?.id) onChange(); })
+        .then(dialog => {
+          if (entry.pushGeneration === startGen && previous !== dialog?.id) onChange();
+        })
         .catch(() => undefined)
         .finally(() => { reading = false; });
     };
@@ -159,10 +184,11 @@ export class TerminalDialogObserver {
         entry.unwatch?.();
         entry.unwatch = undefined;
         entry.watchedTerminalId = undefined;
+        this.frameIds.delete(sessionId);
         if (this.dialogs.delete(sessionId)) onChange();
         return false;
       }
-      // On legacy tmux terminals `supportsSurfaceWatch` is false: keep the 1500 ms fallback poll running.
+      // On legacy tmux or exited terminals `supportsSurfaceWatch` is false: keep the 1500 ms fallback poll running.
       const pushSupported = this.terminal.supportsSurfaceWatch ? this.terminal.supportsSurfaceWatch(targetId) : true;
       if (!pushSupported) {
         entry.unwatch?.();
@@ -174,10 +200,13 @@ export class TerminalDialogObserver {
       entry.unwatch?.();
       entry.unwatch = undefined;
       entry.watchedTerminalId = targetId;
+      this.frameIds.delete(sessionId);
       entry.unwatch = this.terminal.watchSurface(targetId, frame => {
         if (this.pumps.get(sessionId) !== entry) return;
         const previous = this.dialogs.get(sessionId)?.id;
         const dialog = this.observeFrame(read(), frame);
+        entry.pushGeneration += 1;
+        entry.idleTicks = 0;
         if (previous !== dialog?.id) onChange();
       }, { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true });
       tick();
@@ -188,10 +217,14 @@ export class TerminalDialogObserver {
     if (this.terminal.watchSurface) {
       if (!syncSurfaceWatch()) tick();
       const timer = setInterval(() => {
-        // When `watchSurface` is backed by live pushes for the active terminal, skip active polling;
-        // on tmux terminals or before a terminal binds, keep the 1500 ms fallback poll active.
+        // When `watchSurface` is backed by live pushes for the active terminal, skip rapid polling,
+        // but still verify an active cached dialog every 1.5 s and run a low-frequency 7.5 s safety net
+        // so terminal exits, policy flips, or transient watch failures always self-heal.
         const hasWatch = syncSurfaceWatch();
-        if (!hasWatch) tick();
+        if (!hasWatch || this.dialogs.has(sessionId) || ++entry.idleTicks >= 5) {
+          entry.idleTicks = 0;
+          tick();
+        }
       }, WATCH_REBIND_MS);
       timer.unref();
       entry.timer = timer;
@@ -213,10 +246,12 @@ export class TerminalDialogObserver {
       this.pumps.delete(sessionId);
     }
     this.dialogs.delete(sessionId);
+    this.frameIds.delete(sessionId);
   }
 
   releaseAll(): void {
     for (const sessionId of [...this.pumps.keys()]) this.release(sessionId);
     this.dialogs.clear();
+    this.frameIds.clear();
   }
 }

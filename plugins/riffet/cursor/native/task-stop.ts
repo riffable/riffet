@@ -354,7 +354,7 @@ export async function stopTask(
 
     const effectiveVersion = version;
     const graph = cursorTaskStopGraph(target);
-    const watch = port.terminals.watchSurface
+    const watch = port.terminals.watchSurface && port.terminals.supportsSurfaceWatch?.(terminalId) !== false
       ? (listener: (frame: TerminalSurfaceFrame) => void) => port.terminals.watchSurface!(
           terminalId,
           frame => listener(frame),

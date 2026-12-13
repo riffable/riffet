@@ -435,7 +435,10 @@ export class ClaudeSessionRuntime {
   dispatchHold(pending: boolean): 'attention' | 'turn_running' | null | undefined {
     if (!this.isLive() || this.state.process === 'exited') return pending ? null : undefined;
     const decision = pending ? this.relaunchAdmission() : this.surfaceObservation.sendSurfaceAdmission(this.surfaceObservation.boundSurface());
-    if (!decision.allow) return decision.kind === 'interaction' ? 'attention' : 'turn_running';
+    if (!decision.allow) {
+      if (this.hasQueuedRun()) this.watch.wakeForDispatchHold();
+      return decision.kind === 'interaction' ? 'attention' : 'turn_running';
+    }
     return decision.defer ? undefined : null;
   }
 

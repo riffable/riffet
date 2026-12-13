@@ -753,6 +753,12 @@ export class MuxSurfaceBaselineCache {
       && prev.rows === rows
       && prev.alternateScreen === Boolean(payload.alternateScreen);
 
+    if (prevMatches && !forceFull
+      && typeof payload.outputRevision === 'number' && Number.isFinite(payload.outputRevision)
+      && prev.outputRevision !== undefined && payload.outputRevision < prev.outputRevision) {
+      return undefined;
+    }
+
     let grid: MuxCellGrid;
     let overscanAboveRows: readonly CellGridRow[] | undefined;
 

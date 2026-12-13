@@ -168,6 +168,7 @@ export class ComposerDriver {
 
   private surfaceWatch(terminalId: string | undefined): ((listener: (frame: TerminalSurfaceFrame) => void) => () => void) | undefined {
     if (!terminalId || !this.deps.terminal.watchSurface) return undefined;
+    if (this.deps.terminal.supportsSurfaceWatch && !this.deps.terminal.supportsSurfaceWatch(terminalId)) return undefined;
     return listener => this.deps.surfaceReader.watch(terminalId, frame => listener(frame), {
       mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true,
     });

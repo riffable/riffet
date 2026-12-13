@@ -144,17 +144,29 @@ export class NativeInteractions {
             else missed = true;
           }, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true });
         }
-        const waitStep = (): Promise<void> => new Promise<void>(resolve => {
-          if (missed) { missed = false; resolve(); return; }
-          const done = () => {
-            clearTimeout(timer);
-            if (wakeResolve === done) wakeResolve = undefined;
-            resolve();
-          };
-          const timer = setTimeout(done, 40);
-          timer.unref?.();
-          wakeResolve = done;
-        });
+        const waitStep = async (): Promise<void> => {
+          const startedAt = Date.now();
+          await new Promise<void>(resolve => {
+            if (missed) { missed = false; resolve(); return; }
+            const done = () => {
+              clearTimeout(timer);
+              if (wakeResolve === done) wakeResolve = undefined;
+              resolve();
+            };
+            const timer = setTimeout(done, 40);
+            timer.unref?.();
+            wakeResolve = done;
+          });
+          if (pushBacked) {
+            const elapsed = Date.now() - startedAt;
+            if (elapsed < 15) {
+              await new Promise<void>(resolve => {
+                const timer = setTimeout(resolve, 15 - elapsed);
+                timer.unref?.();
+              });
+            }
+          }
+        };
         const info = await this.terminal.get(terminalId);
         let current = await this.read(await this.captureScreen(info, control), info);
         if (!current || current.interaction.id !== input.interactionId || current.interaction.revision !== input.revision) throw stale();
@@ -248,8 +260,7 @@ export class NativeInteractions {
           // cannot truncate the 2 s timeout or collapse the 200 ms inter-page flicker guard.
           let gone = 0, goneSince = 0, feedbackSent = false;
           const confirmDeadline = Date.now() + 2_000;
-          const maxAttempts = pushBacked ? 250 : 50;
-          for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          for (let attempt = 0; pushBacked ? true : attempt < 50; attempt++) {
             await pause(waitStep);
             const screen = await this.captureScreen(info, control);
             const next = await this.read(screen, info);
@@ -313,8 +324,7 @@ export class NativeInteractions {
 
   private async changed(control: Control, info: TerminalInfo, identity: string, predicate: (screen: DialogScreen) => boolean, waitStep?: () => Promise<void>, pushBacked = false): Promise<DialogScreen> {
     const deadline = Date.now() + 1_600;
-    const maxAttempts = pushBacked ? 200 : 40;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    for (let attempt = 0; pushBacked ? true : attempt < 40; attempt++) {
       const parsed = await this.read(await this.captureScreen(info, control), info);
       if (!parsed) {
         if (pushBacked && Date.now() >= deadline) break;

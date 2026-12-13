@@ -538,16 +538,23 @@ export class MuxHost {
       | { frame?: MuxSurfaceFramePayload }
       | MuxSurfaceFramePayload;
 
+    const syncRuntimeRevision = (built: { frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined) => {
+      if (runtime && built && typeof built.frame.outputRevision === 'number' && Number.isFinite(built.frame.outputRevision)) {
+        runtime.outputRevision = Math.max(runtime.outputRevision, built.frame.outputRevision);
+      }
+      return built;
+    };
+
     const res = await this.request<SurfaceFrameResponse>(terminalId, 'surface_frame', params, 5_000);
     if (res && typeof res === 'object' && 'unchanged' in res && res.unchanged === true) {
       if (canIncremental) {
-        return this.lastSurface.reuseUnchanged(terminalId, epoch, prev, res.outputRevision, res.quietMs, res.surfaceEpoch, nextFrameId, runtime);
+        return syncRuntimeRevision(this.lastSurface.reuseUnchanged(terminalId, epoch, prev, res.outputRevision, res.quietMs, res.surfaceEpoch, nextFrameId, runtime));
       }
       const fullRes = await this.request<{ frame?: MuxSurfaceFramePayload } | MuxSurfaceFramePayload>(terminalId, 'surface_frame', {}, 5_000);
       const fullPayload = fullRes && typeof fullRes === 'object' && 'frame' in fullRes && fullRes.frame
         ? fullRes.frame
         : (fullRes as MuxSurfaceFramePayload);
-      return this.applySurfacePayload(terminalId, epoch, fullPayload, nextFrameId, runtime, true);
+      return syncRuntimeRevision(this.applySurfacePayload(terminalId, epoch, fullPayload, nextFrameId, runtime, true));
     }
 
     const payload = res && typeof res === 'object' && 'frame' in res && res.frame
@@ -567,9 +574,9 @@ export class MuxHost {
       const fullPayload = fullRes && typeof fullRes === 'object' && 'frame' in fullRes && fullRes.frame
         ? fullRes.frame
         : (fullRes as MuxSurfaceFramePayload);
-      return this.applySurfacePayload(terminalId, epoch, fullPayload, nextFrameId, runtime, true);
+      return syncRuntimeRevision(this.applySurfacePayload(terminalId, epoch, fullPayload, nextFrameId, runtime, true));
     }
-    return applied;
+    return syncRuntimeRevision(applied);
   }
 
   async readScrollbackRange(

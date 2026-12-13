@@ -122,6 +122,10 @@ function wakeFromSurface(hub: Hub, runtime: Runtime): void {
   runtime.surfaceWake = setTimeout(() => {
     runtime.surfaceWake = undefined;
     if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling) return;
+    if (runtime.tick) {
+      runtime.surfaceWakePending = true;
+      return;
+    }
     clearTimeout(runtime.timer);
     runtime.timer = undefined;
     void refresh(hub, runtime).finally(() => schedule(hub, runtime));

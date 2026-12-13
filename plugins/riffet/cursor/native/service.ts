@@ -344,6 +344,10 @@ export class NativeService {
   private syncSurfaceWatch(watch: Watch, terminalId: string): void {
     const watchSurface = this.port.terminals.watchSurface;
     if (!watchSurface) return;
+    if (this.port.terminals.supportsSurfaceWatch && !this.port.terminals.supportsSurfaceWatch(terminalId)) {
+      watch.detachSurfaceWatch();
+      return;
+    }
     if (watch.surfaceTerminalId === terminalId && watch.surfaceUnwatch) return;
     watch.detachSurfaceWatch();
     let attaching = true;

@@ -333,6 +333,9 @@ export class GrokSurfaceReader {
       get watchSurface() {
         return reader.port.watchSurface?.bind(reader.port);
       },
+      get supportsSurfaceWatch() {
+        return reader.port.supportsSurfaceWatch?.bind(reader.port);
+      },
       get screen() {
         return reader.port.screen?.bind(reader.port);
       },

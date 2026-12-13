@@ -18,6 +18,8 @@ import { ComposerDriver } from './composer.js';
 import { ClaudeBackendAdapter } from './index.js';
 import { inspectClaudeScreen } from './launch.js';
 import { ClaudeSurfaceReader } from './surface.js';
+import { ClaudeScreenWatch } from './screen-watch.js';
+import type { ClaudeScreenState } from './launch.js';
 import { LaneRead, decode } from './lane-read.js';
 import { ClaudeSends } from './sends.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
@@ -412,5 +414,113 @@ describe('Glasspane Phase 2', () => {
     await expect(sendText('hello')).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
     await expect(sendText('!ls')).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
     expect(keys).toHaveBeenCalledTimes(2);
+  });
+
+  it('never leaves a stale busy surface after an in-flight watchSurface push or queued message', async () => {
+    const session = { id: 'session-compact-watch', projectId: 'project-1', kind: 'native', backendId: 'claude', terminalId: 'term-compact', nativeSessionId: nativeId, configPending: false } as Session;
+    const terminal: TerminalInfo = { id: 'term-compact', projectId: 'project-1', sessionId: session.id, title: 'Claude', kind: 'native', state: 'running', persistent: true, epoch: 3, cols: 80, rows: 24, createdAt: '' };
+    const rule = '─'.repeat(80);
+    const makeFrame = (statusLine: string, frameId: number) => surfaceFrameFromString(
+      `${statusLine}\n${rule}\n❯ \n${rule}\n  bypass permissions`,
+      { terminalId: terminal.id, paneId: 'mux:term-compact', epoch: terminal.epoch, frameId, capturedAt: Date.now(), cols: 80, rows: 5, cursorVisible: true, cursorX: 2, cursorY: 2, styleAvailable: true },
+    );
+
+    let frameSeq = 0;
+    let currentStatus = '✽ Compacting conversation… (10s)';
+    let releaseFirstCapture: (() => void) | undefined;
+    let firstCaptureBlocked = true;
+    const watchListeners = new Set<(frame: ReturnType<typeof makeFrame>) => void>();
+    const captureFreshFlags: boolean[] = [];
+
+    const host = {
+      getSession: () => session,
+      terminal: {
+        get: async () => terminal,
+        surfaceFrame: async (_id: string, opts?: { fresh?: boolean }) => {
+          captureFreshFlags.push(Boolean(opts?.fresh));
+          const snapshot = currentStatus;
+          if (firstCaptureBlocked) {
+            firstCaptureBlocked = false;
+            await new Promise<void>(resolve => { releaseFirstCapture = resolve; });
+          }
+          return makeFrame(snapshot, ++frameSeq);
+        },
+        watchSurface: (_id: string, listener: (frame: ReturnType<typeof makeFrame>) => void) => {
+          watchListeners.add(listener);
+          return () => { watchListeners.delete(listener); };
+        },
+        supportsSurfaceWatch: () => true,
+      },
+    } as unknown as NativeBackendHost;
+
+    let observedSurface: ClaudeScreenState | undefined;
+    let queuedRun = false;
+    const surfaceReader = new ClaudeSurfaceReader(host.terminal, () => false);
+    const watch = new ClaudeScreenWatch({
+      binding: { terminalId: terminal.id, terminalExited: false, started: true, isLive: () => true, refreshTerminalStatus: async () => undefined, applyPendingConfig: async () => undefined } as never,
+      composer: {} as never,
+      host,
+      interactions: { hasPending: () => false, hasUndelivered: () => false, hasDelivered: () => false, delivered: () => [] } as never,
+      nativeSessionId: nativeId,
+      reads: { refreshTranscript: async () => undefined, activities: () => [], openToolUses: () => [], tailPosition: undefined, hasTurnOutput: () => false } as never,
+      sends: { activeWebTurn: undefined, pendingSend: undefined } as never,
+      stops: { interrupting: false, stopping: false } as never,
+      surfaceReader,
+      transcript: { openToolUses: () => [], activities: () => [] } as never,
+      listeners: new Set([() => undefined]),
+      disposed: () => false,
+      monitorStarted: () => true,
+      hasQueuedRun: () => queuedRun,
+      hookTurn: () => undefined,
+      journalTurn: () => undefined,
+      nativeTurn: () => undefined,
+      turnSeq: () => 1,
+      screenAttention: () => false,
+      session: () => session,
+      state: () => ({ process: 'alive', mainTurn: { kind: 'idle' }, background: [] }),
+      surface: () => observedSurface,
+      status: () => ({ phase: 'idle' }),
+      checkSilence: () => undefined,
+      dispatchSignal: () => ({ state: { process: 'alive', mainTurn: { kind: 'idle' } } }),
+      mainTurnConverged: () => undefined,
+      observeSurface: surface => { observedSurface = surface; },
+      recordUnknown: () => undefined,
+      screenConvergenceSupported: async () => true,
+      setScreenAttention: () => undefined,
+      setStatus: () => undefined,
+    });
+    cleanup.push(() => watch.dispose());
+
+    // 1. Start polling so watchSurface subscribes. Push busy frame #1, pausing its capture in flight.
+    watch.schedulePolling();
+    expect(watchListeners.size).toBe(1);
+    const push = () => { for (const fn of watchListeners) fn(makeFrame(currentStatus, frameSeq + 1)); };
+    push();
+    await vi.waitFor(() => expect(releaseFirstCapture).toBeDefined());
+    expect(watch.screenDialogTask).toBeDefined();
+
+    // 2. While frame #1's refreshScreenState() is still in flight, /compact finishes and pushes the final idle frame.
+    currentStatus = '✻ Worked for 1m 30s · done 1:15 PM';
+    push();
+    releaseFirstCapture!();
+    await vi.waitFor(() => expect(observedSurface?.foreground).toBe('ready'));
+    expect(captureFreshFlags.at(-1)).toBe(true);
+
+    // 3. `wakeForDispatchHold()` preserves in-progress `mainTurnScreen` convergence and immediately refreshes
+    // once watch pushes are stale instead of letting a stale busy surface wedge queued messages.
+    const internal = watch as unknown as { mainTurnScreen?: unknown; lastWatchPushAt: number };
+    internal.mainTurnScreen = { key: 'open-turn', since: Date.now() - 5_000, reads: 2, frameId: 2 };
+    internal.lastWatchPushAt = Date.now() - 1_000;
+    observedSurface = { ...observedSurface!, foreground: 'busy' };
+    queuedRun = true;
+    watch.wakeForDispatchHold();
+    expect(internal.mainTurnScreen).toBeDefined();
+    await vi.waitFor(() => expect(observedSurface?.foreground).toBe('ready'));
+
+    // 4. Even without wakeForDispatchHold() or any further watchSurface push, the 750 ms heartbeat
+    // still refreshes a stale non-ready surface (e.g. foreground: 'busy' or draft: true) back to ready.
+    observedSurface = { ...observedSurface!, foreground: 'busy' };
+    queuedRun = false;
+    await vi.waitFor(() => expect(observedSurface?.foreground).toBe('ready'), { timeout: 2_000 });
   });
 });

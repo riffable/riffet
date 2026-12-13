@@ -424,9 +424,10 @@ export class TerminalService {
     return this.streams.observe(id, callback);
   }
 
-  /** True when `watchSurface` for `id` is backed by live `riffet-mux` frame pushes (false on legacy tmux). */
+  /** True when `watchSurface` for `id` is backed by live `riffet-mux` frame pushes (false on legacy tmux or exited terminals). */
   supportsSurfaceWatch(id: string): boolean {
-    return hostOf(this.store.findTerminal(id)) === 'mux';
+    const info = this.store.findTerminal(id);
+    return Boolean(info && info.state !== 'exited' && hostOf(info) === 'mux');
   }
 
   /**

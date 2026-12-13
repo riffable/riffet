@@ -85,7 +85,7 @@ export interface ClaudeScreenWatchDeps {
   screenAttention(): boolean;
   session(): Session;
   state(): ClaudeSessionState;
-  surface(): Pick<ClaudeScreenState, 'foreground' | 'draft'> | undefined;
+  surface(): Pick<ClaudeScreenState, 'keyboard' | 'foreground' | 'draft'> | undefined;
   status(): NativeStatus;
   checkSilence(): void;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
@@ -103,6 +103,8 @@ export class ClaudeScreenWatch {
   private pollDormant?: boolean;
   private surfaceWatch?: { terminalId: string; unwatch: () => void };
   private lastWatchPushAt = 0;
+  private watchRefreshPending = false;
+  private lastHoldWakeAt = 0;
   /** Both polls slow to `DORMANT_POLL_MS` once idle and unwatched; a new subscriber or a hook brings them back at once. */
   private readonly dormancy = new DormancyClock();
   screenDialogTask?: Promise<void>;
@@ -120,16 +122,28 @@ export class ClaudeScreenWatch {
   private syncSurfaceWatch(dormant: boolean): void {
     const terminalId = !dormant && !this.deps.binding.terminalExited && this.deps.state().process !== 'exited'
       ? this.deps.binding.terminalId : undefined;
-    if (this.surfaceWatch?.terminalId === terminalId) return;
+    if (this.surfaceWatch?.terminalId === terminalId) {
+      if (this.watchRefreshPending && !this.screenDialogTask && !this.screenHeld() && !this.deps.disposed()) {
+        this.watchRefreshPending = false;
+        void this.refreshScreenState({ fresh: true }).catch(() => undefined);
+      }
+      return;
+    }
     this.surfaceWatch?.unwatch();
     this.surfaceWatch = undefined;
     this.lastWatchPushAt = 0;
+    this.watchRefreshPending = false;
     if (!terminalId) return;
     let active = true;
     const unwatch = this.deps.surfaceReader.watch(terminalId, () => {
       if (!active || this.deps.disposed()) return;
       this.lastWatchPushAt = Date.now();
-      if (this.screenDialogTask || this.screenHeld()) return;
+      // Never drop a frame push while a prior read is in flight or a protocol dialog holds the screen:
+      // remember it so the latest idle/ready frame is re-read immediately once the flight finishes.
+      if (this.screenDialogTask || this.screenHeld()) {
+        this.watchRefreshPending = true;
+        return;
+      }
       void this.refreshScreenState().catch(() => undefined);
     }, { mode: 'sync_or_quiet', quietMs: 60, maxIntervalMs: 300, deltaOnly: true });
     this.surfaceWatch = {
@@ -139,10 +153,12 @@ export class ClaudeScreenWatch {
   }
 
   private needsScreenHeartbeat(): boolean {
-    if (!this.surfaceWatch || this.lastWatchPushAt === 0) return true;
+    if (!this.surfaceWatch || this.lastWatchPushAt === 0 || this.watchRefreshPending) return true;
     if (Date.now() - this.lastWatchPushAt < SCREEN_POLL_MS) return false;
     const { process, mainTurn, background } = this.deps.state();
     const surface = this.deps.surface();
+    let configPending = false;
+    try { configPending = Boolean(this.deps.host.getSession(this.deps.session().id).configPending); } catch { /* deleted */ }
     return process === 'starting'
       || mainTurn.kind !== 'idle'
       || background.length > 0
@@ -153,8 +169,12 @@ export class ClaudeScreenWatch {
       || this.deps.screenAttention()
       || this.deps.interactions.delivered().length > 0
       || this.releaseScreen?.state === 'waiting'
+      || this.deps.hasQueuedRun()
+      || configPending
       || surface === undefined
-      || surface.foreground === 'unknown';
+      || surface.foreground !== 'ready'
+      || surface.keyboard !== 'main_composer'
+      || Boolean(surface.draft);
   }
 
   /**
@@ -165,14 +185,19 @@ export class ClaudeScreenWatch {
    */
   schedulePolling(): void {
     if (this.deps.disposed() || !this.deps.monitorStarted()) return;
-    const { mainTurn, background } = this.deps.state();
-    const watching = this.deps.listeners.size > 0 || mainTurn.kind !== 'idle' || background.length > 0
+    const { process, mainTurn, background } = this.deps.state();
+    const watching = this.deps.listeners.size > 0 || process === 'starting' || mainTurn.kind !== 'idle' || background.length > 0
       || !!this.deps.sends.activeWebTurn || !!this.deps.nativeTurn() || !!this.deps.sends.pendingSend
-      || this.deps.interactions.hasPending() || this.deps.screenAttention();
+      || this.deps.interactions.hasPending() || this.deps.screenAttention()
+      || this.deps.journalTurn() !== undefined || this.deps.hookTurn() !== undefined
+      || this.mainTurnScreen !== undefined || this.backgroundScreen !== undefined
+      || this.releaseScreen?.state === 'waiting' || this.watchRefreshPending;
     const surface = this.deps.surface();
     const waitingForSurface = !watching && this.deps.binding.isLive()
-      && (surface?.foreground === 'unknown' || surface?.draft || this.deps.hasQueuedRun());
-    const dormant = this.dormancy.dormant(watching || waitingForSurface || Boolean(this.deps.host.getSession(this.deps.session().id).configPending));
+      && (surface?.foreground !== 'ready' || surface?.keyboard !== 'main_composer' || Boolean(surface?.draft) || this.deps.hasQueuedRun());
+    let configPending = false;
+    try { configPending = Boolean(this.deps.host.getSession(this.deps.session().id).configPending); } catch { /* deleted */ }
+    const dormant = this.dormancy.dormant(watching || waitingForSurface || configPending);
     this.syncSurfaceWatch(dormant);
     const changed = dormant !== this.pollDormant;
     const waking = this.pollDormant === true && !dormant;
@@ -183,7 +208,13 @@ export class ClaudeScreenWatch {
     this.terminalPollTimer = setInterval(() => {
       void this.deps.binding.refreshTerminalStatus(false, !this.pollDormant).catch(() => undefined);
       // An idle conversation nobody watches shows nothing new on its screen; a turn, a hook or a client wakes it.
-      if (!this.pollDormant && this.needsScreenHeartbeat()) void this.refreshScreenState().catch(() => undefined);
+      if (!this.pollDormant && this.needsScreenHeartbeat()) {
+        const currentSurface = this.deps.surface();
+        const staleBlocked = this.watchRefreshPending || this.deps.hasQueuedRun()
+          || currentSurface === undefined || currentSurface.foreground !== 'ready'
+          || currentSurface.keyboard !== 'main_composer' || Boolean(currentSurface.draft);
+        void this.refreshScreenState({ fresh: staleBlocked }).catch(() => undefined);
+      }
       // A pick recorded through another route (tools, extensions) shows or drops its waiting notice from here
       // (`runtime.ts#relaunchControl`).
       void this.deps.binding.applyPendingConfig().catch(() => undefined).finally(() => {
@@ -196,7 +227,7 @@ export class ClaudeScreenWatch {
     }, dormant ? DORMANT_POLL_MS : SCREEN_POLL_MS);
     this.terminalPollTimer.unref?.();
     // Whatever happened while polls were sparse is read now rather than at the next tick.
-    if (waking) { void this.deps.reads.refreshTranscript().catch(() => undefined); void this.refreshScreenState().catch(() => undefined); }
+    if (waking) { void this.deps.reads.refreshTranscript().catch(() => undefined); void this.refreshScreenState({ fresh: true }).catch(() => undefined); }
   }
 
   private hasQuestionHookDue(): boolean {
@@ -339,12 +370,13 @@ export class ClaudeScreenWatch {
   /**
    * The screen reports dialogs and startup, and can retire a stale claim of work after sustained idle evidence.
    */
-  async refreshScreenState(): Promise<void> {
+  async refreshScreenState(options: { fresh?: boolean } = {}): Promise<void> {
     if (this.deps.disposed() || !this.deps.binding.terminalId || this.screenDialogTask || this.deps.state().process === 'exited') return;
     if (this.screenHeld()) {
       this.mainTurnScreen = undefined;
       return;
     }
+    this.watchRefreshPending = false;
     const terminalId = this.deps.binding.terminalId;
     const sessionId = this.deps.nativeSessionId;
     const current = () => !this.deps.disposed() && !this.deps.binding.terminalExited && terminalId === this.deps.binding.terminalId
@@ -353,11 +385,16 @@ export class ClaudeScreenWatch {
       const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
       if (!terminal || terminal.state === 'exited' || !current()) { this.mainTurnScreen = undefined; return; }
       const pendingScreen = this.releaseScreen;
-      const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
+      const frame = await this.deps.surfaceReader.capture(terminal, options.fresh ? { fresh: true } : undefined).catch(() => undefined);
       const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
       if (!current() || !checked || checked.state === 'exited' || checked.epoch !== terminal.epoch
         || checked.kind !== 'native' || checked.sessionId !== this.deps.session().id || checked.projectId !== this.deps.session().projectId) {
         this.mainTurnScreen = undefined;
+        // If only the terminal epoch moved (e.g. drawer opened/closed mid-capture), re-read under the new epoch.
+        if (current() && checked && checked.state === 'running' && checked.epoch !== terminal.epoch
+          && checked.kind === 'native' && checked.sessionId === this.deps.session().id && checked.projectId === this.deps.session().projectId) {
+          this.watchRefreshPending = true;
+        }
         return;
       }
       if (frame?.paneDead) { this.mainTurnScreen = undefined; await this.deps.binding.refreshTerminalStatus(true); return; }
@@ -410,7 +447,13 @@ export class ClaudeScreenWatch {
     })();
     this.screenDialogTask = task;
     try { await task; }
-    finally { if (this.screenDialogTask === task) this.screenDialogTask = undefined; }
+    finally {
+      if (this.screenDialogTask === task) this.screenDialogTask = undefined;
+      if (this.watchRefreshPending && !this.deps.disposed() && !this.screenHeld() && !this.screenDialogTask) {
+        this.watchRefreshPending = false;
+        void this.refreshScreenState({ fresh: true }).catch(() => undefined);
+      }
+    }
   }
 
   /** While stopping this exact turn, use the same idle window even though the passive poll is held. */
@@ -559,6 +602,28 @@ export class ClaudeScreenWatch {
     if (this.pollDormant) { this.dormancy.watched(at); this.schedulePolling(); }
   }
 
+  /** Called when `dispatchHold` blocks a queued message on cached surface state: exit dormancy without disturbing turn convergence, and trigger a bounded fresh verification if stale. */
+  wakeForDispatchHold(): void {
+    if (this.deps.disposed() || !this.deps.monitorStarted() || !this.deps.binding.isLive()) return;
+    const now = Date.now();
+    const wasDormant = this.pollDormant === true;
+    if (wasDormant) {
+      // Do NOT call `wakePolling` here: `dispatchHold` runs every ~500 ms while a queued run waits,
+      // and clearing `mainTurnScreen` would prevent `convergeMainTurn` from ever reaching 10 s / 30 s.
+      this.dormancy.watched(now);
+      this.schedulePolling();
+    }
+    if (now - this.lastHoldWakeAt < SCREEN_POLL_MS) return;
+    const pushStale = !this.surfaceWatch || this.lastWatchPushAt === 0 || now - this.lastWatchPushAt >= SCREEN_POLL_MS;
+    if (!wasDormant && !pushStale && this.deps.surface() !== undefined) return;
+    this.lastHoldWakeAt = now;
+    if (this.screenDialogTask) {
+      this.watchRefreshPending = true;
+      return;
+    }
+    if (!this.screenHeld()) void this.refreshScreenState({ fresh: true }).catch(() => undefined);
+  }
+
   /**
    * Answers a dialog Claude Code drew itself: a notice is passed with the key its footer names; its own
    * question is answered by moving the cursor to the chosen row (or the free-text row, which is typed
@@ -634,9 +699,13 @@ export class ClaudeScreenWatch {
           let settled = 0;
           let settledSince = 0;
           const confirmDeadline = Date.now() + 3_000;
-          const maxAttempts = wake ? 250 : 50;
-          for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          for (let attempt = 0; wake ? true : attempt < 50; attempt++) {
+            const stepStart = Date.now();
             await waitNext();
+            if (wake) {
+              const elapsed = Date.now() - stepStart;
+              if (elapsed < 15) await new Promise(resolvePause => setTimeout(resolvePause, 15 - elapsed));
+            }
             const frame = await readFrame();
             if (!frame || claudeScreenInteraction(frame.grid.plainText(), terminal)?.id === current.id) {
               settled = 0;
@@ -679,6 +748,7 @@ export class ClaudeScreenWatch {
     this.surfaceWatch?.unwatch();
     this.surfaceWatch = undefined;
     this.lastWatchPushAt = 0;
+    this.watchRefreshPending = false;
     this.deps.surfaceReader.dispose();
   }
 
