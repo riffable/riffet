@@ -79,28 +79,71 @@ function collectSourceFiles(dir, baseDir, outFiles) {
   }
 }
 
-/** Deterministic SHA-256 over every file that affects the `riffet-mux` binary. */
-export function computeMuxSourceHash(crateDir = CRATE_DIR) {
-  const files = [];
-  for (const fixed of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'scripts/build-libghostty-vt.sh']) {
-    if (existsSync(join(crateDir, fixed))) files.push(fixed);
-  }
-  collectSourceFiles(join(crateDir, 'src'), crateDir, files);
-  collectSourceFiles(join(crateDir, 'patches'), crateDir, files);
-  files.sort();
+/** Files outside `src/` and `patches/` that change the `riffet-mux` binary. */
+const FIXED_INPUTS = ['Cargo.toml', 'Cargo.lock', 'build.rs', 'scripts/build-libghostty-vt.sh'];
+
+function digestInputs(files, read) {
   const hash = createHash('sha256');
-  for (const rel of files) {
+  for (const rel of [...files].sort()) {
     hash.update(rel);
     hash.update('\0');
-    hash.update(readFileSync(join(crateDir, rel)));
+    hash.update(read(rel));
     hash.update('\0');
   }
   return hash.digest('hex');
 }
 
+/** Deterministic SHA-256 over every file that affects the `riffet-mux` binary. */
+export function computeMuxSourceHash(crateDir = CRATE_DIR) {
+  const files = [];
+  for (const fixed of FIXED_INPUTS) {
+    if (existsSync(join(crateDir, fixed))) files.push(fixed);
+  }
+  collectSourceFiles(join(crateDir, 'src'), crateDir, files);
+  collectSourceFiles(join(crateDir, 'patches'), crateDir, files);
+  return digestInputs(files, (rel) => readFileSync(join(crateDir, rel)));
+}
+
+/**
+ * The same fingerprint for the sources a release was built from: `crates/riffet-mux/` at the
+ * release tag, read from git. Undefined when this checkout does not have the tag.
+ */
+export function releaseSourceHash(tag, root = ROOT) {
+  if (!tag || !/^v\d/.test(tag)) return undefined;
+  const crate = 'crates/riffet-mux/';
+  const git = (args, encoding) => execFileSync('git', args, {
+    cwd: root,
+    encoding,
+    timeout: 10_000,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  try {
+    const files = git(['ls-tree', '-r', '--name-only', `refs/tags/${tag}`, '--', crate], 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((path) => path.slice(crate.length))
+      .filter((rel) => FIXED_INPUTS.includes(rel) || rel.startsWith('src/') || rel.startsWith('patches/'));
+    if (files.length === 0) return undefined;
+    return digestInputs(files, (rel) => git(['cat-file', 'blob', `refs/tags/${tag}:${crate}${rel}`]));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a staged binary was built from the crate as it is now. A downloaded one is judged by its
+ * release tag rather than its recorded fingerprint: earlier versions of this script recorded the
+ * checkout's fingerprint for whichever release they downloaded.
+ */
+function stagedIsCurrent(meta, sourceHash) {
+  if (meta?.origin === 'prebuilt' && sourceHash) return releaseSourceHash(meta.releaseTag) === sourceHash;
+  return meta?.sourceHash === sourceHash;
+}
+
 function newestSourceMtimeMs(crateDir = CRATE_DIR) {
   const files = [];
-  for (const fixed of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'scripts/build-libghostty-vt.sh']) {
+  for (const fixed of FIXED_INPUTS) {
     if (existsSync(join(crateDir, fixed))) files.push(fixed);
   }
   collectSourceFiles(join(crateDir, 'src'), crateDir, files);
@@ -268,17 +311,31 @@ function parseSha256Sums(text) {
   return map;
 }
 
-async function fetchWithTimeout(url, timeoutMs) {
+async function fetchWithTimeout(url, timeoutMs, redirect = 'follow') {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { signal: controller.signal, redirect: 'follow' });
+    return await fetch(url, { signal: controller.signal, redirect });
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey) {
+/** The tag GitHub's latest release is, from where its page redirects. */
+async function resolveLatestTag() {
+  try {
+    const res = await fetchWithTimeout(`https://github.com/${REPO_SLUG}/releases/latest`, FETCH_META_TIMEOUT_MS, 'manual');
+    return /\/releases\/tag\/([^/?#]+)/.exec(res.headers.get('location') ?? '')?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Downloads a release's binary, verified against its SHA256SUMS, and records the fingerprint of the
+ * sources it was built from. With [matching], only a release built from these same sources is taken.
+ */
+async function tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey, { matching = false } = {}) {
   if (process.env.RIFFET_OFFLINE === '1') {
     return { ok: false, reason: 'skipped because RIFFET_OFFLINE=1' };
   }
@@ -295,8 +352,22 @@ async function tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey) 
       ];
 
   let lastReason = 'no matching release asset found';
+  const tried = new Set();
   for (const candidate of bases) {
     try {
+      const tag = candidate.releaseTag === 'latest' ? await resolveLatestTag()
+        : candidate.releaseTag === 'custom' ? explicitTag
+        : candidate.releaseTag;
+      if (tag && tried.has(tag)) continue;
+      if (tag) tried.add(tag);
+      const builtFrom = releaseSourceHash(tag);
+      if (matching && builtFrom !== sourceHash) {
+        lastReason = builtFrom
+          ? `${tag} was built from other crates/riffet-mux/ sources`
+          : `cannot tell which crates/riffet-mux/ sources ${tag ?? candidate.label} was built from`;
+        continue;
+      }
+      const recorded = { origin: 'prebuilt', sourceHash: builtFrom, platform: platformKey, releaseTag: tag ?? candidate.label };
       const sumsRes = await fetchWithTimeout(`${candidate.baseUrl}/SHA256SUMS`, FETCH_META_TIMEOUT_MS);
       if (!sumsRes.ok) {
         lastReason = `${candidate.label} SHA256SUMS returned HTTP ${sumsRes.status}`;
@@ -307,6 +378,15 @@ async function tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey) 
       if (!expectedSha) {
         lastReason = `${candidate.label} release does not include ${assetName}`;
         continue;
+      }
+      // Already staged from this release (same download checksum): no second download.
+      const staged = readMeta(metaPath);
+      const stagedVersion = staged?.sha256 === expectedSha ? probeBinaryVersion(destPath) : undefined;
+      if (stagedVersion) {
+        writeFileSync(metaPath, `${JSON.stringify({ ...staged, ...recorded, sha256: expectedSha }, null, 2)}\n`);
+        warnIfOtherSources(recorded, sourceHash);
+        console.log(`${out.ok('✓')} riffet-mux ${stagedVersion} already staged ${out.dim(`(${recorded.releaseTag}, ${relative(ROOT, destPath)})`)}`);
+        return { ok: true, version: stagedVersion };
       }
       console.log(`riffet-mux: downloading verified prebuilt ${assetName} (${candidate.label})...`);
       const binRes = await fetchWithTimeout(`${candidate.baseUrl}/${assetName}`, FETCH_BIN_TIMEOUT_MS);
@@ -324,14 +404,9 @@ async function tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey) 
       const dlTmp = `${destPath}.${process.pid}.dl`;
       writeFileSync(dlTmp, buf, { mode: 0o755 });
       try {
-        const version = stageBinary(dlTmp, destPath, metaPath, {
-          origin: 'prebuilt',
-          sourceHash,
-          platform: platformKey,
-          releaseTag: candidate.releaseTag,
-          sha256: actualSha,
-        });
-        console.log(`${out.ok('✓')} riffet-mux ${version} ready ${out.dim(`(downloaded ${candidate.label} -> ${relative(ROOT, destPath)})`)}`);
+        const version = stageBinary(dlTmp, destPath, metaPath, { ...recorded, sha256: actualSha });
+        warnIfOtherSources(recorded, sourceHash);
+        console.log(`${out.ok('✓')} riffet-mux ${version} ready ${out.dim(`(downloaded ${recorded.releaseTag} -> ${relative(ROOT, destPath)})`)}`);
         return { ok: true, version };
       } finally {
         rmSync(dlTmp, { force: true });
@@ -342,6 +417,15 @@ async function tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey) 
     }
   }
   return { ok: false, reason: lastReason };
+}
+
+/** A release binary that was not built from this checkout's crate says so. */
+function warnIfOtherSources(recorded, sourceHash) {
+  if (!sourceHash || recorded.sourceHash === sourceHash) return;
+  console.warn([
+    `${err.warn('!')} riffet-mux ${recorded.releaseTag} was built from other crates/riffet-mux/ sources than this checkout's.`,
+    `  ${err.dim('→')} Install Rust, then run ${err.cmd('pnpm build:mux -- --source')} to build these sources.`,
+  ].join('\n'));
 }
 
 function reportFallback(platformKey, details, fromBuild) {
@@ -389,7 +473,7 @@ function printHelp() {
     `${out.bold('Usage:')} pnpm build:mux [-- <flag>]`,
     '',
     `${out.bold('Flags:')}`,
-    `  ${out.cmd('(default)')}      reuse up-to-date binary, download verified release, or build with cargo`,
+    `  ${out.cmd('(default)')}      reuse up-to-date binary, download the release built from these sources, or build with cargo`,
     `  ${out.cmd('--source')}       force local build from crates/riffet-mux/ using cargo`,
     `  ${out.cmd('--download')}     download verified prebuilt binary from GitHub Releases`,
     `  ${out.cmd('--check')}        inspect binary status and source freshness without modifying files`,
@@ -424,14 +508,14 @@ function printCheckStatus(platformKey, sourceHash) {
   if (isExecutable(staged)) {
     const ver = probeBinaryVersion(staged);
     const meta = readMeta(metaPath);
-    const fresh = meta?.sourceHash ? meta.sourceHash === sourceHash : true;
+    const fresh = meta?.sourceHash || meta?.origin === 'prebuilt' ? stagedIsCurrent(meta, sourceHash) : true;
     const origin = meta?.origin ?? 'staged';
     if (!ver) {
       console.log(`${err.fail('✗')} ${relative(ROOT, staged)} exists but failed \`version\` check`);
       return false;
     }
     if (!fresh) {
-      console.log(`${out.warn('!')} riffet-mux ${ver} (${origin}, ${relative(ROOT, staged)}) is stale — crates/riffet-mux/ changed since build.`);
+      console.log(`${out.warn('!')} riffet-mux ${ver} (${origin}${meta?.releaseTag ? ` ${meta.releaseTag}` : ''}, ${relative(ROOT, staged)}) is stale — it was not built from crates/riffet-mux/ as it is now.`);
       console.log(`  ${out.dim('→')} Run ${out.cmd('pnpm build:mux')} to refresh.`);
       return false;
     }
@@ -549,21 +633,23 @@ async function main() {
   }
 
   // Auto mode:
-  // 1. Reuse already-staged binary if source fingerprint matches.
+  // 1. Reuse already-staged binary if it was built from these sources.
   if (isExecutable(destPath)) {
     const meta = readMeta(metaPath);
     const ver = probeBinaryVersion(destPath);
-    if (ver && meta?.sourceHash === sourceHash) {
-      console.log(`${out.ok('✓')} riffet-mux ${ver} up to date ${out.dim(`(${meta.origin ?? 'staged'}, ${relDest})`)}`);
+    if (ver && stagedIsCurrent(meta, sourceHash)) {
+      console.log(`${out.ok('✓')} riffet-mux ${ver} up to date ${out.dim(`(${meta?.origin ?? 'staged'}, ${relDest})`)}`);
       return;
     }
-    if (ver && !meta?.sourceHash) {
+    if (ver && !meta?.sourceHash && meta?.origin !== 'prebuilt') {
       // User manually placed a binary in bin/mux/: respect it without clobbering.
       console.log(`${out.ok('✓')} riffet-mux ${ver} present ${out.dim(`(manual, ${relDest})`)}`);
       return;
     }
-    if (ver && meta?.sourceHash && meta.sourceHash !== sourceHash) {
-      console.log('riffet-mux: crates/riffet-mux/ changed since last build, refreshing...');
+    if (ver) {
+      console.log(meta?.origin === 'prebuilt'
+        ? `riffet-mux: the staged ${meta.releaseTag ?? 'release'} binary was not built from crates/riffet-mux/ as it is now, refreshing...`
+        : 'riffet-mux: crates/riffet-mux/ changed since last build, refreshing...');
     }
   }
 
@@ -578,11 +664,11 @@ async function main() {
     return;
   }
 
-  // 3. When crates/riffet-mux/ is clean, try a verified prebuilt release first (fast, no Rust needed).
+  // 3. A verified release binary built from these same sources (fast, no Rust needed).
   const crateDirty = hasLocalCrateChanges();
   let downloadReason;
   if (!crateDirty) {
-    const dl = await tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey);
+    const dl = await tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey, { matching: true });
     if (dl.ok) return;
     downloadReason = dl.reason;
   }
@@ -597,7 +683,15 @@ async function main() {
     return;
   }
 
-  // 5. Neither prebuilt nor cargo is available: report clearly with copy-pasteable commands.
+  // 5. Without Rust, a release binary built from older sources still beats none. It is recorded with
+  //    its own fingerprint, so it reads as stale and is replaced once cargo is available.
+  if (!crateDirty) {
+    const dl = await tryDownloadPrebuilt(destPath, metaPath, sourceHash, platformKey);
+    if (dl.ok) return;
+    downloadReason = dl.reason;
+  }
+
+  // 6. Neither prebuilt nor cargo is available: report clearly with copy-pasteable commands.
   const details = crateDirty
     ? ['Prebuilt: skipped (crates/riffet-mux/ has local changes)', 'Local build: cargo is not installed']
     : [`Prebuilt: ${downloadReason}`, 'Local build: cargo is not installed'];

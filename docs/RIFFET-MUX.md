@@ -137,7 +137,7 @@
 - **跳过“给 npm 内置静态 tmux”的过渡期**，直接投入 P0–P4 交付 `riffet-mux`。
 - **源码与工具链边界**：
   - 源码位于仓库内 `crates/riffet-mux/`（Rust workspace + 锁定 `vt-1.0.2` 离线编译脚本）。
-  - CI 中 Zig（版本随 `vt-1.0.2` 锁定）仅用于编译 `libghostty-vt` 静态库；日常 TS/Web/Mac/Mobile 开发按锁定校验和自动拉取缓存的预编译 `riffet-mux` 二进制，不要求本机安装 Rust 或 Zig。
+  - CI 中 Zig（版本随 `vt-1.0.2` 锁定）仅用于编译 `libghostty-vt` 静态库；日常 TS/Web/Mac/Mobile 开发按锁定校验和自动拉取缓存的预编译 `riffet-mux` 二进制，不要求本机安装 Rust 或 Zig。`pnpm build:mux` 只在 Release 二进制由同一份 crate 源码编出时直接采用（比对发版标签下 `crates/riffet-mux/` 的源码指纹）；源码已在发版后改动时，本机有 Rust 就本地编译，没有就仍用 Release 二进制并提示缺少之后新增的能力。暂存的元数据记录的是二进制自己的源码指纹，`--check` 和 `riffet doctor` 据此判断是否过期。
 - **首批 4 个目标平台**：`darwin-arm64`、`darwin-x64`、`linux-x64`（musl 静态编译）、`linux-arm64`（musl 静态编译）。其余未支持平台在 `riffet doctor` 中明确报告不支持，不长期维持 `tmux` 回退分支。
 - **npm 分发（`scripts/pack-npm.mjs`）**：
   - 主包 `riffet` 无 scope；将 4 个平台的静态单可执行文件**直接打包进主 tarball**（不再注册 4 个易被抢注的无 scope 子包，也不再做二次打包解压，由 npm `.tgz` 统一压缩）。

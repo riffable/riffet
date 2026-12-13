@@ -46,6 +46,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Building from source no longer installs an older released `riffet-mux` as if it were current. `pnpm build` uses the release binary only when it was built from the same `crates/riffet-mux/` sources and otherwise builds them with Rust; without Rust it says the release binary lacks what was added since.
 - On Android, opening several links, notifications or favorite folders in quick succession now keeps your latest choice. Delayed notifications no longer replace newer ones for the same conversation.
 - On Android, if a linked server denies access, other servers keep syncing. A late sync can no longer overwrite newer conversation history or restore a cleared copy.
 - After a server revokes your Android device’s pairing, links no longer cover the pairing screen and old notifications can no longer send replies or approvals.
