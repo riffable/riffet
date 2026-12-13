@@ -10,6 +10,7 @@ import { NativeInteractions } from '../agent-host/interactions.js';
 import { AppError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import type { TranscriptSource } from '../journal/ingest.js';
 import { recordSurfaceUnknown } from '../compat-signals.js';
+import { isSuspectComposerDraft } from '../surface-drift.js';
 import { loopbackPorts } from '../process/index.js';
 import { backendIdOf } from '../session-identity.js';
 import { bucketOfRun } from '../store/run-lifecycle.js';
@@ -939,8 +940,13 @@ export class PluginBackendDriver implements NativeBackendDriver {
       },
       reportSurfaceDrift: (frame, reading) => {
         const terminal = ownTerminal(frame.terminalId);
-        if (terminal.epoch !== frame.epoch || terminal.state === 'exited' || !reading.escalationReady) return;
-        recordSurfaceUnknown(frame, reading, { backendId: this.id, profileId: this.id });
+        if (terminal.epoch !== frame.epoch || terminal.state === 'exited') return;
+        const suspectDraft = !reading.escalationReady && isSuspectComposerDraft(frame, reading);
+        if (!reading.escalationReady && !suspectDraft) return;
+        recordSurfaceUnknown(frame, reading, {
+          backendId: this.id, profileId: this.id,
+          ...(suspectDraft ? { op: 'observe', stage: 'composer_draft' } : {}),
+        });
       },
       withSessionLock: lock,
       stats: {

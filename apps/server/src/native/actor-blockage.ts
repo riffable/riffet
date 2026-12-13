@@ -213,7 +213,17 @@ export function buildConfigBlockage(deps: ActorBlockageDeps, session: Session, s
 /** Terminal-owned attention wait (unrecognized screen, foreign draft, terminal-only dialog) with an open-terminal exit. */
 export function buildAttentionBlockage(deps: ActorBlockageDeps, session: Session, status: NativeStatus): SessionBlockage | null {
   if (session.id !== deps.sessionId || session.archivedAt || session.terminalHold || session.kind !== 'native'
-    || status.phase !== 'attention' || status.interaction || status.requiredAction?.reason !== 'terminal' || !session.terminalId) {
+    || status.interaction || !session.terminalId) {
+    deps.setAttentionBlockageIdentity(undefined);
+    return null;
+  }
+  const admitted = deps.admission(session.id, deps.store.listActiveRuns(session.id), status);
+  const runId = admitted.next?.id;
+  const terminalRequired = status.requiredAction?.reason === 'terminal'
+    && (status.phase === 'attention' || Boolean(runId));
+  const queuedDraftHold = status.phase === 'idle' && Boolean(runId) && !status.requiredAction
+    && deps.native.dispatchHold?.(session) === 'attention';
+  if (!terminalRequired && !queuedDraftHold) {
     deps.setAttentionBlockageIdentity(undefined);
     return null;
   }
@@ -226,13 +236,14 @@ export function buildAttentionBlockage(deps: ActorBlockageDeps, session: Session
   const existing = deps.getAttentionBlockageIdentity();
   const identity = existing?.id === id ? existing : { id, since: new Date().toISOString() };
   deps.setAttentionBlockageIdentity(identity);
-  const admitted = deps.admission(session.id, deps.store.listActiveRuns(session.id), status);
-  const runId = admitted.next?.id;
+  const draftBlocked = deps.native.configWait?.(session)?.cause === 'composer_draft'
+    || Boolean(status.notice && (status.notice.toLowerCase().includes('draft') || status.notice.includes('草稿')));
   return {
     ...identity,
     operation: 'send',
     reason: SESSION_BLOCKAGE_REASON.sendWaitingForTerminal,
     ...(runId ? { target: { runId } } : {}),
+    ...(draftBlocked ? { context: { cause: 'composer_draft' } } : {}),
     actions: [{ kind: 'open-terminal', token: `${terminal.id}:${terminal.epoch}` }],
   };
 }

@@ -17,7 +17,7 @@ type TurnProgress = NonNullable<SessionControlSnapshot['activeTurn']>['progress'
  * (connection, launch failure), the floating ones over the transcript, the history's own error, and the
  * startup and info notices. A notice already said by its owner is not mirrored again.
  */
-export function useNativeSessionNotices({ native, sessionError, sessionId, projectId, live, backendLabel, view, phase, connectionNotice, providerFailureOwnedByAction, requiredActionDiagnostic, mobileViewport, archived, starting, sendingInitial, terminalBound, working, progressVisible, turnProgress }: {
+export function useNativeSessionNotices({ native, sessionError, sessionId, projectId, live, backendLabel, view, phase, connectionNotice, providerFailureOwnedByAction, requiredActionDiagnostic, terminalNoticeOwnedByBlockage, mobileViewport, archived, starting, sendingInitial, terminalBound, working, progressVisible, turnProgress }: {
   native: NativeSync;
   sessionError: string | undefined;
   sessionId: string;
@@ -29,6 +29,7 @@ export function useNativeSessionNotices({ native, sessionError, sessionId, proje
   connectionNotice: ReturnType<typeof connectionNoticeState>;
   providerFailureOwnedByAction: boolean;
   requiredActionDiagnostic: string | undefined;
+  terminalNoticeOwnedByBlockage?: boolean;
   mobileViewport: boolean;
   archived: boolean;
   starting: boolean;
@@ -77,7 +78,11 @@ export function useNativeSessionNotices({ native, sessionError, sessionId, proje
     }
   }
   // During startup an info notice can explain a long wait. Other info goes in the header's info.
-  const statusNotice = runOwns(native.status.notice) ? undefined : native.status.notice;
+  const suppressedByTerminalBlockage = Boolean(
+    terminalNoticeOwnedByBlockage && native.status.noticeLevel === 'warning'
+    && (native.status.requiredAction?.reason === 'terminal' || native.control?.blockage?.context?.cause === 'composer_draft'),
+  );
+  const statusNotice = suppressedByTerminalBlockage || runOwns(native.status.notice) ? undefined : native.status.notice;
   const startupNotice = phase === 'starting' && !archived && native.status.noticeLevel === 'info' ? statusNotice : undefined;
   const infoNotice = !startupNotice && native.status.noticeLevel === 'info' ? statusNotice : undefined;
   // Status arrives ahead of control. Avoid creating the floating mirror while the same turn's

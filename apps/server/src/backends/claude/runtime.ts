@@ -314,6 +314,7 @@ export class ClaudeSessionRuntime {
     }, profile, session, launchNotice);
     this.watch = new ClaudeScreenWatch({
       recordUnknown: (frame, reading) => this.surfaceObservation.recordUnknown(frame, reading),
+      recordSuspectDraft: (frame, reading) => this.surfaceObservation.recordSuspectDraft(frame, reading),
       binding: this.binding,
       composer: this.composer,
       host: this.host,

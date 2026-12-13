@@ -108,7 +108,9 @@ function useBlockageLabel(blockage: SessionBlockage): string {
       return t`等待上条消息结束`;
     case 'send':
     case 'reconfigure':
-      if (blockage.reason === SESSION_BLOCKAGE_REASON.sendWaitingForTerminal) return t`等待终端操作`;
+      if (blockage.reason === SESSION_BLOCKAGE_REASON.sendWaitingForTerminal) {
+        return blockage.context?.cause === 'composer_draft' ? t`终端输入框仍有未发送内容` : t`等待终端操作`;
+      }
       if (blockage.reason !== SESSION_BLOCKAGE_REASON.pendingConfig && blockage.reason !== SESSION_BLOCKAGE_REASON.sendWaitingForConfig) {
         return blockage.operation === 'send' ? t`消息暂时无法发送` : t`空闲后生效`;
       }

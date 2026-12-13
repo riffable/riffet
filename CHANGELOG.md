@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Surfaced `open-terminal` blockage notices when queued Claude Code messages are held by a terminal draft, recorded redacted surface-drift samples for suspect start-of-input drafts, and added grouped drift summaries to `riffet doctor` and `pnpm cli:compat weekly`.
 - Fixed Claude Code contextual ghost suggestions (dimmed multi-word prompts with spaces) being misread as user terminal drafts in `riffet-mux`, and recognized Claude Code `※ recap:` notices as idle status.
 - Verified and adapted Agent CLI compatibility for Claude Code `2.1.346`, Codex `0.177.4`, Pi `1.10.0`, Antigravity `1.5.30`, Factory Droid `1.33.0`, and Cursor CLI `2026.12.10-bbb5732`: adapted Claude Code `2.1.346` lowercase background-panel key hints, Cursor `2026.12.10` Plan/Ask mode footer, chunked-paste submit timing, and fresh background-task pill settle, hardened forced terminal stop to reclaim detached helper processes without cgroup v2, and prevented transient transcript-read races from interrupting dispatch status tracking.
 - Completed `riffet-mux` P4 cutover and retired the legacy `tmux` runtime, `protocol=1/2`, `/api/terminals/:id/history`, and `cells-v1` paths: `riffet-mux` is now the sole terminal host across all server, CLI, plugin, and client diagnostics, process monitor lists live `riffet-mux` daemons under their own `mux` kind across Web, Mac, iOS, and Android, Linux cgroup v2 terminal leaves drain cleanly on daemon exit, and CI verifies `riffet-mux` Rust and live Node integration suites.

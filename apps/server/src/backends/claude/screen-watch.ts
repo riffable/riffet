@@ -7,6 +7,7 @@ import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
 import { awakeClock, hashSurfaceZone, verifyTerminalInputRelease, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { claudeSurface } from '../../adapters/cli/claude-code.js';
+import { isSuspectComposerDraft } from '../../surface-drift.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
@@ -92,6 +93,7 @@ export interface ClaudeScreenWatchDeps {
   mainTurnConverged(turnSeq: number, hookPromptId?: string): void;
   observeSurface(surface: ClaudeScreenState): void;
   recordUnknown(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
+  recordSuspectDraft?(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
   screenConvergenceSupported(): Promise<boolean>;
   setScreenAttention(shown: boolean): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>, recheckDelivery?: boolean): void;
@@ -248,9 +250,13 @@ export class ClaudeScreenWatch {
   }: { observe?: boolean; expectedOwnedText?: string; endorsed?: (dialog: NativeInteraction) => boolean } = {}): ClaudeScreenState {
     const current = this.deps.surfaceReader.resolve(frame, terminal, observe, expectedOwnedText);
     const screen = inspectClaudeScreen(current.frame, terminal, endorsed, this.hasQuestionHookDue(), current.reading);
-    if (observe && frame && screen.escalationReady
-      && (screen.kind === 'unknown' || screen.kind === 'composer' && screen.foreground === 'unknown')) {
-      this.deps.recordUnknown(frame, current.reading);
+    if (observe && frame) {
+      if (screen.escalationReady
+        && (screen.kind === 'unknown' || screen.kind === 'composer' && screen.foreground === 'unknown')) {
+        this.deps.recordUnknown(frame, current.reading);
+      } else if (isSuspectComposerDraft(frame, current.reading)) {
+        this.deps.recordSuspectDraft?.(frame, current.reading);
+      }
     }
     return screen;
   }

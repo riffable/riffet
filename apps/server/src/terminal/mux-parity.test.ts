@@ -1129,6 +1129,28 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
         draft: 'placeholder',
         draftText: '帮我跑一下 pnpm build',
       });
+
+      const cursorMod = await loadPluginModule<{ CURSOR_SURFACE_PROFILE: TuiSurfaceProfile }>('plugins', 'riffet', 'cursor', 'native', 'screen.ts');
+      const agyMod = await loadPluginModule<{ ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile }>('plugins', 'riffet', 'antigravity', 'composer.ts');
+      const csiHint = '\x1b[2m帮我跑一下\x1b[0m\x1b[1C\x1b[2mpnpm\x1b[0m\x1b[1C\x1b[2mbuild\x1b[0m';
+      const cursorRes = await readOnMux('cursor/dynamic-dim-suggestion', {
+        profile: cursorMod.CURSOR_SURFACE_PROFILE,
+        frame: paintFrame([
+          '  Cursor Agent', '', `  → ${csiHint}`, '    ctrl+r to review changed files', '',
+          '  Claude Opus 5.5 300K High Fast · MAX · 7.4%                          Run Everything',
+          '  /private/tmp/probe · master',
+        ], {}, { cursorX: 4, cursorY: 2 }),
+      });
+      expect(cursorRes.reading).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', draft: 'placeholder' });
+
+      const agyRes = await readOnMux('antigravity/dynamic-dim-suggestion', {
+        profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
+        frame: paintFrame([
+          claudeRule, `> ${csiHint}`, claudeRule,
+          '                  auto · Gemini 3.8 Flash · high',
+        ], {}, { cursorX: 2, cursorY: 1 }),
+      });
+      expect(agyRes.reading).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', draft: 'placeholder' });
     }, 30_000);
 
     const cells = BACKENDS.flatMap(backend => FRAME_CLASSES.map(frameClass => [backend, frameClass] as const));

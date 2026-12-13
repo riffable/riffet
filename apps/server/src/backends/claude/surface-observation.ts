@@ -27,6 +27,7 @@ interface ClaudeSurfaceObservationDeps {
 export class ClaudeSurfaceObservation {
   private surface?: SurfaceSnapshot;
   private sampledUnknown?: string;
+  private sampledSuspectDraft?: string;
   private decisionScope?: string;
   private readonly surfaceDecisions = new Map<SurfaceOperation, string>();
 
@@ -66,8 +67,20 @@ export class ClaudeSurfaceObservation {
       this.decisions().get('reconfigure')?.startsWith('surface_unknown:'));
   }
 
+  recordSuspectDraft(frame: TerminalSurfaceFrame, reading: SurfaceReading): void {
+    if (this.deps.disposed() || frame.terminalId !== this.deps.terminalId()) return;
+    if (!this.deps.hasQueuedRun() && !this.deps.getSession(this.deps.session().id).configPending) return;
+    const sample = JSON.stringify([this.scope(), frame.epoch, frame.cursorX, frame.cursorY, reading.draftText?.length ?? 0]);
+    if (this.sampledSuspectDraft === sample) return;
+    this.sampledSuspectDraft = sample;
+    recordSurfaceUnknown(frame, reading, {
+      backendId, profileId: backendId, cliVersion: this.deps.cliVersion(), op: 'observe', stage: 'composer_draft',
+    });
+  }
+
   observeSurface(surface: ClaudeScreenState): void {
     if (!surface.escalationReady) this.sampledUnknown = undefined;
+    if (surface.draftKind !== 'foreignDraft') this.sampledSuspectDraft = undefined;
     const previous = this.surface;
     const { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady, reason, unknownSince } = surface;
     this.surface = { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady, reason, unknownSince };

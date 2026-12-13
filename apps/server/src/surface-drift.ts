@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseSurfaceDriftSample, type SurfaceDriftSample } from '@riffet/plugin-api/kit';
+import { parseSurfaceDriftSample, type SurfaceDriftSample, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
 
 const SURFACE_DRIFT_FILE = join('diagnostics', 'surface-drift.json');
@@ -86,6 +86,64 @@ export function saveSurfaceDriftSample(dir: string, candidate: SurfaceDriftSampl
   if (Buffer.byteLength(JSON.stringify(record)) > SURFACE_DRIFT_MAX_SAMPLE_BYTES) return;
   const previous = readSurfaceDriftSamples(dir, now).filter(entry => entry.sample.id !== sample.id);
   writeSurfaceDrift(dir, [record, ...previous].slice(0, SURFACE_DRIFT_MAX_COUNT));
+}
+
+export interface SurfaceDriftGroup {
+  backendId: string;
+  cliVersion?: string;
+  reason?: string;
+  stage?: string;
+  count: number;
+  latestAt: string;
+  sampleIds: string[];
+}
+
+/**
+ * A foreignDraft with the hardware cursor parked at the very start of the input box rarely comes from
+ * a person typing; it usually means an unrecognized CLI ghost suggestion or placeholder blocked delivery.
+ */
+export function isSuspectComposerDraft(frame: TerminalSurfaceFrame, reading: SurfaceReading): boolean {
+  const input = reading.zones.composer?.input;
+  return reading.keyboard === 'main_composer'
+    && reading.draft === 'foreignDraft'
+    && Boolean(input)
+    && frame.cursorVisible === true
+    && frame.cursorX === input!.left
+    && frame.cursorY === input!.top;
+}
+
+/** Groups retained local structural drift samples by backend, CLI version, reason, and stage. */
+export function summarizeSurfaceDriftSamples(dir: string, now = Date.now()): SurfaceDriftGroup[] {
+  const groups = new Map<string, { group: SurfaceDriftGroup; latestMs: number }>();
+  for (const { at, sample } of readSurfaceDriftSamples(dir, now)) {
+    const key = [sample.backendId, sample.cliVersion ?? '', sample.reason ?? '', sample.stage ?? ''].join('|');
+    const existing = groups.get(key);
+    const shortId = sample.id.slice(0, 12);
+    if (existing) {
+      existing.group.count += 1;
+      existing.group.sampleIds.push(shortId);
+      if (at > existing.latestMs) {
+        existing.latestMs = at;
+        existing.group.latestAt = new Date(at).toISOString();
+      }
+      continue;
+    }
+    groups.set(key, {
+      latestMs: at,
+      group: {
+        backendId: sample.backendId,
+        ...(sample.cliVersion ? { cliVersion: sample.cliVersion } : {}),
+        ...(sample.reason ? { reason: sample.reason } : {}),
+        ...(sample.stage ? { stage: sample.stage } : {}),
+        count: 1,
+        latestAt: new Date(at).toISOString(),
+        sampleIds: [shortId],
+      },
+    });
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.group.count - a.group.count || b.latestMs - a.latestMs)
+    .map(entry => entry.group);
 }
 
 /** The daemon prunes expired and invalid entries while it owns the state directory. */

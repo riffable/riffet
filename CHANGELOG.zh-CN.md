@@ -6,6 +6,7 @@
 
 ### 工作台
 
+- 当排队消息因 Claude Code 终端输入框草稿受阻时，统一通过阻塞提示条提供「打开终端」入口；同时为光标停在最左端的疑似误判草稿自动留存脱敏漂移骨架，并在 `riffet doctor` 与 `pnpm cli:compat weekly` 中聚合展示漂移分组。
 - 修复 `riffet-mux` 下 Claude Code 动态多词灰色建议文字（词间空格不含 `dim` 样式）被误判为终端草稿从而阻断排队消息的问题，并将 `※ recap:` 会话摘要识别为空闲状态。
 - 验证并适配最新版 Agent CLI 兼容范围：Claude Code `2.1.346`、Codex `0.177.4`、Pi `1.10.0`、Antigravity `1.5.30`、Factory Droid `1.33.0` 与 Cursor CLI `2026.12.10-bbb5732`，包含 Claude Code `2.1.346` 后台面板小写底栏提示适配、Cursor `2026.12.10` 的 Plan/Ask 模式页脚、分段粘贴提交时序与新建后台任务底栏等待适配、无 cgroup v2 环境下强停终端时回收脱离进程组的辅助子进程，以及避免瞬态转写读写竞态打断状态跟踪。
 - 完成 `riffet-mux` P4 彻底退场，移除旧版 `tmux` 运行时以及过渡期保留的 `protocol=1/2`、`/api/terminals/:id/history` 与 `cells-v1` 路径：`riffet-mux` 成为全端唯一终端宿主，Web、Mac、iOS 与 Android 进程监控及诊断页均已切换为原生 `mux` 分类与状态展示，Linux cgroup v2 终端叶子在守护进程退出时自动排空清理，CI 已纳入 `riffet-mux` Rust 与服务端真机集成测试门禁。

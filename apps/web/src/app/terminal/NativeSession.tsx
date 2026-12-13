@@ -487,7 +487,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
 
   const { historyLoad, feedbackScope, banners, standingNotices, transientNotices, startupNotice, infoNotice } = useNativeSessionNotices({
     native, sessionError: session.error, sessionId: session.id, projectId: session.projectId, live, backendLabel, view, phase, connectionNotice, providerFailureOwnedByAction,
-    requiredActionDiagnostic, mobileViewport, archived, starting, sendingInitial, terminalBound, working, progressVisible, turnProgress,
+    requiredActionDiagnostic, terminalNoticeOwnedByBlockage: blockageOwnsTerminal, mobileViewport, archived, starting, sendingInitial, terminalBound, working, progressVisible, turnProgress,
   });
 
   const changeView = useCallback((next: SessionView) => {

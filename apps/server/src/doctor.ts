@@ -28,7 +28,7 @@ import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
 import { formatCrashSummary, readCrashGuard, readRecentCrashes } from './crash-diagnostics.js';
 import { readCompatSignals, type CompatSignalKind } from './compat-signals.js';
-import { readSurfaceDriftSamples } from './surface-drift.js';
+import { readSurfaceDriftSamples, summarizeSurfaceDriftSamples } from './surface-drift.js';
 
 export type { DoctorCheck, DoctorStatus };
 
@@ -593,12 +593,17 @@ export function compatSignalChecks(stateDir: string): DoctorCheck[] {
     };
   });
   const ids = readSurfaceDriftSamples(stateDir).map(({ sample }) => sample.id.slice(0, 12));
+  const groups = summarizeSurfaceDriftSamples(stateDir);
   const noun = ids.length === 1 ? 'sample' : 'samples';
+  const summary = groups.map(group => {
+    const tag = [group.reason, group.stage].filter(Boolean).join('/') || 'unknown';
+    return `${group.backendId}${group.cliVersion ? ` ${group.cliVersion}` : ''} ${tag} ×${group.count}`;
+  }).join(', ');
   checks.push({
     id: 'surface-drift',
     label: 'Terminal surface drift',
     status: ids.length ? 'warn' : 'ok',
-    detail: `${ids.length} local structural ${noun} in the last ${SERVER_BUDGET.compatSignalDays} days${ids.length ? ` (${ids.join(', ')})` : ''}`,
+    detail: `${ids.length} local structural ${noun} in the last ${SERVER_BUDGET.compatSignalDays} days${ids.length ? ` (${ids.join(', ')}) — ${summary}` : ''}`,
   });
   return checks;
 }

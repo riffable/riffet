@@ -98,7 +98,9 @@ function matchAuxiliaryRequest(req: NormalizedRequest): MockReplySpec | null {
   }
 
   if (req.toolNames.length === 0 && SUGGESTION_SYSTEM_RE.test(sys)) {
-    return replyText('');
+    // Return a realistic multi-word mixed-script suggestion instead of silencing it, so TUI backends
+    // exercise real dim/CSI-C ghost-suggestion rendering between turns.
+    return replyText('帮我跑一下 pnpm build');
   }
 
   return null;
