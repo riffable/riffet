@@ -76,7 +76,16 @@ Upgrade with `riffet update`. Hooks and MCP depend on a fixed install path, so i
 | Server and web workbench | `npm install -g riffet` | Default listener `127.0.0.1:4337`; installable as a PWA |
 | macOS app | [`Riffet.dmg` on Releases](https://github.com/riffable/riffet/releases) *(upcoming)* | macOS 15+, Apple Silicon; bundles the server runtime |
 | Android app | [`APK` on Releases](https://github.com/riffable/riffet/releases) | Pairs by QR code, or by address and one-time code |
-| iPhone app | Source build (`apps/mobile/iosApp`) | iOS 18+; signed with your own Apple team ID ([guide](apps/mobile/iosApp/README.md)) |
+| iPhone & iPad app | [TestFlight](https://testflight.apple.com/join/36v3hkpB) | iOS 18+; or build from source ([guide](apps/mobile/iosApp/README.md)) |
+
+<details>
+<summary>Scan QR code on iPhone or iPad (TestFlight)</summary>
+
+<p>
+  <img alt="QR code for Riffet on TestFlight (https://testflight.apple.com/join/36v3hkpB)" src="docs/assets/testflight-qr.svg" width="160" height="160">
+</p>
+
+</details>
 
 ---
 
@@ -229,7 +238,7 @@ Scope and known trade-offs:
 The web client carries the full feature set and installs as a PWA; standing team members are available on web, iPhone, and Android; linked servers, agent calls, multi-model collaboration, the task board, trace, and Studio are currently web-only.
 
 - **macOS**: Native SwiftUI + AppKit app with a bundled server runtime, focused on system capabilities and daily session workflows (menu bar approvals, global quick prompt, Shortcuts, widgets, Spotlight, and authorized window capture, clipboard, and notifications); bulk server settings and analytics hand off directly to web instead of duplicating screens ([macOS scope](docs/guide/mac-scope.md)).
-- **iPhone**: Native SwiftUI app sharing the Kotlin Multiplatform client core, supporting permission approvals and replies from push notifications (bring your own APNs key), widgets, and a terminal; currently requires building with your own signing team.
+- **iPhone & iPad**: Native SwiftUI app sharing the Kotlin Multiplatform client core, supporting permission approvals and replies from push notifications (bring your own APNs key), widgets, and a terminal; available on [TestFlight](https://testflight.apple.com/join/36v3hkpB) or as a source build.
 - **Android**: Kotlin Multiplatform + Compose app with a touch terminal; with per-session authorization and biometric confirmation, agents can operate the phone (preview).
 
 ---

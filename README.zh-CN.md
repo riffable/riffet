@@ -76,7 +76,16 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 | 服务端与 Web 工作台 | `npm install -g riffet` | 默认监听 `127.0.0.1:4337`，可安装为 PWA |
 | macOS 应用 | [GitHub Releases 下载 `Riffet.dmg`](https://github.com/riffable/riffet/releases) *（即将发布）* | macOS 15+，Apple Silicon；内置服务端运行时 |
 | Android 应用 | [GitHub Releases 下载 `APK`](https://github.com/riffable/riffet/releases) | 扫描二维码，或输入地址与一次性配对码 |
-| iPhone 应用 | 源码构建（`apps/mobile/iosApp`） | iOS 18+，使用自有 Apple 团队 ID 签名（见[构建说明](apps/mobile/iosApp/README.md)） |
+| iPhone / iPad 应用 | [TestFlight](https://testflight.apple.com/join/36v3hkpB) | iOS 18+；亦可源码构建（见[构建说明](apps/mobile/iosApp/README.md)） |
+
+<details>
+<summary>在 iPhone / iPad 上扫码安装（TestFlight）</summary>
+
+<p>
+  <img alt="Riffet TestFlight 二维码（https://testflight.apple.com/join/36v3hkpB）" src="docs/assets/testflight-qr.svg" width="160" height="160">
+</p>
+
+</details>
 
 ---
 
@@ -229,7 +238,7 @@ Riffet 重点聚焦 **Claude Code** 与 **Codex** 的原生适配，前述全部
 Web 端是完整功能主工作台，可安装为 PWA；团队成员已在 Web、iPhone 与 Android 端提供；服务器互联、Agent 互调、多模型协作、任务看板、追踪与工作室目前集中在 Web 端提供。
 
 - **macOS**：SwiftUI + AppKit 原生应用，内置服务端运行时，侧重系统级能力与日常会话工作流（菜单栏权限确认、全局快速提问、快捷指令、小组件与聚焦搜索；经授权后 Agent 可截取窗口、读写剪贴板与发送通知）；服务端批量配置与统计页直接跳转 Web 处理，不在原生端重复实现（分工见 [Mac 范围规范](docs/guide/mac-scope.md)）。
-- **iPhone**：SwiftUI 原生应用，共用 Kotlin Multiplatform 客户端核心，支持在推送通知中直接审批或回复（自备 APNs 密钥）、小组件与终端；现阶段需自行签名构建。
+- **iPhone / iPad**：SwiftUI 原生应用，共用 Kotlin Multiplatform 客户端核心，支持在推送通知中直接审批或回复（自备 APNs 密钥）、小组件与终端；可通过 [TestFlight](https://testflight.apple.com/join/36v3hkpB) 安装或自行源码构建。
 - **Android**：Kotlin Multiplatform + Compose 原生应用，提供触控终端；经逐会话授权与生物识别确认后，支持 Agent 操作本机（预览）。
 
 ---
