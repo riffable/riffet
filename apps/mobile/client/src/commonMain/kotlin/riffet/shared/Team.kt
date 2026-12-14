@@ -139,6 +139,11 @@ data class MemberRowState(val session: Session?, val mark: MemberRowMark)
 
 fun memberRowState(
     member: AgentMember,
+    list: riffet.ui.state.SessionListState,
+): MemberRowState = memberRowState(member, list.projects, list.sessions, list.teamMembers ?: listOf(member), list.objectServers)
+
+fun memberRowState(
+    member: AgentMember,
     projects: List<Project>,
     sessions: List<Session>,
     members: List<AgentMember> = listOf(member),

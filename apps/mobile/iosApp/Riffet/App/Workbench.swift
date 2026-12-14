@@ -176,7 +176,7 @@ final class Workbench {
         self.teamBadgeCount = Int(initial.badges.team)
         self.tasksBadgeCount = Int(initial.badges.tasks)
         self.projects = initialList.projects.filter { $0.archivedAt == nil && $0.isTaskTarget }
-        self.homeServerOptions = HomeServersKt.buildHomeServerOptions(servers: initialList.servers, linkedStatus: initialList.linkedStatus)
+        self.homeServerOptions = HomeServersKt.buildHomeServerOptions(list: initialList)
         self.projectRoots = Dictionary(initialList.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
         self.drafts = DraftStore(server: baseURL.absoluteString)
         self.resources = ResourceClient(baseURL: baseURL, host: host)
@@ -283,7 +283,7 @@ final class Workbench {
             projectRoots = Dictionary(nextProjects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
             projects = nextProjects.filter { $0.archivedAt == nil && $0.isTaskTarget }
             // Approvals are read on every server the list shows: the entry server and each usable linked one.
-            let linked = HomeServersKt.buildHomeServerOptions(servers: next.list.servers, linkedStatus: next.list.linkedStatus)
+            let linked = HomeServersKt.buildHomeServerOptions(list: next.list)
             homeServerOptions = linked
             plugins.syncApprovalServers([""] + linked.filter { !$0.isSelf && $0.usable }.map(\.id))
         }

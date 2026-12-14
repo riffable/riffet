@@ -26,7 +26,7 @@ struct TeamMembersSheet: View {
 
     var body: some View {
         let list = workbench.list
-        let pending = teamPending(sessions: sessions, projects: list.projects, members: members, objectServers: list.objectServers)
+        let pending = teamPending(sessions: sessions, list: list, members: members)
         RiffetPaneList(scroll: scroll) {
             if !pending.isEmpty {
                 Section {
@@ -55,9 +55,10 @@ struct TeamMembersSheet: View {
 }
 
 /// Conversations of the team that wait on the reader, a member's own or one an Agent of theirs called, newest first.
-@MainActor func teamPending(sessions: [Session], projects: [Project], members: [AgentMember], objectServers: [String: String]) -> [(session: Session, member: AgentMember)] {
-    sessions
-        .filter { $0.state == .waiting && $0.archivedAt == nil && objectServers[$0.id] == nil }
+@MainActor func teamPending(sessions: [Session], list: SessionListState, members: [AgentMember]) -> [(session: Session, member: AgentMember)] {
+    let projects = list.projects
+    return sessions
+        .filter { $0.state == .waiting && $0.archivedAt == nil && list.serverOf(objectId: $0.id).isEmpty }
         .compactMap { session in
             (memberOf(session: session, projects: projects, members: members)
                 ?? callerMember(session: session, sessions: sessions, projects: projects, members: members)).map { (session, $0) }
@@ -136,7 +137,8 @@ private struct TeamMemberSheetRow: View {
     /// for. One waiting on the reader is already at the top of the sheet: its row speaks for its latest other one.
     private var card: Card {
         let list = workbench.list
-        let state = memberRowState(member: member, projects: list.projects, sessions: sessions, members: members, objectServers: list.objectServers)
+        let state = workbench.listPresentation.teamMemberRowStateOf(memberId: member.id)
+            ?? memberRowState(member: member, list: list)
         let waiting = state.mark == .waiting
         let mark: MemberRowMark = waiting ? .none : state.mark
         let owned = memberSessions(member: member, sessions: sessions)

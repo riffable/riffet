@@ -39,9 +39,10 @@
 
 ### 2.2 使用中反复写的状态不进 `UserDefaults.standard`
 
-对 `UserDefaults.standard` 的任何一次写入，都会让 App 里每一个 `@AppStorage` 报告变化，于是从 `RiffetApp` 起每一页的 `body` 都重算，包括正在显示的会话页。草稿、阅读位置、学到的图片比例这类在使用中不断改写的状态，写进 `AppStateDefaults`（`Drafts.swift`，独立的 suite）；`@AppStorage` 只留给用户的偏好。`pnpm check:perf` 的 `standardDefaults` 拦截新增的写入。
+对 `UserDefaults.standard` 的任何一次写入，都会让 App 里每一个 `@AppStorage` 报告变化，于是从 `RiffetApp` 起每一页的 `body` 都重算，包括正在显示的会话页。草稿、阅读位置、学到的图片比例、以及共享层 `iosMain` 里的模型目录与用量缓存，都写进 `AppStateDefaults`（独立 suite `io.github.riffable.iphone.state`）；`@AppStorage` 只留给用户的偏好。`pnpm check:perf` 的 `standardDefaults`（Swift）与 `iosMainStandardDefaults`（Kotlin/Native `iosMain`）同时拦截新增的写入。
 
 - 每次按键都把草稿写进 `UserDefaults.standard`，于是每次按键都重建会话页的 491 行。输入 150 个字：37 次卡顿共 1833 ms，改后 16 次共 431 ms。
+- 2026-12-14：`AppPreferences.ios.kt` 长期把 `model-catalogs-v1`、`model-usage-v1` 等运行时缓存写进 `NSUserDefaults.standardUserDefaults`，每次打开面板或更新目录都触发全屏 `@AppStorage` 重绘；迁至 `io.github.riffable.iphone.state` 并加入 `iosMainStandardDefaults` 静态拦截。
 
 ### 2.3 页面的 `body` 只读它要画的值
 
@@ -82,9 +83,10 @@
 倒计时、相对时间、轮询只在可见且还有意义时运行：用 `.task(id:)` 绑定到它依赖的值，条件不再成立就结束循环；页面消失时 `.task` 自动取消。
 
 - 审批卡片的倒计时在只读、已过期时仍每秒触发一次（`InteractionCard.swift`）。
+- 2026-12-14：`LiveBrandMark` 用无节流 `TimelineView(.animation)` 配合 `Canvas` 离屏层，在 120 Hz 真机上持续触发 `RB::SurfacePool::alloc` 锁竞争并把静置 CPU 推至 35%。现改为 30 Hz `.periodic` 播完一周期即收敛至静置 0 Hz 静态绘制，且随可见性与 `scenePhase` 启停。
 
-新增加载指示器随视图可见性、App 前后台和减弱动效状态启停。
-`pnpm check:perf` 对 `ProgressView().controlSize` 和 `.repeatForever(` 按文件检查，历史计数只降不升。
+新增加载指示器随视图可见性、App 前后台和减弱动效状态启停；禁止在 `iosApp/Riffet` 新增无节流 `TimelineView(.animation)`。
+`pnpm check:perf` 对 `ProgressView().controlSize`、`.repeatForever(` 与 `iosUnthrottledTimeline` 按文件检查，历史计数只降不升。
 
 ### 2.8 失败要退避，流要能重连
 
@@ -118,11 +120,14 @@ WKWebView、`UITextView` 这类视图的创建本身就贵。同类内容共用�
 
 XCTest 一挂到 App 上，无障碍自动化就一直开着，长转录上每帧多出约 40 ms 的工作，滑动和打字的结论全部失真。量帧、量卡顿用 App 自己的 `StallMonitor` 和 `PerfProbe`（§3），由 `pnpm perf:ios` 驱动；UI 测试只用来验证行为。Instruments 的 `xctrace` 在模拟器上处理录制时会卡住，主线程热点用 `sample`。
 
-### 2.13 Kotlin 来的字符串先转成原生字符串，再做键
+### 2.13 Kotlin 来的字符串与大 `Map` 不直接跨桥做查找
 
 共享层的 `String` 到 Swift 是桥接的 `NSString`。对它求哈希或比较相等，Swift 要逐字符取出并做 Unicode 规范化，比原生字符串慢一到两个数量级。每次更新都要查的字典、集合，键先复制成原生字符串（`ConversationRenderPlan.swift` 的 `nativeKey`，用 `utf8String` 整段复制，`makeContiguousUTF8` 是逐个标量复制）；能不查的就不查。
 
+更严重的是 **Kotlin `Map<K, V>` 整表桥接**：Swift 直接下标访问或传参读取 Kotlin 的大 `Map` 属性（如 `list.objectServers`、`presentation.workItemsById`、`presentation.projectNames`、`presentation.defaultProjectSummaries`、`presentation.teamMemberRowStates`），即使写 `as NSDictionary` 或传回 Kotlin 函数，Swift 都会先触发 `Dictionary._unconditionallyBridgeFromObjectiveC`，把整张表的数千个键值逐条拷贝并做 NFC 规范化哈希。多服务器 + 千级会话下，一次点击触发几次查找就能让主线程卡死 2–4 秒。所有大 `Map` 查找一律走 Kotlin 侧 O(1) 单键方法（`list.serverOf(objectId:)`、`presentation.projectNameOf(projectId:)` 等）或接收 `SessionListState` 的重载，由 `pnpm check:perf` 的 `kotlinMapBridge` 与 `RiffetTests/KmpBridgeScalingTests` 双重兜底。
+
 - 进行中的会话每次更新都按行 id 查行缓存、速度表和审批记录，id 都是 Kotlin 的行键：约 1000 行时每次更新约 12 ms 花在哈希上。渲染计划改为每行复制一次原生键；速度表的键同样先复制；过程行的展开状态只在有过程刚停下的那一轮才按键查。转录每次更新的主线程时间从每 8 秒 490 ms 降到 189 ms。
+- 2026-12-14：真机点击新会话页 Agent 名称卡顿 2+ 秒，Time Profiler 显示 87.5% 主线程时间耗在 `list.objectServers[id]` 触发的 `Dictionary._unconditionallyBridgeFromObjectiveC` 上；全仓改为 Kotlin O(1) 单键方法与 `SessionListState` 重载后消除。
 
 ## 3. 测量
 
@@ -143,8 +148,11 @@ xcrun simctl install <模拟器> /tmp/riffet-ios-dd/Build/Products/Debug-iphones
 ### 3.2 数据、卡顿、滑动与采样
 
 ```bash
-pnpm perf:ios seed /tmp/riffet-perf --server http://127.0.0.1:4399   # 与 Android 同一份数据
+pnpm perf:ios seed /tmp/riffet-perf --server http://127.0.0.1:4399 [--sessions 3000]  # 与 Android 同一份数据
 pnpm perf:ios launch --open <会话 id>                                 # 重启 App，记下超过 17 ms 的段，打开会话
+pnpm perf:ios idle 5,3500                                             # 等待动效收敛后量 5 秒静置 CPU 与卡顿
+pnpm perf:ios tabs 12,350                                             # 热身后连切 12 次底栏 4-Tab 并汇总卡顿
+pnpm perf:ios panel 3,500,350                                         # 新会话页开合 3 次模型面板并汇总卡顿
 pnpm perf:ios open <会话 id>                                          # 在运行中的 App 里打开会话，汇总之后 6 秒的卡顿
 pnpm perf:ios type 150,60                                             # 往屏幕上的输入框打 150 个字，每 60 ms 一个
 pnpm perf:ios stalls 10                                               # 10 秒内操作 App，汇总卡顿
@@ -153,6 +161,7 @@ pnpm perf:ios scroll 1500,3000,2 9000,12000,1                         # 匀速�
 pnpm perf:ios sample 8 ConversationView                               # 采样主线程 8 秒，按包含时间列出 App 的帧
 pnpm perf:ios stream /tmp/riffet-perf 40 500                          # 往「长回合（进行中）」每 0.5 秒追加一个调用
 pnpm perf:ios trace 45 ConversationView.body.getter                   # 真机：给正在运行的 App 挂 Time Profiler，列出主线程热点和这一帧的每段耗时
+pnpm perf:ios:gate [--mode simulator|device]                          # 一键硬断言门禁（静置 0Hz、12x 切 Tab、模型面板开合、KMP 跨桥缩放测试）
 ```
 
 - 服务端以 `CLAUDE_CONFIG_DIR=<目录>/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR` 和 `--no-auth` 启动，不碰正式服务，不调用任何 Agent。往转录文件里追加行，服务端会实时读到，可以模拟进行中的会话。
@@ -210,6 +219,10 @@ SwiftUI 的 `Menu` 在行建好时就生成整个菜单，并按名字到资源�
 
 | 场景 | 操作 | 通过 |
 |---|---|---|
+| 静置页面（0 Hz） | `pnpm perf:ios idle 5,3500` 或 `pnpm perf:ios:gate` | 静置 CPU ≤ 2%，无 > 17 ms 卡顿，无 RenderBox 持续出帧 |
+| 底栏 4-Tab 切换 | `pnpm perf:ios tabs 12,350`（12 次稳态切换） | 单段卡顿符合点击预算，无 4-Tab 级联重绘 |
+| 新会话页与模型面板 | `pnpm perf:ios panel 3,500,350`；真机点 Agent 名称与项目/服务器切换 | 面板当帧弹出，单段 ≤ 50 ms，无 Kotlin `Map` 跨桥热点 |
+| 多服务器大表跨桥 | `RiffetTests/KmpBridgeScalingTests`（5000 条 `objectServers`） | 2000 次 O(1) 查找 < 250 ms，`AppPreferences` 不写 `UserDefaults.standard` |
 | 任务列表 | 3000 个会话；`scroll 1500,3000,2` 与 `scroll 9000,12000,1` | §1 滑动预算 |
 | 长转录 | `open` 491 行以上的会话；`history` 读完全部历史；`scroll 3000,9000,1` 首次与再次滑过各一遍；慢滑、快滑 | 打开单段 ≤ 100 ms；滑动预算；不跳动 |
 | 图表与表格 | 快滑经过含 mermaid、公式、表格的回答 | 滑动中不建 WKWebView；停下后出图 |
@@ -227,7 +240,8 @@ SwiftUI 的 `Menu` 在行建好时就生成整个菜单，并按名字到资源�
 
 ## 5. 检查
 
-- `pnpm check:perf`：缓存上限、流队列（[performance.md](performance.md) §3），以及本文的 `formatterPerCall`（§2.5）和 `standardDefaults`（§2.2）。确实要破例的，在该行或上一行写 `perf-rules: allow <原因>`。
+- `pnpm check:perf`：缓存上限、流队列（[performance.md](performance.md) §3），以及本文的 `formatterPerCall`（§2.5）、`standardDefaults` / `iosMainStandardDefaults`（§2.2）、`kotlinMapBridge`（§2.13）和 `iosUnthrottledTimeline`（§2.7）。确实要破例的，在该行或上一行写 `perf-rules: allow <原因>`。
+- `pnpm perf:ios:gate`：一键运行静置 0 Hz、12 次 4-Tab 切换、模型面板开合与 `KmpBridgeScalingTests` 硬断言门禁（`--mode device` 支持真机 Time Profiler 门禁）。
 - `scripts/stack-report.py`：SwiftUI 改动后主线程的栈（[iOS](../design/system/ios.md) §2.0）。
 - 代码审查时按 §2 逐条看：新出现的「随内容增长的工作」在哪个线程上，`body` 读了哪些值，派生值按什么缓存，滚动位置在哪里改，计时器何时停，失败后多久再试。
 

@@ -1,4 +1,6 @@
+import SwiftUI
 #if DEBUG
+import Darwin
 import os
 import QuartzCore
 import UIKit
@@ -16,8 +18,16 @@ import UIKit
 ///   describes (`count,interval-ms`).
 /// - `notifyutil -p io.github.riffable.iphone.perf.history` reads the open conversation's older history
 ///   page by page until it stops growing, so a scroll then crosses rows that were never on screen.
+/// - `notifyutil -p io.github.riffable.iphone.perf.idle` waits for initial motion to settle, then measures
+///   process CPU usage (`getrusage`) over an idle window (`seconds,settle-ms`, default `5,3500`).
+/// - `notifyutil -p io.github.riffable.iphone.perf.tabs` warms and cycles through the 4 root tabs
+///   (`count,interval-ms`, default `12,350`).
+/// - `notifyutil -p io.github.riffable.iphone.perf.panel` switches to the new-session tab and opens/closes
+///   the model panel (`cycles,open-ms,close-ms`, default `3,500,350`).
 @MainActor
 enum PerfProbe {
+    static let selectTabNotification = Notification.Name("io.github.riffable.iphone.perf.selectTab")
+    static let panelActionNotification = Notification.Name("io.github.riffable.iphone.perf.panelAction")
     private static let log = Logger(subsystem: "io.github.riffable.iphone", category: "perf")
     private static var scroller: Scroller?
 
@@ -40,6 +50,108 @@ enum PerfProbe {
         CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { PerfProbe.openLink() } }
         }, "io.github.riffable.iphone.perf.open" as CFString, nil, .deliverImmediately)
+        CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { PerfProbe.measureIdle() } }
+        }, "io.github.riffable.iphone.perf.idle" as CFString, nil, .deliverImmediately)
+        CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { PerfProbe.cycleTabs() } }
+        }, "io.github.riffable.iphone.perf.tabs" as CFString, nil, .deliverImmediately)
+        CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { PerfProbe.toggleModelPanel() } }
+        }, "io.github.riffable.iphone.perf.panel" as CFString, nil, .deliverImmediately)
+    }
+
+    private static var idleTask: Task<Void, Never>?
+    private static func measureIdle() {
+        guard idleTask == nil else { return }
+        let spec = (UserDefaults.standard.string(forKey: "riffet.perf.idle") ?? "").split(separator: ",").compactMap { Double($0) }
+        let seconds = max(1, spec.count > 0 ? spec[0] : 5)
+        let settleMs = max(0, spec.count > 1 ? spec[1] : 3500)
+        idleTask = Task { @MainActor in
+            defer { idleTask = nil }
+            if settleMs > 0 { try? await Task.sleep(for: .milliseconds(Int(settleMs))) }
+            log.info("idle start seconds=\(String(format: "%.1f", seconds), privacy: .public)")
+            let startCpu = processCpuMs()
+            let startWall = CACurrentMediaTime()
+            try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
+            let elapsed = max(0.001, CACurrentMediaTime() - startWall)
+            let cpuMs = max(0, processCpuMs() - startCpu)
+            let cpuPct = (cpuMs / (elapsed * 1000)) * 100
+            log.info("idle seconds=\(String(format: "%.1f", elapsed), privacy: .public) cpuMs=\(Int(cpuMs.rounded())) cpuPct=\(String(format: "%.2f", cpuPct), privacy: .public)")
+        }
+    }
+
+    private static func processCpuMs() -> Double {
+        var usage = rusage()
+        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }
+        let user = Double(usage.ru_utime.tv_sec) * 1000 + Double(usage.ru_utime.tv_usec) / 1000
+        let sys = Double(usage.ru_stime.tv_sec) * 1000 + Double(usage.ru_stime.tv_usec) / 1000
+        return user + sys
+    }
+
+    private static var tabsTask: Task<Void, Never>?
+    private static func cycleTabs() {
+        guard tabsTask == nil else { return }
+        let spec = (UserDefaults.standard.string(forKey: "riffet.perf.tabs") ?? "").split(separator: ",").compactMap { Int($0) }
+        let count = max(1, spec.first ?? 12)
+        let intervalMs = max(100, spec.count > 1 ? spec[1] : 350)
+        let order = [RootTab.assistant, .tasks, .settings, .newTask]
+        tabsTask = Task { @MainActor in
+            defer { tabsTask = nil }
+            for tab in order {
+                NotificationCenter.default.post(name: selectTabNotification, object: tab.rawValue)
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            try? await Task.sleep(for: .milliseconds(450))
+            log.info("tabs start count=\(count)")
+            var durations: [Double] = []
+            for step in 0..<count {
+                let target = order[step % order.count]
+                let t0 = CACurrentMediaTime()
+                NotificationCenter.default.post(name: selectTabNotification, object: target.rawValue)
+                await Task.yield()
+                durations.append((CACurrentMediaTime() - t0) * 1000)
+                try? await Task.sleep(for: .milliseconds(intervalMs))
+            }
+            let sorted = durations.sorted()
+            let p95 = sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * 0.95)]
+            let maxMs = sorted.last ?? 0
+            log.info("tabs done count=\(count) p95Ms=\(Int(p95.rounded())) maxMs=\(Int(maxMs.rounded()))")
+        }
+    }
+
+    private static var panelTask: Task<Void, Never>?
+    private static func toggleModelPanel() {
+        guard panelTask == nil else { return }
+        let spec = (UserDefaults.standard.string(forKey: "riffet.perf.panel") ?? "").split(separator: ",").compactMap { Int($0) }
+        let cycles = max(1, spec.first ?? 3)
+        let openMs = max(200, spec.count > 1 ? spec[1] : 500)
+        let closeMs = max(150, spec.count > 2 ? spec[2] : 350)
+        panelTask = Task { @MainActor in
+            defer { panelTask = nil }
+            NotificationCenter.default.post(name: selectTabNotification, object: RootTab.newTask.rawValue)
+            try? await Task.sleep(for: .milliseconds(500))
+            // Warm up sheet presentation once so steady-state open/close is measured without first-sheet UIKit init noise.
+            NotificationCenter.default.post(name: panelActionNotification, object: "open")
+            try? await Task.sleep(for: .milliseconds(openMs))
+            NotificationCenter.default.post(name: panelActionNotification, object: "close")
+            try? await Task.sleep(for: .milliseconds(closeMs + 150))
+            log.info("panel start cycles=\(cycles)")
+            var openDurations: [Double] = []
+            for _ in 0..<cycles {
+                let t0 = CACurrentMediaTime()
+                NotificationCenter.default.post(name: panelActionNotification, object: "open")
+                await Task.yield()
+                openDurations.append((CACurrentMediaTime() - t0) * 1000)
+                try? await Task.sleep(for: .milliseconds(openMs))
+                NotificationCenter.default.post(name: panelActionNotification, object: "close")
+                try? await Task.sleep(for: .milliseconds(closeMs))
+            }
+            let sorted = openDurations.sorted()
+            let p95 = sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * 0.95)]
+            let maxMs = sorted.last ?? 0
+            log.info("panel done cycles=\(cycles) p95Ms=\(Int(p95.rounded())) maxMs=\(Int(maxMs.rounded()))")
+        }
     }
 
     private static func openLink() {
@@ -172,3 +284,29 @@ enum PerfProbe {
     }
 }
 #endif
+
+extension View {
+    @ViewBuilder func perfTabProbe(_ tabRaw: Binding<String>) -> some View {
+        #if DEBUG
+        self.onReceive(NotificationCenter.default.publisher(for: PerfProbe.selectTabNotification)) { note in
+            if let raw = note.object as? String { tabRaw.wrappedValue = raw }
+        }
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder func perfModelPanelProbe(open: @escaping () -> Void, close: @escaping () -> Void) -> some View {
+        #if DEBUG
+        self.onReceive(NotificationCenter.default.publisher(for: PerfProbe.panelActionNotification)) { note in
+            switch note.object as? String {
+            case "open": open()
+            case "close": close()
+            default: break
+            }
+        }
+        #else
+        self
+        #endif
+    }
+}

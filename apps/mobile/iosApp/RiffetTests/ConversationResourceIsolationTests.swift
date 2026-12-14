@@ -7,7 +7,8 @@ final class ConversationResourceIsolationTests: XCTestCase {
         func pane(_ id: String, _ owner: String?, _ state: TerminalState = .running) -> TerminalInfo {
             TerminalInfo(id: id, projectId: "project", sessionId: owner, title: "", kind: owner == nil ? .shell : .native,
                          state: state, persistent: true, ownerId: nil, epoch: 1, cols: 80, rows: 24, createdAt: "",
-                         exitCode: nil, appearance: nil, cwd: nil, foregroundCommand: nil, paneTitle: nil)
+                         exitCode: nil, appearance: nil, cwd: nil, foregroundCommand: nil, paneTitle: nil,
+                         host: nil, commandRunning: nil)
         }
         let panes = [pane("shell", nil), pane("other-pane", "other"), pane("old", "mine", .exited), pane("new", "mine")]
         func select(_ session: String?, _ binding: String?) -> String? {

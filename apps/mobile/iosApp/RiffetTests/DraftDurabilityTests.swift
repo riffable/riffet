@@ -7,8 +7,10 @@ final class DraftDurabilityTests: XCTestCase {
     private var server: String!
     override func setUp() { super.setUp(); server = "draft-durability-" + UUID().uuidString }
     override func tearDown() {
-        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("riffet.ios.\(server!).") {
-            UserDefaults.standard.removeObject(forKey: key)
+        for defaults in [AppStateDefaults.store, UserDefaults.standard] {
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("riffet.ios.\(server!).") {
+                defaults.removeObject(forKey: key)
+            }
         }
         super.tearDown()
     }
@@ -76,7 +78,7 @@ final class DraftDurabilityTests: XCTestCase {
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while ContinuousClock.now < deadline {
             let savedKey = "riffet.ios.\(server!).draft.\(key)"
-            if let data = UserDefaults.standard.data(forKey: savedKey),
+            if let data = AppStateDefaults.store.data(forKey: savedKey),
                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any], json["text"] as? String == expected { return }
             try await Task.sleep(for: .milliseconds(25))
         }

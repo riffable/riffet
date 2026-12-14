@@ -4,7 +4,7 @@
 // and adds its own work to every frame (about 40 ms per frame on a long transcript), so frames are
 // measured with the app's own monitors instead.
 //
-//   node scripts/ios-perf.mjs seed <dir> [--server http://127.0.0.1:4399]
+//   node scripts/ios-perf.mjs seed <dir> [--server http://127.0.0.1:4399] [--sessions 44]
 //       The same stress data as Android (scripts/perf-seed.mjs).
 //   node scripts/ios-perf.mjs launch [--open <session-id>] [--stall-ms 17]
 //       Relaunches the app, logging every main-thread stall over --stall-ms (StallMonitor), and opens
@@ -16,6 +16,12 @@
 //   node scripts/ios-perf.mjs history
 //       Reads the open conversation's older history until it stops growing (PerfProbe), so a following
 //       `scroll` crosses rows that were never on screen; prints the pages read and the stalls meanwhile.
+//   node scripts/ios-perf.mjs idle [seconds,settle-ms]
+//       Waits for initial animations to settle, then measures idle process CPU and stalls (default 5,3500).
+//   node scripts/ios-perf.mjs tabs [count,interval-ms]
+//       Warms and cycles across the 4 root tabs (default 12,350) and prints stalls.
+//   node scripts/ios-perf.mjs panel [cycles,open-ms,close-ms]
+//       Opens and closes the new-session model panel (default 3,500,350) and prints stalls.
 //   node scripts/ios-perf.mjs stalls <seconds>
 //       Collects the stalls logged while you drive the app, then prints their count, sum and largest.
 //   node scripts/ios-perf.mjs scroll <speed,distance,cycles>...
@@ -46,18 +52,21 @@ const predicate = `subsystem == "${bundle}" AND category == "perf"`;
 const [command, ...rest] = process.argv.slice(2);
 const option = (name, fallback) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : fallback);
 
-if (command === 'seed') await seed(rest[0], option('--server', 'http://127.0.0.1:4399'));
+if (command === 'seed') await seed(rest[0], option('--server', 'http://127.0.0.1:4399'), { shortSessions: Number(option('--sessions', '44')) });
 else if (command === 'launch') launch();
 else if (command === 'open') await open(rest[0], Number(rest[1] ?? 6));
 else if (command === 'type') await type(rest[0] ?? '150,60');
 else if (command === 'history') await history();
+else if (command === 'idle') await idle(rest[0] ?? '5,3500');
+else if (command === 'tabs') await tabs(rest[0] ?? '12,350');
+else if (command === 'panel') await panel(rest[0] ?? '3,500,350');
 else if (command === 'stalls') report(await collect(Number(rest[0] ?? 5) * 1000), 'stalls');
 else if (command === 'scroll') for (const spec of rest) await scroll(spec);
 else if (command === 'sample') sample(Number(rest[0] ?? 5), rest[1]);
 else if (command === 'stream') await stream(rest[0], Number(rest[1] ?? 40), Number(rest[2] ?? 500));
 else if (command === 'trace') trace(Number(rest[0] ?? 20), rest[1]?.startsWith('--') ? undefined : rest[1]);
 else {
-  console.error('usage: ios-perf.mjs seed <dir> | launch [--open <id>] [--stall-ms n] | open <id> [s] | type [n,ms] | history | stalls <s> | scroll <speed,distance,cycles>... | sample <s> [filter] | stream <dir> [calls] [ms] | trace <s> [filter]');
+  console.error('usage: ios-perf.mjs seed <dir> [--sessions n] | launch [--open <id>] [--stall-ms n] | open <id> [s] | type [n,ms] | history | idle [s,settleMs] | tabs [n,ms] | panel [n,openMs,closeMs] | stalls <s> | scroll <speed,distance,cycles>... | sample <s> [filter] | stream <dir> [calls] [ms] | trace <s> [filter]');
   process.exit(2);
 }
 
@@ -94,6 +103,39 @@ async function history() {
   const seen = await lines;
   console.log(seen.find((line) => / history /.test(line))?.replace(/.* history/, 'history') ?? 'no result');
   report(seen, '  stalls');
+}
+
+async function idle(spec) {
+  simctl('spawn', device, 'defaults', 'write', bundle, 'riffet.perf.idle', spec);
+  const lines = collect(60_000, / idle seconds=/);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  simctl('spawn', device, 'notifyutil', '-p', `${bundle}.perf.idle`);
+  const seen = await lines;
+  const startAt = seen.findIndex((line) => / idle start /.test(line));
+  console.log(seen.find((line) => / idle seconds=/.test(line))?.replace(/.* idle /, 'idle ') ?? 'no result');
+  report(startAt >= 0 ? seen.slice(startAt) : seen, '  stalls');
+}
+
+async function tabs(spec) {
+  simctl('spawn', device, 'defaults', 'write', bundle, 'riffet.perf.tabs', spec);
+  const lines = collect(60_000, / tabs done /);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  simctl('spawn', device, 'notifyutil', '-p', `${bundle}.perf.tabs`);
+  const seen = await lines;
+  const startAt = seen.findIndex((line) => / tabs start /.test(line));
+  console.log(seen.find((line) => / tabs done /.test(line))?.replace(/.* tabs done /, 'tabs ') ?? 'no result');
+  report(startAt >= 0 ? seen.slice(startAt) : seen, '  stalls');
+}
+
+async function panel(spec) {
+  simctl('spawn', device, 'defaults', 'write', bundle, 'riffet.perf.panel', spec);
+  const lines = collect(60_000, / panel done /);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  simctl('spawn', device, 'notifyutil', '-p', `${bundle}.perf.panel`);
+  const seen = await lines;
+  const startAt = seen.findIndex((line) => / panel start /.test(line));
+  console.log(seen.find((line) => / panel done /.test(line))?.replace(/.* panel done /, 'panel ') ?? 'no result');
+  report(startAt >= 0 ? seen.slice(startAt) : seen, '  stalls');
 }
 
 /** The perf log lines for `ms`, or until `until` matches one of them. */

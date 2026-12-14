@@ -47,6 +47,12 @@ fun deliveryMember(delivery: CallDelivery, sessions: List<Session>, projects: Li
     return members.firstOrNull { it.name == delivery.agentName }
 }
 
+fun deliveryWorktree(
+    delivery: CallDelivery,
+    callerSessionId: String,
+    list: riffet.ui.state.SessionListState,
+): Project? = deliveryWorktree(delivery, callerSessionId, list.sessions, list.projects, list.objectServers)
+
 /** The project of a retained worktree delivery, verified against the called session and its branch. */
 fun deliveryWorktree(
     delivery: CallDelivery,

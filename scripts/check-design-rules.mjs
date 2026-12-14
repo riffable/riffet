@@ -5,7 +5,8 @@
 //               Compose infinite transitions, CSS `infinite`, Tailwind animate-spin / animate-pulse /
 //               animate-[… infinite]) says why with `motion-loop: <reason>` at the end of the statement's
 //               first line or at most two lines above it (CSS: also just above the rule's selector);
-//               loops are only for in-progress / loading indicators and the ambient brand mark.
+//               loops are only for in-progress / loading indicators (brand marks must settle to 0 Hz when idle;
+//               on iPhone, unthrottled TimelineView(.animation) is also blocked by check:perf).
 //   repaint     Web keyframes do not animate `background-position`, and no looping `animate-*` sits on an
 //               element inside an <svg>: both repaint the page every frame (docs/guide/web-performance.md §2.12).
 //   web         no `text-[Npx]`, `rounded-[Npx]`, `z-[N]` or `-[#hex]` in apps/web/src tsx; use the tokens.

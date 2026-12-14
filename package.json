@@ -54,6 +54,7 @@
     "perf:android:profiles": "node scripts/android-gen-profiles.mjs",
     "perf:web": "node scripts/web-perf.mjs",
     "perf:ios": "node scripts/ios-perf.mjs",
+    "perf:ios:gate": "node scripts/ios-perf-gate.mjs",
     "i18n:extract": "lingui extract --clean --config apps/web/lingui.config.ts",
     "i18n:check": "tsx scripts/check-i18n.ts",
     "replay:transcript": "tsx scripts/replay-transcript.ts",

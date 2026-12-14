@@ -109,16 +109,13 @@ struct SessionHomeView: View {
         let unlisted = snapshot.locale.isEmpty
             ? SidebarModelKt.unlistedSessionIds(sessions: list.sessions, openSessionId: nil, projects: list.projects) as NSSet
             : snapshot.defaultUnlistedIds as NSSet
-        let objectServers = useProjection || activeScope == .all ? [:] : list.objectServers
-        let selfServerID = list.selfServerId
         var tags: Set<String> = []
         var running = 0
         var waiting = 0
         for session in list.sessions where !isTeamSession(session, memberProjects) {
             if !unlisted.contains(session.id) { tags.formUnion(session.tags) }
             guard !useProjection, session.state.isActive, session.archivedAt == nil,
-                  activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer,
-                                                                     selfServerId: selfServerID, objectServers: objectServers) else { continue }
+                  activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list) else { continue }
             running += 1
             if session.state == .waiting { waiting += 1 }
         }
@@ -150,7 +147,7 @@ struct SessionHomeView: View {
     private var sessions: [Session] {
         let liveProjectMap = projectIndex.resolved(in: list, showArchived: false)
         let activeProjectMap = filter == .archived ? projectIndex.resolved(in: list, showArchived: true) : liveProjectMap
-        let names = presentation.projectNames
+        let snapshot = presentation
         let selectedProject = scopedProject
         let projectlessScope = selectedProject?.system == "task-workspace"
         // Quick chats have no project to scope by: 快速对话 lists the live ones, and 已归档 without a
@@ -159,14 +156,12 @@ struct SessionHomeView: View {
         let withChats = filter == .quickChat || (filter == .archived && scope == nil)
         let activeScope = effectiveServerScope
         let activePeer = effectiveServerPeerID
-        let selfServerID = list.selfServerId
-        let objectServers = list.objectServers
         let needle = trimmedQuery
         return listedSessions(order.sorted(list)).filter { session in
             let owner = activeProjectMap[session.projectId]
             let matchesScope = scope == nil || owner?.id == scope || session.projectId == scope ||
                 (projectlessScope && owner?.system == "task-workspace") || (session.projectId == chats && filter == .quickChat)
-            guard (session.id == openSessionID || activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers)),
+            guard (session.id == openSessionID || activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list)),
                   (session.projectId == chats ? withChats : filter != .quickChat),
                   (session.archivedAt != nil || liveProjectMap[session.projectId] == nil) == (filter == .archived), matchesScope,
                   filter != .running || session.state.isActive,
@@ -174,7 +169,7 @@ struct SessionHomeView: View {
                   filter != .unread || session.id == openSessionID || SidebarModelKt.isDoneUnseen(session: session),
                   tag.map({ session.tags.contains($0) }) ?? true else { return false }
             if needle.isEmpty { return true }
-            let projectName = names[session.projectId] ?? ""
+            let projectName = snapshot.projectNameOf(projectId: session.projectId) ?? ""
             let originName = owner?.id == session.projectId ? "" : owner?.name ?? ""
             return "\(session.title) \(projectName) \(originName) \(session.tags.joined(separator: " "))".localizedCaseInsensitiveContains(needle)
         }
@@ -188,11 +183,9 @@ struct SessionHomeView: View {
         // state elsewhere, the keyboard) reuses what the last one built.
         let key: [AnyHashable] = [HeldIdentity(list),"\(activeScope)", activePeer, openSessionID, scope]
         if scopeCache.key == key { return scopeCache.entries }
-        let selfServerID = list.selfServerId
-        let objectServers = list.objectServers
         let scoped = listedSessions(list.sessions).filter {
             $0.id == openSessionID || activeScope == .all ||
-                HomeServersKt.inServerScope(session: $0, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers)
+                HomeServersKt.inServerScope(session: $0, scope: activeScope, peerId: activePeer, list: list)
         }
         let groups = SidebarModelKt.visibleGroups(projects: list.projects, sessions: scoped, query: "", showArchived: false)
         let entries = ProjectScopeEntry.make(groups: groups, selection: scope)
@@ -246,8 +239,7 @@ struct SessionHomeView: View {
         }
         // The iPad keeps its open row during a scope change, even if it lives on a peer outside the default scope.
         if let openSessionID, let opened = snapshot.sessionById(sessionId: openSessionID),
-           !peerServers.isEmpty, !HomeServersKt.inServerScope(session: opened, scope: .relevant, peerId: nil,
-                                                            selfServerId: list.selfServerId, objectServers: list.objectServers) { return nil }
+           !peerServers.isEmpty, !HomeServersKt.inServerScope(session: opened, scope: .relevant, peerId: nil, list: list) { return nil }
         return grouping == .project ? snapshot.defaultProjectContent : snapshot.defaultTimeContent
     }
 

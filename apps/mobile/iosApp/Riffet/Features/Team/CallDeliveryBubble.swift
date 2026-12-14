@@ -16,9 +16,7 @@ struct CallDeliveryBubble: View {
         let answerer = workbench.teamMembers.flatMap {
             CallDeliveryKt.deliveryMember(delivery: delivery, sessions: workbench.list.sessions, projects: workbench.list.projects, members: $0)
         }
-        let worktree = CallDeliveryKt.deliveryWorktree(delivery: delivery, callerSessionId: callerSessionID,
-                                                        sessions: workbench.list.sessions, projects: workbench.list.projects,
-                                                        objectServers: workbench.list.objectServers)
+        let worktree = CallDeliveryKt.deliveryWorktree(delivery: delivery, callerSessionId: callerSessionID, list: workbench.list)
         let filePath: ((String) -> String?)? = delivery.branch.map { _ in
             { path in CallDeliveryKt.deliveryFilePath(path: path, worktreeRoot: worktree?.cwd) }
         }

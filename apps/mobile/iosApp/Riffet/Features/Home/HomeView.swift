@@ -114,6 +114,7 @@ struct RiffetRootView: View {
                 }
                 .animation(nil, value: layout.width)
                 .onChange(of: tabRaw) { _, tab in pad.inspectorOpen = false; storedTab = tab }
+                .perfTabProbe($tabRaw)
                 .onAppear {
                     guard !restoredTab else { return }
                     restoredTab = true

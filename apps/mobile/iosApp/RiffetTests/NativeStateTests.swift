@@ -120,7 +120,9 @@ final class DraftPersistenceTests: XCTestCase {
     private var server: String!
     override func setUp() { super.setUp(); server = "test-" + UUID().uuidString }
     override func tearDown() {
-        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("riffet.ios.\(server!).") { UserDefaults.standard.removeObject(forKey: key) }
+        for defaults in [AppStateDefaults.store, UserDefaults.standard] {
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("riffet.ios.\(server!).") { defaults.removeObject(forKey: key) }
+        }
         super.tearDown()
     }
     private func attachment(_ id: String) -> Attachment {
@@ -171,5 +173,78 @@ final class DraftPersistenceTests: XCTestCase {
         XCTAssertEqual(restored.references.map(\.path), ["new.swift"])
         restored.clear(sentText: restored.text, sentAttachments: restored.attachments, sentReferences: restored.references)
         XCTAssertFalse(DraftStore(server: server).draft("one").canSend)
+    }
+}
+
+final class KmpBridgeScalingTests: XCTestCase {
+    func testLargeObjectServersUsesO1KotlinLookupWithoutFullTableBridging() {
+        var objectServers: [String: String] = [:]
+        objectServers.reserveCapacity(5000)
+        for index in 0..<5000 {
+            objectServers["session-\(index)"] = index % 3 == 0 ? "peer-a" : "peer-b"
+        }
+        let list = SessionListState(
+            projects: [],
+            sessions: [],
+            settings: nil,
+            backendRevision: 0,
+            loading: false,
+            loaded: true,
+            error: nil,
+            unreachable: false,
+            cachedAt: nil,
+            canDeleteSessions: false,
+            workItems: nil,
+            teamMembers: nil,
+            selfServerId: "self-1",
+            servers: [],
+            linkedStatus: ["peer-a": .fresh, "peer-b": .offline],
+            objectServers: objectServers,
+            localListRevision: 0
+        )
+
+        XCTAssertTrue(list.hasObjectServers())
+        XCTAssertEqual(list.serverOf(objectId: "session-0"), "peer-a")
+        XCTAssertEqual(list.serverOf(objectId: "session-1"), "peer-b")
+        XCTAssertEqual(list.serverOf(objectId: "local-only"), "")
+        XCTAssertEqual(list.linkedStatusOf(serverId: "peer-a"), .fresh)
+        XCTAssertEqual(list.linkedStatusOf(serverId: "peer-b"), .offline)
+
+        // 2,000 O(1) Kotlin lookups against 5,000 entries finish in a few milliseconds;
+        // full-table Dictionary._unconditionallyBridgeFromObjectiveC takes seconds.
+        let started = CFAbsoluteTimeGetCurrent()
+        var peerHits = 0
+        for index in 0..<2000 {
+            if !list.serverOf(objectId: "session-\(index)").isEmpty { peerHits += 1 }
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000
+        XCTAssertEqual(peerHits, 2000)
+        XCTAssertLessThan(elapsedMs, 250, "serverOf regressed to full-table bridging: \(Int(elapsedMs)) ms for 2000 lookups")
+    }
+
+    func testIosAppPreferencesRuntimeStringsStayOffStandardUserDefaults() {
+        let key = "test.isolation.\(UUID().uuidString)"
+        let fullKey = "riffet.pref.\(key)"
+        let prefs = createAppPreferences()
+        defer {
+            prefs.setString(key: key, value: nil)
+            UserDefaults.standard.removeObject(forKey: fullKey)
+        }
+
+        prefs.setString(key: key, value: "cached-catalog-payload")
+        XCTAssertEqual(prefs.string(key: key), "cached-catalog-payload")
+        XCTAssertNil(UserDefaults.standard.string(forKey: fullKey),
+                     "runtime AppPreferences writes must not touch UserDefaults.standard")
+
+        // Verify legacy value migration moves the key off standardUserDefaults.
+        let legacyKey = "test.legacy.\(UUID().uuidString)"
+        let legacyFullKey = "riffet.pref.\(legacyKey)"
+        defer {
+            prefs.setString(key: legacyKey, value: nil)
+            UserDefaults.standard.removeObject(forKey: legacyFullKey)
+        }
+        UserDefaults.standard.set("legacy-payload", forKey: legacyFullKey)
+        XCTAssertEqual(prefs.string(key: legacyKey), "legacy-payload")
+        XCTAssertNil(UserDefaults.standard.string(forKey: legacyFullKey))
     }
 }

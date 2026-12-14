@@ -327,7 +327,7 @@ struct WorkbenchPanel: View {
         let list = workbench.homeList
         let limit = Int(RiffetSidePanes.recentProjects)
         let found = await Task.detached(priority: .userInitiated) { () -> [RecentProject] in
-            let local = Set(HomeServersKt.projectsForServer(projects: list.projects, objectServers: list.objectServers, serverId: "").map(\.id))
+            let local = Set(HomeServersKt.projectsForServer(list: list, serverId: "").map(\.id))
             return SidebarModelKt.visibleGroups(projects: list.projects, sessions: list.sessions, query: "", showArchived: false)
                 .filter { local.contains($0.project.id) && !$0.sessions.isEmpty }
                 .map { group in (group, group.sessions.map { ServerTime.date(SidebarModelKt.activityAt(session: $0))?.timeIntervalSince1970 ?? 0 }.max() ?? 0) }

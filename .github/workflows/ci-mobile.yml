@@ -50,12 +50,20 @@ jobs:
       - name: Install XcodeGen
         if: runner.os == 'macOS'
         run: brew install xcodegen
-      - name: iPhone simulator app
+      - name: iPhone simulator build and unit tests
         if: runner.os == 'macOS'
         working-directory: apps/mobile/iosApp
         # SwiftTerm uses a build-tool plugin. Xcode otherwise requires interactive approval.
         run: |
           xcodegen generate
-          xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/iphone" \
-            -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO build
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; devs=[d for r,ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d.get('isAvailable') and 'iPhone' in d.get('name','')]; print(devs[0]['udid'] if devs else '')")
+          if [ -n "$SIM_ID" ]; then
+            xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug \
+              -destination "platform=iOS Simulator,id=$SIM_ID" -derivedDataPath "$RUNNER_TEMP/iphone" \
+              -skipPackagePluginValidation -skipMacroValidation \
+              CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
+          else
+            xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/iphone" \
+              -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO build
+          fi

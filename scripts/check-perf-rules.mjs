@@ -19,6 +19,15 @@
 //     standardDefaults   iPhone write to UserDefaults.standard: every write makes each @AppStorage in the app
 //                        report a change, so state rewritten while the app is used goes to AppStateDefaults
 //                        (ios-performance.md §2.2)
+//     iosMainStandardDefaults
+//                        Kotlin/Native iosMain access to NSUserDefaults.standardUserDefaults: runtime caches
+//                        must use suite `io.github.riffable.iphone.state` to avoid @AppStorage storms (§2.2)
+//     kotlinMapBridge    Swift access to large Kotlin Map properties (objectServers, workItemsById, projectNames,
+//                        defaultProjectSummaries, teamMemberRowStates): triggers full-table
+//                        Dictionary._unconditionallyBridgeFromObjectiveC; use O(1) Kotlin query methods (§2.13)
+//     iosUnthrottledTimeline
+//                        iPhone TimelineView(.animation): drives 120 Hz redraws and saturates RenderBox;
+//                        use .periodic(from:by:) and stop at 0 Hz when settled/off-screen/backgrounded (§2.7)
 //
 // A deliberate exception carries `perf-rules: allow <reason>` on the line or the line above.
 //
@@ -108,6 +117,21 @@ const RATCHETS = {
     lang: /^apps\/mobile\/iosApp\/Riffet\/.*\.swift$/,
     test: (line) => /\bUserDefaults\.standard\.(set|removeObject)\(/.test(line),
     hint: 'UserDefaults.standard write — each one re-evaluates every @AppStorage; state rewritten during use goes to AppStateDefaults (ios-performance.md §2.2)',
+  },
+  iosMainStandardDefaults: {
+    lang: /^apps\/mobile\/(client|core|shared|terminal)\/src\/iosMain\/.*\.kt$/,
+    test: (line) => /\bNSUserDefaults\.standardUserDefaults\b/.test(line.replace(/\/\/.*$/, '')),
+    hint: 'NSUserDefaults.standardUserDefaults in iosMain — runtime writes invalidate every @AppStorage in the iPhone app; use suite io.github.riffable.iphone.state (ios-performance.md §2.2)',
+  },
+  kotlinMapBridge: {
+    lang: /^apps\/mobile\/iosApp\/Riffet\/.*\.swift$/,
+    test: (line) => /\.(objectServers|workItemsById|projectNames|defaultProjectSummaries|teamMemberRowStates)\b/.test(line.replace(/\/\/.*$/, '')),
+    hint: 'large Kotlin Map accessed from Swift — triggers full-table Dictionary._unconditionallyBridgeFromObjectiveC; use an O(1) Kotlin query or SessionListState overload (ios-performance.md §2.13)',
+  },
+  iosUnthrottledTimeline: {
+    lang: /^apps\/mobile\/iosApp\/Riffet\/.*\.swift$/,
+    test: (line) => /\bTimelineView\s*\(\s*\.animation\b/.test(line.replace(/\/\/.*$/, '')),
+    hint: 'unthrottled TimelineView(.animation) — drives 120 Hz redraws and saturates RenderBox; use .periodic(from:by:) and stop at 0 Hz when settled, off-screen, or backgrounded (ios-performance.md §2.7)',
   },
 };
 

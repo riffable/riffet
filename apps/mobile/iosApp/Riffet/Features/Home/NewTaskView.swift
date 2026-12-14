@@ -594,6 +594,7 @@ struct NewTaskView: View {
                                               close: { modelPanel = false })
                         }
                     }
+                    .perfModelPanelProbe(open: openModelPanel, close: { modelPanel = false })
                 Spacer(minLength: 4)
                 }
                 if uploading { ProgressView().controlSize(.small).padding(.trailing, 4) }
@@ -756,7 +757,7 @@ struct NewTaskView: View {
             pickedServerID = targetID
             return
         }
-        if let preferred = HomeServersKt.preferredProjectForServer(projects: workbench.list.projects, sessions: workbench.list.sessions, objectServers: workbench.list.objectServers, serverId: targetID) {
+        if let preferred = HomeServersKt.preferredProjectForServer(list: workbench.list, serverId: targetID) {
             pickedServerID = ""
             draft.projectID = preferred.id
             return

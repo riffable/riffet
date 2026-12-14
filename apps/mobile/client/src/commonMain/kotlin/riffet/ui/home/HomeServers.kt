@@ -107,6 +107,9 @@ fun buildHomeServerOptions(
     return mapped.sortedBy { if (it.self) 0 else if (it.usable) 1 else 2 }
 }
 
+fun buildHomeServerOptions(list: SessionListState): List<HomeServerOption> =
+    buildHomeServerOptions(list.servers, list.linkedStatus)
+
 /** Server metadata for a work object on a linked peer; null for objects on the entry server. */
 data class ServerBadgeInfo(
     val id: String,
@@ -158,6 +161,9 @@ fun projectsForServer(
     }
 }
 
+fun projectsForServer(list: SessionListState, serverId: String): List<Project> =
+    projectsForServer(list.projects, list.objectServers, serverId)
+
 /**
  * Most recently active non-archived user project on [serverId] (`""` for entry), mirroring web's
  * `selectHomeServer` fallback when switching the new-session server pill.
@@ -183,6 +189,9 @@ fun preferredProjectForServer(
     )
 }
 
+fun preferredProjectForServer(list: SessionListState, serverId: String): Project? =
+    preferredProjectForServer(list.projects, list.sessions, list.objectServers, serverId)
+
 /** Sidebar / session list server scope (`docs/SERVER-LINKS.md §10`). */
 enum class ServerScopeKind {
     /** Entry server + sessions on linked servers started from this entry server (`origin.kind == "link"`). */
@@ -191,6 +200,13 @@ enum class ServerScopeKind {
     LOCAL,
     PEER,
 }
+
+fun inServerScope(
+    session: Session,
+    scope: ServerScopeKind,
+    peerId: String?,
+    list: SessionListState,
+): Boolean = inServerScope(session, scope, peerId, list.selfServerId, list.objectServers)
 
 /** Whether [session] belongs to the active server scope filter. */
 fun inServerScope(
