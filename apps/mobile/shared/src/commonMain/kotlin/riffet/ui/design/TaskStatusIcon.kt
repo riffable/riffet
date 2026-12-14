@@ -27,6 +27,9 @@ import riffet.ui.theme.visualWorkActive
 import riffet.ui.theme.visualWorkVisibility
 import riffet_mobile.shared.generated.resources.*
 
+/** Canonical task status order (`WORK_ITEM_STATUSES` in `packages/contracts/src/work-items.ts`). */
+internal val WorkItemStatuses = listOf("todo", "doing", "review", "done", "watching", "cancelled")
+
 /** A task's status word (`WorkItemStatus`), as the web's `useStatusLabel`. Unknown values read as 待办. */
 internal fun taskStatusLabel(status: String): StringResource = when (status) {
     "doing" -> Res.string.assistant_trigger_task_doing

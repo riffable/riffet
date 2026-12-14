@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -26,6 +30,7 @@ import riffet.ui.design.taskStatusLabel
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.LocalPickerHost
+import riffet.ui.pickers.PickerPages
 import riffet.ui.pickers.PickerSheetFrame
 import riffet.ui.pickers.SheetActionRow
 import riffet.ui.pickers.SheetInset
@@ -52,6 +57,8 @@ internal fun SessionActionsSheet(
     onRename: () -> Unit,
     onPin: (Boolean) -> Unit,
     onArchive: (Boolean) -> Unit,
+    /** Updates the linked task's status; null when the session has no task or status edits are unavailable. */
+    onTaskStatus: ((String) -> Unit)? = null,
     /** Opens the delete confirmation; null when the server cannot delete. */
     onDelete: (() -> Unit)?,
     deleteEnabled: Boolean,
@@ -64,54 +71,72 @@ internal fun SessionActionsSheet(
         val surfaces = LocalRiffetSurfaces.current
         // Act first, then let the sheet slide away: the action never waits for the animation.
         val act: (() -> Unit) -> Unit = { action -> action(); host?.dismiss?.invoke() }
-        val running = session.state == SessionState.RUNNING || session.state == SessionState.STARTING || session.state == SessionState.CANCELLING
-        val archived = session.archivedAt != null
-        val pinned = session.pinnedAt != null
-        val meta = listOfNotNull(riffet.ui.agents.agentName(session.agent, serverId), projectName, relativeTimeAgo(activityAt(session), now)).joinToString(" · ")
-        // The sheet's header (mobile.md §2.5): the room the top corners take, then the object in the title's place,
-        // its first line level with close in the header's one slot.
-        val slot = metrics.barHeight - metrics.controlInset
-        val density = LocalDensity.current
-        val firstLine = with(density) { ((slot - typography.barTitle.lineHeight.toDp()) / 2).coerceAtLeast(0.dp) }
-        val markTop = ((slot - metrics.iconSlot) / 2).coerceAtLeast(0.dp)
-        Row(
-            Modifier.fillMaxWidth().padding(start = SheetInset, end = metrics.controlInset / 3, top = metrics.controlInset, bottom = metrics.controlInset / 2),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column(Modifier.padding(top = markTop)) {
-                SessionMark(session, task, running, cutout = surfaces.floating, runningLabel = stringResource(Res.string.session_state_running), serverId = serverId)
-            }
-            Spacer(Modifier.width(metrics.controlInset))
-            Column(Modifier.weight(1f).padding(top = firstLine)) {
-                Text(session.shownTitle, style = typography.barTitle, color = colors.fg,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(meta, style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
-                // The mark's badge already draws the status; this line only names it.
-                if (task != null) Text(stringResource(Res.string.timeline_task_number, task.number.toInt()) + " · " + stringResource(taskStatusLabel(task.status)),
-                    style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
-            }
-            RiffetIconButton(onClick = { host?.dismiss?.invoke() }, modifier = Modifier.size(slot)) {
-                Icon(RiffetIcons.Close, stringResource(Res.string.pickers_close), Modifier.size(metrics.iconSize), tint = colors.fg3)
+        val canEditTaskStatus = task != null && onTaskStatus != null
+        var pickingTaskStatus by remember(session.id) { mutableStateOf(false) }
+        val page = pickingTaskStatus && canEditTaskStatus
+        PickerPages(page = page, depth = { if (it) 1 else 0 }) { showTaskStatus ->
+            if (showTaskStatus && task != null && onTaskStatus != null) {
+                TaskStatusPickerPage(
+                    task = task,
+                    onBack = { pickingTaskStatus = false },
+                    onSelect = { status ->
+                        act { if (status != task.status) onTaskStatus(status) }
+                    },
+                )
+            } else Column(Modifier.fillMaxWidth()) {
+                val running = session.state == SessionState.RUNNING || session.state == SessionState.STARTING || session.state == SessionState.CANCELLING
+                val archived = session.archivedAt != null
+                val pinned = session.pinnedAt != null
+                val meta = listOfNotNull(riffet.ui.agents.agentName(session.agent, serverId), projectName, relativeTimeAgo(activityAt(session), now)).joinToString(" · ")
+                // The sheet's header (mobile.md §2.5): the room the top corners take, then the object in the title's place,
+                // its first line level with close in the header's one slot.
+                val slot = metrics.barHeight - metrics.controlInset
+                val density = LocalDensity.current
+                val firstLine = with(density) { ((slot - typography.barTitle.lineHeight.toDp()) / 2).coerceAtLeast(0.dp) }
+                val markTop = ((slot - metrics.iconSlot) / 2).coerceAtLeast(0.dp)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = SheetInset, end = metrics.controlInset / 3, top = metrics.controlInset, bottom = metrics.controlInset / 2),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(Modifier.padding(top = markTop)) {
+                        SessionMark(session, task, running, cutout = surfaces.floating, runningLabel = stringResource(Res.string.session_state_running), serverId = serverId)
+                    }
+                    Spacer(Modifier.width(metrics.controlInset))
+                    Column(Modifier.weight(1f).padding(top = firstLine)) {
+                        Text(session.shownTitle, style = typography.barTitle, color = colors.fg,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(meta, style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
+                        // The mark's badge already draws the status; this line only names it.
+                        if (task != null) Text(stringResource(Res.string.timeline_task_number, task.number.toInt()) + " · " + stringResource(taskStatusLabel(task.status)),
+                            style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
+                    }
+                    RiffetIconButton(onClick = { host?.dismiss?.invoke() }, modifier = Modifier.size(slot)) {
+                        Icon(RiffetIcons.Close, stringResource(Res.string.pickers_close), Modifier.size(metrics.iconSize), tint = colors.fg3)
+                    }
+                }
+                if (task != null && onTaskStatus != null) {
+                    TaskStatusActionRow(task = task, onClick = { pickingTaskStatus = true })
+                }
+                SheetActionRow(stringResource(Res.string.session_rename), RiffetIcons.Pencil, onClick = { act(onRename) })
+                SheetActionRow(
+                    stringResource(if (pinned) Res.string.session_unpin else Res.string.session_pin),
+                    if (pinned) RiffetIcons.PinOff else RiffetIcons.Pin,
+                    onClick = { act { onPin(!pinned) } },
+                )
+                SheetActionRow(
+                    stringResource(if (archived) Res.string.session_restore else Res.string.session_archive),
+                    if (archived) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
+                    onClick = { act { onArchive(!archived) } },
+                )
+                if (onDelete != null) {
+                    Spacer(Modifier.height(metrics.menuGroupGap * 2))
+                    SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = deleteEnabled,
+                        onClick = { act(onDelete) })
+                }
+                Spacer(Modifier.height(metrics.controlInset / 2))
             }
         }
-        SheetActionRow(stringResource(Res.string.session_rename), RiffetIcons.Pencil, onClick = { act(onRename) })
-        SheetActionRow(
-            stringResource(if (pinned) Res.string.session_unpin else Res.string.session_pin),
-            if (pinned) RiffetIcons.PinOff else RiffetIcons.Pin,
-            onClick = { act { onPin(!pinned) } },
-        )
-        SheetActionRow(
-            stringResource(if (archived) Res.string.session_restore else Res.string.session_archive),
-            if (archived) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
-            onClick = { act { onArchive(!archived) } },
-        )
-        if (onDelete != null) {
-            Spacer(Modifier.height(metrics.menuGroupGap * 2))
-            SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = deleteEnabled,
-                onClick = { act(onDelete) })
-        }
-        Spacer(Modifier.height(metrics.controlInset / 2))
     }
 }

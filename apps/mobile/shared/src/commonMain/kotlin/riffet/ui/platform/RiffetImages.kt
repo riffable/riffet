@@ -218,7 +218,8 @@ private fun immutableResource(url: String): Boolean {
     val path = url.substring(prefix.length).substringBefore('?')
     val route = if (path.startsWith("servers/")) path.removePrefix("servers/").substringAfter('/', "") else path
     return route.startsWith("attachments/") || route.startsWith("owner/avatar/") ||
-        (route.endsWith("/avatar") && "?v=" in url) || (route.endsWith("/media") && "?snapshot=" in url)
+        (route.endsWith("/avatar") && "?v=" in url) || (route.endsWith("/media") && "?snapshot=" in url) ||
+        (route.startsWith("sessions/") && "/blobs/" in route)
 }
 
 @Composable

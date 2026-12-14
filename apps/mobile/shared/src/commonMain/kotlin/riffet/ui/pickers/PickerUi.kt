@@ -817,6 +817,8 @@ internal fun OptionRow(
     onClick: () -> Unit,
     description: String? = null,
     icon: ImageVector? = null,
+    /** Overrides [icon] when the leading slot draws a custom mark (such as a task status ring). */
+    leading: (@Composable () -> Unit)? = null,
     /** Overrides the icon tint; `Color.Unspecified` keeps a vector's own
      * fill (the Codex mark's gradient) instead of flattening it. */
     iconTint: Color? = null,
@@ -853,7 +855,7 @@ internal fun OptionRow(
     // The current value is marked by its check alone (mobile.md §1.1): a filled row reads as
     // pressed, and fill plus check says the same thing twice. Grouped styles set rows on the card.
     val grouped = style.components.lists.grouped
-    val action = style.components.sheets.actionSheet && !LocalPickerNavigationPanel.current && description.isNullOrBlank() && icon == null && trailing == null
+    val action = style.components.sheets.actionSheet && !LocalPickerNavigationPanel.current && description.isNullOrBlank() && icon == null && leading == null && trailing == null
     val surfaces = LocalRiffetSurfaces.current
     val labelColor = when {
         !enabled -> LocalRiffetSurfaces.current.disabledContent
@@ -891,12 +893,16 @@ internal fun OptionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (action) Spacer(Modifier.width(metrics.iconSlot + metrics.controlInset / 2))
-        if (icon != null) {
+        if (leading != null || icon != null) {
             // The mark's slot, then the text a control's inset on: with a 28 slot the text starts at 56.
             Box(Modifier.width(metrics.iconSlot), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null,
-                    tint = iconTint ?: if (!enabled) surfaces.disabledContent else tone ?: colors.fg2,
-                    modifier = Modifier.size(metrics.iconSize))
+                if (leading != null) {
+                    leading()
+                } else if (icon != null) {
+                    Icon(icon, contentDescription = null,
+                        tint = iconTint ?: if (!enabled) surfaces.disabledContent else tone ?: colors.fg2,
+                        modifier = Modifier.size(metrics.iconSize))
+                }
             }
             Spacer(Modifier.width(metrics.controlInset))
         }
@@ -962,6 +968,36 @@ internal fun SheetActionRow(
     enabled: Boolean = true,
     /** A second line for what the label alone does not say (where it runs, what it takes over); the row is then 60. */
     description: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val surfaces = LocalRiffetSurfaces.current
+    val tint = when {
+        !enabled -> surfaces.disabledContent
+        danger -> colors.danger
+        else -> colors.fg
+    }
+    SheetActionRow(
+        label = label,
+        leading = { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(metrics.iconSize)) },
+        onClick = onClick,
+        danger = danger,
+        enabled = enabled,
+        description = description,
+        trailing = trailing,
+    )
+}
+
+@Composable
+internal fun SheetActionRow(
+    label: String,
+    leading: @Composable () -> Unit,
+    onClick: () -> Unit,
+    danger: Boolean = false,
+    enabled: Boolean = true,
+    description: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -987,7 +1023,7 @@ internal fun SheetActionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(metrics.iconSlot), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(metrics.iconSize))
+            leading()
         }
         Spacer(Modifier.width(metrics.controlInset))
         Column(Modifier.weight(1f)) {
@@ -998,6 +1034,12 @@ internal fun SheetActionRow(
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = metrics.hairlineWidth * 2),
             )
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(metrics.controlInset))
+            CompositionLocalProvider(LocalContentColor provides (if (enabled) colors.fg3 else surfaces.disabledContent)) {
+                trailing()
+            }
         }
     }
 }

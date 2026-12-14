@@ -29,6 +29,9 @@ sealed interface SessionAction {
 
     data class Archive(val session: Session, val archived: Boolean) : SessionAction
 
+    /** Updates the task (`WorkItem`) linked to [session]. */
+    data class UpdateTaskStatus(val session: Session, val workItemId: String, val status: String) : SessionAction
+
     /** Asks for the deletion preview and confirmation; nothing is deleted yet. */
     data class Delete(val session: Session) : SessionAction
 }

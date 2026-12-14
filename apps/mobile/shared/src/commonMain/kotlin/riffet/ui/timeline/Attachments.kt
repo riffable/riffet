@@ -193,7 +193,11 @@ private fun AttachmentView(attachment: UserAttachment, tile: Boolean) {
 @Composable
 internal fun ImageRow(src: String) {
     val mimeType = src.substringAfter("data:", "").substringBefore(";").takeIf { it.startsWith("image/") }
-    val source = if (src.startsWith("/api/")) ImageSource.ServerPath(src) else ImageSource.DataUrl(src)
+    val source = when {
+        src.startsWith("/api/") -> ImageSource.ServerPath(src)
+        src.startsWith("http://", ignoreCase = true) || src.startsWith("https://", ignoreCase = true) -> ImageSource.Web(src)
+        else -> ImageSource.DataUrl(src)
+    }
     AttachmentImage(
         box = imageBox(tile = false, width = null, height = null),
         source = source,

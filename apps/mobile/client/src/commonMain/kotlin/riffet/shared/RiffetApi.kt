@@ -141,6 +141,11 @@ class RiffetApi(
     suspend fun workItemSummaries(): List<WorkItemSummary> =
         get("/api/work-items").decode<WorkItemSummaryList>().items
 
+    /** `PATCH /api/work-items/:id` with `{ status }`, returning the updated task summary. */
+    @Throws(Exception::class)
+    suspend fun updateWorkItemStatus(id: String, status: String): WorkItemSummary =
+        patch("/api/work-items/${id.enc()}", wireBody(WorkItemStatusPatch(status))).decode()
+
     /** `POST /api/pairing/code`, authenticated by the current device token. */
     @Throws(Exception::class)
     suspend fun pairingCode(name: String? = null): PairingCodeResponse =
@@ -385,6 +390,9 @@ internal const val FeaturesHeader = "X-Riffet-Features"
 
 @kotlinx.serialization.Serializable
 internal class WorkItemSummaryList(val items: List<WorkItemSummary> = emptyList())
+
+@kotlinx.serialization.Serializable
+internal class WorkItemStatusPatch(val status: String)
 
 @kotlinx.serialization.Serializable
 internal class ServersResponse(val servers: List<ServerInfo> = emptyList())

@@ -83,13 +83,17 @@ import riffet.ui.design.IconTile
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.TaskStatusIcon
 import riffet.ui.design.materialContentBackground
+import riffet.ui.design.taskStatusLabel
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.modelLabel
 import riffet.ui.pickers.optionLabelOf
 import riffet.ui.settings.PageBanner
 import riffet.ui.settings.SettingsActionRow
 import riffet.ui.settings.SettingsNoticeKind
+import riffet.ui.sessionlist.TaskStatusActionRow
+import riffet.ui.sessionlist.TaskStatusSheet
 import riffet.ui.sessionlist.activityAt
 import riffet.ui.sessionlist.relativeTimeAgo
 import riffet.ui.state.RiffetConnectionState
@@ -177,9 +181,12 @@ internal fun SessionDetailsPane(
     val terminalScope = rememberCoroutineScope()
     val snackbar = LocalRiffetSnackbar.current
     val resumeFailed = stringResource(Res.string.session_resume_failed)
+    val operationFailed = stringResource(Res.string.app_operation_failed)
     var openingTerminal by remember(current.id) { mutableStateOf(false) }
     var resumeOpen by remember(current.id) { mutableStateOf(false) }
     var moreOpen by remember(current.id) { mutableStateOf(false) }
+    var taskStatusOpen by remember(current.id) { mutableStateOf(false) }
+    var taskStatusBusy by remember(current.id) { mutableStateOf(false) }
     var deletingMember by remember(current.id) { mutableStateOf(false) }
     var showAll by remember(current.id) { mutableStateOf<WorkKind?>(null) }
     // Nothing left to list: fall back to the first level.
@@ -191,7 +198,9 @@ internal fun SessionDetailsPane(
     val modelName = detailModelLabel(detail, intended).takeIf { it.isNotBlank() }
     val approvalName = if (quickChat) null else detailApprovalLabel(detail, intended, stringResource(Res.string.pickers_approval_title))?.takeIf { it.isNotBlank() }
     val backendWire = current.agent ?: "cursor"
-    val agentServer = store.list.collectAsState().value.objectServers[current.id].orEmpty() // compose-pitfalls: allow mounted only while details pane is open
+    val listState = store.list.collectAsState().value // compose-pitfalls: allow mounted only while details pane is open
+    val agentServer = listState.objectServers[current.id].orEmpty()
+    val task = current.workItemId?.let { id -> listState.workItems?.firstOrNull { it.id == id } }
     val agentLabel = riffet.ui.agents.agentName(current.agent, agentServer)
     val running = current.state == SessionState.RUNNING || current.state == SessionState.STARTING || current.state == SessionState.CANCELLING
 
@@ -368,7 +377,18 @@ internal fun SessionDetailsPane(
                     val workspace = project?.takeIf { !quickChat && !inAssistant }
                     val tags = current.tags.takeIf { it.isNotEmpty() && !inAssistant }
                     val shownContext = context?.takeUnless { quickChat }
-                    if (workspace != null || approvalName != null || tags != null || shownContext != null) PaneSection(stringResource(Res.string.session_details)) {
+                    if (task != null || workspace != null || approvalName != null || tags != null || shownContext != null) PaneSection(stringResource(Res.string.session_details)) {
+                        task?.let { item ->
+                            PaneRow(
+                                title = stringResource(Res.string.timeline_task_number, item.number.toInt()),
+                                leading = {
+                                    TaskStatusIcon(item.status, running = false, size = metrics.iconSize, background = LocalRiffetSurfaces.current.card)
+                                },
+                                value = stringResource(taskStatusLabel(item.status)),
+                                enabled = api != null && !taskStatusBusy,
+                                onClick = { taskStatusOpen = true },
+                            )
+                        }
                         workspace?.let {
                             PaneRow(
                                 title = if (it.worktree != null) stringResource(Res.string.session_project_with_worktree, it.name) else it.name,
@@ -427,6 +447,9 @@ internal fun SessionDetailsPane(
             mark = { if (member != null) riffet.ui.team.MemberAvatar(member.member, SidePaneSheetMark.dp) else AgentGlyph(backendWire, SidePaneSheetMark.dp) },
             onDismiss = { moreOpen = false },
         ) { act ->
+            if (task != null && api != null) {
+                TaskStatusActionRow(task = task, enabled = !taskStatusBusy, onClick = { act { taskStatusOpen = true } })
+            }
             if (!inAssistant) {
                 val pinned = current.pinnedAt != null
                 SheetActionRow(stringResource(if (pinned) Res.string.details_unpin else Res.string.details_pin),
@@ -451,6 +474,28 @@ internal fun SessionDetailsPane(
                 SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = !deleteBusy, onClick = { act(onDelete) })
             }
         }
+    }
+    if (taskStatusOpen && task != null) {
+        TaskStatusSheet(
+            task = task,
+            onDismiss = { taskStatusOpen = false },
+            onSelect = { nextStatus ->
+                if (nextStatus != task.status && !taskStatusBusy) {
+                    taskStatusBusy = true
+                    terminalScope.launch {
+                        try {
+                            store.updateWorkItemStatus(task.id, nextStatus)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Throwable) {
+                            snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: operationFailed)
+                        } finally {
+                            taskStatusBusy = false
+                        }
+                    }
+                }
+            },
+        )
     }
     if (member != null) riffet.ui.team.MemberDeleteDialog(member, deletingMember) { deletingMember = false }
     if (resumeOpen && api != null) TerminalResumeDialog(api = api, sessionId = current.id, onDismiss = { resumeOpen = false })

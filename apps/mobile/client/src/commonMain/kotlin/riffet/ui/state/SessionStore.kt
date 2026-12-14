@@ -647,6 +647,11 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun updateSession(id: String, body: SessionUpdate): Session = lists.updateSession(id, body)
 
+    /** Writes a task's status (`PATCH /api/work-items/:id`) and folds the server's copy into the list. */
+    @Throws(Exception::class)
+    suspend fun updateWorkItemStatus(id: String, status: String): riffet.contracts.WorkItemSummary =
+        lists.updateWorkItemStatus(id, status)
+
     /** Folds a server-returned [Session] into the list and the open session. */
     fun applySession(session: Session) = lists.applySession(session)
 

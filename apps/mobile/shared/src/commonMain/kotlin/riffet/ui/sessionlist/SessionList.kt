@@ -82,9 +82,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Brush
-import riffet.ui.design.SidePaneFadeTop
-import riffet.ui.design.SidePaneFadeBottom
 import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.pickerAnchor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -474,6 +471,7 @@ fun SessionList(
     // so its rows name their agent instead; everywhere else a row names its project.
     val sessionRows: LazyListScope.(List<Session>, String?) -> Unit = { sessions, group ->
         items(sessions, key = { session -> session.id }, contentType = { ITEM_SESSION }) { session ->
+            val sessionTask = session.workItemId?.let { workItemsById[it] }
             SessionRow(
                 session = session,
                 selected = session.id == selectedSessionId,
@@ -481,13 +479,14 @@ fun SessionList(
                 showProject = group == null,
                 serverBadge = serverBadgeFor(session.id, list),
                 serverId = list.objectServers[session.id].orEmpty(),
-                task = session.workItemId?.let { workItemsById[it] },
+                task = sessionTask,
                 now = now,
                 modifier = listItemMotion(),
                 onOpen = { onSelectSession(session) },
                 onPin = { pinned -> onSessionAction(SessionAction.Pin(session, pinned)) },
                 onRename = { renameTargetId = session.id },
                 onArchive = { archived -> onSessionAction(SessionAction.Archive(session, archived)) },
+                onTaskStatus = sessionTask?.let { item -> { status -> onSessionAction(SessionAction.UpdateTaskStatus(session, item.id, status)) } },
                 onDelete = if (list.canDeleteSessions) ({ onSessionAction(SessionAction.Delete(session)) }) else null,
                 deleteEnabled = deletingId == null,
                 compact = sidebar,
@@ -792,15 +791,8 @@ fun SessionList(
     }
 
     if (sidebar) {
-        val background = LocalRiffetSurfaces.current.page
         Box(modifier.fillMaxSize()) {
             body(PaddingValues())
-            Box(Modifier.fillMaxWidth().height(SidePaneFadeTop.dp).align(Alignment.TopCenter)
-                .graphicsLayer { alpha = if (listState.canScrollBackward) 1f else 0f }
-                .background(Brush.verticalGradient(listOf(background, background.copy(alpha = 0f)))))
-            Box(Modifier.fillMaxWidth().height(SidePaneFadeBottom.dp).align(Alignment.BottomCenter)
-                .graphicsLayer { alpha = if (listState.canScrollForward) 1f else 0f }
-                .background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background))))
         }
     } else riffet.ui.page.RiffetPageScaffold(
         modifier = modifier,
@@ -1221,6 +1213,8 @@ internal fun SessionRow(
     onPin: (Boolean) -> Unit,
     onRename: () -> Unit,
     onArchive: (Boolean) -> Unit,
+    /** Updates the linked task's status; null when the session has no task. */
+    onTaskStatus: ((String) -> Unit)? = null,
     /** Opens the delete confirmation; null when the server cannot delete. */
     onDelete: (() -> Unit)? = null,
     deleteEnabled: Boolean = true,
@@ -1385,6 +1379,7 @@ internal fun SessionRow(
             onRename = onRename,
             onPin = onPin,
             onArchive = onArchive,
+            onTaskStatus = onTaskStatus,
             onDelete = onDelete,
             deleteEnabled = deleteEnabled,
         )

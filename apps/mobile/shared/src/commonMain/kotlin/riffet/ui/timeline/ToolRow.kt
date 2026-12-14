@@ -568,6 +568,24 @@ internal fun ToolIcon(icon: ImageVector, tint: Color = TimelineTheme.colors.fg4)
     Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
 }
 
+/** Classify a tool image into the right [ImageSource]: session blobs travel as relative `/api/...` paths in [dataUrl]. */
+internal fun toolImageSource(
+    snapshotPath: String?,
+    path: String?,
+    dataUrl: String?,
+    projectId: String?,
+): ImageSource? = when {
+    snapshotPath != null -> ImageSource.ServerPath(snapshotPath)
+    path != null && projectId != null -> ImageSource.ProjectFile(projectId, path)
+    dataUrl != null -> when {
+        dataUrl.startsWith("/api/") -> ImageSource.ServerPath(dataUrl)
+        dataUrl.startsWith("data:", ignoreCase = true) -> ImageSource.DataUrl(dataUrl)
+        dataUrl.startsWith("http://", ignoreCase = true) || dataUrl.startsWith("https://", ignoreCase = true) -> ImageSource.Web(dataUrl)
+        else -> ImageSource.DataUrl(dataUrl)
+    }
+    else -> null
+}
+
 /**
  * The web's `ToolImage`: a transcript snapshot, file path, or small inline image. A path outside a
  * project, or bytes left out upstream for size, get a one-line note instead.
@@ -586,12 +604,7 @@ private fun ToolImage(content: JsonObject, root: String?, sessionId: String, max
     val path = image.path
     val dataUrl = image.dataUrl
     val snapshotPath = image.snapshotPath(sessionId)
-    val source = when {
-        snapshotPath != null -> ImageSource.ServerPath(snapshotPath)
-        path != null && files != null -> ImageSource.ProjectFile(files.projectId, path)
-        dataUrl != null -> ImageSource.DataUrl(dataUrl)
-        else -> null
-    }
+    val source = toolImageSource(snapshotPath, path, dataUrl, files?.projectId)
     if (source != null) {
         FlexibleImage(
             source = source,

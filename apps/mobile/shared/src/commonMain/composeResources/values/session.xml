@@ -112,6 +112,7 @@
     <string name="session_state_interrupted">已中断</string>
     <string name="session_state_idle">空闲</string>
     <string name="task_status_done">完成</string>
+    <string name="session_task_status">任务状态</string>
     <string name="session_running_for">运行 %1$s</string>
     <string name="session_running_just_started">刚开始</string>
 

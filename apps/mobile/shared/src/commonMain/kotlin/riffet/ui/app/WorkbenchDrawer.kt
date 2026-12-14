@@ -55,9 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,8 +101,6 @@ import riffet.ui.design.GroupRow
 import riffet.ui.design.IconTile
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
-import riffet.ui.design.SidePaneFadeBottom
-import riffet.ui.design.SidePaneFadeTop
 import riffet.ui.design.SidePaneFootTop
 import riffet.ui.design.SidePaneRecentProjects
 import riffet.ui.design.SidePaneServerDot
@@ -174,7 +170,6 @@ internal fun WorkbenchDrawer(
     tabletSettings: (() -> Unit)? = null,
     tabletContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
-    val page = LocalRiffetSurfaces.current.page
     val topInset = LocalPaneTopInset.current
     // Not saveable: a reopened drawer starts at the top, not at an offset saved against content that arrives later.
     val scroll = remember { ScrollState(0) }
@@ -225,21 +220,12 @@ internal fun WorkbenchDrawer(
             linkedPeers = linkedPeers,
             linkedStatus = linkedStatus,
         )
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-                Spacer(Modifier.height(SidePaneTilesTop.dp))
-                if (api != null) Favorites(api, onFavorite)
-                if (figures != null) Usage(figures, onStats)
-                if (store != null) RecentProjects(store, onProject)
-                PaneEnd()
-            }
-            // The scrolling middle fades cleanly into the uniform panel surface at whichever edge has more to show. No line.
-            Box(Modifier.fillMaxWidth().height(SidePaneFadeTop.dp).align(Alignment.TopCenter)
-                .graphicsLayer { alpha = (scroll.value / SidePaneFadeTop.dp.toPx()).coerceIn(0f, 1f) }
-                .background(Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)))))
-            Box(Modifier.fillMaxWidth().height(SidePaneFadeBottom.dp).align(Alignment.BottomCenter)
-                .graphicsLayer { alpha = ((scroll.maxValue - scroll.value) / SidePaneFadeBottom.dp.toPx()).coerceIn(0f, 1f) }
-                .background(Brush.verticalGradient(listOf(page.copy(alpha = 0f), page))))
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)) {
+            Spacer(Modifier.height(SidePaneTilesTop.dp))
+            if (api != null) Favorites(api, onFavorite)
+            if (figures != null) Usage(figures, onStats)
+            if (store != null) RecentProjects(store, onProject)
+            PaneEnd()
         }
         val downloads = downloadsSupported
         if (downloads || api != null) Group(Modifier.padding(top = SidePaneFootTop.dp, bottom = GroupInset)) {

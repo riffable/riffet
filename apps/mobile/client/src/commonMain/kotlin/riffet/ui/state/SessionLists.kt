@@ -950,6 +950,24 @@ internal class SessionLists(
         return updated
     }
 
+    suspend fun updateWorkItemStatus(id: String, status: String): WorkItemSummary {
+        val updated = withContext(background) { api.updateWorkItemStatus(id, status) }
+        if (!unauthenticated.value) applyWorkItem(updated)
+        return updated
+    }
+
+    private fun applyWorkItem(updated: WorkItemSummary) {
+        workItemReads++
+        workItemApplied = workItemReads
+        val current = entryWorkItems
+        entryWorkItems = when {
+            current == null -> listOf(updated)
+            current.any { it.id == updated.id } -> current.map { if (it.id == updated.id) updated else it }
+            else -> current + updated
+        }
+        publishMerged(localChange = true)
+    }
+
     fun applySession(session: Session, serverId: String? = null, localChange: Boolean = false) {
         val owner = serverId?.takeIf { it.isNotEmpty() }
             ?: api.locator.serverOf(session.id)

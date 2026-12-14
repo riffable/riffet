@@ -369,6 +369,7 @@ internal fun Workbench(
                             is SessionAction.Pin -> store.updateSession(action.session.id, SessionUpdate(pinned = action.pinned))
                             is SessionAction.Rename -> store.updateSession(action.session.id, SessionUpdate(title = action.title))
                             is SessionAction.Archive -> store.updateSession(action.session.id, SessionUpdate(archived = action.archived))
+                            is SessionAction.UpdateTaskStatus -> store.updateWorkItemStatus(action.workItemId, action.status)
                             is SessionAction.Delete -> deletion.request(action.session)
                         }
                     } catch (cancellation: CancellationException) {
