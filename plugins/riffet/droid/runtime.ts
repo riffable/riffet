@@ -1,11 +1,11 @@
 import type { AgentControlMessage, AgentDispatchBinding, AgentHost, AgentProfile, AgentProjectView, AgentRunRef, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { NativeContext, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRunConfig, NativeRunInput, NativeStatus } from '@contracts';
 import {
-  ActivityLedger, AppError, childHasExited, firstHumanMessage, firstMessageTitlePatch, providerTitlePatch,
+  ActivityLedger, AppError, inputAttachment, materializeAttachment, childHasExited, firstHumanMessage, firstMessageTitlePatch, providerTitlePatch,
   redactProviderError, stopProcessGroup, waitForExit, withActivity,
 } from '@riffet/plugin-api/kit';
 import { droidUserEventId, projectDroidMessage, projectDroidTurnEnd, type DroidAttachmentInfo } from './events.js';
@@ -451,21 +451,17 @@ export class DroidRuntime {
     const images: Array<{ type: 'base64'; data: string; mediaType: string }> = [];
     const attachments: DroidAttachmentInfo[] = [];
     for (const id of input.attachmentIds) {
-      const { attachment, data } = await this.host.readAttachment(id);
+      const { attachment, data } = await inputAttachment(this.host, id, file => IMAGE_MEDIA_TYPES.has(file.mimeType.toLowerCase()) && file.size <= MAX_INLINE_IMAGE_BYTES);
       attachments.push({
         id: attachment.id, name: attachment.name, mimeType: attachment.mimeType,
         ...(attachment.width !== undefined ? { width: attachment.width } : {}),
         ...(attachment.height !== undefined ? { height: attachment.height } : {}),
       });
-      if (IMAGE_MEDIA_TYPES.has(attachment.mimeType.toLowerCase()) && data.length <= MAX_INLINE_IMAGE_BYTES) {
-        images.push({ type: 'base64', data: Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64'), mediaType: attachment.mimeType.toLowerCase() });
+      if (data && IMAGE_MEDIA_TYPES.has(attachment.mimeType.toLowerCase()) && data.length <= MAX_INLINE_IMAGE_BYTES) {
+        images.push({ type: 'base64', data: data.toString('base64'), mediaType: attachment.mimeType.toLowerCase() });
         continue;
       }
-      const directory = join(tmpdir(), 'riffet-attachments', attachment.id);
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const target = join(directory, basename(attachment.name) || 'attachment');
-      await writeFile(target, data, { mode: 0o600 });
-      extras.push(target);
+      extras.push(await materializeAttachment(attachment, data));
     }
     return { text: [input.text, ...(extras.length ? ['', ...extras] : [])].join('\n'), images, attachments };
   }

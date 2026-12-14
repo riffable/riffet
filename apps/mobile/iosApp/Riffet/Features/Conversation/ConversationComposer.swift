@@ -91,9 +91,9 @@ struct ConversationComposer: View {
         }.padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 6)
         .riffetAnimation(RiffetMotion.spatial, value: expanded)
         // No 完成 bar over the keyboard: dragging the transcript down puts it away (`keyboardDismissMode`).
-        .sheet(isPresented: $files) { DocumentAttachmentPicker { picked($0); files = false } }
-        .sheet(isPresented: $photos) { PhotoAttachmentPicker { picked($0); photos = false } }
-        .attachmentDrop(enabled: !archived && !draft.uploading, picked)
+        .sheet(isPresented: $files) { DocumentAttachmentPicker(allowLargeFiles: !quickChat) { [picked] in picked($0); files = false } }
+        .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: !quickChat) { [picked] in picked($0); photos = false } }
+        .attachmentDrop(enabled: !archived && !draft.uploading, allowLargeFiles: !quickChat, picked)
         .sheet(isPresented: $expandedEditor) {
             NavigationStack {
                 TextEditor(text: $draft.text).modifier(ConversationReadingFont()).padding(12).scrollContentBackground(.hidden)
@@ -122,7 +122,7 @@ struct ConversationComposer: View {
         .onChange(of: scenePhase) { _, phase in
             voice.scenePhaseChanged(phase)
         }
-        .onDisappear { voice.teardown() }
+        .onDisappear { draft.cancelUploads(); voice.teardown() }
     }
     private var voiceToggle: some View {
         ComposerVoiceToggle(voice: voice, keyboard: { Task { focused = true } }) { toolGlyph($0) }
@@ -288,7 +288,7 @@ struct ConversationComposer: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(draft.pendingFiles) { file in
-                        Menu { Button("重试上传") { Task { await draft.retry(workbench: workbench, projectID: session.projectId) } }; Button("移除", role: .destructive) { draft.removePending(file.id) } } label: { Label(file.name, systemImage: draft.uploading ? "arrow.up.doc" : "exclamationmark.circle").lineLimit(1).riffetFont(.caption).padding(8).background(palette.press, in: Capsule()) }
+                        PendingAttachmentChip(file: file, draft: draft, workbench: workbench, projectID: session.projectId)
                     }
                     ForEach(Array(draft.references.enumerated()), id: \.offset) { _, reference in
                         HStack(spacing: 4) {
@@ -312,11 +312,8 @@ struct ConversationComposer: View {
             }.scrollIndicators(.hidden)
         }
     }
-    private func picked(_ result: Result<[ImportedAttachment], Error>) {
-        switch result {
-        case let .success(files): Task { await draft.add(files: files, workbench: workbench, projectID: session.projectId) }
-        case let .failure(error): draft.error = error.riffetMessage
-        }
+    private var picked: (Result<[ImportedAttachment], Error>) -> Void {
+        draft.attachmentReceiver(workbench: workbench, projectID: session.projectId)
     }
     private func send(interrupt: Bool, enqueue: Bool = false) {
         guard acceptsMessages else { return }
@@ -460,6 +457,39 @@ private struct TerminalHoldBar: View {
                 if !force, let http = ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException), http.code == "TERMINAL_STILL_RUNNING" { confirming = true }
                 else { self.error = error.riffetMessage }
             }
+        }
+    }
+}
+
+/// Pending files share the same menu on the conversation and new-task composers.
+struct PendingAttachmentChip: View {
+    let file: ImportedAttachment
+    let draft: MessageDraft
+    let workbench: Workbench
+    let projectID: String?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let active = draft.activeFile == file.id
+        Menu {
+            if !draft.uploading, let projectID {
+                Button(String(localized: "重试上传", bundle: .riffet)) {
+                    Task { await draft.retry(file, workbench: workbench, projectID: projectID) }
+                }
+            }
+            Button(String(localized: "移除", bundle: .riffet), role: .destructive) { draft.removePending(file.id) }
+        } label: {
+            HStack {
+                Label(file.name, systemImage: draft.uploading ? "arrow.up.doc" : "exclamationmark.circle").lineLimit(1)
+                if active, file.byteCount > 0, !file.mimeType.hasPrefix("image/") {
+                    Text(Double(draft.progress.sent) / Double(file.byteCount), format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit().fixedSize()
+                }
+            }
+            .riffetFont(.caption).foregroundStyle(draft.uploading ? palette.fg : palette.danger)
+            .padding(.horizontal, RiffetMetrics.groupInset)
+            .frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
+            .background { Capsule().fill(palette.press).frame(height: RiffetMetrics.chipHeight - 4) }
         }
     }
 }

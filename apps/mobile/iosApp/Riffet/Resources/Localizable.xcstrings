@@ -11044,6 +11044,16 @@
         }
       }
     },
+    "附件超过 1 GiB，请选择较小的文件。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The attachment exceeds 1 GiB. Choose a smaller file."
+          }
+        }
+      }
+    },
     "附件超过 24 MiB，请选择较小的文件。" : {
       "localizations" : {
         "en" : {

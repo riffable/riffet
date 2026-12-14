@@ -14,14 +14,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import riffet.contracts.FILE_BUDGET_ATTACHMENT_BYTES
 import riffet.shared.R
 import riffet.shared.AppLanguages
 import riffet.shared.RiffetAndroid
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import riffet.ui.design.LocalInterfaceStyle
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -37,7 +43,27 @@ import kotlin.math.roundToInt
  * server's limit, so the image is sampled during decode and re-encoded at [MAX_UPLOAD_EDGE].
  */
 @Composable
-actual fun rememberAttachmentPicker(onError: (String) -> Unit, onPicked: (List<PickedAttachment>) -> Unit): AttachmentPicker {
+actual fun rememberAttachmentPicker(onError: (String) -> Unit, onPicked: (List<PickedAttachment>) -> Unit): AttachmentPicker =
+    rememberPicker(onError, onPicked, ActivityResultContracts.PickVisualMedia.ImageOnly) { context, uri ->
+        readPickedAttachment(context, uri)
+    }
+
+@Composable
+internal actual fun rememberChatPicker(onError: (String) -> Unit, onPicked: (List<ChatPick>) -> Unit): AttachmentPicker {
+    val chipSize = LocalInterfaceStyle.current.metrics.iconSize
+    val edge = with(LocalDensity.current) { chipSize.roundToPx().coerceAtLeast(1) }
+    return rememberPicker(onError, onPicked, ActivityResultContracts.PickVisualMedia.ImageAndVideo) { context, uri ->
+        chatPick(context, uri, edge)
+    }
+}
+
+@Composable
+private fun <T> rememberPicker(
+    onError: (String) -> Unit,
+    onPicked: (List<T>) -> Unit,
+    mediaType: ActivityResultContracts.PickVisualMedia.VisualMediaType,
+    read: suspend (Context, Uri) -> T,
+): AttachmentPicker {
     val context = RiffetAndroid.requireContext()
     val scope = rememberCoroutineScope()
     val latest = rememberUpdatedState(onPicked)
@@ -51,7 +77,7 @@ actual fun rememberAttachmentPicker(onError: (String) -> Unit, onPicked: (List<P
         scope.launch {
             try {
                 // Refuse the whole selection if a single file is unreadable or over the limit.
-                val picked = withContext(Dispatchers.IO) { uris.map { readPickedAttachment(context, it) } }
+                val picked = withContext(Dispatchers.IO) { uris.map { read(context, it) } }
                 latest.value(picked)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -71,9 +97,78 @@ actual fun rememberAttachmentPicker(onError: (String) -> Unit, onPicked: (List<P
                 arrayOf("*/*"),
             )
 
-            override fun launchMedia() = media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            override fun launchMedia() = media.launch(PickVisualMediaRequest(mediaType))
         }
     }
+}
+
+private val mimePattern = Regex("^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$")
+
+private fun mimeType(context: Context, uri: Uri): String {
+    val type = context.contentResolver.getType(uri).orEmpty().substringBefore(';').trim().lowercase()
+    return type.takeIf(mimePattern::matches) ?: "application/octet-stream"
+}
+
+private suspend fun chatPick(context: Context, uri: Uri, thumbnailEdge: Int): ChatPick {
+    val resolver = context.contentResolver
+    val type = mimeType(context, uri)
+    val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+    val metadata = resolver.query(uri, columns, null, null, null)?.use { cursor ->
+        if (!cursor.moveToFirst()) return@use null
+        val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+        (if (name >= 0) cursor.getString(name) else null) to
+            (if (size >= 0 && !cursor.isNull(size)) cursor.getLong(size).takeIf { it >= 0 } else null)
+    }
+    val name = metadata?.first ?: "attachment"
+    val size = metadata?.second
+    val image = type.startsWith("image/")
+    val limit = if (image) MAX_ATTACHMENT_BYTES.toLong() else FILE_BUDGET_ATTACHMENT_BYTES
+    fun checkSize(size: Long) {
+        require(size <= limit) {
+            val message = if (image) R.string.host_attachment_too_large else R.string.host_file_too_large
+            AppLanguages.localize(context).getString(message, name)
+        }
+    }
+    if (size != null) checkSize(size)
+    if (image) return ChatPick.Image(name) { readPickedAttachment(context, uri, name, type, thumbnailEdge) }
+    // Cloud providers can omit SIZE. Count a bounded stream without making a private copy.
+    val length = size?.takeIf { it > 0 } ?: requireNotNull(resolver.openInputStream(uri)).use { input ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            checkSize(total)
+        }
+        total
+    }
+    return ChatPick.File(name, length) { UriReader(context, uri, name, type, length) }
+}
+
+/** Reopen only on a new attempt. A provider may return a pipe that cannot seek. */
+private class UriReader(
+    context: Context,
+    uri: Uri,
+    override val name: String,
+    override val mimeType: String,
+    override val size: Long,
+) : ChatPick.Reader {
+    private val input = DataInputStream(requireNotNull(context.contentResolver.openInputStream(uri)))
+    private var position = 0L
+
+    override fun readChunk(offset: Long, count: Int): ByteArray {
+        check(offset == position)
+        val bytes = ByteArray(count)
+        input.readFully(bytes)
+        position += count
+        if (position == size) check(input.read() == -1)
+        return bytes
+    }
+
+    override fun close() = input.close()
 }
 
 private class PreparedImage(
@@ -81,18 +176,18 @@ private class PreparedImage(
     val mimeType: String,
     val width: Int,
     val height: Int,
-    val thumbnail: ImageBitmap,
+    val thumbnail: ImageBitmap?,
 )
 
-/**
- * Reads one Uri into the same prepared attachment the picker produces, including the image
- * downscale. The quick chat entry uses it for an `ACTION_SEND` image.
- */
-fun readPickedAttachment(context: Context, uri: Uri): PickedAttachment {
+/** Only images and terminal paste retain the bounded inline representation. */
+private fun readPickedAttachment(
+    context: Context,
+    uri: Uri,
+    name: String = displayName(context, uri) ?: "attachment",
+    mimeType: String = mimeType(context, uri),
+    thumbnailEdge: Int? = null,
+): PickedAttachment {
     val resolver = context.contentResolver
-    val declaredType = (resolver.getType(uri) ?: "").substringBefore(';').trim().lowercase()
-    val mimeType = declaredType.takeIf { Regex("^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$").matches(it) } ?: "application/octet-stream"
-    val name = displayName(context, uri) ?: "attachment"
     val raw = resolver.openInputStream(uri)?.use { input ->
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
@@ -109,7 +204,7 @@ fun readPickedAttachment(context: Context, uri: Uri): PickedAttachment {
         output.toByteArray()
     } ?: throw IllegalArgumentException(AppLanguages.localize(context).getString(R.string.host_attachment_unreadable, name))
     if (mimeType.startsWith("image/")) {
-        downscaleImage(raw, mimeType)?.let { prepared ->
+        downscaleImage(raw, mimeType, thumbnailEdge)?.let { prepared ->
             return PickedAttachment(
                 name = name,
                 mimeType = prepared.mimeType,
@@ -134,7 +229,7 @@ private fun displayName(context: Context, uri: Uri): String? = runCatching {
  * to [MAX_UPLOAD_EDGE], and re-encode. Returns null when the bytes are not a decodable bitmap, in
  * which case the caller keeps the original file.
  */
-private fun downscaleImage(raw: ByteArray, mimeType: String): PreparedImage? {
+private fun downscaleImage(raw: ByteArray, mimeType: String, thumbnailEdge: Int?): PreparedImage? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
     val sourceWidth = bounds.outWidth
@@ -149,17 +244,17 @@ private fun downscaleImage(raw: ByteArray, mimeType: String): PreparedImage? {
     }.getOrNull() ?: return null
 
     val longEdge = max(decoded.width, decoded.height)
-    val scaled = if (longEdge > MAX_UPLOAD_EDGE) {
-        val ratio = MAX_UPLOAD_EDGE.toFloat() / longEdge
-        Bitmap.createScaledBitmap(
+    fun fit(edge: Int): Bitmap {
+        if (longEdge <= edge) return decoded
+        val ratio = edge.toFloat() / longEdge
+        return Bitmap.createScaledBitmap(
             decoded,
             (decoded.width * ratio).roundToInt().coerceAtLeast(1),
             (decoded.height * ratio).roundToInt().coerceAtLeast(1),
             true,
         )
-    } else {
-        decoded
     }
+    val scaled = fit(MAX_UPLOAD_EDGE)
 
     val output = ByteArrayOutputStream()
     // PNG keeps transparency for screenshots; everything else becomes JPEG, which is where the
@@ -171,7 +266,8 @@ private fun downscaleImage(raw: ByteArray, mimeType: String): PreparedImage? {
         mimeType = if (format == Bitmap.CompressFormat.PNG) "image/png" else "image/jpeg",
         width = scaled.width,
         height = scaled.height,
-        thumbnail = scaled.asImageBitmap(),
+        // Only the small composer chip uses these pixels. Keep a batch of thumbnails bounded.
+        thumbnail = thumbnailEdge?.let { fit(it).asImageBitmap() },
     )
 }
 

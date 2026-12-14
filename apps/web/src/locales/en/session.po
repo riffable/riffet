@@ -370,6 +370,7 @@ msgstr "Context length"
 msgid "上传中"
 msgstr "Uploading"
 
+#: src/app/session/Composer.tsx
 #: src/app/session/ComposerAttachments.tsx
 #: src/app/session/useComposerUploads.ts
 msgid "上传失败"
@@ -779,7 +780,7 @@ msgstr "Matched {0}"
 msgid "协作"
 msgstr "Collaboration"
 
-#. placeholder {0}: formatBytes(MAX_ATTACHMENT_BYTES)
+#. placeholder {0}: formatBytes(max)
 #. placeholder {1}: file.name
 #: src/app/session/composerAttachmentIntake.ts
 msgid "单个附件最大 {0}：{1} 超了"
@@ -866,6 +867,11 @@ msgstr "Cancel"
 msgctxt "session-cancel-action"
 msgid "取消"
 msgstr "Cancel"
+
+#. placeholder {0}: upload.name
+#: src/app/session/ComposerAttachments.tsx
+msgid "取消上传 {0}"
+msgstr "Cancel upload of {0}"
 
 #: src/app/session/marks.tsx
 msgid "取消收藏"

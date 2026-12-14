@@ -40,6 +40,7 @@ import { HttpError } from './errors';
 import { newId } from './utils';
 import { currentServer, locate, serverOfObject, serverPath, withServer } from './server-routing';
 import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures, workbenchPost } from './api/transport';
+import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
 import { isSteerEntry, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry, type NativeSessionCreateInput, type NativeSteerInput } from './api/native-outbox';
 
@@ -405,11 +406,12 @@ export const api = {
   openInEditor: (projectId: string, path: string, line?: number) => request<void>(`/api/projects/${encodeURIComponent(projectId)}/open`, json('POST', { path, ...(line === undefined ? {} : { line }) })),
   revealInFinder: (projectId: string, path: string) => request<{ opened: true }>(`/api/projects/${encodeURIComponent(projectId)}/reveal`, json('POST', { path })),
   finderSupport: (projectId: string) => request<{ supported: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/reveal`),
-  upload: (projectId: string, body: { name: string; mimeType: string; dataBase64: string; width?: number; height?: number }, signal?: AbortSignal) => {
-    // An attachment lives where it was uploaded; later reads of it go there too.
+  upload: (projectId: string, body: Upload, signal?: AbortSignal) => {
+    // Capture apiFor's synchronous scope before awaiting the first request, including for cleanup.
     const server = currentServer() ?? serverOfObject(projectId);
-    return request<Attachment>(projectId ? `/api/projects/${encodeURIComponent(projectId)}/attachments` : '/api/attachments', { ...json('POST', body), ...(signal ? { signal } : {}) })
-      .then((attachment) => { locate([attachment.id], server); return attachment; });
+    const path = serverPath(projectId ? `/api/projects/${encodeURIComponent(projectId)}/attachments` : '/api/attachments', server);
+    const result = 'file' in body ? uploadChunks(path, body, signal) : request<Attachment>(path, { ...json('POST', body), signal });
+    return result.then((attachment) => { locate([attachment.id], server); return attachment; });
   },
   attachmentMetadata: (id: string, ownerId?: string, signal?: AbortSignal) => located(id, ownerId, request<Attachment>(`${attachmentPath(id, ownerId)}/metadata`, { signal })),
   attachment: (id: string, ownerId?: string) => located(id, ownerId, request<Attachment>(attachmentPath(id, ownerId))),

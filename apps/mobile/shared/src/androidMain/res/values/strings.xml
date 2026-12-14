@@ -8,6 +8,7 @@
     <string name="host_attachment_batch_limit">一条消息最多 %1$d 个附件，这一批没有添加</string>
     <string name="host_attachment_read_failed">无法读取附件，这一批没有添加</string>
     <string name="host_attachment_too_large">「%1$s」超过 24 MiB，这一批没有添加</string>
+    <string name="host_file_too_large">「%1$s」超过 1 GiB，这一批没有添加</string>
     <string name="host_attachment_unreadable">无法读取「%1$s」，这一批没有添加</string>
 
     <!-- InstallDownloadActivity -->

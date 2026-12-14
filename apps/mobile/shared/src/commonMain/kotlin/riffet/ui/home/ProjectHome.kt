@@ -127,9 +127,8 @@ import riffet.shared.ToolGroups
 import riffet.shared.RiffetApi
 import riffet.shared.sessionReference
 import riffet.ui.composer.ComposerCard
-import riffet.ui.composer.AttachmentIntakeError
-import riffet.ui.composer.attachmentIntakeError
-import riffet.ui.composer.rememberAttachmentPicker
+import riffet.ui.composer.rememberComposerUploads
+import riffet.ui.composer.MAX_ATTACHMENT_BYTES
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.ApprovalPickerPage
 import riffet.ui.pickers.ModePickerPage
@@ -177,15 +176,12 @@ import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.pickers_catalog_failed
 import riffet_mobile.shared.generated.resources.pickers_retry
-import riffet_mobile.shared.generated.resources.composer_attachment_too_large
-import riffet_mobile.shared.generated.resources.composer_attachments_limit
 import riffet_mobile.shared.generated.resources.app_operation_failed
 import riffet_mobile.shared.generated.resources.composer_placeholder_online
+import riffet_mobile.shared.generated.resources.composer_chat_attachment_limit
 import riffet_mobile.shared.generated.resources.pickers_approval_title
 import riffet_mobile.shared.generated.resources.pickers_tools_title
 import riffet_mobile.shared.generated.resources.session_add_directory
-import riffet_mobile.shared.generated.resources.session_attachment_upload_failed
-import riffet_mobile.shared.generated.resources.session_attachment_uploading
 import riffet_mobile.shared.generated.resources.session_cannot_use_directory
 import riffet_mobile.shared.generated.resources.session_catalog_read_failed
 import riffet_mobile.shared.generated.resources.session_create_session_failed
@@ -666,7 +662,6 @@ private fun HomeContent(
         composerFocus.requestFocus()
     }
     var thumbnails by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
-    var uploading by remember { mutableStateOf(false) }
     val creationScope = LocalCreationScope.current ?: scope
     var creating by draft.creating
     var creationError by draft.creationError
@@ -751,41 +746,16 @@ private fun HomeContent(
         if (catalogReady) config.loadSlash(target?.id, activeServerId)
     }
 
-    val attachmentUploadingNotice = stringResource(Res.string.session_attachment_uploading)
-    val picker = rememberAttachmentPicker(onError = { error = it }) { picked ->
-        if (picked.isEmpty()) return@rememberAttachmentPicker
-        if (uploading) { error = attachmentUploadingNotice; return@rememberAttachmentPicker }
-        attachmentIntakeError(picked, attachments.size)?.let { failure ->
-            scope.launch {
-                error = when (failure) {
-                    is AttachmentIntakeError.TooMany -> getString(Res.string.composer_attachments_limit, failure.limit)
-                    is AttachmentIntakeError.TooLarge -> getString(Res.string.composer_attachment_too_large, failure.name)
-                }
-            }
-            return@rememberAttachmentPicker
-        }
-        val canAttachNow = target != null || (projectless && activeServerId.isEmpty())
-        if (!canAttachNow) return@rememberAttachmentPicker
-        val uploadProject = target?.id
-        scope.launch {
-            uploading = true
-            error = null
-            try {
-                val uploaded = picked.map { store.uploadAttachment(it, uploadProject) }
-                attachments = attachments + uploaded
-                picked.zip(uploaded).forEach { (item, attachment) ->
-                    item.thumbnail?.let { thumbnails = thumbnails + (attachment.id to it) }
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (failure: Throwable) {
-                error = failure.message ?: getString(Res.string.session_attachment_upload_failed)
-            } finally {
-                drafts?.save(draftId, draft)
-                uploading = false
-            }
-        }
+    val (picker, upload) = rememberComposerUploads(
+        store, draft, target?.id, activeServerId,
+        enabled = target != null || (projectless && activeServerId.isEmpty()),
+        inlineOnly = config.agent == "chat",
+        onError = { error = it },
+    ) {
+        thumbnails = thumbnails + it
+        drafts?.save(draftId, draft)
     }
+    val uploading = upload != null
 
     // While the page shows an Agent that keeps a warm CLI (`supportsPrewarm`), one is held for its choice;
     // skipped on linked servers (`ProjectHome.tsx:436`).
@@ -798,11 +768,16 @@ private fun HomeContent(
     LaunchedEffect(api, prewarmBody) { prewarm.hold(api, prewarmBody) }
     DisposableEffect(prewarm) { onDispose { prewarm.close() } }
 
+    val inlineLimit = stringResource(Res.string.composer_chat_attachment_limit)
     fun create() {
         val project = target
         if (project == null && !projectless) return
         val prompt = text.trim()
         if (prompt.isEmpty() || creating || uploading || serverUnavailableReason != null) return
+        if (config.agent == "chat" && attachments.any { it.size > MAX_ATTACHMENT_BYTES }) {
+            creationError = inlineLimit
+            return
+        }
         if (slashSubmission(prompt, config.slashFor(project?.id, activeServerId), config.capabilities) == SlashSubmission.REJECT) {
             creationError = L10n.errorText("COMMAND_UNAVAILABLE")
             return
@@ -942,7 +917,7 @@ private fun HomeContent(
                         placeholder = if (assistant != null) stringResource(Res.string.composer_placeholder_online) else stringResource(Res.string.session_task_placeholder),
                         attachments = attachments,
                         thumbnails = thumbnails,
-                        uploading = uploading,
+                        upload = upload,
                         onRemoveAttachment = { id ->
                             attachments = attachments.filterNot { it.id == id }
                             thumbnails = thumbnails - id

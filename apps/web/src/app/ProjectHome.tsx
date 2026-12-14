@@ -632,6 +632,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         projectId={project?.id ?? ''}
         serverId={activeServerId || undefined}
         referenceProjectId={referenceProjectId}
+        inlineAttachmentsOnly={quickChat}
         referencesEnabled={!quickChat}
         // One composer and one draft across task/chat tabs; only task references are project-bound.
         draftKey="new:home"

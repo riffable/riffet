@@ -13,3 +13,7 @@ actual fun rememberAttachmentPicker(onError: (String) -> Unit, onPicked: (List<P
     UnavailableAttachmentPicker()
 
 actual suspend fun readClipboardAttachments(): List<PickedAttachment> = emptyList()
+
+@Composable
+internal actual fun rememberChatPicker(onError: (String) -> Unit, onPicked: (List<ChatPick>) -> Unit): AttachmentPicker =
+    UnavailableAttachmentPicker()

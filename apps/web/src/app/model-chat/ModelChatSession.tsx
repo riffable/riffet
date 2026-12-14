@@ -617,7 +617,7 @@ export function ModelChatSession({
           onStop={handleStopAll}
           onSubmit={handleSubmit}
           onError={onError}
-          attachmentsAllowed
+          inlineAttachmentsOnly
           references={references}
           onReferencesChange={setReferences}
           referencesEnabled={false}

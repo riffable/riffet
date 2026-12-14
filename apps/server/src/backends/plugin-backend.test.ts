@@ -514,11 +514,12 @@ describe('an Agent backend from a plugin', () => {
   it('refuses every call of a turned-off plugin once it was released, and a plugin the runs and attachments of other agents', async () => {
     const plugin = memoryPlugin();
     const attachment = { id: 'att-1', name: 'a.txt', mimeType: 'text/plain', size: 1, path: '/tmp/a.txt' };
-    const { store, plugins, service, session } = await build(plugin.plugin, { readAttachment: async () => ({ attachment, data: Buffer.from('x') }) });
+    const { store, plugins, service, session } = await build(plugin.plugin, { readAttachmentMetadata: async () => attachment, readAttachment: async () => ({ attachment, data: Buffer.from('x') }) });
     const reads: unknown[] = [];
     const send = plugin.backend.send.bind(plugin.backend);
     plugin.backend.send = async (host, request) => {
       reads.push(await host.readAttachment('att-1'), await host.readAttachment('att-2').catch((error: unknown) => error));
+      reads.push(await host.readAttachmentMetadata!('att-1'), await host.readAttachmentMetadata!('att-2').catch((error: unknown) => error));
       return send(host, request);
     };
     await plugins.update('test.agent', { enablement: 'on' });
@@ -539,6 +540,9 @@ describe('an Agent backend from a plugin', () => {
     await service.sendRun(store.getSession(session.id), own, binding => service.commitDispatchFence(own.id, binding));
     expect(reads[0]).toMatchObject({ attachment: { id: 'att-1' } });
     expect(reads[1]).toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+    expect(reads[2]).toEqual(attachment);
+    expect(reads[3]).toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+    await expect(host.readAttachmentMetadata!('att-1')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
 
     // Turned off, and released: what a timer of that activation still holds writes and reads nothing.
     await plugins.update('test.agent', { enablement: 'off' });

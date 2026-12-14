@@ -176,6 +176,7 @@ struct HomeView: View {
                 slashContextKey = context
             }
             .onDisappear { composer.flushDraft() }
+            .onChange(of: project?.id) { _, _ in composer.cancelUploads() }
             .onChange(of: workbench.quickChatPrefillToken) { _, _ in applyPrefill() }
             // The notice belongs to the shared draft: once that draft is cleared it says nothing about the next one.
             .onChange(of: composer.text.isEmpty) { _, empty in if empty { workbench.sharedSkipped = 0 } }
@@ -260,8 +261,8 @@ struct HomeView: View {
                 onSend: { _ in create() },
                 onStop: nil,
                 upload: { file in
-                    guard self.project != nil || projectless else { throw LocalPairing.Failure(message: String(localized: "先选择项目")) }
-                    return try await workbench.upload(file, projectId: self.project?.id)
+                    guard project != nil || projectless else { throw LocalPairing.Failure(message: String(localized: "先选择项目")) }
+                    return try await workbench.upload(file, projectId: project?.id, quickChat: quickChat)
                 }
             ) {
                 if !quickChat, let catalog = shownCatalog {
@@ -739,6 +740,10 @@ struct HomeView: View {
 
     private func create() {
         guard !creating, pendingCreation != nil || (composer.canSend && (project != nil || projectless) && catalogCurrent && currentCatalog?.available != false) else { return }
+        if quickChat, composer.uploaded.contains(where: { $0.size > BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES }) {
+            composer.notice = String(localized: "附件超过 24 MiB")
+            return
+        }
         if pendingCreation == nil, !quickChat, slashContextKey == catalogContextKey,
            composer.submissionRoute(slash, capabilities: currentCatalog?.capabilities) == .reject { return }
         creating = true

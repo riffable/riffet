@@ -3,12 +3,13 @@ import { useLingui } from '@lingui/react/macro';
 import type { Attachment } from '@contracts';
 import { isAgentReference, isSessionReference, type PromptContextReference } from '@/lib/api';
 import { unsavedDrafts } from './composerDraft';
-import type { PendingUpload } from './composerAttachmentIntake';
+import { attachmentSizeError, type PendingUpload } from './composerAttachmentIntake';
 import { joinQuotes } from './quotes';
 import { leadingSlashCommand } from './slashMenu';
 import type { SlashCommand } from './model';
 
 interface UseComposerSubmitOptions {
+  inlineAttachmentsOnly?: boolean;
   commands?: readonly SlashCommand[];
   storageKey: string;
   serverActionDisabled: boolean;
@@ -117,6 +118,11 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
     const prompt = joinQuotes(quotesRef.current, body);
     const submittedTextRevision = textRevisionRef.current;
     const submittedAttachments = [...attachmentsRef.current];
+    // A home draft may have received a large task file before switching to a direct model.
+    if (options.inlineAttachmentsOnly) {
+      const reason = attachmentSizeError(submittedAttachments, true);
+      if (reason) { onError(reason); return; }
+    }
     const submittedReferences = referencesEnabled ? [...referencesRef.current] : [];
     if (submittedReferences.some(isSessionReference) && !sessionMentions) { onError(t`当前 Agent 无法读取会话引用`); return; }
     if (submittedReferences.some(isAgentReference) && !agentCandidatesCount) { onError(t`当前 Agent 无法调用其他 Agent`); return; }

@@ -411,7 +411,8 @@ final class IOSTerminalController {
                 let files = try await prepare()
                 defer { files.forEach { $0.removeLocalCopy() } }
                 guard token == generation, self.connection === connection else { return }
-                let uploads = try files.map(NativeUpload.init)
+                let uploads = try await Task.detached(priority: .userInitiated) { try files.map(NativeUpload.init) }.value
+                guard token == generation, self.connection === connection else { return }
                 let result = try await connection.pasteAttachments(files: uploads, requestId: UUID().uuidString.lowercased(), expectedLease: epoch, text: text)
                 guard token == generation else { return }
                 if result.status != "completed" { notice = String(localized: "粘贴结果未知，请检查终端后再操作", bundle: .riffet) }

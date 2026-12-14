@@ -6,6 +6,7 @@ import { Spinner } from '@/components/ui/controls';
 import { attachmentPath, isAgentReference, isSessionReference, type PromptContextReference } from '@/lib/api';
 import { AgentLogo } from '@/components/AgentLogo';
 import { basename } from '@/lib/utils';
+import { useStore, type Store } from '@/lib/store';
 import { Tip } from '@/components/ui/tooltip';
 import { COMPOSER_IMAGE_TILE, focusIndexAfterRemoval, formatBytes, isImageAttachment, type PendingUpload } from './composerAttachmentIntake';
 import { ImageViewer } from './ImageViewer';
@@ -36,7 +37,6 @@ const TILE_SELECTOR = '[data-attachment-tile]';
  * The composer's chip, copied out of `Composer.tsx` rather than imported — it is a local there, and
  * a draft chip has to keep looking like the reference chip it sits beside. `meta` is the slot the
  * file size goes in: outside the truncating span, so a long name shortens before the size vanishes.
- * Without [onRemove] (still uploading) the ✕ keeps its room, so the finished chip takes the same box.
  */
 function Chip({ icon, children, meta, title, removeLabel, disabled, onRemove, onOpen }: {
   icon: ReactNode; children: ReactNode; meta?: ReactNode; title?: string; removeLabel?: string; disabled?: boolean; onRemove?: () => void; onOpen?: () => void;
@@ -124,6 +124,11 @@ function UploadingTile({ name }: { name: string }) {
   );
 }
 
+function UploadProgress({ progress, size }: { progress: Store<{ sent: number }>; size: number }) {
+  const sent = useStore(progress, value => value.sent);
+  return sent ? `${Math.floor(sent / size * 100)}%` : formatBytes(size);
+}
+
 export interface ComposerAttachmentsProps {
   attachments: Attachment[];
   references: PromptContextReference[];
@@ -133,6 +138,7 @@ export interface ComposerAttachmentsProps {
   quotes: readonly string[];
   /** Each drawn where its attachment will appear, in its shape, so finishing an upload moves nothing. */
   pending: readonly PendingUpload[];
+  progressForUpload: (key: string) => Store<{ sent: number }> | undefined;
   disabled?: boolean;
   /** `rail` = desktop/wrapped rows; `summary` = the collapsed mobile row's content. */
   variant?: 'rail' | 'summary';
@@ -152,7 +158,7 @@ export interface ComposerAttachmentsProps {
 }
 
 /** Memoized: the host re-renders on every keystroke of the draft, and the rail does not depend on it. */
-export const ComposerAttachments = memo(function ComposerAttachments({ attachments, references, hiddenMask, quotes, pending, disabled, variant = 'rail', onRemoveAttachment, onRemoveReference, onRemoveQuote, onOpenReferenceSession, onRetryUpload, onRemoveUpload, onError }: ComposerAttachmentsProps): ReactNode {
+export const ComposerAttachments = memo(function ComposerAttachments({ attachments, references, hiddenMask, quotes, pending, progressForUpload, disabled, variant = 'rail', onRemoveAttachment, onRemoveReference, onRemoveQuote, onOpenReferenceSession, onRetryUpload, onRemoveUpload, onError }: ComposerAttachmentsProps): ReactNode {
   const { t } = useLingui();
   const railRef = useRef<HTMLDivElement>(null);
   const pendingFocusRef = useRef<{ index?: number; attachmentId?: string; reference?: PromptContextReference; quotes?: readonly string[] } | undefined>(undefined);
@@ -251,9 +257,14 @@ export const ComposerAttachments = memo(function ComposerAttachments({ attachmen
               {attachment.name}
             </Chip>
           ))}
-          {pending.filter((upload) => !upload.image && !upload.error).map((upload) => (
-            <Chip key={upload.key} icon={<Spinner />} title={upload.name} meta={formatBytes(upload.size)}>{upload.name}</Chip>
-          ))}
+          {pending.filter((upload) => !upload.image && !upload.error).map((upload) => {
+            const progress = progressForUpload(upload.key);
+            return <Chip key={upload.key} icon={<Spinner />} title={upload.name}
+              meta={progress && <UploadProgress progress={progress} size={upload.size} />}
+              removeLabel={t`取消上传 ${upload.name}`} onRemove={() => onRemoveUpload?.(upload.key)}>
+              {upload.name}
+            </Chip>;
+          })}
           {pending.filter(upload => upload.error).map(upload => (
             <Chip key={upload.key} icon={<IconPaperclip />} title={upload.error} removeLabel={t`移除 ${upload.name}`} disabled={disabled} onRemove={() => onRemoveUpload?.(upload.key)}>
               <button type="button" data-attachment-tile disabled={disabled} onClick={() => onRetryUpload?.(upload.key)} className="text-danger underline underline-offset-2" aria-label={t`重试上传 ${upload.name}`}>{upload.name} · {upload.error === t`请重新选择文件` ? t`请重新选择文件` : t`上传失败`}</button>

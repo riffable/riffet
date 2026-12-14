@@ -195,15 +195,26 @@ class RiffetApi(
         timeoutMillis: Long? = null,
         ifNoneMatch: String? = null,
         multipart: io.ktor.client.request.forms.MultiPartFormDataContent? = null,
+    ): HttpResponse = requestResolved(method, resolvePath(path, query), query, body, ifNoneMatch) {
+        if (multipart != null) setBody(multipart)
+        if (ifNoneMatch != null) header(HttpHeaders.IfNoneMatch, ifNoneMatch)
+        if (timeoutMillis != null) timeout { requestTimeoutMillis = timeoutMillis; socketTimeoutMillis = timeoutMillis }
+    }
+
+    /** Multi-request operations resolve their target once but read fresh credentials for every request. */
+    internal suspend fun requestResolved(
+        method: HttpMethod,
+        resolved: String,
+        query: List<Pair<String, String>> = emptyList(),
+        body: JsonElement? = null,
+        ifNoneMatch: String? = null,
+        prepare: HttpRequestBuilder.() -> Unit = {},
     ): HttpResponse {
         val token = readToken()
-        val resolved = resolvePath(path, query)
         val response = try {
             http.request(baseUrl + resolved) {
                 configure(method, token, query, body)
-                if (multipart != null) setBody(multipart)
-                if (ifNoneMatch != null) header(HttpHeaders.IfNoneMatch, ifNoneMatch)
-                if (timeoutMillis != null) timeout { requestTimeoutMillis = timeoutMillis; socketTimeoutMillis = timeoutMillis }
+                prepare()
             }
         } catch (cancellation: CancellationException) {
             throw cancellation

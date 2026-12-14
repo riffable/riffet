@@ -14,7 +14,7 @@ import { codexFlavor, type CodexFlavor } from './flavors.js';
 import { codexTrustArgs } from '../shared/cli-trust.js';
 import { resolveCliExecutable } from '../shared/cli-resolve.js';
 import { AppError, sessionInTerminal } from '../../errors.js';
-import { materializeAttachment } from '../attachments.js';
+import { inputAttachment, materializeAttachment } from '../attachments.js';
 import type {
   NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeDriverCommandObservation, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig,
   NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage,
@@ -955,7 +955,7 @@ async function renderInput(host: NativeBackendHost, input: NativeBackendSendRequ
   for (const context of input.context) lines.push(`@${context.path}${context.line ? `:${context.line}` : ''}`);
   const images: unknown[] = [];
   for (const id of input.attachmentIds) {
-    const { attachment, data } = await host.readAttachment(id);
+    const { attachment, data } = await inputAttachment(host, id);
     if (/^image\//i.test(attachment.mimeType)) images.push({ type: 'localImage', path: attachment.path });
     else lines.push(`@${await materializeAttachment(attachment, data, { durable: true })}`);
   }

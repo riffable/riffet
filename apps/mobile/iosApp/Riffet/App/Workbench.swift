@@ -216,6 +216,9 @@ final class Workbench {
 
     /// Update control together with the conversation and connection it describes.
     private func applyForeground(_ state: OpenSessionState) {
+        if let previous = selected?.id, previous != state.selected?.id {
+            drafts.cancelUploads(for: "session.\(previous)")
+        }
         if state.selected != selected { selected = state.selected }
         if state.status != status { status = state.status }
         if state.control != control { control = state.control }
@@ -234,7 +237,7 @@ final class Workbench {
         homeListScrollOwner = nil
         transcriptRefresh.cancel()
         homeListRefresh.cancel()
-        drafts.flush()
+        drafts.close()
         store.flush()
     }
 

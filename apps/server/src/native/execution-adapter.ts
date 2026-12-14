@@ -1,7 +1,5 @@
 import type { NativeSteerSubmission } from '../backends/types.js';
-import { basename, join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { materializeNativeInput } from '../backends/attachments.js';
 import type { NativeDeliveryState, NativeRunInput, NativeStatus, NativeStopRequest, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
@@ -58,7 +56,7 @@ export class ExecutionAdapter {
     runtime: {
       ensure(session: Session, options?: { initialPrompt?: string; beforeSpawn?: () => void | Promise<void> }): Promise<unknown>;
     };
-    workspace: Pick<WorkspaceService, 'readAttachment'>;
+    workspace: Pick<WorkspaceService, 'readAttachment'> & Partial<Pick<WorkspaceService, 'readAttachmentMetadata'>>;
     traits: (backendId: string | undefined) => NativeBackendTraits;
   }) {}
 
@@ -79,16 +77,7 @@ export class ExecutionAdapter {
 
   /** Materialise attachments and render `@path` context onto the text the CLI actually receives. */
   async render(input: NativeRunInput): Promise<string> {
-    const extras = input.context.map(item => `@${item.path}${item.line ? `:${item.line}` : ''}`);
-    for (const id of input.attachmentIds) {
-      const { attachment, data } = await this.workspace.readAttachment(id);
-      const directory = join(tmpdir(), 'riffet-attachments', attachment.id);
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const target = join(directory, basename(attachment.name) || 'attachment');
-      await writeFile(target, data, { mode: 0o600 });
-      extras.push(target);
-    }
-    return [input.text, ...(extras.length ? ['', ...extras] : [])].join('\n');
+    return (await materializeNativeInput(this.workspace, input)).text;
   }
 
   /** Whether the session's terminal is running; a backend without one never has a CLI to wait for. */

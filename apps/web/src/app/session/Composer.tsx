@@ -8,6 +8,7 @@ import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import type { PromptContextReference } from '@/lib/api';
+import { serverOfObject } from '@/lib/server-routing';
 import { usePlugins } from '@/lib/plugins';
 import { isTextField, keepsComposerFocus, pressTarget } from '@/lib/tap-focus';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
@@ -149,6 +150,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     attachments,
     attachmentsRef,
     pendingUploads,
+    progressForUpload,
     pendingUploadsRef,
     attachmentKeysRef,
     reselectUploadKeyRef,
@@ -162,6 +164,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     resetForDraft,
   } = useComposerUploads({
     projectId,
+    serverId: props.serverId ?? serverOfObject(props.serverObjectId ?? projectId),
+    inlineOnly: props.inlineAttachmentsOnly,
     initialAttachments: () => readDraft(storageKey).attachments,
     initialPendingUploads: () => readDraft(storageKey).pendingUploads ?? [],
     disabled: serverActionDisabled,
@@ -525,10 +529,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     attachmentsAllowed: props.attachmentsAllowed,
     projectId,
     storageKey,
-    ingestFiles,
+    ingestFiles: railHandlers.onDropFiles,
   });
 
   const { submitting, submit } = useComposerSubmit({
+    inlineAttachmentsOnly: props.inlineAttachmentsOnly,
     commands: props.commands,
     storageKey,
     serverActionDisabled,
@@ -595,7 +600,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const attachedSummary = [
     referenceCount ? t`${referenceCount} 个引用` : '',
     attachments.length ? t`${attachments.length} 个附件` : '',
-    uploading ? t`上传中` : '',
+    pendingUploads.some(item => item.error) ? t`上传失败` : uploading ? t`上传中` : '',
   ].filter(Boolean).join(' · ');
   /*
    * A button that also picks the agent (a new session) opens the row: the agent is the first choice,
@@ -640,6 +645,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       quotes={quotes}
       onOpenReferenceSession={props.onOpenReferenceSession ? openReferenceSession : undefined}
       pending={pendingUploads}
+      progressForUpload={progressForUpload}
       onRetryUpload={retryUpload}
       onRemoveUpload={removeUpload}
       disabled={disabled}

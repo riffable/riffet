@@ -1,6 +1,6 @@
 import { GROK_RUNTIME_BUDGET } from '@contracts';
 import {
-  materializeAttachment, stageAndSubmitComposer, waitFor, wipeOwnedComposer,
+  inputAttachment, materializeAttachment, stageAndSubmitComposer, waitFor, wipeOwnedComposer,
   type ComposerTxControl,
 } from '@riffet/plugin-api/kit';
 import type { AgentDelivery, AgentHost, AgentSendRequest, AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
@@ -17,11 +17,11 @@ const MAX_WIPE_ROUNDS = 12;
 async function files(host: AgentHost, request: AgentSendRequest): Promise<string[]> {
   const extras = request.input.context.map(item => `@${item.path}${item.line ? `:${item.line}` : ''}`);
   for (const id of request.input.attachmentIds) {
-    const { attachment, data } = await host.readAttachment(id);
+    const { attachment, data } = await inputAttachment(host, id);
     if (/^(?:image|audio|video)\//.test(attachment.mimeType)) {
       throw host.error('GROK_MEDIA_UNSUPPORTED', 'Grok Build does not take images or media from here yet', 400);
     }
-    extras.push(await materializeAttachment(attachment, Buffer.from(data), { durable: true }));
+    extras.push(await materializeAttachment(attachment, data, { durable: true }));
   }
   return extras;
 }

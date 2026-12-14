@@ -582,6 +582,10 @@ msgstr ""
 msgid "服务器离线，请稍后重试"
 msgstr ""
 
+#: src/lib/api/attachment-upload.ts
+msgid "服务器返回的上传进度不正确"
+msgstr ""
+
 #: src/lib/theme-library.ts
 msgid "服务器返回的主题库无法读取"
 msgstr ""
@@ -782,6 +786,10 @@ msgstr ""
 
 #: src/lib/shares.ts
 msgid "请先登录发布账号"
+msgstr ""
+
+#: src/lib/api/attachment-upload.ts
+msgid "请升级服务器后再上传大文件"
 msgstr ""
 
 #: src/lib/shares.ts

@@ -4,6 +4,7 @@
     <string name="host_attachment_batch_limit">You can attach at most %1$d files to one message. This selection was not added.</string>
     <string name="host_attachment_read_failed">Cannot read these attachments. This selection was not added.</string>
     <string name="host_attachment_too_large">“%1$s” is over 24 MiB. This selection was not added.</string>
+    <string name="host_file_too_large">“%1$s” exceeds 1 GiB. This selection was not added.</string>
     <string name="host_attachment_unreadable">Cannot read “%1$s”. This selection was not added.</string>
 
     <!-- InstallDownloadActivity -->

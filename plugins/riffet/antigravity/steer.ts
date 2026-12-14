@@ -56,12 +56,7 @@ export async function steer(hub: Hub, host: AgentHost, request: AgentSendRequest
   if ((input.references?.length || input.agents?.length) && (sourceText === undefined || sourceText === input.text)) {
     throw host.error('STEER_REJECTED', 'The reference or mention could not be included in the steer message', 409);
   }
-  const { text } = await materializeNativeInput({
-    readAttachment: async id => {
-      const file = await host.readAttachment(id);
-      return { ...file, data: Buffer.from(file.data) };
-    },
-  }, input);
+  const { text } = await materializeNativeInput(host, input);
   const sessionId = request.context.session.id;
   const runtime = hub.runtimes.get(sessionId);
   const turn = runtime && writableTurn(runtime);

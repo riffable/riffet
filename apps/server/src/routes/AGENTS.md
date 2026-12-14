@@ -31,6 +31,8 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 外部行为
 
+- 附件的两个 POST 入口同时接受旧 JSON 和普通文件的二进制分块。仅在这两个路由的作用域内解析 `application/octet-stream`，上限取 `FILE_BUDGET.attachmentChunkBytes`。请求头和响应见 [上传协议](../../../../docs/guide/workspace.md#上传协议)。
+
 - `GET /api/remote/shell` 由目标服务器的 `riffet-mux pty-stdio` 提供登录终端。断线或授权撤销时关闭控制管道，由宿主收回自己的 Shell。
 
 - `GET /api/backends/:id/loaded-extensions` 带 `sessionId` 时核对会话的可见性、Agent、项目和配置。响应存在 `runtimeMcp` 时使用该会话的实测清单，空数组也有效。缺省时 `mcp` 只表示当前项目的启动清单。

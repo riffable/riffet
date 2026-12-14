@@ -1,3 +1,5 @@
+import { FILE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { inputAttachment, materializeAttachment } from '../attachments.js';
 import { resolve } from 'node:path';
 import { defaultDshConfigDir } from '../../compat.js';
 import { queryDirectory } from '../shared/query-directory.js';
@@ -60,10 +62,10 @@ function defaultProfile(): NativeBackendProfileConfig {
 async function materializePrompt(host: NativeBackendHost, input: NativeBackendSendRequest['input']): Promise<DshPromptPayload> {
   const lines = [input.text];
   for (const context of input.context) lines.push(`@${context.path}${context.line ? `:${context.line}` : ''}`);
-  const content: Array<Record<string, unknown>> = [{ type: 'text', text: lines.join('\n') }];
+  const content: Array<Record<string, unknown>> = [];
   const attachments: DshAttachmentInfo[] = [];
   for (const id of input.attachmentIds) {
-    const { attachment, data } = await host.readAttachment(id);
+    const { attachment, data } = await inputAttachment(host, id, file => file.size <= FILE_BUDGET.inlineAttachmentBytes);
     attachments.push({
       id: attachment.id,
       name: attachment.name,
@@ -71,6 +73,10 @@ async function materializePrompt(host: NativeBackendHost, input: NativeBackendSe
       ...(attachment.width !== undefined ? { width: attachment.width } : {}),
       ...(attachment.height !== undefined ? { height: attachment.height } : {}),
     });
+    if (!data) {
+      lines.push(`@${await materializeAttachment(attachment, data)}`);
+      continue;
+    }
     const encoded = data.toString('base64');
     if (/^image\//i.test(attachment.mimeType)) {
       content.push({ type: 'image', data: encoded, mediaType: attachment.mimeType, name: attachment.name });
@@ -79,6 +85,7 @@ async function materializePrompt(host: NativeBackendHost, input: NativeBackendSe
     }
   }
   const renderedText = lines.join('\n');
+  content.unshift({ type: 'text', text: renderedText });
   const encodedBytes = Buffer.byteLength(JSON.stringify({ content, attachments, renderedText }));
   if (encodedBytes > MAX_RPC_REQUEST_BYTES) {
     throw new AppError('NATIVE_INPUT_TOO_LARGE', 'The DSH prompt and attachments exceed the bridge message limit.', 413);

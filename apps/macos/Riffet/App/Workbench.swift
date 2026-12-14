@@ -1388,11 +1388,14 @@ final class Workbench {
         return draft
     }
 
-    func upload(_ file: PickedFile, projectId: String?) async throws -> Attachment {
-        if let projectId {
-            return try await store.uploadAttachment(picked: file, projectId: projectId)
+    func upload(_ file: PickedFile, projectId: String?, quickChat: Bool = false) async throws -> Attachment {
+        if let source = file.source {
+            if quickChat, source.size > BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES {
+                throw LocalPairing.Failure(message: String(localized: "附件超过 24 MiB"))
+            }
+            return try await source.upload(to: store, projectID: projectId, name: file.name, mimeType: file.mimeType, progress: file.progress)
         }
-        return try await store.uploadAttachment(picked: file)
+        return try await store.uploadAttachment(picked: file, projectId: projectId)
     }
 
     /// The quick-chat overlay keeps its existing creation path; Home uses the durable outbox below.
@@ -1924,12 +1927,15 @@ final class PickedFile: NSObject, UploadableAttachment {
     let width: KotlinInt?
     let height: KotlinInt?
     let preview: NSImage?
+    let source: AttachmentFile?
+    var progress = AttachmentProgress()
 
     /// The picked bytes' digest, kept after they are released so the same file dropped again
     /// still counts once.
     let digest: SHA256Digest?
 
-    init(name: String, mimeType: String, data: Data, width: Int?, height: Int?, preview: NSImage?) {
+    init(name: String, mimeType: String, data: Data, width: Int?, height: Int?, preview: NSImage?, source: AttachmentFile? = nil) {
+        self.source = source
         self.name = name
         self.mimeType = mimeType
         self.data = data
@@ -1941,6 +1947,7 @@ final class PickedFile: NSObject, UploadableAttachment {
     }
 
     private init(releasing file: PickedFile) {
+        source = file.source
         name = file.name
         mimeType = file.mimeType
         data = Data()
@@ -1955,6 +1962,7 @@ final class PickedFile: NSObject, UploadableAttachment {
     func withoutBytes() -> PickedFile { PickedFile(releasing: self) }
 
     func sameContent(as other: PickedFile) -> Bool {
+        if let source { return source == other.source }
         guard let digest, let otherDigest = other.digest else { return false }
         return digest == otherDigest
     }

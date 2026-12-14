@@ -607,6 +607,9 @@ export class PluginBackendDriver implements NativeBackendDriver {
       return session;
     };
     const foreign = (what: string) => new AppError('AGENT_SESSION_FOREIGN', `This ${what} does not belong to this agent`, 403);
+    const ownAttachment = (id: string) => {
+      if (![...this.deliveringAttachments.values()].some(ids => ids.includes(id))) throw foreign('attachment');
+    };
     /** A terminal of one of this agent's sessions, or one of its reservations; read from the stored record, so it can be asked synchronously. */
     const ownTerminal = (terminalId: string): TerminalInfo => {
       const info = native.findTerminal?.(terminalId);
@@ -992,8 +995,12 @@ export class PluginBackendDriver implements NativeBackendDriver {
       },
       ...(this.observer ? { workspaceChanges: workspaceChangesOf(this.observer, own) } : {}),
       // An attachment belongs to a run's input: the ones of the inputs this agent is delivering are all it can name.
+      ...(native.readAttachmentMetadata ? { readAttachmentMetadata: async (id: string) => {
+        ownAttachment(id);
+        return native.readAttachmentMetadata!(id);
+      } } : {}),
       readAttachment: async id => {
-        if (![...this.deliveringAttachments.values()].some(ids => ids.includes(id))) throw foreign('attachment');
+        ownAttachment(id);
         return native.readAttachment(id);
       },
       interactionReceipts: {

@@ -38,7 +38,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     @State private var pickingLater = false
     @State private var laterDate = Date.now
     /// The draft this view last showed: a change of draft (another conversation's) is not animated.
-    @State private var shownDraft: ObjectIdentifier?
+    @State private var shownDraft: ComposerModel?
     @State private var highlight = 0
     @State private var dismissed: (text: String, caret: Int)?
     @State private var files: [FileEntry] = []
@@ -72,7 +72,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
 
     /// How the card's own size changes animate; nothing while it switches drafts or under Reduce Motion.
     private var motion: Animation? {
-        reduceMotion || shownDraft != ObjectIdentifier(model) ? nil : ComposerMotion.resize
+        reduceMotion || shownDraft !== model ? nil : ComposerMotion.resize
     }
 
     /// What changes the card's height besides the text: the attachment row and the status line.
@@ -136,8 +136,12 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             .animation(motion, value: LayoutKey(items: model.items.map(\.id), references: features.references.map { $0.sessionId ?? $0.path }, status: statusMessage))
             // Opening the new-session page or a conversation leaves the keyboard where it was: the
             // composer takes it on a click, or when a keyboard command asks (⌘N, ↩ in the sidebar).
-            .onAppear { shownDraft = ObjectIdentifier(model) }
-            .onChange(of: ObjectIdentifier(model)) { _, draft in shownDraft = draft }
+            .onAppear { shownDraft = model }
+            .onChange(of: ObjectIdentifier(model)) { _, _ in
+                shownDraft?.cancelUploads()
+                shownDraft = model
+            }
+            .onDisappear { shownDraft?.cancelUploads() }
             .onReceive(NotificationCenter.default.publisher(for: .riffetFocusComposer)) { note in
                 if note.targets(scope), !covered { model.focus() }
             }
@@ -162,7 +166,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                                 .transition(.opacity)
                         }
                         ForEach(model.items) { item in
-                            AttachmentChip(item: item) { model.remove(item.id) }
+                            AttachmentChip(item: item, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
                                 .transition(.opacity)
                         }
                     }
@@ -583,6 +587,7 @@ extension ComposerView where Trailing == EmptyView {
 
 struct AttachmentChip: View {
     let item: ComposerModel.Item
+    let retry: () -> Void
     let remove: () -> Void
     @Environment(\.palette) private var palette
     @State private var hovering = false
@@ -616,11 +621,19 @@ struct AttachmentChip: View {
                 Text(displayName).font(.riffet(size: S(12))).foregroundStyle(palette.fg).lineLimit(1)
                 Group {
                     switch item.state {
-                    case .uploading: Text("上传中…")
+                    case .queued: Text("等待上传")
+                    case .uploading:
+                        if let source = item.file.source, source.size > 0 {
+                            Text(Double(item.file.progress.sent) / Double(source.size), format: .percent.precision(.fractionLength(0)))
+                        } else { Text("上传中…") }
                     case let .uploaded(attachment):
                         let byteCount = Int64(item.file.bytes.size) > 0 ? Int64(item.file.bytes.size) : attachment.size
                         Text(ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file))
-                    case let .failed(message): Text(message).foregroundStyle(palette.danger)
+                    case let .failed(message):
+                        HStack(spacing: Space.xs) {
+                            Text(message).foregroundStyle(palette.danger)
+                            Button("重试", action: retry).buttonStyle(.plain).foregroundStyle(palette.accent).fixedSize()
+                        }
                     }
                 }
                 .font(.riffet(size: S(11)))
@@ -641,6 +654,7 @@ struct AttachmentChip: View {
                     .background(Circle().fill(palette.fg3))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("移除")
             .offset(x: 5, y: -5)
             .opacity(hovering ? 1 : 0)
         }

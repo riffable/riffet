@@ -163,6 +163,7 @@ export class NativeBackendService {
       refreshScreenDialog: sessionId => this.terminalDialogs.refresh(this.catalog.currentSession(options.store.getSession(sessionId))),
       getInteractionReceipt: (sessionId, requestId) => options.store.getNativeInteractionReceipt(sessionId, requestId),
       saveInteractionReceipt: (sessionId, requestId, receipt) => options.store.saveNativeInteractionReceipt(sessionId, requestId, receipt),
+      ...(options.workspace.readAttachmentMetadata ? { readAttachmentMetadata: (id: string) => options.workspace.readAttachmentMetadata(id) } : {}),
       readAttachment: id => options.workspace.readAttachment(id),
       commitDispatchFence: (runId, binding) => this.commitDispatchFence(runId, binding),
       isRunCancelled: runId => {

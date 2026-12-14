@@ -227,6 +227,7 @@ class ComposerSettings(
 /** A message to quote into the draft; [token] lets the same text be quoted twice. */
 data class ComposerQuote(val text: String, val token: Long)
 
+private val commandSpace = Regex("\\s+")
 // The full-width ＠ too: a Chinese keyboard types it in place of @.
 private val mentionPattern = Regex("(?:^|\\s)[@＠]([^\\s@＠]*)$")
 
@@ -301,7 +302,6 @@ fun Composer(
     }
     var thumbnails by remember(session.id) { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     val inputFocus = remember { FocusRequester() }
-    var uploading by remember(session.id) { mutableStateOf(false) }
     // Keep renderable copy rather than freezing the language when a validation or upload fails.
     var localError by remember(session.id) { mutableStateOf<(@Composable () -> String)?>(null) }
     val serverId = sessionList.objectServers[session.id]
@@ -368,40 +368,14 @@ fun Composer(
         }
     }
 
-    val picker = rememberAttachmentPicker(onError = { message -> localError = { message } }) { picked ->
-        if (picked.isEmpty()) return@rememberAttachmentPicker
-        if (uploading) {
-            localError = { stringResource(Res.string.composer_attachment_uploading) }
-            return@rememberAttachmentPicker
-        }
-        if (attachments.size + picked.size > MAX_ATTACHMENTS_PER_MESSAGE) {
-            localError = { stringResource(Res.string.composer_attachments_limit, MAX_ATTACHMENTS_PER_MESSAGE) }
-            return@rememberAttachmentPicker
-        }
-        val tooLarge = picked.firstOrNull { it.bytes.size > MAX_ATTACHMENT_BYTES }
-        if (tooLarge != null) {
-            localError = { stringResource(Res.string.composer_attachment_too_large, tooLarge.name) }
-            return@rememberAttachmentPicker
-        }
-        scope.launch {
-            uploading = true
-            localError = null
-            try {
-                val uploaded = picked.map { store.uploadAttachment(it) }
-                attachments = attachments + uploaded
-                picked.zip(uploaded).forEach { (item, attachment) ->
-                    item.thumbnail?.let { thumbnails = thumbnails + (attachment.id to it) }
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                localError = { error.message ?: stringResource(Res.string.composer_attachment_upload_failed) }
-            } finally {
-                drafts?.save(session.id, draft)
-                uploading = false
-            }
-        }
+    val (picker, upload) = rememberComposerUploads(
+        store, draft, session.projectId, serverId.orEmpty(), enabled = !archived, inlineOnly = session.agent == "chat",
+        onError = { message -> localError = message?.let { { it } } },
+    ) {
+        thumbnails = thumbnails + it
+        drafts?.save(session.id, draft)
     }
+    val uploading = upload != null
 
     val awaitingSubmission = uncertain.any { it.canRetry() }
 
@@ -417,7 +391,7 @@ fun Composer(
         val prompt = text.trim()
         if (prompt.isEmpty() || uploading || !connected || configSwitching || awaitingSubmission) return
         if (!enqueue && prompt.startsWith("/") && onWorkbenchCommand != null) {
-            val parts = prompt.substring(1).trim().split(Regex("\\s+"), limit = 2)
+            val parts = prompt.substring(1).trim().split(commandSpace, limit = 2)
             val cmd = parts.firstOrNull().orEmpty().lowercase()
             val arg = parts.getOrNull(1).orEmpty().trim()
             if (cmd.isNotEmpty() && onWorkbenchCommand(cmd, arg)) {
@@ -431,6 +405,10 @@ fun Composer(
         val submission = slashSubmission(prompt, slash, capabilities)
         if (submission == SlashSubmission.REJECT) {
             localError = { L10n.errorText("COMMAND_UNAVAILABLE").orEmpty() }
+            return
+        }
+        if (session.agent == "chat" && attachments.any { it.size > MAX_ATTACHMENT_BYTES }) {
+            localError = { stringResource(Res.string.composer_chat_attachment_limit) }
             return
         }
         val queue = enqueue || steerUnavailable || submission != SlashSubmission.MESSAGE
@@ -551,7 +529,7 @@ fun Composer(
             inputEnabled = !archived,
             attachments = attachments,
             thumbnails = thumbnails,
-            uploading = uploading,
+            upload = upload,
             onRemoveAttachment = { id ->
                 attachments = attachments.filterNot { it.id == id }
                 thumbnails = thumbnails - id
@@ -671,7 +649,7 @@ internal fun ComposerCard(
     placeholder: String,
     attachments: List<Attachment>,
     thumbnails: Map<String, ImageBitmap>,
-    uploading: Boolean,
+    upload: UploadBatch?,
     onRemoveAttachment: (String) -> Unit,
     onAttach: (() -> Unit)?,
     settings: ComposerSettings?,
@@ -748,6 +726,7 @@ internal fun ComposerCard(
     val draftEmpty = hold?.emptyDraft ?: text.isEmpty()
     val windowHeight = LocalWindowInfo.current.containerSize.height.toFloat()
     val holdPresence = remember { MutableTransitionState(false) }
+    val uploading = upload != null
     val foldable = allowCompact && text.isEmpty() && attachments.isEmpty() && sessionReferences.isEmpty() && !uploading && !dictating && !voice
     val compact = foldable && !focused
     val unfold = rememberDockUnfold(foldable, focused)
@@ -1148,6 +1127,7 @@ internal fun ComposerCard(
             SlashMenuDivider()
         }
 
+        if (upload != null) UploadRow(upload)
         Reveal(attachments.takeIf { it.isNotEmpty() }) { shown ->
             AttachmentChips(
                 attachments = shown,
@@ -1300,7 +1280,7 @@ internal fun ComposerCard(
             ) {
                 if (onAttach != null) {
                     IconButton(onClick = onAttach, enabled = !uploading, modifier = Modifier.width(toolWidth)) {
-                        if (uploading) {
+                        if (upload != null && !upload.failed) {
                             val uploadingLabel = stringResource(Res.string.composer_uploading)
                             CircularProgressIndicator(Modifier.size(metrics.buttonIconSize).semantics { stateDescription = uploadingLabel },
                                 strokeWidth = metrics.focusWidth, color = colors.fg3)
@@ -1535,6 +1515,30 @@ private fun QueueSection(
         }
 
 
+    }
+}
+
+@Composable
+private fun UploadRow(batch: UploadBatch) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val type = LocalRiffetTypography.current
+    val item = batch.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = metrics.controlInset),
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(item.name, color = colors.fg2, style = type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (batch.failed) Text(stringResource(Res.string.composer_attachment_upload_failed), style = type.caption, color = colors.danger)
+        }
+        if (batch.failed) {
+            IconAction(RiffetIcons.Refresh, stringResource(Res.string.session_retry), true, { batch.failed = false })
+        } else if (item is ChatPick.File && item.size > 0) {
+            Text("${batch.sent * 100 / item.size}%", style = type.caption, color = colors.fg2)
+        }
+        IconAction(RiffetIcons.Close, stringResource(Res.string.session_cancel), true, batch.cancel)
     }
 }
 

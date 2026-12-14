@@ -137,6 +137,7 @@
     <string name="composer_goal_expand">Expand goal</string>
     <string name="composer_todos">Todos</string>
     <string name="composer_restore_failed">Could not restore unsent content</string>
+    <string name="composer_chat_attachment_limit">Quick chat limits each attachment to 24 MiB.</string>
     <string name="composer_attachment_uploading">Attachments are uploading; add more later</string>
     <string name="composer_attachment_upload_failed">Could not upload attachment</string>
     <string name="composer_placeholder_online">Send a message…</string>

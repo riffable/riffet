@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { text } from 'node:stream/consumers';
 import { crc32, inflateRawSync } from 'node:zlib';
 import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { registerWorkspaceRoutes } from '../routes/workspace.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { contentDisposition, rawFileType } from './download.js';
@@ -60,6 +61,23 @@ describe('file downloads', () => {
     workspace = new WorkspaceService({ stateDir: path.join(dir, '.state') });
   });
   afterEach(async () => { testHome.value = undefined; await rm(dir, { recursive: true, force: true }); });
+
+  it('keeps incomplete files private and releases them on cancellation or shutdown', async () => {
+    const data = Buffer.alloc(FILE_BUDGET.attachmentChunkBytes);
+    const part = { key: 'upload', offset: 0, size: data.length + 1, name: 'clip.mov', mimeType: 'video/quicktime', abort: false };
+    const files = () => readdir(path.join(workspace.stateDir, 'attachments'));
+    await expect(workspace.uploads.chunk(undefined, { ...part, size: FILE_BUDGET.attachmentBytes + 1 }, data)).rejects.toMatchObject({ statusCode: 413 });
+    await workspace.uploads.chunk(undefined, part, data);
+    expect(await files()).toEqual([expect.stringMatching(/\.tmp$/)]);
+    const tail = { ...part, offset: data.length };
+    await expect(workspace.uploads.chunk(undefined, { ...tail, name: 'other' }, Buffer.of(1))).rejects.toMatchObject({ statusCode: 409 });
+    await workspace.uploads.chunk(undefined, { ...part, abort: true }, Buffer.alloc(0));
+    expect(await files()).toEqual([]);
+    await expect(workspace.uploads.chunk(undefined, tail, Buffer.of(1))).rejects.toMatchObject({ statusCode: 409 });
+    await workspace.uploads.chunk(undefined, { ...part, key: 'retry' }, data);
+    await workspace.close();
+    expect(await files()).toEqual([]);
+  });
 
   it('serves media and text inline and everything else as a download', () => {
     expect(rawFileType('report.pdf', Buffer.from('%PDF'))).toEqual({ contentType: 'application/pdf', inline: true });

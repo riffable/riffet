@@ -31,6 +31,8 @@ verify:
 
 ## 外部行为
 
+- 普通文件分块写入由 `attachment-uploads.ts#AttachmentUploads` 管理。大文件只通过 `readAttachmentMetadata` 取得已校验路径，下载按范围读取，交付给 CLI 时复制到带原文件名的路径。`readAttachment` 只给需要完整字节的操作，保留 24 MiB 上限。
+
 - PDF 留 `render.kind=pdf` 走原文件地址；音视频经单文件 file-site 走单段 `Range`（`apps/server/src/routes/workspace.ts#sendFile`），不进内存；macOS 用 osascript 唤 Finder，其余退内置浏览（`index.ts#directoryPickerCommand`）。
 - 文件清单随 git index mtime 重读，未跟踪按 `UNTRACKED_TTL_MS`（20 s）用 `git status -unormal` 后台刷新（新目录 > 200 退 `ls-files -o`）；`file-index.ts#candidates` 与 `rankPaths` 约 8 ms 分片让出事件循环。
 - 内容搜索 `GET /api/projects/:id/search`（`file-index.ts#ripgrepSearch`、`search-options.ts`）：`detail=1` 返 `more`/`incomplete`；`include` 用 ripgrep `--type-add`（含 `/` 逐条过滤，禁 `-g` 盖 `.gitignore`），`exclude` 用 `-g '!…'`；无效正则返 400 `INVALID_QUERY`。

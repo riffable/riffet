@@ -1,4 +1,4 @@
-import { materializeAttachment, waitFor, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { inputAttachment, materializeAttachment, waitFor, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { type AgentDelivery, type AgentHost, type AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
 import {
   choiceOpen,
@@ -25,8 +25,8 @@ async function resolveAttachments(host: AgentHost, request: AgentSendRequest) {
   const extras = request.input.context.map(item => `@${item.path}${item.line ? `:${item.line}` : ''}`);
   const images: string[] = [];
   for (const id of request.input.attachmentIds) {
-    const { attachment, data } = await host.readAttachment(id);
-    const path = await materializeAttachment(attachment, Buffer.from(data), { durable: true });
+    const { attachment, data } = await inputAttachment(host, id);
+    const path = await materializeAttachment(attachment, data, { durable: true });
     if (SUPPORTED_IMAGE_MIMES.has(attachment.mimeType.toLowerCase())) images.push(path);
     else if (/^(?:image|audio|video)\//.test(attachment.mimeType)) {
       throw host.error('AGY_MEDIA_UNSUPPORTED', 'This Antigravity media type is not supported', 400);

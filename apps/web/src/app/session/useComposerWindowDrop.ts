@@ -51,7 +51,7 @@ export function useComposerWindowDrop(options: {
   attachmentsAllowed?: boolean;
   projectId: string;
   storageKey: string;
-  ingestFiles: (files: FileList | File[] | null, replaceKey?: string) => Promise<void>;
+  ingestFiles: (files: File[]) => void;
 }) {
   const [windowDragging, setWindowDragging] = useState(false);
 

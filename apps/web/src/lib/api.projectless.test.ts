@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, CLIENT_FEATURES, restoreContext, restoreNewSessionContext, mergeRestoredReferences, listNativeCreateRequests, removeNativeCreateRequest, saveNativeCreateRequest, withClientFeatures } from './api';
+import { FILE_BUDGET } from '@contracts';
+import { api, apiFor, attachmentPath, CLIENT_FEATURES, restoreContext, restoreNewSessionContext, mergeRestoredReferences, listNativeCreateRequests, removeNativeCreateRequest, saveNativeCreateRequest, withClientFeatures } from './api';
 import { acknowledgeRecoveredCreationDraft } from '../app/session/composerDraft';
 
 beforeEach(() => {
@@ -145,6 +146,67 @@ describe('projectless request contract', () => {
       expect(new Headers(options.headers).get('x-riffet-features')).toBe(CLIENT_FEATURES);
     }
     expect(fetcher.mock.calls[3]?.[0]).toBe('/api/attachments');
+  });
+
+  it('sends only the acknowledged slices to the same linked server and locates the resulting file there', async () => {
+    const chunk = FILE_BUDGET.attachmentChunkBytes;
+    const file = new File([new Uint8Array(chunk), 'abc'], '录屏 #1.mp4', { type: 'video/mp4' });
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ offset: chunk }))
+      .mockResolvedValueOnce(Response.json({ id: 'video', size: file.size }));
+    vi.stubGlobal('fetch', fetcher);
+    const onProgress = vi.fn();
+    const legacyData = vi.fn();
+    const result = await apiFor('peer').upload('', { file, name: file.name, mimeType: file.type, onProgress, legacyData });
+    expect(attachmentPath(result.id)).toBe('/api/servers/peer/attachments/video');
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual(Array(2).fill('/api/servers/peer/attachments'));
+    const [first, last] = fetcher.mock.calls.map(([, init]) => init as RequestInit);
+    const headers = new Headers(first.headers);
+    expect(headers.get('content-type')).toBe('application/octet-stream');
+    expect(headers.get('x-riffet-file-name')).toBe(encodeURIComponent(file.name));
+    expect(headers.get('x-riffet-upload-size')).toBe(String(file.size));
+    expect(headers.get('x-riffet-upload-offset')).toBe('0');
+    expect((first.body as Blob).size).toBe(chunk);
+    expect(new Headers(last.headers).get('x-riffet-upload-id')).toBe(headers.get('x-riffet-upload-id'));
+    expect(new Headers(last.headers).get('x-riffet-upload-offset')).toBe(String(chunk));
+    expect(await (last.body as Blob).text()).toBe('abc');
+    expect(onProgress.mock.calls).toEqual([[chunk]]);
+    expect(legacyData).not.toHaveBeenCalled();
+  });
+
+  it('cancels a partially accepted upload without sending the next chunk or reusing the aborted signal', async () => {
+    const chunk = FILE_BUDGET.attachmentChunkBytes;
+    const file = new File([new Uint8Array(chunk + 1)], 'data.bin');
+    const controller = new AbortController();
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ offset: chunk }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(apiFor('peer').upload('p', {
+      file, name: file.name, mimeType: 'application/octet-stream', legacyData: vi.fn(),
+      onProgress: () => controller.abort(),
+    }, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const [path, cleanup] = fetcher.mock.calls[1];
+    expect(path).toBe('/api/servers/peer/projects/p/attachments');
+    expect(cleanup.signal?.aborted).not.toBe(true);
+    expect(new Headers(cleanup.headers).get('x-riffet-upload-abort')).toBe('1');
+    expect(new Headers(cleanup.headers).get('x-riffet-upload-id')).toBe(new Headers(fetcher.mock.calls[0][1].headers).get('x-riffet-upload-id'));
+  });
+
+  it('only converts small files to base64 when an old server rejects the first binary request', async () => {
+    const file = new File(['a'], 'a.txt');
+    const legacyData = vi.fn().mockResolvedValue('YQ==');
+    const body = { file, name: file.name, mimeType: 'text/plain', legacyData, onProgress: vi.fn() };
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 415 }))
+      .mockResolvedValueOnce(Response.json({ id: 'small' }))
+      .mockResolvedValueOnce(new Response(null, { status: 415 }));
+    vi.stubGlobal('fetch', fetcher);
+    await api.upload('', body);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ name: file.name, mimeType: 'text/plain', dataBase64: 'YQ==' });
+    const large = new File([new Uint8Array(FILE_BUDGET.inlineAttachmentBytes + 1)], file.name);
+    await expect(api.upload('', { ...body, file: large })).rejects.toThrow();
+    expect(legacyData).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it('advertises browser capabilities on direct file and media URLs', () => {

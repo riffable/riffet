@@ -261,7 +261,7 @@ struct ConversationView: View {
             }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
-            composer.accept(providers: providers, upload: { try await workbench.upload($0, projectId: session.projectId) })
+            composer.accept(providers: providers, upload: { try await workbench.upload($0, projectId: session.projectId, quickChat: quickChat) })
             return true
         }
     }
@@ -380,7 +380,7 @@ struct ConversationView: View {
             fullscreen: fullscreen,
             onSend: { interrupt in Task { await send(interrupt: interrupt, state: state) } },
             onStop: workbench.canStop || workbench.sendState.interrupting ? { Task { await workbench.interrupt(sessionID: session.id) } } : nil,
-            upload: { file in try await workbench.upload(file, projectId: session.projectId) }
+            upload: { file in try await workbench.upload(file, projectId: session.projectId, quickChat: quickChat) }
         ) {
             if !quickChat {
                 SessionControls(workbench: workbench, session: session, catalog: catalog)

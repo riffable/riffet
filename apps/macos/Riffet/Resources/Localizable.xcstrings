@@ -5998,6 +5998,16 @@
         }
       }
     },
+    "「%@」超过 1 GiB，这一批没有添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” exceeds 1 GiB and wasn't added in this batch"
+          }
+        }
+      }
+    },
     "「%@」超过 24 MiB，这一批没有添加": {
       "localizations": {
         "en": {
@@ -17670,6 +17680,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Turn running"
+          }
+        }
+      }
+    },
+    "等待上传": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to upload"
           }
         }
       }

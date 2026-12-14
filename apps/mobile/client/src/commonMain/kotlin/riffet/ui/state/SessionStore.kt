@@ -90,6 +90,9 @@ import riffet.ui.composer.PendingSessionCreation
 import riffet.ui.composer.NativeSendOutbox
 import riffet.ui.composer.OutboxStore
 import riffet.ui.composer.UploadableAttachment
+import riffet.ui.composer.UploadableFile
+import riffet.ui.composer.UploadProgress
+import riffet.shared.uploadFile
 import riffet.ui.composer.createOutboxStore
 import riffet.ui.timeline.platformNowMillis
 import riffet.shared.StartSessionResult
@@ -1157,10 +1160,15 @@ class SessionStore(
      *
      * `picked.bytes` has already been downscaled by the platform picker (see
      * `rememberAttachmentPicker`), which is what keeps the base64 body far below the server's
-     * 24 MiB attachment cap; the composer additionally rejects anything that still exceeds it.
+     * 24 MiB inline attachment cap; the composer additionally rejects anything that still exceeds it.
      */
     @Throws(Exception::class)
     suspend fun uploadAttachment(picked: UploadableAttachment): Attachment = composer.uploadAttachment(picked)
+
+    /** The caller captures the destination before picking a file, including on the new session page. */
+    @Throws(Exception::class)
+    suspend fun uploadFile(file: UploadableFile, projectId: String?, progress: UploadProgress): Attachment =
+        api.uploadFile(file, projectId, progress)
 
     /** The `/` menu for [session]'s backend, in the project and profile it runs on. */
     @Throws(Exception::class)

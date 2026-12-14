@@ -604,9 +604,10 @@ struct ConversationTodoList: View {
 /// Vector images open as documents, not pictures.
 func conversationAttachmentIsImage(_ attachment: UserAttachment) -> Bool {
     let mime = attachment.mimeType?.lowercased()
-    if mime == "image/svg+xml" { return false }
-    if mime?.hasPrefix("image/") == true || attachment.type == "image" { return true }
-    if mime == nil, attachment.type != "file", attachment.id == nil, attachment.path != nil { return true }
+    if let mime { return mime.hasPrefix("image/") && mime != "image/svg+xml" }
+    if attachment.type == "image" { return true }
+    if attachment.id != nil, attachment.type == "file" { return false }
+    if attachment.type != "file", attachment.id == nil, attachment.path != nil { return true }
     let ext = ((attachment.path ?? attachment.name) as NSString).pathExtension.lowercased()
     return ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif"].contains(ext)
 }

@@ -1177,6 +1177,8 @@ export interface AgentHost {
     /** What `record` kept; synchronous, so a transcript read can replay it. */
     changes(sessionId: string, callId: string): readonly Record<string, unknown>[] | undefined;
   };
+  /** Verified file metadata and local path, limited to the input currently being delivered. */
+  readAttachmentMetadata?(id: string): Promise<Attachment>;
   readAttachment(id: string): Promise<{ attachment: Attachment; data: Uint8Array }>;
   interactionReceipts: {
     get(sessionId: string, requestId: string): Promise<AgentInteractionReceipt | undefined>;

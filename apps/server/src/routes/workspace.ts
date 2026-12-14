@@ -5,8 +5,9 @@ import { AppError, requireString } from '../errors.js';
 import { isLoopbackHost } from '../connection-addresses.js';
 import { FILE_SITE_ROUTE, proxiedRequest } from '../auth.js';
 import path from 'node:path';
-import { CODE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { CODE_INDEX_BUDGET, FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { CodeLocation, ImageOcrFileInput } from '@riffet/contracts';
+import { attachmentInfo, type UploadChunk } from '../workspace/attachment-uploads.js';
 import { previewImageData, readFileBounded } from '../workspace/index.js';
 import { resolveManagedWorktreePath } from '../workspace/scope.js';
 import { MAX_VISUALIZATION_BYTES, renderVisualization, VISUALIZATION_CSP } from '../visualization.js';
@@ -22,6 +23,28 @@ import { recognizeOcrReply } from './ocr.js';
 import type { RouteDeps } from './deps.js';
 import { sendsQuickChat } from '../chat/quick-chat.js';
 import { backendVisibleToClient, clientSupportsFeature, hiddenBackendIds, hidesPluginAgents } from '../native/client-features.js';
+
+function uploadHeaders(request: FastifyRequest, owner: Array<string | undefined>): UploadChunk {
+  const invalid = () => new AppError('INVALID_ATTACHMENT', 'Invalid attachment upload headers');
+  const header = (name: string) => {
+    const value = request.headers[`x-riffet-${name}`];
+    if (typeof value !== 'string' || !value) throw invalid();
+    return value;
+  };
+  const bytes = (name: string) => {
+    const raw = header(name);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw invalid();
+    return Number(raw);
+  };
+  const id = header('upload-id');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw invalid();
+  let name: string;
+  try { name = decodeURIComponent(header('file-name')); } catch { throw invalid(); }
+  const key = createHash('sha256').update(JSON.stringify([...owner, id])).digest('hex');
+  const abort = request.headers['x-riffet-upload-abort'];
+  if (abort !== undefined && abort !== '1') throw invalid();
+  return { ...attachmentInfo(name, header('file-type')), key, offset: bytes('upload-offset'), size: bytes('upload-size'), abort: abort === '1' };
+}
 
 export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const {store,settings,workspace,nativeBackends,allowOutsideRead,auth}=deps;
@@ -246,8 +269,24 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     const file=await projectFile(request,request.body?.path);
     return workspace.revealInFinder(file.project,file.path,{allowOutside:allowOutsideRead(request.headers)});
   });
-  app.post<{Params:{id:string};Body:{name:string;mimeType:string;dataBase64:string;width?:number;height?:number}}>('/api/projects/:id/attachments',async(request)=>workspace.upload(store.getProject(request.params.id),request.body));
-  app.post<{Body:{name:string;mimeType:string;dataBase64:string;width?:number;height?:number}}>('/api/attachments',async(request)=>workspace.upload(undefined,request.body));
+  // Keep octet-stream local to the two existing, authenticated chat routes. The parser bounds
+  // each request even without Content-Length. JSON bodies keep their existing Fastify limit.
+  app.register(async scope => {
+    scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: FILE_BUDGET.attachmentChunkBytes },
+      (_request, body, done) => done(null, body));
+    type Body = Buffer | Parameters<typeof workspace.upload>[1];
+    const receive = async (request: FastifyRequest<{ Params: { id?: string }; Body: Body }>, reply: FastifyReply) => {
+      const project = request.params.id ? store.getProject(request.params.id) : undefined;
+      if (!Buffer.isBuffer(request.body)) return workspace.upload(project, request.body);
+      const context = auth.authenticate(request, true);
+      const owner = [context.kind, context.linkServerId ?? context.deviceId ?? context.cookie, project?.id];
+      const chunk = uploadHeaders(request, owner);
+      const result = await workspace.uploads.chunk(project, chunk, request.body);
+      return result ?? reply.code(204).send();
+    };
+    scope.post<{ Params: { id?: string }; Body: Body }>('/api/projects/:id/attachments', receive);
+    scope.post<{ Params: { id?: string }; Body: Body }>('/api/attachments', receive);
+  });
   app.get<{Params:{id:string}}>('/api/attachments/:id/metadata',async(request)=>workspace.readAttachmentMetadata(request.params.id));
   app.post<{Params:{id:string}}>('/api/attachments/:id/ocr',{bodyLimit:1024},(request,reply)=>
     recognizeOcrReply(reply,async()=>{
@@ -255,7 +294,13 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
       return {data,mimeType:attachment.mimeType};
     }));
   app.get<{Params:{id:string};Querystring:{render?:string;maxEdge?:string} & PreviewQuery}>('/api/attachments/:id',async(request,reply)=>{
-    const {attachment,data}=await workspace.readAttachment(request.params.id);
+    const attachment=await workspace.readAttachmentMetadata(request.params.id);
+    if(request.query.render!=='preview' && !/^image\//i.test(attachment.mimeType)){
+      reply.header('Content-Type',attachment.mimeType).header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(attachment.name)}`)
+        .header('X-Content-Type-Options','nosniff').header('ETag',`"${attachment.id}"`);
+      return sendFile(request,reply,attachment);
+    }
+    const {data}=await workspace.readAttachment(request.params.id);
     if(request.query.render==='preview'){
       const page=await renderFilePreview(data,attachment.name,request.query,async source=>{
         if(!/^attachment:[a-f0-9-]{36}$/i.test(source))throw new AppError('INVALID_PATH','Attachment image references require an attachment id',400);
@@ -278,14 +323,14 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
  * the server answers ranges. Several ranges in one request are answered with the whole file, which
  * the RFC allows; no client here asks for them.
  */
-function sendFile(request: FastifyRequest, reply: FastifyReply, file: { path: string; size: number; mtime: Date }) {
+function sendFile(request: FastifyRequest, reply: FastifyReply, file: { path: string; size: number }) {
   reply.header('Accept-Ranges','bytes');
   const range=byteRange(request.headers.range,file.size);
   // `If-Range` names the version the client holds; a file changed since gets the whole new file. Only a
   // strong validator matches (§13.1.5): a weak ETag never does.
   const ifRange=request.headers['if-range'];
   const etag=reply.getHeader('etag');
-  const current=ifRange===undefined||ifRange===file.mtime.toUTCString()||(typeof etag==='string'&&!etag.startsWith('W/')&&ifRange===etag);
+  const current=ifRange===undefined||ifRange===reply.getHeader('last-modified')||(typeof etag==='string'&&!etag.startsWith('W/')&&ifRange===etag);
   if(range==='unsatisfiable'&&current)return reply.code(416).header('Content-Range',`bytes */${file.size}`).send();
   // Bounded at the size sent in `Content-Length`: a file still being written must not run past it.
   if(!range||range==='unsatisfiable'||!current)return reply.header('Content-Length',String(file.size)).send(file.size?createReadStream(file.path,{start:0,end:file.size-1}):'');

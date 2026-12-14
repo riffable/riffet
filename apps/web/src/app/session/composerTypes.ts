@@ -45,6 +45,8 @@ export interface ComposerProps {
   /** Embedded conversations only receive file drops in their own pane. */
   windowDrop?: boolean;
   attachmentsAllowed?: boolean;
+  /** Direct models read entire attachments instead of receiving a path. */
+  inlineAttachmentsOnly?: boolean;
   models?: Choice[];
   modelsLoading?: boolean;
   /** Why the model catalog could not be read; the picker carries it and its retry. */

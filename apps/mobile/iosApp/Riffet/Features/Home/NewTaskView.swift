@@ -256,14 +256,15 @@ struct NewTaskView: View {
         }
         .onAppear { prewarm.hold(api: workbench.api, body: prewarmBody); draft.dropBlankText() }
         .onChange(of: prewarmBody) { _, body in prewarm.hold(api: workbench.api, body: body) }
-        .onDisappear { prewarm.close(); voice.teardown() }
+        .onDisappear { draft.cancelUploads(); prewarm.close(); voice.teardown() }
         .onChange(of: writing) { _, now in
             if now, voice.mode { voice.setMode(false) }
             if !now { draft.dropBlankText() }
         }
         .onChange(of: voice.mode) { _, on in if on { writing = false } }
         .onChange(of: scenePhase) { _, phase in voice.scenePhaseChanged(phase) }
-        .onChange(of: project?.id, initial: true) { _, id in
+        .onChange(of: project?.id, initial: true) { previous, id in
+            if previous != id { draft.cancelUploads() }
             if assistant != nil, let id, draft.projectID != id { draft.projectID = id }
         }
         .onChange(of: extensionsKey) { _, _ in extensionsOff = [] }
@@ -340,9 +341,9 @@ struct NewTaskView: View {
             if let project { TerminalPage(workbench: workbench, projectID: project.id).modifier(PushedPageTabBar()) }
         }
         .onChange(of: sheetShown, initial: true) { _, shown in travel.sheetsUp = shown }
-        .sheet(isPresented: $files) { DocumentAttachmentPicker { picked($0); files = false } }
-        .sheet(isPresented: $photos) { PhotoAttachmentPicker { picked($0); photos = false } }
-        .attachmentDrop(enabled: project != nil && !sending && !draft.uploading && draft.pendingCreationID == nil, picked)
+        .sheet(isPresented: $files) { DocumentAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); files = false } }
+        .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); photos = false } }
+        .attachmentDrop(enabled: project != nil && !sending && !draft.uploading && draft.pendingCreationID == nil, allowLargeFiles: agent != AgentID.chat, picked)
         .confirmationDialog("停止跟踪这次提交？", isPresented: $discardPending, titleVisibility: .visible) {
             Button("停止跟踪", role: .destructive) {
                 do { if let id = draft.pendingCreationID { try workbench.store.discardPreparedCreation(id: id) }; draft.pendingCreationID = nil }
@@ -770,14 +771,7 @@ struct NewTaskView: View {
                     chip { Text(attachment.name).lineLimit(1) } remove: { draft.attachments.removeAll { $0.id == attachment.id } }
                 }
                 ForEach(draft.pendingFiles) { file in
-                    Menu {
-                        Button("重试上传") { if let project { Task { await draft.retry(workbench: workbench, projectID: project.id) } } }
-                        Button("移除", role: .destructive) { draft.removePending(file.id) }
-                    } label: {
-                        Text(file.name).lineLimit(1).riffetFont(.caption).foregroundStyle(palette.danger).padding(.horizontal, 10)
-                            .frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
-                            .background { Capsule().fill(palette.press).frame(height: RiffetMetrics.chipHeight - 4) }
-                    }
+                    PendingAttachmentChip(file: file, draft: draft, workbench: workbench, projectID: project?.id)
                 }
                 ForEach(Array(draft.references.enumerated()), id: \.offset) { _, reference in
                     chip {
@@ -890,11 +884,8 @@ struct NewTaskView: View {
             catalogError = error.riffetMessage; loadedCatalog = nil; loadingCatalog = false
         }
     }
-    private func picked(_ result: Result<[ImportedAttachment], Error>) {
-        switch result {
-        case let .success(files): if let project { Task { await draft.add(files: files, workbench: workbench, projectID: project.id) } }
-        case let .failure(error): draft.error = error.riffetMessage
-        }
+    private var picked: (Result<[ImportedAttachment], Error>) -> Void {
+        draft.attachmentReceiver(workbench: workbench, projectID: project?.id)
     }
     private func start() async {
         guard !sending else { return }
@@ -906,6 +897,10 @@ struct NewTaskView: View {
                 request = saved
             } else {
                 guard let project, draft.canSend, let catalog, catalog.available else { return }
+                if agent == AgentID.chat, draft.attachments.contains(where: { $0.size > BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES }) {
+                    draft.error = AttachmentImportError.tooLarge.localizedDescription
+                    return
+                }
                 let commands = slash.catalog(for: slashKey)
                 guard slashSubmission(text: draft.text, catalog: commands, capabilities: catalog.capabilities) != .reject else {
                     draft.error = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "")

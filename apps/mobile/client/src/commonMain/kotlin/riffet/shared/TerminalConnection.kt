@@ -255,7 +255,7 @@ class TerminalConnection(
     @Throws(Exception::class)
     suspend fun pasteAttachments(files: List<UploadableAttachment>, requestId: String, expectedLease: TerminalPasteLease, text: String? = null): TerminalPasteReceipt {
         require(files.isNotEmpty() && files.size <= 20) { L10n.uiText("terminal.paste.invalidCount") }
-        require(files.all { it.bytes.size <= 24 * 1024 * 1024 }) { L10n.uiText("terminal.paste.tooLarge") }
+        require(files.all { it.bytes.size <= riffet.contracts.FILE_BUDGET_INLINE_ATTACHMENT_BYTES }) { L10n.uiText("terminal.paste.tooLarge") }
         val started = expectedLease.generation
         val lease = checkNotNull(_info.value)
         check(started == generation && expectedLease.inputRevision == inputRevision && expectedLease.pasteRevision == pasteRevision && _link.value == TerminalLink.Live && lease.ownerId == clientId && lease.epoch == expectedLease.epoch) { L10n.uiText("terminal.paste.controlChanged") }

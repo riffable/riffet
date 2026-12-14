@@ -1,9 +1,9 @@
 import type { DiagramDeclaration } from '../../../../packages/contracts/src/plugins.js';
 import { TASK_WORKSPACE_MARKER } from '../task-workspaces/identity.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { lstat, mkdir, open, opendir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, open, opendir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -11,6 +11,7 @@ import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOut
 import { AppError } from '../errors.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
 import { canonicalPath, canonicalPathSync, expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, samePath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
+import { AttachmentUploads, attachmentInfo } from './attachment-uploads.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
@@ -28,7 +29,7 @@ const MAX_DIRECTORY_SCAN = 20_000;
 const MAX_SEARCH_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = FILE_BUDGET.previewTextBytes;
 const MAX_FILE_READ_BYTES = MAX_PREVIEW_FILE_BYTES;
-const MAX_ATTACHMENT_BYTES = 24 * 1024 * 1024;
+const MAX_INLINE_ATTACHMENT_BYTES = FILE_BUDGET.inlineAttachmentBytes;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'coverage']);
 const hash = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 
@@ -63,7 +64,7 @@ export function previewImageMimeType(data: Buffer): string | undefined {
 
 /** Validate uploaded and project images by their bytes before embedding them in an isolated preview. */
 export function previewImageData(data: Buffer): { mimeType: string; data: Buffer } {
-  if (data.length > MAX_ATTACHMENT_BYTES) throw new AppError('FILE_TOO_LARGE', 'Image exceeds the preview size limit', 413);
+  if (data.length > MAX_INLINE_ATTACHMENT_BYTES) throw new AppError('FILE_TOO_LARGE', 'Image exceeds the preview size limit', 413);
   const svg = data.subarray(0, 8192).toString('utf8');
   const svgImage = !/<!DOCTYPE/i.test(svg) && /^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(svg);
   const mimeType = previewImageMimeType(data) ?? (svgImage ? 'image/svg+xml' : undefined);
@@ -258,6 +259,7 @@ export class WorkspaceService {
 
   /** Saves, creations, moves and deletions (`write.ts`). */
   readonly writes: FileWrites;
+  readonly uploads: AttachmentUploads;
   /** ServerCacheRegistry adapter covering both `FileIndex` and the native `riffet-index` daemon. */
   readonly indexCache: {
     name: string;
@@ -268,6 +270,7 @@ export class WorkspaceService {
   constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void; projects?: () => readonly Project[]; indexBackend?: 'native' | 'legacy'; indexBin?: string; ephemeral?: boolean }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
+    this.uploads = new AttachmentUploads(this.stateDir);
     const resolvedTmp = path.resolve(tmpdir());
     let realTmp: string | undefined;
     try { realTmp = realpathSync(resolvedTmp); } catch { /* ignore */ }
@@ -353,7 +356,7 @@ export class WorkspaceService {
 
   /** Stops index builds and parser workers and closes the index files; the server calls it on shutdown. */
   async close(): Promise<void> {
-    await Promise.all([this.symbols.close(), this.nativeIndex.close(this.ephemeral)]);
+    await Promise.all([this.uploads.close(), this.symbols.close(), this.nativeIndex.close(this.ephemeral)]);
   }
 
   /** A read from a parent conversation may name a file by its full path in a managed descendant. */
@@ -672,7 +675,7 @@ export class WorkspaceService {
     }
     const data = await readFileBounded(target, MAX_FILE_READ_BYTES);
     const sample = data.subarray(0, 8192);
-    const imageMimeType = data.byteLength <= MAX_ATTACHMENT_BYTES ? previewImageMimeType(data) : undefined;
+    const imageMimeType = data.byteLength <= MAX_INLINE_ATTACHMENT_BYTES ? previewImageMimeType(data) : undefined;
     const kind = previewKind(path, sample, options.diagrams);
     const text = imageMimeType || kind === 'pdf' || (kind !== 'diagram' && downloadOnlyPreview(path)) ? undefined : decodePreviewText(data.subarray(0, MAX_PREVIEW_BYTES));
     const binary = text === undefined;
@@ -716,7 +719,7 @@ export class WorkspaceService {
       let info;
       try { info = await stat(target); } catch { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); }
       if (!info.isFile()) throw new AppError('NOT_A_FILE', 'Path is not a regular file');
-      data = await readFileBounded(target, MAX_ATTACHMENT_BYTES);
+      data = await readFileBounded(target, MAX_INLINE_ATTACHMENT_BYTES);
     }
     return previewImageData(data);
   }
@@ -868,8 +871,7 @@ export class WorkspaceService {
     if (!input || typeof input.name !== 'string' || typeof input.mimeType !== 'string' || typeof input.dataBase64 !== 'string') {
       throw new AppError('INVALID_ATTACHMENT', 'Attachment name, MIME type, and base64 data are required');
     }
-    const name = path.basename(input.name.replace(/\\/g, '/')).replace(/[\0\r\n]/g, '').slice(0, 240);
-    const mimeType = input.mimeType.trim().slice(0, 255);
+    const info = attachmentInfo(input.name, input.mimeType);
     // A client that measured the decoded image may declare its pixel size; anything else is dropped
     // rather than rejected, so an older or sloppier client can still upload its bytes.
     const dimensions = imageDimensions(input.width, input.height);
@@ -877,31 +879,13 @@ export class WorkspaceService {
     const invalid = () => new AppError('INVALID_ATTACHMENT', 'Attachment metadata or base64 data is invalid');
     // A per-quad pattern over megabytes of base64 overflows the regexp stack; the round trip below
     // checks padding and canonical form instead.
-    if (!name || name === '.' || name === '..' || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(mimeType) || encoded.length > Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3) + 8 || encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) {
+    if (encoded.length > Math.ceil(MAX_INLINE_ATTACHMENT_BYTES * 4 / 3) + 8 || encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) {
       throw invalid();
     }
     const data = Buffer.from(encoded, 'base64');
-    if (data.length > MAX_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', `Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes`, 413);
+    if (data.length > MAX_INLINE_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', `Attachment exceeds ${MAX_INLINE_ATTACHMENT_BYTES} bytes`, 413);
     if (data.toString('base64') !== encoded) throw invalid();
-    const id = randomUUID();
-    const folder = path.join(this.stateDir, 'attachments');
-    await mkdir(folder, { recursive: true, mode: 0o700 });
-    const [realStateDir, realFolder] = await Promise.all([realpath(this.stateDir), realpath(folder)]);
-    if (realFolder !== path.join(realStateDir, 'attachments')) throw new AppError('ATTACHMENT_STORAGE_UNSAFE', 'Attachment storage path must stay inside stateDir', 500);
-    const bytesPath = path.join(folder, `${id}.bin`);
-    const metadataPath = path.join(folder, `${id}.json`);
-    const temporaryPath = `${bytesPath}.${randomUUID()}.tmp`;
-    const attachment: Attachment = { id, name, mimeType, size: data.length, path: bytesPath, ...dimensions };
-    try {
-      const handle = await open(temporaryPath, 'wx', 0o600);
-      try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); }
-      await rename(temporaryPath, bytesPath);
-      await writeFile(metadataPath, JSON.stringify(attachment), { mode: 0o600, flag: 'wx' });
-    } catch (error) {
-      await Promise.all([rm(temporaryPath, { force: true }), rm(bytesPath, { force: true }), rm(metadataPath, { force: true })]);
-      throw error;
-    }
-    return attachment;
+    return this.uploads.save({ ...info, ...dimensions }, data);
   }
 
   async readAttachmentMetadata(id: string): Promise<Attachment> {
@@ -912,14 +896,15 @@ export class WorkspaceService {
     try {
       const [metadataInfo, bytesInfo, realFolder, realBytes] = await Promise.all([lstat(metadataPath), lstat(bytesPath), realpath(folder), realpath(bytesPath)]);
       const realStateDir = await realpath(this.stateDir);
-      if (metadataInfo.isSymbolicLink() || !metadataInfo.isFile() || metadataInfo.size > 16 * 1024 || bytesInfo.isSymbolicLink() || !bytesInfo.isFile() || bytesInfo.size > MAX_ATTACHMENT_BYTES || realFolder !== path.join(realStateDir, 'attachments') || realBytes !== path.join(realFolder, path.basename(bytesPath))) throw new Error('invalid attachment');
+      if (metadataInfo.isSymbolicLink() || !metadataInfo.isFile() || metadataInfo.size > 16 * 1024 || bytesInfo.isSymbolicLink() || !bytesInfo.isFile() || bytesInfo.size > FILE_BUDGET.attachmentBytes || realFolder !== path.join(realStateDir, 'attachments') || realBytes !== path.join(realFolder, path.basename(bytesPath))) throw new Error('invalid attachment');
       const metadataText = (await readFileBounded(metadataPath, 16 * 1024)).toString('utf8');
       const metadata = JSON.parse(metadataText) as Attachment;
       if (!metadata || metadata.id !== id || typeof metadata.path !== 'string' || !await samePath(metadata.path, bytesPath) || typeof metadata.name !== 'string' || metadata.name.length > 240 || typeof metadata.mimeType !== 'string' || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(metadata.mimeType) || !Number.isSafeInteger(metadata.size) || metadata.size < 0 || metadata.size !== bytesInfo.size) throw new Error('invalid attachment');
+      if (metadata.name === '.' || metadata.name === '..' || path.basename(metadata.name) !== metadata.name || (/^image\//i.test(metadata.mimeType) && metadata.size > MAX_INLINE_ATTACHMENT_BYTES)) throw new Error('invalid attachment');
       // A declared size is optional, but a tampered one must not survive: strip whatever is on disk
       // and re-add only what the normalizer accepts.
       const { width, height, ...rest } = metadata;
-      return { ...rest, ...imageDimensions(width, height) };
+      return { ...rest, path: bytesPath, ...imageDimensions(width, height) };
     } catch { throw new AppError('ATTACHMENT_NOT_FOUND', 'Attachment does not exist', 404); }
   }
 
@@ -954,8 +939,9 @@ export class WorkspaceService {
 
   async readAttachment(id: string): Promise<{ attachment: Attachment; data: Buffer }> {
     const attachment = await this.readAttachmentMetadata(id);
+    if (attachment.size > MAX_INLINE_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', 'This operation requires an attachment of 24 MiB or less', 413);
     try {
-      const data = await readFileBounded(attachment.path, MAX_ATTACHMENT_BYTES);
+      const data = await readFileBounded(attachment.path, MAX_INLINE_ATTACHMENT_BYTES);
       if (data.length !== attachment.size) throw new Error('invalid attachment');
       return { attachment, data };
     } catch { throw new AppError('ATTACHMENT_NOT_FOUND', 'Attachment does not exist', 404); }

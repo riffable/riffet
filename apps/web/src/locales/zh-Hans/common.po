@@ -582,6 +582,10 @@ msgstr "服务器离线"
 msgid "服务器离线，请稍后重试"
 msgstr "服务器离线，请稍后重试"
 
+#: src/lib/api/attachment-upload.ts
+msgid "服务器返回的上传进度不正确"
+msgstr "服务器返回的上传进度不正确"
+
 #: src/lib/theme-library.ts
 msgid "服务器返回的主题库无法读取"
 msgstr "服务器返回的主题库无法读取"
@@ -783,6 +787,10 @@ msgstr "详情"
 #: src/lib/shares.ts
 msgid "请先登录发布账号"
 msgstr "请先登录发布账号"
+
+#: src/lib/api/attachment-upload.ts
+msgid "请升级服务器后再上传大文件"
+msgstr "请升级服务器后再上传大文件"
 
 #: src/lib/shares.ts
 msgid "请更新发布所需的命令行工具"

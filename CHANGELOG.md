@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- In agent conversations on the web, Mac, iOS and Android, you can upload files and videos up to 1 GiB each, track progress, cancel and retry. Images keep their 24 MiB limit. Large files require an updated server.
+
 - The default icon on the web, Mac, iOS and Android is now a black horse with a blue mane on white. Settings → Icons offers 12 choices each on white and dark backgrounds, including the original icon.
 
 - Surfaced `open-terminal` blockage notices when queued Claude Code messages are held by a terminal draft, recorded redacted surface-drift samples for suspect start-of-input drafts, and added grouped drift summaries to `riffet doctor` and `pnpm cli:compat weekly`.

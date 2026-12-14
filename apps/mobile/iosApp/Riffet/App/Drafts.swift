@@ -59,6 +59,11 @@ final class DraftStore {
         if let anchor { AppStateDefaults.store.set(anchor, forKey: prefix + "anchor." + sessionID) } else { AppStateDefaults.remove(prefix + "anchor." + sessionID) }
     }
     func flush() { entries.values.forEach { $0.save() } }
+    func cancelUploads(for key: String) { entries[key]?.cancelUploads() }
+    func close() {
+        entries.values.forEach { $0.cancelUploads() }
+        flush()
+    }
     /// Loaded drafts past this are released once nothing else holds them and their last edit is
     /// written; one opened later is read from the store again (docs/guide/performance.md §3.1).
     private static let keptIdle = 32
@@ -71,6 +76,8 @@ final class DraftStore {
     }
     /// A deleted conversation's draft goes with it, unwritten.
     func discard(_ key: String) {
+        let entry = entries[key] ?? MessageDraft(key: prefix + "draft." + key)
+        entry.discard()
         entries[key] = nil
         loaded += 1
         unloadedContent[key] = nil
@@ -92,7 +99,11 @@ final class MessageDraft {
     var mode: String? { didSet { scheduleSave() } }
     var approval: String? { didSet { scheduleSave() } }
     var pendingCreationID: String? { didSet { save() } }
-    var uploading = false
+    private(set) var uploading = false
+    private(set) var activeFile: UUID?
+    private(set) var progress = AttachmentProgress()
+    @ObservationIgnored private var activeTask: Task<Attachment, Error>?
+    private var uploadRevision = 0
     var error: String?
     /// The Agents and members `@`-named in the text; kept for this run of the app, not saved.
     var mentions: [AgentMention] = []
@@ -206,58 +217,126 @@ final class MessageDraft {
         if text.isEmpty { mentions = [] }
         save()
     }
-    func add(files: [ImportedAttachment], workbench: Workbench, projectID: String) async {
-        guard !uploading else { return }
-        guard attachments.count + pendingFiles.count + files.count <= 20 else {
-            files.forEach { $0.removeLocalCopy() }
-            error = String(localized: "每条消息最多添加 20 个附件", bundle: .riffet); return
+    /// The picker or drop may finish importing after navigation. Pin its draft, server
+    /// and project now, before the provider starts handing out temporary URLs.
+    func attachmentReceiver(workbench: Workbench, projectID: String?) -> (Result<[ImportedAttachment], Error>) -> Void {
+        let revision = uploadRevision
+        return { result in
+            switch result {
+            case .success(let files):
+                guard let projectID else { Self.release(files); return }
+                Task { await self.add(files: files, workbench: workbench, projectID: projectID, revision: revision) }
+            case .failure(let error):
+                if revision == self.uploadRevision { self.error = error.riffetMessage }
+            }
         }
-        uploading = true; error = nil
-        defer { uploading = false }
+    }
+
+    private func add(files: [ImportedAttachment], workbench: Workbench, projectID: String, revision: Int) async {
+        guard revision == uploadRevision, !uploading, !files.isEmpty else {
+            Self.release(files)
+            return
+        }
+        guard attachments.count + pendingFiles.count + files.count <= 20 else {
+            Self.release(files)
+            error = String(localized: "每条消息最多添加 20 个附件", bundle: .riffet)
+            return
+        }
+        uploading = true
+        error = nil
+        defer { if revision == uploadRevision { uploading = false } }
+        var staged: [ImportedAttachment] = []
         do {
             for file in files {
                 let durable = try await Task.detached(priority: .userInitiated) { try file.durableCopy() }.value
-                pendingFiles.append(durable)
-                save()
+                staged.append(durable)
+                guard revision == uploadRevision else { Self.release(staged + files); return }
             }
-        } catch { self.error = error.riffetMessage; return }
-        await uploadPending(workbench: workbench, projectID: projectID)
+        } catch {
+            Self.release(staged + files)
+            if revision == uploadRevision { self.error = error.riffetMessage }
+            return
+        }
+        pendingFiles.append(contentsOf: staged)
+        save()
+        for file in staged {
+            guard revision == uploadRevision else { return }
+            await upload(file, workbench: workbench, projectID: projectID)
+        }
     }
-    func retry(workbench: Workbench, projectID: String) async {
+
+    func retry(_ file: ImportedAttachment, workbench: Workbench, projectID: String) async {
         guard !uploading else { return }
-        uploading = true; error = nil
-        defer { uploading = false }
-        await uploadPending(workbench: workbench, projectID: projectID)
+        let revision = uploadRevision
+        uploading = true
+        error = nil
+        await upload(file, workbench: workbench, projectID: projectID)
+        if revision == uploadRevision { uploading = false }
     }
-    private func uploadPending(workbench: Workbench, projectID: String) async {
-        for file in pendingFiles {
-            do {
-                // NSData reading and the bulk Kotlin byte-array copy are CPU/file work, not
-                // UI work. This immutable upload is handed back only after construction.
+
+    private func upload(_ file: ImportedAttachment, workbench: Workbench, projectID: String) async {
+        guard pendingFiles.contains(where: { $0.id == file.id }) else { return }
+        let revision = uploadRevision
+        activeFile = file.id
+        let attempt = AttachmentProgress()
+        progress = attempt
+        let task = Task {
+            try Task.checkCancellation()
+            if file.mimeType.hasPrefix("image/") {
                 let picked = try await Task.detached(priority: .userInitiated) { try NativeUpload(file) }.value
-                guard pendingFiles.contains(where: { $0.id == file.id }) else { continue }
+                try Task.checkCancellation()
                 let uploaded = try await workbench.store.uploadAttachment(picked: picked, projectId: projectID)
-                guard pendingFiles.contains(where: { $0.id == file.id }) else { continue }
-                // The composer's thumbnail comes from the file still on the phone, not a download of what was just sent.
-                if file.mimeType.hasPrefix("image/"),
-                   let thumbnail = await Task.detached(priority: .utility, operation: { (try? file.data()).flatMap { ConversationImageDecoder.decode($0, maximumPixelSize: 160) } }).value {
+                try Task.checkCancellation()
+                if let thumbnail = await Task.detached(priority: .utility, operation: {
+                    (try? file.data()).flatMap { ConversationImageDecoder.decode($0, maximumPixelSize: 160) }
+                }).value {
                     ConversationLayoutMemo.shared.store(thumbnail, for: "thumbnail:" + uploaded.id)
                 }
-                attachments.append(uploaded)
-                removePending(file.id)
-            } catch {
-                guard pendingFiles.contains(where: { $0.id == file.id }) else { continue }
-                self.error = "\(file.name)：\(error.riffetMessage)"; break
+                return uploaded
             }
+            let source = AttachmentFile(url: file.url, size: Int64(file.byteCount), modified: nil)
+            return try await source.upload(to: workbench.store, projectID: projectID, name: file.name, mimeType: file.mimeType, progress: attempt)
+        }
+        activeTask = task
+        let result = await task.result
+        guard revision == uploadRevision else { return }
+        activeFile = nil
+        activeTask = nil
+        guard !task.isCancelled, pendingFiles.contains(where: { $0.id == file.id }) else { return }
+        switch result {
+        case .success(let uploaded):
+            attachments.append(uploaded)
+            removePending(file.id)
+        case .failure(let failure):
+            error = "\(file.name)：\(failure.riffetMessage)"
         }
     }
+
+    func cancelUploads() {
+        uploadRevision += 1
+        activeTask?.cancel()
+        activeTask = nil
+        activeFile = nil
+        uploading = false
+    }
+
     func removePending(_ id: UUID) {
-        let file = pendingFiles.first(where: { $0.id == id })
-        pendingFiles.removeAll { $0.id == id }
+        if activeFile == id { activeTask?.cancel() }
+        guard let index = pendingFiles.firstIndex(where: { $0.id == id }) else { return }
+        let file = pendingFiles.remove(at: index)
+        if pendingFiles.isEmpty { error = nil }
         save()
-        if let file {
-            Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
-        }
+        Self.release([file])
+    }
+
+    fileprivate func discard() {
+        cancelUploads()
+        scheduledSave?.cancel()
+        Self.release(pendingFiles)
+    }
+
+    private static func release(_ files: [ImportedAttachment]) {
+        Task.detached(priority: .utility) { files.forEach { $0.removeLocalCopy() } }
     }
 }
 

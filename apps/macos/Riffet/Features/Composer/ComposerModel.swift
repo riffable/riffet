@@ -3,13 +3,13 @@ import ImageIO
 import UniformTypeIdentifiers
 import RiffetKit
 
-/// The draft, its attachments and their uploads. Limits are the server's: 24 MiB per file and 20
-/// per message, rejected as a batch rather than silently trimmed.
+/// The draft, its attachments and their uploads. Check size and count before accepting a batch.
 @MainActor
 @Observable
 final class ComposerModel {
     struct Item: Identifiable {
         enum State {
+            case queued
             case uploading
             case uploaded(Attachment)
             case failed(String)
@@ -64,7 +64,9 @@ final class ComposerModel {
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
     }
 
-    nonisolated static let maxBytes = 24 * 1024 * 1024
+    @ObservationIgnored private var active: (id: UUID, task: Task<Void, Never>)?
+    @ObservationIgnored private var intakeRevision = 0
+    nonisolated static let maxBytes = Int(BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES)
     nonisolated static let maxCount = 20
     nonisolated static let maxEdge: CGFloat = 2048
 
@@ -75,13 +77,21 @@ final class ComposerModel {
     /// A send-later request is in flight: send and the clock wait for it.
     var schedulingLater = false
 
-    var uploading: Bool { items.contains { if case .uploading = $0.state { true } else { false } } }
+    var uploading: Bool {
+        items.contains { item in
+            switch item.state {
+            case .queued, .uploading: true
+            case .uploaded, .failed: false
+            }
+        }
+    }
 
-    var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !uploading }
+    var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && items.allSatisfy { if case .uploaded = $0.state { true } else { false } } }
 
     /// Switches to another draft, retaining in-memory attachments per draft key and persisted
     /// uploaded attachments across app restarts.
     func load(draftKey: String) {
+        cancelUploads()
         if let current = self.draftKey {
             Self.cache(items, for: current)
         }
@@ -245,6 +255,7 @@ final class ComposerModel {
     }
 
     func clear() {
+        cancelUploads()
         text = ""
         items = []
         saveAttachments()
@@ -252,6 +263,7 @@ final class ComposerModel {
     }
 
     func restore(_ draft: QueuedDraft, merging: Bool = false) {
+        if !merging { cancelUploads() }
         let previous = merging ? items : []
         let existingIds = Set(merging ? uploaded.map(\.id) : [])
         if !merging || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = draft.text }
@@ -264,6 +276,7 @@ final class ComposerModel {
     }
 
     func remove(_ id: UUID) {
+        if active?.id == id { active?.task.cancel() }
         items.removeAll { $0.id == id }
         saveAttachments()
     }
@@ -319,6 +332,7 @@ final class ComposerModel {
     }
 
     func accept(providers: [NSItemProvider], upload: @escaping (PickedFile) async throws -> Attachment) {
+        let revision = intakeRevision
         Task {
             var urls: [URL] = []
             var images: [NSImage] = []
@@ -334,6 +348,7 @@ final class ComposerModel {
                     if let image { images.append(image) }
                 }
             }
+            guard revision == intakeRevision else { return }
             add(urls: urls, upload: upload)
             add(images: images, upload: upload)
         }
@@ -362,29 +377,51 @@ final class ComposerModel {
         board.availableType(from: [.png, .tiff]) != nil
     }
 
-    /// Sizes are checked from the file system first; reading, downscaling and encoding happen off
-    /// the main thread.
     func add(urls: [URL], upload: @escaping (PickedFile) async throws -> Attachment) {
         guard !urls.isEmpty else { return }
-        if let tooLarge = urls.first(where: { ((try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > Self.maxBytes }) {
-            notice = String(localized: "「\(tooLarge.lastPathComponent)」超过 24 MiB，这一批没有添加")
-            return
-        }
-        if items.count + urls.count > Self.maxCount {
+        guard items.count + urls.count <= Self.maxCount else {
             notice = String(localized: "一条消息最多 \(Self.maxCount) 个附件，这一批没有添加")
             return
         }
-        let targetKey = draftKey
+        let revision = intakeRevision
         Task {
-            let files = await Task.detached(priority: .userInitiated) { urls.compactMap { Self.prepare(url: $0) } }.value
-            enqueue(files, targetKey: targetKey, upload: upload)
+            do {
+                let files = try await Task.detached(priority: .userInitiated) { try urls.map(Self.prepareChatFile) }.value
+                guard revision == intakeRevision else { return }
+                enqueue(files, upload: upload)
+            } catch {
+                if revision == intakeRevision { notice = error.riffetMessage }
+            }
         }
+    }
+
+    nonisolated private static func prepareChatFile(_ url: URL) throws -> PickedFile {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard attributes[.type] as? FileAttributeType == .typeRegular, let size = (attributes[.size] as? NSNumber)?.int64Value else {
+            throw LocalPairing.Failure(message: String(localized: "无法读取附件"))
+        }
+        let type = UTType(filenameExtension: url.pathExtension) ?? .data
+        if type.conforms(to: .image) {
+            guard size <= Int64(maxBytes) else {
+                throw LocalPairing.Failure(message: String(localized: "「\(url.lastPathComponent)」超过 24 MiB，这一批没有添加"))
+            }
+            guard let image = prepare(url: url) else { throw LocalPairing.Failure(message: String(localized: "无法读取附件")) }
+            return image
+        }
+        guard size <= BudgetsKt.FILE_BUDGET_ATTACHMENT_BYTES else {
+            throw LocalPairing.Failure(message: String(localized: "「\(url.lastPathComponent)」超过 1 GiB，这一批没有添加"))
+        }
+        let source = AttachmentFile(url: url, size: size, modified: attributes[.modificationDate] as? Date)
+        return PickedFile(name: url.lastPathComponent, mimeType: type.preferredMIMEType ?? "application/octet-stream",
+                          data: Data(), width: nil, height: nil, preview: nil, source: source)
     }
 
     func add(images: [NSImage], upload: @escaping (PickedFile) async throws -> Attachment) {
         guard !images.isEmpty else { return }
         let datas = images.compactMap(\.tiffRepresentation)
-        let targetKey = draftKey
+        let revision = intakeRevision
         Task {
             let files = await Task.detached(priority: .userInitiated) {
                 datas.compactMap { tiff -> PickedFile? in
@@ -392,70 +429,87 @@ final class ComposerModel {
                     return Self.prepare(data: png, name: "粘贴的图片.png", type: .png) // i18n-ignore: generated attachment file name
                 }
             }.value
-            enqueue(files, targetKey: targetKey, upload: upload)
+            guard revision == intakeRevision else { return }
+            enqueue(files, upload: upload)
         }
     }
 
-    private func enqueue(_ files: [PickedFile], targetKey: String?, upload: @escaping (PickedFile) async throws -> Attachment) {
+    private func enqueue(_ files: [PickedFile], upload: @escaping (PickedFile) async throws -> Attachment) {
         guard !files.isEmpty else { return }
         if let tooLarge = files.first(where: { Int($0.bytes.size) > Self.maxBytes }) {
             notice = String(localized: "「\(tooLarge.name)」超过 24 MiB，这一批没有添加")
             return
         }
-        let currentItems = targetKey.flatMap { $0 == draftKey ? items : Self.items(for: $0) } ?? items
-        if currentItems.count + files.count > Self.maxCount {
+        guard items.count + files.count <= Self.maxCount else {
             notice = String(localized: "一条消息最多 \(Self.maxCount) 个附件，这一批没有添加")
             return
         }
         notice = nil
         for file in files {
-            let existing = targetKey.flatMap { $0 == draftKey ? items : Self.items(for: $0) } ?? items
-            if !file.data.isEmpty, existing.contains(where: { $0.file.name == file.name && $0.file.sameContent(as: file) }) { continue }
-            let item = Item(file: file, state: .uploading)
-            if targetKey == nil || targetKey == draftKey {
-                items.append(item)
+            if items.contains(where: { $0.file.name == file.name && $0.file.sameContent(as: file) }) { continue }
+            items.append(Item(file: file, state: .queued))
+        }
+        saveAttachments()
+        startNext(upload: upload)
+    }
+
+    func retry(_ id: UUID, upload: @escaping (PickedFile) async throws -> Attachment) {
+        guard let index = items.firstIndex(where: { $0.id == id }), case .failed = items[index].state else { return }
+        items[index].state = .queued
+        startNext(upload: upload)
+    }
+
+    /// One file at a time per draft. Removing the active chip cancels its request, then the
+    /// next file starts once the shared client has finished cleaning up.
+    private func startNext(upload: @escaping (PickedFile) async throws -> Attachment) {
+        guard active == nil, let index = items.firstIndex(where: { if case .queued = $0.state { true } else { false } }) else { return }
+        let item = items[index]
+        let revision = intakeRevision
+        item.file.progress = AttachmentProgress()
+        items[index].state = .uploading
+        let task = Task { [weak self] in
+            let state: Item.State
+            do {
+                try Task.checkCancellation()
+                state = .uploaded(try await upload(item.file))
+            } catch {
+                state = .failed(error.riffetMessage)
+            }
+            guard let self, intakeRevision == revision, active?.id == item.id else { return }
+            active = nil
+            if !Task.isCancelled, let position = items.firstIndex(where: { $0.id == item.id }) {
+                items[position].state = state
+                items[position] = items[position].releasingBytes()
                 saveAttachments()
-            } else if let targetKey {
-                Self.itemsByDraft[targetKey] = Self.items(for: targetKey) + [item]
             }
-            Task {
-                do {
-                    let attachment = try await upload(file)
-                    update(item.id, .uploaded(attachment), targetKey: targetKey)
-                } catch {
-                    update(item.id, .failed(error.riffetMessage), targetKey: targetKey)
-                }
-            }
+            startNext(upload: upload)
         }
+        active = (item.id, task)
     }
 
-    private func update(_ id: UUID, _ state: Item.State, targetKey: String?) {
-        if targetKey == nil || targetKey == draftKey, let index = items.firstIndex(where: { $0.id == id }) {
-            items[index].state = state
-            items[index] = items[index].releasingBytes()
-            saveAttachments()
-        } else if let targetKey, var list = Self.itemsByDraft[targetKey], let index = list.firstIndex(where: { $0.id == id }) {
-            list[index].state = state
-            list[index] = list[index].releasingBytes()
-            Self.cache(list, for: targetKey)
-            let key = "riffet.draft.attachments.\(targetKey)"
-            let stored = list.compactMap { item -> StoredAttachment? in
-                guard case let .uploaded(attachment) = item.state else { return nil }
-                return StoredAttachment(
-                    id: attachment.id, name: attachment.name, mimeType: attachment.mimeType, size: attachment.size,
-                    path: attachment.path, width: attachment.width?.int64Value, height: attachment.height?.int64Value
-                )
-            }
-            if stored.isEmpty {
-                UserDefaults.standard.removeObject(forKey: key)
-            } else if let data = try? JSONEncoder().encode(stored) {
-                UserDefaults.standard.set(data, forKey: key)
+    func cancelUploads() {
+        intakeRevision += 1
+        active?.task.cancel()
+        active = nil
+        guard uploading else { return }
+        for index in items.indices {
+            switch items[index].state {
+            case .queued, .uploading: items[index].state = .failed(String(localized: "已取消"))
+            case .uploaded, .failed: break
             }
         }
+        saveAttachments()
     }
 
+    fileprivate static func discardAttachments(for key: String) {
+        itemsByDraft[key] = nil
+    }
+
+    /// Only the terminal's small inline pastes and the composer's images use this path.
     nonisolated static func prepare(url: URL) -> PickedFile? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxBytes + 1), data.count <= maxBytes else { return nil }
         let type = UTType(filenameExtension: url.pathExtension) ?? .data
         return prepare(data: data, name: url.lastPathComponent, type: type)
     }
@@ -505,6 +559,8 @@ final class ComposerPool {
 
     /// A deleted conversation's draft goes with it, unwritten.
     func discard(_ draftKey: String) {
+        models.first { $0.key == draftKey }?.model.cancelUploads()
+        ComposerModel.discardAttachments(for: draftKey)
         models.removeAll { $0.key == draftKey }
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: "riffet.draft.\(draftKey)")
@@ -518,7 +574,11 @@ final class ComposerPool {
         }
         let model = ComposerModel(draftKey: draftKey)
         models.append((draftKey, model))
-        if models.count > Self.limit { models.removeFirst().model.flushDraft() }
+        if models.count > Self.limit {
+            let evicted = models.removeFirst().model
+            evicted.cancelUploads()
+            evicted.flushDraft()
+        }
         return model
     }
 }

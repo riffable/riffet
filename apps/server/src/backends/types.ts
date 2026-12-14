@@ -207,6 +207,7 @@ export interface NativeBackendHost {
   refreshScreenDialog?(sessionId: string): Promise<NativeInteraction | undefined>;
   getInteractionReceipt(sessionId: string, requestId: string): NativeInteractionReceipt | undefined;
   saveInteractionReceipt(sessionId: string, requestId: string, receipt: NativeInteractionReceipt): NativeInteractionReceipt;
+  readAttachmentMetadata?(id: string): Promise<import('../../../../packages/contracts/src/index.js').Attachment>;
   readAttachment(id: string): Promise<{ attachment: import('../../../../packages/contracts/src/index.js').Attachment; data: Buffer }>;
   /** Used immediately before a send can cause an external side effect; persists the no-replay fence. */
   commitDispatchFence(runId: string, binding?: NativeDispatchBinding): Run;

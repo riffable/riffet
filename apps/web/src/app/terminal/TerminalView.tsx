@@ -347,7 +347,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const pasteAttachmentsRef = useRef<(files: File[], text: string) => Promise<void>>(async () => undefined);
   pasteAttachmentsRef.current = async (files, text) => {
     if (intakeRef.current) { onErrorRef.current(t`附件正在上传`); return; }
-    const plan = planIntake(files, 0, new Set());
+    const plan = planIntake(files, 0, new Set(), true);
     if (plan.kind === 'rejected') { onErrorRef.current(plan.reason); return; }
     if (plan.kind === 'empty') return;
     const generation = viewGenerationRef.current;

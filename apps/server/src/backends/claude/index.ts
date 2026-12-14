@@ -16,7 +16,7 @@ import { slashTokens } from '../shared/slash-tokens.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import { readClaudeShare } from './share-read.js';
 import { launchSource, modelSourceOf } from '../shared/model-source.js';
-import { materializeNativeInput } from '../attachments.js';
+import { inputAttachment, materializeNativeInput } from '../attachments.js';
 import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeFork, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
@@ -491,7 +491,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     // when enqueuing and when the matching native tool returns.
     if (slashTokens(request.sourceText ?? request.input.text).length) throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Claude guidance cannot invoke commands or skills.', 400);
     for (const id of request.input.attachmentIds) {
-      const { attachment } = await host.readAttachment(id);
+      const { attachment } = await inputAttachment(host, id);
       if (attachment.mimeType.startsWith('image/')) throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Claude hook guidance cannot carry images.', 400);
     }
     const rendered = await materializeNativeInput(host, request.input);

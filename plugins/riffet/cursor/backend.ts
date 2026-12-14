@@ -673,7 +673,7 @@ export class CursorBackend implements AgentBackend {
   async send(host: AgentHost, request: AgentSendRequest): Promise<AgentDelivery | void> {
     const sourceText = request.sourceText ?? request.input.text;
     if (host.standing?.newTopic?.(request.context.session.id, sourceText)) return await this.newTopic(host, request);
-    const { text } = await materializeNativeInput(attachments(host), request.input);
+    const { text } = await materializeNativeInput(host, request.input);
     const { native, port, receipts, live } = this.parts(host, request.context.profile);
     let session = port.getSession(request.context.session.id);
     if (session.configPending) session = await native.applyConfigBeforeDispatch(session.id, request.runId);
@@ -755,7 +755,7 @@ export class CursorBackend implements AgentBackend {
     if (!await probeCursorHookSteer(this.launchFor(request.context.profile))) throw new AppError('STEER_REJECTED', 'This Cursor CLI version has not been verified for safe steering', 409);
     if (request.input.attachmentIds.length) throw new AppError('STEER_REJECTED', 'Cursor steering does not support attachments; send a text steer message', 409);
     const commands = slashTokens(request.sourceText ?? request.input.text);
-    const { text } = await materializeNativeInput(attachments(host), request.input);
+    const { text } = await materializeNativeInput(host, request.input);
     if (!text.trim() || text.length > 6000 || commands.length) {
       throw new AppError('STEER_REJECTED', 'Cursor steering supports at most 6000 characters of text; use a new message for CLI commands and skills', 409);
     }
@@ -1232,14 +1232,6 @@ export class CursorBackend implements AgentBackend {
     })();
   }
 }
-
-/** The attachment reader the kit's input materializer wants, over the host's. */
-const attachments = (host: AgentHost) => ({
-  readAttachment: async (id: string) => {
-    const { attachment, data } = await host.readAttachment(id);
-    return { attachment, data: Buffer.from(data) };
-  },
-});
 
 /** What the control path takes of a watch message: the transcript itself is read into the journal instead. */
 function controlOf(message: WatchMessage, tracker: CursorActivities): AgentControlMessage | undefined {

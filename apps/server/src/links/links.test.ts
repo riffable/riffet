@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -129,6 +131,30 @@ describe('server links', () => {
     const data = Buffer.alloc(3 * 1024 * 1024, 7).toString('base64');
     const upload = await a.call<{ id?: string; size?: number }>('POST', `/api/servers/${b.serverId}/attachments`, { name: 'blob.bin', mimeType: 'application/octet-stream', dataBase64: data });
     expect(upload.status, JSON.stringify(upload.body)).toBeLessThan(300);
+  });
+
+  it('streams a file to its peer in order and publishes only on the last chunk', async () => {
+    const peer = `/api/servers/${b.serverId}/attachments`;
+    const size = FILE_BUDGET.attachmentChunkBytes;
+    const upload = randomUUID();
+    const chunk = (offset: number, data: Buffer, path = peer) => fetch(a.base + path, {
+      method: 'POST', body: new Uint8Array(data), headers: {
+        cookie: a.cookie, 'x-csrf-token': a.csrfToken, 'content-type': 'application/octet-stream',
+        'x-riffet-upload-id': upload, 'x-riffet-upload-size': String(size + 1), 'x-riffet-upload-offset': String(offset),
+        'x-riffet-file-name': encodeURIComponent('录屏.mp4'), 'x-riffet-file-type': 'video/mp4',
+      },
+    });
+    const first = await chunk(0, Buffer.alloc(size, 7));
+    expect(await first.json()).toEqual({ offset: size });
+    const tail = Buffer.of(8);
+    expect((await chunk(size, tail, '/api/attachments')).status).toBe(409);
+    const results = await Promise.all([chunk(size, tail), chunk(size, tail)]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    const saved = await results.find(r => r.ok)!.json() as { id: string };
+    expect(saved).toMatchObject({ name: '录屏.mp4', size: size + 1 });
+    const range = await fetch(a.base + peer + '/' + saved.id, { headers: { cookie: a.cookie, range: `bytes=${size - 1}-` } });
+    expect(range.status).toBe(206);
+    expect(Array.from(new Uint8Array(await range.arrayBuffer()))).toEqual([7, 8]);
   });
 
   it('reads OCR capability and image attachments on their server, and keeps draft OCR local', async () => {

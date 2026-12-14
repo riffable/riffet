@@ -55,7 +55,9 @@ final class ImageLoader {
                let metadata = try? await api.attachmentMetadata(attachmentId: id) {
                 TranscriptAttachments.store(id, name: metadata.name, mimeType: metadata.mimeType, size: metadata.size)
             }
-            if let metadata = TranscriptAttachments.metadata(id), !metadata.mimeType.hasPrefix("image/") {
+            // An unresolved ID can be a video. Only fetch bytes once metadata confirms an inline-sized image.
+            guard let metadata = TranscriptAttachments.metadata(id), metadata.mimeType.hasPrefix("image/"),
+                  metadata.size <= BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES else {
                 ImageSizes.fail(sizeKey)
                 return nil
             }

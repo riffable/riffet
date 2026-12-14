@@ -582,6 +582,10 @@ msgstr "Server offline"
 msgid "服务器离线，请稍后重试"
 msgstr "Server is offline. Try again later."
 
+#: src/lib/api/attachment-upload.ts
+msgid "服务器返回的上传进度不正确"
+msgstr "The server returned an invalid upload offset."
+
 #: src/lib/theme-library.ts
 msgid "服务器返回的主题库无法读取"
 msgstr "Couldn't read the theme library returned by the server."
@@ -783,6 +787,10 @@ msgstr "Details"
 #: src/lib/shares.ts
 msgid "请先登录发布账号"
 msgstr "Sign in to the publishing account first"
+
+#: src/lib/api/attachment-upload.ts
+msgid "请升级服务器后再上传大文件"
+msgstr "Update the server to upload large files."
 
 #: src/lib/shares.ts
 msgid "请更新发布所需的命令行工具"

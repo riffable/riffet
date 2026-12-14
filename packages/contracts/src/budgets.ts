@@ -50,6 +50,14 @@ export const IMAGE_DISPLAY_EDGE_PX = { mac: 1_600, web: 1_600, phone: 1_080 } as
 
 /** Reads and writes of project files (`apps/server/src/workspace`). */
 export const FILE_BUDGET = {
+  /** Ordinary attachments are uploaded in bounded binary requests and delivered by path. */
+  attachmentBytes: 1024 * MIB,
+  attachmentChunkBytes: 4 * MIB,
+  /** Simultaneous unfinished files per server, and how long the next chunk can take. */
+  attachmentUploads: 16,
+  attachmentIdleMs: 10 * 60_000,
+  /** Images, legacy JSON uploads and consumers that require an in-memory buffer. */
+  inlineAttachmentBytes: 24 * MIB,
   /** Most bytes a preview reads; larger text is refused, a larger binary is named and downloaded. */
   previewReadBytes: 32 * MIB,
   /** Text a preview carries; past it the preview is cut short and the file cannot be edited from it. */
@@ -830,7 +838,7 @@ export const CHANNEL_READ_BUDGET = {
   /** Images im_message returns inline, and files (images included) it saves for the Agent to open. */
   toolImages: 4,
   toolFiles: 8,
-  /** Largest file fetched from the platform, the same as an attachment's limit; a bigger one is not downloaded. */
+  /** Largest file fetched from the platform, matching the inline attachment limit; a bigger one is not downloaded. */
   fileBytes: 24 * 1024 * 1024,
   /** People whose display names are kept, and how long a chat's member list stays fresh. */
   names: 2_000,

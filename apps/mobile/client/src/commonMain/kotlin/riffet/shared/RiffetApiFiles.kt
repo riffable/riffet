@@ -174,10 +174,13 @@ private suspend fun HttpResponse.copyBody(writer: DownloadWriter, onProgress: ((
 suspend fun RiffetApi.attachmentMetadata(attachmentId: String): Attachment =
     get("/api/attachments/${attachmentId.enc()}/metadata").decode()
 
+internal fun attachmentPath(projectId: String?) =
+    projectId?.let { "/api/projects/${it.enc()}/attachments" } ?: "/api/attachments"
+
 @Throws(Exception::class)
 suspend fun RiffetApi.uploadAttachment(projectId: String?, body: UploadAttachmentRequest): Attachment {
     val target = targetServerId ?: projectId?.let(locator::serverOf)
-    return forServer(target).post(projectId?.let { "/api/projects/${it.enc()}/attachments" } ?: "/api/attachments", wireBody(body))
+    return forServer(target).post(attachmentPath(projectId), wireBody(body))
         .decode<Attachment>()
         .also { locator.locateOne(it.id, target) }
 }

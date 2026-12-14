@@ -137,6 +137,7 @@
     <string name="composer_goal_expand">展开目标</string>
     <string name="composer_todos">待办</string>
     <string name="composer_restore_failed">无法恢复未发送内容</string>
+    <string name="composer_chat_attachment_limit">快速对话的单个附件不能超过 24 MiB</string>
     <string name="composer_attachment_uploading">附件正在上传，请稍后再添加</string>
     <string name="composer_attachment_upload_failed">无法上传附件</string>
     <string name="composer_placeholder_online">发送消息…</string>

@@ -1,4 +1,5 @@
 import { memo, useContext, useEffect, useState } from 'react';
+import { FILE_BUDGET } from '@contracts';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconDownload, IconImage, IconPaperclip } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
@@ -219,7 +220,8 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
   const content = <><IconPaperclip className="size-3 shrink-0" /><span className="truncate">{name}</span>{metadata.size !== undefined && <span className="shrink-0 text-fg-4">{formatBytes(metadata.size)}</span>}</>;
   const previewUrl = metadata.id && resources ? frozen?.previewUrl : source ? `${source}${source.includes('?') ? '&' : '?'}render=preview&${previewTheme}` : undefined;
   const pdf = isPdfFile(name, metadata.mimeType);
-  if (source && (pdf || (previewUrl && mayPreviewFile(name, metadata.mimeType, diagrams)))) {
+  const canPreview = metadata.size === undefined || metadata.size <= FILE_BUDGET.inlineAttachmentBytes;
+  if (source && canPreview && (pdf || (previewUrl && mayPreviewFile(name, metadata.mimeType, diagrams)))) {
     return (
       <Dialog>
         <Tip label={name}><DialogTrigger asChild>
