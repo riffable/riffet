@@ -29,9 +29,13 @@ it.skipIf(!muxExecutable())('samples an active riffet-mux pane directly into a r
     expect(created.host).toBe('mux');
     const lease = await service.claim(created.id, 'viewer');
     const fresh = () => service.surfaceFrame(created.id, { fresh: true });
-    await vi.waitFor(async () => expect((await fresh())?.grid.rowText(0)?.trimEnd()).toBe('ready'));
+    // CI runners are heavily loaded; the input -> PTY -> mux frame round trip can exceed
+    // vi.waitFor's 1s default even though the output arrives shortly after.
+    const waitFrame = (row: number, text: string) =>
+      vi.waitFor(async () => expect((await fresh())?.grid.rowText(row)?.trimEnd()).toBe(text), { timeout: 10_000 });
+    await waitFrame(0, 'ready');
     await service.input(created.id, 'viewer', lease.epoch, 'p');
-    await vi.waitFor(async () => expect((await fresh())?.grid.rowText(1)?.trimEnd()).toBe('中文 B'));
+    await waitFrame(1, '中文 B');
     await delay(30);
     const frame = (await fresh())!;
     expect(frame).toMatchObject({
@@ -59,7 +63,7 @@ it.skipIf(!muxExecutable())('samples an active riffet-mux pane directly into a r
 
     // Output invalidates cache and advances outputRevision.
     await service.input(created.id, 'viewer', lease.epoch, 'x');
-    await vi.waitFor(async () => expect((await fresh())?.grid.rowText(1)?.trimEnd()).toBe('中文 BX'));
+    await waitFrame(1, '中文 BX');
     const afterOutput = (await service.surfaceFrame(created.id))!;
     expect(afterOutput.outputRevision).toBeGreaterThan(afterWrite.outputRevision!);
 
