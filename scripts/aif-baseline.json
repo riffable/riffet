@@ -19,6 +19,7 @@
     "apps/mobile/shared/src/commonMain/kotlin/riffet/ui/session/SessionScreen.kt": 1513,
     "apps/mobile/shared/src/commonMain/kotlin/riffet/ui/sessionlist/SessionList.kt": 1166,
     "apps/mobile/terminal/src/commonMain/kotlin/riffet/terminal/TerminalEmulator.kt": 1989,
+    "apps/server/src/links/remote-jobs.ts": 1091,
     "apps/web/src/app/Sidebar.tsx": 1155,
     "apps/web/src/app/Workbench.tsx": 1245,
     "apps/web/src/app/panels/FilesPanel.tsx": 1067,

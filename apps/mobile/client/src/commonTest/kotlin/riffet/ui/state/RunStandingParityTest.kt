@@ -92,8 +92,6 @@ class RunStandingParityTest {
         Helper("deliveryLabel (stopShown=$stopShown, hasTurnOutput=$output)", { legacyDeliveryLabel(it, stopShown, output) }, { deliveryLabel(it, stopShown, output) })
     }
 
-    private val exceptions: List<StandingException> = STANDING_EXCEPTIONS
-
     private fun differences(): List<String> = rows.flatMap { (name, run) ->
         helpers.mapNotNull { helper ->
             val legacy = helper.legacy(run)
@@ -106,13 +104,15 @@ class RunStandingParityTest {
     fun everyDifferenceIsAnException() {
         // STANDING_EXCEPTIONS records delivery labels in the source locale.
         val previous = L10n.locale
-        val found = try {
+        // STANDING_EXCEPTIONS resolves its delivery labels through L10n.uiText, so it must first
+        // initialize under the source locale the keys are recorded in. The field-level access used
+        // to build it at construction, when the host JVM default (e.g. en on CI) was still active.
+        val (found, declared) = try {
             L10n.locale = "zh-Hans"
-            differences().toSet()
+            differences().toSet() to STANDING_EXCEPTIONS.map { it.key }
         } finally {
             L10n.locale = previous
         }
-        val declared = exceptions.map { it.key }
         assertEquals(declared.size, declared.toSet().size, "an exception is listed twice")
         val unexplained = found - declared.toSet()
         val stale = declared.toSet() - found
