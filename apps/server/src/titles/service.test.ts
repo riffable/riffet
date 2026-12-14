@@ -394,7 +394,7 @@ describe('the startup backfill', () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-call-titles-'));
     try {
       const dbPath = join(dir, 'workbench.db');
-      const longPrompt = '请接手继续推进抖音 Android 侧「【AI兴趣卡】增加收藏、转发功能」需求的调研、方案对齐与研发实现。以下是截至 2026-12-01 21:15 已整理的完整上下文';
+      const longPrompt = '请接手继续推进移动客户端「【内容兴趣卡】增加收藏、转发功能」需求的调研、方案对齐与研发实现。以下是截至 2026-12-01 21:15 已整理的完整上下文与验收说明';
       const legacyTitle = `${longPrompt.slice(0, 79)}…`;
       const store1 = new Store(dbPath);
       const project = store1.createProject('/tmp/call-titles', 'call-titles');

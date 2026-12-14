@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Keeps private data out of the source and the commit history before the repository goes public.
 //
-//   pnpm check:privacy                          # every tracked file
+//   pnpm check:privacy                          # every tracked and untracked non-ignored file
 //   pnpm check:privacy --range origin/main      # lines each commit in origin/main..HEAD adds, commit messages, author/committer emails
 //   pnpm check:privacy --range <base>..<head>   # the same for an explicit range (a pull request: base sha..head sha)
 //   pnpm check:privacy --message <file>         # one commit message (commit-msg hook: `node scripts/check-privacy.mjs --message "$1"`)
@@ -13,7 +13,7 @@
 // value. History is read with `--no-replace-objects`, so a local `git replace` graft is never scanned.
 // Exit 2 on a configuration error, 1 on hits.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadMarkers, markerPattern } from './privacy-words.mjs';
@@ -97,7 +97,21 @@ const messageFile = flag('--message');
 if (range && messageFile) fail('Use either --range or --message.');
 
 // Lockfiles, third-party license notices, and vendored or generated trees carry hashes and upstream addresses, not our data.
-const SKIP = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Podfile\.lock|gradle\.lockfile|Package\.resolved|NOTICE(?:\.txt)?)$|(?:^|\/)(?:node_modules|vendor|Pods|Licenses|icon-sources|Icons\.xcassets)\/|\.generated\.|\.svg$/;
+const SKIP = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Podfile\.lock|Cargo\.lock|gradle\.lockfile|Package\.resolved|NOTICE(?:\.txt)?)$|(?:^|\/)(?:node_modules|vendor|Pods|Licenses|icon-sources|Icons\.xcassets)\/|\.generated\.|\.svg$/;
+const MAX_SCAN_BYTES = 16 * 1024 * 1024;
+const BINARY_PROBE_BYTES = 8000;
+function isBinaryFile(filePath, size) {
+  const toRead = Math.min(size, BINARY_PROBE_BYTES);
+  if (toRead <= 0) return false;
+  const fd = openSync(filePath, 'r');
+  try {
+    const probe = Buffer.allocUnsafe(toRead);
+    const bytesRead = readSync(fd, probe, 0, toRead, 0);
+    return probe.subarray(0, bytesRead).includes(0);
+  } finally {
+    closeSync(fd);
+  }
+}
 // Test fixtures use LAN addresses and sample home paths as their subject; the other rules still apply.
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$|(?:^|\/)(?:commonTest|jvmTest|androidTest|[A-Za-z]*Tests)\/|Tests?\.(?:kt|swift)$/;
 
@@ -162,11 +176,13 @@ if (messageFile) {
     }
   }
 } else {
-  for (const file of git(['ls-files', '-z']).split('\0').filter(Boolean)) {
-    if (SKIP.test(file) || !existsSync(resolve(root, file))) continue;
-    const buffer = readFileSync(resolve(root, file));
-    if (buffer.subarray(0, 8000).includes(0)) continue;
-    scanText(file, buffer.toString('utf8'));
+  for (const file of git(['ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0').filter(Boolean)) {
+    if (SKIP.test(file)) continue;
+    const full = resolve(root, file);
+    const st = lstatSync(full, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.size > MAX_SCAN_BYTES) continue;
+    if (isBinaryFile(full, st.size)) continue;
+    scanText(file, readFileSync(full, 'utf8'));
   }
 }
 

@@ -795,7 +795,7 @@ describe('AgentCallService', () => {
   it('names new call sessions from the raw prompt with prompt titleSource so title generation can upgrade them', async () => {
     const h = open = harness();
     const caller = h.caller([{ backendId: 'codex' }]);
-    const prompt = '请接手继续推进抖音 Android 侧「【AI兴趣卡】增加收藏、转发功能」需求的调研、方案对齐与研发实现，确认现有代码状态';
+    const prompt = '请接手继续推进移动端「【内容兴趣卡】增加收藏、转发功能」需求的调研、方案对齐与研发实现，确认现有代码状态与后续计划';
     const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt, wait: 0 });
     const session = h.store.getSession(call);
     expect(session.title).toBe(`${prompt.slice(0, SESSION_TITLE_LIMIT)}…`);
