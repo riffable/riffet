@@ -81,7 +81,7 @@
 
 ### 先修正已有范围
 
-Android 当前会话结果使用项目和状态筛选，正文查询则只将关键词传给本机索引，结果直接追加。相关链路在 [SessionList.kt](../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/sessionlist/SessionList.kt)、[SessionListModel.kt](../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/sessionlist/SessionListModel.kt)。当项目筛选显示为选中时，正文仍可能命中其他项目。
+Android 当前会话结果使用项目和状态筛选，正文查询则只将关键词传给本机索引，结果直接追加。相关链路在 [SessionList.kt](../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/sessionlist/SessionList.kt)、[SessionListModel.kt](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/sessionlist/SessionListModel.kt)。当项目筛选显示为选中时，正文仍可能命中其他项目。
 
 修正时先得到符合项目、状态、标签和客户端可见性要求的会话集合，再在该范围查询正文。条件必须在结果数量截断前生效；拿到前 50 条再过滤会遗漏后面的匹配。空集合表示没有匹配，不能回退为全范围。
 

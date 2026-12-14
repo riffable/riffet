@@ -13,7 +13,7 @@
 //                        every host with an OS-level symlinked `$HOME` or `/var`. Resolve the trusted
 //                        base first and validate only managed segments below it via `ensureSafeDirectoryBelow`
 //                        or `hasSymlinkBelow`.
-//   swiftHomePrefix      `path.hasPrefix(home)` without a `/` boundary check turns `/Users/alice2`
+//   swiftHomePrefix      `path.hasPrefix(home)` without a `/` boundary check turns `/Users/alice2` // privacy: allow illustrative placeholder home path
 //                        into `~2` and misses symlink-resolved home paths.
 //
 // A deliberate exception carries `path-rules: allow <reason>` on the line or the line above.

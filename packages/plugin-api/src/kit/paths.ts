@@ -281,7 +281,7 @@ export function homeSpellings(home = homedir()): string[] {
 
 /**
  * Replace a leading home directory path (either raw `homedir()` or its `realpath`) with `~`,
- * respecting path-separator boundaries so `/Users/alice2` is never turned into `~2`.
+ * respecting path-separator boundaries so `/Users/alice2` is never turned into `~2`. // privacy: allow illustrative placeholder home path
  */
 export function abbreviateHomePath(target: string, home = homedir()): string {
   for (const spelling of homeSpellings(home)) {
@@ -307,8 +307,8 @@ export function abbreviateHomeInText(text: string, home = homedir()): string {
   let result = text;
   for (const spelling of homeSpellings(home)) {
     if (!spelling || spelling === path.sep) continue;
-    // Match only when preceded by start-of-string or a delimiter (never mid-path like `/data00` + `/home/u`)
-    // and followed by a path separator, end-of-string, or delimiter (never `/home/u2`).
+    // Match only when preceded by start-of-string or a delimiter (never mid-path like `/data00` + `/home/u`) // privacy: allow illustrative placeholder home path
+    // and followed by a path separator, end-of-string, or delimiter (never `/home/u2`). // privacy: allow illustrative placeholder home path
     const pattern = new RegExp(`(^|[\\s"'(\\[{=:,;])${escapeRegExp(spelling)}(?=$|[\\\\/\\s"')\\]},;:])`, 'g');
     result = result.replace(pattern, '$1~');
   }
