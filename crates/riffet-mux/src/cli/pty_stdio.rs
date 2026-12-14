@@ -8,7 +8,17 @@ use std::os::fd::RawFd;
 const CONTROL: RawFd = 3;
 
 pub(super) fn run(args: &[String]) -> io::Result<i32> {
-    let [command, cols, rows] = args else {
+    if args.len() < 3 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let command = &args[0];
+    let cols = &args[1];
+    let rows = &args[2];
+    let spawn_args: Vec<String> = if args.len() == 3 {
+        vec!["-l".into()]
+    } else if args[3] == "--" {
+        args[4..].to_vec()
+    } else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
     set_cloexec(CONTROL)?;
@@ -22,7 +32,7 @@ pub(super) fn run(args: &[String]) -> io::Result<i32> {
     )?;
     let mut pty = UnixPty::spawn(PtySpawnSpec {
         command,
-        args: &["-l".into()],
+        args: &spawn_args,
         cwd: None,
         env: &std::env::vars().collect(),
         secret_env: &Default::default(),

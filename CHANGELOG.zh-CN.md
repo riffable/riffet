@@ -6,6 +6,8 @@
 
 ### 工作台
 
+- 升级已授权多机互联会话的远程执行能力：长耗时命令自动转为受管后台作业并在结束时主动通知，支持完整落盘日志的头尾预览与远端 `tail`/`offset`/`grep` 检索（`remote_wait`、`remote_read`、`remote_stop`）、交互式 PTY 作业与输入（`tty`、`remote_input`）、环境与工具链发现（`remote_list`），以及纯互联隧道单文件传输与增量目录同步（`remote_transfer`、`remote_sync`），旧版对端自动兼容降级。
+
 - Web、Mac、iOS 和 Android 的 Agent 会话可上传单个最大 1 GiB 的普通文件和视频，显示上传进度，可取消和重试。图片仍限 24 MiB。上传大文件需同步升级服务端。
 
 - Web、Mac、iOS 和 Android 的默认图标改为白底黑马、蓝色鬃毛。「设置 → 图标」可选白底和黑底各 12 款，原图标也在其中。

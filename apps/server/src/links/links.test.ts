@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -349,6 +349,227 @@ describe('server links', () => {
     expect(revoked.isError).toBe(true);
     expect(revoked.content[0]?.text).toContain('TOOL_NOT_AVAILABLE');
   }, 20_000);
+
+  it('manages remote jobs with env/argv/stdin, head+tail preview, remote_read grep/offset/tail, remote_stop and session isolation', async () => {
+    const project = a.store.createProject(tmpdir(), 'jobs-local');
+    const makeMcp = async (title: string) => {
+      const session = a.store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', title });
+      await a.call('PATCH', `/api/sessions/${session.id}`, { toolGroups: [`server:${b.serverId}`] });
+      const spec = a.riffetMcp.server(session.id)!;
+      const token = (JSON.parse(await readFile(spec.args[spec.args.indexOf('--credential') + 1]!, 'utf8')) as { credential: string }).credential;
+      return async (name: string, args: Record<string, unknown>) => {
+        const response = await a.app.inject({
+          method: 'POST',
+          url: '/api/riffet-mcp',
+          headers: { authorization: `Bearer ${token}` },
+          payload: { method: 'tools/call', params: { name, arguments: args } },
+        });
+        return response.json().result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
+      };
+    };
+
+    const mcpA = await makeMcp('jobs-a');
+    const mcpB = await makeMcp('jobs-b');
+
+    // Environment & capability discovery via remote_list.
+    const info = await mcpA('remote_list', {});
+    const peer = (info.structuredContent?.servers as Array<Record<string, unknown>>)?.[0];
+    expect(peer?.capabilities).toEqual(expect.arrayContaining(['exec-jobs-v1']));
+    expect((peer?.env as Record<string, unknown>)?.defaultShell).toBeTruthy();
+
+    // Direct argv + env + stdin (including newline-only stdin preservation).
+    const direct = await mcpA('remote_exec', {
+      server: 'mac-mini',
+      argv: [process.execPath, '-e', 'const fs=require("fs"); process.stdout.write(process.env.GREETING + ":" + fs.readFileSync(0,"utf8"));'],
+      env: { GREETING: 'hi' },
+      stdin: 'world\n',
+    });
+    expect(direct.isError).not.toBe(true);
+    expect(direct.structuredContent).toMatchObject({ status: 'exited', exitCode: 0, stdout: 'hi:world\n', stderr: '' });
+
+    // >16 KiB output preserves both head and tail (never loses final compiler error) and supports offset/tail/grep + ANSI strip.
+    const big = await mcpA('remote_exec', {
+      server: 'mac-mini',
+      argv: [process.execPath, '-e', [
+        'console.log("HEAD_MARKER");',
+        'for (let i = 0; i < 600; i++) console.log("pad line " + i + " " + "x".repeat(40));',
+        'console.log("\\x1b[31mERROR: Build failed at SwiftFile.swift:42\\x1b[0m");',
+        'console.log("TAIL_MARKER");',
+      ].join('')],
+    });
+    expect(big.isError).not.toBe(true);
+    const bigRes = big.structuredContent!;
+    expect(bigRes.status).toBe('exited');
+    expect(bigRes.omittedBytes as number).toBeGreaterThan(0);
+    expect(String(bigRes.preview)).toContain('HEAD_MARKER');
+    expect(String(bigRes.preview)).toContain('TAIL_MARKER');
+    expect(String(bigRes.preview)).toContain('SwiftFile.swift:42');
+
+    const bigJobId = String(bigRes.jobId);
+    const grepped = await mcpA('remote_read', { server: 'mac-mini', jobId: bigJobId, mode: 'grep', pattern: 'SwiftFile\\.swift:\\d+', contextLines: 1 });
+    expect(grepped.isError).not.toBe(true);
+    expect(grepped.structuredContent?.matches).toBe(1);
+    const grepText = String(grepped.structuredContent?.content);
+    expect(grepText).toContain('ERROR: Build failed at SwiftFile.swift:42\nTAIL_MARKER\n');
+    expect(grepText).not.toContain('\x1b[31m');
+
+    const paged = await mcpA('remote_read', { server: 'mac-mini', jobId: bigJobId, mode: 'offset', offset: 0, limitBytes: 64 });
+    expect(paged.isError).not.toBe(true);
+    expect(String(paged.structuredContent?.content)).toContain('HEAD_MARKER');
+    expect(paged.structuredContent?.eof).toBe(false);
+
+    // Cross-session isolation: Session B cannot read or stop Session A's job.
+    const foreign = await mcpB('remote_read', { server: 'mac-mini', jobId: bigJobId, mode: 'tail' });
+    expect(foreign.isError).toBe(true);
+    expect(foreign.content[0]?.text).toContain('REMOTE_JOB_NOT_FOUND');
+
+    // Background launch (waitSeconds: 0) + remote_wait + remote_stop cleanly terminates process group.
+    const bg = await mcpA('remote_exec', {
+      server: 'mac-mini',
+      command: 'sleep 0.3; echo DONE_BG',
+      waitSeconds: 0,
+      notifyOnExit: false,
+    });
+    expect(bg.isError).not.toBe(true);
+    expect(bg.structuredContent?.status).toBe('running');
+    const waited = await mcpA('remote_wait', { server: 'mac-mini', jobId: String(bg.structuredContent?.jobId), waitSeconds: 10 });
+    expect(waited.isError).not.toBe(true);
+    expect(waited.structuredContent).toMatchObject({ status: 'exited', exitCode: 0, stdout: 'DONE_BG\n' });
+
+    const sleeper = await mcpA('remote_exec', { server: 'mac-mini', command: 'sleep 30', waitSeconds: 0, notifyOnExit: false });
+    expect(sleeper.structuredContent?.status).toBe('running');
+    const stopped = await mcpA('remote_stop', { server: 'mac-mini', jobId: String(sleeper.structuredContent?.jobId) });
+    expect(stopped.isError).not.toBe(true);
+    expect(stopped.structuredContent?.status).toBe('stopped');
+
+    // Interactive PTY job (M3): tty:true + remote_input (interactive prompt + resize) via riffet-mux pty-stdio.
+    if (muxExecutable()) {
+      expect(peer?.capabilities).toEqual(expect.arrayContaining(['pty-jobs-v1']));
+      const ptyJob = await mcpA('remote_exec', {
+        server: 'mac-mini',
+        argv: [process.execPath, '-e', [
+          'const rl = require("readline").createInterface({ input: process.stdin, output: process.stdout });',
+          'process.stdout.write("TTY=" + Boolean(process.stdout.isTTY) + " COLS=" + process.stdout.columns + "\\nPROMPT>");',
+          'rl.once("line", line => { console.log("GOT:" + line.trim() + " NEWCOLS=" + process.stdout.columns); rl.close(); });',
+        ].join('')],
+        tty: { cols: 100, rows: 30 },
+        waitSeconds: 0,
+        notifyOnExit: false,
+      });
+      expect(ptyJob.isError, JSON.stringify(ptyJob)).not.toBe(true);
+      expect(ptyJob.structuredContent?.tty).toBe(true);
+      const ptyId = String(ptyJob.structuredContent?.jobId);
+
+      // Wait until the prompt arrives, resize PTY, send interactive line, then wait for exit.
+      const promptReady = await mcpA('remote_wait', { server: 'mac-mini', jobId: ptyId, waitSeconds: 10, fromOffset: 0 });
+      expect(promptReady.isError).not.toBe(true);
+      const fed = await mcpA('remote_input', { server: 'mac-mini', jobId: ptyId, resize: { cols: 132, rows: 40 }, data: 'hello-pty\n' });
+      expect(fed.isError, JSON.stringify(fed)).not.toBe(true);
+
+      const ptyDone = await mcpA('remote_wait', { server: 'mac-mini', jobId: ptyId, waitSeconds: 10 });
+      expect(ptyDone.isError).not.toBe(true);
+      expect(ptyDone.structuredContent?.status).toBe('exited');
+      expect(ptyDone.structuredContent?.exitCode).toBe(0);
+      const ptyOut = String(ptyDone.structuredContent?.stdout ?? ptyDone.structuredContent?.preview ?? '');
+      expect(ptyOut).toContain('TTY=true COLS=100');
+      expect(ptyOut).toContain('GOT:hello-pty');
+    }
+  }, 30_000);
+
+  it('streams files with SHA-256 verification and runs 2-RTT delta directory sync with PAX paths, gitignore and symlink containment', async () => {
+    const work = await mkdtemp(join(tmpdir(), 'riffet-remote-sync-'));
+    try {
+      const localSrc = join(work, 'local-src');
+      const remoteDst = join(work, 'remote-dst');
+      const localPulled = join(work, 'local-pulled');
+      await mkdir(localSrc, { recursive: true });
+      await mkdir(join(localSrc, 'node_modules', 'pkg'), { recursive: true });
+      await mkdir(join(localSrc, 'ignored-dir'), { recursive: true });
+      // >100-char nested path to exercise PAX extended tar headers.
+      const deepRel = 'apps/mobile/shared/src/commonMain/kotlin/io/github/riffable/client/features/transcript/LongSwiftKotlinSourceFile.kt';
+      await mkdir(join(localSrc, deepRel, '..'), { recursive: true });
+      await writeFile(join(localSrc, '.gitignore'), 'ignored-dir/\n*.log\n');
+      await writeFile(join(localSrc, 'ignored-dir', 'skip.txt'), 'skip');
+      await writeFile(join(localSrc, 'debug.log'), 'skip');
+      await writeFile(join(localSrc, 'node_modules', 'pkg', 'index.js'), 'skip');
+      await writeFile(join(localSrc, 'hello.txt'), 'v1');
+      await writeFile(join(localSrc, deepRel), 'package riffet\nval ok = true\n');
+      // Escaping symlink must be skipped safely rather than leaking outside root.
+      await symlink('/etc/hosts', join(localSrc, 'escape-link'));
+
+      // Pre-populate target with an excluded cache dir (`build/`) that delete:true must preserve, plus one stale file.
+      await mkdir(join(remoteDst, 'build'), { recursive: true });
+      await writeFile(join(remoteDst, 'build', 'cached.o'), 'keep-cache');
+      await writeFile(join(remoteDst, 'stale.txt'), 'remove-me');
+
+      const project = a.store.createProject(work, 'sync-local');
+      const session = a.store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', title: 'sync-session' });
+      await a.call('PATCH', `/api/sessions/${session.id}`, { toolGroups: [`server:${b.serverId}`] });
+      const spec = a.riffetMcp.server(session.id)!;
+      const token = (JSON.parse(await readFile(spec.args[spec.args.indexOf('--credential') + 1]!, 'utf8')) as { credential: string }).credential;
+      const callTool = async (name: string, args: Record<string, unknown>) => {
+        const response = await a.app.inject({
+          method: 'POST',
+          url: '/api/riffet-mcp',
+          headers: { authorization: `Bearer ${token}` },
+          payload: { method: 'tools/call', params: { name, arguments: args } },
+        });
+        return response.json().result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
+      };
+
+      // 1. Single-file binary push & pull over raw HTTP/2 tunnel with SHA-256 verification.
+      const binSrc = join(work, 'sample.bin');
+      const binRemote = join(work, 'remote-sample.bin');
+      const binBack = join(work, 'pulled-sample.bin');
+      const payload = Buffer.alloc(65_537);
+      for (let i = 0; i < payload.length; i++) payload[i] = (i * 31) & 0xff;
+      await writeFile(binSrc, payload);
+
+      const pushed = await callTool('remote_transfer', { server: b.serverId, direction: 'push', localPath: binSrc, remotePath: binRemote });
+      expect(pushed.isError, JSON.stringify(pushed)).not.toBe(true);
+      expect(pushed.structuredContent?.bytes).toBe(payload.length);
+
+      const noOverwrite = await callTool('remote_transfer', { server: b.serverId, direction: 'push', localPath: binSrc, remotePath: binRemote, overwrite: false });
+      expect(noOverwrite.isError).toBe(true);
+      expect(noOverwrite.content[0]?.text).toContain('FILE_EXISTS');
+
+      const pulled = await callTool('remote_transfer', { server: b.serverId, direction: 'pull', localPath: binBack, remotePath: binRemote });
+      expect(pulled.isError, JSON.stringify(pulled)).not.toBe(true);
+      expect(pulled.structuredContent?.sha256).toBe(pushed.structuredContent?.sha256);
+      expect(Buffer.compare(await readFile(binBack), payload)).toBe(0);
+
+      // 2. 2-RTT directory sync push: honors .gitignore, PAX >100-char paths, skips escaping symlink, preserves build/ cache.
+      const sync1 = await callTool('remote_sync', { server: b.serverId, direction: 'push', localDir: localSrc, remoteDir: remoteDst, delete: true });
+      expect(sync1.isError, JSON.stringify(sync1)).not.toBe(true);
+      expect(sync1.structuredContent?.filesTransferred).toBe(3); // .gitignore, hello.txt, deepRel
+      expect(sync1.structuredContent?.filesDeleted).toBe(1); // stale.txt
+      expect(sync1.structuredContent?.skippedSymlinks).toEqual(['escape-link']);
+      expect(await readFile(join(remoteDst, deepRel), 'utf8')).toContain('val ok = true');
+      expect(await readFile(join(remoteDst, 'build', 'cached.o'), 'utf8')).toBe('keep-cache');
+      await expect(readFile(join(remoteDst, 'stale.txt'), 'utf8')).rejects.toThrow();
+      await expect(readFile(join(remoteDst, 'debug.log'), 'utf8')).rejects.toThrow();
+
+      // 3. Re-syncing untouched tree transfers 0 files; editing 1 file transfers exactly 1 file.
+      const syncNoop = await callTool('remote_sync', { server: b.serverId, direction: 'push', localDir: localSrc, remoteDir: remoteDst });
+      expect(syncNoop.isError).not.toBe(true);
+      expect(syncNoop.structuredContent?.filesTransferred).toBe(0);
+
+      await writeFile(join(localSrc, 'hello.txt'), 'v2-updated');
+      const syncDelta = await callTool('remote_sync', { server: b.serverId, direction: 'push', localDir: localSrc, remoteDir: remoteDst });
+      expect(syncDelta.isError).not.toBe(true);
+      expect(syncDelta.structuredContent?.filesTransferred).toBe(1);
+      expect(await readFile(join(remoteDst, 'hello.txt'), 'utf8')).toBe('v2-updated');
+
+      // 4. Reverse pull sync brings remote directory contents to localPulled.
+      await writeFile(join(remoteDst, 'artifact.txt'), 'built-on-mac');
+      const syncPull = await callTool('remote_sync', { server: b.serverId, direction: 'pull', localDir: localPulled, remoteDir: remoteDst });
+      expect(syncPull.isError, JSON.stringify(syncPull)).not.toBe(true);
+      expect(await readFile(join(localPulled, 'artifact.txt'), 'utf8')).toBe('built-on-mac');
+      expect(await readFile(join(localPulled, 'hello.txt'), 'utf8')).toBe('v2-updated');
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it('refuses the direction the other side did not allow', async () => {
     const reverse = await b.call('GET', `/api/servers/${a.serverId}/projects`);

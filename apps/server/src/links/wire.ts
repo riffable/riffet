@@ -1,7 +1,8 @@
 import http from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import http2 from 'node:http2';
 import type { Socket } from 'node:net';
-import type { Duplex } from 'node:stream';
+import type { Duplex, Readable } from 'node:stream';
 import type { TLSSocket } from 'node:tls';
 import WebSocket, { createWebSocketStream } from 'ws';
 import type { ProtocolInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
@@ -158,10 +159,18 @@ export function requestJsonOver<T>(tunnel: Duplex, method: 'GET' | 'POST', path:
     }, (res) => {
       const chunks: Buffer[] = [];
       let bytes = 0;
-      const cap = LINK_BUDGET.execOutputBytes * 2 + 65_536;
+      const cap = LINK_BUDGET.controlResponseBytes;
       res.on('data', (chunk: Buffer) => {
         bytes += chunk.length;
-        if (bytes <= cap) chunks.push(chunk);
+        if (bytes > cap) {
+          // Never silently truncate: JSON escaping can inflate a body several-fold, so a cut buffer
+          // would only surface as an invalid-JSON error. Tear the tunnel down and name the real cause.
+          req.destroy();
+          tunnel.destroy();
+          done(new AppError('LINK_RESPONSE_TOO_LARGE', `Linked server response exceeded ${cap} bytes`, 502));
+          return;
+        }
+        chunks.push(chunk);
       });
       res.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
@@ -186,5 +195,137 @@ export function requestJsonOver<T>(tunnel: Duplex, method: 'GET' | 'POST', path:
     req.on('error', (error) => done(new AppError('LINK_FAILED', error.message, 502)));
     if (payload) req.write(payload);
     req.end();
+  });
+}
+
+/** The resolved handle of `requestStreamOver`: the raw response stream plus a one-shot teardown. */
+export interface LinkStream {
+  status: number;
+  headers: IncomingHttpHeaders;
+  stream: IncomingMessage;
+  destroy: () => void;
+}
+
+/**
+ * One raw HTTP/1.1 request/response over a CONNECT tunnel without buffering the reply: SSE event
+ * streams and future binary file/sync streams read `stream` directly. `timeoutMs` bounds only the
+ * wait for response headers; an established stream may stay open indefinitely.
+ */
+export function requestStreamOver(
+  tunnel: Duplex,
+  method: 'GET' | 'POST' | 'PUT',
+  path: string,
+  options?: { headers?: Record<string, string>; body?: Readable | Buffer; signal?: AbortSignal; timeoutMs?: number; origin?: string },
+): Promise<LinkStream> {
+  const timeoutMs = options?.timeoutMs ?? LINK_BUDGET.controlMs;
+  return new Promise<LinkStream>((resolve, reject) => {
+    let phase: 'headers' | 'open' | 'done' = 'headers';
+    let timer: NodeJS.Timeout | undefined;
+    let req: http.ClientRequest | undefined;
+    let response: IncomingMessage | undefined;
+
+    const clearHeaderTimer = () => { if (timer) { clearTimeout(timer); timer = undefined; } };
+    const detachSignal = () => options?.signal?.removeEventListener('abort', onAbort);
+
+    const body = options?.body;
+    const isReadableBody = Boolean(body && !Buffer.isBuffer(body));
+    const destroyBody = () => {
+      if (isReadableBody) {
+        try { (body as Readable).destroy(); } catch { /* already closed */ }
+      }
+    };
+
+    const destroy = () => {
+      if (phase === 'done') return;
+      phase = 'done';
+      clearHeaderTimer();
+      detachSignal();
+      destroyBody();
+      try { response?.destroy(); } catch { /* already closed */ }
+      try { req?.destroy(); } catch { /* already closed */ }
+      try { tunnel.destroy(); } catch { /* already closed */ }
+    };
+
+    const failHeaders = (error: Error) => {
+      if (phase !== 'headers') return;
+      phase = 'done';
+      clearHeaderTimer();
+      detachSignal();
+      destroyBody();
+      try { req?.destroy(); } catch { /* already closed */ }
+      try { tunnel.destroy(); } catch { /* already closed */ }
+      reject(error);
+    };
+
+    const onAbort = () => {
+      // Before headers the caller is still awaiting the promise; afterwards abort tears the live stream down.
+      if (phase === 'headers') failHeaders(new AppError('ABORTED', 'Remote request cancelled', 499));
+      else destroy();
+    };
+
+    if (options?.signal?.aborted) {
+      destroyBody();
+      try { tunnel.destroy(); } catch { /* already closed */ }
+      reject(new AppError('ABORTED', 'Remote request cancelled', 499));
+      return;
+    }
+    options?.signal?.addEventListener('abort', onAbort, { once: true });
+
+    const startHeaderTimer = () => {
+      if (phase !== 'headers' || timer || timeoutMs <= 0) return;
+      timer = setTimeout(() => failHeaders(new AppError('LINK_FAILED', 'Remote stream did not answer in time', 504)), timeoutMs);
+      timer.unref();
+    };
+    if (!isReadableBody) startHeaderTimer();
+
+    const headers: Record<string, string> = {
+      host: 'riffet.link',
+      ...(options?.headers ?? {}),
+      ...(options?.origin ? { 'x-riffet-link-origin': options.origin } : {}),
+    };
+    if (Buffer.isBuffer(body) && headers['content-length'] === undefined) headers['content-length'] = String(body.length);
+
+    req = http.request({
+      host: 'riffet.link',
+      port: 80,
+      method,
+      path,
+      createConnection: () => tunnel as unknown as Socket,
+      headers,
+    }, (res) => {
+      clearHeaderTimer();
+      if (phase !== 'headers') { res.destroy(); return; }
+      phase = 'open';
+      response = res;
+      const cleanup = () => {
+        if (phase === 'done') return;
+        phase = 'done';
+        clearHeaderTimer();
+        detachSignal();
+      };
+      res.once('end', cleanup);
+      res.once('close', cleanup);
+      // Errors after headers belong to the consumer reading `stream`; a fatal one drops the tunnel too.
+      res.on('error', () => { cleanup(); try { tunnel.destroy(); } catch { /* gone */ } });
+      resolve({ status: res.statusCode ?? 502, headers: res.headers, stream: res, destroy });
+    });
+    req.on('error', (error) => {
+      if (phase === 'headers') failHeaders(new AppError('LINK_FAILED', error.message, 502));
+      else destroy();
+    });
+
+    if (body) {
+      if (Buffer.isBuffer(body)) req.end(body);
+      else {
+        req.once('finish', startHeaderTimer);
+        body.on('error', (error) => {
+          if (phase === 'headers') failHeaders(new AppError('LINK_FAILED', error.message, 502));
+          else destroy();
+        });
+        body.pipe(req);
+      }
+    } else {
+      req.end();
+    }
   });
 }

@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Upgraded linked-server remote execution for granted conversations: long-running commands seamlessly continue as managed background jobs with automatic completion notices, full on-disk logs with head/tail previews and remote `tail`/`offset`/`grep` reading (`remote_wait`, `remote_read`, `remote_stop`), interactive PTY jobs (`tty` and `remote_input`), environment/toolchain discovery (`remote_list`), and direct link-tunnel file transfer and incremental directory sync (`remote_transfer`, `remote_sync`). Older peers fall back cleanly.
+
 - In agent conversations on the web, Mac, iOS and Android, you can upload files and videos up to 1 GiB each, track progress, cancel and retry. Images keep their 24 MiB limit. Large files require an updated server.
 
 - The default icon on the web, Mac, iOS and Android is now a black horse with a blue mane on white. Settings → Icons offers 12 choices each on white and dark backgrounds, including the original icon.

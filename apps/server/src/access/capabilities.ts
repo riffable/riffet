@@ -80,6 +80,10 @@ const RULES: readonly Rule[] = [
   // Direct execution on this machine.
   { path: '/api/remote/exec', methods: ['POST'], access: 'exec' },
   { path: '/api/remote/shell', methods: READ, access: 'exec' },
+  { path: '/api/remote/info', methods: READ, access: 'read' },
+  { path: '/api/remote/jobs', prefix: true, access: 'exec' },
+  { path: '/api/remote/files', access: 'exec' },
+  { path: '/api/remote/sync', prefix: true, access: 'exec' },
   { path: '/api/terminals/:id/ws', methods: READ, access: 'exec' },
   { path: '/api/terminals', prefix: true, methods: READ, access: 'read' },
   { path: '/api/terminals', prefix: true, access: 'exec' },

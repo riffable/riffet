@@ -150,3 +150,153 @@ export interface RemoteExecResult {
   durationMs: number;
   cwd: string;
 }
+
+/** Remote Execution 2.0 contracts (docs/REMOTE-EXEC.md). */
+export type RemoteCapabilityId = 'exec-jobs-v1' | 'file-transfer-v1' | 'dir-sync-v1' | 'pty-jobs-v1';
+export type RemoteShellPreference = 'bash' | 'sh' | 'zsh' | 'login';
+export type RemoteJobStatus = 'running' | 'exited' | 'timed_out' | 'stopped';
+export type RemoteLogStream = 'merged' | 'stdout' | 'stderr';
+export type RemoteLogReadMode = 'offset' | 'tail' | 'grep';
+export type RemoteStopSignal = 'SIGINT' | 'SIGTERM' | 'SIGKILL';
+
+/** `GET /api/remote/info`. */
+export interface RemoteServerInfo {
+  platform: ServerPlatform & { release?: string; cpus: number; memoryGiB: number };
+  shell: { default: string; available: string[] };
+  homeDir: string;
+  tmpDir: string;
+  diskFreeGiB?: number;
+  capabilities: RemoteCapabilityId[];
+  toolchains: Record<string, string>;
+  activeJobs: number;
+}
+
+/** `POST /api/remote/jobs`. */
+export interface RemoteJobTtyOptions {
+  cols?: number;
+  rows?: number;
+}
+
+export interface RemoteJobStartRequest {
+  command?: string;
+  argv?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  shell?: RemoteShellPreference;
+  stdin?: string;
+  tty?: boolean | RemoteJobTtyOptions;
+  waitMs?: number;
+  timeoutMs?: number;
+  label?: string;
+}
+
+/** `POST /api/remote/jobs/:jobId/input`. */
+export interface RemoteJobInputRequest {
+  data?: string;
+  eof?: boolean;
+  resize?: { cols: number; rows: number };
+}
+
+export interface RemoteJobSummary {
+  jobId: string;
+  status: RemoteJobStatus;
+  tty?: boolean;
+  label?: string;
+  command: string;
+  cwd: string;
+  pid?: number;
+  startedAt: string;
+  endedAt?: string;
+  durationMs: number;
+  exitCode: number | null;
+  signal?: string;
+  stdoutBytes: number;
+  stderrBytes: number;
+  logBytes: number;
+  logTruncated: boolean;
+}
+
+export interface RemoteJobStartResult extends RemoteJobSummary {
+  /** Populated when finished and total output fit inside `execInlinePreviewBytes`. */
+  stdout?: string;
+  stderr?: string;
+  /** Populated when finished and output exceeded inline preview (head + tail preserved), or when still running (tail). */
+  preview?: string;
+  omittedBytes?: number;
+  nextOffset: number;
+}
+
+/** `POST /api/remote/jobs/:jobId/wait`. */
+export interface RemoteJobWaitRequest {
+  waitMs?: number;
+  fromOffset?: number;
+}
+
+/** `GET /api/remote/jobs/:jobId/log`. */
+export interface RemoteJobLogResult {
+  jobId: string;
+  status: RemoteJobStatus;
+  stream: RemoteLogStream;
+  mode: RemoteLogReadMode;
+  content: string;
+  offset: number;
+  nextOffset: number;
+  totalBytes: number;
+  eof: boolean;
+  truncated: boolean;
+  matches?: number;
+}
+
+/** `POST /api/remote/jobs/:jobId/stop`. */
+export interface RemoteJobStopRequest {
+  signal?: RemoteStopSignal;
+}
+
+/** `GET /api/remote/jobs`. */
+export interface RemoteJobListResult {
+  jobs: RemoteJobSummary[];
+}
+
+/** `POST /api/remote/sync/plan` (M2). */
+export interface RemoteSyncManifestEntry {
+  path: string;
+  kind: 'file' | 'symlink';
+  size: number;
+  mtimeMs: number;
+  mode: number;
+  target?: string;
+  sha256?: string;
+}
+
+export interface RemoteSyncPlanRequest {
+  remoteDir: string;
+  entries: RemoteSyncManifestEntry[];
+  exclude?: string[];
+  delete?: boolean;
+}
+
+export interface RemoteSyncPlanResult {
+  send: string[];
+  hashCheck: string[];
+  delete: string[];
+  unchanged: number;
+  skippedSymlinks?: string[];
+}
+
+export interface RemoteSyncApplyResult {
+  filesTransferred: number;
+  filesDeleted: number;
+  rawBytes: number;
+  wireBytes: number;
+  durationMs: number;
+  skippedSymlinks?: string[];
+}
+
+export interface RemoteFileTransferResult {
+  direction: 'push' | 'pull';
+  localPath: string;
+  remotePath: string;
+  bytes: number;
+  sha256: string;
+  durationMs: number;
+}

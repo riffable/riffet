@@ -52,6 +52,7 @@ import { ServiceMonitor } from './monitor.js';
 import { AgentReclaimer } from './native/reclaim.js';
 import { TerminalHolds } from './native/terminal-hold.js';
 import { isTempStateDir, sweepOrphanMuxDaemons } from './terminal/orphans.js';
+import { muxExecutable } from './terminal/mux-bin.js';
 import { ExternalSessions } from './native/external-sessions.js';
 import { registerExternalSessionRoutes } from './routes/external-sessions.js';
 import { setAppServerOwner } from './backends/shared/codex-app-server.js';
@@ -156,6 +157,7 @@ import { TaskWorkspaceService } from './task-workspaces/index.js';
 import { RiffetMcpCredentials } from './riffet-mcp/credentials.js';
 import { NoticeLog } from './riffet-mcp/notices.js';
 import { RiffetMcpService } from './riffet-mcp/service.js';
+import { RemoteJobDelivery } from './riffet-mcp/remote-delivery.js';
 import { DeviceChannel } from './riffet-mcp/devices.js';
 import { DeviceAdb, type AdbRunner } from './riffet-mcp/adb.js';
 import { registerDeviceRoutes } from './routes/devices.js';
@@ -164,6 +166,8 @@ import { PushService, type PushTiming } from './push/service.js';
 import { registerPushRoutes } from './push/routes.js';
 import { readServerId } from './server-id.js';
 import { LinkService } from './links/service.js';
+import { RemoteJobManager } from './links/remote-jobs.js';
+import { RemoteInfoService } from './links/remote-info.js';
 import { linkPolicy, withoutSecretHints } from './links/policy.js';
 import { RoutePatterns } from './access/capabilities.js';
 import { SecurityAudit } from './access/audit.js';
@@ -283,6 +287,26 @@ export async function createApp(options: AppOptions = {}) {
   store.onRunChanged(run=>{if(runStateIs(run,'app.questions.queued','queued'))questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
   riffetMcpCredentials.prune(id=>{try{return !store.getSession(id).archivedAt;}catch{return false;}});
   let orchestrationRef:OrchestrationService|undefined;
+  // Remote Execution 2.0 (docs/REMOTE-EXEC.md): target-side job host and environment info, plus the entry-side
+  // SSE completion delivery. `linksRef`/`orchestrationRef` are assigned further down; the closures read them lazily.
+  const remoteJobs=new RemoteJobManager({stateDir, muxBin: muxExecutable()});
+  const remoteInfo=new RemoteInfoService({
+    capabilities: [
+      'exec-jobs-v1',
+      'file-transfer-v1',
+      'dir-sync-v1',
+      ...(remoteJobs.supportsPty() ? ['pty-jobs-v1' as const] : []),
+    ],
+  });
+  const remoteDelivery=new RemoteJobDelivery({
+    links:()=>linksRef,
+    isSessionAllowed:(sessionId,serverId)=>{
+      try { return (store.getSession(sessionId).toolGroups??[]).includes(`server:${serverId}`); }
+      catch { return false; }
+    },
+    deliver:(sessionId,text,commandId)=>{ orchestrationRef?.message(sessionId,text,commandId); },
+    log:(message,fields)=>console.warn(`[riffet] ${message}`,fields??{}),
+  });
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
   const workspace=new WorkspaceService({stateDir,ephemeral:isTempStateDir(stateDir),projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
   void workspace.writes.prune().catch(()=>undefined);
@@ -310,7 +334,7 @@ export async function createApp(options: AppOptions = {}) {
   let channelsRef:ChannelService|undefined;
   let teamRef:AgentTeamService|undefined;
   let pluginAgentsRef:((pluginId:import('@riffet/plugin-api').PluginManifest['id'])=>import('@riffet/plugin-api').PluginAgentHost)|undefined;
-  const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true});
+  const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()}});
   // Warm CLIs a previous process reserved have no page left to renew them.
@@ -680,7 +704,7 @@ export async function createApp(options: AppOptions = {}) {
   registerAgentCallRoutes(app,{store,agentCalls});
   // One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md).
   sessionMessagesRef=new SessionMessageService({store,directory:()=>assistantRef,deliver:(sessionId,text,commandId)=>orchestration.deliver(sessionId,text,commandId),takesTools:async session=>Boolean((await nativeBackends.capabilities(session)).supportsRiffetTools)});
-  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids)questions.forget(id);}},agentCalls,conversationRules,riffetMcp,planFiles,
+  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids){questions.forget(id);remoteDelivery.cancelForSession(id);}}},agentCalls,conversationRules,riffetMcp,planFiles,
     onCleanupError:(sessionId,error)=>app.log.warn({err:error,sessionId},'deleted conversation file cleanup failed; retrying on next start')});
   deletionRef=deletion;
   // Seat conversations outlive a restart with their discussion; one no seat holds (its discussion is gone, or it was
@@ -724,8 +748,8 @@ export async function createApp(options: AppOptions = {}) {
       else securityAudit.record(event.kind,actor,{subject:event.name,subjectId:event.serverId,...(event.detail?{detail:event.detail}:{})});
     }});
   linksRef=links;
-  links.onRevoke(id=>auth.revokeLink(id));
-  registerLinkRoutes(app,{links,auth,deviceName:id=>auth.device(id)?.name,secure:request=>accessOf(request).secure,recordSecurity});
+  links.onRevoke(id=>{ auth.revokeLink(id); remoteJobs.revokeLink(id); remoteDelivery.cancelForServer(id); });
+  registerLinkRoutes(app,{links,auth,deviceName:id=>auth.device(id)?.name,secure:request=>accessOf(request).secure,recordSecurity,remoteJobs,remoteInfo});
   app.addHook('onReady',async()=>{links.start();});
   // Background pushes to iOS devices, straight to APNs with the owner's key (docs/DEVICES.md §3「后台推送」).
   const apns=new ApnsClient({stateDir,...(options.push?.transport?{transport:options.push.transport}:{}),...(options.push?.retryDelaysMs?{retryDelaysMs:options.push.retryDelaysMs}:{})});
@@ -944,7 +968,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

@@ -2,7 +2,7 @@ import { isPublicSession } from '../session-audience.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentToolGroup } from '@riffet/plugin-api';
-import type { AgentMember, Session, RiffetWakeup, ServerInfo, WorkItem, WorkItemQuestion } from '../../../../packages/contracts/src/index.js';
+import type { AgentMember, Session, RiffetWakeup, ServerInfo, WorkItem, WorkItemQuestion, NativeBackendId } from '../../../../packages/contracts/src/index.js';
 import { DEFAULT_AGENT_MEMBER_ID } from '../../../../packages/contracts/src/index.js';
 import type { SessionReferenceService } from '../context-references/service.js';
 import type { Auth } from '../auth.js';
@@ -23,7 +23,8 @@ import { isScreenDevice, SCREEN_ERRORS, SCREEN_HELP_TOOL, SCREEN_TOOLS, screenHe
 import { callAgentMemberTool, type AgentMemberMcpTeam } from './agent-member.js';
 import { SESSION_LIST_TOOL, SESSION_SEND_TOOL, type SessionMessageTools } from './session-tools.js';
 import { IM_TOOLS, type ImReadingTools } from './im-tools.js';
-import { buildRemoteTools, callRemoteTool, REMOTE_TOOL_NAMES, type LinkedServersSource } from './remote.js';
+import { buildRemoteTools, callRemoteTool, maxRemoteWaitSeconds, REMOTE_TOOL_NAMES, type LinkedServersSource } from './remote.js';
+import type { RemoteJobDelivery } from './remote-delivery.js';
 import { callDeviceTool } from './device-calls.js';
 import {
   AGENT_NAMES, AGENT_TOOLS, CORE_NAMES, DEVICE_ERRORS, DEVICE_TOOLS, REMOTE_CATALOG, TASK_NAMES, TASK_TOOLS, TOOLS, WORKBENCH_TOOLS,
@@ -79,7 +80,11 @@ export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agen
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   activeWorkbenchRun?(sessionId: string): string | undefined;
   /** Whether a conversation started from the composer is given a task (`workItems.composerSessions`). */
-  composerTasks?: () => boolean }
+  composerTasks?: () => boolean;
+  /** The calling backend's own MCP tool timeout, used to clamp remote wait seconds under it. */
+  callerMcpTimeoutSeconds?: (backendId: NativeBackendId) => number | undefined;
+  /** Async remote-job completion delivery (SSE watchers, foreground leases). */
+  remoteDelivery?: RemoteJobDelivery }
 
 /** Read-only snapshot of every tool group Riffet MCP can expose, for inspection in Extensions. */
 export interface RiffetMcpCatalogSnapshot {
@@ -264,8 +269,13 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return ids.map(id => byId.get(id)).filter((item): item is ServerInfo => Boolean(item));
   }
 
+  private remoteMaxWait(session: Session): number {
+    const callerTimeout = session.backendId ? this.deps.callerMcpTimeoutSeconds?.(session.backendId) : undefined;
+    return maxRemoteWaitSeconds(callerTimeout);
+  }
+
   private remoteTools(session: Session): ToolDefinition[] {
-    return buildRemoteTools(this.serversOf(session));
+    return buildRemoteTools(this.serversOf(session), { maxWaitSeconds: this.remoteMaxWait(session) });
   }
 
   /** Whether the snapshot has a phone the screen tools (T1) can drive; by platform, so stable while a CLI runs. */
@@ -592,7 +602,17 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
     }
     if (typeof raw.name === 'string' && REMOTE_TOOL_NAMES.has(raw.name)) {
-      try { return textResult(await callRemoteTool(this.deps.links?.(), this.serversOf(session), session, raw.name, args, signal)); }
+      let projectCwd: string | undefined;
+      if (session.projectId) {
+        try { projectCwd = this.deps.store.getProject(session.projectId).cwd; } catch { /* removed project */ }
+      }
+      try {
+        return textResult(await callRemoteTool(this.deps.links?.(), this.serversOf(session), session, raw.name, args, signal, {
+          maxWaitSeconds: this.remoteMaxWait(session),
+          delivery: this.deps.remoteDelivery,
+          ...(projectCwd ? { projectCwd } : {}),
+        }));
+      }
       catch (error) {
         if (error instanceof AppError) return errorResult(error.code, error.message);
         throw error;

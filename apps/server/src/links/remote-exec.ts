@@ -78,7 +78,9 @@ export async function runRemoteExec(input: Partial<RemoteExecRequest>, signal?: 
   const rawTimeout = typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs)
     ? Math.trunc(input.timeoutMs)
     : LINK_BUDGET.execTimeoutDefaultMs;
-  const timeoutMs = Math.max(1_000, Math.min(LINK_BUDGET.execTimeoutMaxMs, rawTimeout));
+  // The legacy synchronous endpoint stays at the 10-minute ceiling; the 60-minute `execTimeoutMaxMs`
+  // belongs to the background job manager (`remote-jobs.ts`).
+  const timeoutMs = Math.max(1_000, Math.min(LINK_BUDGET.execLegacyTimeoutMaxMs, rawTimeout));
   const release = acquireSlot();
   const startedAt = Date.now();
   const shell = userShell();

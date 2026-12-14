@@ -268,19 +268,123 @@ export const CORE_NAMES = new Set([...TOOLS, ...TASK_TOOLS, ...AGENT_TOOLS, SESS
 
 /** `remote_*` as Extensions shows them; a conversation gets them per granted server (`remote.ts#buildRemoteTools`). */
 export const REMOTE_CATALOG: readonly ToolDefinition[] = [
-    {
-      name: 'remote_list',
-      description: 'List the linked servers explicitly granted to this conversation, including their alias, display name, online/permission status, platform, note, and registered project directories.',
-      inputSchema: object({}),
-    },
-    {
-      name: 'remote_exec',
-      description: 'Run a non-interactive shell command on one of the linked servers granted to this conversation over its Riffet tunnel. Output and wall-clock time are bounded.',
-      inputSchema: object({
-        server: { type: 'string', description: 'Target linked server alias or id (optional when only one server is granted).' },
-        command: { type: 'string', description: 'Shell command to run on the target server.' },
-        cwd: { type: 'string', description: 'Working directory on the target server (~ expands to its home directory).' },
-        timeoutSeconds: { type: 'number', description: `Wall-clock timeout in seconds (1-${Math.floor(LINK_BUDGET.execTimeoutMaxMs / 1000)}, default ${Math.floor(LINK_BUDGET.execTimeoutDefaultMs / 1000)}).` },
-      }, ['command']),
-    },
-  ];
+  {
+    name: 'remote_list',
+    description: 'List the linked servers explicitly granted to this conversation, with online/permission status, platform, project directories, shell/toolchain environment, protocol capabilities and running jobs.',
+    inputSchema: object({
+      server: { type: 'string', description: 'Target linked server alias or id (optional).' },
+      refresh: { type: 'boolean', description: 'Skip the target\'s cached toolchain probe and rediscover it.' },
+    }),
+  },
+  {
+    name: 'remote_exec',
+    description: 'Run a command on a granted linked server over its Riffet tunnel. Give exactly one of command (shell) or argv (direct exec). Short commands return output inline; long ones become a managed job with jobId, spooled logs and an automatic completion notice.',
+    inputSchema: object({
+      server: { type: 'string', description: 'Target linked server alias or id (optional when only one server is granted).' },
+      command: { type: 'string', description: 'Shell command (mutually exclusive with argv).' },
+      argv: { type: 'array', items: { type: 'string' }, description: 'Executable plus arguments, run without a shell (mutually exclusive with command).' },
+      cwd: { type: 'string', description: 'Working directory on the target (~ expands to home).' },
+      env: { type: 'object', additionalProperties: { type: 'string' }, description: 'Extra environment variables.' },
+      shell: { type: 'string', enum: ['bash', 'sh', 'zsh', 'login'] },
+      stdin: { type: 'string' },
+      tty: {
+        description: 'Run in an interactive PTY (target must advertise pty-jobs-v1). true = 120x40, or { cols: 20-400, rows: 5-200 }.',
+        oneOf: [
+          { type: 'boolean' },
+          {
+            type: 'object',
+            properties: {
+              cols: { type: 'integer', minimum: 20, maximum: 400 },
+              rows: { type: 'integer', minimum: 5, maximum: 200 },
+            },
+            additionalProperties: false,
+          },
+        ],
+      },
+      label: { type: 'string' },
+      waitSeconds: { type: 'integer', minimum: 0, maximum: Math.floor(LINK_BUDGET.execWaitMaxMs / 1000), description: 'Foreground wait; 0 starts the job in the background.' },
+      timeoutSeconds: { type: 'integer', minimum: 1, maximum: Math.floor(LINK_BUDGET.execTimeoutMaxMs / 1000), description: 'Remote process lifetime in seconds (default 600).' },
+      notifyOnExit: { type: 'boolean', description: 'Deliver a completion message when a background job finishes (default true).' },
+    }),
+  },
+  {
+    name: 'remote_input',
+    description: 'Send input to an interactive PTY remote job started with remote_exec({ tty }): write data (use "\\x03" for Ctrl-C), resize the terminal, or set eof to close stdin.',
+    inputSchema: object({
+      server: { type: 'string', description: 'Target linked server alias or id.' },
+      jobId: { type: 'string' },
+      data: { type: 'string', description: 'UTF-8 text or escape sequences to write to the PTY.' },
+      eof: { type: 'boolean', description: 'Close the job stdin after this call.' },
+      resize: {
+        type: 'object',
+        properties: {
+          cols: { type: 'integer', minimum: 20, maximum: 400 },
+          rows: { type: 'integer', minimum: 5, maximum: 200 },
+        },
+        required: ['cols', 'rows'],
+        additionalProperties: false,
+      },
+    }, ['jobId']),
+  },
+  {
+    name: 'remote_wait',
+    description: 'Wait up to waitSeconds for a remote job to finish or produce new output; holding the wait suppresses the automatic completion message.',
+    inputSchema: object({
+      server: { type: 'string', description: 'Target linked server alias or id.' },
+      jobId: { type: 'string' },
+      waitSeconds: { type: 'integer', minimum: 0, maximum: Math.floor(LINK_BUDGET.execWaitMaxMs / 1000) },
+      fromOffset: { type: 'integer', minimum: 0 },
+    }, ['jobId']),
+  },
+  {
+    name: 'remote_read',
+    description: 'Read a remote job log on the target by byte offset, newest tail lines, or regex grep with context; ANSI is stripped by default.',
+    inputSchema: object({
+      server: { type: 'string', description: 'Target linked server alias or id.' },
+      jobId: { type: 'string' },
+      stream: { type: 'string', enum: ['merged', 'stdout', 'stderr'] },
+      mode: { type: 'string', enum: ['offset', 'tail', 'grep'] },
+      offset: { type: 'integer', minimum: 0 },
+      limitBytes: { type: 'integer', minimum: 1, maximum: LINK_BUDGET.execReadMaxBytes },
+      tailLines: { type: 'integer', minimum: 1, maximum: 1000 },
+      pattern: { type: 'string' },
+      contextLines: { type: 'integer', minimum: 0, maximum: 10 },
+      maxMatches: { type: 'integer', minimum: 1, maximum: 200 },
+      stripAnsi: { type: 'boolean' },
+    }, ['jobId']),
+  },
+  {
+    name: 'remote_stop',
+    description: 'Stop a remote job with SIGINT/SIGTERM (default), escalating to SIGKILL for the process group; the log stays readable afterward.',
+    inputSchema: object({
+      server: { type: 'string', description: 'Target linked server alias or id.' },
+      jobId: { type: 'string' },
+      signal: { type: 'string', enum: ['SIGINT', 'SIGTERM', 'SIGKILL'] },
+    }, ['jobId']),
+  },
+  {
+    name: 'remote_transfer',
+    description: 'Stream a single file between this server and a granted linked server over the Riffet HTTP/2 tunnel (push or pull), with SHA-256 verification and atomic write.',
+    inputSchema: object({
+      server: { type: 'string', description: 'Target linked server alias or id.' },
+      direction: { type: 'string', enum: ['push', 'pull'] },
+      localPath: { type: 'string' },
+      remotePath: { type: 'string' },
+      overwrite: { type: 'boolean' },
+    }, ['direction', 'localPath', 'remotePath']),
+  },
+  {
+    name: 'remote_sync',
+    description: 'Incrementally synchronize a directory between this server and a granted linked server over the Riffet HTTP/2 tunnel (2-RTT manifest delta + streaming tar/zstd).',
+    inputSchema: object({
+      server: { type: 'string', description: 'Target linked server alias or id.' },
+      direction: { type: 'string', enum: ['push', 'pull'] },
+      localDir: { type: 'string' },
+      remoteDir: { type: 'string' },
+      exclude: { type: 'array', items: { type: 'string' } },
+      useGitignore: { type: 'boolean' },
+      delete: { type: 'boolean' },
+      dryRun: { type: 'boolean' },
+    }, ['direction', 'localDir', 'remoteDir']),
+  },
+];

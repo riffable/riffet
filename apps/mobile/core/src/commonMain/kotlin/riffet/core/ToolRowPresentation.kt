@@ -52,6 +52,7 @@ fun splitToolPath(path: String): ToolPathParts {
     return ToolPathParts(clean.substring(slash + 1), clean.substring(0, slash))
 }
 
+private val WHITESPACE_RE = Regex("\\s+")
 private val ROOT_CD_RE = Regex("^cd\\s+\\.?\\s*(?:&&|;)\\s*")
 private val SHELL_WRAPPER_RE = Regex("^(?:/(?:usr/)?bin/)?(?:z|ba|da|k|a)?sh\\s+-[a-z]*c\\s+([\\s\\S]+)$")
 private val HOME_PREFIX_RE = Regex("^/(?:Users|home)/[^/]+(?=/|$)")
@@ -1033,6 +1034,86 @@ private fun parseMcpTool(rawName: String, input: JsonObject?, allowDotHeuristic:
         }
     }
     if (server == null || tool == null) return null
+    if (server.contains("riffet", ignoreCase = true) && tool.startsWith("remote_")) {
+        val target = str(input?.get("server")) ?: "remote"
+        when (tool) {
+            "remote_exec" -> {
+                val argvCmd = (input?.get("argv") as? JsonArray)
+                    ?.mapNotNull { str(it) }
+                    ?.filter { it.isNotEmpty() }
+                    ?.joinToString(" ")
+                    ?.takeIf { it.isNotEmpty() }
+                val cmd = str(input?.get("command")) ?: argvCmd
+                val label = str(input?.get("label"))
+                val cwd = str(input?.get("cwd"))
+                val primary = (label ?: cmd?.replace(WHITESPACE_RE, " ")?.trim() ?: "remote_exec").take(56)
+                return ToolRowPresentation(
+                    icon = "execute", verb = "Run", prefix = target,
+                    primary = primary, primaryKind = "code",
+                    secondary = cwd?.take(40),
+                )
+            }
+            "remote_list" -> return ToolRowPresentation(
+                icon = "mcp", verb = "List",
+                primary = if (target == "remote") "remote servers" else target,
+                primaryKind = "code", mergeKey = "mcp:remote_list:$target",
+            )
+            "remote_wait" -> {
+                val jobId = str(input?.get("jobId"))
+                return ToolRowPresentation(
+                    icon = "execute", verb = "Run", prefix = target,
+                    primary = jobId?.let { "wait ${it.take(12)}" } ?: "wait remote job",
+                    primaryKind = "code", mergeKey = "mcp:remote_wait:$target:${jobId.orEmpty()}",
+                )
+            }
+            "remote_read" -> {
+                val jobId = str(input?.get("jobId"))
+                val pattern = str(input?.get("pattern"))
+                val mode = str(input?.get("mode")) ?: if (pattern != null) "grep" else "log"
+                val primary = (pattern ?: jobId?.let { "${it.take(12)} ($mode)" } ?: "remote log").take(56)
+                return ToolRowPresentation(
+                    icon = if (pattern != null) "search" else "read",
+                    verb = if (pattern != null) "Search" else "Read",
+                    prefix = target, primary = primary, primaryKind = "code",
+                    secondary = if (pattern != null) jobId?.take(12) else null,
+                )
+            }
+            "remote_stop" -> {
+                val jobId = str(input?.get("jobId"))
+                return ToolRowPresentation(
+                    icon = "execute", verb = "Run", prefix = target,
+                    primary = jobId?.let { "stop ${it.take(12)}" } ?: "stop remote job", primaryKind = "code",
+                )
+            }
+            "remote_input" -> {
+                val jobId = str(input?.get("jobId"))
+                return ToolRowPresentation(
+                    icon = "execute", verb = "Run", prefix = target,
+                    primary = jobId?.let { "input ${it.take(12)}" } ?: "input remote job", primaryKind = "code",
+                )
+            }
+            "remote_transfer" -> {
+                val dir = str(input?.get("direction")) ?: "push"
+                val path = str(input?.get("remotePath")) ?: str(input?.get("localPath")) ?: "file"
+                return ToolRowPresentation(
+                    icon = if (dir == "pull") "read" else "edit",
+                    verb = if (dir == "pull") "Read" else "Write",
+                    prefix = target, primary = path.take(56), primaryKind = "path",
+                )
+            }
+            "remote_sync" -> {
+                val dir = str(input?.get("direction")) ?: "push"
+                val path = str(input?.get("remoteDir")) ?: str(input?.get("localDir")) ?: "directory"
+                val dryRun = input?.get("dryRun")?.toString() == "true"
+                return ToolRowPresentation(
+                    icon = if (dir == "pull") "read" else "edit",
+                    verb = if (dir == "pull") "Read" else "Write",
+                    prefix = target, primary = path.take(56), primaryKind = "path",
+                    secondary = if (dryRun) "sync · dry run" else "sync",
+                )
+            }
+        }
+    }
     var label = "$server · $tool"
     val underscore = tool.indexOf('_')
     if (underscore > 0 && server.contains("riffet", ignoreCase = true)) {

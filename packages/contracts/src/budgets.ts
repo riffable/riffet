@@ -1021,6 +1021,8 @@ export const LINK_BUDGET = {
   relayBufferBytes: 8 * 1024 * 1024,
   /** A control request inside the tunnel (hello, join, state, remove). */
   controlBytes: 64 * 1024,
+  /** Maximum JSON response body accepted by `requestJsonOver` across a link tunnel. */
+  controlResponseBytes: 2 * 1024 * 1024,
   /** Forwarded connections open on one tunnel at once; more are refused with 503. */
   maxStreams: 256,
   /** A control request inside the tunnel (hello, state, remove) gives up after this. */
@@ -1033,15 +1035,47 @@ export const LINK_BUDGET = {
   aliasChars: 32,
   /** A one-line local note describing what a linked server is for. */
   noteChars: 120,
-  /** Maximum characters of one command sent to `POST /api/remote/exec`. */
+  /** Maximum characters of one command sent to `POST /api/remote/exec` or `POST /api/remote/jobs`. */
   execCommandChars: 16_384,
-  /** Default and maximum wall-clock timeout for `POST /api/remote/exec`. */
+  /** Default and maximum wall-clock timeout for legacy synchronous `POST /api/remote/exec`. */
   execTimeoutDefaultMs: 60_000,
-  execTimeoutMaxMs: 10 * 60_000,
-  /** Combined stdout + stderr byte cap returned by `POST /api/remote/exec`; output past it is truncated. */
+  execLegacyTimeoutMaxMs: 10 * 60_000,
+  /** Default and maximum foreground wait for `remote_exec` / `remote_wait` (strictly below the 330 s MCP shim cap). */
+  execWaitDefaultMs: 45_000,
+  execWaitMaxMs: 270_000,
+  /** Default and maximum remote job lifetime (`POST /api/remote/jobs`, docs/REMOTE-EXEC.md). */
+  execJobTimeoutDefaultMs: 10 * 60_000,
+  execTimeoutMaxMs: 60 * 60_000,
+  /** Combined stdout + stderr byte cap returned by legacy `POST /api/remote/exec`; output past it is truncated. */
   execOutputBytes: 256 * 1024,
+  /** Inline preview byte budget (head + tail) returned by `POST /api/remote/jobs` and `wait`. */
+  execInlinePreviewBytes: 16 * 1024,
+  /** Default and maximum bytes returned by one `GET /api/remote/jobs/:id/log` call. */
+  execReadDefaultBytes: 32 * 1024,
+  execReadMaxBytes: 128 * 1024,
+  /** Maximum on-disk framed spool bytes kept for one remote job before rolling/truncating. */
+  execJobMaxLogBytes: 64 * 1024 * 1024,
+  /** Total on-disk spool bytes across all remote jobs on one server; oldest finished jobs are evicted first. */
+  execJobTotalSpoolBytes: 512 * 1024 * 1024,
+  /** How long finished remote job metadata and logs stay readable after exit. */
+  execJobRetentionMs: 30 * 60_000,
   /** Concurrent remote commands / interactive shells allowed on one server at once. */
-  execConcurrent: 8,
+  execConcurrent: 16,
+  /** Concurrent active remote jobs allowed from one linked peer at once. */
+  execConcurrentPerLink: 6,
+  /** Maximum active + recently finished remote jobs tracked in memory on one server. */
+  execMaxJobsTracked: 64,
+  /** Bounds for optional environment overrides and one-shot stdin on `POST /api/remote/jobs`. */
+  execEnvMaxEntries: 64,
+  execEnvMaxBytes: 32 * 1024,
+  execStdinMaxBytes: 256 * 1024,
+  /** Maximum bytes transferred in one `remote_transfer` file push/pull over the link tunnel. */
+  fileTransferMaxBytes: 512 * 1024 * 1024,
+  /** Bounds for one `remote_sync` 2-RTT directory delta sync over the link tunnel. */
+  syncMaxFiles: 50_000,
+  syncMaxTransferBytes: 1024 * 1024 * 1024,
+  /** How long `GET /api/remote/info` caches discovered developer toolchains on the target server. */
+  infoCacheTtlMs: 5 * 60_000,
   /** 设置 › 多机互联 rereads the links this often while it is open, to show a tunnel coming up or dropping. */
   settingsPollMs: 5_000,
   /**

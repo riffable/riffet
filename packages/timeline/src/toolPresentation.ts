@@ -906,23 +906,75 @@ function parseMcpTool(
     if (left && right) { server = left.trim(); tool = right.trim(); }
   }
   if (!server || !tool) return undefined;
-  // Remote linked-machine tools (`remote_exec` / `remote_list`): show target machine clearly apart from local Bash.
-  if (/riffet/i.test(server) && tool === 'remote_exec') {
-    const target = str(input?.server);
-    const cmd = str(input?.command);
-    const cwd = str(input?.cwd);
-    const primary = cmd ? cleanLabel(cmd).slice(0, 56) : 'remote_exec';
-    return {
-      icon: 'execute',
-      verb: 'Run',
-      ...(target ? { prefix: target } : { prefix: 'remote' }),
-      primary,
-      primaryKind: 'code',
-      ...(cwd ? { secondary: cwd.slice(0, 40) } : {}),
-    };
-  }
-  if (/riffet/i.test(server) && tool === 'remote_list') {
-    return { icon: 'mcp', verb: 'List', primary: 'remote servers', primaryKind: 'code', mergeKey: 'mcp:remote_list' };
+  // Remote linked-machine tools (`remote_*`): show target machine clearly apart from local Bash/files.
+  if (/riffet/i.test(server) && tool.startsWith('remote_')) {
+    const target = str(input?.server) ?? 'remote';
+    if (tool === 'remote_exec') {
+      const cmd = str(input?.command)
+        ?? (Array.isArray(input?.argv) ? input.argv.map(v => typeof v === 'string' ? v : '').filter(Boolean).join(' ') : undefined);
+      const label = str(input?.label);
+      const cwd = str(input?.cwd);
+      const primary = (label || (cmd ? cleanLabel(cmd) : 'remote_exec')).slice(0, 56);
+      return {
+        icon: 'execute',
+        verb: 'Run',
+        prefix: target,
+        primary,
+        primaryKind: 'code',
+        ...(cwd ? { secondary: cwd.slice(0, 40) } : {}),
+      };
+    }
+    if (tool === 'remote_list') {
+      return { icon: 'mcp', verb: 'List', primary: target === 'remote' ? 'remote servers' : target, primaryKind: 'code', mergeKey: `mcp:remote_list:${target}` };
+    }
+    if (tool === 'remote_wait') {
+      const jobId = str(input?.jobId);
+      return { icon: 'execute', verb: 'Run', prefix: target, primary: jobId ? `wait ${jobId.slice(0, 12)}` : 'wait remote job', primaryKind: 'code', mergeKey: `mcp:remote_wait:${target}:${jobId ?? ''}` };
+    }
+    if (tool === 'remote_read') {
+      const jobId = str(input?.jobId);
+      const pattern = str(input?.pattern);
+      const mode = str(input?.mode) ?? (pattern ? 'grep' : 'log');
+      return {
+        icon: pattern ? 'search' : 'read',
+        verb: pattern ? 'Search' : 'Read',
+        prefix: target,
+        primary: (pattern || (jobId ? `${jobId.slice(0, 12)} (${mode})` : 'remote log')).slice(0, 56),
+        primaryKind: 'code',
+        ...(pattern && jobId ? { secondary: jobId.slice(0, 12) } : {}),
+      };
+    }
+    if (tool === 'remote_stop') {
+      const jobId = str(input?.jobId);
+      return { icon: 'execute', verb: 'Run', prefix: target, primary: jobId ? `stop ${jobId.slice(0, 12)}` : 'stop remote job', primaryKind: 'code' };
+    }
+    if (tool === 'remote_input') {
+      const jobId = str(input?.jobId);
+      return { icon: 'execute', verb: 'Run', prefix: target, primary: jobId ? `input ${jobId.slice(0, 12)}` : 'input remote job', primaryKind: 'code' };
+    }
+    if (tool === 'remote_transfer') {
+      const dir = str(input?.direction) ?? 'push';
+      const remotePath = str(input?.remotePath) ?? str(input?.localPath) ?? 'file';
+      return {
+        icon: dir === 'pull' ? 'read' : 'edit',
+        verb: dir === 'pull' ? 'Read' : 'Write',
+        prefix: target,
+        primary: remotePath.slice(0, 56),
+        primaryKind: 'path',
+      };
+    }
+    if (tool === 'remote_sync') {
+      const dir = str(input?.direction) ?? 'push';
+      const path = str(input?.remoteDir) ?? str(input?.localDir) ?? 'directory';
+      return {
+        icon: dir === 'pull' ? 'read' : 'edit',
+        verb: dir === 'pull' ? 'Read' : 'Write',
+        prefix: target,
+        primary: path.slice(0, 56),
+        primaryKind: 'path',
+        secondary: input?.dryRun === true ? 'sync · dry run' : 'sync',
+      };
+    }
   }
   // Normalize `riffet / browser_snapshot` -> `browser · snapshot` when tool carries its own domain prefix.
   let label = `${server} · ${tool}`;
