@@ -560,16 +560,25 @@ mod tests {
         let pid = child.0.id() as i32;
         let s = start(pid).unwrap();
 
-        assert_eq!(
-            ask(json!({
+        // The helper synchronizes on the shell's `echo ready`, which is written just before
+        // `exec sleep`; reading /proc/<pid>/environ during that exec window can briefly return
+        // empty (the kernel rebuilds the environment), so poll until the marker is observable.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let observed = loop {
+            let value = ask(json!({
                 "op": "launchMarker",
                 "pid": pid,
                 "start": s,
                 "token": marker,
             }))
-            .as_deref(),
-            Some("true")
-        );
+            .as_deref()
+            .map(str::to_owned);
+            if value.as_deref() == Some("true") || Instant::now() >= deadline {
+                break value;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(observed.as_deref(), Some("true"));
         assert_eq!(
             ask(json!({
                 "op": "launchMarker",
