@@ -71,6 +71,8 @@ export function TerminalDesktopPreviewCard({
             lineHeight: display.terminalLineHeight,
             letterSpacing: `${display.terminalLetterSpacing}px`,
             fontWeight: Number(display.terminalFontWeight),
+            fontVariantLigatures: display.terminalLigatures ? 'contextual common-ligatures' : 'none',
+            fontFeatureSettings: display.terminalLigatures ? '"liga" 1, "calt" 1' : '"liga" 0, "calt" 0',
           }}
         >
           <div className="flex flex-col whitespace-pre">
@@ -152,6 +154,8 @@ export function TerminalMobilePortraitPreview({
             lineHeight: display.terminalLineHeight,
             letterSpacing: `${display.terminalLetterSpacing}px`,
             fontWeight: Number(display.terminalFontWeight),
+            fontVariantLigatures: display.terminalLigatures ? 'contextual common-ligatures' : 'none',
+            fontFeatureSettings: display.terminalLigatures ? '"liga" 1, "calt" 1' : '"liga" 0, "calt" 0',
           }}
         >
           <div className="flex flex-col whitespace-pre">

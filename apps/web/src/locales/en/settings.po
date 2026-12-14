@@ -1106,6 +1106,10 @@ msgstr "Chinese and numbers"
 msgid "中文与英文"
 msgstr "Chinese and English"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "中文回退字体"
+msgstr "CJK fallback font"
+
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "中文用全角标点；并列的元信息用前后带空格的间隔号分开；省略号是单字符。"
 msgstr "Chinese uses full-width punctuation; parallel meta items are separated by a middle dot with a space on each side; the ellipsis is a single character."
@@ -2121,6 +2125,11 @@ msgctxt "option-off"
 msgid "关闭"
 msgstr "Off"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgctxt "terminal-contrast"
+msgid "关闭"
+msgstr "Off"
+
 #: src/app/design/patterns/OverlayChapter.tsx
 msgid "关闭 28"
 msgstr "Close 28"
@@ -2264,6 +2273,10 @@ msgstr "Up to {limit} characters"
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "最大宽 720，左右 32（手机 16），顶 max(48, 14vh)，底 64"
 msgstr "Max width 720, sides 32 (mobile 16), top max(48, 14vh), bottom 64"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "最小对比度"
+msgstr "Minimum contrast"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "最近"
@@ -3911,6 +3924,10 @@ msgstr "Font & typography"
 msgid "字体倍率与动画时长缩放"
 msgstr "Font scale and animation duration scale"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "字体连字"
+msgstr "Font ligatures"
+
 #: src/app/design/components/OverlaysChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/settings/TerminalSettingsSection.tsx
@@ -4153,9 +4170,17 @@ msgstr "The object's name heads the sections below and switches them; it holds a
 msgid "对象页的头"
 msgstr "Object page header"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "导入 Ghostty 或 .itermcolors 主题"
+msgstr "Import Ghostty or .itermcolors theme"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "导入 VS Code 主题…"
 msgstr "Import VS Code theme…"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "导入终端主题"
+msgstr "Import terminal theme"
 
 #: src/app/settings/SupportSections.tsx
 msgid "导出"
@@ -4534,6 +4559,11 @@ msgstr "Imported light and dark code highlighting palettes"
 #: src/app/settings/ThemeEditor.tsx
 msgid "已导入深色代码高亮配色"
 msgstr "Imported dark code highlighting palette"
+
+#. placeholder {0}: parsed.name
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "已导入终端配色：{0}"
+msgstr "Imported terminal theme: {0}"
 
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "已开启"
@@ -6489,6 +6519,10 @@ msgstr "Couldn't remove the device"
 msgid "无法绑定"
 msgstr "Couldn't bind"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "无法解析主题文件，请使用 Ghostty 或 .itermcolors 格式"
+msgstr "Could not parse theme file; use Ghostty or .itermcolors format"
+
 #: src/app/settings/channels/BotDetail.tsx
 msgid "无法解绑"
 msgstr "Couldn't unbind"
@@ -6505,6 +6539,10 @@ msgstr "Couldn't read"
 #: src/app/settings/WebhooksSection.tsx
 msgid "无法读取 Webhook"
 msgstr "Couldn't load webhooks"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "无法读取主题文件"
+msgstr "Could not read theme file"
 
 #: src/app/settings/LinksSection.tsx
 msgid "无法读取互联的服务器"
@@ -8809,6 +8847,10 @@ msgstr "The type determines the skeleton and content column; pages of the same t
 msgid "粗体字重"
 msgstr "Bold font weight"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "粗体提亮 ANSI 颜色"
+msgstr "Brighten bold ANSI colors"
+
 #: src/app/settings/LinksSection.tsx
 msgctxt "link-join"
 msgid "粘贴"
@@ -8978,6 +9020,10 @@ msgstr "Terminal update command"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "终端连接"
 msgstr "Terminal connections"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "终端配色方案"
+msgstr "Terminal color scheme"
 
 #: src/app/settings/ThemeEditor.tsx
 msgid "终端颜色（16 色）"
@@ -9223,6 +9269,7 @@ msgid "自主读写文件、执行命令"
 msgstr "Reads and writes files and runs commands on its own"
 
 #: src/app/design/mac/StyleMiniature.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 #: src/app/settings/VoiceInputSection.tsx
 msgid "自动"
 msgstr "Auto"
@@ -9970,6 +10017,10 @@ msgstr "Follow the platform, or the shared spec"
 msgid "跟进"
 msgstr "Follow-up"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "跟随工作台"
+msgstr "Follow workbench"
+
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "跟随新会话"
 msgstr "Same as new conversations"
@@ -10653,6 +10704,10 @@ msgstr "Config folder"
 #: src/app/settings/AppearanceSections.tsx
 msgid "配色"
 msgstr "Color theme"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "配色方案"
+msgstr "Color scheme"
 
 #: src/app/settings/AppearanceSections.tsx
 msgid "配色来源：{credits}"

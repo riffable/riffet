@@ -323,8 +323,8 @@ export const MAX_OUTPUT_CHARS = 512 * KIB;
 export const SCREEN_CACHE_MS = 120;
 export const MAX_INPUT_CHARS = 128 * KIB;
 export const SNAPSHOT_OUTPUT_QUIET_MS = 150;
-/** A CLI nobody is viewing renders at this size, so its dialogs fit unclipped for the web parser. */
-export const BACKGROUND_COLS = 100;
+/** Minimum background dimensions for Agent terminals when no viewer is attached (wide enough for diffs & TUI dialogs). */
+export const BACKGROUND_COLS = 140;
 export const BACKGROUND_ROWS = 40;
 export const BACKGROUND_RESIZE_DELAY_MS = 3000;
 export const REATTACH_DELAY_MS = 250;

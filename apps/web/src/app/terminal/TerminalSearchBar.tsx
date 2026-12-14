@@ -13,11 +13,13 @@ interface Props {
   terminalId: string;
   query: string;
   caseSensitive: boolean;
+  wholeWord: boolean;
   regex: boolean;
   resultIndex: number;
   resultCount: number;
   onQueryChange: (value: string) => void;
   onToggleCaseSensitive: () => void;
+  onToggleWholeWord: () => void;
   onToggleRegex: () => void;
   onNext: () => void;
   onPrevious: () => void;
@@ -30,6 +32,7 @@ export function useTerminalSearch(palette: ITheme, terminal: RefObject<Terminal 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
   const [regex, setRegex] = useState(false);
   const [results, setResults] = useState({ index: -1, count: 0 });
   const attach = useCallback((term: Terminal) => {
@@ -49,7 +52,7 @@ export function useTerminalSearch(palette: ITheme, terminal: RefObject<Terminal 
     }
     const highlight = palette.yellow ?? palette.foreground ?? 'currentColor';
     const options = {
-      caseSensitive, regex, decorations: {
+      caseSensitive, wholeWord, regex, decorations: {
         matchBackground: palette.selectionBackground,
         matchOverviewRuler: highlight,
         activeMatchBackground: highlight,
@@ -58,7 +61,7 @@ export function useTerminalSearch(palette: ITheme, terminal: RefObject<Terminal 
     };
     if (direction === 'next') search.findNext(query, options);
     else search.findPrevious(query, options);
-  }, [caseSensitive, palette.foreground, palette.selectionBackground, palette.yellow, query, regex]);
+  }, [caseSensitive, palette.foreground, palette.selectionBackground, palette.yellow, query, regex, wholeWord]);
   useEffect(() => { if (open) run('next'); }, [open, run]);
   const close = () => {
     setOpen(false);
@@ -67,9 +70,10 @@ export function useTerminalSearch(palette: ITheme, terminal: RefObject<Terminal 
     terminal.current?.focus();
   };
   const bar: Omit<Props, 'terminalId'> = {
-    query, caseSensitive, regex, resultIndex: results.index, resultCount: results.count,
+    query, caseSensitive, wholeWord, regex, resultIndex: results.index, resultCount: results.count,
     onQueryChange: setQuery,
     onToggleCaseSensitive: () => setCaseSensitive((value) => !value),
+    onToggleWholeWord: () => setWholeWord((value) => !value),
     onToggleRegex: () => setRegex((value) => !value),
     onNext: () => run('next'),
     onPrevious: () => run('previous'),
@@ -79,8 +83,8 @@ export function useTerminalSearch(palette: ITheme, terminal: RefObject<Terminal 
 }
 
 export function TerminalSearchBar({
-  terminalId, query, caseSensitive, regex, resultIndex, resultCount,
-  onQueryChange, onToggleCaseSensitive, onToggleRegex, onNext, onPrevious, onClose,
+  terminalId, query, caseSensitive, wholeWord, regex, resultIndex, resultCount,
+  onQueryChange, onToggleCaseSensitive, onToggleWholeWord, onToggleRegex, onNext, onPrevious, onClose,
 }: Props) {
   const { t } = useLingui();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -93,7 +97,7 @@ export function TerminalSearchBar({
   }, []);
 
   useEffect(() => {
-    if (!query || query.length > 512 || regex || caseSensitive || unsupportedRef.current === terminalId) return;
+    if (!query || query.length > 512 || regex || caseSensitive || wholeWord || unsupportedRef.current === terminalId) return;
     const request = new AbortController();
     const timer = window.setTimeout(() => {
       // The server counts all hits independently of the number of positions it returns.
@@ -104,17 +108,17 @@ export function TerminalSearchBar({
       });
     }, 180);
     return () => { window.clearTimeout(timer); request.abort(); };
-  }, [terminalId, query, regex, caseSensitive]);
+  }, [terminalId, query, regex, caseSensitive, wholeWord]);
 
   const counter = !query ? '' : resultCount === 0 ? '0/0' : resultIndex >= 0 ? `${resultIndex + 1}/${resultCount}` : `${resultCount}+`;
-  const serverCount = !regex && !caseSensitive && serverResult?.terminalId === terminalId && serverResult.query === query
+  const serverCount = !regex && !caseSensitive && !wholeWord && serverResult?.terminalId === terminalId && serverResult.query === query
     ? serverResult.count : 0;
 
   return (
     <div
       role="search"
       aria-label={t`在终端中查找`}
-      className="absolute top-2 right-3 left-3 z-10 ml-auto flex w-fit max-w-full items-center gap-1 rounded-lg border border-line bg-elevated p-1 shadow-md"
+      className="absolute top-2 right-3 left-3 z-20 ml-auto flex w-fit max-w-full items-center gap-1 rounded-lg border border-line bg-elevated/92 p-1 shadow-pop backdrop-blur-md"
     >
       <Input
         ref={inputRef}
@@ -149,6 +153,16 @@ export function TerminalSearchBar({
           onClick={onToggleCaseSensitive}
           className="font-mono text-xs"
         >Aa</Button>
+      </Tip>
+      <Tip label={t`全词匹配`}>
+        <Button
+          size="icon-xs"
+          variant={wholeWord ? 'secondary' : 'quiet'}
+          aria-label={t`全词匹配`}
+          aria-pressed={wholeWord}
+          onClick={onToggleWholeWord}
+          className="font-mono text-xs"
+        >ab</Button>
       </Tip>
       <Tip label={t`正则表达式`}>
         <Button

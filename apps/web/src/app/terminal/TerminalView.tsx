@@ -2,24 +2,20 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconCornerDownLeft, IconDownload, IconEllipsis, IconHand, IconLock, IconOctagonX, IconRefreshCw, IconSearch, IconUnlock, IconX } from '@/components/icons';
-import { Terminal, type IDisposable, type IMarker } from '@xterm/xterm';
+import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconCornerDownLeft, IconLock } from '@/components/icons';
+import { Terminal, type IDisposable } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { TERMINAL_ACK_CHARS, TERMINAL_BUDGET, TERMINAL_KEPT_ROWS, type TerminalInfo, type TerminalServerMessage } from '@contracts';
-import { Button } from '@/components/ui/button';
-import { Spinner, StatusDot, StatusPill } from '@/components/ui/controls';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Progress } from '@/components/ui/progress';
-import { Tip } from '@/components/ui/tooltip';
+import { Spinner } from '@/components/ui/controls';
 import { api, HttpError, terminalSocketUrl } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
 import { sameRecord } from '@/lib/reconcile';
 import { confirmDialog } from '@/lib/dialogs';
-import { pageTerminalAppearance, resolveTerminalFontFamily, terminalFont, terminalTheme } from '@/lib/terminal-theme';
+import { isTerminalThemeDark, pageTerminalAppearance, resolveTerminalContrastRatio, resolveTerminalFontFamily, terminalFont, terminalTheme } from '@/lib/terminal-theme';
 import { customThemeAnsi } from '@/lib/theme-library';
 import { useTheme } from '@/lib/theme';
 import { defaultDisplaySettings, getDisplaySettings, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, setDisplaySettings, useDisplaySettings, type TerminalMobileKeyId } from '@/lib/display-settings';
@@ -30,9 +26,12 @@ import { useStores } from '../state/stores';
 import { clipboardFiles, readUploadData, uploadName } from '../session/image-upload';
 import { attachmentMimeType, planIntake } from '../session/composerAttachmentIntake';
 import { attachSmoothScroll } from './smooth-scroll';
+import { trackCommandDecorations } from './command-decorations';
 import { trackCommandOutput, type ReadCommandOutput } from './command-output';
 import { readTerminalGrid } from './grid-diagnostics';
 import { registerFilePathLinks } from './links';
+import { TerminalChrome, type TerminalConnectionState, type TerminalLeaseMessage } from './TerminalChrome';
+import { computeSelectionAnchor, TerminalSelectionBar, type SelectionAnchor } from './TerminalSelectionBar';
 import { TerminalSearchBar, useTerminalSearch } from './TerminalSearchBar';
 import { decodeServerBinaryFrame, encodeInputFrame, encodePingFrame, encodePongFrame } from './wire';
 import { matches } from '../shortcuts';
@@ -82,8 +81,6 @@ type ClientMessage =
   | { type: 'resize'; clientId: string; epoch: number; cols: number; rows: number }
   | { type: 'ack'; chars: number }
   | { type: 'release'; clientId: string; epoch: number };
-
-type Connection = 'connecting' | 'connected' | 'reconnecting' | 'closed';
 
 const createClientId = () => `web-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
 /** Above the server's 2M allowance, so a client whose parser lags is reseeded by the server first. */
@@ -143,12 +140,6 @@ interface Props {
   commandOutputRef?: Ref<ReadCommandOutput>;
 }
 
-/**
- * The lease line in the toolbar. Our own states keep a code and are worded where they are shown, so
- * a language switch reaches a line already on screen; a server error keeps its own text.
- */
-type LeaseMessage = 'checking' | 'control' | 'other-device' | 'readonly' | 'takeover' | 'requesting' | { text: string };
-
 export function TerminalView({ terminal, active, visible = true, onChanged, onClose, onError, toolbar = true, showTitle = true, autoFocus = true, floatingDots = false, className, actions, leading, onQuoteToChat, commandOutputRef }: Props) {
   const { t } = useLingui();
   // Key names are UI labels for the on-screen keyboard; the key data stays exactly as xterm expects.
@@ -177,6 +168,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     dash: { label: '-', name: '-', data: '-' },
     enter: { label: <IconCornerDownLeft className="size-3.5" />, name: enter, data: '\r' },
   };
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -187,20 +179,28 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const pendingWriteCharsRef = useRef(0);
   const clientId = useMemo(createClientId, [terminal.id]);
   const {
-    terminalFontFamily, terminalFontSize, terminalPaddingHorizontal, terminalPaddingVertical,
+    terminalFontFamily, terminalCjkFontFamily, terminalLigatures,
+    terminalColorScheme, terminalCustomScheme,
+    terminalMinimumContrastRatio, terminalDrawBoldInBrightColors,
+    terminalFontSize, terminalPaddingHorizontal, terminalPaddingVertical,
     terminalCursorStyle, terminalCursorBlink, terminalLineHeight,
     terminalLetterSpacing, terminalFontWeight, terminalFontWeightBold,
     terminalCopyOnSelect, terminalRightClick,
     terminalScrollOnInput, terminalScrollOnOutput, terminalScrollSensitivity,
     terminalRenderer, terminalMacOptionIsMeta, terminalBell, terminalMobileKeys,
   } = useDisplaySettings();
+  const { themeId, resolved, revision, pluginAnsi } = useTheme();
+  const terminalDark = resolved === 'dark';
+  const effectiveDark = isTerminalThemeDark(terminalColorScheme, terminalCustomScheme, terminalDark);
+  const effectiveMinimumContrast = resolveTerminalContrastRatio(terminalMinimumContrastRatio, effectiveDark);
   const mobileKeys = terminalMobileKeys.map((id) => ({ id, ...mobileKeyCatalog[id] }));
+  const resolvedFontFamily = resolveTerminalFontFamily(terminalFontFamily, terminalCjkFontFamily);
   /**
    * The options the terminal was built with. Read through refs so a later change does not re-run the
    * construction effect — that would dispose the socket and the pane's scrollback.
    */
   const terminalOptionsRef = useRef({
-    fontFamily: resolveTerminalFontFamily(terminalFontFamily),
+    fontFamily: resolvedFontFamily,
     fontSize: terminalFontSize,
     cursorStyle: terminalCursorStyle,
     cursorBlink: terminalCursorBlink,
@@ -208,6 +208,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     letterSpacing: terminalLetterSpacing,
     fontWeight: terminalFontWeight,
     fontWeightBold: terminalFontWeightBold,
+    minimumContrastRatio: effectiveMinimumContrast,
+    drawBoldInBrightColors: terminalDrawBoldInBrightColors,
     macOptionIsMeta: terminalMacOptionIsMeta,
     copyOnSelect: terminalCopyOnSelect,
     rightClick: terminalRightClick,
@@ -217,7 +219,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     bell: terminalBell,
   });
   terminalOptionsRef.current = {
-    fontFamily: resolveTerminalFontFamily(terminalFontFamily),
+    fontFamily: resolvedFontFamily,
     fontSize: terminalFontSize,
     cursorStyle: terminalCursorStyle,
     cursorBlink: terminalCursorBlink,
@@ -225,6 +227,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     letterSpacing: terminalLetterSpacing,
     fontWeight: terminalFontWeight,
     fontWeightBold: terminalFontWeightBold,
+    minimumContrastRatio: effectiveMinimumContrast,
+    drawBoldInBrightColors: terminalDrawBoldInBrightColors,
     macOptionIsMeta: terminalMacOptionIsMeta,
     copyOnSelect: terminalCopyOnSelect,
     rightClick: terminalRightClick,
@@ -236,20 +240,18 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const [bellFlash, setBellFlash] = useState(false);
   const bellTimerRef = useRef<number | undefined>(undefined);
   const stores = useStores();
-  const [hasSelection, setHasSelection] = useState(false);
+  const [selectionAnchor, setSelectionAnchor] = useState<SelectionAnchor | null>(null);
   const terminalMetaRef = useRef(terminal);
   terminalMetaRef.current = terminal;
   const commandOutput = useRef<ReturnType<typeof trackCommandOutput> | null>(null);
+  const commandDecorationsRef = useRef<ReturnType<typeof trackCommandDecorations> | null>(null);
   useImperativeHandle(commandOutputRef, () => async (block) => {
     if (terminalMetaRef.current.passwordInput) return undefined;
     const output = await commandOutput.current?.read(block);
     return terminalMetaRef.current.passwordInput ? undefined : output;
   }, [terminal.id]);
-  /** xterm markers recorded from OSC 133;A prompt boundaries (auto-tracked across scrollback eviction). */
-  const promptMarkersRef = useRef<IMarker[]>([]);
   const clearPromptMarkers = useCallback(() => {
-    for (const marker of promptMarkersRef.current) marker.dispose();
-    promptMarkersRef.current = [];
+    commandDecorationsRef.current?.reset();
   }, []);
   const [lastExitCode, setLastExitCode] = useState<number | null>(() => terminal.lastExitCode ?? null);
   const prevTerminalIdRef = useRef(terminal.id);
@@ -281,6 +283,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const activeRef = useRef(active);
   activeRef.current = active;
   const [atBottom, setAtBottom] = useState(true);
+  const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [verticalSlackShift, setVerticalSlackShift] = useState(0);
   const verticalPaddingRef = useRef(terminalPaddingVertical);
   verticalPaddingRef.current = terminalPaddingVertical;
@@ -292,25 +295,30 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const inputRevisionRef = useRef(0);
   const leaseWaiterRef = useRef<{ resolve: (epoch: number) => void; reject: (error: Error) => void; timer: number } | undefined>(undefined);
   const repeatTimers = useRef<{ delay?: number; interval?: number }>({});
-  const [connection, setConnection] = useState<Connection>('connecting');
-  const [leaseMessage, setLeaseMessage] = useState<LeaseMessage>('checking');
+  const [connection, setConnection] = useState<TerminalConnectionState>('connecting');
+  const [leaseMessage, setLeaseMessage] = useState<TerminalLeaseMessage>('checking');
   const [hasControl, setHasControl] = useState(false);
-  const { themeId, resolved, revision, pluginAnsi } = useTheme();
   // Compare requests against the pane's own stream: the list copy can lag behind a colour change.
   const [streamAppearance, setStreamAppearance] = useState<{ value: TerminalInfo['appearance'] }>();
   const [agentPaneTitle, setAgentPaneTitle] = useState<{ id: string; title?: string }>();
   const appearance = streamAppearance ? streamAppearance.value : terminal.appearance;
-  // Paint with this page's current theme immediately. A busy CLI can keep its launch appearance
-  // until it is safe to relaunch; that must not pin the viewer to the previous light/dark mode.
-  const terminalDark = resolved === 'dark';
-  const palette = useMemo(() => terminalTheme(themeId, terminalDark, pluginAnsi ? pluginAnsi[terminalDark ? 'dark' : 'light'] : customThemeAnsi(themeId, terminalDark)), [themeId, terminalDark, revision, pluginAnsi]);
+  // Paint with this page's current theme (or independent terminal scheme) immediately.
+  const palette = useMemo(
+    () => terminalTheme(
+      themeId,
+      terminalDark,
+      pluginAnsi ? pluginAnsi[terminalDark ? 'dark' : 'light'] : customThemeAnsi(themeId, terminalDark),
+      terminalColorScheme,
+      terminalCustomScheme,
+    ),
+    [themeId, terminalDark, revision, pluginAnsi, terminalColorScheme, terminalCustomScheme],
+  );
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
   const { open: searchOpen, setOpen: setSearchOpen, close: closeSearch, attach: attachSearch, bar: searchBar } = useTerminalSearch(palette, termRef);
 
-  // The pane follows the theme of whoever is looking at it. The server recolours it in place or, for
-  // a CLI that read its colours once at startup, relaunches it when idle. Remembered per conversation:
-  // a relaunch brings a new terminal id, and another device's later choice must not start a ping-pong.
+  // Sync the actually rendered terminal palette (including any independent terminal scheme) back to
+  // `riffet-mux` so OSC 10/11 replies and COLORFGBG stay polarity-matched for CLI SGR/dim detection.
   useEffect(() => {
     if (!active || terminal.state === 'exited') return;
     const wanted = pageTerminalAppearance();
@@ -322,11 +330,9 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     requestedAppearances.set(target, request);
     if (appearance?.foreground === wanted.foreground && appearance.background === wanted.background) return;
     void api.setTerminalAppearance(terminal.id, wanted).then((info) => onChangedRef.current(info)).catch(() => {
-      // Reopening or reconnecting must retry a failed request. An older rejection must not erase
-      // a newer request, even if the user has already switched away and back to the same colours.
       if (requestedAppearances.get(target) === request) requestedAppearances.set(target, null);
     });
-  }, [active, connection, terminal.id, terminal.state, appearance?.foreground, appearance?.background, themeId, resolved, revision]);
+  }, [active, connection, terminal.id, terminal.state, appearance?.foreground, appearance?.background, themeId, resolved, revision, terminalColorScheme, terminalCustomScheme]);
 
   useEffect(() => { epochRef.current = terminal.epoch; }, [terminal.epoch]);
   useEffect(() => { onChangedRef.current = onChanged; onErrorRef.current = onError; }, [onChanged, onError]);
@@ -334,6 +340,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   // Updating xterm's theme repaints in place, preserving the socket and scrollback.
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = palette;
+    commandDecorationsRef.current?.refreshTheme();
   }, [palette]);
 
   const send = useCallback((message: ClientMessage) => {
@@ -418,6 +425,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
 
   // Leaving the target invalidates an upload even if the user returns before it finishes.
   useEffect(() => { if (!active) inputRevisionRef.current += 1; }, [active]);
+  useEffect(() => { if (!visible) setSelectionAnchor(null); }, [visible]);
 
   useLayoutEffect(() => {
     intakeRef.current = false;
@@ -443,6 +451,10 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         ? Math.min(verticalPaddingRef.current, Math.floor(Math.max(0, hostHeight - term.rows * cellHeight) / 2))
         : 0;
       setVerticalSlackShift((prev) => (prev === nextShift ? prev : nextShift));
+      if (term.hasSelection()) {
+        const nextAnchor = computeSelectionAnchor(term, surfaceRef.current);
+        setSelectionAnchor((prev) => (prev?.top === nextAnchor?.top && prev?.left === nextAnchor?.left ? prev : nextAnchor));
+      }
       const { cols, rows } = term;
       const lastSize = lastResizeRef.current;
       if (cols > 0 && rows > 0 && controlRef.current && (!lastSize || lastSize.cols !== cols || lastSize.rows !== rows)) {
@@ -467,12 +479,17 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     const initial = terminalOptionsRef.current;
     const term = new Terminal({
       cursorStyle: initial.cursorStyle,
+      cursorInactiveStyle: 'outline',
       cursorBlink: initial.cursorBlink,
+      customGlyphs: true,
+      rescaleOverlappingGlyphs: true,
+      drawBoldTextInBrightColors: initial.drawBoldInBrightColors,
+      overviewRuler: { width: 8 },
       macOptionIsMeta: initial.macOptionIsMeta,
       scrollOnUserInput: initial.scrollOnInput,
       cols: remoteSizeRef.current.cols,
       rows: remoteSizeRef.current.rows,
-      minimumContrastRatio: 4.5,
+      minimumContrastRatio: initial.minimumContrastRatio,
       fontFamily: initial.fontFamily,
       fontSize: initial.fontSize,
       lineHeight: initial.lineHeight,
@@ -504,58 +521,29 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         return { projectCwd, terminalCwd: meta.cwd };
       },
     );
+    const info = terminalMetaRef.current;
+    const isShellLike = info.kind === 'shell' || info.kind === 'login';
+    const decorations = trackCommandDecorations(term, () => paletteRef.current, isShellLike);
+    commandDecorationsRef.current = decorations;
     const osc133Subscription = term.parser.registerOscHandler(133, (data) => {
       const code = data.charAt(0);
       if (code === 'A') {
-        const list = promptMarkersRef.current;
-        const last = list[list.length - 1];
-        const currentLine = term.buffer.active.baseY + term.buffer.active.cursorY;
-        if (!last || last.line !== currentLine) {
-          const marker = term.registerMarker(0);
-          if (marker) {
-            list.push(marker);
-            if (list.length > 500) {
-              const evicted = list.splice(0, list.length - 500);
-              for (const item of evicted) item.dispose();
-            }
-          }
-        }
+        decorations.onPromptStart();
       } else if (code === 'C') {
+        decorations.onCommandStart();
         commandOutput.current?.begin();
       } else if (code === 'D') {
         const parts = data.split(';');
         const parsed = parts[1] !== undefined ? Number.parseInt(parts[1], 10) : NaN;
-        commandOutput.current?.finish(Number.isFinite(parsed) ? parsed : undefined);
-        if (Number.isFinite(parsed)) setLastExitCode(parsed);
+        const exitCode = Number.isFinite(parsed) ? parsed : undefined;
+        decorations.onCommandEnd(exitCode);
+        commandOutput.current?.finish(exitCode);
+        if (exitCode !== undefined) setLastExitCode(exitCode);
       }
       return true;
     });
-    const jumpPrompt = (direction: -1 | 1): boolean => {
-      const markers = promptMarkersRef.current;
-      // Prune markers evicted from scrollback (line < 0).
-      let writeIdx = 0;
-      for (let i = 0; i < markers.length; i += 1) {
-        const marker = markers[i]!;
-        if (marker.line >= 0) markers[writeIdx++] = marker;
-        else marker.dispose();
-      }
-      markers.length = writeIdx;
-      if (!markers.length) return false;
-      const currentLine = term.buffer.active.viewportY;
-      if (direction < 0) {
-        for (let i = markers.length - 1; i >= 0; i -= 1) {
-          if (markers[i]!.line < currentLine) { term.scrollToLine(markers[i]!.line); return true; }
-        }
-      } else {
-        for (let i = 0; i < markers.length; i += 1) {
-          if (markers[i]!.line > currentLine) { term.scrollToLine(markers[i]!.line); return true; }
-        }
-      }
-      return false;
-    };
     term.open(hostRef.current);
-    const info = terminalMetaRef.current;
-    commandOutput.current = info.kind === 'shell' || info.kind === 'login' ? trackCommandOutput(term, info.id) : null;
+    commandOutput.current = isShellLike ? trackCommandOutput(term, info.id) : null;
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== 'keydown') return true;
       // Let global terminal toggle and command palette bubble out to the workbench.
@@ -576,11 +564,13 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         clearPromptMarkers();
         commandOutput.current?.reset();
         term.clear();
+        setAtBottom(true);
+        setScrolledFromTop(false);
         return false;
       }
       // Jump between OSC 133 shell prompt boundaries on Cmd+Up/Down (macOS) or Ctrl+Shift+Up/Down.
       if ((event.code === 'ArrowUp' || event.code === 'ArrowDown') && isTerminalShortcut) {
-        if (jumpPrompt(event.code === 'ArrowUp' ? -1 : 1)) {
+        if (decorations.jumpPrompt(event.code === 'ArrowUp' ? -1 : 1)) {
           event.preventDefault();
           return false;
         }
@@ -619,8 +609,12 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     termRef.current = term;
     fitRef.current = fitAddon;
     let copyTimer: number | undefined;
+    const syncSelection = () => {
+      const next = term.hasSelection() ? computeSelectionAnchor(term, surfaceRef.current) : null;
+      setSelectionAnchor((prev) => (prev?.top === next?.top && prev?.left === next?.left ? prev : next));
+    };
     const selectionSubscription = term.onSelectionChange(() => {
-      setHasSelection(term.hasSelection());
+      syncSelection();
       if (!terminalOptionsRef.current.copyOnSelect) return;
       window.clearTimeout(copyTimer);
       copyTimer = window.setTimeout(() => {
@@ -638,8 +632,13 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         bellTimerRef.current = window.setTimeout(() => setBellFlash(false), 180);
       }
     });
-    const syncBottom = () => setAtBottom(term.buffer.active.viewportY >= term.buffer.active.baseY);
-    const scrollSubscription = term.onScroll(syncBottom);
+    const syncScroll = () => {
+      const { viewportY, baseY } = term.buffer.active;
+      setAtBottom(viewportY >= baseY);
+      setScrolledFromTop(viewportY > 0);
+      if (term.hasSelection()) syncSelection();
+    };
+    const scrollSubscription = term.onScroll(syncScroll);
     // xterm 6's public onData merges parser replies and ?1004 focus reports with user input. Its
     // pinned CoreService emits onUserInput synchronously immediately before user onData, including
     // delayed IME commits. Under protocol 5 the host answers terminal queries itself, so non-user
@@ -686,7 +685,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       const webgl = webglRef.current;
       webglRef.current = null;
       if (webgl) disposeWebgl(webgl);
-      clearPromptMarkers();
+      decorations.dispose();
+      commandDecorationsRef.current = null;
       term.dispose();
       pendingWriteCharsRef.current = 0;
       termRef.current = null;
@@ -701,12 +701,14 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    term.options.fontFamily = resolveTerminalFontFamily(terminalFontFamily);
+    term.options.fontFamily = resolvedFontFamily;
     term.options.fontSize = terminalFontSize;
     term.options.lineHeight = terminalLineHeight;
     term.options.letterSpacing = terminalLetterSpacing;
     term.options.fontWeight = terminalFontWeight;
     term.options.fontWeightBold = terminalFontWeightBold;
+    term.options.minimumContrastRatio = effectiveMinimumContrast;
+    term.options.drawBoldTextInBrightColors = terminalDrawBoldInBrightColors;
     term.options.cursorStyle = terminalCursorStyle;
     term.options.cursorBlink = terminalCursorBlink;
     term.options.macOptionIsMeta = terminalMacOptionIsMeta;
@@ -714,9 +716,9 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     try { webglRef.current?.clearTextureAtlas(); } catch { /* context lost */ }
     fitCallbackRef.current();
   }, [
-    terminalFontFamily, terminalFontSize, terminalLineHeight, terminalLetterSpacing,
-    terminalFontWeight, terminalFontWeightBold, terminalCursorStyle, terminalCursorBlink,
-    terminalMacOptionIsMeta, terminalScrollOnInput,
+    resolvedFontFamily, terminalFontSize, terminalLineHeight, terminalLetterSpacing,
+    terminalFontWeight, terminalFontWeightBold, effectiveMinimumContrast, terminalDrawBoldInBrightColors,
+    terminalCursorStyle, terminalCursorBlink, terminalMacOptionIsMeta, terminalScrollOnInput,
   ]);
 
   useEffect(() => {
@@ -870,6 +872,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
               reseed = undefined;
               fitCallbackRef.current();
               if (seed.rowsFromBottom > 0) term.scrollToLine(Math.max(0, term.buffer.active.baseY - seed.rowsFromBottom));
+              setAtBottom(term.buffer.active.viewportY >= term.buffer.active.baseY);
+              setScrolledFromTop(term.buffer.active.viewportY > 0);
             }
           } else if (terminalOptionsRef.current.scrollOnOutput) term.scrollToBottom();
           unacked += data.length;
@@ -892,7 +896,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           reseed = { rowsFromBottom: reseed?.rowsFromBottom ?? baseY - viewportY };
           clearPromptMarkers();
           commandOutput.current?.reset();
-          setHasSelection(false);
+          setSelectionAnchor(null);
           // xterm can parse the first write after user input synchronously. Geometry must
           // therefore be established before enqueueing the replacement, not after write().
           if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
@@ -1119,8 +1123,10 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     }, KEY_REPEAT_DELAY_MS);
   };
   const backToLive = () => {
-    termRef.current?.scrollToBottom();
+    const term = termRef.current;
+    term?.scrollToBottom();
     setAtBottom(true);
+    setScrolledFromTop(Boolean(term && term.buffer.active.viewportY > 0));
   };
   const exportGridDiagnostics = async () => {
     const term = termRef.current;
@@ -1144,13 +1150,43 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
 
   const paneTitle = agentPaneTitle?.id === terminal.id ? agentPaneTitle.title : terminal.paneTitle;
   const displayTitle = paneTitle || terminal.foregroundCommand || terminal.title;
-  const tone = connection === 'connected' ? 'success' : connection === 'closed' ? 'idle' : 'warning';
   const connectionLabel = { connecting: t`连接中`, connected: t`已连接`, reconnecting: t`重连中`, closed: t`已退出` }[connection];
   const appliedVerticalShift = Math.min(terminalPaddingVertical, verticalSlackShift);
+  const chromeInBar = toolbar && Boolean(leading || showTitle);
+  const chromeFloating = toolbar && !chromeInBar;
+  const chromeElement = toolbar ? (
+    <TerminalChrome
+      terminal={terminal}
+      connection={connection}
+      connectionLabel={connectionLabel}
+      leaseMessage={leaseMessage}
+      hasControl={hasControl}
+      uploading={uploading}
+      searchOpen={searchOpen}
+      lastExitCode={lastExitCode}
+      showTitle={showTitle}
+      displayTitle={displayTitle}
+      leading={leading}
+      actions={actions}
+      onClaim={claim}
+      onRelease={release}
+      onReconnect={() => { retryCount.current = 0; socketRef.current?.close(); }}
+      onInterrupt={() => void interrupt()}
+      onToggleSearch={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+      onExportDiagnostics={() => void exportGridDiagnostics()}
+      onClose={onClose ? () => onClose(terminal) : undefined}
+    />
+  ) : null;
+
+  const hasCommandGutter = terminal.kind === 'shell' || terminal.kind === 'login';
+  const outerPaddingLeft = hasCommandGutter ? Math.max(0, terminalPaddingHorizontal - 12) : terminalPaddingHorizontal;
 
   return (
     <section
-      data-terminal aria-busy={uploading}
+      data-terminal
+      data-terminal-ligatures={terminalLigatures ? 'true' : 'false'}
+      data-terminal-gutter={hasCommandGutter ? 'true' : 'false'}
+      aria-busy={uploading}
       onDragOver={(event) => { if (Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault(); }}
       onDrop={(event) => {
         const files = clipboardFiles(event.dataTransfer);
@@ -1161,106 +1197,42 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       }}
       className={cn('flex min-h-0 flex-1 flex-col bg-bg', className)} aria-label={t`${terminal.title} 终端`}
     >
-      {toolbar && (
-        <div className={cn('flex shrink-0 items-center gap-2 edge-b px-3 max-md:h-auto max-md:min-h-12 max-md:flex-wrap max-md:px-2 max-md:py-1', leading ? 'h-10' : 'h-9')}>
-          {leading}
-          <Tip label={connectionLabel}><span className="grid size-4 place-items-center"><StatusDot tone={tone} pulse={connection === 'reconnecting'} /></span></Tip>
-          {uploading && <Spinner className="size-3.5" />}
-          {terminal.passwordInput && (
-            <Tip label={t`密码输入中`}>
-              <span className="inline-flex items-center text-warning" aria-label={t`密码输入中`}>
-                <IconLock className="size-3.5" />
-              </span>
-            </Tip>
-          )}
-          {terminal.progress && (
-            typeof terminal.progress.value === 'number' ? (
-              <Tip label={`${Math.round(terminal.progress.value)}%`}>
-                <span className="inline-flex items-center">
-                  <Progress
-                    value={terminal.progress.value / 100}
-                    tone={terminal.progress.state === 'error' ? 'danger' : terminal.progress.state === 'pause' ? 'warning' : 'accent'}
-                    label={t`终端进度`}
-                    className="w-16 shrink-0"
-                  />
-                </span>
-              </Tip>
-            ) : terminal.progress.state === 'error' || terminal.progress.state === 'pause' ? (
-              <Tip label={terminal.progress.state === 'error' ? t`终端进度出错` : t`终端进度已暂停`}>
-                <span className="inline-flex items-center">
-                  <Progress
-                    value={1}
-                    tone={terminal.progress.state === 'error' ? 'danger' : 'warning'}
-                    label={t`终端进度`}
-                    className="w-16 shrink-0"
-                  />
-                </span>
-              </Tip>
-            ) : (
-              <Tip label={t`运行中`}>
-                <span className="inline-flex items-center" aria-label={t`运行中`}>
-                  <Spinner className="size-3.5" />
-                </span>
-              </Tip>
-            )
-          )}
-          {showTitle && <Tip label={terminal.cwd ?? displayTitle}><span className="min-w-0 truncate text-sm font-medium text-fg">{displayTitle}</span></Tip>}
-          {lastExitCode !== null && lastExitCode !== 0 && (
-            <Tip label={t`上一条命令退出码`}>
-              <span className="rounded-sm bg-danger/10 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-danger">
-                {lastExitCode}
-              </span>
-            </Tip>
-          )}
-          {/* Nobody holds the terminal, so control is one safe click away; taking it from another
-              device stays in the menu. */}
-          {(leaseMessage === 'readonly' || leaseMessage === 'requesting') && !terminal.ownerId && terminal.state !== 'exited'
-            // The request keeps the pill, spinning, so the toolbar does not jump while it is answered.
-            ? <StatusPill label={leaseMessage === 'requesting' ? t`正在申请` : t`只读`} actionLabel={t`获取控制权`} busy={leaseMessage === 'requesting'} disabled={connection !== 'connected'} onAction={() => claim(false)} />
-            : <span className="min-w-0 truncate text-xs text-fg-3">{typeof leaseMessage === 'string'
-              ? leaseMessage === 'checking' ? t`正在检查控制权` : leaseMessage === 'control' ? t`可输入` : leaseMessage === 'other-device' ? t`其他设备正在控制` : leaseMessage === 'takeover' ? t`正在接管` : leaseMessage === 'requesting' ? t`正在申请` : t`只读`
-              : leaseMessage.text}</span>}
-          <div className="ml-auto flex max-w-full flex-wrap items-center gap-0.5 md:shrink-0 md:flex-nowrap">
-            {actions}
-            <Tip label={t`查找`} kbd="⌘F"><Button size="icon-xs" variant={searchOpen ? 'secondary' : 'quiet'} aria-label={t`在终端中查找`} aria-pressed={searchOpen} className="no-hover:size-11" onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}><IconSearch /></Button></Tip>
-            {/* The control actions live in one menu; `actions` (e.g. switching back to the
-                conversation) stays outside it as the one quick button. */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" aria-label={t`更多操作`} className="no-hover:size-11"><IconEllipsis /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {hasControl
-                  ? <DropdownMenuItem onSelect={release}><IconUnlock />{t`释放控制权`}</DropdownMenuItem>
-                  : <DropdownMenuItem onSelect={() => claim(Boolean(terminal.ownerId))}><IconHand />{terminal.ownerId ? t`接管` : t`获取控制权`}</DropdownMenuItem>}
-                <DropdownMenuItem disabled={terminal.state === 'exited'} onSelect={() => { retryCount.current = 0; socketRef.current?.close(); }}><IconRefreshCw />{t`重新连接`}</DropdownMenuItem>
-                {import.meta.env.DEV && <DropdownMenuItem onSelect={() => void exportGridDiagnostics()}><IconDownload />{t`导出终端布局诊断`}</DropdownMenuItem>}
-                {terminal.state === 'running' && <DropdownMenuItem onSelect={() => void interrupt()}><IconOctagonX />{t`中断进程 (SIGINT)`}</DropdownMenuItem>}
-                {onClose && <DropdownMenuItem onSelect={() => onClose(terminal)}><IconX />{t`关闭终端`}</DropdownMenuItem>}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-      )}
+      {chromeInBar && chromeElement}
       <div
+        ref={surfaceRef}
         className={cn('relative min-h-0 flex-1 transition-shadow duration-150', bellFlash && 'ring-2 ring-inset ring-accent')}
         style={{
           backgroundColor: palette.background,
           color: palette.foreground,
           paddingTop: `${terminalPaddingVertical + appliedVerticalShift}px`,
           paddingBottom: `${terminalPaddingVertical - appliedVerticalShift}px`,
-          paddingLeft: `${terminalPaddingHorizontal}px`,
+          paddingLeft: `${outerPaddingLeft}px`,
           paddingRight: `${terminalPaddingHorizontal}px`,
         }}
       >
+        {scrolledFromTop && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 top-0 z-10 h-4"
+            style={{ background: `linear-gradient(to bottom, ${palette.background}, transparent)` }}
+          />
+        )}
+        {chromeFloating && chromeElement}
         {searchOpen && visible && <TerminalSearchBar terminalId={terminal.id} {...searchBar} />}
-        {onQuoteToChat && hasSelection && active && visible && !searchOpen && !terminal.passwordInput && (
-          <Button size="xs" variant="secondary" className="absolute bottom-3 right-3 z-10 shadow-pop no-hover:min-h-11"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
+        {selectionAnchor && active && visible && !searchOpen && !terminal.passwordInput && (
+          <TerminalSelectionBar
+            anchor={selectionAnchor}
+            onCopy={() => {
+              const selected = termRef.current?.getSelection();
+              if (selected) void navigator.clipboard?.writeText(selected).catch(() => undefined);
+              termRef.current?.clearSelection();
+            }}
+            onQuote={onQuoteToChat ? () => {
               const selected = termRef.current?.getSelection();
               if (selected?.trim()) onQuoteToChat(selected);
-            }}>
-            {t({ message: '引用', context: 'session-quote-action' })}
-          </Button>
+              termRef.current?.clearSelection();
+            } : undefined}
+          />
         )}
         {/* xterm scrolls its own history. The wrapper only moves sideways (or both ways for a remote grid
             larger than this view); a one-finger vertical swipe is handled by the touch listeners above. */}

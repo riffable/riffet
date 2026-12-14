@@ -1106,6 +1106,10 @@ msgstr "中文与数字"
 msgid "中文与英文"
 msgstr "中文与英文"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "中文回退字体"
+msgstr "中文回退字体"
+
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "中文用全角标点；并列的元信息用前后带空格的间隔号分开；省略号是单字符。"
 msgstr "中文用全角标点；并列的元信息用前后带空格的间隔号分开；省略号是单字符。"
@@ -2121,6 +2125,11 @@ msgctxt "option-off"
 msgid "关闭"
 msgstr "关闭"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgctxt "terminal-contrast"
+msgid "关闭"
+msgstr "关闭"
+
 #: src/app/design/patterns/OverlayChapter.tsx
 msgid "关闭 28"
 msgstr "关闭 28"
@@ -2264,6 +2273,10 @@ msgstr "最多 {limit} 个字符"
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "最大宽 720，左右 32（手机 16），顶 max(48, 14vh)，底 64"
 msgstr "最大宽 720，左右 32（手机 16），顶 max(48, 14vh)，底 64"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "最小对比度"
+msgstr "最小对比度"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "最近"
@@ -3911,6 +3924,10 @@ msgstr "字体与排版"
 msgid "字体倍率与动画时长缩放"
 msgstr "字体倍率与动画时长缩放"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "字体连字"
+msgstr "字体连字"
+
 #: src/app/design/components/OverlaysChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/settings/TerminalSettingsSection.tsx
@@ -4153,9 +4170,17 @@ msgstr "对象名作为下方各组的标题，点开切换；对象再多也放
 msgid "对象页的头"
 msgstr "对象页的头"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "导入 Ghostty 或 .itermcolors 主题"
+msgstr "导入 Ghostty 或 .itermcolors 主题"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "导入 VS Code 主题…"
 msgstr "导入 VS Code 主题…"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "导入终端主题"
+msgstr "导入终端主题"
 
 #: src/app/settings/SupportSections.tsx
 msgid "导出"
@@ -4534,6 +4559,11 @@ msgstr "已导入深浅两套代码高亮配色"
 #: src/app/settings/ThemeEditor.tsx
 msgid "已导入深色代码高亮配色"
 msgstr "已导入深色代码高亮配色"
+
+#. placeholder {0}: parsed.name
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "已导入终端配色：{0}"
+msgstr "已导入终端配色：{0}"
 
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "已开启"
@@ -6489,6 +6519,10 @@ msgstr "无法移除设备"
 msgid "无法绑定"
 msgstr "无法绑定"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "无法解析主题文件，请使用 Ghostty 或 .itermcolors 格式"
+msgstr "无法解析主题文件，请使用 Ghostty 或 .itermcolors 格式"
+
 #: src/app/settings/channels/BotDetail.tsx
 msgid "无法解绑"
 msgstr "无法解绑"
@@ -6505,6 +6539,10 @@ msgstr "无法读取"
 #: src/app/settings/WebhooksSection.tsx
 msgid "无法读取 Webhook"
 msgstr "无法读取 Webhook"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "无法读取主题文件"
+msgstr "无法读取主题文件"
 
 #: src/app/settings/LinksSection.tsx
 msgid "无法读取互联的服务器"
@@ -8809,6 +8847,10 @@ msgstr "类型决定骨架与内容列；同一类型的页面不另起布局。
 msgid "粗体字重"
 msgstr "粗体字重"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "粗体提亮 ANSI 颜色"
+msgstr "粗体提亮 ANSI 颜色"
+
 #: src/app/settings/LinksSection.tsx
 msgctxt "link-join"
 msgid "粘贴"
@@ -8978,6 +9020,10 @@ msgstr "终端更新命令"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "终端连接"
 msgstr "终端连接"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "终端配色方案"
+msgstr "终端配色方案"
 
 #: src/app/settings/ThemeEditor.tsx
 msgid "终端颜色（16 色）"
@@ -9223,6 +9269,7 @@ msgid "自主读写文件、执行命令"
 msgstr "自主读写文件、执行命令"
 
 #: src/app/design/mac/StyleMiniature.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 #: src/app/settings/VoiceInputSection.tsx
 msgid "自动"
 msgstr "自动"
@@ -9970,6 +10017,10 @@ msgstr "跟平台与跟共用的规范"
 msgid "跟进"
 msgstr "跟进"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "跟随工作台"
+msgstr "跟随工作台"
+
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "跟随新会话"
 msgstr "跟随新会话"
@@ -10653,6 +10704,10 @@ msgstr "配置目录"
 #: src/app/settings/AppearanceSections.tsx
 msgid "配色"
 msgstr "配色"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "配色方案"
+msgstr "配色方案"
 
 #: src/app/settings/AppearanceSections.tsx
 msgid "配色来源：{credits}"

@@ -83,7 +83,7 @@ msgstr "Up"
 msgid "上一个匹配"
 msgstr "Previous match"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "上一条命令退出码"
 msgstr "Last command exit code"
 
@@ -132,7 +132,7 @@ msgstr "Interrupt"
 msgid "中断当前进程？"
 msgstr "Interrupt the current process?"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "中断进程 (SIGINT)"
 msgstr "Interrupt process (SIGINT)"
 
@@ -220,6 +220,10 @@ msgid "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
 msgstr "Exit Plan mode with /plan off, then run /{name} resume to start."
 
 #: src/app/terminal/TerminalSearchBar.tsx
+msgid "全词匹配"
+msgstr "Whole word"
+
+#: src/app/terminal/TerminalSearchBar.tsx
 msgid "共 {serverCount} 个"
 msgstr "{serverCount} total"
 
@@ -232,7 +236,7 @@ msgctxt "terminal-search"
 msgid "关闭查找"
 msgstr "Close search"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "关闭终端"
 msgstr "Close terminal"
 
@@ -240,7 +244,7 @@ msgstr "Close terminal"
 msgid "其他 Agent"
 msgstr "another agent"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "其他设备正在控制"
 msgstr "Another device has control"
 
@@ -318,7 +322,7 @@ msgstr "Cancel switch"
 msgid "另开会话"
 msgstr "Fork conversation"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "只读"
 msgstr "Read-only"
 
@@ -326,7 +330,7 @@ msgstr "Read-only"
 msgid "可用命令"
 msgstr "Available commands"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "可输入"
 msgstr "Writable"
 
@@ -392,14 +396,18 @@ msgstr "Continue here"
 msgid "在终端中"
 msgstr "In terminal"
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalSearchBar.tsx
-#: src/app/terminal/TerminalView.tsx
 msgid "在终端中查找"
 msgstr "Find in terminal"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "处理终端未发送内容后生效"
 msgstr "Clear terminal draft to apply"
+
+#: src/app/terminal/TerminalSelectionBar.tsx
+msgid "复制"
+msgstr "Copy"
 
 #: src/app/terminal/ConversationQueries.tsx
 msgid "复制 {copy}"
@@ -429,6 +437,7 @@ msgstr "Applies after current prompt"
 msgid "完整回看记录中有 {serverCount} 个匹配"
 msgstr "{serverCount} matches in full scrollback"
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "密码输入中"
 msgstr "Entering password"
@@ -437,7 +446,7 @@ msgstr "Entering password"
 msgid "导出为 PDF…"
 msgstr "Export as PDF…"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "导出终端布局诊断"
 msgstr "Export terminal layout diagnostics"
 
@@ -512,7 +521,7 @@ msgstr "Resident memory {0}"
 msgid "开始录制"
 msgstr "Start recording"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalSelectionBar.tsx
 msgctxt "session-quote-action"
 msgid "引用"
 msgstr "Quote"
@@ -617,7 +626,7 @@ msgstr "Open port {0}"
 msgid "打开终端"
 msgstr "Open terminal"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "接管"
 msgstr "Take over"
 
@@ -731,7 +740,7 @@ msgstr "Cannot continue yet; check terminal or force stop"
 msgid "暂时无法读取当前会话的 MCP 状态"
 msgstr "MCP status is temporarily unavailable for this session"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "更多操作"
 msgstr "More actions"
 
@@ -760,8 +769,8 @@ msgstr "Permission mode"
 msgid "来源会话"
 msgstr "Source conversation"
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalSearchBar.tsx
-#: src/app/terminal/TerminalView.tsx
 msgid "查找"
 msgstr "Find"
 
@@ -801,15 +810,15 @@ msgstr "Sending"
 msgid "正在应用新设置…"
 msgstr "Applying new settings…"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "正在接管"
 msgstr "Taking over"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "正在检查控制权"
 msgstr "Checking control status"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "正在申请"
 msgstr "Requesting control"
 
@@ -950,15 +959,15 @@ msgstr "The terminal is reconnecting; try again in a moment."
 msgid "终端输入框仍有未发送内容"
 msgstr "Unsent draft in terminal"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "终端进度"
 msgstr "Terminal progress"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "终端进度出错"
 msgstr "Terminal progress error"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "终端进度已暂停"
 msgstr "Terminal progress paused"
 
@@ -992,7 +1001,7 @@ msgstr "Continue conversation"
 msgid "编辑目标"
 msgstr "Edit goal"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "获取控制权"
 msgstr "Take control"
 
@@ -1045,7 +1054,7 @@ msgid "输入消息…"
 msgstr "Type a message…"
 
 #: src/app/terminal/nativeSessionHeader.tsx
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "运行中"
 msgstr "Running"
 
@@ -1119,13 +1128,17 @@ msgstr "Connection issue"
 msgid "退出终端任务后可继续"
 msgstr "Exit terminal task to continue"
 
+#: src/app/terminal/TerminalSelectionBar.tsx
+msgid "选区操作"
+msgstr "Selection actions"
+
 #: src/app/terminal/nativeComposerControls.tsx
 #: src/app/terminal/NativeSession.tsx
 msgctxt "terminal-model-picker-label"
 msgid "选择模型"
 msgstr "Select model"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "释放控制权"
 msgstr "Release control"
 
@@ -1173,7 +1186,7 @@ msgid "重新打开 {backendLabel} 后继续原生会话。"
 msgstr "Reopen {backendLabel} to continue the native session."
 
 #: src/app/terminal/nativeSessionHeader.tsx
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "重新连接"
 msgstr "Reconnect"
 

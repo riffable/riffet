@@ -2122,3 +2122,15 @@
 
 - **决定**：重置卡单独放在账号页下方。左侧显示「重置卡」和到期时间，右侧显示张数和「使用」。沿用插件行与宿主确认弹窗，写清提供商、消耗一张和不可撤销。模型菜单仍只显示余额。
 - **原因**：把消耗权益的操作与查看、刷新额度分开。没有可用卡时不提供操作，缺少可核对的卡片时提示先刷新。
+
+## 2026-12-14 · Web 终端视觉对齐 SOTA：默认保留原色层次、无框悬浮 Agent 控制条、命令槽微点与独立配色
+
+- **决定**：
+  - Web 终端 `minimumContrastRatio` 默认改为「自动」（深色终端取 `1` 保留现代 CLI/TUI 的暗灰与次要信息层次；浅色终端取 `3` 保护假设深底的 Powerline/ANSI 提示符不发黑），并在「设置 › 终端」提供 `自动 / 关闭 / 3:1 / 4.5:1` 档位与「粗体提亮 ANSI 颜色」开关；无查看者时后台 Agent 终端的保底宽度由 `100×40` 提高至 `140×40`，避免后台产出的 Diff 与表格在宽屏下折成左半屏。
+  - xterm 6 开启 `cursorInactiveStyle: 'outline'`、`customGlyphs: true`、`rescaleOverlappingGlyphs: true`、`overviewRuler: { width: 8 }`、失焦选区降饱和度与主题化细滚动条；Shell 终端在 `.xterm` 左内边距槽内绘制 OSC 133 命令状态圆点（防滚动容器裁切；失败命令同步落入右侧概览尺），并仅在非当前页签展示端口徽标以避免窄面板顶栏重复。
+  - 桌面端会话内置 Agent 终端在正常「已连接且可输入」态下不再常驻 36px 空白顶栏，改为右上角半透明悬浮操作胶囊（保留查找、释放/接管控制权、重连、中断）；仅在只读、他端控制、重连、密码输入、进度或报错时于左上角浮出紧凑状态胶囊。`NativeSession` 切至终端视图时底部视图切换圆点独占细条，不再叠压在最后一行终端输出上。
+  - 选区操作条改为跟随选中文本位置浮动（「复制」「引用」），查找条采用毛玻璃底并补齐全词匹配开关；终端上滑查看历史时顶边加极轻背景色渐隐。
+  - 新增本地 C 类终端配色方案预设（跟随工作台 + 8 套常见调色盘 + Ghostty / `.itermcolors` 导入）、中文回退字体与字体连字开关；`/api/terminals/:id/appearance` 始终同步终端实际生效配色，保持 `riffet-surface` 读屏明暗一致。
+- **原因**：硬编码 `4.5` 对比度会把 Claude Code 等现代 TUI 的暗灰分隔线与辅助文案全部拉平；正常态下常驻空工具条与底部叠压圆点放大了主屏缓冲 TUI 的割裂感；`SearchAddon` 已配置概览尺色但缺 `overviewRuler` 选项导致标尺未生效。
+- **范围**：Web；Mac 与移动端保持既有原生形态，后续按 W/S 批次对齐。
+- **规则**：`apps/web/src/app/terminal/TerminalView.tsx`、`TerminalChrome.tsx`、`TerminalSelectionBar.tsx`、`command-decorations.ts`、`TerminalSearchBar.tsx`、`NativeSession.tsx`、`apps/web/src/lib/terminal-schemes.ts`、`terminal-theme.ts`、`display-settings.ts`、`apps/web/src/app/settings/TerminalSettingsSection.tsx`。

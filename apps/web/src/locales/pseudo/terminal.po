@@ -83,7 +83,7 @@ msgstr ""
 msgid "上一个匹配"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "上一条命令退出码"
 msgstr ""
 
@@ -132,7 +132,7 @@ msgstr ""
 msgid "中断当前进程？"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "中断进程 (SIGINT)"
 msgstr ""
 
@@ -220,6 +220,10 @@ msgid "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
 msgstr ""
 
 #: src/app/terminal/TerminalSearchBar.tsx
+msgid "全词匹配"
+msgstr ""
+
+#: src/app/terminal/TerminalSearchBar.tsx
 msgid "共 {serverCount} 个"
 msgstr ""
 
@@ -232,7 +236,7 @@ msgctxt "terminal-search"
 msgid "关闭查找"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "关闭终端"
 msgstr ""
 
@@ -240,7 +244,7 @@ msgstr ""
 msgid "其他 Agent"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "其他设备正在控制"
 msgstr ""
 
@@ -318,7 +322,7 @@ msgstr ""
 msgid "另开会话"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "只读"
 msgstr ""
 
@@ -326,7 +330,7 @@ msgstr ""
 msgid "可用命令"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "可输入"
 msgstr ""
 
@@ -392,13 +396,17 @@ msgstr ""
 msgid "在终端中"
 msgstr ""
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalSearchBar.tsx
-#: src/app/terminal/TerminalView.tsx
 msgid "在终端中查找"
 msgstr ""
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "处理终端未发送内容后生效"
+msgstr ""
+
+#: src/app/terminal/TerminalSelectionBar.tsx
+msgid "复制"
 msgstr ""
 
 #: src/app/terminal/ConversationQueries.tsx
@@ -429,6 +437,7 @@ msgstr ""
 msgid "完整回看记录中有 {serverCount} 个匹配"
 msgstr ""
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "密码输入中"
 msgstr ""
@@ -437,7 +446,7 @@ msgstr ""
 msgid "导出为 PDF…"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "导出终端布局诊断"
 msgstr ""
 
@@ -512,7 +521,7 @@ msgstr ""
 msgid "开始录制"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalSelectionBar.tsx
 msgctxt "session-quote-action"
 msgid "引用"
 msgstr ""
@@ -617,7 +626,7 @@ msgstr ""
 msgid "打开终端"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "接管"
 msgstr ""
 
@@ -731,7 +740,7 @@ msgstr ""
 msgid "暂时无法读取当前会话的 MCP 状态"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "更多操作"
 msgstr ""
 
@@ -760,8 +769,8 @@ msgstr ""
 msgid "来源会话"
 msgstr ""
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalSearchBar.tsx
-#: src/app/terminal/TerminalView.tsx
 msgid "查找"
 msgstr ""
 
@@ -801,15 +810,15 @@ msgstr ""
 msgid "正在应用新设置…"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "正在接管"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "正在检查控制权"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "正在申请"
 msgstr ""
 
@@ -950,15 +959,15 @@ msgstr ""
 msgid "终端输入框仍有未发送内容"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "终端进度"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "终端进度出错"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "终端进度已暂停"
 msgstr ""
 
@@ -992,7 +1001,7 @@ msgstr ""
 msgid "编辑目标"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "获取控制权"
 msgstr ""
 
@@ -1045,7 +1054,7 @@ msgid "输入消息…"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "运行中"
 msgstr ""
 
@@ -1119,13 +1128,17 @@ msgstr ""
 msgid "退出终端任务后可继续"
 msgstr ""
 
+#: src/app/terminal/TerminalSelectionBar.tsx
+msgid "选区操作"
+msgstr ""
+
 #: src/app/terminal/nativeComposerControls.tsx
 #: src/app/terminal/NativeSession.tsx
 msgctxt "terminal-model-picker-label"
 msgid "选择模型"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "释放控制权"
 msgstr ""
 
@@ -1173,7 +1186,7 @@ msgid "重新打开 {backendLabel} 后继续原生会话。"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/TerminalChrome.tsx
 msgid "重新连接"
 msgstr ""
 

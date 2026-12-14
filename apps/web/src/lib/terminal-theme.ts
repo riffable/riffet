@@ -2,50 +2,106 @@ import type { ITheme } from '@xterm/xterm';
 import { colorToHex, composite, parseColor, type TerminalAppearance } from '@contracts';
 import { ansiSlots, ansiSlotsFrom } from './terminal-ansi';
 import { monoFontAlias } from './appearance-select';
+import { getDisplaySettings } from './display-settings';
+import { findTerminalColorScheme, type CustomTerminalColorScheme, type TerminalColorSchemeId } from './terminal-schemes';
+
+const DEFAULT_CJK_FALLBACK = '"PingFang SC", "Noto Sans Mono CJK SC", "Microsoft YaHei"';
 
 export const terminalFont = {
-  fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace',
+  fontFamily: `"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, ${DEFAULT_CJK_FALLBACK}, monospace`,
   fontSize: 12.5,
-  lineHeight: 1.3,
+  lineHeight: 1.4,
 };
 
+/** Whether the resolved terminal palette is dark (accounts for independent color schemes). */
+export function isTerminalThemeDark(
+  schemeId: TerminalColorSchemeId,
+  customScheme: CustomTerminalColorScheme | null | undefined,
+  workbenchDark: boolean,
+): boolean {
+  if (schemeId === 'custom' && customScheme) return customScheme.dark;
+  if (schemeId !== 'auto' && schemeId !== 'custom') {
+    const preset = findTerminalColorScheme(schemeId);
+    if (preset) return preset.dark;
+  }
+  return workbenchDark;
+}
+
+/** Resolve xterm's effective minimumContrastRatio (`0` = auto: `1` on dark, `3` on light). */
+export function resolveTerminalContrastRatio(setting: number, effectiveDark: boolean): number {
+  if (setting <= 0) return effectiveDark ? 1 : 3;
+  return setting;
+}
+
+function quoteFont(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '';
+  return !trimmed.includes(',') && /\s/.test(trimmed) && !trimmed.includes('"') && !trimmed.includes("'")
+    ? `"${trimmed}"`
+    : trimmed;
+}
+
 /**
- * Resolve a user's chosen terminal font name into a concrete CSS font-family stack.
+ * Resolve a user's chosen terminal font name and optional CJK fallback into a concrete CSS
+ * font-family stack.
  *
  * - "JetBrains Mono" maps first to the bundled `@fontsource-variable/jetbrains-mono` face
  *   ("JetBrains Mono Variable") so weights 300–900 work even when the font is not installed locally.
  * - "SF Mono" uses CSS `ui-monospace` first because WebKit/Blink hide the literal "SF Mono" name
  *   from web pages for fingerprinting protection.
  */
-export function resolveTerminalFontFamily(choice: string): string {
+export function resolveTerminalFontFamily(choice: string, cjkFallback = ''): string {
+  const cjk = quoteFont(cjkFallback);
+  const tail = cjk ? `${cjk}, ${DEFAULT_CJK_FALLBACK}, monospace` : `${DEFAULT_CJK_FALLBACK}, monospace`;
   const trimmed = choice.trim();
-  if (!trimmed) return terminalFont.fontFamily;
+  if (!trimmed) {
+    return `"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, ${tail}`;
+  }
   const alias = monoFontAlias(trimmed);
-  if (alias) return `${alias}, "PingFang SC", monospace`;
-  const hasMultiple = trimmed.includes(',');
-  const quoted = !hasMultiple && /\s/.test(trimmed) && !trimmed.includes('"') && !trimmed.includes("'")
-    ? `"${trimmed}"`
-    : trimmed;
-  return `${quoted}, "PingFang SC", monospace`;
+  if (alias) return `${alias}, ${tail}`;
+  return `${quoteFont(trimmed)}, ${tail}`;
+}
+
+function chromeColors(foreground: string, dark: boolean, selection?: string, accent?: string): Pick<
+  ITheme,
+  'selectionBackground' | 'selectionInactiveBackground' | 'scrollbarSliderBackground' | 'scrollbarSliderHoverBackground' | 'scrollbarSliderActiveBackground' | 'overviewRulerBorder'
+> {
+  return {
+    selectionBackground: selection ? tint(selection, dark ? 0.55 : 0.35) : tint(accent ?? foreground, dark ? 0.3 : 0.18),
+    selectionInactiveBackground: tint(foreground, dark ? 0.14 : 0.1),
+    scrollbarSliderBackground: tint(foreground, dark ? 0.14 : 0.12),
+    scrollbarSliderHoverBackground: tint(foreground, dark ? 0.28 : 0.24),
+    scrollbarSliderActiveBackground: tint(foreground, dark ? 0.4 : 0.34),
+    overviewRulerBorder: 'transparent',
+  };
 }
 
 /**
- * A terminal theme built from the palette that is actually on screen.
+ * A terminal theme built from either an independent user-selected colour scheme or the workbench's
+ * active palette on screen.
  *
- * The surface, ink, cursor and selection come from the same CSS custom properties every other
- * surface uses, read back from the root element — so picking Kiln moves the terminal with the
- * rest of the app instead of leaving a GitHub-coloured pane behind. Only the 16 ANSI slots are
- * curated (`scripts/theme-ansi.ts` explains why they are a separate contract).
- *
- * `ansi` is a custom theme's sixteen values. They cannot come from the generated table, because a
- * custom palette exists only in the shared library; the caller passes the half matching the mode.
- *
- * xterm resolves neither `var()` nor `color-mix()`, so the values have to arrive as concrete
- * colours. Normalize stylesheet tokens to opaque #rrggbb here: production CSS can shorten
- * #ffffff to #fff, and custom palettes can contain alpha. History's numeric colour calculations
- * and the live terminal must receive the same RGB values. Selection tint is applied afterward.
+ * xterm resolves neither `var()` nor `color-mix()`, so the values arrive as concrete colours.
  */
-export function terminalTheme(themeId: string, dark: boolean, ansi?: readonly string[]): ITheme {
+export function terminalTheme(
+  themeId: string,
+  dark: boolean,
+  ansi?: readonly string[],
+  schemeId: TerminalColorSchemeId = 'auto',
+  customScheme?: CustomTerminalColorScheme | null,
+): ITheme {
+  const custom = schemeId === 'custom' ? customScheme : undefined;
+  const preset = schemeId !== 'auto' && schemeId !== 'custom' ? findTerminalColorScheme(schemeId) : undefined;
+  const chosen = custom ?? preset;
+  if (chosen) {
+    return {
+      background: chosen.background,
+      foreground: chosen.foreground,
+      cursor: chosen.cursor ?? chosen.foreground,
+      cursorAccent: chosen.background,
+      ...chromeColors(chosen.foreground, chosen.dark, chosen.selection),
+      ...(ansiSlotsFrom(chosen.ansi) ?? ansiSlots(themeId, chosen.dark)),
+    };
+  }
   const root = typeof document === 'undefined' ? null : document.documentElement;
   const token = (name: string, fallback: string, surface = fallback) => {
     const value = root ? getComputedStyle(root).getPropertyValue(name).trim() : '';
@@ -60,15 +116,16 @@ export function terminalTheme(themeId: string, dark: boolean, ansi?: readonly st
     foreground,
     cursor: foreground,
     cursorAccent: background,
-    selectionBackground: tint(accent, dark ? 0.3 : 0.18),
+    ...chromeColors(foreground, dark, undefined, accent),
     ...(ansiSlotsFrom(ansi) ?? ansiSlots(themeId, dark)),
   };
 }
 
-/** Capture applied page colours at the request, including custom themes and CSS shorthand. */
+/** Capture applied terminal colours (including any independent terminal scheme) for server OSC 10/11 sync. */
 export function pageTerminalAppearance(): TerminalAppearance {
   const dark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-  const theme = terminalTheme('riffet', dark);
+  const { terminalColorScheme, terminalCustomScheme } = getDisplaySettings();
+  const theme = terminalTheme('riffet', dark, undefined, terminalColorScheme, terminalCustomScheme);
   return { foreground: theme.foreground!, background: theme.background! };
 }
 

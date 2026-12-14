@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { type TerminalProfile, type TerminalServerSettings, type TerminalServerSettingsUpdate } from '@contracts';
-import { IconArrowLeft, IconArrowRight, IconPlus, IconRotateCcw, IconTrash2, IconX } from '@/components/icons';
+import { IconArrowLeft, IconArrowRight, IconPlus, IconRotateCcw, IconTrash2, IconUpload, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { Select, Input, Segmented, Switch } from '@/components/ui/controls';
@@ -12,14 +12,17 @@ import {
   MAX_TERMINAL_FONT_SIZE, MAX_TERMINAL_LETTER_SPACING, MAX_TERMINAL_LINE_HEIGHT,
   MAX_TERMINAL_PADDING_HORIZONTAL, MAX_TERMINAL_PADDING_VERTICAL, MAX_TERMINAL_SCROLL_SENSITIVITY,
   MIN_TERMINAL_FONT_SIZE, MIN_TERMINAL_LETTER_SPACING, MIN_TERMINAL_LINE_HEIGHT,
-  MIN_TERMINAL_SCROLL_SENSITIVITY, setDisplaySettings, TERMINAL_FONT_PRESETS, TERMINAL_FONT_WEIGHTS,
-  useDisplaySettings, type TerminalBellMode, type TerminalCursorStyle,
+  MIN_TERMINAL_SCROLL_SENSITIVITY, setDisplaySettings, TERMINAL_CJK_FONT_PRESETS,
+  TERMINAL_COLOR_SCHEMES, TERMINAL_FONT_PRESETS, TERMINAL_FONT_WEIGHTS,
+  useDisplaySettings, type TerminalBellMode, type TerminalColorSchemeId, type TerminalCursorStyle,
   type TerminalFontWeight, type TerminalMobileKeyId, type TerminalRendererMode,
   type TerminalOsc52Policy, type TerminalRightClickBehavior,
 } from '@/lib/display-settings';
+import { parseTerminalThemeFile } from '@/lib/terminal-schemes';
 import { useTheme } from '@/lib/theme';
 import { customThemeAnsi } from '@/lib/theme-library';
 import { resolveTerminalFontFamily, terminalTheme } from '@/lib/terminal-theme';
+import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/utils';
 import { isApplePlatform } from '@/lib/platform';
 import { SettingsGroup as Group, SettingsRow as Row } from './SettingsLayout';
@@ -33,15 +36,37 @@ export function TerminalSettingsSection({ settings, onSaved, onError }: ServerSe
   const { themeId, resolved, revision, pluginAnsi } = useTheme();
   const terminalDark = resolved === 'dark';
   const palette = useMemo(
-    () => terminalTheme(themeId, terminalDark, pluginAnsi ? pluginAnsi[terminalDark ? 'dark' : 'light'] : customThemeAnsi(themeId, terminalDark)),
-    [themeId, terminalDark, revision, pluginAnsi],
+    () => terminalTheme(
+      themeId,
+      terminalDark,
+      pluginAnsi ? pluginAnsi[terminalDark ? 'dark' : 'light'] : customThemeAnsi(themeId, terminalDark),
+      display.terminalColorScheme,
+      display.terminalCustomScheme,
+    ),
+    [themeId, terminalDark, revision, pluginAnsi, display.terminalColorScheme, display.terminalCustomScheme],
   );
-  const previewFontFamily = resolveTerminalFontFamily(display.terminalFontFamily);
+  const previewFontFamily = resolveTerminalFontFamily(display.terminalFontFamily, display.terminalCjkFontFamily);
+  const themeFileInputRef = useRef<HTMLInputElement>(null);
   const serverTerminal = settings.terminal ?? {};
   const [defaultShell, setDefaultShell] = useState(serverTerminal.defaultShell ?? '');
   const [profileName, setProfileName] = useState('');
   const [profileCommand, setProfileCommand] = useState('');
   const [savingServer, setSavingServer] = useState(false);
+
+  const importThemeFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = parseTerminalThemeFile(text, file.name);
+      if (!parsed) {
+        onError(t`无法解析主题文件，请使用 Ghostty 或 .itermcolors 格式`);
+        return;
+      }
+      setDisplaySettings({ terminalCustomScheme: parsed, terminalColorScheme: 'custom' });
+      toast.success(t`已导入终端配色：${parsed.name}`);
+    } catch (error) {
+      onError(errorMessage(error, t`无法读取主题文件`));
+    }
+  };
 
   useEffect(() => {
     setDefaultShell(settings.terminal?.defaultShell ?? '');
@@ -160,6 +185,39 @@ export function TerminalSettingsSection({ settings, onSaved, onError }: ServerSe
   return <div className="grid grid-cols-1 gap-8 @4xl:grid-cols-[minmax(0,1fr)_23rem] @4xl:items-start @4xl:gap-12">
     <div className="flex min-w-0 flex-col gap-6">
     <Group title={t`字体与排版`} action={<span className="text-2xs text-fg-4"><Trans>仅保存在这个浏览器</Trans></span>}>
+      <Row title={t`配色方案`}>
+        <div className="flex items-center gap-1.5">
+          <Select
+            label={t`终端配色方案`}
+            value={display.terminalColorScheme}
+            onChange={(value) => setDisplaySettings({ terminalColorScheme: value as TerminalColorSchemeId })}
+            options={[
+              { value: 'auto', label: t`跟随工作台` },
+              ...TERMINAL_COLOR_SCHEMES.map((scheme) => ({ value: scheme.id, label: scheme.name })),
+              ...(display.terminalCustomScheme ? [{ value: 'custom', label: display.terminalCustomScheme.name }] : []),
+            ]}
+          />
+          <input
+            ref={themeFileInputRef}
+            type="file"
+            accept=".itermcolors,.ghostty,.conf,.txt,text/plain,application/xml"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void importThemeFile(file);
+            }}
+          />
+          <Tip label={t`导入 Ghostty 或 .itermcolors 主题`}>
+            <Button
+              size="icon-xs"
+              variant="quiet"
+              aria-label={t`导入终端主题`}
+              onClick={() => themeFileInputRef.current?.click()}
+            ><IconUpload /></Button>
+          </Tip>
+        </div>
+      </Row>
       <Row title={t`字体`}>
         <Select
           label={t`终端字体`}
@@ -206,6 +264,20 @@ export function TerminalSettingsSection({ settings, onSaved, onError }: ServerSe
           </div>
         </Row>
       )}
+      <Row title={t`中文回退字体`}>
+        <Select
+          label={t`中文回退字体`}
+          value={display.terminalCjkFontFamily || '__auto__'}
+          onChange={(value) => setDisplaySettings({ terminalCjkFontFamily: value === '__auto__' ? '' : value })}
+          options={[
+            { value: '__auto__', label: t`自动` },
+            ...TERMINAL_CJK_FONT_PRESETS.map((preset) => ({ value: preset, label: preset })),
+          ]}
+        />
+      </Row>
+      <Row title={t`字体连字`}>
+        <Switch checked={display.terminalLigatures} onCheckedChange={(terminalLigatures) => setDisplaySettings({ terminalLigatures })} aria-label={t`字体连字`} />
+      </Row>
       <Row title={t`字号`}>
         <div className="flex w-64 max-w-full items-center gap-2 max-md:w-full">
           <Slider
@@ -412,6 +484,27 @@ export function TerminalSettingsSection({ settings, onSaved, onError }: ServerSe
             ><IconRotateCcw /></Button>
           </Tip>
         </div>
+      </Row>
+      <Row title={t`最小对比度`}>
+        <Segmented<string>
+          size="xs"
+          value={String(display.terminalMinimumContrastRatio)}
+          onChange={(value) => setDisplaySettings({ terminalMinimumContrastRatio: Number(value) })}
+          ariaLabel={t`最小对比度`}
+          options={[
+            { value: '0', label: t`自动` },
+            { value: '1', label: t({ message: '关闭', context: 'terminal-contrast' }) },
+            { value: '3', label: '3:1' },
+            { value: '4.5', label: '4.5:1' },
+          ]}
+        />
+      </Row>
+      <Row title={t`粗体提亮 ANSI 颜色`}>
+        <Switch
+          checked={display.terminalDrawBoldInBrightColors}
+          onCheckedChange={(terminalDrawBoldInBrightColors) => setDisplaySettings({ terminalDrawBoldInBrightColors })}
+          aria-label={t`粗体提亮 ANSI 颜色`}
+        />
       </Row>
       <Row title={t`渲染器`}>
         <Segmented<TerminalRendererMode>

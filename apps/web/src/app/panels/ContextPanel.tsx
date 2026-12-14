@@ -129,11 +129,12 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
           {failed && <StatusDot tone="danger" />}
         </span>
       );
-      const label = progress || port ? (
+      const showPortBadge = Boolean(port) && key !== current;
+      const label = progress || showPortBadge ? (
         <span className="inline-flex max-w-full min-w-0 items-center gap-1 align-middle">
           <span className="min-w-0 truncate">{name}</span>
           {progress && <Badge tone={progress.state === 'error' ? 'danger' : 'neutral'} className="tabular-nums">{percent ?? '…'}</Badge>}
-          {port && <Badge className="font-mono">:{port.port}</Badge>}
+          {showPortBadge && port && <Badge className="font-mono">:{port.port}</Badge>}
         </span>
       ) : name;
       return { value: key, label, name, icon, tooltip };
@@ -141,7 +142,7 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
     const view = views.find((item) => item.id === key)!;
     const Icon = viewIcon(view);
     return { value: key, label: view.title, name: view.title, icon: <Icon /> };
-  }), [tabs, terminals, shellNames, views, t]);
+  }), [tabs, current, terminals, shellNames, views, t]);
 
   const names = useMemo(() => new Map(options.map((option) => [option.value, option.name])), [options]);
   const close = (key: string) => {

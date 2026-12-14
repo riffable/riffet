@@ -26,7 +26,7 @@ Riffet 终端单宿主管理：通过自研静态单二进制宿主 `riffet-mux`
 
 - `protocol >= 3` 的积压上限是 `service.ts#MAX_UNACKED_CHARS` 加上该 viewer 最近一次快照的长度。不加快照长度，大回看的种状态本身就会超限，下一条输出又触发重新种状态，形成循环。
 - 启动命令参数按 UTF-8 字节量受 `launch-args.ts#LAUNCH_ARG_MAX_BYTES` 约束，不含 NUL 字节，换行安全（`riffet-mux` 直接 `execve`，不经由 shell）；派发器用 `launch-args.ts#launchArgAccepted` 判断能否作为参数，超限改走粘贴。
-- 没有 viewer 的 CLI 按 100×40 渲染，对话框才不会被裁剪；有 viewer 后延迟恢复（`stream.ts#restoreBackgroundSize`）。
+- 没有 viewer 的 CLI 按 140×40 渲染，对话框和 diff 才不会被裁剪或过度折行；有 viewer 后延迟恢复（`stream.ts#restoreBackgroundSize`）。
 - 多个轮询方共享一次 120 ms 内的画面读取，任何写入或输出提前作废（`service.ts#SCREEN_CACHE_MS`）。要读最新画面传 `fresh`。
 - 所有外部命令走 `apps/server/src/exec.ts` 的 worker，不在主线程 `execFile`。
 - 终端的 CLI 启动失败时，在 `ack_destroy` 销毁保留的退出宿主前读它最后的行，用驱动的 `TerminalBehaviour` 判断，已显示就绪的不算失败启动（`stream.ts#finishExit`）。

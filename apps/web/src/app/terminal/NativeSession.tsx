@@ -638,9 +638,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   // the session's centre line instead of following the composer's column in one view and the full
   // width in another.
   const placed = dotsPlaced || view !== 'chat';
-  // Over any non-chat view the strip floats on its ground, so the plane runs to the panel's edge.
+  // Reserve a slim non-overlapping strip under the terminal so view dots never sit on top of the
+  // last rendered row (e.g. interactive slash menus); other plugin views still float over their ground.
   const dotsBar = dots && (
-    <div key="view-dots" className={cn('flex h-6 shrink-0 items-center justify-center', view !== 'chat' && 'pointer-events-none absolute inset-x-0 bottom-0 z-10')}>
+    <div key="view-dots" className={cn('flex h-6 shrink-0 items-center justify-center', view !== 'chat' && view !== 'terminal' && 'pointer-events-none absolute inset-x-0 bottom-0 z-10')}>
       <div
         className={cn('duration-[var(--duration-base)] ease-out-soft motion-reduce:transition-none', placed ? 'transition-[opacity,transform]' : 'pointer-events-none opacity-0')}
         style={{ transform: `translateX(${dotsShift}px)` }}
@@ -714,7 +715,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     const plugin = view === 'terminal' ? undefined : offered.find((entry) => entry.id === view);
     const pane = view === 'terminal' && terminalPane('min-h-0 flex-1', mobileViewport ? (
       <Tip label={t`切换对话视图`}><Button size="icon-xs" variant="quiet" aria-label={t`切换对话视图`} className="no-hover:size-11" onClick={switchNativeView}><IconMessagesSquare /></Button></Tip>
-    ) : undefined, undefined, Boolean(dots));
+    ) : undefined, undefined, false);
     return (
       <div className="relative flex min-h-0 flex-1 flex-col">
         {header}

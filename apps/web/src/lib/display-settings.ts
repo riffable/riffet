@@ -1,6 +1,13 @@
 import { CODE_THEME_AUTO, CORNER_STYLE_IDS, DEFAULT_WEB_CORNER_STYLE, WEB_DISPLAY_OPTIONS, parseCodeThemeSelection, type CodeThemeSelection, type CornerStyleId } from '@contracts';
 import { createStore, useStore } from './store';
+import {
+  sanitizeCustomTerminalScheme, TERMINAL_COLOR_SCHEME_IDS,
+  type CustomTerminalColorScheme, type TerminalColorSchemeId,
+} from './terminal-schemes';
 import { readStored, writeStored } from './utils';
+
+export type { CustomTerminalColorScheme, TerminalColorSchemeId } from './terminal-schemes';
+export { TERMINAL_CJK_FONT_PRESETS, TERMINAL_COLOR_SCHEME_IDS, TERMINAL_COLOR_SCHEMES } from './terminal-schemes';
 
 export type TextSize = (typeof WEB_DISPLAY_OPTIONS.textSize)[number];
 export const densities = WEB_DISPLAY_OPTIONS.density;
@@ -47,6 +54,18 @@ export interface DisplaySettings {
   cornerStyle: CornerStyle;
   /** Optional custom monospace font family prepended to the terminal fallback stack (empty = default). */
   terminalFontFamily: string;
+  /** Optional CJK fallback font family appended after the primary monospace font (empty = auto). */
+  terminalCjkFontFamily: string;
+  /** Enable CSS font ligatures (`calt`/`liga`) in the terminal preview and DOM renderer. */
+  terminalLigatures: boolean;
+  /** Independent terminal color scheme (`auto` follows the active workbench theme). */
+  terminalColorScheme: TerminalColorSchemeId;
+  /** Locally imported Ghostty or `.itermcolors` scheme used when `terminalColorScheme === 'custom'`. */
+  terminalCustomScheme: CustomTerminalColorScheme | null;
+  /** Minimum WCAG contrast enforced by xterm (`0` = auto: `1` on dark palettes, `3` on light palettes). */
+  terminalMinimumContrastRatio: number;
+  /** Render bold ANSI 0–7 text using bright ANSI 8–15 colours. */
+  terminalDrawBoldInBrightColors: boolean;
   /** The terminal is a fixed-pitch surface and does not follow the text scale. */
   terminalFontSize: number;
   /** Insets around both the live terminal and its history, in CSS pixels. */
@@ -104,10 +123,15 @@ export const MIN_TERMINAL_LETTER_SPACING = -2;
 export const MAX_TERMINAL_LETTER_SPACING = 6;
 export const MIN_TERMINAL_SCROLL_SENSITIVITY = 0.5;
 export const MAX_TERMINAL_SCROLL_SENSITIVITY = 3.0;
+export const TERMINAL_CONTRAST_PRESETS = [0, 1, 3, 4.5] as const;
 export const defaultDisplaySettings: DisplaySettings = {
-  textSize: 'standard', density: 'standard', cornerStyle: DEFAULT_WEB_CORNER_STYLE, terminalFontFamily: '', terminalFontSize: 12.5,
-  terminalPaddingHorizontal: 24, terminalPaddingVertical: 8,
-  terminalCursorStyle: 'block', terminalCursorBlink: true, terminalLineHeight: 1.3,
+  textSize: 'standard', density: 'standard', cornerStyle: DEFAULT_WEB_CORNER_STYLE,
+  terminalFontFamily: '', terminalCjkFontFamily: '', terminalLigatures: false,
+  terminalColorScheme: 'auto', terminalCustomScheme: null,
+  terminalMinimumContrastRatio: 0, terminalDrawBoldInBrightColors: false,
+  terminalFontSize: 12.5,
+  terminalPaddingHorizontal: 16, terminalPaddingVertical: 12,
+  terminalCursorStyle: 'block', terminalCursorBlink: true, terminalLineHeight: 1.4,
   terminalLetterSpacing: 0, terminalFontWeight: '400', terminalFontWeightBold: '700',
   terminalCopyOnSelect: false, terminalOsc52Policy: 'ask', terminalRightClick: 'menu',
   terminalScrollOnInput: true, terminalScrollOnOutput: false, terminalScrollSensitivity: 1.0,
@@ -121,6 +145,7 @@ export const defaultDisplaySettings: DisplaySettings = {
 const VALID_MOBILE_KEYS = new Set<string>(ALL_TERMINAL_MOBILE_KEYS);
 const VALID_FONT_WEIGHTS = new Set<string>(TERMINAL_FONT_WEIGHTS);
 const VALID_CORNER_STYLES = new Set<string>(CORNER_STYLE_IDS);
+const VALID_COLOR_SCHEMES = new Set<string>(TERMINAL_COLOR_SCHEME_IDS);
 
 function parseFontWeight(value: unknown, fallback: TerminalFontWeight): TerminalFontWeight {
   return typeof value === 'string' && VALID_FONT_WEIGHTS.has(value) ? (value as TerminalFontWeight) : fallback;
@@ -157,6 +182,12 @@ export function parseDisplaySettings(raw: string): DisplaySettings {
   const lineHeight = parsed.terminalLineHeight;
   const letterSpacing = parsed.terminalLetterSpacing;
   const scrollSensitivity = parsed.terminalScrollSensitivity;
+  const contrast = parsed.terminalMinimumContrastRatio;
+  const customScheme = sanitizeCustomTerminalScheme(parsed.terminalCustomScheme);
+  const rawScheme = typeof parsed.terminalColorScheme === 'string' && VALID_COLOR_SCHEMES.has(parsed.terminalColorScheme)
+    ? (parsed.terminalColorScheme as TerminalColorSchemeId)
+    : defaultDisplaySettings.terminalColorScheme;
+  const colorScheme: TerminalColorSchemeId = rawScheme === 'custom' && !customScheme ? 'auto' : rawScheme;
   return {
     textSize: parsed.textSize && hasOwn(textScales, parsed.textSize) ? parsed.textSize : defaultDisplaySettings.textSize,
     density: parsed.density === 'compact' || parsed.density === 'relaxed' ? parsed.density : defaultDisplaySettings.density,
@@ -164,6 +195,15 @@ export function parseDisplaySettings(raw: string): DisplaySettings {
       ? (parsed.cornerStyle as CornerStyle)
       : defaultDisplaySettings.cornerStyle,
     terminalFontFamily: typeof parsed.terminalFontFamily === 'string' ? parsed.terminalFontFamily.trim().slice(0, 120) : defaultDisplaySettings.terminalFontFamily,
+    terminalCjkFontFamily: typeof parsed.terminalCjkFontFamily === 'string' ? parsed.terminalCjkFontFamily.trim().slice(0, 120) : defaultDisplaySettings.terminalCjkFontFamily,
+    terminalLigatures: typeof parsed.terminalLigatures === 'boolean' ? parsed.terminalLigatures : defaultDisplaySettings.terminalLigatures,
+    terminalColorScheme: colorScheme,
+    terminalCustomScheme: customScheme,
+    terminalMinimumContrastRatio: typeof contrast === 'number' && Number.isFinite(contrast)
+      ? (contrast <= 0 ? 0 : Math.round(Math.min(7, Math.max(1, contrast)) * 10) / 10)
+      : defaultDisplaySettings.terminalMinimumContrastRatio,
+    terminalDrawBoldInBrightColors: typeof parsed.terminalDrawBoldInBrightColors === 'boolean'
+      ? parsed.terminalDrawBoldInBrightColors : defaultDisplaySettings.terminalDrawBoldInBrightColors,
     terminalFontSize: typeof size === 'number' && Number.isFinite(size)
       ? Math.round(Math.min(MAX_TERMINAL_FONT_SIZE, Math.max(MIN_TERMINAL_FONT_SIZE, size)) * 2) / 2
       : defaultDisplaySettings.terminalFontSize,
