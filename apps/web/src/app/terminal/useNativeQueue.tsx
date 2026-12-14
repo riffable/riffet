@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { t } from '@lingui/core/macro';
-import type { AssistantRunSummary, Attachment, Automation, NativeBackendCapabilities, Run, Session, SessionGoal } from '@contracts';
+import { canSteerInput, type AssistantRunSummary, type Attachment, type Automation, type NativeBackendCapabilities, type Run, type Session, type SessionGoal } from '@contracts';
 import { api, HttpError, isSessionReference, restoreContext, type PromptContextReference } from '@/lib/api';
 import { sessionBackend } from '@/lib/backends';
 import { FollowUpList, scheduleFollowUp, useSessionFollowUps } from '../automations/SendLater';
@@ -179,6 +179,19 @@ export function useNativeQueueDock({
   const canSteerQueued = native.control
     ? native.control.capabilities.canSteer && Boolean(native.control.activeTurn?.canSteer)
     : Boolean(backendCapabilities?.supportsSteer && native.status.activeTurn);
+  const canSteerQueuedRun = useCallback((run: Run) => {
+    const input = run.native?.input;
+    if (!input) return false;
+    const snapshots = run.native?.contextSnapshots;
+    return canSteerInput({
+      text: input.text,
+      attachments: input.attachmentIds.map(() => ({})),
+      context: input.context,
+      ...(snapshots?.length
+        ? { sessionReferenceExcerptLengths: snapshots.map((item) => item.excerpt.length) }
+        : input.references?.length ? { sessionReferenceCount: input.references.length } : {}),
+    }, backendCapabilities);
+  }, [backendCapabilities]);
   const canSendQueuedNow = native.control
     ? native.control.capabilities.canSendNow
     : Boolean(backendCapabilities?.supportsTargetedStop);
@@ -209,6 +222,7 @@ export function useNativeQueueDock({
       onRevealUnconfirmed={unconfirmedRunId ? revealUnconfirmed : undefined}
       pending={queuedPending}
       onSteerQueued={inboxActions || canSteerQueued ? steerQueuedById : undefined}
+      canSteerQueuedRun={canSteerQueuedRun}
       steerDisabled={steerDisabled}
       steerUnlisted={inboxActions ? canSteerQueued : undefined}
       onSendQueuedNow={inboxActions || canSendQueuedNow ? sendQueuedNowById : undefined}
@@ -225,6 +239,6 @@ export function useNativeQueueDock({
         </div>
       ) : undefined}
     />
-    ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, planInAside, goal, todoEntries, dockRuns, working, serverOffline, blockageNotice, waitingForConfig, configWaitRunId, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
+    ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, planInAside, goal, todoEntries, dockRuns, working, serverOffline, blockageNotice, waitingForConfig, configWaitRunId, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSteerQueuedRun, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
   return { dock, queueShown, sendLater };
 }

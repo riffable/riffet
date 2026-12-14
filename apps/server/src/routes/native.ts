@@ -137,9 +137,11 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     if(!await nativeBackends.supportsSteer(session))throw new AppError('STEER_UNSUPPORTED','This backend does not support steering',409);
     const active=nativeBackends.status(session.id).activeTurn;
     if(!active||active.nativeSessionId!==target.nativeSessionId||active.turnId!==target.turnId)throw new AppError('STEER_TARGET_CHANGED','The target turn ended or changed; the steer message was not sent',409);
+    await nativeBackends.assertSteerInput?.(session,input);
     const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!agree('routes/native.steerOwner',run.native?.intent==='steer',lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
     if(input.references?.length)await nativeBackends.assertSessionReferences(session);
     const prepared=await contextReferences.prepare(session.id,input,request.headers);
+    if(prepared.length)await nativeBackends.assertSteerInput?.(session,input,{sessionReferenceExcerptLengths:prepared.map(item=>item.metadata.excerpt.length)});
     const current=store.getSession(session.id);
     const run=contextReferences.commit(session.id,prepared,snapshots=>{
       contextReferences.validateSources(session.id,input,request.headers);
@@ -220,6 +222,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     // still queued after any asynchronous attachment work; a failed acceptance leaves it intact.
     await readNativeInput({text:source.native.input.text,attachments:source.native.input.attachmentIds.map(id=>({id})),context:source.native.input.context,references:source.native.input.references});
     if(source.native.input.references?.length){contextReferences.requireFeature(request.headers,source.native.input);await nativeBackends.assertSessionReferences(session);}
+    await nativeBackends.assertSteerInput?.(session,source.native.input,{sessionReferenceExcerptLengths:source.native.contextSnapshots?.map(item=>item.excerpt.length)});
     const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!agree('routes/native.steerOwner',run.native?.intent==='steer',lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
     const current=store.getSession(session.id);
     const run=store.steerQueuedNativeRun(session.id,source.id,commandId,target,owner?.native?.resolvedConfig??owner?.native?.config??{model:current.model,mode:current.mode,approval:current.approval},owner?.id);

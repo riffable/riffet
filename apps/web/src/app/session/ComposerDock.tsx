@@ -188,7 +188,7 @@ function useLeavingRows(runs: Run[]): { run: Run; leaving: boolean }[] {
   return rows;
 }
 
-export function QueueDock({ runs, running, offline, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendNow, onSteer, steerDisabled, onEdit, onRemove, inboxActions, steerUnlisted, sendUnlisted }: {
+export function QueueDock({ runs, running, offline, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendNow, onSteer, canSteerRun, steerDisabled, onEdit, onRemove, inboxActions, steerUnlisted, sendUnlisted }: {
   runs: Run[];
   running: boolean;
   offline?: boolean;
@@ -202,6 +202,8 @@ export function QueueDock({ runs, running, offline, waitingForConfig, configWait
   pending?: (runId: string) => boolean;
   onSendNow?: (runId: string) => void;
   onSteer?: (runId: string) => void;
+  /** Client fallback check when a run is not listed in server `inboxActions`. */
+  canSteerRun?: (run: Run) => boolean;
   steerDisabled?: boolean;
   onEdit?: (runId: string) => void;
   onRemove?: (runId: string) => void;
@@ -233,7 +235,8 @@ export function QueueDock({ runs, running, offline, waitingForConfig, configWait
     const attachments = run.native?.input.attachmentIds.slice(0, 3) ?? [];
     const listed = inboxActions?.get(run.id);
     // A listed action is the server's decision, so the local phase guess does not disable it.
-    const steerOn = !waitingForConfig && offersQueueAction(listed, 'steer', steerUnlisted ?? Boolean(onSteer));
+    const steerFallback = (steerUnlisted ?? Boolean(onSteer)) && (canSteerRun ? canSteerRun(run) : true);
+    const steerOn = !waitingForConfig && offersQueueAction(listed, 'steer', steerFallback);
     const sendOn = !waitingForConfig && offersQueueAction(listed, 'send_now', sendUnlisted ?? Boolean(onSendNow));
     const serverSteer = Boolean(listed?.includes('steer'));
     const serverSend = Boolean(listed?.includes('send_now'));
@@ -301,7 +304,7 @@ export function QueueDock({ runs, running, offline, waitingForConfig, configWait
 }
 
 /** Everything rendered above the composer card, in dock order: the goal, the todos, then the queue. */
-export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, blockageNotice, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
+export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, blockageNotice, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, canSteerQueuedRun, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
   /** The session's side column lists the goal and todos whenever it is on screen, so these stand down then. */
   planInAside?: boolean;
   goal?: SessionGoal;
@@ -318,6 +321,7 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
   pending?: (runId: string) => boolean;
   onSendQueuedNow?: (runId: string) => void;
   onSteerQueued?: (runId: string) => void;
+  canSteerQueuedRun?: (run: Run) => boolean;
   steerDisabled?: boolean;
   onEditQueued?: (runId: string) => void;
   onRemoveQueued?: (runId: string) => void;
@@ -353,7 +357,7 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
       <Collapse open={Boolean(showGoal)}>{heldGoal && <div className="pb-1.5"><GoalDock goal={heldGoal} /></div>}</Collapse>
       <Collapse open={Boolean(showTodos)}>{heldTodos && <div className="pb-1.5"><TodoDock entries={heldTodos} running={running} /></div>}</Collapse>
       <Collapse open={Boolean(followUps)}>{heldFollowUps && <div className="pb-1.5">{heldFollowUps}</div>}</Collapse>
-      <Collapse open={queue.length > 0}>{heldQueue && <div ref={queueRef} className={cn(!queue.length && queueExit)} inert={!queue.length}><QueueDock runs={queue.length ? queue : heldQueue} running={running} offline={offline} waitingForConfig={waitingForConfig} configWaitRunId={configWaitRunId} unconfirmed={unconfirmed} onRevealUnconfirmed={onRevealUnconfirmed} pending={pending} onSendNow={waitingForConfig ? undefined : onSendQueuedNow} onSteer={waitingForConfig ? undefined : onSteerQueued} steerDisabled={steerDisabled} onEdit={onEditQueued} onRemove={onRemoveQueued} inboxActions={inboxActions} steerUnlisted={steerUnlisted} sendUnlisted={sendUnlisted} /></div>}</Collapse>
+      <Collapse open={queue.length > 0}>{heldQueue && <div ref={queueRef} className={cn(!queue.length && queueExit)} inert={!queue.length}><QueueDock runs={queue.length ? queue : heldQueue} running={running} offline={offline} waitingForConfig={waitingForConfig} configWaitRunId={configWaitRunId} unconfirmed={unconfirmed} onRevealUnconfirmed={onRevealUnconfirmed} pending={pending} onSendNow={waitingForConfig ? undefined : onSendQueuedNow} onSteer={waitingForConfig ? undefined : onSteerQueued} canSteerRun={canSteerQueuedRun} steerDisabled={steerDisabled} onEdit={onEditQueued} onRemove={onRemoveQueued} inboxActions={inboxActions} steerUnlisted={steerUnlisted} sendUnlisted={sendUnlisted} /></div>}</Collapse>
     </div>
     </>
   );

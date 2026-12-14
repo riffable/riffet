@@ -1023,6 +1023,7 @@ internal fun optimisticRun(session: Session, entry: OutboxEntry, uncertain: Bool
                 attachmentIds = body.attachments?.map { it.id } ?: emptyList(),
                 context = body.context?.map { NativeRunContextReference(it.path, it.line) } ?: emptyList(),
                 references = body.references,
+                agents = body.agents,
             ),
             config = NativeRunConfig(model = session.model, mode = session.mode, approval = session.approval),
             fingerprint = "client-pending",

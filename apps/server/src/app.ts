@@ -632,12 +632,12 @@ export async function createApp(options: AppOptions = {}) {
       const file=await workspace.worktreeFile(store.getProject(store.getSession(sessionId).projectId),path);
       return workspace.readPreviewImage(file.project,file.path,{allowOutside,generatedImageHomes:codexGeneratedImageHomes(nativeBackends.catalog.profileSettings('codex')?.profiles??[])});
     });
-  const {capabilities:controlCapabilities,subscribeRefresh:subscribeControlRefresh}=createControlCapabilityTracker(backendRegistry,nativeBackends);
+  const {capabilities:controlCapabilities,attachmentMime:controlAttachmentMime,subscribeRefresh:subscribeControlRefresh}=createControlCapabilityTracker(backendRegistry,nativeBackends,workspace);
   const sync=new SyncService({timeline,ingest,getSession:id=>store.getSession(id),getRun:id=>store.getRun(id),runs:nativeRuns,subscribe:(id,listener)=>store.subscribe(id,listener),control:(id,listener)=>nativeBackends.watchControl(id,listener),queue:(id,status)=>dispatch.queue(id,status),metrics:id=>stats.sessionMetrics(id),controlSnapshot:(sessionId,status,revision)=>{
     try{
       const session=store.getSession(sessionId);
       const binding=session.terminalId?store.findTerminal(session.terminalId):undefined;
-      return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:[...store.listActiveRuns(sessionId),...store.listReconcilableRuns(sessionId)],capabilities:controlCapabilities(session),
+      return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:[...store.listActiveRuns(sessionId),...store.listReconcilableRuns(sessionId)],capabilities:controlCapabilities(session),attachmentMime:controlAttachmentMime,
         blockage:dispatch.blockage(session,status),stops:streamedStops(store,sessionId),terminalBinding:binding?{terminalId:binding.id,terminalEpoch:binding.epoch}:undefined});
     }catch{return undefined;}
   },subscribeControlRefresh,watchQueue:(sessionId,listener)=>dispatch.watchPhase(sessionId,listener)});

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { parseLeadingAgentMentions, type AgentMention, type Attachment, type NativeBackendCapabilities, type NativeSlashCatalog, type Session } from '@contracts';
-import { api, isAgentReference, restoreContext, type AgentContextReference, type PromptContextReference } from '@/lib/api';
+import { canSteerInput, parseLeadingAgentMentions, type AgentMention, type Attachment, type NativeBackendCapabilities, type NativeSlashCatalog, type Session } from '@contracts';
+import { api, isAgentReference, isFileReference, isSessionReference, restoreContext, type AgentContextReference, type PromptContextReference } from '@/lib/api';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { errorMessage } from '@/lib/utils';
 import { referenceLabel } from '../session/agentMentions';
@@ -44,12 +44,11 @@ function isMainMention(session: Session, ref: AgentContextReference): boolean {
  * end first, as a message does. The callbacks are stable; they read the latest state through a ref,
  * so the composer and its dock sit out streamed frames.
  */
-export function useNativeSendCommands({ session, sessionId, native, submitIntent, steerUnavailable, slashCatalog, capabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError, roomSend }: {
+export function useNativeSendCommands({ session, sessionId, native, submitIntent, slashCatalog, capabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError, roomSend }: {
   session: Session;
   sessionId: string;
   native: NativeSync;
   submitIntent: string;
-  steerUnavailable: boolean;
   slashCatalog?: NativeSlashCatalog;
   capabilities?: NativeBackendCapabilities;
   assistantMain: boolean;
@@ -67,8 +66,8 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
 }) {
   const { t } = useLingui();
   const provider = useMemo(() => nativeSlashRoutes(slashCatalog, capabilities), [slashCatalog, capabilities]);
-  const latest = useRef({ session, sessionId, native, submitIntent, steerUnavailable, provider, assistantMain, roomSend, onError });
-  latest.current = { session, sessionId, native, submitIntent, steerUnavailable, provider, assistantMain, roomSend, onError };
+  const latest = useRef({ session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError });
+  latest.current = { session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError };
   const stop = useCallback(() => { void latest.current.native.cancel(); }, []);
   // An answer is the reader acting at the end, as a message is: the card leaving takes the view down with it.
   const respondInteraction = useCallback((...args: Parameters<typeof native.respondInteraction>) => {
@@ -76,7 +75,7 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
     return latest.current.native.respondInteraction(...args);
   }, []);
   const submit = useCallback(async (text: string, attachments: Attachment[], context: PromptContextReference[], onStored?: () => boolean) => {
-    const { session, sessionId, native, submitIntent, steerUnavailable, provider, assistantMain, roomSend, onError } = latest.current;
+    const { session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError } = latest.current;
     const destination = provider.result(text);
     // Leading `@Agent` / `@Member` mentions address those participants directly in the shared room
     // instead of injecting `agent_call` on the main Agent; inline mentions keep `agent_call` semantics.
@@ -105,9 +104,15 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
         }
       }
     }
-    // CLI commands have no steer semantics. Skills and ordinary text retain the user's send preference.
-    const steer = !destination && submitIntent === 'steer';
-    if (steer && steerUnavailable) { onError(t`当前任务暂不接受补充，输入已保留`); return false; }
+    // CLI commands and unsupported steer payloads (attachments, skills, oversized text, etc.) queue cleanly.
+    const canSteerPayload = canSteerInput({
+      text,
+      attachments,
+      context: context.filter(isFileReference).map(({ path, line }) => ({ path, ...(line !== undefined ? { line } : {}) })),
+      sessionReferenceCount: context.filter(isSessionReference).length,
+      isSlashCommand: Boolean(destination),
+    }, capabilities);
+    const steer = !destination && submitIntent === 'steer' && canSteerPayload;
     // Before the message lands: once it does, the latest turn is the one being sent.
     transcriptScrollRef.current?.followSent();
     const ok = await (steer

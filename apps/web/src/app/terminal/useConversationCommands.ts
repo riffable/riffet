@@ -231,5 +231,5 @@ export function useConversationCommands(options: Options) {
     }
     return latest.current.sendLater(text, ...rest);
   }, [routes, t]);
-  return { menu: routes.menu, allowUnknown: routes.allowUnknown, submit, sendLater };
+  return { menu: routes.menu, allowUnknown: routes.allowUnknown, resolve: routes.resolve, submit, sendLater };
 }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import type { PluginAgentHost, PluginAgentRunProgress, PluginAgentRunRequest, PluginAgentRunResult, PluginManifest } from '@riffet/plugin-api';
 import { agree, executionOfLifecycle, lifecycleOf } from './store/run-lifecycle.js';
-import { SERVER_BUDGET, STORAGE_BUDGET, type NativeRunInput, type NativeStatus, type Run, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET, STORAGE_BUDGET, type NativeBackendCapabilities, type NativeRunInput, type NativeStatus, type Run, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
 import type { SecurityAudit } from './access/audit.js';
 import { RoutePatterns, routeAccess, type Capability } from './access/capabilities.js';
 import { grantsFor } from './access/grants.js';
@@ -346,10 +346,25 @@ export function createPluginAgentHostFactory(deps: {
   });
 }
 
-export function createControlCapabilityTracker(backendRegistry: NativeBackendRegistry, nativeBackends: NativeBackendService) {
+export type ControlCapabilityEntry = {
+  supportsInterrupt: boolean;
+  supportsTargetedStop: boolean;
+  supportsSteer?: boolean;
+  steerCapabilities?: NativeBackendCapabilities['steerCapabilities'];
+  slashCommands?: NativeBackendCapabilities['slashCommands'];
+  compactCommand?: NativeBackendCapabilities['compactCommand'];
+};
+
+export function createControlCapabilityTracker(
+  backendRegistry: NativeBackendRegistry,
+  nativeBackends: NativeBackendService,
+  workspace?: Pick<WorkspaceService, 'peekAttachmentMime' | 'readAttachmentMetadata'>,
+) {
   // Read on the sync tick, which cannot await. A known backend defaults to interrupt and targeted stop until `capabilitiesFor` fills this cache; when it resolves, active sync streams refresh `control`.
-  const cache = new Map<string, { supportsInterrupt: boolean; supportsTargetedStop: boolean; supportsSteer?: boolean }>();
+  const cache = new Map<string, ControlCapabilityEntry>();
   const pending = new Set<string>();
+  const pendingAttachments = new Set<string>();
+  const failedAttachments = new Set<string>();
   const refreshListeners = new Set<() => void>();
   const notifyRefresh = () => {
     for (const listener of refreshListeners) {
@@ -368,7 +383,14 @@ export function createControlCapabilityTracker(backendRegistry: NativeBackendReg
       void nativeBackends.catalog.capabilitiesFor(backendId, session.backendProfileId)
         .catch(() => nativeBackends.catalog.capabilitiesFor(backendId))
         .then((caps) => {
-          cache.set(key, { supportsInterrupt: caps.supportsInterrupt, supportsTargetedStop: caps.supportsTargetedStop !== false, supportsSteer: caps.supportsSteer === true });
+          cache.set(key, {
+            supportsInterrupt: caps.supportsInterrupt,
+            supportsTargetedStop: caps.supportsTargetedStop !== false,
+            supportsSteer: caps.supportsSteer === true,
+            ...(caps.steerCapabilities ? { steerCapabilities: caps.steerCapabilities } : {}),
+            ...(caps.slashCommands ? { slashCommands: caps.slashCommands } : {}),
+            ...(caps.compactCommand ? { compactCommand: caps.compactCommand } : {}),
+          });
           notifyRefresh();
         })
         .catch(() => undefined)
@@ -376,11 +398,27 @@ export function createControlCapabilityTracker(backendRegistry: NativeBackendReg
     }
     return cached ?? { supportsInterrupt: true, supportsTargetedStop: true };
   };
+  const attachmentMime = (id: string): string | undefined => {
+    if (!workspace) return undefined;
+    const cached = workspace.peekAttachmentMime(id);
+    if (cached !== undefined) return cached;
+    if (!pendingAttachments.has(id) && !failedAttachments.has(id)) {
+      pendingAttachments.add(id);
+      void workspace.readAttachmentMetadata(id)
+        .then(() => { notifyRefresh(); })
+        .catch(() => {
+          failedAttachments.add(id);
+          if (failedAttachments.size > 512) failedAttachments.clear();
+        })
+        .finally(() => { pendingAttachments.delete(id); });
+    }
+    return undefined;
+  };
   const subscribeRefresh = (listener: () => void) => {
     refreshListeners.add(listener);
     return () => { refreshListeners.delete(listener); };
   };
-  return { capabilities, subscribeRefresh };
+  return { capabilities, attachmentMime, subscribeRefresh };
 }
 
 /** The client of the other server that sent a linked request, as that server reported it (`links/forward.ts`). */

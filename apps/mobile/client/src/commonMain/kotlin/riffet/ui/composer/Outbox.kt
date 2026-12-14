@@ -71,7 +71,7 @@ data class OutboxEntry(
         require(version == 2 && !interrupt && body.expectedConfigRevision == null) { L10n.uiText("composer.error.steerRecordInvalid") }
         val target = requireNotNull(steerTarget) { L10n.uiText("composer.error.originalRequestMissing") }
         require(target.nativeSessionId.isNotBlank() && target.turnId.isNotBlank()) { L10n.uiText("composer.error.steerRecordInvalid") }
-        return NativeSteerInput(body.commandId, body.text, target, body.attachments, body.context, body.references)
+        return NativeSteerInput(body.commandId, body.text, target, body.attachments, body.context, body.references, body.agents)
     }
 
 }

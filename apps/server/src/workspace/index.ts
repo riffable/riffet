@@ -256,6 +256,7 @@ export class WorkspaceService {
   private readonly symbols: SymbolIndexes;
   private readonly projects?: () => readonly Project[];
   private readonly resolvedProjectRoots = new Map<string, string>();
+  private readonly attachmentMimes = new Map<string, string>();
 
   /** Saves, creations, moves and deletions (`write.ts`). */
   readonly writes: FileWrites;
@@ -888,6 +889,19 @@ export class WorkspaceService {
     return this.uploads.save({ ...info, ...dimensions }, data);
   }
 
+  peekAttachmentMime(id: string): string | undefined {
+    return this.attachmentMimes.get(id);
+  }
+
+  private rememberAttachmentMime(id: string, mimeType: string): void {
+    this.attachmentMimes.delete(id);
+    this.attachmentMimes.set(id, mimeType);
+    if (this.attachmentMimes.size > 512) {
+      const oldest = this.attachmentMimes.keys().next().value;
+      if (oldest !== undefined) this.attachmentMimes.delete(oldest);
+    }
+  }
+
   async readAttachmentMetadata(id: string): Promise<Attachment> {
     if (!validId(id)) throw new AppError('ATTACHMENT_NOT_FOUND', 'Attachment does not exist', 404);
     const folder = path.join(this.stateDir, 'attachments');
@@ -904,6 +918,7 @@ export class WorkspaceService {
       // A declared size is optional, but a tampered one must not survive: strip whatever is on disk
       // and re-add only what the normalizer accepts.
       const { width, height, ...rest } = metadata;
+      this.rememberAttachmentMime(id, metadata.mimeType);
       return { ...rest, path: bytesPath, ...imageDimensions(width, height) };
     } catch { throw new AppError('ATTACHMENT_NOT_FOUND', 'Attachment does not exist', 404); }
   }

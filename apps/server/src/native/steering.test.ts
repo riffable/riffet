@@ -563,6 +563,29 @@ describe('native steering through HTTP and durable dispatch', () => {
     });
   });
 
+  it('rejects unsupported steer input at the route before persisting a steer run or cancelling a queued run', async () => {
+    const h = harness();
+    const assertSteerInput = vi.fn(async () => {
+      throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Steering on this backend cannot invoke slash commands or skills; send a new message instead', 400);
+    });
+    (h.native as Record<string, unknown>).assertSteerInput = assertSteerInput;
+
+    const runsBefore = h.store.listRuns(h.session.id).length;
+    const direct = await h.submit('reject-before-persist', { text: 'run /review' });
+    expect(direct.statusCode).toBe(400);
+    expect(direct.json()).toMatchObject({ error: { code: 'NATIVE_STEER_UNSUPPORTED_INPUT' } });
+    expect(h.store.listRuns(h.session.id)).toHaveLength(runsBefore);
+    expect(h.native.steerRun).not.toHaveBeenCalled();
+
+    const queued = h.store.acceptNativeRun(h.session.id, 'queued-skill', input('run /review'), { mode: 'agent' });
+    const queuedResponse = await h.steerQueued(queued, 'reject-queued-before-cancel');
+    expect(queuedResponse.statusCode).toBe(400);
+    expect(queuedResponse.json()).toMatchObject({ error: { code: 'NATIVE_STEER_UNSUPPORTED_INPUT' } });
+    expect(h.store.getRun(queued.id)).toMatchObject({ state: 'queued' });
+    expect(h.store.getRun(queued.id).native?.delivery).toBe('queued');
+    expect(h.native.steerRun).not.toHaveBeenCalled();
+  });
+
   it('marks an unaccepted deferred steer uncertain after confirmationMs even while the owner turn remains busy, and recovers if a late receipt arrives', async () => {
     const h = harness({ confirmationMs: 40 });
     // Submit the provider-accepted RPC steer first so its inputSentAt is guaranteed <= the deferred

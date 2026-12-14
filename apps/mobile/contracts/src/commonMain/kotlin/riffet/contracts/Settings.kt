@@ -309,6 +309,16 @@ data class NativeBackendProfileFields(
 )
 
 @Serializable
+data class NativeSteerCapabilities(
+    /** Which uploaded attachments can be carried on a steer message (`none`, `files`, `all`). */
+    val attachments: String? = null,
+    /** Whether `/skill` invocations can be carried on a steer message. */
+    val skills: Boolean? = null,
+    /** Maximum rendered character length accepted for a steer message. */
+    val maxChars: Int? = null,
+)
+
+@Serializable
 data class NativeBackendCapabilities(
     val backendId: NativeBackendId,
     val label: String,
@@ -337,6 +347,7 @@ data class NativeBackendCapabilities(
     /** A skill named mid-message is invoked, not only one that opens the message. */
     val inlineSkills: Boolean? = null,
     val supportsSteer: Boolean = false,
+    val steerCapabilities: NativeSteerCapabilities? = null,
     val supportsRecovery: Boolean? = null,
     val supportsTargetedStop: Boolean? = null,
     /** Gateway protocols a model source must serve to be offered; null from a server that predates it. */

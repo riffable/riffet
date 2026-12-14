@@ -145,7 +145,12 @@ export class AntigravityBackend implements AgentBackend {
         .then(available => available.available && 'version' in available && versionAtLeast(available.version, AGY_STEER_MIN_VERSION))
         .catch(() => false) };
     }
-    return { ...capabilities(), supportsSteer: await this.steerProbe.supported };
+    const supportsSteer = await this.steerProbe.supported;
+    return {
+      ...capabilities(),
+      supportsSteer,
+      ...(supportsSteer ? { steerCapabilities: { attachments: 'none' as const, skills: false, maxChars: 7000 } } : {}),
+    };
   }
 
   extensionLayout(profile: AgentProfile): AgentExtensionLayout {

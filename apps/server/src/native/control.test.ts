@@ -77,6 +77,47 @@ describe('buildSessionControlSnapshot', () => {
     expect(plain.inbox[0]!.actions).not.toContain('steer');
   });
 
+  it('omits steer from queued inbox actions when the queued message violates steerCapabilities', () => {
+    const held = { next: 'run-q', held: { reason: 'turn_running' as const } };
+    const runWith = (id: string, input: Partial<NonNullable<Run['native']>['input']>): Run => {
+      const base = queued(id);
+      return { ...base, prompt: input.text ?? base.prompt, native: { ...base.native!, input: { ...base.native!.input, ...input } } };
+    };
+    const claudeCaps = {
+      ...capable,
+      steerCapabilities: { attachments: 'files' as const, skills: false, maxChars: 6000 },
+      compactCommand: 'compact',
+    };
+    const cursorCaps = {
+      ...capable,
+      steerCapabilities: { attachments: 'none' as const, skills: false, maxChars: 6000 },
+    };
+    const codexCaps = {
+      ...capable,
+      steerCapabilities: { attachments: 'all' as const, skills: true },
+      compactCommand: 'compact',
+    };
+    const mimeById: Record<string, string> = { img1: 'image/png', txt1: 'text/plain' };
+    const actionsFor = (run: Run, capabilities: ControlSnapshotInput['capabilities']) =>
+      snap({ status: running, queue: held, runs: [run], capabilities, attachmentMime: id => mimeById[id] }).inbox[0]!.actions;
+
+    // Claude: blocks images, unknown attachment MIME, inline/leading /skill, and oversized text; allows non-image files.
+    expect(actionsFor(runWith('r1', { attachmentIds: ['img1'] }), claudeCaps)).not.toContain('steer');
+    expect(actionsFor(runWith('r2', { attachmentIds: ['unknown-id'] }), claudeCaps)).not.toContain('steer');
+    expect(actionsFor(runWith('r3', { attachmentIds: ['txt1'] }), claudeCaps)).toContain('steer');
+    expect(actionsFor(runWith('r4', { text: '请用 /review 检查代码' }), claudeCaps)).not.toContain('steer');
+    expect(actionsFor(runWith('r5', { text: 'a'.repeat(6001) }), claudeCaps)).not.toContain('steer');
+
+    // Cursor: blocks any attachment (even plain text) and /skill.
+    expect(actionsFor(runWith('r6', { attachmentIds: ['txt1'] }), cursorCaps)).not.toContain('steer');
+    expect(actionsFor(runWith('r7', { text: '/review' }), cursorCaps)).not.toContain('steer');
+    expect(actionsFor(runWith('r8', { text: 'focus on login' }), cursorCaps)).toContain('steer');
+
+    // Codex: allows images & skills, blocks CLI slash commands.
+    expect(actionsFor(runWith('r9', { attachmentIds: ['img1'], text: 'use /review here' }), codexCaps)).toContain('steer');
+    expect(actionsFor(runWith('r10', { text: '/compact' }), codexCaps)).not.toContain('steer');
+  });
+
   it('withholds send_now and steer while an unconfirmed delivery holds the queue', () => {
     const run = queued('run-q');
     const snapshot = snap({

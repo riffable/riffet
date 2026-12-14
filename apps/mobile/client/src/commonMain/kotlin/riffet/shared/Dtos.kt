@@ -88,6 +88,7 @@ data class NativeSteerInput(
     val attachments: List<AttachmentRef>? = null,
     val context: List<PromptContextReference>? = null,
     val references: List<riffet.contracts.SessionReferenceInput>? = null,
+    val agents: List<AgentMention>? = null,
 )
 
 @Serializable

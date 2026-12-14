@@ -1,5 +1,6 @@
 import type { NativeSteerSubmission } from './types.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
+import { steerInputRejectReason } from '../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendId,
   NativeContext, NativeInteraction, NativeJob, NativeInteractionResponse, NativeInteractionResult, NativeStopRequest, NativeWorkbenchEvent,
@@ -337,6 +338,51 @@ export class NativeBackendService {
   async supportsSteer(session: Session): Promise<boolean> {
     const { driver, profile } = await this.resolve(session);
     return Boolean(driver.steer && (await this.catalog.driverCapabilities(driver, profile)).supportsSteer);
+  }
+  async assertSteerInput(
+    session: Session,
+    input: NativeRunInput,
+    options: { sessionReferenceExcerptLengths?: readonly number[] } = {},
+  ): Promise<void> {
+    const { driver, profile } = await this.resolve(session);
+    const capabilities = await this.catalog.driverCapabilities(driver, profile);
+    if (!driver.steer || !capabilities.supportsSteer) {
+      throw new AppError('STEER_UNSUPPORTED', 'This backend does not support steering', 409);
+    }
+    const attachments: Array<{ mimeType?: string; path?: string }> = [];
+    if (input.attachmentIds.length && capabilities.steerCapabilities?.attachments === 'files') {
+      for (const id of input.attachmentIds) {
+        const meta = await this.options.workspace.readAttachmentMetadata(id);
+        attachments.push({ mimeType: meta.mimeType, path: meta.path });
+      }
+    } else if (input.attachmentIds.length) {
+      for (const _ of input.attachmentIds) attachments.push({});
+    }
+    const reason = steerInputRejectReason({
+      text: input.text,
+      attachments,
+      context: input.context,
+      ...(options.sessionReferenceExcerptLengths?.length
+        ? { sessionReferenceExcerptLengths: options.sessionReferenceExcerptLengths }
+        : input.references?.length ? { sessionReferenceCount: input.references.length } : {}),
+    }, capabilities);
+    if (!reason) return;
+    if (reason === 'too_long') {
+      const limit = capabilities.steerCapabilities?.maxChars;
+      throw new AppError('NATIVE_STEER_INPUT_TOO_LARGE', limit
+        ? `Steer message must fit within ${limit} characters including references`
+        : 'The steer message is too long; shorten it and try again', 400);
+    }
+    if (reason === 'image') {
+      throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Steering on this backend cannot carry images; send a new message instead', 400);
+    }
+    if (reason === 'attachment') {
+      throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Steering on this backend does not support attachments; send a new message instead', 400);
+    }
+    if (reason === 'skill' || reason === 'slash_command') {
+      throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Steering on this backend cannot invoke slash commands or skills; send a new message instead', 400);
+    }
+    throw new AppError('STEER_REJECTED', 'This message cannot be steered into the active turn; send it in the queue instead', 409);
   }
 
   async ensure(session: Session, options: NativeBackendOpenOptions = {}): Promise<NativeBackendOpenResult & { session: Session; terminal?: TerminalInfo }> {

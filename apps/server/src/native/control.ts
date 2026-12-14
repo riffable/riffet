@@ -1,5 +1,5 @@
 import type { ActiveTurnState, InboxAction, InboxEntry, SessionControlSnapshot } from '../../../../packages/contracts/src/control.js';
-import { standingOf, type NativeQueue, type NativeRunDetails, type NativeStatus, type Run, type Session } from '../../../../packages/contracts/src/index.js';
+import { canSteerInput, standingOf, type NativeBackendCapabilities, type NativeQueue, type NativeRunDetails, type NativeStatus, type Run, type Session } from '../../../../packages/contracts/src/index.js';
 import { lifecycleOf } from '../store/run-lifecycle.js';
 
 /**
@@ -15,7 +15,16 @@ export interface ControlSnapshotInput {
   blockage?: SessionControlSnapshot['blockage'];
   /** Active and reconcilable runs, plus any recent failure that may still need a decision. */
   runs: readonly Run[];
-  capabilities?: { supportsInterrupt?: boolean; supportsTargetedStop?: boolean; supportsSteer?: boolean };
+  capabilities?: {
+    supportsInterrupt?: boolean;
+    supportsTargetedStop?: boolean;
+    supportsSteer?: boolean;
+    steerCapabilities?: NativeBackendCapabilities['steerCapabilities'];
+    slashCommands?: NativeBackendCapabilities['slashCommands'];
+    compactCommand?: NativeBackendCapabilities['compactCommand'];
+  };
+  /** Synchronous lookup of cached attachment MIME types for queued steer eligibility. */
+  attachmentMime?: (id: string) => string | undefined;
   /** `NativeDispatcher.taken`: the queued run a worker has taken up and not moved on yet. */
   taken?: string;
   stops?: SessionControlSnapshot['stops'];
@@ -172,6 +181,22 @@ function canSendNow(active: ActiveTurnState | null, { status, queue, capabilitie
     && !(status.phase === 'attention' && status.requiredAction);
 }
 
+function canSteerQueuedRun(run: Run, input: ControlSnapshotInput): boolean {
+  const native = run.native;
+  if (!native) return false;
+  const { text, attachmentIds, context, references } = native.input;
+  const snapshots = native.contextSnapshots;
+  const needsMime = input.capabilities?.steerCapabilities?.attachments === 'files';
+  return canSteerInput({
+    text,
+    attachments: attachmentIds.map(id => (needsMime ? { mimeType: input.attachmentMime?.(id) } : {})),
+    context,
+    ...(snapshots?.length
+      ? { sessionReferenceExcerptLengths: snapshots.map(item => item.excerpt.length) }
+      : references?.length ? { sessionReferenceCount: references.length } : {}),
+  }, input.capabilities);
+}
+
 function actionsOf(run: Run, placement: InboxEntry['placement'], status: InboxEntry['status'], active: ActiveTurnState | null, input: ControlSnapshotInput): InboxAction[] {
   const archived = Boolean(input.session.archivedAt);
   const native = run.native!;
@@ -191,7 +216,7 @@ function actionsOf(run: Run, placement: InboxEntry['placement'], status: InboxEn
   }
   const actions: InboxAction[] = [];
   if (!archived && canSendNow(active, input)) actions.push('send_now');
-  if (!archived && active?.canSteer === true) actions.push('steer');
+  if (!archived && active?.canSteer === true && canSteerQueuedRun(run, input)) actions.push('steer');
   if (!archived && native.delivery === 'queued') actions.push('edit', 'cancel');
   return actions;
 }

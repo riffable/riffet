@@ -581,6 +581,7 @@ export class CursorBackend implements AgentBackend {
       supportsHistory: true, supportsModelSelection: true, supportsModeSelection: true,
       supportsPermissionSelection: true, supportsTerminal: true, requiresLiveTerminal: true, supportsPrewarm: true,
       supportsSteer: steers,
+      ...(steers ? { steerCapabilities: { attachments: 'none' as const, skills: false, maxChars: 6000 } } : {}),
       supportsSessionReferences: true,
       // Start without a positional prompt so a login or trust screen can hold the first message.
       // Only the ready composer may take the message after the dispatch fence.

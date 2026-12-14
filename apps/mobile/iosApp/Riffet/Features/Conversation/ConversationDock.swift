@@ -13,6 +13,7 @@ struct ConversationDock: View {
     let interaction: NativeInteraction?
     var openTerminal: (() -> Void)?
     let onSubmitted: (NativeInteractionResult, NativeInteraction) -> Void
+    var capabilities: NativeBackendCapabilities? = nil
     var supportsSteer = false
     var supportsTargetedStop = false
     var supportsSessionReferences = false
@@ -45,7 +46,7 @@ struct ConversationDock: View {
             }
             ForEach(shown, id: \.self) { card in
                 switch card {
-                case .queue: QueueDockCard(workbench: workbench, draft: draft, supportsSteer: supportsSteer, supportsTargetedStop: supportsTargetedStop)
+                case .queue: QueueDockCard(workbench: workbench, draft: draft, capabilities: capabilities, slash: slash.catalog(for: slashKey), supportsSteer: supportsSteer, supportsTargetedStop: supportsTargetedStop)
                 case .todos: TodosDockCard(entries: workbench.todos)
                 case .goal: if let goal = workbench.goal { GoalDockCard(goal: goal) }
                 case .question:
@@ -217,6 +218,8 @@ private struct QuestionDockCard: View {
 private struct QueueDockCard: View {
     let workbench: Workbench
     let draft: MessageDraft
+    var capabilities: NativeBackendCapabilities? = nil
+    var slash: NativeSlashCatalog? = nil
     var supportsSteer = false
     var supportsTargetedStop = false
     @State private var expanded = false
@@ -275,7 +278,10 @@ private struct QueueDockCard: View {
 
     private func queuedRun(_ run: Run, showLead: Bool) -> some View {
         let governed = workbench.control != nil
-        let showsSteer = governed ? allows("steer", run) : (supportsSteer && workbench.status?.activeTurn != nil)
+        let showsSteer = governed
+            ? allows("steer", run)
+            : (supportsSteer && workbench.status?.activeTurn != nil
+               && SteerRulesKt.canSteerQueuedRun(run: run, capabilities: capabilities, slash: slash))
         let showSendNow = governed ? allows("send_now", run) && workbench.control?.activeTurn?.canStop == true && supportsTargetedStop : supportsTargetedStop
         let showEdit = !governed || allows("edit", run)
         let showCancel = !governed || allows("cancel", run)

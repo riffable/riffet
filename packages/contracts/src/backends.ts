@@ -181,6 +181,14 @@ export interface NativeBackendProfileFields {
   /** Whether the profile editor exposes `disableAutoUpdate`. */
   disableAutoUpdate?: boolean;
 }
+export interface NativeSteerCapabilities {
+  /** Which uploaded attachments can be carried on a steer message (`none`, `files` = non-image files only, `all` = files + images). */
+  attachments?: 'none' | 'files' | 'all';
+  /** Whether `/skill` invocations can be carried on a steer message. CLI slash commands are never steered. */
+  skills?: boolean;
+  /** Maximum rendered character length accepted for a steer message (including materialized references). */
+  maxChars?: number;
+}
 export interface NativeBackendCapabilities {
   backendId: NativeBackendId;
   label: string;
@@ -195,6 +203,8 @@ export interface NativeBackendCapabilities {
   supportsInterrupt: boolean;
   /** Missing means unsupported; never fall back to interrupting or queuing. */
   supportsSteer?: boolean;
+  /** Input constraints for steering when `supportsSteer` is true. */
+  steerCapabilities?: NativeSteerCapabilities;
   supportsRecovery?: boolean;
   supportsTargetedStop?: boolean;
   supportsHistory: boolean;

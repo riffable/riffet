@@ -177,6 +177,15 @@ export interface ComposerProps {
   dockAttached?: boolean;
   /** The host routes the ordinary send action; this only describes its accessible label. */
   submitIntent?: 'queue' | 'steer';
+  /** Placeholder shown instead of `placeholder` while the live draft is eligible to steer. */
+  steerPlaceholder?: string;
+  /** Returns whether the live draft can steer the active turn; false hides the steer affordance and queues instead. */
+  canSteerDraft?: (draft: {
+    text: string;
+    attachments: readonly Attachment[];
+    pendingUploads: readonly PendingUpload[];
+    references: readonly PromptContextReference[];
+  }) => boolean;
   /** A durable draft update acknowledges a previously accepted creation request. */
   onSubmitPersisted?: (recover?: boolean) => void;
   /** Lets the host react to an unsent draft without receiving its contents. */

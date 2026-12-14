@@ -290,10 +290,6 @@ msgstr "Foreground processes"
 msgid "前台进程会立即退出，未保存的数据可能丢失。"
 msgstr "Foreground processes will exit immediately. Unsaved data may be lost."
 
-#: src/app/terminal/NativeSession.tsx
-msgid "加入队列"
-msgstr "Add to queue"
-
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "区分大小写"
 msgstr "Match case"
@@ -542,14 +538,6 @@ msgstr "Force stop this session?"
 #: src/app/terminal/TerminalProcessesDialog.tsx
 msgid "强制结束进程？"
 msgstr "Force stop processes?"
-
-#: src/app/terminal/NativeSession.tsx
-msgid "当前任务暂不接受补充"
-msgstr "The current task isn't accepting follow-ups"
-
-#: src/app/terminal/useNativeSendCommands.ts
-msgid "当前任务暂不接受补充，输入已保留"
-msgstr "The current task isn't accepting follow-ups. Your input was kept."
 
 #: src/app/terminal/ConversationQueries.tsx
 msgid "当前会话"

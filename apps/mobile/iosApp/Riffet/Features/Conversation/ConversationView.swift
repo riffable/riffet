@@ -963,6 +963,7 @@ struct ConversationView: View {
             ConversationDock(workbench: workbench, session: session, draft: draft, interaction: dockedInteraction,
                              openTerminal: supportsTerminal ? { openSessionTerminal(session) } : nil,
                              onSubmitted: interactionSubmitted,
+                             capabilities: catalog?.capabilities,
                              supportsSteer: catalog?.capabilities.supportsSteer == true,
                              supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true,
                              supportsSessionReferences: catalog?.capabilities.supportsSessionReferences == true,

@@ -34,7 +34,7 @@ import { holdDocked, HoldToTalkBar, HoldToTalkOverlay, type HoldEnd, type HoldSe
 import { clipboardFiles } from './image-upload';
 import type { SlashCommand } from './model';
 import { ModelPicker } from './ModelPicker';
-import { splitQuotes } from './quotes';
+import { joinQuotes, splitQuotes } from './quotes';
 import { useComposerQuotes } from './composerQuotes';
 import { useSwitchSettling } from './sessionFrame';
 import { useHeld } from './sessionLayout';
@@ -350,7 +350,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const heldFeedback = useHeld(props.feedback);
   const minimumHeight = variant === 'hero' ? 76 : compact ? 44 : 52;
   const maximumHeight = props.embedded ? 120 : variant === 'hero' ? 320 : 240;
-  const composerPlaceholder = readOnly ? t`未加密连接，只能查看` : props.placeholder ?? t`输入消息…`;
+  const effectiveSubmitIntent = props.submitIntent === 'steer' && (!props.canSteerDraft || props.canSteerDraft({
+    text: joinQuotes(quotes, text),
+    attachments,
+    pendingUploads,
+    references: visibleReferences,
+  })) ? 'steer' : 'queue';
+  const composerPlaceholder = readOnly ? t`未加密连接，只能查看`
+    : (effectiveSubmitIntent === 'steer' && props.steerPlaceholder ? props.steerPlaceholder : props.placeholder) ?? t`输入消息…`;
   useComposerAutosize({
     textareaRef,
     text,
@@ -933,7 +940,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   submitting={submitting}
                   canSubmit={canSubmit}
                   scheduledAt={scheduledAt}
-                  submitIntent={props.submitIntent}
+                  submitIntent={effectiveSubmitIntent}
                   keyBehavior={keyBehavior}
                   serverOffline={serverOffline}
                   actionDisabledReason={server.actionDisabledReason}

@@ -49,11 +49,25 @@ struct ConversationComposer: View {
     private var busy: Bool { workbench.sendState.sending || workbench.sendState.interrupting }
     private var submission: SlashSubmission { slashSubmission(text: draft.text, catalog: slash, capabilities: catalog?.capabilities) }
     private var canSteerNow: Bool {
-        (workbench.control?.activeTurn?.canSteer ?? true) && !configSwitching && workbench.status?.profilePending?.boolValue != true
+        SteerRulesKt.canSteerTurn(
+            control: workbench.control,
+            status: workbench.status,
+            capabilities: catalog?.capabilities,
+            configSwitching: configSwitching,
+            uncertain: !workbench.uncertain.isEmpty
+        )
     }
-    private var wantsSteer: Bool { workbench.store.prefersSteerWhileRunning() && submission == .message }
-    private var defaultSendSteers: Bool { wantsSteer && canSteerNow }
-    private var steerUnavailable: Bool { wantsSteer && !canSteerNow && workbench.control?.activeTurn != nil }
+    private var draftSteerable: Bool {
+        SteerRulesKt.canSteerDraft(
+            text: draft.text,
+            attachments: draft.attachments,
+            pendingAttachmentMimes: draft.pendingFiles.map(\.mimeType),
+            references: draft.references,
+            capabilities: catalog?.capabilities,
+            slash: slash
+        )
+    }
+    private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() && canSteerNow && draftSteerable }
     private var sendLabel: String { defaultSendSteers ? String(localized: "补充到当前任务", bundle: .riffet) : workbench.working ? String(localized: "加入发送队列", bundle: .riffet) : String(localized: "发送消息", bundle: .riffet) }
     private var modelName: String { NativeConfigurationSummary.shortModel(catalog: catalog, selection: session.model) }
     /// How full the context window is, once the agent has reported it for this session.
@@ -294,17 +308,6 @@ struct ConversationComposer: View {
     }
     @ViewBuilder private var feedback: some View {
         if let error = draft.error ?? workbench.sendState.error { RiffetNotice(kind: .error, message: error, boxed: true) }
-        if steerUnavailable && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && acceptsMessages && !configSwitching {
-            HStack(spacing: RiffetMetrics.floatingGap) {
-                Text("当前步骤暂不支持中途补充", bundle: .riffet).riffetFont(.caption).foregroundStyle(palette.fg2).lineLimit(1)
-                Spacer(minLength: 4)
-                Button { send(interrupt: false, enqueue: true) } label: {
-                    Text("加入队列", bundle: .riffet).riffetFont(.caption, weight: .medium).foregroundStyle(palette.accent)
-                }.buttonStyle(.plain)
-            }
-            .padding(.horizontal, RiffetMetrics.groupInset).padding(.vertical, RiffetMetrics.floatingGap)
-            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius, style: .continuous))
-        }
         // Uncertain delivery clears with the receipt.
     }
     @ViewBuilder private var attachmentChips: some View {
@@ -361,7 +364,7 @@ struct ConversationComposer: View {
             return
         }
         draft.error = nil
-        let queue = enqueue || steerUnavailable || (!interrupt && action != .message)
+        let queue = enqueue || (!interrupt && (!defaultSendSteers || action != .message))
         let text = draft.text, attachments = draft.attachments, references = draft.references, revision = draft.textRevision
         draft.save()
         let mentioned = draft.liveMentions()

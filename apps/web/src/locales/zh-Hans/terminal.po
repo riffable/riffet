@@ -290,10 +290,6 @@ msgstr "前台进程"
 msgid "前台进程会立即退出，未保存的数据可能丢失。"
 msgstr "前台进程会立即退出，未保存的数据可能丢失。"
 
-#: src/app/terminal/NativeSession.tsx
-msgid "加入队列"
-msgstr "加入队列"
-
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "区分大小写"
 msgstr "区分大小写"
@@ -542,14 +538,6 @@ msgstr "强制结束会话？"
 #: src/app/terminal/TerminalProcessesDialog.tsx
 msgid "强制结束进程？"
 msgstr "强制结束进程？"
-
-#: src/app/terminal/NativeSession.tsx
-msgid "当前任务暂不接受补充"
-msgstr "当前任务暂不接受补充"
-
-#: src/app/terminal/useNativeSendCommands.ts
-msgid "当前任务暂不接受补充，输入已保留"
-msgstr "当前任务暂不接受补充，输入已保留"
 
 #: src/app/terminal/ConversationQueries.tsx
 msgid "当前会话"

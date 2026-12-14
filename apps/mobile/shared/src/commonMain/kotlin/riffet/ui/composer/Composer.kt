@@ -383,10 +383,16 @@ fun Composer(
     val noDictation = remember { MutableStateFlow(DictationState()) }
     val dictationState by (dictation?.state ?: noDictation).collectAsState()
 
-    val canSteerNow = control?.activeTurn?.canSteer != false && !configSwitching && status?.profilePending != true
-    val wantsSteer = store.prefersSteerWhileRunning() && slashSubmission(text, slash, capabilities) == SlashSubmission.MESSAGE
-    val steer = wantsSteer && canSteerNow
-    val steerUnavailable = wantsSteer && !canSteerNow && control?.activeTurn != null
+    val canSteerNow = canSteerTurn(control, status, capabilities, configSwitching, uncertain.isNotEmpty())
+    val draftSteerable = canSteerDraft(
+        text = text,
+        attachments = attachments,
+        pendingAttachmentMimes = if (uploading) listOf("") else emptyList(),
+        references = references,
+        capabilities = capabilities,
+        slash = slash,
+    )
+    val steer = store.prefersSteerWhileRunning() && canSteerNow && draftSteerable
     fun submit(enqueue: Boolean = false) {
         val prompt = text.trim()
         if (prompt.isEmpty() || uploading || !connected || configSwitching || awaitingSubmission) return
@@ -411,7 +417,7 @@ fun Composer(
             localError = { stringResource(Res.string.composer_chat_attachment_limit) }
             return
         }
-        val queue = enqueue || steerUnavailable || submission != SlashSubmission.MESSAGE
+        val queue = enqueue || !steer || submission != SlashSubmission.MESSAGE
         localError = null
         store.clearComposerMessages()
         onSubmit()
@@ -482,37 +488,13 @@ fun Composer(
                 }) else null,
                 steerEnabled = if (governed) turnCanSteer && connection is RiffetConnectionState.Live && uncertain.isEmpty()
                     else connection is RiffetConnectionState.Live && status?.phase == riffet.contracts.NativeStatusPhase.BUSY && status?.interaction == null && uncertain.isEmpty(),
+                canSteerRun = { run -> canSteerQueuedRun(run, capabilities, slash) },
                 onEdit = { run -> scope.launch { restore(run, prepend = true) } },
                 onCancel = { run -> scope.launch { store.cancelRun(run) } },
             )
         }
 
         // A terminal holding the conversation is its only writer: the bar takes the card's place.
-        if (steerUnavailable && text.isNotBlank() && connected && !configSwitching) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .besideTabDock()
-                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                    .background(LocalRiffetSurfaces.current.card)
-                    .padding(horizontal = metrics.controlInset, vertical = metrics.controlInset / 3),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
-            ) {
-                Text(
-                    text = stringResource(Res.string.composer_steer_unavailable),
-                    style = typography.caption,
-                    color = colors.fg2,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                riffet.ui.design.RiffetTextButton(onClick = { submit(enqueue = true) }) {
-                    Text(stringResource(Res.string.composer_queue_instead), style = typography.caption)
-                }
-            }
-        }
-
         if (session.terminalHold != null) TerminalHoldBar(store = store, sessionId = session.id, modifier = Modifier.besideTabDock()) else ComposerCard(
             modifier = Modifier.besideTabDock(),
             text = text,
@@ -1488,6 +1470,7 @@ private fun QueueSection(
     onSendNow: (Run) -> Unit,
     onSteer: ((Run) -> Unit)? = null,
     steerEnabled: Boolean = false,
+    canSteerRun: (Run) -> Boolean = { true },
     onEdit: (Run) -> Unit,
     onCancel: (Run) -> Unit,
 ) {
@@ -1509,6 +1492,7 @@ private fun QueueSection(
                 onSendNow = onSendNow,
                 onSteer = onSteer,
                 steerEnabled = steerEnabled,
+                canSteerRun = canSteerRun,
                 onEdit = onEdit,
                 onRemove = onCancel,
             )
@@ -1620,6 +1604,7 @@ private fun QueueDock(
     onSendNow: (Run) -> Unit,
     onSteer: ((Run) -> Unit)? = null,
     steerEnabled: Boolean = false,
+    canSteerRun: (Run) -> Boolean = { true },
     onEdit: (Run) -> Unit,
     onRemove: (Run) -> Unit,
 ) {
@@ -1679,14 +1664,15 @@ private fun QueueDock(
                     val actions = control?.let { queuedActions(it, run.id, run.commandId) }
                     // Without a snapshot the row still offers steer or send-now from local rules.
                     // With one, a missing action is not shown: a direct send never grows "停止并发送".
-                    val showSteer = actions?.contains("steer") ?: (onSteer != null && running && steerEnabled)
+                    val fallbackSteer = onSteer != null && canSteerRun(run)
+                    val showSteer = actions?.contains("steer") ?: (fallbackSteer && running && steerEnabled)
                     val canStopTurn = actions != null && control.activeTurn?.canStop == true
                     val allowSendNow = canSendNow && (if (actions != null) "send_now" in actions && canStopTurn else true)
                     val showSendNow = if (actions != null) allowSendNow else canSendNow && !showSteer
                     val showEdit = actions?.contains("edit") ?: true
                     val showCancel = actions?.contains("cancel") ?: true
                     val menuSend = showSteer && allowSendNow
-                    val menuSteer = !showSteer && (actions?.contains("steer") ?: (onSteer != null))
+                    val menuSteer = !showSteer && (actions?.contains("steer") ?: fallbackSteer)
                     val showMenu = menuSend || menuSteer || showEdit || showCancel
                     var menuOpen by remember(run.id) { mutableStateOf(false) }
                     Row(

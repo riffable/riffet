@@ -56,6 +56,7 @@ export type * from './git.js';
 export type * from './orchestration.js';
 export * from './backends.js';
 export type { NativeBackendProfileFields } from './backends.js';
+export * from './steer.js';
 export * from './settings.js';
 export * from './webhooks.js';
 export * from './title-rules.js';

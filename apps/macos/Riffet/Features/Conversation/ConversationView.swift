@@ -57,8 +57,27 @@ struct ConversationView: View {
     /// The provider this conversation ran on is gone: readable and handable-off, never sendable.
     private var providerMissing: Bool { workbench.providerMissing(for: session) }
     private var defaultSendSteers: Bool {
-        workbench.store.prefersSteerWhileRunning()
-            && slashSubmission(text: composer.text, catalog: slash, capabilities: catalog?.capabilities) == .message
+        guard workbench.store.prefersSteerWhileRunning() else { return false }
+        let canSteerNow = SteerRulesKt.canSteerTurn(
+            control: workbench.control,
+            status: workbench.status,
+            capabilities: catalog?.capabilities,
+            configSwitching: false,
+            uncertain: !workbench.uncertain.isEmpty
+        )
+        guard canSteerNow else { return false }
+        let pendingMimes = composer.items.compactMap { item -> String? in
+            if case .uploaded = item.state { return nil }
+            return item.file.mimeType
+        }
+        return SteerRulesKt.canSteerDraft(
+            text: composer.text,
+            attachments: composer.uploaded,
+            pendingAttachmentMimes: pendingMimes,
+            references: workbench.references,
+            capabilities: catalog?.capabilities,
+            slash: slash
+        )
     }
     private var feedbackScope: String { "\(workbench.baseURL.absoluteString)|\(session.projectId)|\(session.id)" }
     private var feedbackActive: Bool { workbench.assembledSession == session.id && visualization == nil && subagents.isEmpty && nativeNoticeDetail == nil }
@@ -314,7 +333,7 @@ struct ConversationView: View {
                 .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
             }
             if !workbench.showsCanvas { blockageNotice(state) }
-            ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: fullscreen, planInAside: asideShown)
+            ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, capabilities: catalog?.capabilities, slash: slash, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: fullscreen, planInAside: asideShown)
             FeedbackRegion(value: workbench.configurationError ?? workbench.recoveryError?.text, active: feedbackActive) { error, live in
                 HStack {
                     Text(error).font(.riffet(size: S(12))).foregroundStyle(live ? palette.danger : palette.fg3)
@@ -743,7 +762,7 @@ struct ConversationView: View {
         guard destination != .reject else { return }
         // Before the message lands: once it does, the latest turn is the one being sent.
         TranscriptController.followSent(in: session.id)
-        let queue = enqueue || (!interrupt && destination != .message)
+        let queue = enqueue || (!interrupt && (!defaultSendSteers || destination != .message))
         if await workbench.send(text, attachments: submission.attachments, interrupt: interrupt, enqueue: queue, onStored: {
             composer.clear(sent: submission)
             composer.flushDraft()
@@ -1136,6 +1155,8 @@ struct ComposerDocks: View {
     let workbench: Workbench
     let composer: ComposerModel
     let sessionId: String
+    var capabilities: NativeBackendCapabilities? = nil
+    var slash: NativeSlashCatalog? = nil
     var supportsSteer = false
     var supportsTargetedStop = false
     var recoveryOnly = false
@@ -1180,7 +1201,10 @@ struct ComposerDocks: View {
                 // A send still submitting has no run on the server to act on yet.
                 let blocked = workbench.sendState.interrupting || workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control)
                 let governed = workbench.control != nil
-                let showSteer = governed ? allows("steer", on: run) : (supportsSteer && workbench.status?.activeTurn != nil)
+                let showSteer = governed
+                    ? allows("steer", on: run)
+                    : (supportsSteer && workbench.status?.activeTurn != nil
+                       && SteerRulesKt.canSteerQueuedRun(run: run, capabilities: capabilities, slash: slash))
                 let showSendNow = governed ? allows("send_now", on: run) && workbench.control?.activeTurn?.canStop == true && supportsTargetedStop : supportsTargetedStop
                 let showEdit = !governed || allows("edit", on: run)
                 let showCancel = !governed || allows("cancel", on: run)

@@ -3,7 +3,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
 import { IconChevronDown, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, SESSION_BLOCKAGE_REASON, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
+import { canSteerInput, DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, SESSION_BLOCKAGE_REASON, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
 import { FeedbackNotice, FeedbackNotices } from '@/components/ui/feedback-notice';
@@ -11,7 +11,7 @@ import { Collapse } from '@/components/ui/collapse';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
 import { ResizeHandle } from '@/components/ui/resize-handle';
-import type { ForkSessionResult, PromptContextReference } from '@/lib/api';
+import { isFileReference, isSessionReference, type ForkSessionResult, type PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { confirmDialog } from '@/lib/dialogs';
@@ -470,8 +470,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const runActionPending = useCallback((run: Run) => archived || native.sending || native.interrupting || (runStatusIn(run, 'queued') && native.hasUnknownSubmission) || native.runActionIds.has(run.id), [archived, native.sending, native.interrupting, native.hasUnknownSubmission, native.runActionIds]);
   const acceptedRunPreparing = native.runs.some((run) => isInFlight(run));
   const starting = reopening || (!silentConfigBoot && phase === 'starting') || (!connectionNotice && phase === 'offline' && (session.state === 'starting' || acceptedRunPreparing));
-  const [queueOverride, setQueueOverride] = useState('');
-  const runningTargetKey = `${session.id}:${native.status.activeTurn?.turnId ?? ''}`;
   const preferredSubmitIntent = composerRunningIntent(runningBehavior, {
     running: busy,
     supportsSteer: native.control ? native.control.activeTurn?.canSteer : backendCapabilities?.supportsSteer,
@@ -480,10 +478,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     blocked: Boolean(interaction) || archived || starting || switchingConfig || switchingModel,
     uncertain: native.hasUncertainSubmission,
   });
-  const submitIntent = session.configPending || waitingForConfig || queueOverride === runningTargetKey ? 'queue' : preferredSubmitIntent;
-  const steerUnavailable = submitIntent === 'steer' && (native.control
-    ? !native.control.activeTurn?.canSteer || native.hasUncertainSubmission || Boolean(interaction)
-    : !backendCapabilities?.supportsSteer || !native.status.activeTurn || native.hasUncertainSubmission || Boolean(interaction));
+  const canSteerNow = !session.configPending && !waitingForConfig && !switchingConfig && !switchingModel
+    && !native.hasUncertainSubmission && !interaction
+    && (native.control
+      ? Boolean(native.control.activeTurn?.canSteer)
+      : Boolean(backendCapabilities?.supportsSteer && native.status.activeTurn));
+  const submitIntent = preferredSubmitIntent === 'steer' && canSteerNow ? 'steer' : 'queue';
   // Why the model/permission controls are unavailable, so the mobile sheet can answer a tap with a
   // reason instead of the dead button that also dropped the keyboard (see `pickerBlockReason`).
   // What is left that truly blocks a switch: an archived conversation and a request already in
@@ -541,7 +541,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   latest.current = { switchNativeView };
   const switchView = useCallback(() => latest.current.switchNativeView(), []);
   const { provider, stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
-    session, sessionId: session.id, native, submitIntent, steerUnavailable, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
+    session, sessionId: session.id, native, submitIntent, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
     retryBlocked: archived || held || working || starting || Boolean(sendingInitial) || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, onError,
     roomSend: roomEnabled && !archived && !held ? room.send : undefined,
@@ -655,11 +655,19 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     ? native.control.activeTurn?.canStop || backgroundCount > 0 && backendCapabilities?.supportsInterrupt
     : backendCapabilities?.supportsInterrupt;
 
+  const resolveConversationCommand = conversationCommands.resolve;
+  const canSteerDraft = useCallback<NonNullable<ComposerProps['canSteerDraft']>>(({ text, attachments, pendingUploads, references: draftRefs }) => canSteerInput({
+    // Keep the steer placeholder on an empty draft until an unsupported attachment or reference is added.
+    text: text.trim() ? text : 'x',
+    attachments,
+    pendingAttachmentMimes: pendingUploads.map((item) => (item.image ? 'image/*' : 'application/octet-stream')),
+    context: draftRefs.filter(isFileReference).map(({ path, line }) => ({ path, ...(line !== undefined ? { line } : {}) })),
+    sessionReferenceCount: draftRefs.filter(isSessionReference).length,
+    isSlashCommand: Boolean(text.trim() && (provider.result(text) || resolveConversationCommand(text))),
+  }, backendCapabilities), [backendCapabilities, provider, resolveConversationCommand]);
+
   /** What the chat view's composer and the one a session view draws in place both take: one draft, one way of sending. */
   const composerProps: ComposerProps = {
-    feedback: steerUnavailable ? <>
-        {steerUnavailable && <div className="flex items-center gap-3 px-1 text-xs text-fg-3"><span><Trans>当前任务暂不接受补充</Trans></span><button type="button" className="underline underline-offset-2" onClick={() => setQueueOverride(runningTargetKey)}><Trans>加入队列</Trans></button></div>}
-    </> : undefined,
     projectId: session.projectId,
     serverObjectId: session.id,
     serverOffline: transportOffline,
@@ -671,7 +679,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     mobileSettingsLabel: fallbackActualLabel ?? cleanLabel(catalog.find((item) => item.value === selection.model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
     disabled: archived,
     submitDisabled,
-    placeholder: archived ? t`会话已归档` : busy ? submitIntent === 'steer' ? t`补充当前任务…` : t`输入下一条消息…` : t`输入消息…`,
+    placeholder: archived ? t`会话已归档` : busy ? t`输入下一条消息…` : t`输入消息…`,
+    steerPlaceholder: !archived && busy ? t`补充当前任务…` : undefined,
+    canSteerDraft,
     pickersDisabled: pickersBlocked,
     ...(pickerBlocked ? { pickersBlockedReason: pickerBlocked } : {}),
     toolbar: approvalPicker,

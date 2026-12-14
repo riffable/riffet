@@ -32,6 +32,7 @@ export async function capabilitiesOf(ctx: AvailabilityContext, profile: NativeBa
     supportsInterrupt: true,
     // Both flavors require a verified version and uniquely attributable native input receipts.
     supportsSteer,
+    ...(supportsSteer ? { steerCapabilities: { attachments: 'all' as const, skills: true } } : {}),
     supportsHistory: true,
     supportsModelSelection: true,
     supportsModeSelection: modes.length > 0,
