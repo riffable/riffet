@@ -773,7 +773,7 @@ export async function createApp(options: AppOptions = {}) {
   registerWebhookRoutes(app,deps);
   registerThemeRoutes(app,deps);
   registerExtensionRoutes(app,deps);
-  registerPluginRoutes(app,deps);
+  registerPluginRoutes(app,deps,cacheRegistry);
   registerDictationRoutes(app,deps);
   registerTaskRoutes(app,deps);
   registerCommandRoutes(app,deps);

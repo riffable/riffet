@@ -19,7 +19,7 @@ import type {
   NativeSlashCatalog, ApprovalMode, AppSettings, AppSettingsUpdate, AuxiliaryModelOption, AuxiliaryModelPurpose, AuxiliaryModelRef,
   HandoffDraft, DiscussionCreateRequest, Attachment, AttemptComparison, AttemptGroup, BranchInfo, Checkpoint, CheckpointChange, ConfigFile,
   FileEntry, FilePreview, FileVersion, FileDeletion, FolderFavorite, FolderFavoritesResponse, PluginDefaultsUpdate, PluginDescriptor,
-  PluginsResponse, PluginMarketList, PluginUpdate, GitCommitDetail, GitDiff, GitDiscardResult, GitLineChange, GitLog, GitRefs, GitStatus,
+  PluginsResponse, PluginMarketList, PluginUpdatesResponse, PluginUpdate, GitCommitDetail, GitDiff, GitDiscardResult, GitLineChange, GitLog, GitRefs, GitStatus,
   LaunchTarget, Mark, MarkCreateRequest, MarkFacets, MarkListPage, MarkListQuery, MarkLocation, MarkPrompt, MarkUpdateRequest, MergeResult,
   MachineReport, ModelInfo, NativeBackendId, ServiceMonitorSnapshot, StorageReport, StatsDashboard, StatsGranularity, StatsLatency,
   StatsRunsPage, StatsSeries, StatsSeriesMetric, StatsSplit, AuxiliaryInspectResponse, ModelLeaderboardCategory, ModelLeaderboardResponse,
@@ -603,7 +603,8 @@ export const api = {
     return request<PluginDescriptor>('/api/integrations/install', { method: 'POST', body });
   },
   /** The plugin index as the server reads it (docs/PLUGINS.md「插件市场」); `refresh` skips its cache. */
-  marketPlugins: (refresh = false) => request<PluginMarketList>(`/api/integrations/market${refresh ? '?refresh=1' : ''}`),
+  pluginUpdates: (signal?: AbortSignal) => request<PluginUpdatesResponse>('/api/integrations/updates', { signal }),
+  marketPlugins: (refresh = false, signal?: AbortSignal) => request<PluginMarketList>(`/api/integrations/market${refresh ? '?refresh=1' : ''}`, { signal }),
   installMarketPlugin: (source: string, id: string, version: string, grant: string[], trusted = false) =>
     request<PluginDescriptor>('/api/integrations/install', json('POST', { market: { source, id, version }, grant, ...(trusted ? { trusted: true } : {}) })),
   addPluginSource: (url: string) => request<PluginMarketList>('/api/integrations/sources', json('POST', { url })),

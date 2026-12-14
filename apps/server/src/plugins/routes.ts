@@ -1,15 +1,17 @@
 import { createReadStream } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { PluginDescriptor, PluginMarketList, PluginsResponse } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { clientKinds } from './page.js';
 import { clientCapabilities, descriptorsForClient, pageKinds, pageSubpages } from './client-capabilities.js';
 import { localRequest } from '../auth.js';
+import type { ServerCacheRegistry } from '../memory/cache-registry.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { MAX_ARCHIVE_BYTES } from '../plugins-host/archive.js';
 import { parseMultipart } from '../plugins-host/multipart.js';
-import { addMarketSource, checkMarketReference, downloadMarketPackage, installedPackages, listMarket, marketOffer, marketRecord, marketSources, removeMarketSource, resolveMarketPackage, setMarketSourceEnabled, type MarketOptions } from '../plugins-host/market.js';
+import { PluginUpdateChecks } from './update-check.js';
+import { addMarketSource, checkMarketReference, downloadMarketPackage, marketOffer, marketRecord, marketSources, removeMarketSource, resolveMarketPackage, setMarketSourceEnabled } from '../plugins-host/market.js';
 
 const onServiceMachine = (request: FastifyRequest) => localRequest(request);
 
@@ -24,7 +26,7 @@ function grantOf(text: string): string[] {
 }
 
 /** Built-in plugins (docs/PLUGIN_ARCHITECTURE.md). Device codes stay in the registry; clients only see a flow id. */
-export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps, 'plugins'> & Partial<Pick<RouteDeps, 'store' | 'auth' | 'clientAccess'>>): void {
+export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps, 'plugins'> & Partial<Pick<RouteDeps, 'store' | 'auth' | 'clientAccess'>>, caches?: ServerCacheRegistry): void {
   const { plugins } = deps;
   if (deps.store && deps.auth) registerChannelRoute(app, plugins, deps.store, deps.auth);
   const install = async (request: FastifyRequest, input: Parameters<typeof plugins.install>[0], details: Record<string, unknown> = {}) => {
@@ -40,14 +42,16 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   const list = async (request: FastifyRequest): Promise<PluginsResponse> => ({ integrations: descriptorsForClient(await plugins.descriptors(), clientCapabilities(request.headers, request.query)), recovery: plugins.store.recovery() });
   // The write endpoints answer with the changed plugin(s), as `list` does: filtered for the client that named its capabilities.
   const forClient = (request: FastifyRequest, items: PluginDescriptor[]): PluginDescriptor[] => descriptorsForClient(items, clientCapabilities(request.headers, request.query));
-  // The sources to read and what is installed from them, as of now. A built-in or development plugin holds its id too, from no source.
-  const marketOptions = async (fresh = false): Promise<MarketOptions> => ({
-    sources: marketSources(plugins.store), ports: plugins.serverPorts(), fresh,
-    installed: installedPackages((await plugins.descriptors()).map(item => item.source === 'installed' && item.installed
-      ? { id: item.id, selected: item.installed.selected, versions: item.installed.versions }
-      : { id: item.id, selected: item.version ?? '', versions: [{ version: item.version ?? '', source: item.source ?? 'builtin' }] })),
+  const marketOptions = () => ({
+    sources: marketSources(plugins.store), ports: plugins.serverPorts(), installed: plugins.marketPackages(),
   });
-  const marketList = async (request: FastifyRequest, fresh = false): Promise<PluginMarketList> => ({ ...await listMarket(await marketOptions(fresh)), trustedAllowed: onServiceMachine(request) });
+  const checks = new PluginUpdateChecks(join(plugins.packages.root, 'update-check.json'), marketOptions);
+  const unregister = caches?.register(checks);
+  app.addHook('onClose', async () => { unregister?.(); checks.close(); });
+  const marketList = async (request: FastifyRequest, fresh = false): Promise<PluginMarketList> => ({
+    ...await checks.list(fresh ? 'refresh' : 'browse'), trustedAllowed: onServiceMachine(request),
+  });
+  app.get('/api/integrations/updates', () => checks.check());
   // The last evaluation: only `refresh` detects again.
   app.get('/api/integrations', list);
   app.post<{ Body: { enabled?: unknown } }>('/api/integrations/recovery', async request => {
@@ -87,7 +91,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   // The plugin indexes (docs/PLUGINS.md「插件市场」): what can be installed from them, and one release before installing it.
   app.get<{ Querystring: { refresh?: string } }>('/api/integrations/market', async (request): Promise<PluginMarketList> => marketList(request, request.query.refresh === '1'));
   app.get<{ Params: { id: string }; Querystring: { version?: string; source?: string } }>('/api/integrations/market/:id', async request => {
-    const found = await resolveMarketPackage(checkMarketReference({ id: request.params.id, version: request.query.version || undefined, source: request.query.source || undefined }), await marketOptions());
+    const found = await resolveMarketPackage(checkMarketReference({ id: request.params.id, version: request.query.version || undefined, source: request.query.source || undefined }), marketOptions());
     return { ...marketOffer(found), ...(found.trustedRequired ? { trustedAllowed: onServiceMachine(request) } : {}) };
   });
   // Any signed-in client may manage sources: adding one decides what can be found, and every install still needs its grant.
@@ -143,7 +147,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
       if (market !== undefined) {
         const reference = checkMarketReference(market);
         if (trusted === true && !onServiceMachine(request)) throw new AppError('PLUGIN_TRUST_LOCAL_ONLY', 'Trusted installation is only available directly on the service machine', 403);
-        const options = await marketOptions();
+        const options = marketOptions();
         const found = await resolveMarketPackage(reference, options);
         const archive = await downloadMarketPackage(found, { ports: options.ports });
         return install(request, { input: { archive }, source: marketRecord(found), grant, expected: found, ...(trusted === true ? { trusted: true } : {}) }, { sourceId: found.sourceId });

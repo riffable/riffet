@@ -1,4 +1,5 @@
-import { AGENT_ICON_ROUTE, isPluginAgentId, resolveLocalizedText, type CommandRunRequest, type PluginAction, type PluginDescriptor, type LocalizedText, type ModelSourceDescriptor, type NativeBackendId, type PluginCommandResult } from '@contracts';
+import { useMemo } from 'react';
+import { AGENT_ICON_ROUTE, PLUGIN_SOURCE_BUILTIN, type PluginUpdatesResponse, isPluginAgentId, resolveLocalizedText, type CommandRunRequest, type PluginAction, type PluginDescriptor, type LocalizedText, type ModelSourceDescriptor, type NativeBackendId, type PluginCommandResult } from '@contracts';
 import { i18n } from '@lingui/core';
 import { api, HttpError, readSseStream, request, requestResponse } from './api';
 import { registerCache } from './cache-registry';
@@ -34,13 +35,63 @@ function readCache(): PluginDescriptor[] | undefined {
 }
 
 /** The list is a server-wide fact, but a sign-out takes it with the rest of what this browser kept. */
-export function clearCachedPlugins(): void { generation += 1; loading = undefined; preloadedAgentIcons.clear(); store.set({ list: undefined, recovery: false }); writeStored(cacheKey(), undefined); }
+export function clearCachedPlugins(): void {
+  generation += 1;
+  loading = undefined;
+  initialRead?.abort();
+  initialRead = undefined;
+  preloadedAgentIcons.clear();
+  store.set({ list: undefined, recovery: false, updates: undefined });
+  writeStored(cacheKey(), undefined);
+}
 
-const store = createStore<{ list?: PluginDescriptor[]; recovery: boolean }>({ list: readCache(), recovery: false });
+const store = createStore<{ list?: PluginDescriptor[]; recovery: boolean; updates?: PluginUpdatesResponse['updates'] }>({ list: readCache(), recovery: false });
 export const usePluginRecovery = () => useStore(store, value => value.recovery);
 let loading: Promise<PluginDescriptor[]> | undefined;
 let reread = false;
 let generation = 0;
+let initialRead: AbortController | undefined;
+
+/** The old market:<id>@<version> format denotes the built-in source. A local upload has no source. */
+export function pluginMarketSource(plugin: PluginDescriptor): string | undefined {
+  if (plugin.source !== 'installed') return;
+  const record = plugin.installed?.versions.find(version => version.selected)?.source;
+  const match = record?.match(/^market:(?:([^/@]+)\/)?[^/]+@/);
+  return match ? match[1] ?? PLUGIN_SOURCE_BUILTIN : undefined;
+}
+
+/** Revalidate once per sign-in. Neither the first frame nor the list of active views waits for a market read. */
+export function revalidatePlugins(): void {
+  if (initialRead) return;
+  const request = initialRead = new AbortController();
+  void loadPlugins().then(list => {
+    if (request.signal.aborted || store.get().updates || !list.some(pluginMarketSource)) return;
+    void api.pluginUpdates(request.signal).then(({ updates }) => {
+      if (!request.signal.aborted) store.set({ updates });
+    }).catch(() => undefined);
+  }, () => { if (request === initialRead) initialRead = undefined; });
+}
+
+/** A page read or a source change supersedes the automatic check, even if the latter finishes last. */
+export function setPluginUpdates(updates: PluginUpdatesResponse['updates']): void {
+  initialRead?.abort();
+  store.set({ updates });
+}
+
+/** A summary describes one installed version at one source. It never supplies an install grant. */
+export function usePluginUpdateIds(): ReadonlySet<string> {
+  const list = usePlugins();
+  const updates = useStore(store, value => value.updates);
+  return useMemo(() => {
+    const byId = new Map(updates?.map(update => [update.id, update]));
+    const ids = new Set<string>();
+    for (const plugin of list ?? []) {
+      const update = byId.get(plugin.id);
+      if (update && plugin.installed?.selected === update.installedVersion && pluginMarketSource(plugin) === update.sourceId) ids.add(plugin.id);
+    }
+    return ids;
+  }, [list, updates]);
+}
 
 // perf-rules: allow bounded at 64 entries and cleared on sign-out in clearCachedPlugins
 const preloadedAgentIcons = new Map<string, string>();
@@ -110,7 +161,9 @@ export function reloadPlugins(): Promise<PluginDescriptor[]> {
 
 /** Makes the server detect again; for the page that shows what is detected. */
 export async function refreshPlugins(): Promise<PluginDescriptor[]> {
+  const current = generation;
   const { integrations: plugins } = await api.refreshPlugins();
+  if (current !== generation) return [];
   setList(plugins);
   return plugins;
 }

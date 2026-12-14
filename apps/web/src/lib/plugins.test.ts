@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PluginDescriptor, ModelSourceDescriptor } from '@contracts';
-import { modelSourcesFor } from './plugins';
+import { api } from './api';
+import { clearCachedPlugins, loadPlugins, modelSourcesFor, revalidatePlugins, setPluginUpdates } from './plugins';
 
 const source = (id: string, patch: Partial<ModelSourceDescriptor>): ModelSourceDescriptor => ({ id, label: id, backends: [], overridable: [], ...patch });
 const plugins = [{ id: 'acme.models', enabled: true, actions: [], contributes: { modelSources: [
@@ -21,4 +22,38 @@ describe('model sources offered to a backend', () => {
     expect(ids('codex')).toEqual(['responses', 'older']);
     expect(ids('acme.agent')).toEqual([]);
   });
+});
+
+it('checks the market once per signed-in workbench and drops superseded checks', async () => {
+  const market = { ...plugins[0]!, source: 'installed', installed: {
+    selected: '1.0.0', versions: [{ version: '1.0.0', selected: true, source: 'market:riffet/acme.models@1.0.0' }],
+  } } as PluginDescriptor;
+  const list = vi.spyOn(api, 'plugins').mockResolvedValue({ integrations: [market] });
+  const check = vi.spyOn(api, 'pluginUpdates').mockImplementation(signal =>
+    new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true })));
+  try {
+    revalidatePlugins();
+    revalidatePlugins();
+    await loadPlugins();
+    expect(list).toHaveBeenCalledOnce();
+    expect(check).toHaveBeenCalledOnce();
+    setPluginUpdates([]);
+    expect(check.mock.calls[0]?.[0]?.aborted).toBe(true);
+
+    clearCachedPlugins();
+    revalidatePlugins();
+    await loadPlugins();
+    expect(check).toHaveBeenCalledTimes(2);
+    clearCachedPlugins();
+    expect(check.mock.calls[1]?.[0]?.aborted).toBe(true);
+
+    list.mockResolvedValue({ integrations: plugins });
+    revalidatePlugins();
+    await loadPlugins();
+    expect(check).toHaveBeenCalledTimes(2);
+  } finally {
+    clearCachedPlugins();
+    list.mockRestore();
+    check.mockRestore();
+  }
 });

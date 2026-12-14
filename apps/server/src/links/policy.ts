@@ -105,6 +105,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/extensions', prefix: true, policy: 'deny' },
   { path: '/api/cursor', prefix: true, policy: 'deny' },
   { path: '/api/settings', prefix: true, policy: 'deny' },
+  // Includes the local server’s marketplace and installed plugin update checks.
   { path: '/api/integrations', prefix: true, policy: 'deny' },
   { path: '/api/auxiliary-models', prefix: true, policy: 'deny' },
   { path: '/api/service', prefix: true, policy: 'deny' },

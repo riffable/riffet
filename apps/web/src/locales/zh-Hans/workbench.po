@@ -2315,6 +2315,7 @@ msgid "无法读取插件"
 msgstr "无法读取插件"
 
 #: src/app/plugins/PluginMarket.tsx
+#: src/app/plugins/PluginsPage.tsx
 msgid "无法读取插件目录"
 msgstr "无法读取插件目录"
 
@@ -2469,6 +2470,7 @@ msgstr "更早"
 
 #: src/app/plugins/PluginsNav.tsx
 #: src/app/plugins/PluginsPage.tsx
+#: src/app/Sidebar.tsx
 msgid "有更新"
 msgstr "有更新"
 
@@ -2620,6 +2622,10 @@ msgstr "标题"
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "标题栏"
 msgstr "标题栏"
+
+#: src/app/plugins/PluginsPage.tsx
+msgid "检查更新"
+msgstr "检查更新"
 
 #: src/app/ProjectHome.tsx
 msgid "检查状态"

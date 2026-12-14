@@ -134,8 +134,15 @@ export interface PluginMarketEntry {
   compatible: boolean;
 }
 
+/** `GET /api/integrations/updates`: version hints only. An install still needs a current market offer. */
+export interface PluginUpdatesResponse {
+  updates: Array<{ id: string; sourceId: string; version: string; installedVersion: string }>;
+}
+
 /** `GET /api/integrations/market`: every enabled plugin index as this server reads it, built-in plugins left out. */
 export interface PluginMarketList {
+  /** Includes the last known versions for sources that could not be read this time. */
+  updates?: PluginUpdatesResponse['updates'];
   plugins: PluginMarketEntry[];
   /** All sources, enabled or not, the built-in one first. */
   sources: PluginSource[];

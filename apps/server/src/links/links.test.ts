@@ -99,6 +99,7 @@ describe('server links', () => {
     expect([decided.status, decided.body.error?.code]).toEqual([404, 'PLUGIN_APPROVAL_NOT_FOUND']);
     const managed = await a.call('PATCH', `${peer}/integrations`, {});
     expect(managed.status).toBe(403);
+    expect((await a.call('GET', `${peer}/integrations/updates`)).status).toBe(403);
   });
 
   it('lists both sides with their directions', async () => {

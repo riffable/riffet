@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PLUGIN_QUERY_BUDGET, PLUGIN_QUERY_ROUTE, type AppearanceCatalog, type PluginDescriptor, type PluginsResponse } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_MARKET_BUDGET, PLUGIN_QUERY_BUDGET, PLUGIN_QUERY_ROUTE, type AppearanceCatalog, type PluginDescriptor, type PluginsResponse } from '../../../../packages/contracts/src/index.js';
 import { packPlugin, tarball } from '../../../../scripts/pack-plugin.js';
 import { readDirectory } from './archive.js';
 import { createApp } from '../app.js';
@@ -364,6 +364,76 @@ describe('the public plugin index', () => {
     expect(after.plugins.map(item => [item.sourceId, item.installed?.sameSource])).toEqual(expect.arrayContaining([['riffet', false], [sourceId, true]]));
     expect((await call('DELETE', `/api/integrations/sources/${sourceId}`)).statusCode).toBe(200);
     expect(await row('example.graphite-theme')).toBeDefined();
+  });
+
+  it('checks only pinned sources once per day across clients and restarts, keeping manual refresh independent of the deadline', async () => {
+    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    const url = await index(packed, packed.archive);
+    const { app, stateDir, call } = await boot();
+    const id = 'example.graphite-theme';
+    const updates = '/api/integrations/updates';
+    const market = '/api/integrations/market';
+    const request = vi.spyOn(globalThis, 'fetch');
+    expect((await call('GET', updates)).json()).toEqual({ updates: [] });
+    expect(request).not.toHaveBeenCalled();
+    expect((await call('POST', '/api/integrations/install', { market: { id }, grant: [] })).statusCode).toBe(200);
+    let version = '1.1.0';
+    let offline = false;
+    const release = (version: string) => ({ version, archive: 'package.tgz', integrity: packed.integrity });
+    request.mockClear().mockImplementation(async () => offline ? new Response(null, { status: 503 }) : Response.json({
+      plugins: [{ id, versions: [{ ...release('9.0.0'), hostApi: { server: '>999' } }, release(version)] }],
+    }));
+    const expected = () => [{ id, installedVersion: '1.0.0', sourceId: 'riffet', version }];
+    const pair = await Promise.all([call('GET', updates), call('GET', updates)]);
+    for (const response of pair) expect(response.json().updates).toEqual(expected());
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(String(request.mock.calls[0]![0])).toBe(url);
+    await app.close();
+    const reopened = await boot([], stateDir);
+    const check = async () => (await reopened.call('GET', updates)).json().updates;
+    expect(await check()).toEqual(expected());
+    expect(request).toHaveBeenCalledTimes(1);
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    now += PLUGIN_MARKET_BUDGET.updateCheckMs / 2;
+    version = '1.2.0';
+    expect((await reopened.call('GET', market + '?refresh=1')).json().updates).toEqual(expected());
+    expect(request).toHaveBeenCalledTimes(2);
+    now += PLUGIN_MARKET_BUDGET.updateCheckMs / 2;
+    expect(await check()).toEqual(expected());
+    expect(request).toHaveBeenCalledTimes(2);
+    now += PLUGIN_MARKET_BUDGET.updateCheckMs / 2;
+    offline = true;
+    expect(await check()).toEqual(expected());
+    expect(await check()).toEqual(expected());
+    expect(request).toHaveBeenCalledTimes(3);
+    offline = false;
+    version = '1.0.0';
+    expect((await reopened.call('GET', market + '?refresh=1')).json().updates).toEqual([]);
+    expect(await check()).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+
+  it('discards a delayed update after its source is disabled and shares a pending index read with manual refresh', async () => {
+    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    await index(packed, packed.archive);
+    const { call } = await boot();
+    const id = 'example.graphite-theme';
+    expect((await call('POST', '/api/integrations/install', { market: { id }, grant: [] })).statusCode).toBe(200);
+    let answer!: (response: Response) => void;
+    const delayed = new Promise<Response>(resolve => { answer = resolve; });
+    const request = vi.spyOn(globalThis, 'fetch').mockReturnValue(delayed);
+    const checking = Promise.resolve(call('GET', '/api/integrations/updates'));
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    const refreshing = Promise.resolve(call('GET', '/api/integrations/market?refresh=1'));
+    await new Promise(resolve => setImmediate(resolve));
+    const disabled = await call('PATCH', '/api/integrations/sources/riffet', { enabled: false });
+    expect(disabled.json().updates).toEqual([]);
+    answer(Response.json({ plugins: [{ id, versions: [{ version: '2.0.0', archive: 'new.tgz', integrity: packed.integrity }] }] }));
+    expect((await checking).json().updates).toEqual([]);
+    expect((await refreshing).json()).toMatchObject({ updates: [], plugins: [], sources: [{ id: 'riffet', enabled: false }] });
+    expect((await call('GET', '/api/integrations/updates')).json().updates).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it('checks every redirect hop of a download before requesting it', async () => {

@@ -30,6 +30,7 @@ import type { PluginActivationState, PluginLogEntry } from '../../../../packages
 import type { DiagramDeclaration } from '../../../../packages/contracts/src/plugins.js';
 import { serverIncompatibility } from '../plugins-host/compat.js';
 import { PackageStore } from '../plugins-host/packages.js';
+import { installedPackages, type InstalledPackages } from '../plugins-host/market.js';
 import { satisfies } from '../plugins-host/semver.js';
 
 export type { InstallRequest } from './packages.js';
@@ -748,6 +749,15 @@ export class PluginRegistry {
   reload(id: string): Promise<PluginDescriptor> { return this.exclusive(() => packagesApi.reloadEntry(this.ctx, id)); }
   linkDevelopment(directory: string): Promise<PluginDescriptor> { return packagesApi.linkDevelopment(this.ctx, directory); }
   unlinkDevelopment(id: string): Promise<PluginDescriptor[]> { return packagesApi.unlinkDevelopment(this.ctx, id); }
+  /** Compare versions without calling plugin status hooks. Built-ins and development packages also occupy their ids. */
+  marketPackages(): InstalledPackages {
+    const installed = new Map(installedPackages(this.packages.records()));
+    for (const [id, entry] of this.entries) {
+      if (entry.source !== 'installed') installed.set(id, { source: entry.source, version: entry.plugin.manifest.version ?? '' });
+    }
+    return installed;
+  }
+
   descriptors(): Promise<PluginDescriptor[]> { return descriptorsApi.descriptors(this.ctx); }
   workbenchSettingFields(id: string, offset: number, limit: number) { return descriptorsApi.workbenchSettingFields(this.ctx, id, offset, limit); }
   workbenchInventory() { return descriptorsApi.workbenchInventory(this.ctx); }

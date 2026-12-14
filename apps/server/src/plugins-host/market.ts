@@ -142,7 +142,7 @@ const texts = (value: unknown) => {
 // Browsing reads each index once a minute at most; installs check the content against it either way.
 // At most one document per source (the built-in one and `maxSources` added), and a source's is dropped when it is removed or turned off.
 // perf-rules: allow bounded by the source count and pruned on every listing
-const cache = new Map<string, { at: number; document?: IndexDocument; error?: unknown }>();
+const cache = new Map<string, { at: number; document?: IndexDocument; error?: unknown; pending?: Promise<IndexDocument> }>();
 const cacheKey = (source: MarketSource) => `${source.id}\n${source.url}`;
 
 /** Drops what is kept of a source that was removed or turned off. */
@@ -215,18 +215,25 @@ export function checkMarketSource(record: { selected: string; versions: Readonly
 async function readSource(source: MarketSource, options: { ports?: readonly number[]; signal?: AbortSignal; fresh?: boolean }): Promise<IndexDocument> {
   const key = cacheKey(source);
   const kept = cache.get(key);
+  if (kept?.pending) return kept.pending;
   // A failed read is remembered as long as a good one, so a source that hangs costs one wait a minute, not one per listing.
   if (!options.fresh && kept && Date.now() - kept.at < PLUGIN_MARKET_BUDGET.cacheMs) {
     if (kept.document) return kept.document;
     throw kept.error;
   }
+  // A refresh bypasses completed reads but joins a request already on the wire. Forgetting a
+  // source also detaches that request, so a late response cannot repopulate the cache.
+  const pending = readIndex(source, options);
+  cache.set(key, { at: Date.now(), pending });
   try {
-    const document = await readIndex(source, options);
-    cache.set(key, { at: Date.now(), document });
+    const document = await pending;
+    if (cache.get(key)?.pending === pending) cache.set(key, { at: Date.now(), document });
     return document;
   } catch (error) {
-    // Stopped by the caller (the listing's deadline, a closed request): nothing was learned about the source.
-    if (!options.signal?.aborted) cache.set(key, { at: Date.now(), error });
+    if (cache.get(key)?.pending === pending) {
+      if (options.signal?.aborted) cache.delete(key);
+      else cache.set(key, { at: Date.now(), error });
+    }
     throw error;
   }
 }
@@ -301,23 +308,29 @@ function entryOf(source: MarketSource, document: IndexDocument, entry: IndexEntr
 }
 
 /** The packages a user can install from every enabled source, each at the newest release this server can run. A source that cannot be read carries its `error`; the others are listed regardless. */
-export async function listMarket(options: MarketOptions): Promise<{ plugins: PluginMarketEntry[]; sources: PluginSource[] }> {
+export async function listMarket(options: MarketOptions, selection?: {
+  only?: ReadonlySet<string>;
+  current: () => MarketOptions;
+}): Promise<{ plugins: PluginMarketEntry[]; sources: PluginSource[] }> {
   const enabled = options.sources.filter(source => source.enabled);
   const live = new Set(enabled.map(cacheKey));
   for (const key of [...cache.keys()]) if (!live.has(key)) cache.delete(key);
   // One deadline for the whole listing: sources still unread by then are reported as such, and the rest are listed.
   const deadline = AbortSignal.timeout(PLUGIN_MARKET_BUDGET.listMs);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
-  const read = new Map(await limited(enabled, async (source): Promise<[string, { document?: IndexDocument; error?: string }]> => {
+  const wanted = selection?.only;
+  const read = new Map(await limited(wanted ? enabled.filter(source => wanted.has(source.id)) : enabled, async (source): Promise<[string, { document?: IndexDocument; error?: string }]> => {
     if (deadline.aborted && !cache.has(cacheKey(source))) return [source.id, { error: 'not read in time; refresh to try again' }];
     try { return [source.id, { document: await readSource(source, { ...options, signal }) }]; }
     catch (error) { return [source.id, { error: deadline.aborted && !options.signal?.aborted ? 'not read in time; refresh to try again' : reason(error) }]; }
   }));
   const plugins: PluginMarketEntry[] = [];
-  const sources = options.sources.map((source): PluginSource => {
-    const result = read.get(source.id);
+  // A source may have been disabled or replaced, or a package switched versions during the read.
+  const current = selection?.current() ?? options;
+  const sources = current.sources.map((source): PluginSource => {
+    const result = source.enabled && live.has(cacheKey(source)) ? read.get(source.id) : undefined;
     const document = result?.document;
-    const entries = document ? entriesOf(source, document, options.installed) : [];
+    const entries = document ? entriesOf(source, document, current.installed) : [];
     plugins.push(...entries);
     return {
       id: source.id, url: source.url, ...(document?.name ? { name: document.name } : {}),

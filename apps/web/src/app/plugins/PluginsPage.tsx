@@ -16,13 +16,13 @@ import { syncAppearance } from '@/lib/appearance';
 import { invalidateModelUsage } from '@/lib/usage-store';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { HttpError } from '@/lib/errors';
-import { localizedText, loadPlugins, refreshPlugins, reloadPlugins, replacePlugin, replacePlugins, usePlugins, usePluginRecovery } from '@/lib/plugins';
+import { localizedText, loadPlugins, refreshPlugins, reloadPlugins, replacePlugin, replacePlugins, pluginMarketSource, setPluginUpdates, usePluginUpdateIds, usePlugins, usePluginRecovery } from '@/lib/plugins';
 import { cn, errorMessage } from '@/lib/utils';
 import { isApplePlatform } from '@/lib/platform';
 import { keybindingCaps } from '../pluginKeybindings';
 import { PluginView } from '@/plugins/PluginView';
 import { satisfiesHostApi } from '@riffet/plugin-web';
-import { PLUGIN_SOURCE_BUILTIN, PLUGIN_WEB_API_VERSION } from '@contracts';
+import { PLUGIN_WEB_API_VERSION } from '@contracts';
 import { useSettingsPages } from '@/plugins/registry';
 import type { ViewEntry } from '@/plugins/catalog';
 import { PageScaffold, usePageVisit } from '../PageScaffold';
@@ -55,12 +55,6 @@ const hasPluginStatus = (plugin: PluginDescriptor) => Boolean(plugin.status && (
 /** Whether the plugin has a page of its own: status, extension-point sections, its page, settings, a settings view or a sign-in. */
 const hasHostBlock = (plugin: PluginDescriptor) => hasAgentBackendsBlock(plugin) || hasTasksBlock(plugin) || hasSharesBlock(plugin) || hasChannelsBlock(plugin);
 const hasPage = (plugin: PluginDescriptor) => Boolean(hasPluginStatus(plugin) || pluginModelSources(plugin).length || hasHostBlock(plugin) || plugin.declared?.page || plugin.settings.length || plugin.declared?.views?.some(view => view.locations.includes('settings') && view.clients.includes('web')) || deviceFlows(plugin));
-/** The source an installed package came from, read from its install record (`market:<source>/<id>@<version>`; the older `market:<id>@<version>` is the built-in one). */
-function originOf(plugin: PluginDescriptor): string | undefined {
-  const record = plugin.installed?.versions.find(version => version.selected)?.source;
-  const match = record?.match(/^market:(?:([^/@]+)\/)?[^/]+@/);
-  return match ? match[1] ?? PLUGIN_SOURCE_BUILTIN : undefined;
-}
 
 /** Workbench-owned management. Reading this page never activates or probes a plugin. */
 export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId, sessionId, onSelect, onClose, sidebarCollapsed, onOpenSidebar, onExpandSidebar, onBeforeLeaveChange, onOpenFeature, availableViewIds, commandActions, rejectedKeybindings, onOpenAppearance, onOpenModels, onOpenProviderSettings, onOpenSettings, onOpenTask }: {
@@ -93,6 +87,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const onPluginSubpage = Boolean(modelSourceSubpage || pluginPagePath);
   const visit = usePageVisit('plugins');
   const list = usePlugins();
+  const updateIds = usePluginUpdateIds();
   const recovery = usePluginRecovery();
   const query = visit.state.pluginsQuery ?? '';
   const scope = (visit.state.pluginsScope ?? 'installed') as PluginScope;
@@ -105,6 +100,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const [grant, setGrant] = useState<{ source: InstallSource; request: PluginGrantRequired }>();
   const [market, setMarket] = useState<PluginMarketList>();
   const [marketError, setMarketError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
   const [versions, setVersions] = useState(false);
   const [flow, setFlow] = useState<{ pluginId: string; action: PluginDescriptor['actions'][number] }>();
@@ -189,9 +185,13 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const source = (p: PluginDescriptor) => p.source === 'installed' ? t({ message: '已安装' }) : p.source === 'development' ? t({ message: '开发包' }) : t({ message: '内置' });
   const attention = (p: PluginDescriptor) => Boolean(p.rejected || p.stopping || p.status && p.status.state !== 'ready');
   // An update is offered only by the source a package was installed from.
-  const offers = new Map((market?.plugins ?? []).filter(entry => entry.installed?.sameSource && entry.update).map(entry => [entry.id, entry]));
-  const updateOf = (p: PluginDescriptor) => { const entry = p.source === 'installed' ? offers.get(p.id) : undefined; return entry && originOf(p) === entry.sourceId ? entry : undefined; };
-  const visible = (list ?? []).filter(p => (p === selected && (dirty || working)) || (!query || (label(p) + ' ' + p.id + ' ' + p.vendor).toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (scope === 'updates' ? Boolean(updateOf(p)) : scope === 'attention' ? attention(p) : true));
+  const offers = new Map((marketError ? [] : market?.plugins ?? []).filter(entry => entry.installed?.sameSource && entry.update).map(entry => [entry.id, entry]));
+  const updateOf = (p: PluginDescriptor) => {
+    const entry = offers.get(p.id);
+    return entry && pluginMarketSource(p) === entry.sourceId && entry.installed?.version === p.installed?.selected ? entry : undefined;
+  };
+  const hasUpdate = (p: PluginDescriptor) => p.source === 'installed' && (updateIds.has(p.id) || Boolean(updateOf(p)));
+  const visible = (list ?? []).filter(p => (p === selected && (dirty || working)) || (!query || (label(p) + ' ' + p.id + ' ' + p.vendor).toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (scope === 'updates' ? hasUpdate(p) : scope === 'attention' ? attention(p) : true));
   const changed = async () => { await reloadPlugins(); if (alive.current) setReachable(true); await syncAppearance(); };
   const failed = (e: unknown) => { if (alive.current) { if (!(e instanceof HttpError)) setReachable(false); setError(errorMessage(e, t({ message: '操作失败' }))); } };
   const run = async (action: () => Promise<unknown>) => {
@@ -253,18 +253,34 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const sources = market?.sources;
   const enabledSources = (sources ?? []).filter(source => source.enabled);
   // Only the newest read or source change lands: an older read finishing later would undo it.
-  const marketRevision = useRef(0);
-  const applyMarket = (value: PluginMarketList) => { marketRevision.current++; setMarket(value); setMarketError(''); };
-  const loadMarket = async (refresh = false) => {
-    const revision = ++marketRevision.current;
+  const marketRead = useRef<AbortController | undefined>(undefined);
+  const applyMarket = (value: PluginMarketList) => {
+    if (!alive.current) return;
+    marketRead.current?.abort();
+    setRefreshing(false);
+    if (value.updates) setPluginUpdates(value.updates);
+    setMarket(value);
     setMarketError('');
-    try { const value = await api.marketPlugins(refresh); if (alive.current && revision === marketRevision.current) setMarket(value); }
-    catch (e) { if (alive.current && revision === marketRevision.current) setMarketError(errorMessage(e, '')); }
+  };
+  const loadMarket = async (refresh = false) => {
+    marketRead.current?.abort();
+    const request = marketRead.current = new AbortController();
+    setRefreshing(refresh);
+    try {
+      const value = await api.marketPlugins(refresh, request.signal);
+      if (request.signal.aborted) return;
+      marketRead.current = undefined;
+      applyMarket(value);
+    } catch (e) {
+      if (request.signal.aborted) return;
+      setRefreshing(false);
+      setMarketError(errorMessage(e, t`无法读取插件目录`));
+    }
   };
   // Read on arrival: the contents count each source's plugins and the installed ones with updates.
-  useEffect(() => { void loadMarket(); }, []);
+  useEffect(() => { void loadMarket(); return () => marketRead.current?.abort(); }, []);
   // The market marks what is installed as of its read: a change to the installed list reads it again.
-  const installedKey = (list ?? []).map(plugin => `${plugin.id}@${plugin.installed?.selected ?? plugin.version ?? ''}`).sort().join('\n');
+  const installedKey = (list ?? []).map(plugin => `${pluginMarketSource(plugin) ?? ''}/${plugin.id}@${plugin.installed?.selected ?? plugin.version ?? ''}`).sort().join('\n');
   // The first list to arrive is the one the read on arrival already reflects.
   const seenInstalled = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -540,7 +556,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     : sources.some(value => sourceScope(value.id) === scope) ? scope : several ? ALL_SOURCES : sourceScope((enabledSources[0] ?? sources[0])?.id ?? 'all');
   const scopeSource = shownScope.startsWith('source:') ? sources?.find(value => sourceScope(value.id) === shownScope) : undefined;
   const browsing = shownScope.startsWith('source:');
-  const counts = { installed: list?.length, updates: (list ?? []).filter(p => updateOf(p)).length, attention: (list ?? []).filter(attention).length, available: market?.plugins.length, bySource: (market?.plugins ?? []).reduce((counted, entry) => counted.set(entry.sourceId, (counted.get(entry.sourceId) ?? 0) + 1), new Map<string, number>()) };
+  const counts = { installed: list?.length, updates: (list ?? []).filter(hasUpdate).length, attention: (list ?? []).filter(attention).length, available: market?.plugins.length, bySource: (market?.plugins ?? []).reduce((counted, entry) => counted.set(entry.sourceId, (counted.get(entry.sourceId) ?? 0) + 1), new Map<string, number>()) };
   const chooseScope = (next: PluginScope) => { if (!dirty && !working) { setScope(next); onSelect(''); } };
   const scopeTitle = scopeSource ? sourceName(scopeSource) : shownScope === 'updates' ? t({ message: '有更新' }) : shownScope === 'attention' ? t({ message: '异常' }) : browsing ? t({ message: '全部插件源' }) : t({ message: '已安装' });
   const navProps = { sources, counts, scope: shownScope, disabled: dirty || working, onScope: chooseScope, onAddSource: () => setAddingSource(true) };
@@ -565,6 +581,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       onOpen={() => void select(plugin, hasPage(plugin) ? 'page' : 'overview')}
     />;
   };
+  const checkLabel = t`检查更新`;
   return (
     <PageScaffold
       title={<Trans>插件中心</Trans>}
@@ -573,8 +590,16 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         <PluginsScopeMenu {...navProps} />
       </>}
       actions={<>
-        <Button size="icon-sm" variant="quiet" disabled={working || dirty || !reachable} onClick={() => { void loadMarket(true); void run(refreshPlugins).then(() => setPlacedOff(undefined)); }} aria-label={t({ message: '重新检测' })}><IconRefreshCw /></Button>
-        {!recovery && <DropdownMenu><DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={working || dirty || !reachable} aria-label={t({ message: '更多操作' })}><IconEllipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => void confirmDialog({ title: t({ message: '暂停所有外部插件？' }), description: t({ message: '保留原启用策略，可随时恢复' }), confirmLabel: t({ message: '暂停' }) }).then(ok => { if (ok) void run(() => api.setPluginRecovery(true)); })}><Trans>暂停所有外部插件</Trans></DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
+        <Tip label={checkLabel}>
+          <Button size="icon-sm" variant="quiet" disabled={working || !reachable} busy={refreshing} onClick={() => void loadMarket(true)} aria-label={checkLabel}><IconRefreshCw /></Button>
+        </Tip>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={working || dirty || !reachable} aria-label={t({ message: '更多操作' })}><IconEllipsis /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void run(refreshPlugins).then(() => setPlacedOff(undefined))}><Trans>重新检测</Trans></DropdownMenuItem>
+            {!recovery && <DropdownMenuItem onSelect={() => void confirmDialog({ title: t({ message: '暂停所有外部插件？' }), description: t({ message: '保留原启用策略，可随时恢复' }), confirmLabel: t({ message: '暂停' }) }).then(ok => { if (ok) void run(() => api.setPluginRecovery(true)); })}><Trans>暂停所有外部插件</Trans></DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button size="sm" disabled={customBusy || !reachable} onClick={() => void chooseInstall()} busy={busy}><IconUpload /><Trans>安装</Trans></Button>
       </>}
       column="board"
@@ -588,6 +613,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       {list && selectedId && !selected && <EmptyState title={t`插件不可用`}><Button size="sm" variant="secondary" onClick={closeDetail}><Trans>返回</Trans></Button></EmptyState>}
       {recovery && <div className="flex flex-wrap items-center gap-3 text-sm"><Trans>外部插件已暂停</Trans><Button variant="secondary" size="xs" disabled={working || dirty || !reachable} onClick={() => void run(() => api.setPluginRecovery(false))}><Trans>恢复原启用策略</Trans></Button></div>}
       {!selected && errorNotice}
+      {!browsing && marketError && <p role="alert" className="break-words text-sm text-danger">{marketError}</p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-base font-medium">{scopeTitle}</h2>

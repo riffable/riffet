@@ -780,6 +780,10 @@ export const PLUGIN_MARKET_BUDGET = {
   indexBytes: 16 * MIB,
   /** How long a read index, or a failed read, is reused; installs check content against the index either way. */
   cacheMs: 60_000,
+  /** Automatic attempts per source are spaced a day apart, including after a failed read. */
+  updateCheckMs: 24 * 60 * 60 * 1000,
+  /** Only installed package versions and check times are retained between restarts. */
+  updateCheckBytes: 256 * 1024,
   /** Indexes read at the same time. */
   concurrentReads: 4,
   /** How long one index read may take. */

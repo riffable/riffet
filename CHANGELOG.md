@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The web workbench checks installed plugins for compatible updates at most once every 24 hours per source when opened. Check for updates in the plugin center refreshes the list immediately. Installation stays manual.
 - Upgraded project shell terminals across Web, Mac, iOS and Android: live process trees and listening local ports appear directly on tabs and in a new Processes & Ports dialog with targeted signal controls (`SIGINT`/`SIGTERM`/`SIGKILL`), closing active shells lists running child processes and ports, tabs support custom renaming, full-scrollback search counts, OSC 9;4 progress, exit-code dots, redacted asciicast recordings, private screen snapshots, and one-click quoting of selections or command outputs into conversations. Conversations in code projects can inspect, wait on, and—when opted in per shell—collaborate in project terminals with password-prompt handoff, while all clients now use paced streaming and a unified Ask/Allow/Deny OSC 52 clipboard policy.
 - On the web, switching conversations now collapses a split opened by an Agent call. Returning to the caller restores the last call you viewed. Manual splits stay open.
 - The built-in Codex Account plugin shows subscription limits, credit balance and reset cards. You can redeem one card after confirming. The model picker shows the selected provider’s balance and refreshes quotas in the background.

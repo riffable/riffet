@@ -325,7 +325,7 @@ struct PluginsPage: View {
     private func moreMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(MenuAction.item(String(localized: "重新检测"), symbol: "arrow.clockwise") {
-            Task { await store.refresh(detect: true); if browsing { await store.loadMarket() } }
+            Task { await store.refresh(detect: true); if browsing { await store.loadMarket(refresh: true) } }
         })
         menu.addItem(.separator())
         if store.recovery {

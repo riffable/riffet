@@ -16,6 +16,7 @@ import { SortableList } from '@/components/ui/sortable-list';
 import type { CouncilAttention } from './state/councilStore';
 import { Tip } from '@/components/ui/tooltip';
 import { api, apiFor, type ProjectRecord } from '@/lib/api';
+import { usePluginUpdateIds } from '@/lib/plugins';
 import { serverOfObject } from '@/lib/server-routing';
 import { ServerTag, useServerBadge } from './useServerLabel';
 import { errorMessage } from '@/lib/errors';
@@ -869,6 +870,7 @@ export function Sidebar(props: Props) {
     await Promise.all(requests);
   };
   const { saved, save, canEdit } = useSidebarPinned();
+  const pluginUpdates = usePluginUpdateIds().size;
   const mainViews = props.mainViews ?? [];
   const mainViewMap = useMemo(() => new Map(mainViews.map((view) => [view.id, view])), [mainViews]);
   const destinations: Partial<Record<WebSidebarDestination, { open: () => void; active?: boolean | undefined; trailing?: ReactNode }>> = {
@@ -886,7 +888,10 @@ export function Sidebar(props: Props) {
       trailing: props.councilState && <span className="ml-auto inline-flex"><CouncilIndicator state={props.councilState} mobile={mobile} selected={Boolean(props.councilActive)} /></span>,
     } } : {}),
     marks: { open: props.onOpenMarks, active: props.marksActive },
-    plugins: { open: props.onOpenPlugins, active: props.pluginsActive },
+    plugins: {
+      open: props.onOpenPlugins, active: props.pluginsActive,
+      trailing: pluginUpdates ? <span className="ml-auto inline-flex items-center gap-1 text-2xs tabular-nums text-fg-4"><IconArrowUp className="size-3" /><span className="sr-only"><Trans>有更新</Trans></span>{pluginUpdates}</span> : null,
+    },
     extensions: { open: props.onOpenExtensions, active: props.extensionsActive },
     stats: { open: props.onOpenStats, active: props.statsActive },
   };

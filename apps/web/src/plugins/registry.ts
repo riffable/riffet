@@ -4,7 +4,7 @@ import { satisfiesHostApi } from '@riffet/plugin-web';
 import { PLUGIN_WEB_API_VERSION } from '@contracts';
 import type { PluginIconName, WebPlugin } from '@riffet/plugin-web';
 import { builtinWebPlugins } from '../../../../plugins/web';
-import { loadPlugins, usePlugins } from '@/lib/plugins';
+import { revalidatePlugins, usePlugins } from '@/lib/plugins';
 import { createStore, useStore } from '@/lib/store';
 import { readStored, writeStored } from '@/lib/utils';
 import { buildCatalog, buildSettingsPages, type DeclarativeRenderer, type ViewEntry } from './catalog';
@@ -63,14 +63,6 @@ function loadEntry(pluginId: string): void {
   ).finally(() => running.delete(pluginId));
 }
 
-/** The cached descriptors painted the first frame; one read per page load corrects them. */
-let revalidated = false;
-function revalidate(): void {
-  if (revalidated) return;
-  revalidated = true;
-  void loadPlugins().catch(() => { revalidated = false; });
-}
-
 /** What both catalogs are built from; reading it also starts loading the entries of plugins that are on. */
 function useRegistryInputs() {
   const { i18n } = useLingui();
@@ -78,7 +70,7 @@ function useRegistryInputs() {
   const plugins = useStore(state, (current) => current.plugins);
   const failed = useStore(state, (current) => current.failed);
   const renderers = useStore(state, (current) => current.renderers);
-  useEffect(revalidate, []);
+  useEffect(revalidatePlugins, []);
   // Each new list of descriptors is also the moment a failed entry gets its second try.
   useEffect(() => {
     for (const descriptor of descriptors ?? []) {

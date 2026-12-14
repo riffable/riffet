@@ -32,6 +32,7 @@ Web 工作台根模块：承载壳层装配、多服务器请求层、全局状�
 
 ## 外部行为
 
+- `lib/plugins.ts#revalidatePlugins` 在登录后首次读取插件列表时异步检查更新。侧栏和插件中心按当前安装来源和版本匹配摘要。只有市场目录里的同源更新条目能提供安装操作。
 - 会话信息由 `uiStore.sessionInfoSessionId` 按会话管理。窄屏的底部面板和桌面的浮层共用该状态，保证标题、快捷键和 `/status` 打开同一会话。
 - Web 各处的 Agent 图标通过 `components/AgentLogo.tsx` 显示，配色与新建会话输入框一致。
 - 通过 `sync/` 的 SSE 协议 v3 消费服务端折叠时间线，经 `lib/api.ts` 与本机及互联服务器通信。

@@ -2315,6 +2315,7 @@ msgid "无法读取插件"
 msgstr "Could not load plugins"
 
 #: src/app/plugins/PluginMarket.tsx
+#: src/app/plugins/PluginsPage.tsx
 msgid "无法读取插件目录"
 msgstr "Couldn’t load the plugin directory"
 
@@ -2469,6 +2470,7 @@ msgstr "Earlier"
 
 #: src/app/plugins/PluginsNav.tsx
 #: src/app/plugins/PluginsPage.tsx
+#: src/app/Sidebar.tsx
 msgid "有更新"
 msgstr "Updates"
 
@@ -2620,6 +2622,10 @@ msgstr "Title"
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "标题栏"
 msgstr "Title bar"
+
+#: src/app/plugins/PluginsPage.tsx
+msgid "检查更新"
+msgstr "Check for updates"
 
 #: src/app/ProjectHome.tsx
 msgid "检查状态"
