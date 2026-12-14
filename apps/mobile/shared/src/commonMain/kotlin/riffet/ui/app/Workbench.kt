@@ -241,14 +241,22 @@ internal fun Workbench(
         })
     }
 
-    val openSession: (Session) -> Unit = { target ->
-        navigation.open(target)
+    fun selectOpenedSession(target: Session) {
         val visit = navigation.visit
         navigationScope.launch {
             // Let the destination's first frame start before resetting the previous transcript.
             androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame navigation yield
             if (navigation.visit == visit && !store.unauthenticated.value) store.select(target)
         }
+    }
+    val openSession: (Session) -> Unit = { target ->
+        navigation.open(target)
+        selectOpenedSession(target)
+    }
+    val backFromSession: () -> Unit = {
+        val tabSessionId = if (navigation.tab == HomeTab.ASSISTANT) (teamMain ?: assistantMain)?.id else null
+        navigation.backFromSession(tabSessionId) { id -> store.list.value.sessions.firstOrNull { it.id == id } }
+            ?.let(::selectOpenedSession)
     }
 
     val memberEntries = memberPaneEntries(
@@ -291,11 +299,12 @@ internal fun Workbench(
     // One delete confirmation for the list's menu and the details drawer. A conversation removed here
     // or on another device closes its page (back to the list) and any confirmation for it.
     val deletion = rememberSessionDeletion(store, scope)
+    val backAfterDeletion by rememberUpdatedState(backFromSession)
     LaunchedEffect(store, deletion, drafts) {
         store.removedSessions.collect { ids ->
             deletion.forget(ids)
             for (id in ids) drafts?.forget(id)
-            if (navigation.session?.id in ids) navigation.close()
+            if (navigation.session?.id in ids) backAfterDeletion()
         }
     }
     // The one rename dialog, opened from the details drawer.
@@ -396,7 +405,7 @@ internal fun Workbench(
             val panes = LocalTabletPanes.current
             SwipeBackPage(
                 canGoBack = !navigation.detailsOpen,
-                onBack = navigation::close,
+                onBack = backFromSession,
                 mode = if (paned || panes != null) PageSwipeMode.NONE else PageSwipeMode.FULL,
                 state = sessionPage ?: rememberPageBackState(animateEntrance = !paned),
                 // A leftward swipe in a session opens its details drawer.
@@ -681,6 +690,8 @@ internal fun Workbench(
                         onOpenSubagent = { entry ->
                             openSubagent(SubagentTarget(toolCallId = entry.toolCallId, name = entry.name), panes)
                         },
+                        calls = prepared.calledSessionsOf(open.id),
+                        onOpenCall = { target -> if (navigation.openCall(open.id, target)) selectOpenedSession(target) },
                         assistant = assistantEntries.takeIf { team == null && open.id == assistantMain?.id },
                         member = memberEntries,
                         onClose = close,

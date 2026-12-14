@@ -13,6 +13,47 @@ import kotlin.test.assertTrue
 
 class RiffetNavigationTest {
     @Test
+    fun backFromCallUsesTheCallerOnlyForTheVisitOpenedFromDetails() {
+        val navigation = RiffetNavigation()
+        val caller = session("caller")
+        val called = session("called")
+        val nested = session("nested")
+        val refreshed = caller.copy(title = "Updated caller")
+        val sessions = listOf(refreshed, called).associateBy { it.id }
+        val findSession = sessions::get
+
+        navigation.open(caller)
+        navigation.detailsOpen = true
+        assertTrue(navigation.openCall(caller.id, called))
+        assertEquals(called, navigation.session)
+        assertFalse(navigation.detailsOpen)
+        navigation.detailsOpen = true
+        assertTrue(navigation.openCall(called.id, nested))
+        assertEquals(called, navigation.backFromSession(null, findSession))
+        assertEquals(refreshed, navigation.backFromSession(null, findSession))
+        assertEquals(refreshed, navigation.session)
+
+        navigation.detailsOpen = true
+        assertTrue(navigation.openCall(caller.id, called))
+        navigation.open(called)
+        assertNull(navigation.backFromSession(null, findSession))
+        assertNull(navigation.session)
+    }
+
+    @Test
+    fun backFromCallRevealsTheTeamTabCallerWhenItIsStillTheCurrentTopic() {
+        val navigation = RiffetNavigation()
+        val caller = session("member-topic")
+        navigation.tab = HomeTab.ASSISTANT
+        navigation.detailsOpen = true
+        assertTrue(navigation.openCall(caller.id, session("called")))
+
+        assertNull(navigation.backFromSession(caller.id) { caller })
+        assertNull(navigation.session)
+        assertEquals(HomeTab.ASSISTANT, navigation.tab)
+    }
+
+    @Test
     fun revokedLinksCannotDismissPairingOrReplayAfterRepair() {
         val navigation = RiffetNavigation()
         navigation.requestPairing()
@@ -92,10 +133,7 @@ class RiffetNavigationTest {
     @Test
     fun lateDirectoryResultsCannotLeaveAReplacementVisit() {
         val navigation = RiffetNavigation()
-        val session = Session(
-            id = "s", projectId = "p", kind = SessionKind.NATIVE, title = "task", tags = emptyList(),
-            state = SessionState.IDLE, mode = "agent", createdAt = "", updatedAt = "",
-        )
+        val session = session("s")
         navigation.open(session)
         val previous = navigation.requestFavorite()
         navigation.close()
@@ -109,4 +147,9 @@ class RiffetNavigationTest {
         navigation.resetForServer()
         assertFalse(navigation.finishFavorite(server))
     }
+
+    private fun session(id: String) = Session(
+        id = id, projectId = "p", kind = SessionKind.NATIVE, title = id, tags = emptyList(),
+        state = SessionState.IDLE, mode = "agent", createdAt = "", updatedAt = "",
+    )
 }

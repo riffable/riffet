@@ -2134,3 +2134,9 @@
 - **原因**：硬编码 `4.5` 对比度会把 Claude Code 等现代 TUI 的暗灰分隔线与辅助文案全部拉平；正常态下常驻空工具条与底部叠压圆点放大了主屏缓冲 TUI 的割裂感；`SearchAddon` 已配置概览尺色但缺 `overviewRuler` 选项导致标尺未生效。
 - **范围**：Web；Mac 与移动端保持既有原生形态，后续按 W/S 批次对齐。
 - **规则**：`apps/web/src/app/terminal/TerminalView.tsx`、`TerminalChrome.tsx`、`TerminalSelectionBar.tsx`、`command-decorations.ts`、`TerminalSearchBar.tsx`、`NativeSession.tsx`、`apps/web/src/lib/terminal-schemes.ts`、`terminal-theme.ts`、`display-settings.ts`、`apps/web/src/app/settings/TerminalSettingsSection.tsx`。
+
+## 2026-12-15 · Android 新会话页右上角打开目录终端
+
+- **决定**：选中目录时，在新会话页右上角用顶栏图标打开该目录的 Shell。「继续终端会话」和附件留在 `+` 面板。
+- **原因**：选好目录就能直接进终端，键盘收起时也能打开。
+- **替代**：2026-12-06「新会话页的首页风格」中 Android 的「打开终端」放在 `+` 面板的决定。规则见[移动端页面](system/mobile.md) §9.13。

@@ -75,6 +75,7 @@ class SessionListPresentation internal constructor(
     val criticalSessionRevision: Long = 0L,
     val waitingSessionIds: Set<String> = emptySet(),
     private val sessionsById: Map<String, Session> = emptyMap(),
+    private val callsByCaller: Map<String, List<Session>> = emptyMap(),
     val activeSessions: List<Session> = emptyList(),
     val badges: riffet.shared.WaitingCounts = riffet.shared.WaitingCounts(0, 0),
     val projectNames: Map<String, String> = emptyMap(),
@@ -90,6 +91,8 @@ class SessionListPresentation internal constructor(
     val locale: String = "",
 ) {
     fun sessionById(sessionId: String): Session? = sessionsById[sessionId]
+
+    fun calledSessionsOf(callerId: String): List<Session> = callsByCaller[callerId].orEmpty()
 
     /** O(1) lookups without bridging Kotlin Maps to Swift Dictionaries on every render pass. */
     fun projectNameOf(projectId: String): String? = projectNames[projectId]

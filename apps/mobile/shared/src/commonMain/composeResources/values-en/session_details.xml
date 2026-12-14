@@ -5,6 +5,7 @@
     <string name="details_all">All %1$d</string>
     <string name="details_subagents">Subagents</string>
     <string name="details_tasks">Background tasks</string>
+    <string name="details_calls">Calls</string>
     <string name="details_running_of">%1$d running · %2$d total</string>
     <string name="details_pin">Pin</string>
     <string name="details_unpin">Unpin</string>

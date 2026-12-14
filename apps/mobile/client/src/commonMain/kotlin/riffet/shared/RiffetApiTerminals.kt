@@ -134,7 +134,9 @@ suspend fun RiffetApi.terminalSocket(
 }
 
 @Throws(Exception::class)
-suspend fun RiffetApi.terminals(): List<TerminalInfo> = get("/api/terminals").decode()
+suspend fun RiffetApi.terminals(): List<TerminalInfo> = get("/api/terminals").decode<List<TerminalInfo>>().also { terminals ->
+    targetServerId?.let { locator.locate(terminals.map { terminal -> terminal.id }, it) }
+}
 
 /** [sessionsIfChanged] for `GET /api/terminals`. */
 @Throws(Exception::class)

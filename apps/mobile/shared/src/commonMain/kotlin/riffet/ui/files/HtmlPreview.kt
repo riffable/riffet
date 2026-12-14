@@ -41,21 +41,25 @@ internal fun isHtmlPreviewPath(path: String): Boolean =
 
 /** The existing authenticated transport fetches the page; no credential reaches the WebView. */
 @Composable
-internal fun HtmlFilePreview(api: RiffetApi, projectId: String, path: String, interactive: Boolean, modifier: Modifier, generated: Boolean = false) {
+internal fun HtmlFilePreview(api: RiffetApi, projectId: String, path: String, interactive: Boolean, modifier: Modifier, generated: Boolean = false, media: Boolean = false) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val scheme = if (colors.bg.luminance() < 0.5f) "dark" else "light"
-    var html by remember(api, projectId, path, colors, interactive, generated) { mutableStateOf<PreviewDocument?>(null) }
-    var failure by remember(api, projectId, path, colors, interactive, generated) { mutableStateOf<String?>(null) }
+    var html by remember(api, projectId, path, colors, interactive, generated, media) { mutableStateOf<PreviewDocument?>(null) }
+    var failure by remember(api, projectId, path, colors, interactive, generated, media) { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
-    LaunchedEffect(api, projectId, path, colors, interactive, generated, retry) {
+    LaunchedEffect(api, projectId, path, colors, interactive, generated, media, retry) {
         html = null
         failure = null
         try {
-            val source = if (generated) api.renderedPreview(projectId, path, scheme, previewColorHex(colors.fg),
-                previewColorHex(colors.bg), previewColorHex(colors.line), previewColorHex(colors.accent))
-            else api.visualization(projectId, path, scheme)
-            html = withContext(Dispatchers.Default) { htmlPreviewDocument(source, interactive || generated, generated) }
+            html = if (media) {
+                PreviewDocument.Media(api, projectId, path, previewColorHex(colors.bg))
+            } else {
+                val source = if (generated) api.renderedPreview(projectId, path, scheme, previewColorHex(colors.fg),
+                    previewColorHex(colors.bg), previewColorHex(colors.line), previewColorHex(colors.accent))
+                else api.visualization(projectId, path, scheme)
+                withContext(Dispatchers.Default) { htmlPreviewDocument(source, interactive || generated, generated) }
+            }
         }
         catch (cancellation: CancellationException) { throw cancellation }
         catch (error: Throwable) { failure = error.message ?: getString(Res.string.files_html_read_failed) }

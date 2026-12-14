@@ -5,10 +5,12 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import io.ktor.utils.io.toByteArray
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import riffet.contracts.FILE_BUDGET_ATTACHMENT_CHUNK_BYTES
@@ -26,6 +28,31 @@ import kotlin.test.assertFailsWith
 class RiffetApiProjectsTest {
 
     private val jsonHeaders = headersOf(io.ktor.http.HttpHeaders.ContentType, ContentType.Application.Json.toString())
+
+    @Test
+    fun mediaRangesUseTheProjectServerAndReturnThePartialBody() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals("/api/servers/peer/projects/project/file/raw", request.url.encodedPath)
+            assertEquals("/files/clip.mp4", request.url.parameters["path"])
+            assertEquals("bytes=2-5", request.headers[HttpHeaders.Range])
+            assertEquals("Bearer token", request.headers[HttpHeaders.Authorization])
+            respond("data", HttpStatusCode.PartialContent, headersOf(
+                HttpHeaders.ContentRange to listOf("bytes 2-5/10"), HttpHeaders.ContentType to listOf("video/mp4"),
+            ))
+        }
+        val client = HttpClient(engine) { installRiffetClient() }
+        try {
+            val locator = ObjectServerLocator().apply { locateOne("project", "peer") }
+            val api = RiffetApi(client, "http://127.0.0.1:9", tokenProvider = { "token" }, locator = locator)
+            api.streamPreviewMedia("project", "/files/clip.mp4", "bytes=2-5") { response ->
+                assertEquals(HttpStatusCode.PartialContent.value, response.status)
+                assertEquals("bytes 2-5/10", response.headers[HttpHeaders.ContentRange])
+                assertEquals("data", response.body.toByteArray().decodeToString())
+            }
+        } finally {
+            client.close()
+        }
+    }
 
     private fun bodyOf(request: HttpRequestData): String = (request.body as TextContent).text
 

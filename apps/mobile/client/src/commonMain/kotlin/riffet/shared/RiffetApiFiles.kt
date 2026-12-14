@@ -7,6 +7,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentLength
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -99,6 +100,27 @@ suspend fun RiffetApi.renderedPreview(
     listOf("path" to path, "render" to "preview", "scheme" to scheme,
         "color" to color, "background" to background, "line" to line, "accent" to accent),
 ).bodyAsText()
+
+class PreviewMediaResponse internal constructor(
+    val status: Int,
+    val reason: String,
+    val mimeType: String,
+    val headers: Map<String, String>,
+    val body: ByteReadChannel,
+)
+
+/** Streams a project's raw media (or a single player-requested range) inside [read]. */
+suspend fun <T> RiffetApi.streamPreviewMedia(projectId: String, path: String, range: String?, read: suspend (PreviewMediaResponse) -> T): T =
+    streamGet("/api/projects/${projectId.enc()}/file/raw", listOf("path" to path), seekable = true, range = range) { response ->
+        val mimeType = response.headers[HttpHeaders.ContentType]?.substringBefore(';').orEmpty()
+        check(mimeType.startsWith("video/") || mimeType.startsWith("audio/"))
+        val headers = buildMap {
+            for (name in listOf(HttpHeaders.AcceptRanges, HttpHeaders.ContentRange, HttpHeaders.ContentLength)) {
+                response.headers[name]?.let { put(name, it) }
+            }
+        }
+        read(PreviewMediaResponse(response.status.value, response.status.description, mimeType, headers, response.bodyAsChannel()))
+    }
 
 /**
  * The file as stored, named the way the server's `Content-Disposition` names it, written to the

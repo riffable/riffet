@@ -12,7 +12,6 @@ import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.pickers.RiffetMenuText
 import riffet.contracts.TurnOutlineV3
 import riffet.ui.state.SyncOutlineState
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
@@ -40,8 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
@@ -58,8 +54,6 @@ import riffet.ui.timeline.StatusDot
 import riffet.ui.timeline.TimelineRow
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.session_history_sync_failed
-import riffet_mobile.shared.generated.resources.session_jump_latest
-import riffet_mobile.shared.generated.resources.session_jump_latest_unread
 import riffet_mobile.shared.generated.resources.session_jump_messages
 import riffet_mobile.shared.generated.resources.session_older_failed
 import riffet_mobile.shared.generated.resources.session_retry
@@ -341,46 +335,6 @@ internal fun TurnNavigator(
 }
 
 private val MENU_ROW = 44.dp
-
-/**
- * 回到最新: the transcript stopped following its tail ([riffet.ui.timeline.TimelineFollow]); a dot
- * when rows arrived since. The web's 回到底部 and iOS's arrow button. It scales in and out at its spot.
- */
-@Composable
-internal fun JumpToLatest(visible: Boolean, unread: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val motion = LocalRiffetMotion.current
-    AnimatedVisibility(visible = visible, modifier = modifier, enter = motion.popIn(), exit = motion.popOut()) {
-        JumpToLatestButton(unread, onClick)
-    }
-}
-
-@Composable
-private fun JumpToLatestButton(unread: Boolean, onClick: () -> Unit) {
-    val designMetrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    val label = if (unread) stringResource(Res.string.session_jump_latest_unread) else stringResource(Res.string.session_jump_latest)
-    // 48dp to touch, 40dp to see.
-    Box(
-        modifier = Modifier
-            .size(designMetrics.controlHeight)
-            .clip(CircleShape)
-            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .floatingShadow(CircleShape)
-                .clip(CircleShape)
-                .riffetMaterial(MaterialRole.CONTROL, CircleShape, LocalRiffetSurfaces.current.floating),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(RiffetIcons.ArrowDown, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(designMetrics.buttonIconSize))
-        }
-        if (unread) Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)) { StatusDot(color = colors.accent, size = 8.dp) }
-    }
-}
 
 /**
  * Floating history status pill over the top of the transcript: shows an error + retry button when

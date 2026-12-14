@@ -13,6 +13,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -25,9 +26,11 @@ import androidx.webkit.WebViewOutcomeReceiver
 import androidx.webkit.WebViewStartUpConfig
 import androidx.webkit.WebViewStartUpResult
 import androidx.webkit.WebViewStartupException
+import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 import riffet.ui.theme.rememberVisualWorkVisibility
 import riffet.ui.theme.visualWorkActive
 import riffet.ui.theme.visualWorkVisibility
@@ -138,8 +141,16 @@ internal actual fun PlatformHtmlPreview(
 @Composable
 internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (String) -> Unit, picture: DiagramPicture? = null) {
     val reportError by rememberUpdatedState(onError)
+    val failureMessage by rememberUpdatedState(stringResource(Res.string.timeline_preview_failed))
     val page = remember(document) { (document as? PreviewDocument.Generated)?.let(::GeneratedPreview) }
     val currentPage by rememberUpdatedState(page)
+    val media = remember(document) {
+        (document as? PreviewDocument.Media)?.let {
+            AndroidPreviewMedia(it, "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/preview/${newClientId()}/media")
+        }
+    }
+    val currentMedia by rememberUpdatedState(media)
+    DisposableEffect(media) { onDispose { media?.close() } }
     val currentPicture by rememberUpdatedState(picture)
     val settled = LocalListSettled.current
     SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) {
@@ -179,7 +190,16 @@ internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (S
                             if (local != null && request.isForMainFrame && request.method == "GET" && url.toString() == local.url) {
                                 return local.response()
                             }
-                            if (local == null && url.scheme == "https" && url.host?.lowercase() in previewHosts && url.port in setOf(-1, 443) && url.userInfo == null) return null
+                            val player = currentMedia
+                            if (player != null && request.method == "GET") {
+                                if (request.isForMainFrame && url.toString() == player.pageUrl) return player.page()
+                                if (!request.isForMainFrame && url.toString() == player.url) {
+                                    val range = request.requestHeaders.entries.firstOrNull { it.key.equals(HttpHeaders.Range, ignoreCase = true) }?.value
+                                    player.response(range)?.let { return it }
+                                    view.post { if (currentMedia === player) reportError(failureMessage) }
+                                }
+                            }
+                            if (local == null && player == null && url.scheme == "https" && url.host?.lowercase() in previewHosts && url.port in setOf(-1, 443) && url.userInfo == null) return null
                             return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                         }
 
@@ -198,6 +218,7 @@ internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (S
                     when (document) {
                         is PreviewDocument.Generated -> view.loadUrl(checkNotNull(page).url)
                         is PreviewDocument.Inline -> view.loadDataWithBaseURL(null, document.html, "text/html", "utf-8", null)
+                        is PreviewDocument.Media -> view.loadUrl(checkNotNull(media).pageUrl)
                     }
                 }
             },

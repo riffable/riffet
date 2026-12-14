@@ -7,6 +7,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
+import riffet.shared.RiffetApi
 import kotlin.math.roundToInt
 
 /** `#rrggbb` for a colour the page can put on `color`. */
@@ -21,9 +22,10 @@ internal expect val htmlPreviewSupported: Boolean
 @Composable
 internal expect fun PlatformSitePreview(url: String?, modifier: Modifier, onPage: (url: String, status: Int) -> Unit, onError: (String) -> Unit)
 
-/** Only generated pages use the local, network-disabled WebView response. */
+/** Generated pages and file players use view-local WebView responses. */
 internal sealed class PreviewDocument(val interactive: Boolean) {
     class Inline(val html: String, interactive: Boolean) : PreviewDocument(interactive)
+    class Media(val api: RiffetApi, val projectId: String, val path: String, val background: String) : PreviewDocument(false)
     class Generated(
         val prefix: ByteArray,
         val renderer: PreviewRenderer?,

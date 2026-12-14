@@ -16,9 +16,30 @@ import riffet.contracts.NativeStatus
 import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Session
 import riffet.contracts.SessionKind
+import riffet.contracts.SessionOrigin
 import riffet.contracts.SessionState
 
 class SessionActivityTest {
+
+    @Test
+    fun `called sessions stay on their caller's server as list ownership changes`() = runTest {
+        val caller = session("caller", SessionState.IDLE)
+        val origin = SessionOrigin("call", sessionId = caller.id)
+        val running = session("running", SessionState.RUNNING).copy(origin = origin)
+        val waiting = session("waiting", SessionState.WAITING).copy(origin = origin)
+        val archived = session("archived", SessionState.IDLE, archived = true).copy(origin = origin)
+        val peerCall = waiting.copy(id = "peer-call")
+        val list = SessionListState(
+            sessions = listOf(caller, running, peerCall, archived, waiting),
+            objectServers = mapOf(peerCall.id to "peer"),
+        )
+
+        val (local, linked) = flowOf(list, list.copy(objectServers = list.objectServers + (caller.id to "peer")))
+            .presentations().toList()
+
+        assertEquals(listOf(waiting, running), local.calledSessionsOf(caller.id))
+        assertEquals(listOf(peerCall), linked.calledSessionsOf(caller.id))
+    }
 
     @Test
     fun `prepared task list publishes waits and failures through the scroll hold`() = runTest {

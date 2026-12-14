@@ -4,6 +4,7 @@ import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.theme.appearancePageBackground
 
 import riffet.ui.page.LocalTabContentBottomPadding
+import riffet.ui.page.LocalRiffetSnackbar
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -342,6 +343,37 @@ fun ProjectHome(
     // The configuration follows the server's settings while the page is up; an unchanged key reads
     // nothing, so coming back to the tab costs no request.
     val pageActive = LocalPageActive.current
+    val shellProject = activeProject?.takeUnless { projectless }
+    val shellVisit = remember(api, activeServerId, shellProject?.id, shellProject?.cwd, pageActive) { Any() }
+    val currentShellVisit by rememberUpdatedState(shellVisit)
+    var openingShell by remember(api) { mutableStateOf(false) }
+    val snackbar = LocalRiffetSnackbar.current
+    val operationFailed = stringResource(Res.string.app_operation_failed)
+
+    fun openShell() {
+        val client = api?.forServer(activeServerId.ifEmpty { null }) ?: return
+        val directory = shellProject ?: return
+        if (openingShell || !pageActive || serverUnavailableReason != null || list.unreachable) return
+        openingShell = true
+        scope.launch {
+            try {
+                val existing = client.terminals().firstOrNull {
+                    it.projectId == directory.id && it.cwd == directory.cwd &&
+                        it.kind == TerminalKind.SHELL && it.state != TerminalState.EXITED
+                }
+                if (currentShellVisit !== shellVisit) return@launch
+                val terminal = existing ?: client.createShellTerminal(directory.id)
+                if (currentShellVisit === shellVisit) onOpenTerminal(terminal.id, terminal.title)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                if (currentShellVisit === shellVisit) snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: operationFailed)
+            } finally {
+                openingShell = false
+            }
+        }
+    }
+
     LaunchedEffect(pageActive, configs, activeProject?.id, activeProject?.system, projectless) {
         if (!pageActive) return@LaunchedEffect
         configs.task.useServerScope(
@@ -405,7 +437,10 @@ fun ProjectHome(
             // tap on the composer card is its own (`keepsFocusOnTap`).
             .blurOnTap(),
     ) {
-        NewSessionPage(place = place, onOpenMenu = onOpenMenu) {
+        NewSessionPage(place = place, onOpenMenu = onOpenMenu,
+            onOpenTerminal = if (api != null && shellProject != null) ::openShell else null,
+            terminalEnabled = !openingShell && serverUnavailableReason == null && !list.unreachable,
+        ) {
             AnimatedContent(
                 targetState = shown,
                 transitionSpec = { pageMotion.revealTransition() using null },
@@ -436,11 +471,10 @@ fun ProjectHome(
                         slot = {},
                         onOpenSession = onOpenSession,
                         onImport = if (api != null && activeServerId.isEmpty()) onImportSession else null,
-                        onOpenTerminal = onOpenTerminal,
                         activeServerId = activeServerId,
                         activeServerName = activeServer?.takeIf { !it.self }?.name,
                         serverUnavailableReason = serverUnavailableReason,
-                        newSession = NewSessionDock(serverName = serverName),
+                        newSession = true,
                     )
                 }
             }
@@ -620,16 +654,14 @@ private fun HomeContent(
     onOpenSession: (Session) -> Unit,
     /** Continue a terminal conversation; null where the server cannot import. */
     onImport: (() -> Unit)?,
-    /** Shows a terminal by id and title. */
-    onOpenTerminal: (String, String) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
     /** The assistant's page: its own draft, no terminal tools, the setup cards in their place. */
     assistant: AssistantHomeParts? = null,
     activeServerId: String = "",
     activeServerName: String? = null,
     serverUnavailableReason: String? = null,
-    /** The 新会话 tab's composer: docked by [NewSessionPage], its `+` opening the panel with the terminal entries. */
-    newSession: NewSessionDock? = null,
+    /** Uses the docked composer and its attachment panel. */
+    newSession: Boolean = false,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -670,18 +702,6 @@ private fun HomeContent(
     var creating by draft.creating
     var creationError by draft.creationError
     var error by remember(draft) { mutableStateOf<String?>(null) }
-    // The project's running shell if it has one, as the iPhone's terminal page opens; otherwise a new one.
-    fun openShell() {
-        val client = targetApi ?: return
-        val project = target ?: return
-        scope.launch {
-            runCatching {
-                client.terminals().firstOrNull { it.projectId == project.id && it.kind == TerminalKind.SHELL && it.state != TerminalState.EXITED }
-                    ?: client.createShellTerminal(project.id)
-            }.onSuccess { onOpenTerminal(it.id, it.title) }
-                .onFailure { failure -> if (failure is CancellationException) throw failure else error = failure.message }
-        }
-    }
     // One sheet for the settings → agent / model / mode / tools hop: the scrim and the sheet stay up
     // and only the page changes, so the pickers never tear down and remount.
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
@@ -906,7 +926,7 @@ private fun HomeContent(
     // inside it measure: a new height remeasures them, and composition never reads it.
     val viewport = remember { mutableIntStateOf(0) }
     val topPadding = contentPadding.calculateTopPadding()
-    val bottomPadding = if (newSession == null) contentPadding.calculateBottomPadding() + LocalTabContentBottomPadding.current else 0.dp
+    val bottomPadding = if (newSession) 0.dp else contentPadding.calculateBottomPadding() + LocalTabContentBottomPadding.current
     val toolsSlot: @Composable () -> Unit = {
                 Column {
                     Spacer(Modifier.height(10.dp))
@@ -927,7 +947,7 @@ private fun HomeContent(
     }
     val formSlot: @Composable () -> Unit = {
                 Column {
-                    if (newSession == null) {
+                    if (!newSession) {
                         slot()
                         Spacer(Modifier.height(metrics.controlInset / 2))
                     }
@@ -943,15 +963,15 @@ private fun HomeContent(
                             thumbnails = thumbnails - id
                         },
                         onAttach = when {
-                            target == null && !(projectless && activeServerId.isEmpty()) && newSession == null -> null
-                            // The 新会话 tab's `+` opens the panel: attachments, then the terminal entries.
-                            newSession != null -> ({ plusOpen = true })
+                            target == null && !(projectless && activeServerId.isEmpty()) && !newSession -> null
+                            // The 新会话 tab's `+` opens the attachment panel.
+                            newSession -> ({ plusOpen = true })
                             picker.available -> ({ picker.launch() })
                             else -> null
                         },
                         settings = ComposerSettings(
                             label = currentModelLabel,
-                            agent = if (newSession != null) agentName else null,
+                            agent = if (newSession) agentName else null,
                             icon = agentIcon,
                             iconTint = colors.agentMarkTint(config.agent) ?: colors.fg2.takeIf { config.backendId == null },
                             enabled = controlsEnabled,
@@ -965,7 +985,7 @@ private fun HomeContent(
                         onSend = ::create,
                         dictation = dictation,
                         hero = true,
-                        heroMinLines = if (docked != null || newSession != null) 1 else 4,
+                        heroMinLines = if (docked != null || newSession) 1 else 4,
                         slash = config.slashFor(target?.id, activeServerId),
                         sessionCandidates = sameServerSessions,
                         sessionProjects = list.projects,
@@ -984,7 +1004,7 @@ private fun HomeContent(
                     )
                 }
     }
-    if (newSession != null) {
+    if (newSession) {
         // The 新会话 tab: the page docks this column above the tab bar; the scene above it is the page's.
         Column(Modifier.fillMaxWidth()) {
             val shownError = remember { arrayOfNulls<String>(1) }
@@ -1038,15 +1058,13 @@ private fun HomeContent(
     }
 
     val canAttach = target != null || (projectless && activeServerId.isEmpty())
-    if (plusOpen && newSession != null) HomePlusSheet(
+    if (plusOpen && newSession) HomePlusSheet(
         title = member?.name ?: target?.name ?: stringResource(Res.string.session_projectless_task),
         onDismiss = { plusOpen = false },
         onPhotos = if (picker.available && canAttach) picker::launchMedia else null,
         onFiles = if (picker.available && canAttach) picker::launch else null,
         uploading = uploading,
-        onTerminal = if (newSession.allowTerminal && targetApi != null && target != null) ::openShell else null,
-        terminalServer = newSession.serverName,
-        onImport = if (newSession.allowTerminal) onImport else null,
+        onImport = onImport,
     )
 
     sheet?.let { page ->
@@ -1158,9 +1176,6 @@ private enum class HomeShown { Loading, Failed, Setup, Composer }
 /** The pages of the composer's one sheet, by depth: the model panel, its 更多设置, and what those rows open. */
 private enum class HomeSheet { Model, Settings, Mode, Approval, Tools }
 
-/** The 新会话 / 成员 tab's bottom-docked composer: [serverName] is where 打开终端 opens its shell. */
-internal class NewSessionDock(val serverName: String?, val allowTerminal: Boolean = true)
-
 /** What the assistant's page adds to the home composer: the setup cards under it, and what to do once the first message is sent. */
 internal class AssistantHomeParts(
     val cards: @Composable RowScope.() -> Unit,
@@ -1207,7 +1222,7 @@ internal fun AssistantHome(
         ) { contentInsets ->
             HomeContent(
                 store = store, listState = listState, api = api, target = project, config = config, slot = {},
-                onOpenSession = onOpenSession, onImport = null, onOpenTerminal = { _, _ -> },
+                onOpenSession = onOpenSession, onImport = null,
                 contentPadding = contentInsets,
                 assistant = AssistantHomeParts(
                     cards = {
@@ -1260,9 +1275,9 @@ internal fun MemberComposer(
 ) {
     HomeContent(
         store = store, listState = store.list.collectAsStateWhileShown(), api = api, target = project, config = config, slot = {},
-        onOpenSession = onOpenSession, onImport = null, onOpenTerminal = { _, _ -> },
+        onOpenSession = onOpenSession, onImport = null,
         contentPadding = contentPadding, assistant = parts,
-        newSession = NewSessionDock(serverName = null, allowTerminal = false),
+        newSession = true,
     )
 }
 

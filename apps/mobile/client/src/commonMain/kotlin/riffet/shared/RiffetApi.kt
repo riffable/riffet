@@ -254,12 +254,24 @@ class RiffetApi(
      * response only after the whole body has been buffered, so anything reading it afterwards — a
      * download's progress — would only ever see a finished transfer.
      */
-    internal suspend fun <T> streamGet(path: String, query: List<Pair<String, String>>, read: suspend (HttpResponse) -> T): T {
+    internal suspend fun <T> streamGet(
+        path: String,
+        query: List<Pair<String, String>>,
+        seekable: Boolean = false,
+        range: String? = null,
+        read: suspend (HttpResponse) -> T,
+    ): T {
         val token = readToken()
-        val statement = http.prepareRequest(baseUrl + resolvePath(path, query)) { configure(HttpMethod.Get, token, query, null) }
+        val statement = http.prepareRequest(baseUrl + resolvePath(path, query)) {
+            configure(HttpMethod.Get, token, query, null)
+            if (seekable) {
+                range?.let { header(HttpHeaders.Range, it) }
+                timeout { requestTimeoutMillis = Long.MAX_VALUE }
+            }
+        }
         return try {
             statement.execute { response ->
-                ensureSuccess(response)
+                if (!seekable || response.status != HttpStatusCode.RequestedRangeNotSatisfiable) ensureSuccess(response)
                 read(response)
             }
         } catch (cancellation: CancellationException) {

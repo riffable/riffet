@@ -34,6 +34,7 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 
 ## 外部行为
 
+- WebView 会对 206 媒体响应再跳一次偏移。
 - 外部链接的预填消息使用临时草稿，离开后恢复原草稿。主转录投影跟随 InstalledWorkbench，速率更新单独订阅。下载记录按入口和对端匹配，来源未知的旧记录只保留文件操作。
 
 - 依赖 `:client` 的同步、缓存与 API，`:terminal` 的终端模拟，`:contracts` 的数据结构。

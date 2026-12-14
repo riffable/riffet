@@ -255,7 +255,6 @@
     <string name="session_find_close">关闭查找</string>
     <string name="session_find_placeholder">查找</string>
     <string name="home_plus_photos">照片和视频</string>
-    <string name="home_plus_open_terminal">打开终端</string>
-    <string name="home_plus_shell_on">%1$s 上的 Shell</string>
+    <string name="home_open_terminal">打开终端</string>
     <string name="home_plus_import_hint">接过终端里正在运行的 Agent CLI</string>
 </resources>

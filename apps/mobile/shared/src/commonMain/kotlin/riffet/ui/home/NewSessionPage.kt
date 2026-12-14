@@ -56,6 +56,7 @@ import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.StatusDot
 import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.home_open_terminal
 import riffet_mobile.shared.generated.resources.session_open_sidebar
 import riffet_mobile.shared.generated.resources.session_projects_running
 import riffet_mobile.shared.generated.resources.session_switch_project
@@ -101,13 +102,15 @@ internal fun rememberNewSessionFold(): NewSessionFold {
 }
 
 /**
- * The page: a transparent top bar (the menu, and the switcher once folded), the mist scene, and [bottom] (the
+ * The page: a transparent top bar, the mist scene, and [bottom] (the
  * composer, or the setup card in its place) docked above the tab bar.
  */
 @Composable
 internal fun NewSessionPage(
     place: NewSessionPlace,
     onOpenMenu: () -> Unit,
+    onOpenTerminal: (() -> Unit)? = null,
+    terminalEnabled: Boolean = true,
     modifier: Modifier = Modifier,
     bottom: @Composable () -> Unit,
 ) {
@@ -119,29 +122,41 @@ internal fun NewSessionPage(
         // nothing blurs it again on every frame it moves.
         solidTopBar = true,
         topBarTint = { Color.Transparent },
-        topBar = { NewSessionTopBar(place, fold, onOpenMenu) },
+        topBar = { NewSessionTopBar(place, fold, onOpenMenu, onOpenTerminal, terminalEnabled) },
     ) { insets ->
         if (tablet) MistScenery(place, fold, insets, centeredDock = bottom)
         else NewSessionStage(insets = insets, scene = { below -> MistScenery(place, fold, insets, below = below) }, bottom = bottom)
     }
 }
 
-/** The menu and the centred project switcher that appears as the keyboard opens. */
 @Composable
-private fun NewSessionTopBar(place: NewSessionPlace, fold: NewSessionFold, onOpenMenu: () -> Unit) {
+private fun NewSessionTopBar(
+    place: NewSessionPlace,
+    fold: NewSessionFold,
+    onOpenMenu: () -> Unit,
+    onOpenTerminal: (() -> Unit)?,
+    terminalEnabled: Boolean,
+) {
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
     val typography = LocalRiffetTypography.current
-    val anchor = if (LocalTabletPanes.current != null) remember { PickerAnchor() } else null
+    val tabletPanes = LocalTabletPanes.current
+    val showMenu = tabletPanes?.sidebarDocked != true
+    val anchor = if (tabletPanes != null) remember { PickerAnchor() } else null
     StyleTopBar(
         background = Color.Transparent,
         navigation = {
-            if (LocalTabletPanes.current?.sidebarDocked != true) {
+            if (showMenu) {
                 PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), onOpenMenu, tint = colors.fg)
+            } else if (onOpenTerminal != null) {
+                Spacer(Modifier.width(metrics.controlHeight))
             }
         },
         actions = {
-            if (LocalTabletPanes.current?.sidebarDocked != true) {
+            if (onOpenTerminal != null) {
+                PageBarAction(RiffetIcons.Terminal, stringResource(Res.string.home_open_terminal), onOpenTerminal,
+                    enabled = terminalEnabled, tint = colors.fg)
+            } else if (showMenu) {
                 Spacer(Modifier.width(metrics.controlHeight))
             }
         },

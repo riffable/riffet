@@ -351,6 +351,7 @@ private fun FilePreviewPage(
     val entryPath = preview?.path ?: page.path
     val value = preview
     val html = value != null && htmlPreviewSupported && (value.render != null || (!value.binary && value.image == null && isHtmlPreviewPath(value.path)))
+    val media = value?.render?.kind == "media"
     var renderHtml by remember(entryPath, page.line) { mutableStateOf(page.line == null) }
     // A link followed inside a project HTML site moves the title and the download to that page.
     var sitePage by remember(page.path, renderHtml) { mutableStateOf<String?>(null) }
@@ -371,7 +372,7 @@ private fun FilePreviewPage(
         error?.let { message -> BannerBox(message, SettingsNoticeKind.ERROR, stringResource(Res.string.files_retry)) { refresh++ } }
         if (value != null) {
             if (outside) BannerBox(stringResource(Res.string.files_outside_banner), SettingsNoticeKind.INFO)
-            if (html) Box(Modifier.fillMaxWidth().padding(horizontal = LocalInterfaceStyle.current.metrics.pageInset, vertical = 8.dp)) {
+            if (html && !media) Box(Modifier.fillMaxWidth().padding(horizontal = LocalInterfaceStyle.current.metrics.pageInset, vertical = 8.dp)) {
                 SettingsSegmented(
                     options = listOf("preview" to stringResource(Res.string.files_preview), "source" to stringResource(Res.string.files_source)),
                     value = if (renderHtml) "preview" else "source", onSelect = { renderHtml = it == "preview" },
@@ -382,7 +383,7 @@ private fun FilePreviewPage(
     }, bottomBar = footer) { insets ->
         Box(Modifier.fillMaxSize().blurOnTap()) {
             if (value != null)
-                PreviewBody(value, api, projectId, page.line, page.visualization, download, html && renderHtml, insets) { sitePage = it }
+                PreviewBody(value, api, projectId, page.line, page.visualization, download, html && (media || renderHtml), insets) { sitePage = it }
             else if (loading) Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
         }
     }
@@ -634,7 +635,8 @@ private fun PreviewBody(
             renderHtml && preview.render?.kind == "pdf" && nativePdfSupported && !pdfFailed ->
                 PlatformPdfPreview(api, projectId, preview.path, preview.hash, Modifier.fillMaxSize()) { pdfFailed = true }
             preview.render?.kind == "pdf" -> BinaryMessage(preview, onDownload)
-            renderHtml -> HtmlFilePreview(api, projectId, preview.path, visualization, Modifier.fillMaxSize(), generated = preview.render != null)
+            renderHtml -> HtmlFilePreview(api, projectId, preview.path, visualization, Modifier.fillMaxSize(),
+                generated = preview.render != null, media = preview.render?.kind == "media")
             preview.image != null -> ImagePreview(preview, projectId)
             else -> BinaryMessage(preview, onDownload)
         }

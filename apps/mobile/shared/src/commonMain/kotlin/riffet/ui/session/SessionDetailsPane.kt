@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.Alignment
 import riffet.ui.page.LocalPaneTopInset
 import riffet.ui.page.PaneFootnote
@@ -51,6 +53,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.StringResource
+import riffet.contracts.AgentMember
 import riffet.contracts.NativeActivity
 import riffet.contracts.NativeBackendId
 import riffet.contracts.Project
@@ -77,6 +81,7 @@ import riffet.ui.page.PaneHeader
 import riffet.ui.page.PaneValueRow
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.Group
+import riffet.ui.design.GroupInset
 import riffet.ui.design.GroupRow
 import riffet.ui.design.GroupTitle
 import riffet.ui.design.IconTile
@@ -87,6 +92,7 @@ import riffet.ui.design.TaskStatusIcon
 import riffet.ui.design.materialContentBackground
 import riffet.ui.design.taskStatusLabel
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.home.buildHomeServerOptions
 import riffet.ui.pickers.modelLabel
 import riffet.ui.pickers.optionLabelOf
 import riffet.ui.settings.PageBanner
@@ -95,6 +101,8 @@ import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.sessionlist.TaskStatusActionRow
 import riffet.ui.sessionlist.TaskStatusSheet
 import riffet.ui.sessionlist.activityAt
+import riffet.ui.sessionlist.isRunningSession
+import riffet.ui.sessionlist.needsYou
 import riffet.ui.sessionlist.relativeTimeAgo
 import riffet.ui.state.RiffetConnectionState
 import riffet.ui.state.SessionStore
@@ -144,6 +152,8 @@ internal fun SessionDetailsPane(
     /** Opens 会话内查找 over the conversation; the host closes this drawer first. */
     onFind: (() -> Unit)?,
     onOpenSubagent: ((SubagentEntry) -> Unit)?,
+    calls: List<Session>,
+    onOpenCall: (Session) -> Unit,
     /** Opens the delete confirmation; null when the server cannot delete. */
     onDelete: (() -> Unit)? = null,
     /** The delete preview is loading. */
@@ -190,7 +200,13 @@ internal fun SessionDetailsPane(
     var deletingMember by remember(current.id) { mutableStateOf(false) }
     var showAll by remember(current.id) { mutableStateOf<WorkKind?>(null) }
     // Nothing left to list: fall back to the first level.
-    val shownAll = showAll?.takeIf { (it == WorkKind.SUBAGENTS && subTasks.subagents.isNotEmpty()) || (it == WorkKind.TASKS && subTasks.tasks.isNotEmpty()) }
+    val shownAll = showAll?.takeIf {
+        when (it) {
+            WorkKind.SUBAGENTS -> subTasks.subagents.isNotEmpty()
+            WorkKind.TASKS -> subTasks.tasks.isNotEmpty()
+            WorkKind.CALLS -> calls.isNotEmpty()
+        }
+    }
     PageBackHandler(enabled = shownAll != null) { showAll = null }
     // Anything in the assistant's directory is not code work: no changes, files or listing actions.
     val inAssistant = assistant != null || project?.isAssistant == true || (member != null && member.member.scope.kind != "project")
@@ -200,6 +216,16 @@ internal fun SessionDetailsPane(
     val backendWire = current.agent ?: "cursor"
     val listState = store.list.collectAsState().value // compose-pitfalls: allow mounted only while details pane is open
     val agentServer = listState.objectServers[current.id].orEmpty()
+    val callMembers = if (agentServer.isEmpty()) listState.teamMembers.orEmpty() else emptyList()
+    val callUnavailable = when {
+        calls.isEmpty() -> null
+        api == null || listState.unreachable -> stringResource(Res.string.session_offline)
+        agentServer.isEmpty() -> null
+        else -> {
+            val server = buildHomeServerOptions(listState).firstOrNull { it.id == agentServer }
+            if (server == null) stringResource(Res.string.session_offline) else server.reason
+        }
+    }
     val task = current.workItemId?.let { id -> listState.workItems?.firstOrNull { it.id == id } }
     val agentLabel = riffet.ui.agents.agentName(current.agent, agentServer)
     val running = current.state == SessionState.RUNNING || current.state == SessionState.STARTING || current.state == SessionState.CANCELLING
@@ -245,16 +271,23 @@ internal fun SessionDetailsPane(
         if (shownAll != null) {
             Spacer(Modifier.height(LocalPaneTopInset.current))
             PaneHeader(
-                title = stringResource(if (shownAll == WorkKind.SUBAGENTS) Res.string.details_subagents else Res.string.details_tasks),
-                subtitle = current.shownTitle,
+                title = stringResource(shownAll.title),
+                subtitle = if (shownAll == WorkKind.CALLS) callUnavailable ?: current.shownTitle else current.shownTitle,
                 onBack = { showAll = null },
             )
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                when (shownAll) {
-                    WorkKind.SUBAGENTS -> SubagentSection(subTasks, store, onOpenSubagent, limit = null) {}
-                    WorkKind.TASKS -> TaskSection(subTasks.tasks, store, limit = null) {}
+            if (shownAll == WorkKind.CALLS) {
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(horizontal = GroupInset)) {
+                    items(calls, key = { it.id }) { call ->
+                        CalledSessionRow(call, agentServer, callMembers, callUnavailable == null, onOpenCall)
+                    }
+                    item { PaneEnd() }
                 }
-                PaneEnd()
+            } else {
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                    if (shownAll == WorkKind.SUBAGENTS) SubagentSection(subTasks, store, onOpenSubagent, limit = null) {}
+                    else TaskSection(subTasks.tasks, store, limit = null) {}
+                    PaneEnd()
+                }
             }
         } else {
             PaneIdentity(
@@ -298,6 +331,22 @@ internal fun SessionDetailsPane(
                 if (member != null) riffet.ui.team.MemberPaneSessions(member, store)
                 if (subTasks.subagents.isNotEmpty()) SubagentSection(subTasks, store, onOpenSubagent, limit = InlineWork) { showAll = WorkKind.SUBAGENTS }
                 if (subTasks.tasks.isNotEmpty()) TaskSection(subTasks.tasks, store, limit = InlineWork) { showAll = WorkKind.TASKS }
+                if (calls.isNotEmpty()) {
+                    val running = remember(calls) { calls.count(::isRunningSession) }
+                    PaneSection(
+                        title = stringResource(Res.string.details_calls),
+                        figure = callUnavailable ?: if (running > 0) stringResource(Res.string.details_running_of, running, calls.size) else calls.size.toString(),
+                    ) {
+                        calls.take(InlineWork).forEach { call ->
+                            CalledSessionRow(call, agentServer, callMembers, callUnavailable == null, onOpenCall)
+                        }
+                        if (calls.size > InlineWork) PaneRow(
+                            title = stringResource(Res.string.details_all, calls.size),
+                            chevron = true,
+                            onClick = { showAll = WorkKind.CALLS },
+                        )
+                    }
+                }
 
                 val outputItems = outputs?.items.orEmpty()
                 if (!quickChat && !inAssistant && outputItems.isNotEmpty()) {
@@ -528,7 +577,42 @@ internal fun detailApprovalLabel(detail: SessionDetailState?, session: Session, 
 /** How many work items the first level lists before 「全部 N 个」. */
 private const val InlineWork = 3
 
-private enum class WorkKind { SUBAGENTS, TASKS }
+private enum class WorkKind(val title: StringResource) {
+    SUBAGENTS(Res.string.details_subagents), TASKS(Res.string.details_tasks), CALLS(Res.string.details_calls),
+}
+
+@Composable
+private fun CalledSessionRow(call: Session, serverId: String, members: List<AgentMember>, enabled: Boolean, onOpen: (Session) -> Unit) {
+    val member = members.firstOrNull { it.id == call.agentMemberId }
+    val name = member?.name ?: riffet.ui.agents.agentName(call.agent, serverId)
+    val size = LocalInterfaceStyle.current.metrics.smallIconSize
+    val waiting = needsYou(call)
+    val running = isRunningSession(call)
+    val failed = call.state == SessionState.FAILED
+    PaneRow(
+        title = call.shownTitle,
+        titleLines = 2,
+        subtitle = name,
+        leading = {
+            when {
+                enabled && waiting -> StatusDot(LocalRiffetColors.current.warning, size / 2)
+                enabled && running -> PaneStatusMark(PaneStatus.RUNNING)
+                failed -> PaneStatusMark(PaneStatus.FAILED)
+                member != null -> riffet.ui.team.MemberAvatar(member, size)
+                else -> AgentGlyph(call.agent, size, serverId = serverId)
+            }
+        },
+        value = when {
+            !enabled -> null
+            waiting -> stringResource(Res.string.session_waiting_for_you)
+            running -> stringResource(Res.string.session_state_running)
+            failed -> stringResource(Res.string.session_failed)
+            else -> null
+        },
+        enabled = enabled,
+        onClick = { onOpen(call) },
+    )
+}
 
 /** The pane's work lists: the subagents, and the live background tasks that are not one of them. */
 private class SubTasks(

@@ -1,5 +1,6 @@
 package riffet.ui.session
 
+import riffet.ui.design.JumpToLatest
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.page.dropsWithScrollAway
 import androidx.compose.foundation.layout.navigationBars

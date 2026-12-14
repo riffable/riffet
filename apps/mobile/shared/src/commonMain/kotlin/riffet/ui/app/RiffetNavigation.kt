@@ -240,11 +240,13 @@ class RiffetNavigation {
 
     internal var visit = 0L
         private set
+    private var callSource: CallSource? = null
 
     fun open(target: Session) {
         visit++
         requested = null
         linkDraft = null
+        callSource = null
         cancelBackGesture()
         pages.popToRoot()
         drawerOpen = false
@@ -253,11 +255,33 @@ class RiffetNavigation {
         session = target
     }
 
+    internal fun openCall(callerId: String, target: Session): Boolean {
+        if (!detailsOpen || session?.id?.let { it != callerId } == true) return false
+        val source = CallSource(callerId, tabRoot = session == null, previous = callSource)
+        open(target)
+        callSource = source
+        return true
+    }
+
+    /** Returns the caller to select when it opens over the tabs. A tab root selects its own session. */
+    internal fun backFromSession(tabSessionId: String?, findSession: (String) -> Session?): Session? {
+        val source = callSource
+        val caller = source?.let { findSession(it.id) }
+        if (caller == null || (source.tabRoot && caller.id == tabSessionId)) {
+            close()
+            return null
+        }
+        open(caller)
+        callSource = source.previous
+        return caller
+    }
+
     /** Leaves the UI visit; the selected session's stream remains open in the store. */
     fun close() {
         visit++
         requested = null
         linkDraft = null
+        callSource = null
         cancelBackGesture()
         pages.popToRoot()
         drawerOpen = false
@@ -306,6 +330,8 @@ class RiffetNavigation {
         else -> false
     }
 }
+
+private class CallSource(val id: String, val tabRoot: Boolean, val previous: CallSource?)
 
 /** The full-screen project panels a session can open. */
 internal enum class ProjectPanel { GIT, FILES }

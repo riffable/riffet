@@ -4,6 +4,7 @@ import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.theme.appearancePageBackground
 
 import riffet.ui.design.ConfirmDialog
+import riffet.ui.design.JumpToLatest
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.page.PageBarAction
@@ -404,6 +405,14 @@ internal fun TerminalScreen(
                 TerminalKeyboardField(input, focusRequester)
             }
         }) else null,
+        overlay = { insets ->
+            JumpToLatest(
+                visible = !scroll.atBottom,
+                label = stringResource(Res.string.timeline_terminal_back_to_live),
+                onClick = { scope.launch { scroll.toLive() } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(insets).padding(end = 8.dp, bottom = 4.dp),
+            )
+        },
     ) { contentInsets ->
         val density = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(density.density, 1f)) {
@@ -465,13 +474,6 @@ internal fun TerminalScreen(
                             onTap = { if (link !is TerminalLink.Exited && link != TerminalLink.Unauthenticated) openKeyboard() },
                         )
                     }
-                }
-                if (!scroll.atBottom) {
-                    riffet.ui.design.RiffetButton(
-                        text = stringResource(Res.string.timeline_terminal_back_to_live),
-                        onClick = { scope.launch { scroll.toLive() } },
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-                    )
                 }
                 if (link is TerminalLink.Connecting) {
                     Text(stringResource(Res.string.timeline_terminal_connecting_message), style = typography.caption, color = colors.fg3, modifier = Modifier.align(Alignment.Center))

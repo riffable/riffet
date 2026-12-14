@@ -9,6 +9,7 @@ import riffet.contracts.SessionState
 import riffet.contracts.WorkItemSummary
 import riffet.i18n.L10n
 import riffet.shared.MemberRowState
+import riffet.shared.callOriginSessionId
 import riffet.shared.memberRowState
 import riffet.shared.sortTeamMembers
 import riffet.ui.home.ServerScopeKind
@@ -17,11 +18,15 @@ import riffet.ui.sessionlist.ProjectGroupSummary
 import riffet.ui.sessionlist.SessionFilter
 import riffet.ui.sessionlist.SessionListContent
 import riffet.ui.sessionlist.SidebarLayout
+import riffet.ui.sessionlist.activityAt
 import riffet.ui.sessionlist.isDoneUnseen
+import riffet.ui.sessionlist.isRunningSession
+import riffet.ui.sessionlist.needsYou
 import riffet.ui.sessionlist.projectGroupSummary
 import riffet.ui.sessionlist.sessionListContent
 import riffet.ui.sessionlist.unlistedSessionIds
 import riffet.ui.timeline.localDayStart
+import riffet.ui.timeline.instantMillis
 import riffet.ui.timeline.platformNowMillis
 
 private data class SessionPriority(
@@ -30,6 +35,11 @@ private data class SessionPriority(
     val activeSince: String?,
     val unseenFailure: Boolean,
 )
+
+private val calledSessionOrder = compareByDescending<Session>(::needsYou)
+    .thenByDescending(::isRunningSession)
+    .thenByDescending { instantMillis(activityAt(it)) }
+    .thenByDescending { instantMillis(it.createdAt) }
 
 /** A list with only metadata changes or reordered rows keeps the displayed priority revision. */
 internal fun Flow<SessionListState>.presentations(): Flow<SessionListPresentation> = flow {
@@ -44,6 +54,7 @@ internal fun Flow<SessionListState>.presentations(): Flow<SessionListPresentatio
     var previousTeamOrder: List<String>? = null
 
     var byId: Map<String, Session> = emptyMap()
+    var callsByCaller: Map<String, List<Session>> = emptyMap()
     var waiting: Set<String> = emptySet()
     var active: List<Session> = emptyList()
     var priorities: Map<String, SessionPriority> = emptyMap()
@@ -100,6 +111,17 @@ internal fun Flow<SessionListState>.presentations(): Flow<SessionListPresentatio
         }
         if (projectsChanged) {
             projectNames = list.projects.associate { it.id to it.name }
+        }
+        if (sessionsChanged || objectServersChanged) {
+            val calls = HashMap<String, MutableList<Session>>()
+            for (target in list.sessions) {
+                val callerId = target.callOriginSessionId ?: continue
+                if (target.archivedAt == null && list.serverOf(target.id) == list.serverOf(callerId)) {
+                    calls.getOrPut(callerId) { ArrayList() }.add(target)
+                }
+            }
+            calls.values.forEach { it.sortWith(calledSessionOrder) }
+            callsByCaller = calls
         }
         if (list.workItems !== previousWorkItems) {
             workItemsById = list.workItems?.associateBy { it.id }.orEmpty()
@@ -178,6 +200,7 @@ internal fun Flow<SessionListState>.presentations(): Flow<SessionListPresentatio
                 criticalSessionRevision = criticalRevision,
                 waitingSessionIds = waiting,
                 sessionsById = byId,
+                callsByCaller = callsByCaller,
                 activeSessions = active,
                 badges = badges,
                 projectNames = projectNames,

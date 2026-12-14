@@ -1,5 +1,6 @@
 package riffet.ui.session
 
+import riffet.ui.design.JumpToLatest
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.design.rememberScrollSnapshot
