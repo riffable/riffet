@@ -131,6 +131,8 @@ internal class PluginPageLinks(
     val openSubpage: (path: String, depth: Int) -> Unit,
     val openDetail: () -> Unit,
     val openMain: () -> Unit,
+    /** Whether [openMain] can open an isolated L3 web code view in addition to L2 `renderer: page`. */
+    val supportsWebMain: Boolean = false,
     /** Where the plugin's full page starts; a link to it from the detail opens the full page (plugins.md §6.5). */
     val mainRoot: String? = null,
     val editValue: (path: String?, key: String) -> Unit,
@@ -227,7 +229,7 @@ private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageCont
     val missing = plugin.requires.orEmpty().filter { need -> !need.optional && others.loaded && others.plugins.none { it.id == need.id && it.enabled } }
         .map { need -> others.plugins.firstOrNull { it.id == need.id }?.shownTitle ?: need.id }
     val signIns = if (plugin.enabled && showBlocks) plugin.actions.filter { it.kind == "device-flow" } else emptyList()
-    val main = plugin.mainPage.takeIf { showBlocks && plugin.enabled }
+    val main = (if (links.supportsWebMain) plugin.mainFullView else plugin.mainPage).takeIf { showBlocks && plugin.enabled }
     if (statusText != null || missing.isNotEmpty() || signIns.isNotEmpty() || main != null) SettingsGroup("") {
         if (statusText != null) GroupRow(
             title = statusText, titleLines = 3,

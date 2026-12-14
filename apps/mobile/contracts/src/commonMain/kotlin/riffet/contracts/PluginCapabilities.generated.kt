@@ -16,6 +16,16 @@ object PluginCapabilities {
         "approval",
         "icon.paths",
         "client.android",
+        "client.web",
+        "viewport.compact",
+        "bridge.host.info",
+        "bridge.context.get",
+        "bridge.theme.get",
+        "bridge.commands.execute",
+        "bridge.plugin.query",
+        "bridge.navigation.openExternal",
+        "bridge.notify.info",
+        "bridge.notify.error",
     )
 
     val IOS: List<String> = listOf(
@@ -47,6 +57,7 @@ object PluginCapabilities {
         "command.result.task",
         "client.macos",
         "client.web",
+        "viewport.regular",
         "bridge.host.info",
         "bridge.projects.list",
         "bridge.sessions.list",

@@ -1,7 +1,7 @@
 import { z } from 'zod/v4';
 import { PLUGIN_API_MIN_VERSION, PLUGIN_API_VERSION, type PluginManifest } from './index.js';
 import {
-  COMMAND_ICONS, COMMAND_MENUS, COMMAND_SCOPES, MODEL_USE_FALLBACKS, PLUGIN_CLIENTS, PLUGIN_ID, VIEW_INSTANCES, VIEW_LOCATIONS, isContributionOf,
+  COMMAND_ICONS, COMMAND_MENUS, COMMAND_SCOPES, MODEL_USE_FALLBACKS, PLUGIN_CLIENTS, PLUGIN_ID, VIEW_INSTANCES, VIEW_LAYOUTS, VIEW_LOCATIONS, isContributionOf,
   isAgentOfPlugin, isBuiltinBackendId, PLUGIN_CAPABILITIES, PLUGIN_PAGE_BUDGET,
   APPEARANCE_BACKGROUND_AREAS, APPEARANCE_BACKGROUND_FITS, APPEARANCE_BACKGROUND_PLACEMENTS, APPEARANCE_BACKGROUND_POSITIONS, APPEARANCE_FONT_ROLES, APPEARANCE_FONT_STYLES,
   svgIconPaths,
@@ -106,6 +106,7 @@ function view(pluginId: string, value: unknown, path: string): string | undefine
   const clients = oneOf(value.clients, PLUGIN_CLIENTS, `${path}.clients`, 'client');
   if (clients) return clients;
   if (!VIEW_INSTANCES.includes(value.instances as never)) return `${path}.instances must be single, per-session or per-project`;
+  if (value.layout !== undefined && !VIEW_LAYOUTS.includes(value.layout as never)) return `${path}.layout must be desktop or responsive`;
   if (value.requires !== undefined && !(Array.isArray(value.requires) && value.requires.length <= 64 && value.requires.every(item => typeof item === 'string' && VIEW_REQUIREMENT.test(item)))) return `${path}.requires must list client capabilities`;
   if (value.files !== undefined || (value.locations as unknown[]).includes('file')) {
     const files = filesSchema.safeParse(value.files);
@@ -405,7 +406,7 @@ function pick<T extends object>(item: T, keys: readonly string[]): T {
   return Object.fromEntries(keys.filter(key => (item as Record<string, unknown>)[key] !== undefined).map(key => [key, (item as Record<string, unknown>)[key]])) as T;
 }
 const pickView = (view: ViewDeclaration): ViewDeclaration => ({
-  ...pick(view, ['id', 'title', 'locations', 'defaultLocation', 'settingsCategory', 'clients', 'instances', 'requires']),
+  ...pick(view, ['id', 'title', 'locations', 'defaultLocation', 'settingsCategory', 'clients', 'instances', 'layout', 'requires']),
   ...(view.icon ? { icon: pick(view.icon, ['svg', 'sfSymbol']) } : {}),
   ...(view.when ? { when: pick(view.when, CONDITION_KEYS) } : {}),
   ...(view.renderer ? { renderer: rendererSchema.parse(view.renderer) as ViewDeclaration['renderer'] } : {}),
@@ -490,7 +491,7 @@ export const rendererSchema = z.discriminatedUnion('kind', [
 /** The extensions a file view declares: lowercase, no dot, as `extname` gives them without it. */
 const MAX_VIEW_EXTENSIONS = 32;
 const filesSchema = z.object({ extensions: z.array(z.string().regex(/^[a-z0-9][a-z0-9_+-]{0,15}$/)).min(1).max(MAX_VIEW_EXTENSIONS) }).strict();
-const viewSchema = z.object({ id: z.string(), title: titleSchema, icon: iconSchema.optional(), locations: z.array(z.enum(VIEW_LOCATIONS)).min(1), defaultLocation: z.enum(VIEW_LOCATIONS).optional(), settingsCategory: z.enum(['agent', 'providers']).optional(), clients: z.array(z.enum(PLUGIN_CLIENTS)).min(1), instances: z.enum(VIEW_INSTANCES), when: conditionSchema.optional(), renderer: rendererSchema.optional(), requires: z.array(z.string().regex(VIEW_REQUIREMENT)).max(64).optional(), files: filesSchema.optional() }).passthrough();
+const viewSchema = z.object({ id: z.string(), title: titleSchema, icon: iconSchema.optional(), locations: z.array(z.enum(VIEW_LOCATIONS)).min(1), defaultLocation: z.enum(VIEW_LOCATIONS).optional(), settingsCategory: z.enum(['agent', 'providers']).optional(), clients: z.array(z.enum(PLUGIN_CLIENTS)).min(1), instances: z.enum(VIEW_INSTANCES), layout: z.enum(VIEW_LAYOUTS).optional(), when: conditionSchema.optional(), renderer: rendererSchema.optional(), requires: z.array(z.string().regex(VIEW_REQUIREMENT)).max(64).optional(), files: filesSchema.optional() }).passthrough();
 const modelSourceSchema = z.object({
   role: z.enum(['source', 'adapter']).optional(), usage: z.boolean().optional(),
   id: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), title: titleSchema,

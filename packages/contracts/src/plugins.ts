@@ -38,6 +38,14 @@ export type PluginClient = typeof PLUGIN_CLIENTS[number];
 export const VIEW_INSTANCES = ['single', 'per-session', 'per-project'] as const;
 export type ViewInstancing = typeof VIEW_INSTANCES[number];
 
+export const VIEW_LAYOUTS = ['desktop', 'responsive'] as const;
+/**
+ * Whether a code view adapts to compact phone viewports and coarse touch pointers (`responsive`) or expects a
+ * desktop-width canvas (`desktop`, the default when omitted). Declarative views are drawn natively by each host
+ * and ignore `layout`.
+ */
+export type ViewLayout = typeof VIEW_LAYOUTS[number];
+
 /**
  * When a view or command is offered. A structured form the host can validate and evaluate, never an
  * expression: it decides visibility only and grants no permission to run anything.
@@ -68,6 +76,8 @@ export interface ViewDeclaration {
   settingsCategory?: 'agent' | 'providers';
   clients: PluginClient[];
   instances: ViewInstancing;
+  /** Viewport adaptability for code views (`desktop` by default; `responsive` opts into compact phone hosts). */
+  layout?: ViewLayout;
   when?: Condition;
   /** Drawn by the host from a declaration instead of plugin code; clients dispatch on `kind`. `provider` is one of this plugin's task providers. */
   renderer?: DeclarativeViewRenderer;

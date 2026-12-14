@@ -37,6 +37,17 @@ describe('what a client says it draws', () => {
     expect(viewDrawable(view('form', { renderer: { kind: 'form', command: 'acme.cap/x' } }), phone)).toBe(false);
   });
 
+  it('allows responsive code views on compact phone hosts while keeping desktop-only code views filtered out', () => {
+    const desktopDash = view('desktop', { locations: ['main'], clients: ['web'], requires: ['bridge.plugin.query'] });
+    const mobileDash = view('responsive', { locations: ['main'], clients: ['web'], layout: 'responsive', requires: ['bridge.plugin.query', 'bridge.commands.execute'] });
+    const androidCaps = new Set(PLUGIN_CLIENT_CAPABILITIES.android);
+    const webCaps = new Set(PLUGIN_CLIENT_CAPABILITIES.web);
+    expect(viewDrawable(desktopDash, androidCaps)).toBe(false);
+    expect(viewDrawable(mobileDash, androidCaps)).toBe(true);
+    expect(viewDrawable(desktopDash, webCaps)).toBe(true);
+    expect(viewDrawable(mobileDash, webCaps)).toBe(true);
+  });
+
   it('filters descriptors and menus only for a client that named its capabilities', () => {
     const item = { id: 'acme.cap', declared: {
       views: [view('list', { renderer: { kind: 'list', items: [] } }), view('code', { clients: ['macos'] })],
@@ -123,7 +134,11 @@ describe('the routes', () => {
       manifest: {
         id: 'acme.cap', vendor: 'Acme', name: 'cap', apiVersion: 1, defaultEnabled: true,
         contributes: {
-          views: [view('list', { renderer: { kind: 'list', items: [] } }), view('code', { clients: ['macos'] })],
+          views: [
+            view('list', { renderer: { kind: 'list', items: [] } }),
+            view('code', { clients: ['macos'] }),
+            view('mobile', { locations: ['main'], clients: ['web'], layout: 'responsive', requires: ['bridge.plugin.query'] }),
+          ],
           commands: [{ id: 'acme.cap/open', title, scope: 'project' }],
         },
       },
@@ -139,8 +154,9 @@ describe('the routes', () => {
       const res = await app.inject({ method: 'GET', url: '/api/integrations', headers: { ...base, ...headers } });
       return ((res.json() as { integrations: PluginDescriptor[] }).integrations.find(item => item.id === 'acme.cap')?.declared?.views ?? []).map(entry => entry.id);
     };
-    expect(await views()).toEqual(['acme.cap/list', 'acme.cap/code']);
+    expect(await views()).toEqual(['acme.cap/list', 'acme.cap/code', 'acme.cap/mobile']);
     expect(await views({ [PLUGIN_CAPABILITIES_HEADER]: 'renderer.list,location.sidebar,client.ios' })).toEqual(['acme.cap/list']);
+    expect(await views({ [PLUGIN_CAPABILITIES_HEADER]: pluginCapabilitiesValue('android') })).toEqual(['acme.cap/mobile']);
     expect(await views({ [PLUGIN_CAPABILITIES_HEADER]: 'client.ios' })).toEqual([]);
 
     const project = store.createProject(directory, 'caps');

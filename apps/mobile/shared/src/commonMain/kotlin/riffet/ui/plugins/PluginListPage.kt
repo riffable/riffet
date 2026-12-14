@@ -50,6 +50,7 @@ import riffet_mobile.shared.generated.resources.settings_retry
  */
 @Composable
 internal fun PluginListPage(onBack: () -> Unit, onOpen: (PluginDescriptor) -> Unit) {
+    PrewarmPluginWebView()
     val server = riffet.ui.agents.rememberPluginServer()
     val directory = server?.plugins
     LaunchedEffect(directory) { directory?.ensureLoaded() }

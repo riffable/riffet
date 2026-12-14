@@ -31,6 +31,8 @@ export const PLUGIN_CAPABILITY_PROGRESS = 'ui.progress';
 export const PLUGIN_CAPABILITY_MODEL_PICKER = 'ui.modelPicker';
 export const PLUGIN_CAPABILITY_CONTROLS = 'ui.controls';
 export const PLUGIN_CAPABILITY_ICON_PATHS = 'icon.paths';
+export const PLUGIN_CAPABILITY_VIEWPORT_COMPACT = 'viewport.compact';
+export const PLUGIN_CAPABILITY_VIEWPORT_REGULAR = 'viewport.regular';
 
 /** The names a client may list: every renderer, location, page kind, menu, result kind and client. `bridge.*` names are per host and listed below. */
 export const PLUGIN_CAPABILITY_NAMES: readonly string[] = [
@@ -45,6 +47,8 @@ export const PLUGIN_CAPABILITY_NAMES: readonly string[] = [
   PLUGIN_CAPABILITY_CONTROLS,
   PLUGIN_CAPABILITY_MODEL_PICKER,
   PLUGIN_CAPABILITY_PROGRESS,
+  PLUGIN_CAPABILITY_VIEWPORT_COMPACT,
+  PLUGIN_CAPABILITY_VIEWPORT_REGULAR,
   ...PLUGIN_CLIENT_NAMES.map(pluginCapability.client),
 ];
 
@@ -63,6 +67,12 @@ const MACOS_BRIDGE = bridge([
   'sessions.timeline', 'navigation.openSession', 'navigation.openPath', 'navigation.openExternal', 'notify.info', 'notify.error', 'commands.execute',
 ]);
 
+/** The bridge methods Android's isolated WebView host serves (`PluginBridgeDispatcher` in `apps/mobile/client`). */
+const ANDROID_BRIDGE = bridge([
+  'host.info', 'context.get', 'theme.get', 'commands.execute', 'plugin.query',
+  'navigation.openExternal', 'notify.info', 'notify.error',
+]);
+
 /** Web carries `renderer.page`, all page kinds, both message menus and every result, and the approvals inbox. */
 const WEB: readonly string[] = [
   ...PLUGIN_RENDERER_KINDS.map(pluginCapability.renderer),
@@ -73,6 +83,7 @@ const WEB: readonly string[] = [
   ...PLUGIN_COMMAND_RESULT_KINDS.map(pluginCapability.commandResult),
   PLUGIN_CAPABILITY_APPROVAL,
   pluginCapability.client('web'),
+  PLUGIN_CAPABILITY_VIEWPORT_REGULAR,
   PLUGIN_CAPABILITY_CONTROLS,
   PLUGIN_CAPABILITY_MODEL_PICKER,
   PLUGIN_CAPABILITY_PROGRESS,
@@ -93,13 +104,14 @@ const MACOS: readonly string[] = [
   ...PLUGIN_COMMAND_RESULT_KINDS.map(pluginCapability.commandResult),
   pluginCapability.client('macos'),
   pluginCapability.client('web'),
+  PLUGIN_CAPABILITY_VIEWPORT_REGULAR,
   ...MACOS_BRIDGE,
 ];
 
 /**
  * What Android and iPhone draw (plugin-clients.md §11 phases 3–4): plugin Agents' icons, approvals, the plugin
- * page with every item kind and its subpages, and a `main` view drawn as a plugin page. Phase 5 adds the other
- * renderers, their locations and the `message` menu with its results.
+ * page with every item kind and its subpages, and a `main` view drawn as a plugin page. Android also hosts
+ * responsive (`layout: 'responsive'`) `main` web code views in an isolated WebView backed by `ANDROID_BRIDGE`.
  */
 const PHONE: readonly string[] = [
   pluginCapability.renderer('page'),
@@ -109,7 +121,13 @@ const PHONE: readonly string[] = [
   PLUGIN_CAPABILITY_APPROVAL,
   PLUGIN_CAPABILITY_ICON_PATHS,
 ];
-const ANDROID: readonly string[] = [...PHONE, pluginCapability.client('android')];
+const ANDROID: readonly string[] = [
+  ...PHONE,
+  pluginCapability.client('android'),
+  pluginCapability.client('web'),
+  PLUGIN_CAPABILITY_VIEWPORT_COMPACT,
+  ...ANDROID_BRIDGE,
+];
 const IOS: readonly string[] = [...PHONE, pluginCapability.client('ios')];
 
 export const PLUGIN_CLIENT_CAPABILITIES: Record<PluginClientName, readonly string[]> = { web: WEB, macos: MACOS, android: ANDROID, ios: IOS };
@@ -127,6 +145,8 @@ export function viewDrawable(view: ViewDeclaration, caps: ReadonlySet<string>): 
   if (view.renderer) return caps.has(pluginCapability.renderer(view.renderer.kind));
   // A code view runs the plugin's own page, which reaches the app through the bridge: a client that lists no `bridge.*` cannot host one.
   if (![...caps].some(capability => capability.startsWith('bridge.'))) return false;
+  // Compact-only hosts (phones) only take code views that opt into responsive layout so desktop-only views keep falling back to L1 plugin pages.
+  if (caps.has(PLUGIN_CAPABILITY_VIEWPORT_COMPACT) && !caps.has(PLUGIN_CAPABILITY_VIEWPORT_REGULAR) && view.layout !== 'responsive') return false;
   return view.clients.some(client => (PLUGIN_CLIENT_NAMES as readonly string[]).includes(client) && caps.has(pluginCapability.client(client)));
 }
 

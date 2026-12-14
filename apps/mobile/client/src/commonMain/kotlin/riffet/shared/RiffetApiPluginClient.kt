@@ -1,11 +1,17 @@
 package riffet.shared
 
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.contentLength
+import io.ktor.utils.io.readAvailable
 import kotlinx.serialization.Serializable
 import riffet.i18n.L10n
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import riffet.contracts.RiffetJson
 
 // RiffetApi endpoints for plugin UI on the phones and the Mac (docs/design/plugin-clients.md §5.1): approvals, the
 // plugin page with subpages, and icon paths. Which kinds and views the server returns follows the capability header
@@ -128,4 +134,79 @@ private suspend fun RiffetApi.iconPaths(path: String): IconPaths? = try {
     get(path, listOf("format" to "paths")).decode<IconPaths>()
 } catch (error: RiffetHttpException) {
     if (error.status == 404) null else throw error
+}
+
+/* ----------------------------------------------------------------------------------------- */
+/* Isolated view queries & static assets                                                      */
+/* ----------------------------------------------------------------------------------------- */
+
+/** Largest web entry or asset the mobile host reads for an isolated plugin view (matches `MAX_ENTRY_BYTES` on Web). */
+const val MAX_PLUGIN_WEB_FILE_BYTES: Long = 8L * 1024L * 1024L
+
+/** `POST /api/integrations/:id/queries/:name`; read-only structured JSON for a plugin's isolated view. */
+@Throws(Exception::class)
+suspend fun RiffetApi.queryPlugin(
+    queryId: String,
+    params: JsonObject? = null,
+    projectId: String? = null,
+    sessionId: String? = null,
+    locale: String? = null,
+): JsonElement {
+    val split = queryId.indexOf('/')
+    require(split > 0 && split < queryId.length - 1) { "not a query id: $queryId" }
+    val pluginId = queryId.substring(0, split)
+    val name = queryId.substring(split + 1)
+    val body = buildJsonObject {
+        if (projectId != null) put("projectId", JsonPrimitive(projectId))
+        if (sessionId != null) put("sessionId", JsonPrimitive(sessionId))
+        if (locale != null) put("locale", JsonPrimitive(locale))
+        if (params != null) put("params", params)
+    }
+    val response = request(
+        io.ktor.http.HttpMethod.Post,
+        "/api/integrations/${pluginId.enc()}/queries/${name.enc()}",
+        body = body,
+        timeoutMillis = 35_000,
+    )
+    val text = response.bodyAsText()
+    if (text.isBlank()) return JsonNull
+    return RiffetJson.instance.parseToJsonElement(text)
+}
+
+/**
+ * `GET /api/integrations/:id/files/<path>` read through Ktor (preserving Bearer auth, TLS pinning, mTLS,
+ * server roaming and linked-server routing). Refuses paths with `..` or responses exceeding [maxBytes].
+ */
+@Throws(Exception::class)
+suspend fun RiffetApi.pluginFile(
+    pluginId: String,
+    path: String,
+    versionKey: String? = null,
+    maxBytes: Long = MAX_PLUGIN_WEB_FILE_BYTES,
+): ByteArray {
+    require(maxBytes in 1..Int.MAX_VALUE.toLong()) { "Invalid plugin file limit" }
+    val segments = path.split('/')
+    require(path.isNotEmpty() && !path.startsWith('/') && segments.all { it.isNotEmpty() && it != "." && it != ".." && !it.contains('\\') }) {
+        "Invalid plugin file path: $path"
+    }
+    val encodedPath = segments.joinToString("/") { it.enc() }
+    val query = if (versionKey.isNullOrEmpty()) emptyList() else listOf("v" to versionKey)
+    return streamGet("/api/integrations/${pluginId.enc()}/files/$encodedPath", query) { response ->
+        val declared = response.contentLength()
+        if (declared != null && declared !in 0..maxBytes) error("Plugin file exceeds $maxBytes bytes")
+        val channel = response.bodyAsChannel()
+        val buffer = ByteArray(16 * 1024)
+        var out = ByteArray(declared?.toInt()?.coerceAtLeast(0) ?: minOf(maxBytes, 64 * 1024L).toInt())
+        var size = 0
+        while (true) {
+            val read = channel.readAvailable(buffer, 0, buffer.size)
+            if (read < 0) break
+            if (read == 0) continue
+            if (size.toLong() + read > maxBytes) error("Plugin file exceeds $maxBytes bytes")
+            if (size + read > out.size) out = out.copyOf(maxOf(minOf(out.size.toLong() * 2, maxBytes).toInt(), size + read))
+            buffer.copyInto(out, size, 0, read)
+            size += read
+        }
+        out.copyOf(size)
+    }
 }

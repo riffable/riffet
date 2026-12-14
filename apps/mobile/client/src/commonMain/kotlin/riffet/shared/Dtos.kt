@@ -527,6 +527,8 @@ data class ViewDeclaration(
     val clients: List<String> = emptyList(),
     /** `single`, `per-session` or `per-project`. */
     val instances: String = "single",
+    /** `desktop` (default) or `responsive` (opts code views into compact phone hosts). */
+    val layout: String? = null,
     @SerialName("when") val whenCondition: PluginCondition? = null,
     /** Drawn by the host from this declaration instead of plugin code; a client without a renderer for [ViewRenderer.kind] does not show the view. */
     val renderer: ViewRenderer? = null,

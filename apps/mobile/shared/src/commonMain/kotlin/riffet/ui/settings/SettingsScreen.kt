@@ -83,6 +83,7 @@ import riffet.ui.design.Spinner
 import riffet.ui.terminal.TerminalBenchScreen
 import riffet.ui.settings.appearance.AppearancePage
 import riffet.ui.plugins.mainPage
+import riffet.ui.plugins.mainWebView
 import riffet.ui.settings.diagnostics.DiagnosticsPage
 
 private sealed interface SettingsPageRoute {
@@ -101,6 +102,8 @@ private sealed interface SettingsPageRoute {
      * draws it as the plugin's full page (its `main` view), which starts at the view's `root`.
      */
     data class Plugin(val pluginId: String, val path: String? = null, val depth: Int = 0, val main: Boolean = false) : SettingsPageRoute
+    /** A plugin's isolated L3 responsive `main` web view hosted inside native page chrome. */
+    data class PluginWeb(val pluginId: String, val viewId: String) : SettingsPageRoute
     /** One text or list value of a plugin page, edited on its own page. */
     data class PluginValue(val pluginId: String, val path: String?, val key: String, val main: Boolean = false) : SettingsPageRoute
 }
@@ -196,8 +199,13 @@ internal fun SettingsScreen(
     }.toSet()
     LaunchedEffect(pluginControllers, pluginKeys) { pluginControllers.retain(pluginKeys) }
     val openPlugin: (riffet.shared.PluginDescriptor) -> Unit = { plugin ->
-        val main = plugin.mainPage.takeIf { plugin.enabled }
-        pages.push(SettingsPageRoute.Plugin(plugin.id, path = main?.renderer?.root, main = main != null))
+        val webView = plugin.mainWebView.takeIf { plugin.enabled }
+        if (webView != null) {
+            pages.push(SettingsPageRoute.PluginWeb(plugin.id, webView.id))
+        } else {
+            val main = plugin.mainPage.takeIf { plugin.enabled }
+            pages.push(SettingsPageRoute.Plugin(plugin.id, path = main?.renderer?.root, main = main != null))
+        }
     }
     LaunchedEffect(ownerRequested) {
         if (!ownerRequested) return@LaunchedEffect
@@ -333,7 +341,12 @@ internal fun SettingsScreen(
                     links = riffet.ui.plugins.PluginPageLinks(
                         openSubpage = { path, depth -> pages.push(SettingsPageRoute.Plugin(route.pluginId, path, depth, route.main)) },
                         openDetail = { pages.push(SettingsPageRoute.Plugin(route.pluginId)) },
-                        openMain = { plugin?.mainPage?.let { pages.push(SettingsPageRoute.Plugin(route.pluginId, it.renderer?.root, main = true)) } },
+                        openMain = {
+                            val webView = plugin?.mainWebView
+                            if (webView != null) pages.push(SettingsPageRoute.PluginWeb(route.pluginId, webView.id))
+                            else plugin?.mainPage?.let { pages.push(SettingsPageRoute.Plugin(route.pluginId, it.renderer?.root, main = true)) }
+                        },
+                        supportsWebMain = true,
                         mainRoot = plugin?.mainPage?.renderer?.root.takeIf { !route.main },
                         editValue = { path, key -> pages.push(SettingsPageRoute.PluginValue(route.pluginId, path, key, route.main)) },
                         openSession = onOpenSession,
@@ -341,6 +354,18 @@ internal fun SettingsScreen(
                         openAgents = { pages.push(SettingsPageRoute.Section(SettingsSection.BACKENDS)) },
                         api = api,
                     ),
+                )
+            }
+            is SettingsPageRoute.PluginWeb -> {
+                val plugin = pluginDirectory.plugins.firstOrNull { it.id == route.pluginId }
+                riffet.ui.plugins.PluginWebScreen(
+                    api = api,
+                    server = pluginServer,
+                    plugin = plugin,
+                    pluginId = route.pluginId,
+                    viewId = route.viewId,
+                    onBack = back,
+                    onOpenDetail = { pages.push(SettingsPageRoute.Plugin(route.pluginId)) },
                 )
             }
             is SettingsPageRoute.PluginValue -> riffet.ui.plugins.PluginValueEditPage(

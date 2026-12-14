@@ -66,6 +66,10 @@ export interface BridgeHostInfo {
   bridgeVersion: number;
   /** `PLUGIN_BASE_STYLE_VERSION` of the page's base stylesheet. Absent from an older host. */
   baseStyleVersion?: number;
+  /** Viewport class (`compact` on phones, `medium` on foldables/small tablets, `expanded` on desktop/tablets). */
+  viewport?: 'compact' | 'medium' | 'expanded';
+  /** Primary input pointer precision (`coarse` for touch, `fine` for mouse/trackpad). */
+  pointer?: 'coarse' | 'fine';
   renderers: string[];
   methods: string[];
   /** Service code runs on this server; this host describes only the current UI client. */

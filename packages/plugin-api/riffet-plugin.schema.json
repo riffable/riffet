@@ -456,6 +456,13 @@
                   "per-project"
                 ]
               },
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "desktop",
+                  "responsive"
+                ]
+              },
               "when": {
                 "type": "object",
                 "properties": {
