@@ -2,8 +2,6 @@ package riffet.ui.page
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,12 +32,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusProperties
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalDensity
@@ -65,8 +64,10 @@ import riffet.ui.gesture.SwipeVerdict
 import riffet.ui.gesture.swallowTouches
 import riffet.ui.gesture.swipeSurface
 import riffet.ui.theme.LocalPageActive
+import riffet.ui.theme.LocalPageVisibility
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetPageMotion
+import riffet.ui.theme.PageVisibility
 import riffet.ui.theme.RiffetPageMotion
 import riffet.ui.theme.rememberReducedMotion
 
@@ -259,6 +260,7 @@ internal fun <T> PageHost(
 ) {
     val entries = stack.entries
     val active = LocalPageActive.current
+    val parentVisibility = LocalPageVisibility.current
     val depth = LocalPageDepth.current
     // Inside a tab, a pushed page takes the bar away (see [TabChrome]).
     val chrome = LocalTabChrome.current
@@ -285,12 +287,14 @@ internal fun <T> PageHost(
         }
     }
     val states = entries.mapIndexed { index, entry -> key(entry.id) { rememberPageBackState(animateEntrance = index > 0 && entry.id !in initial) } }
+    val coveredVisibility = remember { PageVisibility(active = false, inView = false) }
     Box(modifier.fillMaxSize()) {
         entries.forEachIndexed { index, entry ->
             key(entry.id) {
                 val top = index == entries.lastIndex
                 CompositionLocalProvider(
                     LocalPageActive provides (active && top),
+                    LocalPageVisibility provides if (top) parentVisibility else coveredVisibility,
                     LocalPageDepth provides (depth + 1),
                     LocalTabMenu provides LocalTabMenu.current?.takeIf { index == 0 },
                 ) {
@@ -371,6 +375,7 @@ internal fun SwipeBackPage(
     val callback = rememberUpdatedState(onBack)
     val focus = LocalFocusManager.current
     val active = LocalPageActive.current
+    val visibility = LocalPageVisibility.current
     val parentReady = LocalPageContentReady.current
     val dispatcher = LocalPageBackDispatcher.current
     val colors = LocalRiffetColors.current
@@ -379,15 +384,16 @@ internal fun SwipeBackPage(
     state.clearFocus = { focus.clearFocus() }
     RegisterPageBackTarget(state, canGoBack)
     LaunchedEffect(state, state.pageMotion, state.reduced) { state.enter() }
+    val latestActive = rememberUpdatedState(active)
     val covers = rememberUpdatedState(active && canGoBack && mode != PageSwipeMode.NONE)
     val swipes = rememberUpdatedState(gestures)
     val latestMode = rememberUpdatedState(mode)
     val latestPassLeftward = rememberUpdatedState(passLeftward)
     val density = LocalDensity.current.density
-    val surface = remember(state, dispatcher, density) {
+    val surface = remember(state, dispatcher, density, visibility) {
         SwipeSurface { start ->
             // A root page, an inactive one or a pane without swipe back covers nothing: the swipe is the tabs' or the drawers'.
-            if (!covers.value) return@SwipeSurface SwipeVerdict.Pass
+            if (!covers.value || (visibility != null && !visibility.active)) return@SwipeSurface SwipeVerdict.Pass
             // A pushed page covers the tabs and the drawers beneath it: what it does not take, nobody does.
             if (start.direction == SwipeDirection.LEFT) return@SwipeSurface if (latestPassLeftward.value) SwipeVerdict.Pass else SwipeVerdict.Refuse
             if (!swipes.value || state.settling || state.dragging || state.entering > 0f) return@SwipeSurface SwipeVerdict.Refuse
@@ -403,26 +409,27 @@ internal fun SwipeBackPage(
     val uncovering by remember(cover) {
         derivedStateOf { cover != null && (cover.dragging || cover.settling || cover.revealed > 0f || cover.preview > 0f) }
     }
-    val built = !deferred || active || uncovering
+    val built = !deferred || (active && (visibility == null || visibility.active)) || uncovering
     if (deferred && built) SideEffect { onBuilt() }
 
     val bars = if (LocalPageCoversBars.current) systemBarsPadding(includeDisplayCutout = false) else null
+    // Inside a tab (visibility != null) with no covering page in this stack, the tab host already hides
+    // inactive tabs from accessibility; toggling clearAndSetSemantics here on every tab flip rebuilds
+    // the entire page's semantics tree.
+    val hideFromA11y = cover != null || (visibility == null && !active)
+    val accessibility = if (!hideFromA11y) Modifier else Modifier.clearAndSetSemantics { }
+    val blockUnderlay = remember(latestActive, visibility) {
+        { latestActive.value && (visibility == null || visibility.active) }
+    }
+    val focusBlock: FocusProperties.() -> Unit = remember(latestActive, visibility) {
+        { canFocus = latestActive.value && (visibility == null || visibility.active) }
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         // This sibling sits above the entire previous page, including the exposed strip. It also
         // prevents a covered page from catching a drag when the foreground rejects the gesture.
-        if (active) {
-            Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        event.changes.forEach { it.consume() }
-                    } while (event.changes.any { it.pressed })
-                }
-            })
-        }
-        val accessibility = if (active) Modifier else Modifier.clearAndSetSemantics { }
+        // Kept mounted across active flips so tab switches never add or remove layout nodes.
+        Box(Modifier.fillMaxSize().consumeTouchesWhen(blockUnderlay))
         // Enlisted on the stationary parent: the arbiter measures the finger in the window, so the
         // translated page never subtracts its own movement from the drag.
         Box(
@@ -431,7 +438,7 @@ internal fun SwipeBackPage(
             val corner = with(LocalDensity.current) { PreviewCorner.toPx() }
             val edgeShift = with(LocalDensity.current) { (widthPx / 20f - 8.dp.toPx()).coerceAtLeast(0f) }
             Box(Modifier.fillMaxSize().then(if (bars != null) Modifier.coverSystemBars(bars) else Modifier)
-                .then(accessibility).focusProperties { canFocus = active }.graphicsLayer {
+                .then(accessibility).focusProperties(focusBlock).graphicsLayer {
                 val preview = state.preview
                 val revealed = state.revealed
                 val pageMotion = state.pageMotion
@@ -529,4 +536,29 @@ private class BlockTouchesNode(var blocking: () -> Boolean) : Modifier.Node(), P
     override fun onCancelPointerInput() = Unit
     // Sharing lets the page beneath receive the touch; not sharing keeps it on this layer alone.
     override fun sharePointerInputWithSiblings(): Boolean = !blocking()
+}
+
+/**
+ * Under an active [SwipeBackPage]: while [active], stops siblings beneath (the previous page,
+ * including its exposed strip) from receiving hits and consumes subsequent Main-pass events,
+ * without adding or removing a layout node on [LocalPageActive] flips.
+ */
+private fun Modifier.consumeTouchesWhen(active: () -> Boolean): Modifier = this then ConsumeTouchesElement(active)
+
+private class ConsumeTouchesElement(val active: () -> Boolean) : ModifierNodeElement<ConsumeTouchesNode>() {
+    override fun create() = ConsumeTouchesNode(active)
+    override fun update(node: ConsumeTouchesNode) { node.active = active }
+    override fun equals(other: Any?) = other is ConsumeTouchesElement && other.active === active
+    override fun hashCode() = active.hashCode()
+}
+
+private class ConsumeTouchesNode(var active: () -> Boolean) : Modifier.Node(), PointerInputModifierNode {
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass != PointerEventPass.Main || !active()) return
+        val changes = pointerEvent.changes
+        if (changes.size == 1 && changes[0].changedToDownIgnoreConsumed()) return
+        changes.forEach { it.consume() }
+    }
+    override fun onCancelPointerInput() = Unit
+    override fun sharePointerInputWithSiblings(): Boolean = !active()
 }

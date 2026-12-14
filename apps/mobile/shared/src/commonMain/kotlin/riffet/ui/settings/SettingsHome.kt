@@ -2,14 +2,10 @@ package riffet.ui.settings
 
 import androidx.compose.foundation.background
 import riffet.ui.page.LocalTabletSettingsDismiss
-import riffet.ui.design.LocalRiffetSurfaces
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,18 +16,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import riffet.ui.theme.animatePremultipliedColorAsState
 import riffet.ui.theme.LocalRiffetMotion
+import riffet.ui.theme.collectAsStateWhileShown
+import riffet.ui.theme.warmTabViewport
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +63,7 @@ import riffet.ui.page.PageBarAction
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.page.pageBackground
 import riffet.ui.page.pageColor
+import riffet.ui.page.plus
 import riffet.ui.design.GroupedSurfaces
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.riffetMaterial
@@ -128,7 +129,8 @@ internal fun SettingsHomePage(
     onOwner: () -> Unit,
     onServer: () -> Unit,
     onSearch: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
+    openChoice: SettingsSection? = null,
+    content: LazyListScope.() -> Unit,
 ) {
     val typography = LocalRiffetTypography.current
     CompositionLocalProvider(LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall)) {
@@ -136,9 +138,14 @@ internal fun SettingsHomePage(
             val categoryPane = LocalTabletSettingsDismiss.current != null
             val page = if (categoryPane) LocalRiffetSurfaces.current.groupedCard else pageColor()
             val paper = rememberCoverPaper()
-            val scroll = rememberScrollState()
+            val listState = rememberLazyListState()
+            LaunchedEffect(openChoice) {
+                val choice = openChoice ?: return@LaunchedEffect
+                val groupIndex = availableSectionGroups.indexOfFirst { (group, _) -> group == choice.group }
+                if (groupIndex >= 0) listState.scrollToItem(1 + groupIndex)
+            }
             val scale = (if (categoryPane) SettingsCoverTabletAvatar else SettingsCoverAvatar) / SettingsCoverAvatar
-            val fold = remember(scroll, scale) { CoverFold(scroll, scale) }
+            val fold = remember(listState, scale) { CoverFold(listState, scale) }
             RiffetPageScaffold(
                 modifier = Modifier.fillMaxSize().pageBackground(page),
                 // The page draws its own bar, which folds in over the cover: the scaffold's stays empty, without fill or
@@ -149,7 +156,7 @@ internal fun SettingsHomePage(
                 topBar = {},
                 overlay = { insets -> CoverChrome(insets, page, owner, scale, fold, onBack, onOwner, onSearch) },
             ) { insets ->
-                CoverBody(insets, paper, page, cover, categoryPane, scroll, scale, fold, owner, onOwner, onServer, content)
+                CoverBody(insets, paper, page, cover, categoryPane, listState, scale, fold, owner, onOwner, onServer, content)
             }
         }
     }
@@ -162,28 +169,38 @@ private fun CoverBody(
     page: Color,
     cover: SettingsCoverInfo,
     categoryPane: Boolean,
-    scroll: ScrollState,
+    listState: LazyListState,
     scale: Float,
     fold: CoverFold,
     owner: OwnerController,
     onOwner: () -> Unit,
     onServer: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
+    content: LazyListScope.() -> Unit,
 ) {
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
-    val ownerState by owner.state.collectAsState()
+    val ownerState by owner.state.collectAsStateWhileShown()
     val name = ownerState.owner?.name?.takeIf { it.isNotBlank() } ?: L10n.uiText("owner.title")
     val profile = L10n.uiText("owner.title")
+    val tabBottomPadding = LocalTabContentBottomPadding.current
+    val listContentPadding = remember(insets, metrics.pageInset, metrics.sectionGap, tabBottomPadding) {
+        insets.plus(
+            start = metrics.pageInset,
+            end = metrics.pageInset,
+            bottom = metrics.sectionGap + tabBottomPadding,
+        )
+    }
     Box(Modifier.fillMaxSize().then(if (categoryPane) Modifier.background(page) else Modifier)) {
         Spacer(Modifier.fillMaxSize().coverBackdrop(paper, page, insets, style.barHeight, scale, fold))
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Column(
-                Modifier.widthIn(max = metrics.contentMaxWidth).fillMaxWidth().verticalScroll(scroll)
-                    .padding(insets)
-                    .padding(start = metrics.pageInset, end = metrics.pageInset, bottom = metrics.sectionGap + LocalTabContentBottomPadding.current),
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.widthIn(max = metrics.contentMaxWidth).fillMaxSize().warmTabViewport(immediate = categoryPane),
+                contentPadding = listContentPadding,
             ) {
-                CoverHead(name, profile, cover, style.barHeight, scale, categoryPane, fold, onOwner, onServer)
+                item(key = "cover", contentType = "cover") {
+                    CoverHead(name, profile, cover, style.barHeight, scale, categoryPane, fold, onOwner, onServer)
+                }
                 content()
             }
         }
@@ -203,7 +220,7 @@ private fun BoxScope.CoverChrome(
     onSearch: () -> Unit,
 ) {
     val style = LocalInterfaceStyle.current
-    val ownerState by owner.state.collectAsState()
+    val ownerState by owner.state.collectAsStateWhileShown()
     val profile = L10n.uiText("owner.title")
     CoverBar(page, insets, style.barHeight, fold)
     CoverTopBar(insets, fold, onBack, onSearch)
@@ -211,9 +228,17 @@ private fun BoxScope.CoverChrome(
 }
 
 /** How far the cover has folded, 0 at rest and 1 once the page has scrolled [SettingsCoverCollapse]. Read while placing or drawing. */
-private class CoverFold(private val scroll: ScrollState, private val scale: Float) {
-    val scrolled: Int get() = scroll.value
-    fun value(density: Float): Float = (scrolled / (SettingsCoverCollapse * scale * density)).coerceIn(0f, 1f)
+private class CoverFold(private val listState: LazyListState, private val scale: Float) {
+    // CoverHead height (barHeight + SettingsCoverListTop * scale - sectionGap) exceeds SettingsCoverCollapse * scale
+    // across all styles and tablet scale, so value() reaches 1f before firstVisibleItemIndex can advance past 0.
+    fun scrolled(density: Float): Float {
+        val max = SettingsCoverCollapse * scale * density
+        return if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat().coerceAtMost(max) else max
+    }
+
+    fun value(density: Float): Float =
+        if (listState.firstVisibleItemIndex > 0) 1f
+        else (listState.firstVisibleItemScrollOffset / (SettingsCoverCollapse * scale * density)).coerceIn(0f, 1f)
 }
 
 /** 0 → 1 between [from] and [to], eased at both ends. */
@@ -352,7 +377,7 @@ private fun CoverAvatar(
                     shown = 1f
                 } else if (t < 0.5f) {
                     x = fromX
-                    y = fromY - fold.scrolled
+                    y = fromY - fold.scrolled(density)
                     scale = 1f
                     shown = 1f - ease(0f, SettingsCoverNameOut, t)
                 } else {
@@ -420,7 +445,7 @@ private fun Modifier.coverBackdrop(paper: Color, page: Color, insets: PaddingVal
         )
         onDrawBehind {
             val t = fold.value(d)
-            val shift = fold.scrolled * SettingsCoverParallax
+            val shift = fold.scrolled(d) * SettingsCoverParallax
             val visible = lerp(coverBottom, barBottom, t)
             val edge = SettingsCoverFade * scale * d * (1f - t)
             translate(0f, -shift) { drawRect(fill, size = Size(width, coverBottom)) }

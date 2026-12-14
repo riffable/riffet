@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -40,30 +39,26 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -89,7 +84,6 @@ import riffet.shared.isAssistant
 import riffet.shared.memberAvatarUrl
 import riffet.shared.memberMain
 import riffet.shared.memberOf
-import riffet.shared.memberRowState
 import riffet.shared.memberSessions
 import riffet.shared.rememberAssistant
 import riffet.shared.rememberMemberTarget
@@ -121,6 +115,8 @@ import riffet.ui.sessionlist.ExternalSessionPickerSheet
 import riffet.ui.sessionlist.SessionAction
 import riffet.ui.sessionlist.SessionList
 import riffet.ui.sessionlist.visibleGroups
+import riffet.ui.pager.RiffetRetainedTabPager
+import riffet.ui.pager.rememberRetainedTabPagerState
 import riffet.ui.team.FreshMemberIntro
 import riffet.ui.team.LocalMemberAvatarUrl
 import riffet.ui.team.MemberEditPage
@@ -130,6 +126,8 @@ import riffet.ui.team.MemberPaneStandalone
 import riffet.ui.team.TeamTab
 import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalPageInView
+import riffet.ui.theme.LocalPageVisibility
+import riffet.ui.theme.PageVisibility
 import riffet.ui.theme.collectAsStateWhileStarted
 import riffet.ui.timeline.LocalDeliveryMember
 import riffet.ui.timeline.LocalDeliveryWorktree
@@ -178,9 +176,10 @@ internal fun Workbench(
     }
     // The member the 团队 tab rests on (mobile.md §9.12): the one last opened on this device, else the default.
     var teamMemberId by remember(preferences) { mutableStateOf(preferences.string(PreferenceKeys.TEAM_MEMBER)) }
-    val teamCurrent = remember(team, list.settings?.teamMemberOrder, teamMemberId) {
+    val teamCurrent = remember(team, prepared, teamMemberId) {
         team?.let { members ->
-            val sorted = sortTeamMembers(members, list.settings?.teamMemberOrder)
+            val sorted = if (prepared.locale.isNotEmpty()) prepared.sortedTeamMembers
+                else sortTeamMembers(members, list.settings?.teamMemberOrder)
             sorted.firstOrNull { it.id == teamMemberId } ?: sorted.firstOrNull { it.isDefault } ?: sorted.firstOrNull()
         }
     }
@@ -264,11 +263,26 @@ internal fun Workbench(
     // The session's catalog and its four writes, held here rather than in the screen below: the
     // details pane on the right shows the same 模型 / 权限 and issues the same writes, and one
     // controller is what keeps the two from fetching two catalogs and from disagreeing about
-    // whether a write is in flight.
-    val controller = remember(api, active?.id) {
-        val open = active
-        if (api == null || open == null) null
-        else store.sessionDetails(open.id, scope)
+    // whether a write is in flight. Each tab root's controller is keyed on its own session id
+    // (independent of tab selection) so leaving the tab does not flip `controller` to null and
+    // force its `SessionScreen` to recompose.
+    val sessionController = remember(api, session?.id) {
+        if (api == null || session == null) null
+        else store.sessionDetails(session.id, scope)
+    }
+    val teamController = remember(api, teamMain?.id) {
+        if (api == null || teamMain == null) null
+        else store.sessionDetails(teamMain.id, scope)
+    }
+    val assistantController = remember(api, assistantMain?.id) {
+        if (api == null || assistantMain == null) null
+        else store.sessionDetails(assistantMain.id, scope)
+    }
+    val controller = when {
+        session != null -> sessionController
+        onAssistantPage -> assistantController
+        onTeamRoot -> teamController
+        else -> null
     }
     LaunchedEffect(controller, active?.agent, active?.backendProfileId, active?.projectId) {
         val open = active ?: return@LaunchedEffect
@@ -298,15 +312,18 @@ internal fun Workbench(
     // at the page's own depth, so a settings section pushed over the tab still goes back first.
     val tabBack = rememberUpdatedState { navigation.tab = HomeTab.TASKS }
     val tabBackTarget = remember { TabBackTarget { tabBack.value() } }
-    val offTasks by remember(navigation) { derivedStateOf { navigation.tab != HomeTab.TASKS } }
-    RegisterPageBackTarget(tabBackTarget, enabled = offTasks)
+    RegisterTabBackTarget(navigation, tabBackTarget)
 
     val waiting = prepared.badges
     // A plugin's open approvals wait for you with the conversations, on 任务's badge (plugin-clients.md §5.2).
     // Every server's: the entry server and each linked one this app reaches. The hub counts only those still open.
     val approvalHub = riffet.ui.agents.LocalPluginHub.current
     val approvalServers = remember(list.servers) { listOf("") + list.servers.filter { it.self != true && it.outbound && it.compatible }.map { it.id } }
-    LaunchedEffect(approvalHub, approvalServers) { approvalServers.forEach { approvalHub?.server(it)?.approvals?.ensureLoaded() } }
+    LaunchedEffect(installed, approvalHub, approvalServers) {
+        installed.tempo.awaitContent()
+        installed.tempo.work.checkpoint()
+        approvalServers.forEach { approvalHub?.server(it)?.approvals?.ensureLoaded() }
+    }
     val approvalCount by remember(approvalHub) { approvalHub?.openApprovalCount ?: kotlinx.coroutines.flow.MutableStateFlow(0) }.collectAsState()
     // 新建任务's project, as the web's `lastTaskProject`.
     val homeProject = rememberHomeProject(list, navigation, preferences)
@@ -392,7 +409,7 @@ internal fun Workbench(
                     project = list.projects.firstOrNull { it.id == open.projectId },
                     preferences = preferences,
                     api = api,
-                    controller = controller,
+                    controller = sessionController,
                     context = store.context.collectAsState().value,
                     onOpenDetails = if (panes != null) onTabletDetails else ({ navigation.detailsOpen = true }),
                     onOpenMenu = if (panes?.sidebarDocked == false) openTabletMenu else null,
@@ -428,20 +445,41 @@ internal fun Workbench(
     }
     val cannotUseDirectory = stringResource(Res.string.session_cannot_use_directory)
 
-    // The tabs are pages side by side: a drag scrolls them by the finger, a tap on the bar scrolls to
-    // the tab, and the bar reads the same position, so its selection and fold move with the pages.
-    val tabPager = rememberPagerState(initialPage = navigation.tab.ordinal) { HomeTab.entries.size }
+    // The tabs are retained pages side by side: a drag slides them by the finger, a tap on the bar
+    // snaps immediately without LazyLayout remeasure or offscreen alpha layers, and visited tabs
+    // stay mounted asymmetrically without prematurely composing unvisited neighbours.
+    val initialTab = remember(installed) { Snapshot.withoutReadObservation { navigation.tab.ordinal } }
+    val tabPager = rememberRetainedTabPagerState(initialPage = initialTab, pageCount = HomeTab.entries.size)
     val tabSettle = riffet.ui.pager.rememberTabSettle()
     val tabFlingVelocity = with(androidx.compose.ui.platform.LocalDensity.current) { TAB_FLING_VELOCITY.toPx() }
     // A composition scope: the release's settle animation needs the frame clock.
     val tabSwipeScope = rememberCoroutineScope()
-    // Expand the pager's retained range gradually. Building every hidden page in a single
-    // measure pass can block the next input even after the home screen has become usable.
-    var warmRadius by remember(installed) { mutableIntStateOf(0) }
-    val tabSwipe = remember(tabPager, navigation, tabSwipeScope) { TabSwipe(tabPager, tabSwipeScope) }
+    LaunchedEffect(installed, navigation, tabPager) {
+        snapshotFlow { navigation.tab.ordinal }.collect { ordinal ->
+            tabPager.ensureMounted(ordinal)
+        }
+    }
+    val tabSwipe = remember(tabPager, navigation, tabSwipeScope, load) {
+        TabSwipe(tabPager, tabSwipeScope, onSwitching = { load.tabSwitching(tabSwipeScope) })
+    }
     SideEffect {
         tabSwipe.settle = tabSettle
         tabSwipe.minFlingVelocity = tabFlingVelocity
+    }
+    LaunchedEffect(tabPager, load) {
+        var wasScrolling = false
+        snapshotFlow { tabPager.isScrollInProgress }.collectLatest { scrolling ->
+            if (scrolling) {
+                wasScrolling = true
+                while (true) {
+                    load.tabSwitching(this)
+                    delay(120L)
+                }
+            } else if (wasScrolling) {
+                wasScrolling = false
+                load.tabSwitching(this)
+            }
+        }
     }
 
     val avatarUrl: (AgentMember) -> String? = remember(api) { { member -> api?.memberAvatarUrl(member) } }
@@ -573,14 +611,9 @@ internal fun Workbench(
                     }) else null,
                     tabletContent = if (layout.tablet) ({
                         TabletSidebarEntries(
-                            teamRunning = remember(store) {
-                                store.list.map { snapshot ->
-                                    val members = snapshot.teamMembers.orEmpty()
-                                    members.count { member ->
-                                        memberRowState(member, snapshot.projects, snapshot.sessions, members, snapshot.objectServers).mark == MemberRowMark.RUNNING
-                                    }
-                                }.distinctUntilChanged().flowOn(Dispatchers.Default)
-                            }.collectAsState(initial = 0).value,
+                            teamRunning = remember(prepared.teamMemberRowStates) {
+                                prepared.teamMemberRowStates.values.count { it.mark == MemberRowMark.RUNNING }
+                            },
                             onNewSession = { navigation.openStart(null) },
                             onSearch = { tabletSearch = true },
                             onTeam = {
@@ -671,11 +704,11 @@ internal fun Workbench(
                         fun canWarm() = load.canWarm && installed.tempo.work.idle && !installed.tempo.pending &&
                             !tabPager.isScrollInProgress && !navigation.drawerOpen && !navigation.detailsOpen &&
                             ime.getBottom(density) == 0
-                        while (warmRadius < HomeTab.entries.lastIndex) {
+                        while (tabPager.hasUnmountedPages()) {
                             // Let queued work drain before starting the spacing interval.
-                            androidx.compose.runtime.snapshotFlow { canWarm() }.first { it }
+                            snapshotFlow { canWarm() }.first { it }
                             delay(riffet.contracts.ANDROID_TAB_WARM_INTERVAL_MS.toLong())
-                            if (canWarm()) warmRadius++
+                            if (canWarm()) tabPager.mountNextNearest()
                         }
                     }
                     // Retain the tabs under a session; covered controls leave the accessibility tree.
@@ -690,48 +723,77 @@ internal fun Workbench(
                         // The tabs' swipes, over the pages and the bar alike; the drawers are the surface outside.
                         .swipeSurface(tabSwipe)) {
                         val tabs = rememberSaveableStateHolder()
-                        HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks + approvalCount, teamWaiting = waiting.team, rail = false,
+                        val mergedTabs = remember(homeProject != null, list.loaded, list.error == null, team != null) {
+                            buildSet {
+                                if (homeProject != null || list.loaded && list.error == null) add(HomeTab.NEW_SESSION)
+                                if (team != null) add(HomeTab.ASSISTANT)
+                            }
+                        }
+                        val onSelectTab: (HomeTab) -> Unit = remember(load, tabSwipeScope, tabSwipe, navigation) {
+                            {
+                                if (tabSwipe.select(it.ordinal)) {
+                                    load.tabSwitching(tabSwipeScope)
+                                    navigation.tab = it
+                                }
+                            }
+                        }
+                        WorkbenchTabChrome(
+                            navigation = navigation,
+                            onTab = onSelectTab,
+                            waiting = waiting.tasks + approvalCount,
+                            teamWaiting = waiting.team,
+                            rail = false,
                             // Without a team the assistant's composer folds the bar beside it.
                             dockTab = HomeTab.ASSISTANT.takeIf { !layout.tablet && team == null && assistantMain != null },
                             // The composer and bar are one dock wherever a tab root ends in a composer (mobile.md §1.1): 新会话
                             // (or its setup card) once the projects are known, and 团队's conversation or fresh member's page.
-                            mergedTabs = buildSet {
-                                if (homeProject != null || list.loaded && list.error == null) add(HomeTab.NEW_SESSION)
-                                if (team != null) add(HomeTab.ASSISTANT)
-                            },
-                            position = { tabPager.currentPage + tabPager.currentPageOffsetFraction },
-                            heading = { HomeTab.entries[tabSwipe.heading] }) {
+                            mergedTabs = mergedTabs,
+                            position = { tabPager.position },
+                            heading = { HomeTab.entries[tabSwipe.heading] },
+                            isSwiping = { tabSwipe.isSwiping || tabPager.isScrollInProgress },
+                        ) {
                             // The leaving tab stays composed while it is in view but no longer owns back or input.
                             val tabInsets = systemBarsPadding(includeDisplayCutout = false)
-                            riffet.ui.pager.RiffetTabPager(
-                                selected = navigation.tab.ordinal,
+                            RiffetRetainedTabPager(
+                                selected = { navigation.tab.ordinal },
                                 onSelect = { navigation.tab = HomeTab.entries[it] },
-                                pageCount = HomeTab.entries.size,
-                                // Alpha transitions clip to this layer's bounds. Include the system
-                                // bars, then restore the safe area inside each page.
+                                state = tabPager,
+                                // Include the system bars, then restore the safe area inside each page.
                                 modifier = Modifier.coverSystemBars(tabInsets),
-                                // Drags come through the window's swipe arbiter as [TabSwipe]'s.
-                                userScrollEnabled = false,
-                                pagerState = tabPager,
-                                followFinger = true,
-                                isSwiping = { tabSwipe.isSwiping },
-                                beyondViewportPageCount = warmRadius,
                             ) { page ->
                                 val shown = HomeTab.entries[page]
-                                val active = rememberUpdatedState(LocalPageActive.current && shown == navigation.tab)
                                 // Touch follows where the pages are heading, not where they settled: the
                                 // page a release is sliding to takes the next tap at once. A page sliding
                                 // away keeps its controls out of reach without consuming, so a swipe that
                                 // starts on it still reaches the drawers' arbiter. Read at hit time.
-                                val coveredOrHidden = rememberUpdatedState(!LocalPageActive.current)
-                                val inView by remember(tabPager, page) {
-                                    derivedStateOf { kotlin.math.abs(tabPager.currentPage + tabPager.currentPageOffsetFraction - page) < 1f }
+                                val parentActiveState = rememberUpdatedState(LocalPageActive.current)
+                                val pageActiveState = remember(navigation, shown) {
+                                    derivedStateOf { parentActiveState.value && navigation.tab == shown }
+                                }
+                                val inViewState = remember(tabPager, page) {
+                                    derivedStateOf { kotlin.math.abs(tabPager.position - page) < 1f }
+                                }
+                                val pageInViewState = remember(tabPager, tabSwipe, page, inViewState) {
+                                    derivedStateOf {
+                                        parentActiveState.value && inViewState.value &&
+                                            (tabSwipe.isSwiping || !tabPager.isScrollInProgress || page == tabSwipe.heading)
+                                    }
+                                }
+                                val pageVisibility = remember(shown, pageActiveState, pageInViewState) {
+                                    PageVisibility(activeState = pageActiveState, inViewState = pageInViewState)
+                                }
+                                val hideSemantics by remember(pageActiveState, tabSwipe) {
+                                    derivedStateOf { !pageActiveState.value && !tabSwipe.isSwiping }
                                 }
                                 Box(Modifier.fillMaxSize().padding(tabInsets)
-                                    .drawWithContent { if (inView) drawContent() }
-                                    .focusProperties { canFocus = active.value }
-                                    .semantics { if (!active.value) hideFromAccessibility() }) {
-                                    CompositionLocalProvider(LocalPageActive provides active.value, LocalPageInView provides (!coveredOrHidden.value && inView)) {
+                                    .drawWithContent { if (inViewState.value) drawContent() }
+                                    .focusProperties { canFocus = pageVisibility.active }
+                                    .then(if (hideSemantics) Modifier.clearAndSetSemantics { } else Modifier)) {
+                                    CompositionLocalProvider(
+                                        LocalPageActive provides pageActiveState.value,
+                                        LocalPageInView provides pageInViewState.value,
+                                        LocalPageVisibility provides pageVisibility,
+                                    ) {
                                         tabs.SaveableStateProvider(shown.name) {
                                             when (shown) {
                                                 HomeTab.NEW_SESSION -> TabComposerDock(enabled = !layout.tablet, merged = true) {
@@ -776,7 +838,7 @@ internal fun Workbench(
                                                             project = list.projects.firstOrNull { it.id == main.projectId },
                                                             preferences = preferences,
                                                             api = api,
-                                                            controller = controller,
+                                                            controller = teamController,
                                                             context = store.context.collectAsState().value,
                                                             onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
                                                             onOpenSession = openSession,
@@ -838,7 +900,7 @@ internal fun Workbench(
                                                             assistantPacks = assistantSetup.packs.orEmpty(),
                                                             project = assistantProject,
                                                             api = api,
-                                                            controller = controller,
+                                                            controller = assistantController,
                                                             context = store.context.collectAsState().value,
                                                             onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
                                                             onOpenSession = openSession,
@@ -893,7 +955,7 @@ internal fun Workbench(
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.matchParentSize().blockTouchesWhen { coveredOrHidden.value || tabSwipe.heading != page })
+                                    Spacer(Modifier.matchParentSize().blockTouchesWhen { !parentActiveState.value || tabSwipe.heading != page })
                                 }
                             }
                         }
@@ -929,10 +991,12 @@ internal fun Workbench(
         val currentBody = rememberUpdatedState(body)
         val stableBody = remember { movableContentOf { currentBody.value() } }
         if (layout.tablet) {
-            LaunchedEffect(navigation.tab) {
-                if (navigation.tab == HomeTab.SETTINGS) {
-                    tabletSettings = true
-                    navigation.tab = HomeTab.NEW_SESSION
+            LaunchedEffect(navigation) {
+                snapshotFlow { navigation.tab }.collect { current ->
+                    if (current == HomeTab.SETTINGS) {
+                        tabletSettings = true
+                        navigation.tab = HomeTab.NEW_SESSION
+                    }
                 }
             }
             TabletWorkbenchPanes(
@@ -992,6 +1056,43 @@ internal fun Workbench(
             onDismiss = { importScope = null },
         )
     }
+}
+
+/** Isolated tab-back registration so flipping off/on TASKS does not recompose Workbench root. */
+@Composable
+private fun RegisterTabBackTarget(navigation: RiffetNavigation, target: TabBackTarget) {
+    val offTasks by remember(navigation) { derivedStateOf { navigation.tab != HomeTab.TASKS } }
+    RegisterPageBackTarget(target, enabled = offTasks)
+}
+
+/** Isolated tab-chrome wrapper so reading `navigation.tab` does not recompose Workbench body or pages. */
+@Composable
+private fun WorkbenchTabChrome(
+    navigation: RiffetNavigation,
+    onTab: (HomeTab) -> Unit,
+    waiting: Int,
+    teamWaiting: Int,
+    rail: Boolean,
+    dockTab: HomeTab?,
+    mergedTabs: Set<HomeTab>,
+    position: () -> Float,
+    heading: () -> HomeTab,
+    isSwiping: () -> Boolean,
+    content: @Composable () -> Unit,
+) {
+    HomeShell(
+        tab = navigation.tab,
+        onTab = onTab,
+        waiting = waiting,
+        teamWaiting = teamWaiting,
+        rail = rail,
+        dockTab = dockTab,
+        mergedTabs = mergedTabs,
+        position = position,
+        heading = heading,
+        isSwiping = isSwiping,
+        content = content,
+    )
 }
 
 private class ImportScope(val projectId: String?)

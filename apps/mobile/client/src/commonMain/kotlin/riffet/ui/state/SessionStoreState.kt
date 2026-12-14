@@ -18,6 +18,9 @@ import riffet.contracts.Session
 import riffet.contracts.SessionState
 import riffet.contracts.WorkItemSummary
 import riffet.core.StoredSubagent
+import riffet.shared.MemberRowState
+import riffet.ui.sessionlist.ProjectGroupSummary
+import riffet.ui.sessionlist.SessionListContent
 
 /** The project/session list, from `GET /api/bootstrap` or, until that answers, from the device. */
 data class SessionListState(
@@ -56,6 +59,8 @@ data class SessionListState(
     val localListRevision: Long = 0L,
 )
 
+private val EMPTY_SESSION_LIST_CONTENT = SessionListContent(emptyList(), emptyList(), emptyList(), emptyList())
+
 /** A task list snapshot with its scroll priorities and lookups prepared on the background dispatcher. */
 class SessionListPresentation internal constructor(
     val list: SessionListState,
@@ -64,6 +69,17 @@ class SessionListPresentation internal constructor(
     private val sessionsById: Map<String, Session> = emptyMap(),
     val activeSessions: List<Session> = emptyList(),
     val badges: riffet.shared.WaitingCounts = riffet.shared.WaitingCounts(0, 0),
+    val projectNames: Map<String, String> = emptyMap(),
+    val workItemsById: Map<String, WorkItemSummary> = emptyMap(),
+    val defaultUnlistedIds: Set<String> = emptySet(),
+    val defaultScopedSessions: List<Session> = emptyList(),
+    val defaultProjectContent: SessionListContent = EMPTY_SESSION_LIST_CONTENT,
+    val defaultProjectSummaries: Map<String, ProjectGroupSummary> = emptyMap(),
+    val defaultTimeContent: SessionListContent = EMPTY_SESSION_LIST_CONTENT,
+    val defaultTimeDayStart: Long = Long.MIN_VALUE,
+    val sortedTeamMembers: List<AgentMember> = emptyList(),
+    val teamMemberRowStates: Map<String, MemberRowState> = emptyMap(),
+    val locale: String = "",
 ) {
     fun sessionById(sessionId: String): Session? = sessionsById[sessionId]
 

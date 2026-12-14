@@ -7,12 +7,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import riffet.contracts.ANDROID_TEMPO_CONSTRAINED_WORKERS
 import riffet.ui.state.BackgroundWork
 import riffet.ui.state.BackgroundWork.Slice
+import riffet.ui.state.tempoBackgroundDispatcher
 import riffet.ui.state.traceAsyncBegin
 import riffet.ui.state.traceAsyncEnd
 import riffet.ui.state.traced
@@ -21,7 +24,10 @@ import kotlin.time.TimeSource
 
 /** Main-confined. The shortcut collector, prefetch loop and index writer are each
  * single producers. They suspend here instead of filling an executor's work queue. */
-class TempoWork internal constructor(foreground: Boolean) : BackgroundWork {
+class TempoWork internal constructor(
+    foreground: Boolean,
+    private val dispatcher: CoroutineDispatcher = tempoBackgroundDispatcher,
+) : BackgroundWork {
     var foreground by mutableStateOf(foreground)
     internal var window by mutableStateOf<TempoLoad?>(null)
     internal var drawn by mutableStateOf(false)
@@ -69,7 +75,9 @@ class TempoWork internal constructor(foreground: Boolean) : BackgroundWork {
         val done = CompletableDeferred<Unit>()
         running.add(done)
         try {
-            return tempoSpan(slice.name, "run", hashCode(), slice.budgetMs) { block() }
+            return tempoSpan(slice.name, "run", hashCode(), slice.budgetMs) {
+                withContext(dispatcher) { block() }
+            }
         } finally {
             running.remove(done)
             done.complete(Unit)

@@ -137,7 +137,7 @@ fun RiffetApp(
         onDispose { uninstall() }
     }
     val iconPacks = riffet.ui.icons.rememberIconPacks(api, preferences, installed?.tempo)
-    val appearanceResources = rememberAppearanceResources(api)
+    val appearanceResources = rememberAppearanceResources(api, installed?.tempo)
     val origin = api?.baseUrl?.let(::serverOrigin)
     val serverPreferences = remember(preferences, origin) { serverPreferences(preferences, origin) }
     val composerDraftsRoot = drafts ?: remember(preferences) { ComposerDrafts(preferences) }
@@ -248,7 +248,9 @@ fun RiffetApp(
         val hub = installed?.plugins
         key(store) {
           CompositionLocalProvider(riffet.ui.agents.LocalPluginHub provides hub) {
-            val roster = riffet.ui.agents.rememberAgentRosterState().roster
+            val roster = riffet.ui.agents.rememberAgentRosterState(
+                gate = { installed?.tempo?.awaitContent(); installed?.tempo?.work?.checkpoint() },
+            ).roster
             CompositionLocalProvider(
                 riffet.ui.platform.LocalImageScope provides installed?.imageScope,
                 riffet.ui.agents.LocalAgentRoster provides roster,
@@ -263,6 +265,7 @@ fun RiffetApp(
                 LocalInteractionDrafts provides interactionDrafts,
                 LocalPageBackDispatcher provides navigation.backDispatcher,
                 riffet.ui.theme.LocalWarmupAllowed provides remember(load) { { load.canWarm } },
+                riffet.ui.theme.LocalTabSwitching provides remember(load) { { load.tabSwitching } },
                 // 文字大小 rides on the system's own font scale, so every `sp` in the app follows it.
                 LocalDensity provides Density(density.density, density.fontScale * display.textSize.scale),
             ) {
@@ -272,7 +275,7 @@ fun RiffetApp(
                 val scope = installed?.scope ?: connectionScope
                 // One per server, shared by the drawer's header and the settings pages.
                 val owner = remember(api, scope) { api?.let { OwnerController(it, scope) } }
-                RefreshOwnerOnResume(owner)
+                RefreshOwnerOnResume(owner, installed?.tempo)
 
                 ImageViewerHost(owner = navigation.session?.id to navigation.pages.entries.last()) {
                 Scaffold(
@@ -506,9 +509,14 @@ fun RiffetApp(
 }
 
 @Composable
-private fun RefreshOwnerOnResume(owner: OwnerController?) {
+private fun RefreshOwnerOnResume(owner: OwnerController?, tempo: Tempo?) {
     val resumed = riffet.ui.theme.rememberVisualHostResumed()
-    LaunchedEffect(owner, resumed) { if (resumed) owner?.refresh() }
+    LaunchedEffect(owner, tempo, resumed) {
+        if (!resumed || owner == null) return@LaunchedEffect
+        tempo?.awaitContent()
+        tempo?.work?.checkpoint()
+        owner.refresh()
+    }
 }
 
 /** The connected server and whether it answers, shown on the settings cover (mobile.md §2.4). */

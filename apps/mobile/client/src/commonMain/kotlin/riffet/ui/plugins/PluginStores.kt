@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import riffet.contracts.NativeBackendCatalogEntry
@@ -155,8 +157,8 @@ class AgentRosterStore(private val api: RiffetApi, private val plugins: PluginDi
 
     init {
         scope.launch {
-            plugins.state.collect { directory ->
-                declared = directory.plugins
+            plugins.state.map { it.plugins }.distinctUntilChanged().collect { next ->
+                declared = next
                 if (requested) rebuild()
             }
         }
@@ -181,7 +183,12 @@ class AgentRosterStore(private val api: RiffetApi, private val plugins: PluginDi
     }
 
     private fun rebuild(loaded: Boolean = _state.value.loaded, error: String? = _state.value.error) {
-        _state.update { it.copy(roster = AgentRoster(catalog, declared, L10n.locale), loaded = loaded, error = error) }
+        val next = AgentRoster(catalog, declared, L10n.locale)
+        _state.update { current ->
+            val roster = if (next == current.roster) current.roster else next
+            if (roster === current.roster && loaded == current.loaded && error == current.error) current
+            else current.copy(roster = roster, loaded = loaded, error = error)
+        }
     }
 }
 

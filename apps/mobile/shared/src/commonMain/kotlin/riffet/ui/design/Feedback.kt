@@ -1,10 +1,5 @@
 package riffet.ui.design
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
+import androidx.compose.runtime.FloatState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,11 +28,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import riffet.contracts.ANDROID_INDICATOR_STEP_MS
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
+import riffet.ui.theme.rememberVisualWorkVisibility
 import riffet.ui.theme.visualWorkActive
+import riffet.ui.theme.visualWorkVisibility
 
 /*
  * The three shared states of mobile.md §5: a notice (one fact about the page, in place), an empty
@@ -150,8 +151,20 @@ internal fun EmptyState(
  */
 @Composable
 internal fun SkeletonBlock(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(LocalInterfaceStyle.current.metrics.selectionRadius)) {
-    val pulse = skeletonPulse()
-    Box(modifier.graphicsLayer { alpha = pulse?.value ?: 1f }.clip(shape).background(LocalRiffetColors.current.fg.copy(alpha = 0.08f)))
+    val visibility = rememberVisualWorkVisibility()
+    val pulse = skeletonPulse(visibility.visible)
+    Box(
+        modifier
+            .visualWorkVisibility(visibility)
+            .graphicsLayer {
+                alpha = if (pulse == null) 1f else {
+                    val wave = (1f - cos(pulse.floatValue * 2f * PI.toFloat())) / 2f
+                    SkeletonAlphaMin + (1f - SkeletonAlphaMin) * wave
+                }
+            }
+            .clip(shape)
+            .background(LocalRiffetColors.current.fg.copy(alpha = 0.08f)),
+    )
 }
 
 /** [count] list rows loading on one group card: a title line and a shorter second line each. */
@@ -177,14 +190,14 @@ internal fun SkeletonRows(count: Int = 3, modifier: Modifier = Modifier, subtitl
     }
 }
 
-/** One breathing alpha for every block on screen; null (still) under reduced motion or off-screen. */
+/** One stepped breathing turn for every block on screen; null (still) under reduced motion or off-screen. */
 @Composable
-private fun skeletonPulse(): State<Float>? {
-    if (!visualWorkActive(decorative = true)) return null
-    // motion-loop: loading indicator; visualWorkActive(decorative) stops it under reduced motion
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    // motion-loop: loading indicator
-    return transition.animateFloat(0.55f, 1f, infiniteRepeatable(tween(SkeletonPulseMillis), RepeatMode.Reverse), label = "skeleton-alpha")
+private fun skeletonPulse(visible: Boolean): FloatState? {
+    val motion = LocalRiffetMotion.current
+    val animated = visualWorkActive(visible, decorative = true) && motion.LONG > 0
+    // motion-loop: loading indicator; visualWorkActive(decorative = true) stops it under reduced motion and off screen
+    return rememberSteppedTurn(animated, stepMillis = ANDROID_INDICATOR_STEP_MS.toLong(), periodMillis = SkeletonPulseMillis * 2L)
 }
 
 private const val SkeletonPulseMillis = 900
+private const val SkeletonAlphaMin = 0.55f

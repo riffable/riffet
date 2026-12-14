@@ -103,7 +103,7 @@ internal fun RiffetBreathingRing(modifier: Modifier, color: Color, strokeWidth: 
     val animated = visualWorkActive(visibility.visible, decorative = true) && LocalRiffetMotion.current.LONG > 0
     // motion-loop: running session ring; animated is false under reduced motion and off screen
     val turn = rememberSteppedTurn(animated)
-    Canvas(modifier.visualWorkVisibility(visibility).progressSemantics()) {
+    Canvas(modifier.visualWorkVisibility(visibility).progressSemantics().graphicsLayer()) {
         // At rest: the longest arc, centred at the bottom, as on iPhone.
         val t = turn?.floatValue ?: 0.5f
         // 0 → 1 → 0 over the turn, eased at both ends.

@@ -8,7 +8,6 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -569,7 +568,7 @@ object RiffetHost {
             .filter { it.loaded || it.sessions.isNotEmpty() }
             .map { list ->
                 installed.tempo.work.run(BackgroundWork.Slice.SHORTCUT_UPDATE) {
-                    withContext(Dispatchers.Default) { RiffetShortcuts.recent(list.sessions) }
+                    RiffetShortcuts.recent(list.sessions)
                 }
             }
             .distinctUntilChanged()

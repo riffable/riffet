@@ -34,12 +34,13 @@ internal class SessionPrefetch(
 
     suspend fun candidates(sessions: List<Session>, owners: Map<String, String>, offline: Set<String>): List<Session> =
         backgroundWork.run(BackgroundWork.Slice.PREFETCH_PLAN) {
-            withContext(background) {
+            val compute: () -> List<Session> = {
                 riffet.ui.sessionlist.recentSessions(sessions, CLIENT_WORK_BUDGET_RECENT_SESSIONS) { session ->
                     if (session.kind == SessionKind.NATIVE && session.archivedAt == null && owners[session.id] !in offline)
                         session.activityStamp() else null
                 }
             }
+            if (backgroundWork === BackgroundWork.Direct) withContext(background) { compute() } else compute()
         }
 
     suspend fun prefetch(session: Session, current: () -> Boolean) {
@@ -72,7 +73,7 @@ internal class SessionPrefetch(
         val stamp = session.activityStamp()
         val snapshot = work.run(BackgroundWork.Slice.PREFETCH_BUILD) {
             if (stale()) return@run null
-            withContext(background) {
+            val build: () -> TimelineSnapshot? = {
                 val target = RowWindow(window)
                 val delta = changes.mode == SyncMode.DELTA && stored != null && cursor != null && changes.generation == cursor.generation &&
                     (changes.from == null || changes.from == cursor.seq + 1)
@@ -91,6 +92,7 @@ internal class SessionPrefetch(
                     else -> null
                 }
             }
+            if (work === BackgroundWork.Direct) withContext(background) { build() } else build()
         } ?: return
         work.run(BackgroundWork.Slice.PREFETCH_SAVE) {
             if (!stale()) read.save(snapshot)

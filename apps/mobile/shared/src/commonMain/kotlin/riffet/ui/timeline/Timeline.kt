@@ -7,6 +7,7 @@ import riffet.ui.design.RiffetMaterialSourceContent
 import riffet.ui.design.rememberListSettled
 import riffet.ui.preview.LocalListSettled
 import riffet.ui.theme.LocalPageActive
+import riffet.ui.theme.LocalPageVisibility
 import riffet.ui.page.plus
 
 import riffet.ui.design.LocalRiffetSurfaces
@@ -429,7 +430,11 @@ internal fun Timeline(
     // A selection holds the list still: following the tail would scroll the selected row away, and a
     // row that leaves the lazy list takes its selection and Copy menu with it. The end of the
     // selection re-runs this and catches up with whatever streamed in meanwhile.
-    val selecting = viewportHeld || LocalFocusCoordinator.current.selecting || !riffet.ui.theme.LocalPageActive.current
+    val visibility = LocalPageVisibility.current
+    val focusSelecting = LocalFocusCoordinator.current.selecting
+    val pageActive = if (visibility == null) LocalPageActive.current else true
+    val heldNow = viewportHeld || focusSelecting || !pageActive
+    val heldState by rememberUpdatedState(heldNow)
     // Something new arrived while the reader is elsewhere: 回到最新 carries a dot until they return.
     var seenTail by remember { mutableStateOf(tail) }
     LaunchedEffect(tail) {
@@ -439,7 +444,7 @@ internal fun Timeline(
     // Keyed on `following` and `hasNewerHistory` too: when jumping back from an older evicted window,
     // wait for the latest window to land (`!hasNewerHistory`) instead of scrolling to the stale window's
     // bottom and clearing `pin.resuming` prematurely.
-    LaunchedEffect(tail, selecting, follow.following, hasNewerHistory) {
+    LaunchedEffect(tail, heldNow, follow.following, hasNewerHistory, visibility) {
         if (!follow.following) {
             pin.wasFollowing = false
             pin.resuming = false
@@ -451,7 +456,11 @@ internal fun Timeline(
             pin.wasFollowing = true
             pin.resuming = true
         }
-        if (selecting || entries.isEmpty() || hasNewerHistory) return@LaunchedEffect
+        if (heldState || entries.isEmpty() || hasNewerHistory) return@LaunchedEffect
+        if (visibility != null && !visibility.active) {
+            snapshotFlow { visibility.active }.first { it }
+            if (heldState || entries.isEmpty() || hasNewerHistory) return@LaunchedEffect
+        }
         // Jump to the last entry, then to its end: a long answer is taller than the screen, and
         // its newest line — not its first — is what the reader is waiting for. `scrollBy` clamps
         // at the end of the content, so the large delta only means "all the way". A reader's drag
@@ -483,9 +492,9 @@ internal fun Timeline(
     // would slip behind what arrived. Content hanging below the viewport while following is put
     // right back, a frame behind the change. A resume's travel, a selection and the reader's own
     // scroll or fling are left alone.
-    val holding by rememberUpdatedState(selecting)
-    LaunchedEffect(state, follow) {
+    LaunchedEffect(state, follow, visibility) {
         snapshotFlow {
+            val holding = heldState || (visibility != null && !visibility.active)
             Triple(
                 state.layoutInfo.viewportSize.height,
                 state.canScrollForward,

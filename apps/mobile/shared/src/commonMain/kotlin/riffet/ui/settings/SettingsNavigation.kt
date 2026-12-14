@@ -1,8 +1,9 @@
 package riffet.ui.settings
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.theme.rememberTabWarmup
 import androidx.compose.ui.graphics.vector.ImageVector
 import org.jetbrains.compose.resources.StringResource
@@ -12,7 +13,10 @@ import riffet.shared.AppLanguages
 import riffet.shared.DeviceControl
 import riffet.shared.DisplaySettings
 import riffet.shared.NativeFeature
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
@@ -100,6 +104,10 @@ internal fun appLanguageLabel(language: AppLanguage): String = stringResource(wh
     AppLanguage.ENGLISH -> Res.string.settings_language_english
 })
 
+internal val availableSectionGroups: List<Pair<SettingsGroupKey, List<SettingsSection>>> by lazy {
+    SettingsSection.entries.filter { it.available }.groupBy { it.group }.toList()
+}
+
 /**
  * The settings home's rows (mobile.md §2.4「设置首页」), group by group. A row's value says what is set in words a
  * reader uses: the server's name, not its address; two parts that read the same are written once.
@@ -118,69 +126,149 @@ internal fun SectionList(
     selected: SettingsSection? = null,
     onSelect: (SettingsSection) -> Unit,
 ) {
-    val display = DisplaySettings.shared
-    val appearance = riffet.ui.theme.LocalAppearanceResources.current
-    val theme = appearance?.effective?.palette?.title?.let { riffet.ui.theme.localizedAppearanceTitle(it) }
-        ?: themes.firstOrNull { it.id == themeId }?.name ?: themes.first().name
-    val deviceAllowed by DeviceControl.allowed.collectAsState()
-    val hasTeam = riffet.ui.app.LocalHasTeam.current
-    val groups = SettingsSection.entries.filter { it.available }.groupBy { it.group }
+    val groups = availableSectionGroups
     val ready = rememberTabWarmup(groups.size, immediate = tablet || openChoice != null)
-    groups.entries.take(ready).forEach { (group, sections) ->
-        val title = stringResource(group.title)
-        val serverLabel = server.takeIf { group.server && connected && it.isNotEmpty() }
-        val rows: @Composable () -> Unit = {
-            sections.forEach { section ->
-                val icon: @Composable () -> Unit = { SettingsRowIcon(section.icon) }
-                when (section) {
-                    SettingsSection.THEME_MODE -> SettingsChoiceRow(
-                        title = section.label,
-                        options = ThemeMode.entries.map { it.name to themeModeLabel(it) },
-                        value = themeMode.name, leading = icon,
-                        openRequest = openChoice == section, onOpened = onChoiceOpened,
-                        onSelect = { name -> ThemeMode.entries.firstOrNull { it.name == name }?.let(onThemeModeChange) },
-                    )
-                    SettingsSection.LANGUAGE -> SettingsChoiceRow(
-                        title = section.label,
-                        options = AppLanguage.entries.map { it.name to appLanguageLabel(it) },
-                        value = AppLanguages.current.name, leading = icon,
-                        openRequest = openChoice == section, onOpened = onChoiceOpened,
-                        onSelect = { name -> AppLanguage.entries.firstOrNull { it.name == name }?.let(AppLanguages::change) },
-                    )
-                    SettingsSection.LAUNCH_TAB -> SettingsChoiceRow(
-                        title = section.label,
-                        options = riffet.ui.app.HomeTab.entries.map { it.key to stringResource(it.title(hasTeam)) },
-                        value = riffet.ui.app.homeTabKey(display.launchTab), leading = icon,
-                        openRequest = openChoice == section, onOpened = onChoiceOpened,
-                        onSelect = display::changeLaunchTab,
-                    )
-                    else -> {
-                        val offline = !connected && (section.needsServer || section == SettingsSection.CONNECTION)
-                        val summary = if (offline) stringResource(Res.string.needs_server_state) else when (section) {
-                            SettingsSection.STYLE -> interfaceStyleLabel(display.interfaceStyle) + " · " + surfaceMaterialLabel(display.surfaceMaterial)
-                            SettingsSection.APPEARANCE -> theme
-                            SettingsSection.TYPOGRAPHY -> listOf(textSizeLabel(display.textSize), spacingLabel(display.spacing)).distinct().joinToString(" · ")
-                            SettingsSection.ICONS -> iconPacks.choices.firstOrNull { it.id == iconPacks.selected }?.title
-                                ?.let { riffet.ui.theme.localizedAppearanceTitle(it) }.orEmpty()
-                            SettingsSection.MOTION -> pageAnimationLabel(display.pageAnimation)
-                            SettingsSection.CONNECTION -> server
-                            SettingsSection.DEVICES -> if (DeviceControl.platform != null && deviceAllowed) stringResource(Res.string.settings_allowed) else ""
-                            else -> ""
-                        }
-                        if (tablet) {
-                            val shape = RoundedCornerShape(LocalInterfaceStyle.current.metrics.rowRadius)
-                            val modifier = if (selected == section) Modifier.clip(shape).background(LocalRiffetSurfaces.current.rowSelected) else Modifier
-                            GroupRow(section.label, modifier = modifier, leading = icon, onClick = { onSelect(section) })
-                        } else SettingsNavigationRow(section.label, summary, section.icon, muted = offline) { onSelect(section) }
+    groups.take(ready).forEach { (group, sections) ->
+        SettingsSectionGroup(
+            group = group,
+            sections = sections,
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange,
+            themes = themes,
+            themeId = themeId,
+            server = server,
+            iconPacks = iconPacks,
+            connected = connected,
+            openChoice = openChoice,
+            onChoiceOpened = onChoiceOpened,
+            tablet = tablet,
+            selected = selected,
+            onSelect = onSelect,
+        )
+    }
+}
+
+/**
+ * The settings home's rows as lazy items, one item per group so only visible groups compose on frame 1.
+ * Shares per-group rendering with [SectionList].
+ */
+internal fun LazyListScope.sectionListItems(
+    themeMode: ThemeMode, onThemeModeChange: (ThemeMode) -> Unit,
+    themes: List<ThemeEntry>, themeId: String,
+    /** The connected server's name; empty without one. */
+    server: String,
+    iconPacks: IconPackState, connected: Boolean = true,
+    /** A choice row a search result landed on: it opens as if tapped, then [onChoiceOpened] clears it. */
+    openChoice: SettingsSection? = null,
+    onChoiceOpened: () -> Unit = {},
+    tablet: Boolean = false,
+    selected: SettingsSection? = null,
+    onSelect: (SettingsSection) -> Unit,
+) {
+    availableSectionGroups.forEach { (group, sections) ->
+        item(key = group.name, contentType = "group") {
+            SettingsSectionGroup(
+                group = group,
+                sections = sections,
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
+                themes = themes,
+                themeId = themeId,
+                server = server,
+                iconPacks = iconPacks,
+                connected = connected,
+                openChoice = openChoice,
+                onChoiceOpened = onChoiceOpened,
+                tablet = tablet,
+                selected = selected,
+                onSelect = onSelect,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionGroup(
+    group: SettingsGroupKey,
+    sections: List<SettingsSection>,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    themes: List<ThemeEntry>,
+    themeId: String,
+    server: String,
+    iconPacks: IconPackState,
+    connected: Boolean,
+    openChoice: SettingsSection?,
+    onChoiceOpened: () -> Unit,
+    tablet: Boolean,
+    selected: SettingsSection?,
+    onSelect: (SettingsSection) -> Unit,
+) {
+    val display = DisplaySettings.shared
+    val theme = if (group == SettingsGroupKey.APPEARANCE) {
+        val appearance = riffet.ui.theme.LocalAppearanceResources.current
+        appearance?.effective?.palette?.title?.let { riffet.ui.theme.localizedAppearanceTitle(it) }
+            ?: themes.firstOrNull { it.id == themeId }?.name ?: themes.first().name
+    } else ""
+    val deviceAllowed = if (group == SettingsGroupKey.CONNECTION) {
+        remember { DeviceControl.allowed }.collectAsStateWhileShown().value
+    } else false
+    val hasTeam = if (group == SettingsGroupKey.GENERAL) riffet.ui.app.LocalHasTeam.current else false
+    val title = stringResource(group.title)
+    val serverLabel = server.takeIf { group.server && connected && it.isNotEmpty() }
+    val rows: @Composable () -> Unit = {
+        sections.forEach { section ->
+            val icon: @Composable () -> Unit = { SettingsRowIcon(section.icon) }
+            when (section) {
+                SettingsSection.THEME_MODE -> SettingsChoiceRow(
+                    title = section.label,
+                    options = ThemeMode.entries.map { it.name to themeModeLabel(it) },
+                    value = themeMode.name, leading = icon,
+                    openRequest = openChoice == section, onOpened = onChoiceOpened,
+                    onSelect = { name -> ThemeMode.entries.firstOrNull { it.name == name }?.let(onThemeModeChange) },
+                )
+                SettingsSection.LANGUAGE -> SettingsChoiceRow(
+                    title = section.label,
+                    options = AppLanguage.entries.map { it.name to appLanguageLabel(it) },
+                    value = AppLanguages.current.name, leading = icon,
+                    openRequest = openChoice == section, onOpened = onChoiceOpened,
+                    onSelect = { name -> AppLanguage.entries.firstOrNull { it.name == name }?.let(AppLanguages::change) },
+                )
+                SettingsSection.LAUNCH_TAB -> SettingsChoiceRow(
+                    title = section.label,
+                    options = riffet.ui.app.HomeTab.entries.map { it.key to stringResource(it.title(hasTeam)) },
+                    value = riffet.ui.app.homeTabKey(display.launchTab), leading = icon,
+                    openRequest = openChoice == section, onOpened = onChoiceOpened,
+                    onSelect = display::changeLaunchTab,
+                )
+                else -> {
+                    val offline = !connected && (section.needsServer || section == SettingsSection.CONNECTION)
+                    val summary = if (offline) stringResource(Res.string.needs_server_state) else when (section) {
+                        SettingsSection.STYLE -> interfaceStyleLabel(display.interfaceStyle) + " · " + surfaceMaterialLabel(display.surfaceMaterial)
+                        SettingsSection.APPEARANCE -> theme
+                        SettingsSection.TYPOGRAPHY -> listOf(textSizeLabel(display.textSize), spacingLabel(display.spacing)).distinct().joinToString(" · ")
+                        SettingsSection.ICONS -> iconPacks.choices.firstOrNull { it.id == iconPacks.selected }?.title
+                            ?.let { riffet.ui.theme.localizedAppearanceTitle(it) }.orEmpty()
+                        SettingsSection.MOTION -> pageAnimationLabel(display.pageAnimation)
+                        SettingsSection.CONNECTION -> server
+                        SettingsSection.DEVICES -> if (DeviceControl.platform != null && deviceAllowed) stringResource(Res.string.settings_allowed) else ""
+                        else -> ""
                     }
+                    if (tablet) {
+                        val shape = RoundedCornerShape(LocalInterfaceStyle.current.metrics.rowRadius)
+                        val modifier = if (selected == section) Modifier.clip(shape).background(LocalRiffetSurfaces.current.rowSelected) else Modifier
+                        GroupRow(section.label, modifier = modifier, leading = icon, onClick = { onSelect(section) })
+                    } else SettingsNavigationRow(section.label, summary, section.icon, muted = offline) { onSelect(section) }
                 }
             }
         }
-        if (tablet) {
+    }
+    if (tablet) {
+        Column(Modifier.fillMaxWidth()) {
             GroupTitle(title, value = serverLabel)
             rows()
-        } else SettingsGroup(title, value = serverLabel, content = rows)
-    }
+        }
+    } else SettingsGroup(title, value = serverLabel, content = rows)
 }
 
 @Composable

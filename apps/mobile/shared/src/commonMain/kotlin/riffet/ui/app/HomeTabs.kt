@@ -13,21 +13,24 @@ import riffet.ui.page.rememberScrollAway
 import riffet.ui.page.scrollsAway
 import riffet.ui.page.snackbarBottomBar
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
-import androidx.compose.foundation.MutatePriority
-import androidx.compose.foundation.gestures.ScrollScope
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import riffet.ui.pager.RetainedTabPagerState
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.unit.LayoutDirection
 import riffet.ui.theme.appearancePageBackground
-import riffet.ui.gesture.SwipeDirection
 import riffet.ui.gesture.SwipeDrag
 import riffet.ui.gesture.SwipeStart
 import riffet.ui.gesture.SwipeSurface
@@ -173,8 +176,9 @@ internal class TabBackTarget(private val onBack: () -> Unit) : PageBackTarget {
  */
 @Stable
 internal class TabSwipe(
-    private val pager: PagerState,
+    private val pager: RetainedTabPagerState,
     private val scope: CoroutineScope,
+    private val onSwitching: () -> Unit = {},
 ) : SwipeSurface {
     /** Written after each composition: false on the rail or under a session. */
     var enabled = false
@@ -195,7 +199,11 @@ internal class TabSwipe(
     /** True while a finger swipe or its settle is driving the pager (false on bottom-bar taps). */
     val isSwiping: Boolean get() = drag != null || committed != null
 
-    private inner class Drag(val from: Int) : SwipeDrag {
+    init {
+        pager.onCancelActiveScroll = ::cancelActiveScroll
+    }
+
+    private inner class Drag(val from: Int, val dir: Float) : SwipeDrag {
         /** Wakes the scroll session; the distance itself adds up in [pending], so none is lost. */
         val moved = Channel<Unit>(Channel.CONFLATED)
         var pending = 0f
@@ -229,60 +237,100 @@ internal class TabSwipe(
 
     override fun decide(start: SwipeStart): SwipeVerdict {
         if (!enabled) return SwipeVerdict.Pass
-        val forward = start.direction == SwipeDirection.LEFT
+        val forward = !start.revealsStart
         if (HomeTab.entries.getOrNull(heading + if (forward) 1 else -1) == null) return SwipeVerdict.Pass
-        return SwipeVerdict.Take { begin() }
+        val dir = if (start.layoutDirection == LayoutDirection.Rtl) 1f else -1f
+        return SwipeVerdict.Take { begin(dir) }
     }
 
-    private fun begin(): SwipeDrag {
-        val current = Drag(heading)
+    private fun begin(dir: Float): SwipeDrag {
+        onSwitching()
+        val current = Drag(heading, dir)
         drag = current
-        // One scroll session per drag: it takes over from the previous settle or a tap's animation,
+        // One scroll session per drag: it takes over from the previous settle,
         // follows every delta, then settles from the release velocity. The pager reports the settled tab.
         scrollSession {
-            for (signal in current.moved) scrollBy(-current.take())
-            scrollBy(-current.take())
+            for (signal in current.moved) scrollByPx(current.dir * current.take())
+            scrollByPx(current.dir * current.take())
             val to = if (current.cancelled) current.from else target(current)
             committed = to
-            settleTo(to, -current.velocity)
+            onSwitching()
+            settleTo(to, current.dir * current.velocity)
         }
         return current
     }
 
+    /** Cancels any active finger drag or in-flight settle cleanly before a programmatic snap. */
+    fun cancelActiveScroll() {
+        drag?.cancel()
+        drag = null
+        if (activeJob?.isActive == true || committed != null || pager.isScrollInProgress) {
+            ++session
+            activeJob?.cancel()
+            activeJob = null
+            committed = null
+            pager.isScrollInProgress = false
+        }
+    }
+
     /**
-     * A tab chosen on the bar while a swipe's release is still settling: the tap takes over the way
-     * a new drag would. Otherwise the pager's own tap animation runs, which a settle would refuse.
+     * A tab chosen on the bar snaps the pager immediately without animating a full-screen slide;
+     * returns false if a finger drag is currently in progress so the caller leaves the tab alone.
+     * Any in-flight swipe settle is cancelled cleanly so it cannot overwrite the tap.
      */
-    fun select(page: Int) {
-        if (committed == null || committed == page || drag != null) return
-        committed = page
-        scrollSession { settleTo(page, 0f, jumpFar = true) }
+    fun select(page: Int): Boolean {
+        if (drag != null) return false
+        if (page != heading) onSwitching()
+        cancelActiveScroll()
+        pager.snapTo(page)
+        return true
     }
 
     /** The scroll session that owns [committed]; an earlier one, taken over, leaves it alone. */
     private var session = 0
+    private var activeJob: Job? = null
 
-    private fun scrollSession(block: suspend ScrollScope.() -> Unit) {
+    private fun scrollSession(block: suspend () -> Unit) {
         val mine = ++session
-        scope.launch {
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            pager.isScrollInProgress = true
             try {
-                pager.scroll(MutatePriority.UserInput, block)
+                block()
             } finally {
-                if (session == mine) committed = null
+                if (session == mine) {
+                    committed = null
+                    pager.isScrollInProgress = false
+                    activeJob = null
+                }
             }
         }
     }
 
-    private suspend fun ScrollScope.settleTo(page: Int, velocity: Float, jumpFar: Boolean = false) {
-        val size = (pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing).toFloat()
-        val pages = page - pager.currentPage - pager.currentPageOffsetFraction
+    private fun scrollByPx(deltaPx: Float) {
+        if (deltaPx == 0f || pager.pageCount <= 0) return
+        val width = pager.pageWidthPx.toFloat().coerceAtLeast(1f)
+        val next = (pager.position + deltaPx / width).coerceIn(0f, (pager.pageCount - 1).toFloat())
+        pager.position = next
+        pager.ensureVisibleMounted(next)
+    }
+
+    private suspend fun settleTo(page: Int, velocity: Float) {
+        val width = pager.pageWidthPx.toFloat().coerceAtLeast(1f)
+        val pages = page - pager.position
         val spec = settle
-        // A tap two or more pages away switches at once, as the pager's own far tap does. A quick
-        // swipe's release can be more than a page off its tab, and still slides.
-        if (spec == null || (jumpFar && abs(pages) > 1f)) scrollBy(pages * size)
-        else {
-            var done = 0f
-            animate(0f, pages * size, velocity, spec) { value, _ -> done += scrollBy(value - done) }
+        pager.ensureMounted(page)
+        if (spec == null || abs(pages) < 0.0001f) {
+            pager.snapTo(page)
+        } else {
+            val startPx = pager.position * width
+            val targetPx = page * width
+            animate(startPx, targetPx, velocity, spec) { value, _ ->
+                val next = (value / width).coerceIn(0f, (pager.pageCount - 1).toFloat())
+                pager.position = next
+                pager.ensureVisibleMounted(next)
+            }
+            pager.snapTo(page)
         }
     }
 
@@ -291,17 +339,18 @@ internal class TabSwipe(
      * direction, a fling back against the drag cancels it, and a slow release turns it past halfway.
      */
     private fun target(current: Drag): Int {
-        val page = (pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing).toFloat().coerceAtLeast(1f)
-        // Forward (towards later tabs) is leftward: +1.
-        val moved = if (current.travelled < 0f) 1 else -1
+        val page = pager.pageWidthPx.toFloat().coerceAtLeast(1f)
+        val forwardTravel = current.dir * current.travelled
+        val forwardVelocity = current.dir * current.velocity
+        val moved = if (forwardTravel > 0f) 1 else -1
         val flung = when {
-            current.velocity < -minFlingVelocity -> 1
-            current.velocity > minFlingVelocity -> -1
+            forwardVelocity > minFlingVelocity -> 1
+            forwardVelocity < -minFlingVelocity -> -1
             else -> 0
         }
         val step = when {
             flung != 0 -> if (flung == moved) moved else 0
-            abs(current.travelled) > page / 2f -> moved
+            abs(forwardTravel) > page / 2f -> moved
             else -> 0
         }
         return (current.from + step).coerceIn(0, HomeTab.entries.size - 1)
@@ -332,6 +381,8 @@ internal fun HomeShell(
      * The bar shows it as selected at once, rather than after the pages settle and [tab] follows.
      */
     heading: () -> HomeTab = { tab },
+    /** True while a finger swipe or its settle is driving [position]. */
+    isSwiping: () -> Boolean = { false },
     content: @Composable () -> Unit,
 ) {
     val dock = tab == dockTab
@@ -436,13 +487,77 @@ internal fun HomeShell(
     // The fold follows the pages: the docked tab's page coming into view folds the bar, leaving it
     // unfolds it, at the finger's pace. Opening the disc unfolds it on its own spring.
     val unfolded = animateFloatAsState(if (navOpen) 1f else 0f, motion.spatialFraction(), label = "dock")
-    val latestPosition by rememberUpdatedState(position)
-    // The pages starting to move (a swipe or a tap on the bar) bring the bar back before they settle.
-    LaunchedEffect(away) { snapshotFlow { latestPosition() }.collect { away.show() } }
+    val latestPosition = rememberUpdatedState(position)
+    val latestHeading = rememberUpdatedState(heading)
+    val latestIsSwiping = rememberUpdatedState(isSwiping)
+    val latestMotion = rememberUpdatedState(motion)
+    // Bottom-bar taps snap the pager without re-measuring full-screen pages; this lightweight
+    // Animatable drives the bar's pill, fold and merge smoothly ONLY while a tap transition is
+    // running, while finger swipes, swipe settles, and programmatic snaps read [position] directly
+    // with zero 1-frame lag or jump.
+    val tapAnim = remember { Animatable(tab.ordinal.toFloat()) }
+    var tapDriven by remember { mutableStateOf(false) }
+    var tapAnimReady by remember { mutableStateOf(false) }
+    var tapTarget by remember { mutableIntStateOf(tab.ordinal) }
+    var tapStart by remember { mutableFloatStateOf(tab.ordinal.toFloat()) }
+    var tapSeq by remember { mutableIntStateOf(0) }
+    val effectivePosition: () -> Float = remember(tapAnim) {
+        {
+            if (tapDriven && !latestIsSwiping.value() && latestHeading.value().ordinal == tapTarget) {
+                if (tapAnimReady) tapAnim.value else tapStart
+            } else {
+                latestPosition.value()
+            }
+        }
+    }
+    val handleTab: (HomeTab) -> Unit = remember(onTab, effectivePosition) {
+        { target ->
+            val from = effectivePosition().coerceIn(0f, HomeTab.entries.lastIndex.toFloat())
+            onTab(target)
+            if (!latestIsSwiping.value()) {
+                tapStart = from
+                tapTarget = target.ordinal
+                tapAnimReady = false
+                tapDriven = true
+                tapSeq += 1
+            }
+        }
+    }
+    LaunchedEffect(tapSeq) {
+        if (!tapDriven) return@LaunchedEffect
+        val mine = tapSeq
+        val target = tapTarget.toFloat()
+        tapAnim.snapTo(tapStart)
+        tapAnimReady = true
+        try {
+            if (tapAnim.value != target) {
+                tapAnim.animateTo(target, latestMotion.value.spatialFraction())
+            }
+        } finally {
+            if (tapSeq == mine) {
+                tapDriven = false
+                tapAnimReady = false
+            }
+        }
+    }
+    // Bring the bar back once when a finger swipe starts (not on every float frame), and cancel
+    // any in-flight tap animation immediately so it never fights or flashes after a swipe settles.
+    LaunchedEffect(away, tapAnim) {
+        snapshotFlow { latestIsSwiping.value() }.distinctUntilChanged().collect { swiping ->
+            if (swiping) {
+                away.show()
+                if (tapDriven) {
+                    tapDriven = false
+                    tapAnimReady = false
+                    tapAnim.stop()
+                }
+            }
+        }
+    }
     val fold = remember(dockTab) {
         derivedStateOf {
             val docked = dockTab ?: return@derivedStateOf 0f
-            (1f - kotlin.math.abs(latestPosition() - docked.ordinal)).coerceIn(0f, 1f) * (1f - unfolded.value)
+            (1f - kotlin.math.abs(effectivePosition() - docked.ordinal)).coerceIn(0f, 1f) * (1f - unfolded.value)
         }
     }
     // The merge follows the pages the same way: a merged page coming into view lays its card under the bar. Between
@@ -450,7 +565,7 @@ internal fun HomeShell(
     val merge = remember(mergedTabs) {
         derivedStateOf {
             if (mergedTabs.isEmpty()) return@derivedStateOf 0f
-            val at = latestPosition().coerceIn(0f, HomeTab.entries.lastIndex.toFloat())
+            val at = effectivePosition().coerceIn(0f, HomeTab.entries.lastIndex.toFloat())
             val before = kotlin.math.floor(at).toInt()
             val after = kotlin.math.ceil(at).toInt()
             fun merged(index: Int) = if (HomeTab.entries[index] in mergedTabs) 1f else 0f
@@ -490,19 +605,35 @@ internal fun HomeShell(
                     val latestHeading by rememberUpdatedState(heading)
                     val shown by remember { derivedStateOf { latestHeading() } }
                     val gesture = WindowInsets.navigationBars.getBottom(density).toFloat()
-                    val faces = HomeTab.entries.map { tabFace(it) }
+                    val hasTeam = LocalHasTeam.current
+                    val newLabel = stringResource(Res.string.session_tab_new)
+                    val assistantLabel = stringResource(if (hasTeam) Res.string.team_tab else Res.string.assistant_tab)
+                    val tasksLabel = stringResource(Res.string.session_tab_sessions)
+                    val settingsLabel = stringResource(Res.string.session_settings)
+                    val items = remember(hasTeam, newLabel, assistantLabel, tasksLabel, settingsLabel, waiting, teamWaiting) {
+                        listOf(
+                            TabBarItem(RiffetIcons.MessageSquarePlus, RiffetIcons.MessageSquarePlusFilled, newLabel, 0),
+                            TabBarItem(
+                                if (hasTeam) RiffetIcons.Users else RiffetIcons.Bot,
+                                if (hasTeam) RiffetIcons.Users else RiffetIcons.Bot,
+                                assistantLabel,
+                                teamWaiting,
+                            ),
+                            TabBarItem(RiffetIcons.ListTodo, RiffetIcons.ListTodo, tasksLabel, waiting),
+                            TabBarItem(RiffetIcons.Settings, RiffetIcons.SettingsFilled, settingsLabel, 0),
+                        )
+                    }
+                    val onSelectIndex = remember(handleTab) { { index: Int -> handleTab(HomeTab.entries[index]) } }
                     val tabScrimColor = if (shown == HomeTab.SETTINGS) surfaces.groupedPage else surfaces.page
                     RiffetTabBar(
-                        items = HomeTab.entries.mapIndexed { index, entry ->
-                            TabBarItem(faces[index].icon, faces[index].selected, faces[index].label, badge(entry, waiting, teamWaiting))
-                        },
+                        items = items,
                         selected = HomeTab.entries.indexOf(shown),
-                        onSelect = { onTab(HomeTab.entries[it]) },
+                        onSelect = onSelectIndex,
                         onReselect = { if (dock) navOpen = false else chrome.reselected += 1 },
                         folded = shown == dockTab && !navOpen,
                         fold = { fold.value },
                         merge = { merge.value },
-                        position = { latestPosition() },
+                        position = effectivePosition,
                         onUnfold = { navOpen = true },
                         scrimColor = tabScrimColor,
                         // The page is padded off the gesture bar; the bar's colour runs under it anyway.

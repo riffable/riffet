@@ -131,6 +131,7 @@ import riffet.ui.page.PageBackHandler
 import androidx.compose.foundation.layout.ime
 import riffet.ui.page.PageBarAction
 import riffet.ui.page.TabTopBar
+import riffet.ui.page.plus
 import riffet.ui.design.AgentAvatar
 import riffet.ui.design.AvatarStatus
 import riffet.ui.design.ChipItem
@@ -396,25 +397,50 @@ fun SessionList(
     // local day rolls over, which is exactly when the bands have to be rebuilt.
     val dayStart = localDayStart(now)
     val environment = rememberResourceEnvironment()
-    val scopedSessions = remember(list.sessions, list.projects, list.selfServerId, list.objectServers, effectiveServerScope, effectiveServerPeerId, selectedSessionId) {
-        val unlisted = unlistedSessionIds(list.sessions, selectedSessionId, list.projects)
-        list.sessions.filter { session ->
-            session.id !in unlisted && (
-                session.id == selectedSessionId || effectiveServerScope == ServerScopeKind.ALL ||
-                    inServerScope(session, effectiveServerScope, effectiveServerPeerId, list.selfServerId, list.objectServers)
-                )
+    val locale = L10n.locale
+    val prepared = presentation.locale == locale
+    val isDefaultServerScope = if (peerServers.isEmpty()) effectiveServerScope == ServerScopeKind.ALL
+        else effectiveServerScope == ServerScopeKind.RELEVANT
+    val useDefaultScope = prepared && selectedSessionId == null && isDefaultServerScope
+    val scopedSessions = remember(
+        useDefaultScope, presentation, list.sessions, list.projects, list.selfServerId,
+        list.objectServers, effectiveServerScope, effectiveServerPeerId, selectedSessionId,
+    ) {
+        if (useDefaultScope) presentation.defaultScopedSessions
+        else {
+            val unlisted = if (prepared) presentation.defaultUnlistedIds
+                else unlistedSessionIds(list.sessions, selectedSessionId, list.projects)
+            list.sessions.filter { session ->
+                session.id !in unlisted && (
+                    session.id == selectedSessionId || effectiveServerScope == ServerScopeKind.ALL ||
+                        inServerScope(session, effectiveServerScope, effectiveServerPeerId, list.selfServerId, list.objectServers)
+                    )
+            }
         }
     }
     val keptOpen = selectedSessionId.takeIf { filter == SessionFilter.UNREAD }
-    val content = remember(list.projects, scopedSessions, query, filter, scope, layout, dayStart, environment, keptOpen) {
-        sessionListContent(list.projects, scopedSessions, query, filter, scope, layout, dayStart, keptOpen)
+    val isDefaultCriteria = useDefaultScope && query.isBlank() && filter == SessionFilter.ALL && scope == null
+    val useDefaultContent = isDefaultCriteria && (layout == SidebarLayout.PROJECT || dayStart == presentation.defaultTimeDayStart)
+    val content = remember(
+        useDefaultContent, presentation, list.projects, scopedSessions, query, filter, scope, layout, dayStart, environment, keptOpen,
+    ) {
+        if (useDefaultContent) {
+            if (layout == SidebarLayout.PROJECT) presentation.defaultProjectContent
+            else presentation.defaultTimeContent
+        } else {
+            sessionListContent(list.projects, scopedSessions, query, filter, scope, layout, dayStart, keptOpen)
+        }
     }
-    val groupSummaries = remember(content.groups, selectedSessionId) {
-        content.groups.associate { group ->
+    val useDefaultSummaries = useDefaultContent && layout == SidebarLayout.PROJECT
+    val groupSummaries = remember(useDefaultSummaries, presentation, content.groups, selectedSessionId) {
+        if (useDefaultSummaries) presentation.defaultProjectSummaries
+        else content.groups.associate { group ->
             group.project.id to projectGroupSummary(group.sessions, selectedSessionId)
         }
     }
-    val projectNames = remember(list.projects) { list.projects.associate { it.id to it.name } }
+    val projectNames = remember(prepared, presentation, list.projects) {
+        if (prepared) presentation.projectNames else list.projects.associate { it.id to it.name }
+    }
     // Which server each project is on, the entry server's included: the project scope names it where two servers share a project name.
     val projectServerNames = remember(list.projects, list.objectServers, list.servers) {
         if (peerServers.isEmpty()) emptyMap()
@@ -426,7 +452,9 @@ fun SessionList(
             }.toMap()
         }
     }
-    val workItemsById = remember(list.workItems) { list.workItems?.associateBy { it.id }.orEmpty() }
+    val workItemsById = remember(prepared, presentation, list.workItems) {
+        if (prepared) presentation.workItemsById else list.workItems?.associateBy { it.id }.orEmpty()
+    }
     var scopeSheet by remember { mutableStateOf(false) }
     // The scope picks one sidebar group; only live ones are offered. Ordering every group is a full sort of the
     // list, so it is built only while a scope is shown or picked, not on every list update.
@@ -700,12 +728,16 @@ fun SessionList(
             modifier = Modifier.fillMaxSize(),
         ) {
             RiffetMaterialSourceContent {
+                val tabBottomPadding = LocalTabContentBottomPadding.current
+                val listContentPadding = remember(chromeInsets, designMetrics.controlInset, tabBottomPadding) {
+                    chromeInsets.plus(bottom = designMetrics.controlInset + tabBottomPadding)
+                }
                 LazyColumn(
                     state = listState,
                     // Sidebar and search can open directly at a saved row.
                     modifier = Modifier.fillMaxSize().warmTabViewport(immediate = sidebar || searchActive).nestedScroll(searchReveal.connection)
                         .riffetMaterialSource(key = listState, enabled = riffet.ui.page.pageShowsGlass),
-                    contentPadding = PaddingValues(top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + designMetrics.controlInset + LocalTabContentBottomPadding.current),
+                    contentPadding = listContentPadding,
                 ) {
                     if (!sidebar || searchActive) item(key = ITEM_SEARCH, contentType = ITEM_SEARCH) {
                         SearchReveal(searchReveal) {

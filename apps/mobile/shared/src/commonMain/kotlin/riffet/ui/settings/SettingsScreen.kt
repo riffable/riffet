@@ -78,6 +78,7 @@ import riffet.ui.theme.ThemeEntry
 import riffet.ui.theme.ThemeSwatch
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetMotion
+import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.design.Spinner
 import riffet.ui.terminal.TerminalBenchScreen
 import riffet.ui.settings.appearance.AppearancePage
@@ -174,7 +175,7 @@ internal fun SettingsScreen(
     val settingsSaved by rememberUpdatedState(onSettingsSaved)
     val profilesChanged by rememberUpdatedState(onProfilesChanged)
     val controller = remember(api, projectId) { SettingsController(api, scope, projectId, { settingsSaved(it) }, { profilesChanged() }) }
-    val state by controller.state.collectAsState()
+    val state by controller.state.collectAsStateWhileShown()
     val tabletDismiss = LocalTabletSettingsDismiss.current
     val tablet = tabletDismiss != null
     val pages = remember {
@@ -184,7 +185,7 @@ internal fun SettingsScreen(
     }
     val pluginServer = riffet.ui.agents.rememberPluginServer()
     val pluginControllers = remember(pluginServer, scope) { riffet.ui.plugins.PluginPageControllers(pluginServer, scope) }
-    val pluginDirectory by remember(pluginServer) { pluginServer?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsState()
+    val pluginDirectory by remember(pluginServer) { pluginServer?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsStateWhileShown()
     // A plugin page's state lives while one of its pages is on the stack.
     val pluginKeys = pages.entries.mapNotNull { entry ->
         when (val route = entry.route) {
@@ -238,8 +239,9 @@ internal fun SettingsScreen(
                 onOwner = { pages.push(SettingsPageRoute.Owner) },
                 onServer = { pages.push(SettingsPageRoute.Section(SettingsSection.CONNECTION)) },
                 onSearch = { searching = true },
+                openChoice = openChoice,
             ) {
-                SectionList(
+                sectionListItems(
                     themeMode, onThemeModeChange, themes, themeId, cover.server, iconPacks,
                     openChoice = openChoice, onChoiceOpened = { openChoice = null },
                 ) { pages.push(SettingsPageRoute.Section(it)) }
@@ -363,8 +365,9 @@ internal fun SettingsScreen(
                     onOwner = { pages.popToRoot(); pages.push(SettingsPageRoute.Owner) },
                     onServer = { pages.popToRoot(); pages.push(SettingsPageRoute.Section(SettingsSection.CONNECTION)) },
                     onSearch = { pages.popToRoot(); searching = true },
+                    openChoice = openChoice,
                 ) {
-                    SectionList(
+                    sectionListItems(
                         themeMode, onThemeModeChange, themes, themeId, cover.server, iconPacks,
                         openChoice = openChoice, onChoiceOpened = { openChoice = null },
                         tablet = true, selected = selected?.section,
@@ -473,7 +476,7 @@ internal fun EditPage(
 
 @Composable
 internal fun ControllerMessages(controller: SettingsController) {
-    val state by controller.state.collectAsState()
+    val state by controller.state.collectAsStateWhileShown()
     SnackbarNotice(state.notice, controller::consumeNotice)
     state.error?.let { PageBanner(it, SettingsNoticeKind.ERROR); Spacer(Modifier.height(12.dp)) }
     if (LocalRiffetSnackbar.current == null) {
@@ -483,7 +486,7 @@ internal fun ControllerMessages(controller: SettingsController) {
 
 @Composable
 internal fun ServerSettingsLoad(controller: SettingsController) {
-    val state by controller.state.collectAsState()
+    val state by controller.state.collectAsStateWhileShown()
     if (state.loading) {
         Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
     } else {
@@ -747,7 +750,7 @@ private fun ApprovalVerificationGroup() {
 
 @Composable
 private fun InteractionSection(controller: SettingsController) {
-    val state by controller.state.collectAsState()
+    val state by controller.state.collectAsStateWhileShown()
     val settings = state.settings ?: return
     SettingsGroup("") {
         ChoiceRow(
@@ -806,7 +809,7 @@ private fun memoryLabel(mb: Int) = when {
 /** When the server stops the CLIs of conversations nobody uses; the next message resumes them. */
 @Composable
 internal fun ReclaimSection(controller: SettingsController) {
-    val state by controller.state.collectAsState()
+    val state by controller.state.collectAsStateWhileShown()
     ControllerMessages(controller)
     val settings = state.settings ?: return
     val idle = settings.idleReclaimMinutes ?: AGENT_PROCESS_BUDGET_IDLE_MINUTES
@@ -834,7 +837,7 @@ internal fun ReclaimSection(controller: SettingsController) {
 
 @Composable
 private fun FilesSettingsSection(controller: SettingsController, onEditEditor: () -> Unit) {
-    val state by controller.state.collectAsState()
+    val state by controller.state.collectAsStateWhileShown()
     val settings = state.settings ?: return
     val savedMessage = stringResource(Res.string.settings_saved)
     SettingsGroup(stringResource(Res.string.settings_file_access)) {
@@ -856,7 +859,7 @@ private fun FilesSettingsSection(controller: SettingsController, onEditEditor: (
 /** 编辑器命令 as an edit page: the field, its one note, save in the bar; leaving with a change asks first. */
 @Composable
 private fun EditorCommandPage(controller: SettingsController, onBack: () -> Unit) {
-    val state by controller.state.collectAsState()
+    val state by controller.state.collectAsStateWhileShown()
     val saved = state.settings?.editorCommand.orEmpty()
     var draft by remember { mutableStateOf(saved) }
     val pageBack = riffet.ui.page.LocalPageBack.current

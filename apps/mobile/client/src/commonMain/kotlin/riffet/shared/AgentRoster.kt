@@ -87,6 +87,16 @@ class AgentRoster(
         else -> AgentIconKind.NONE
     }
 
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is AgentRoster && entries == other.entries && declared == other.declared && locale == other.locale)
+
+    override fun hashCode(): Int {
+        var result = entries.hashCode()
+        result = 31 * result + declared.hashCode()
+        result = 31 * result + locale.hashCode()
+        return result
+    }
+
     companion object {
         /** Built-in Agents whose long name differs from the catalog's label (the Mac's `builtinAgentNames`). */
         private val BUILTIN_LABELS = mapOf(

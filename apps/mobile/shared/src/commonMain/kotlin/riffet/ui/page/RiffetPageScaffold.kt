@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import riffet.ui.design.MaterialCapture
 import riffet.ui.design.MaterialRole
 import riffet.ui.focus.blurOnTap
 import riffet.ui.design.RiffetMaterialContent
@@ -60,6 +62,7 @@ internal val LocalPageChromeInsets = staticCompositionLocalOf { PaddingValues() 
  * keyboard moves it, and nothing recomposes. A fresh `PaddingValues` per height recomposed the whole
  * body, every transcript row with it, on each frame of that motion.
  */
+@Stable
 private class ChromeInsets : PaddingValues {
     var value by mutableStateOf(PaddingValues())
     override fun calculateLeftPadding(layoutDirection: LayoutDirection) = value.calculateLeftPadding(layoutDirection)
@@ -130,36 +133,10 @@ internal fun RiffetPageScaffold(
     val bottomSurface = Modifier.extendChromeInset(bottomInset, above = false)
         .then(if (floatingBottomBar) Modifier else Modifier.riffetMaterial(MaterialRole.BOTTOM_BAR, RectangleShape, pageColor()))
         .padding(bottom = bars.calculateBottomPadding())
-    val active = pageShowsGlass
     val capture = rememberMaterialCapture()
     val insets = remember { ChromeInsets() }
     val edgeRow = pageColor()
     val hasWallpaper = riffet.ui.theme.LocalAppearanceResources.current?.background != null
-    val bodyModifier = Modifier.fillMaxSize()
-        .then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)
-        // An opaque page already supplies the base inside the source. Keep the matte for translucent themes.
-        .riffetMaterialSource(background = LocalRiffetSurfaces.current.page.takeIf { edgeRow.alpha < 1f },
-            zIndex = 1f, capture = capture, enabled = active)
-        .appearancePageBackground(edgeRow)
-        .drawBehind {
-            val top = glow?.invoke()?.takeIf { it.isSpecified } ?: return@drawBehind
-            val height = GlowHeight.toPx().coerceAtMost(size.height)
-            drawRect(Brush.verticalGradient(0f to top, 0.45f to top.copy(alpha = top.alpha * 0.36f), 1f to top.copy(alpha = 0f), endY = height),
-                size = Size(size.width, height))
-        }
-        // The top bar's blur clamps at its upper edge, the screen's top, repeating the body's first row through it: a
-        // coloured stroke scrolling past the top flashed the whole bar for a frame. The recorded first row stays what
-        // the page has there without content: its colour and the glow. Under the status bar and the top bar, the row
-        // itself is never seen.
-        .then(if (extendSystemBars) Modifier.drawWithContent {
-            drawContent()
-            val row = Size(size.width, 1f)
-            drawRect(edgeRow, size = row)
-            glow?.invoke()?.takeIf { it.isSpecified }?.let { drawRect(it, size = row) }
-        } else Modifier)
-        // A tap on the page body ends a field's focus; chrome (top and bottom bar) keeps its own taps.
-        .blurOnTap()
-        .nestedScroll(scrollAway ?: NoScrollAway)
     // A tabletop dock stands under the hinge, clear of the reading half: it stays.
     val leaving = if (bottomBarScrollsAway && scrollAway != null) Modifier.scrollsAway(scrollAway, enabled = hinge == null) else Modifier
     SubcomposeLayout(modifier.fillMaxSize()) { constraints ->
@@ -195,14 +172,17 @@ internal fun RiffetPageScaffold(
         )
         val body = subcompose("body") {
             TraceLifecycle("page-body")
-            // Inactive pages do not publish captured pixels into a visible page's chrome.
-            Box(Modifier.then(if (hinge != null) Modifier.clipToBounds() else Modifier).then(bodyModifier)) {
-                CompositionLocalProvider(LocalPageChromeInsets provides insets) {
-                    RiffetMaterialRecordedContent(capture) {
-                        if (deferBody) PageBody(Modifier.fillMaxSize()) { content(insets) } else content(insets)
-                    }
-                }
-            }
+            PageScaffoldBody(
+                hingeClip = hinge != null,
+                extendSystemBars = extendSystemBars,
+                edgeRow = edgeRow,
+                capture = capture,
+                glow = glow,
+                scrollAway = scrollAway,
+                insets = insets,
+                deferBody = deferBody,
+                content = content,
+            )
         }.single().measure(Constraints.fixed(constraints.maxWidth, readingHeight))
         val floating = overlay?.let { slot ->
             subcompose("overlay") {
@@ -240,6 +220,64 @@ internal fun RiffetPageScaffold(
 }
 
 internal val LocalTightTabletopDock = compositionLocalOf { false }
+
+/**
+ * Isolated from [RiffetPageScaffold]'s [SubcomposeLayout] scope so flipping [pageShowsGlass] on
+ * tab switches only updates the body's material source modifier without re-subcomposing chrome.
+ */
+@Composable
+private fun PageScaffoldBody(
+    hingeClip: Boolean,
+    extendSystemBars: Boolean,
+    edgeRow: Color,
+    capture: MaterialCapture,
+    glow: (() -> Color)?,
+    scrollAway: ScrollAway?,
+    insets: PaddingValues,
+    deferBody: Boolean,
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val active = pageShowsGlass
+    val bodyModifier = Modifier
+        .then(if (hingeClip) Modifier.clipToBounds() else Modifier)
+        .fillMaxSize()
+        .then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)
+        // An opaque page already supplies the base inside the source. Keep the matte for translucent themes.
+        .riffetMaterialSource(
+            background = LocalRiffetSurfaces.current.page.takeIf { edgeRow.alpha < 1f },
+            zIndex = 1f,
+            capture = capture,
+            enabled = active,
+        )
+        .appearancePageBackground(edgeRow)
+        .drawBehind {
+            val top = glow?.invoke()?.takeIf { it.isSpecified } ?: return@drawBehind
+            val height = GlowHeight.toPx().coerceAtMost(size.height)
+            drawRect(Brush.verticalGradient(0f to top, 0.45f to top.copy(alpha = top.alpha * 0.36f), 1f to top.copy(alpha = 0f), endY = height),
+                size = Size(size.width, height))
+        }
+        // The top bar's blur clamps at its upper edge, the screen's top, repeating the body's first row through it: a
+        // coloured stroke scrolling past the top flashed the whole bar for a frame. The recorded first row stays what
+        // the page has there without content: its colour and the glow. Under the status bar and the top bar, the row
+        // itself is never seen.
+        .then(if (extendSystemBars) Modifier.drawWithContent {
+            drawContent()
+            val row = Size(size.width, 1f)
+            drawRect(edgeRow, size = row)
+            glow?.invoke()?.takeIf { it.isSpecified }?.let { drawRect(it, size = row) }
+        } else Modifier)
+        // A tap on the page body ends a field's focus; chrome (top and bottom bar) keeps its own taps.
+        .blurOnTap()
+        .nestedScroll(scrollAway ?: NoScrollAway)
+    // Inactive pages do not publish captured pixels into a visible page's chrome.
+    Box(bodyModifier) {
+        CompositionLocalProvider(LocalPageChromeInsets provides insets) {
+            RiffetMaterialRecordedContent(capture) {
+                if (deferBody) PageBody(Modifier.fillMaxSize()) { content(insets) } else content(insets)
+            }
+        }
+    }
+}
 
 /** How far down the page [RiffetPageScaffold]'s glow reaches. */
 private val GlowHeight = 330.dp

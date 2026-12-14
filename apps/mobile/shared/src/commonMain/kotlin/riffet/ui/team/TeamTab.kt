@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +19,7 @@ import riffet.ui.composer.ComposerFocusRequest
 import riffet.ui.composer.LocalComposerFocusRequest
 import riffet.ui.session.SessionHeader
 import riffet.ui.state.SessionStore
+import riffet.ui.theme.collectAsStateWhileShown
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.team_new_topic
@@ -57,10 +57,16 @@ internal fun TeamTab(
     conversation: @Composable (Session, SessionHeader) -> Unit,
     page: @Composable (AgentMember, SessionHeader) -> Unit,
 ) {
-    val list by store.list.collectAsState()
-    val sorted = remember(members, list.settings?.teamMemberOrder) { sortTeamMembers(members, list.settings?.teamMemberOrder) }
-    val states = remember(sorted, members, list.projects, list.sessions, list.objectServers) {
-        sorted.associate { it.id to memberRowState(it, list.projects, list.sessions, members, list.objectServers) }
+    val prepared by store.listPresentation.collectAsStateWhileShown()
+    val list = prepared.list
+    val ready = prepared.locale.isNotEmpty() && prepared.list.teamMembers === members
+    val sorted = remember(ready, prepared, members, list.settings?.teamMemberOrder) {
+        if (ready) prepared.sortedTeamMembers
+        else sortTeamMembers(members, list.settings?.teamMemberOrder)
+    }
+    val states = remember(ready, prepared, sorted, members, list.projects, list.sessions, list.objectServers) {
+        if (ready) prepared.teamMemberRowStates
+        else sorted.associate { it.id to memberRowState(it, list.projects, list.sessions, members, list.objectServers) }
     }
     var panelOpen by remember { mutableStateOf(false) }
     var topicsOpen by remember { mutableStateOf(false) }

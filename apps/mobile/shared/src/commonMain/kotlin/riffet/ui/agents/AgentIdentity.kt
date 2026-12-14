@@ -61,11 +61,19 @@ internal fun rememberPluginServer(serverId: String = ""): PluginServer? {
 
 /** The roster of [serverId], read when first asked for and kept up to date by the server's plugin events. */
 @Composable
-internal fun rememberAgentRosterState(serverId: String = ""): AgentRosterState {
+internal fun rememberAgentRosterState(
+    serverId: String = "",
+    gate: (suspend () -> Unit)? = null,
+): AgentRosterState {
     val server = rememberPluginServer(serverId)
     val flow = remember(server) { server?.agents?.state ?: NoRoster }
     val state by flow.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(server) { server?.agents?.ensureLoaded() }
+    val currentGate by androidx.compose.runtime.rememberUpdatedState(gate)
+    androidx.compose.runtime.LaunchedEffect(server) {
+        if (server == null) return@LaunchedEffect
+        currentGate?.invoke()
+        server.agents.ensureLoaded()
+    }
     return state
 }
 

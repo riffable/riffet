@@ -24,7 +24,10 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import riffet.contracts.ANDROID_HIDDEN_LIST_REFRESH_MS
@@ -35,8 +38,32 @@ internal val LocalPageActive = compositionLocalOf { true }
 // the bar over it already blurs the page arriving instead of catching up once the pages settle.
 internal val LocalPageInView = compositionLocalOf { false }
 
+/**
+ * Per-tab visibility holder: one stable instance per tab whose [State]-backed flags flip in place
+ * on the same snapshot as tab selection and scroll state, so observers in effects or draw/pointer
+ * callbacks track tab switches without recomposing the page root or waiting for a [SideEffect].
+ */
+@Stable
+internal class PageVisibility(
+    private val activeState: State<Boolean>,
+    private val inViewState: State<Boolean>,
+) {
+    constructor(active: Boolean, inView: Boolean) : this(
+        activeState = mutableStateOf(active),
+        inViewState = mutableStateOf(inView),
+    )
+
+    val active: Boolean get() = activeState.value
+    val inView: Boolean get() = inViewState.value
+}
+
+internal val LocalPageVisibility = compositionLocalOf<PageVisibility?> { null }
+
 // Read in the warmup coroutine, never in composition. Visible work bypasses this signal.
 internal val LocalWarmupAllowed = compositionLocalOf<() -> Boolean> { { true } }
+
+// Read outside composition in ScrollSnapshot so tab transitions hold non-critical list churn.
+internal val LocalTabSwitching = compositionLocalOf<() -> Boolean> { { false } }
 
 /**
  * Split the first layout of an unseen tab across frames. Once exposed, even during
@@ -44,23 +71,33 @@ internal val LocalWarmupAllowed = compositionLocalOf<() -> Boolean> { { true } }
  */
 @Composable
 internal fun rememberTabWarmup(steps: Int, immediate: Boolean): Int {
-    val active = LocalPageActive.current
-    val inView = LocalPageInView.current
-    val allowed = LocalWarmupAllowed.current
-    val showAll = immediate || active || inView
+    val visibility = LocalPageVisibility.current
     // Restore with the scroll state so the first measure cannot clamp its saved position.
-    var ready by rememberSaveable { mutableIntStateOf(if (showAll) steps else 0) }
-    if (ready < steps) {
-        if (showAll) SideEffect { ready = steps }
-        else LaunchedEffect(steps, allowed) {
-            while (ready < steps) {
-                if (!allowed()) snapshotFlow(allowed).first { it }
-                withFrameNanos { }
-                if (allowed()) ready++
-            }
+    var ready by rememberSaveable {
+        val initiallyShown = immediate || (visibility != null && Snapshot.withoutReadObservation { visibility.active || visibility.inView })
+        mutableIntStateOf(if (initiallyShown) steps else 0)
+    }
+    if (immediate || ready >= steps) return steps
+    val showAll = if (visibility != null) {
+        visibility.active || visibility.inView
+    } else {
+        val active = LocalPageActive.current
+        val inView = LocalPageInView.current
+        active || inView
+    }
+    if (showAll) {
+        SideEffect { ready = steps }
+        return steps
+    }
+    val allowed = LocalWarmupAllowed.current
+    LaunchedEffect(steps, allowed) {
+        while (ready < steps) {
+            if (!allowed()) snapshotFlow(allowed).first { it }
+            withFrameNanos { }
+            if (allowed()) ready++
         }
     }
-    return if (showAll) steps else ready.coerceAtMost(steps)
+    return ready.coerceAtMost(steps)
 }
 
 /** Measure a quarter of the unseen lazy list at a time. The item provider, keys and
@@ -96,12 +133,14 @@ internal fun visualWorkActive(visible: Boolean = true, decorative: Boolean = fal
     // the caller composed after this call (seen on device: transcript images flashed empty).
     val resumed = LocalVisualHostResumed.current
     val pageActive = LocalPageActive.current
+    val visibility = LocalPageVisibility.current
+    val tabActive = visibility == null || visibility.active
     // Focus often arrives a frame after resume. Observe their combined result and use this
     // window's focus: a dialog can be focused while the workbench behind it is not.
     val window = LocalWindowInfo.current
     val active by remember(resumed, window) { derivedStateOf { resumed.value && window.isWindowFocused } }
     val reduced = rememberReducedMotion()
-    return pageActive && visible && (!decorative || !reduced) && active
+    return pageActive && tabActive && visible && (!decorative || !reduced) && active
 }
 
 @Stable
@@ -130,9 +169,16 @@ internal expect fun rememberVisualHostResumed(): Boolean
  */
 @Composable
 internal fun <T> StateFlow<T>.collectAsStateWhileShown(): State<T> {
+    val visibility = LocalPageVisibility.current
+    if (visibility != null) {
+        val isShown = remember(visibility) { { visibility.active || visibility.inView } }
+        return collectAsStateWhileStarted(shown = isShown)
+    }
     val active = LocalPageActive.current
     val inView = LocalPageInView.current
-    return collectAsStateWhileStarted(shown = active || inView)
+    val shown = rememberUpdatedState(active || inView)
+    val isShown = remember(shown) { { shown.value } }
+    return collectAsStateWhileStarted(shown = isShown)
 }
 
 /**
@@ -149,6 +195,25 @@ internal fun <T> StateFlow<T>.collectAsStateWhileStarted(shown: Boolean = true):
             while (true) {
                 delay(ANDROID_HIDDEN_LIST_REFRESH_MS.toLong())
                 state.value = value
+            }
+        }
+    }
+    return state
+}
+
+@Composable
+internal fun <T> StateFlow<T>.collectAsStateWhileStarted(shown: () -> Boolean): State<T> {
+    val state = remember(this) { mutableStateOf(value, referentialEqualityPolicy()) }
+    val latestShown = rememberUpdatedState(shown)
+    WindowStartedEffect(this, shown = true) {
+        snapshotFlow { latestShown.value() }.distinctUntilChanged().collectLatest { visible ->
+            if (visible) {
+                collect { state.value = it }
+            } else {
+                while (true) {
+                    delay(ANDROID_HIDDEN_LIST_REFRESH_MS.toLong())
+                    state.value = value
+                }
             }
         }
     }

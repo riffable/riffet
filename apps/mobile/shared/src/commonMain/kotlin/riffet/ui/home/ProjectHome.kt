@@ -341,14 +341,18 @@ fun ProjectHome(
 
     // The configuration follows the server's settings while the page is up; an unchanged key reads
     // nothing, so coming back to the tab costs no request.
-    LaunchedEffect(configs, activeProject?.id, activeProject?.system, projectless) {
+    val pageActive = LocalPageActive.current
+    LaunchedEffect(pageActive, configs, activeProject?.id, activeProject?.system, projectless) {
+        if (!pageActive) return@LaunchedEffect
         configs.task.useServerScope(
             if (projectless) ToolGroups.PROJECTLESS_SCOPE
             else activeProject?.let { if (it.system == "task-workspace") ToolGroups.PROJECTLESS_SCOPE else it.id },
         )
     }
-    LaunchedEffect(configs, activeProject?.id, list.settings, list.backendRevision, activeServerId, projectless) {
+    LaunchedEffect(pageActive, configs, activeProject?.id, list.settings, list.backendRevision, activeServerId, projectless) {
+        if (!pageActive) return@LaunchedEffect
         if (projectless || activeProject != null || activeServerId.isNotEmpty()) {
+            androidx.compose.runtime.withFrameNanos { }
             configs.task.sync(if (projectless) null else activeProject?.id, list.settings, list.backendRevision, activeServerId)
         }
     }
@@ -742,8 +746,8 @@ private fun HomeContent(
     // Nothing to switch, nothing to show: the row waits only on a list it cannot read yet.
     val extensionsListed = rememberExtensionsListed(extensions)
     val toolsShown = phonesShown || (extensions != null && extensionsListed != false)
-    LaunchedEffect(config, target?.id, config.agent, config.profileId, catalogReady, activeServerId) {
-        if (catalogReady) config.loadSlash(target?.id, activeServerId)
+    LaunchedEffect(pageActive, config, target?.id, config.agent, config.profileId, catalogReady, activeServerId) {
+        if (pageActive && catalogReady) config.loadSlash(target?.id, activeServerId)
     }
 
     val (picker, upload) = rememberComposerUploads(
@@ -760,13 +764,29 @@ private fun HomeContent(
     // While the page shows an Agent that keeps a warm CLI (`supportsPrewarm`), one is held for its choice;
     // skipped on linked servers (`ProjectHome.tsx:436`).
     val prewarm = remember { PrewarmLease() }
+    val prewarmHeld = remember { booleanArrayOf(false) }
     val prewarmBody = if (!remoteServer && target != null && pageActive && assistant == null && config.capabilities?.supportsPrewarm == true) PrewarmBody(
         projectId = target.id, backendId = config.backendId, backendProfileId = config.profileId,
         model = config.model.takeIf { it.isNotBlank() }, mode = config.mode, approval = config.approval,
         agentId = config.agent.takeIf { config.backendId == null },
     ) else null
-    LaunchedEffect(api, prewarmBody) { prewarm.hold(api, prewarmBody) }
-    DisposableEffect(prewarm) { onDispose { prewarm.close() } }
+    LaunchedEffect(api, prewarmBody) {
+        if (prewarmBody != null) {
+            prewarmHeld[0] = true
+            prewarm.hold(api, prewarmBody)
+        } else if (prewarmHeld[0]) {
+            prewarmHeld[0] = false
+            prewarm.close()
+        }
+    }
+    DisposableEffect(prewarm) {
+        onDispose {
+            if (prewarmHeld[0]) {
+                prewarmHeld[0] = false
+                prewarm.close()
+            }
+        }
+    }
 
     val inlineLimit = stringResource(Res.string.composer_chat_attachment_limit)
     fun create() {
@@ -1063,26 +1083,31 @@ private fun HomeContent(
                     rows = rows,
                     onBack = { sheet = HomeSheet.Model },
                 )
-                HomeSheet.Model -> ModelPickerPages(
-                    catalog = config.catalog,
-                    catalogLoading = config.catalogLoading,
-                    catalogError = config.catalogError,
-                    selection = config.model,
-                    disabledReason = serverUnavailableReason,
-                    onSelect = { config.model = it; config.rememberPick(store::applySavedSettings) },
-                    onParamChange = { config.model = it; config.rememberPick(store::applySavedSettings) },
-                    onRetryCatalog = { config.load(target?.id, list.settings, force = true, serverId = activeServerId) },
-                    loadUsage = config.usageLoader(target?.id),
-                    remembered = config.rememberedModels,
-                    groups = config.providerGroups(),
-                    activeProfileId = config.profileId,
-                    usageScopeKey = "$activeServerId|${config.agent}|${target?.id.orEmpty()}|${config.profileId ?: ""}",
-                    onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection); config.rememberPick(store::applySavedSettings) },
-                    onRetryGroup = { profileId -> config.retryProviderCatalog(target?.id, profileId) },
-                    agents = agents,
-                    onMore = if (rows.isNotEmpty()) ({ sheet = HomeSheet.Settings }) else null,
-                    sourceLabel = activeServerName?.let { L10n.uiText("servers.fromServer", it) },
-                )
+                HomeSheet.Model -> {
+                    LaunchedEffect(config, target?.id, activeServerId, config.agent, config.catalogLoading, config.knownProfiles, config.providerCatalogsLoaded) {
+                        config.ensureProviderCatalogsLoaded(target?.id, activeServerId)
+                    }
+                    ModelPickerPages(
+                        catalog = config.catalog,
+                        catalogLoading = config.catalogLoading,
+                        catalogError = config.catalogError,
+                        selection = config.model,
+                        disabledReason = serverUnavailableReason,
+                        onSelect = { config.model = it; config.rememberPick(store::applySavedSettings) },
+                        onParamChange = { config.model = it; config.rememberPick(store::applySavedSettings) },
+                        onRetryCatalog = { config.load(target?.id, list.settings, force = true, serverId = activeServerId) },
+                        loadUsage = config.usageLoader(target?.id),
+                        remembered = config.rememberedModels,
+                        groups = config.providerGroups(),
+                        activeProfileId = config.profileId,
+                        usageScopeKey = "$activeServerId|${config.agent}|${target?.id.orEmpty()}|${config.profileId ?: ""}",
+                        onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection); config.rememberPick(store::applySavedSettings) },
+                        onRetryGroup = { profileId -> config.retryProviderCatalog(target?.id, profileId) },
+                        agents = agents,
+                        onMore = if (rows.isNotEmpty()) ({ sheet = HomeSheet.Settings }) else null,
+                        sourceLabel = activeServerName?.let { L10n.uiText("servers.fromServer", it) },
+                    )
+                }
                 HomeSheet.Mode -> caps?.let {
                     ModePickerPage(
                         options = it.modes,
@@ -1166,7 +1191,12 @@ internal fun AssistantHome(
     val config = configs.assistant
     val defaultMember = remember(list.teamMembers) { list.teamMembers?.firstOrNull { it.isDefault } }
     val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
-    LaunchedEffect(configs, project.id, settings, list.backendRevision) { config.sync(project.id, settings, list.backendRevision) }
+    val pageActive = LocalPageActive.current
+    LaunchedEffect(pageActive, configs, project.id, settings, list.backendRevision) {
+        if (!pageActive) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        config.sync(project.id, settings, list.backendRevision)
+    }
     Box(Modifier.fillMaxSize().appearancePageBackground(LocalRiffetSurfaces.current.page).blurOnTap()) {
         RiffetPageScaffold(
             modifier = Modifier.fillMaxSize(),
@@ -1241,6 +1271,9 @@ internal fun homeConfigSummary(config: HomeConfig): String =
 /** The Agent and model panel for [config] alone, without the settings behind 更多设置: what a page that only picks them opens. */
 @Composable
 internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, settings: riffet.contracts.AppSettings?, onDismiss: () -> Unit) {
+    LaunchedEffect(config, projectId, config.agent, config.catalogLoading, config.knownProfiles, config.providerCatalogsLoaded) {
+        config.ensureProviderCatalogsLoaded(projectId)
+    }
     val agents = ModelPanelAgents(
         items = agentChips(config.backends),
         selected = config.agent,
@@ -1467,12 +1500,13 @@ internal class HomeConfig(
     private var loadedKey: String? = null
 
     /** What one successful read left on screen, kept per key so coming back to it applies at once. */
-    private class LoadedConfig(
+    private data class LoadedConfig(
         val backends: List<NativeBackendCatalogEntry>,
         val catalog: NativeBackendCatalogEntry,
         val listed: NativeBackendCatalogEntry?,
         val profiles: List<NativeBackendProfile>,
         val providerCatalogs: List<ProviderCatalog>,
+        val providerCatalogsLoaded: Boolean,
     )
     private val loadedConfigs = mutableMapOf<String, LoadedConfig>()
 
@@ -1480,7 +1514,7 @@ internal class HomeConfig(
     private fun cacheKey(key: String) = "$key|${picks.profileId.orEmpty()}"
 
     /** Shows a remembered read in the same pass; the caller still reads again without a loading state. */
-    private fun apply(cached: LoadedConfig, settings: riffet.contracts.AppSettings?) {
+    private fun apply(cached: LoadedConfig, settings: riffet.contracts.AppSettings?, serverId: String, projectId: String?) {
         backends = cached.backends
         catalog = cached.catalog.models
         capabilities = cached.catalog.capabilities
@@ -1491,15 +1525,23 @@ internal class HomeConfig(
         settle()
         knownProfiles = cached.profiles
         providerCatalogs = cached.providerCatalogs
+        providerCatalogsLoaded = cached.providerCatalogsLoaded
+        loadedBackend = cached.catalog.agent
+        loadedServerId = serverId
+        loadedProjectId = projectId
     }
     private var loadedBackend: String? = null
+    private var loadedProjectId: String? = null
     private var userChoseBackend = false
     private var defaultAgent: String? = null
     private var requestVersion = 0L
     private var providerFetch = 0L
-    private var knownProfiles by mutableStateOf<List<NativeBackendProfile>>(emptyList())
+    internal var knownProfiles by mutableStateOf<List<NativeBackendProfile>>(emptyList())
+        private set
     private var providerCatalogs by mutableStateOf<List<ProviderCatalog>>(emptyList())
     private var providerCatalogsLoading by mutableStateOf(false)
+    internal var providerCatalogsLoaded by mutableStateOf(false)
+        private set
 
     /** Headings for the model sheet. Empty when this agent has fewer than two providers. */
     fun providerGroups(): List<ModelPickerGroup> {
@@ -1528,8 +1570,8 @@ internal class HomeConfig(
                     profileId = profile.id,
                     name = profile.name.ifBlank { profile.id },
                     models = emptyList(),
-                    loading = providerCatalogsLoading,
-                    error = if (providerCatalogsLoading) null else providerNotRead,
+                    loading = providerCatalogsLoading || !providerCatalogsLoaded,
+                    error = if (providerCatalogsLoading || !providerCatalogsLoaded) null else providerNotRead,
                 )
             }
         }
@@ -1608,7 +1650,7 @@ internal class HomeConfig(
     fun sync(projectId: String?, settings: riffet.contracts.AppSettings?, backendRevision: Long, serverId: String = "") {
         val providersChanged = seenRevision != null && seenRevision != backendRevision
         seenRevision = backendRevision
-        load(projectId, settings, force = providersChanged, serverId = serverId)
+        load(projectId, settings, force = providersChanged, serverId = serverId, includeSecondaryProviders = false)
     }
 
     /** The slash commands for the current backend and profile in the last project asked for. */
@@ -1637,7 +1679,13 @@ internal class HomeConfig(
         slash = key to loaded
     }
 
-    fun load(projectId: String?, settings: riffet.contracts.AppSettings?, force: Boolean = false, serverId: String = activeServerId) {
+    fun load(
+        projectId: String?,
+        settings: riffet.contracts.AppSettings?,
+        force: Boolean = false,
+        serverId: String = activeServerId,
+        includeSecondaryProviders: Boolean = true,
+    ) {
         val targetApi = serverApi(serverId) ?: return
         val serverSwitched = serverId != activeServerId
         activeServerId = serverId
@@ -1680,14 +1728,21 @@ internal class HomeConfig(
         val version = ++requestVersion
         val fetch = ++providerFetch
         var requestedBackend = agent
-        if (force) loadedConfigs.clear()
+        if (force) {
+            loadedConfigs.clear()
+            providerCatalogsLoaded = false
+        }
         val cached = loadedConfigs[cacheKey(key)]
-        if (cached != null) apply(cached, effectiveSettings)
+        if (cached != null) apply(cached, effectiveSettings, serverId, projectId)
         else if (loadedBackend != requestedBackend || loadedServerId != serverId) {
             knownProfiles = emptyList()
             providerCatalogs = emptyList()
+            providerCatalogsLoaded = false
             catalog = emptyList()
             catalogLoading = true
+        } else if (loadedProjectId != projectId) {
+            providerCatalogs = emptyList()
+            providerCatalogsLoaded = false
         }
         scope.launch {
             if (version != requestVersion) return@launch
@@ -1745,6 +1800,7 @@ internal class HomeConfig(
                     this@HomeConfig.settings = resolvedSettings
                     loadedBackend = requestedBackend
                     loadedServerId = serverId
+                    loadedProjectId = projectId
                     return@launch
                 }
                 if (entry.agent != requestedBackend) {
@@ -1772,15 +1828,30 @@ internal class HomeConfig(
                 knownProfiles = profiles
                 if (profiles.size < 2) {
                     providerCatalogs = emptyList()
+                    providerCatalogsLoaded = true
                 } else {
                     val activeProfile = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull { it.isDefault == true }
                     val active = activeProfile?.let { ProviderCatalog(it, loaded.models, loaded.available, loaded.reason, null, loaded) }
-                    loadProviderCatalogs(targetApi, requestedBackend, projectId, profiles, active, version, fetch)
+                    if (includeSecondaryProviders) {
+                        loadProviderCatalogs(targetApi, requestedBackend, projectId, profiles, active, version, fetch)
+                        if (version == requestVersion && fetch == providerFetch) providerCatalogsLoaded = true
+                    } else {
+                        val sameScope = loadedBackend == requestedBackend && loadedServerId == serverId && loadedProjectId == projectId
+                        val preserved = if (force || !sameScope) emptyList() else providerCatalogs.filter { prev ->
+                            profiles.any { it.id == prev.profile.id } && prev.profile.id != activeProfile?.id
+                        }
+                        providerCatalogs = profiles.mapNotNull { profile ->
+                            if (profile.id == activeProfile?.id) active else preserved.firstOrNull { it.profile.id == profile.id }
+                        }
+                        val secondaryCount = profiles.count { it.id != activeProfile?.id }
+                        providerCatalogsLoaded = !force && sameScope && providerCatalogsLoaded && preserved.size == secondaryCount
+                    }
                 }
                 if (version == requestVersion) {
                     loadedBackend = requestedBackend
                     loadedServerId = serverId
-                    loadedConfigs[cacheKey(key)] = LoadedConfig(choices, loaded, entry, profiles, providerCatalogs)
+                    loadedProjectId = projectId
+                    loadedConfigs[cacheKey(key)] = LoadedConfig(choices, loaded, entry, profiles, providerCatalogs, providerCatalogsLoaded)
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -1791,6 +1862,38 @@ internal class HomeConfig(
                 }
             } finally {
                 if (version == requestVersion) catalogLoading = false
+            }
+        }
+    }
+
+    /** Lazily loads secondary provider catalogs when the model picker opens; reuses cached results once loaded. */
+    fun ensureProviderCatalogsLoaded(projectId: String?, serverId: String = activeServerId) {
+        if (catalogLoading || catalogError != null || loadedKey == null || providerCatalogsLoaded || providerCatalogsLoading) return
+        if (serverId != activeServerId) return
+        val profiles = knownProfiles
+        if (profiles.size < 2) {
+            providerCatalogsLoaded = true
+            return
+        }
+        val targetApi = serverApi(serverId) ?: return
+        val backend = agent
+        val version = requestVersion
+        val fetch = ++providerFetch
+        val loadedEntry = source
+        val activeProfile = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull { it.isDefault == true }
+        val active = if (activeProfile != null && loadedEntry != null) {
+            ProviderCatalog(activeProfile, loadedEntry.models, loadedEntry.available, loadedEntry.reason, null, loadedEntry)
+        } else null
+        val cacheEntryKey = loadedKey?.let(::cacheKey)
+        scope.launch {
+            loadProviderCatalogs(targetApi, backend, projectId, profiles, active, version, fetch)
+            if (version == requestVersion && fetch == providerFetch) {
+                providerCatalogsLoaded = true
+                if (cacheEntryKey != null) {
+                    loadedConfigs[cacheEntryKey]?.let { existing ->
+                        loadedConfigs[cacheEntryKey] = existing.copy(providerCatalogs = providerCatalogs, providerCatalogsLoaded = true)
+                    }
+                }
             }
         }
     }
@@ -1807,7 +1910,7 @@ internal class HomeConfig(
             val savedProfile = remoteSettings[serverId]?.defaultsFor(id)?.profileId
             remoteHome?.set(serverId, id, savedProfile)
         }
-        load(projectId, settings, serverId = serverId)
+        load(projectId, settings, serverId = serverId, includeSecondaryProviders = false)
     }
 
     private suspend fun loadProviderCatalogs(

@@ -1,9 +1,12 @@
 package riffet.ui.page
 
+import riffet.ui.design.materialBackdropEnabled
 import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalPageInView
+import riffet.ui.theme.LocalPageVisibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,13 +60,29 @@ internal val LocalPageBackDispatcher = staticCompositionLocalOf<PageBackDispatch
 
 /** Whether this page's glass sources record: only what is on screen feeds the bars above it. */
 internal val pageShowsGlass: Boolean
-    @Composable get() = LocalPageActive.current || LocalPageInView.current
+    @Composable
+    @ReadOnlyComposable
+    get() {
+        if (!materialBackdropEnabled) return false
+        val visibility = LocalPageVisibility.current
+        if (visibility != null) return visibility.active || visibility.inView
+        val active = LocalPageActive.current
+        val inView = LocalPageInView.current
+        return active || inView
+    }
 internal val LocalPageDepth = staticCompositionLocalOf { 0 }
 internal val LocalPageBack = staticCompositionLocalOf<PageBackState?> { null }
 
 @Composable
 internal fun RegisterPageBackTarget(target: PageBackTarget, enabled: Boolean) {
-    val active = LocalPageActive.current
+    val visibility = LocalPageVisibility.current
+    val active = if (!enabled) {
+        false
+    } else {
+        val pageActive = LocalPageActive.current
+        val tabActive = visibility == null || visibility.active
+        pageActive && tabActive
+    }
     val dispatcher = LocalPageBackDispatcher.current
     val depth = LocalPageDepth.current
     DisposableEffect(dispatcher, target, enabled && active, depth) {
@@ -87,7 +106,14 @@ internal fun PageBackHandler(enabled: Boolean = true, inline: Boolean = false, o
     }
     val dispatcher = LocalPageBackDispatcher.current
     val depth = LocalPageDepth.current + 1
-    val active = LocalPageActive.current
+    val visibility = LocalPageVisibility.current
+    val active = if (!enabled) {
+        false
+    } else {
+        val pageActive = LocalPageActive.current
+        val tabActive = visibility == null || visibility.active
+        pageActive && tabActive
+    }
     DisposableEffect(dispatcher, target, enabled && active, depth) {
         if (enabled && active) dispatcher?.register(target, depth)
         onDispose { dispatcher?.unregister(target) }

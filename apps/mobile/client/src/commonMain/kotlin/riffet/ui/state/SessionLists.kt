@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import riffet.cache.ListCache
 import riffet.contracts.AgentIds
@@ -108,7 +109,7 @@ internal class SessionLists(
         var refreshJob: Job? = null
         var projectRefreshJob: Job? = null
         var saveJob: Job? = null
-        var retired: Boolean = false
+        @Volatile var retired: Boolean = false
         val reads = SessionReads(
             scope, api, background,
             enabled = { !retired && !unauthenticated.value },
@@ -153,8 +154,9 @@ internal class SessionLists(
     private var localListRevision = 0L
 
     private val peers = LinkedHashMap<String, PeerList>()
+    @Volatile private var peerSnapshot: Map<String, PeerList> = emptyMap()
     private val retiringCaches = mutableMapOf<String, Job>()
-    private var lifetime = Any()
+    @Volatile private var lifetime = Any()
 
     /** Capture before suspension. Unlink + relink of the same server has a new PeerList. */
     fun captureTarget(id: String): () -> Boolean {
@@ -169,8 +171,11 @@ internal class SessionLists(
 
     fun captureServer(owner: String?): () -> Boolean {
         val instance = lifetime
-        val peer = owner?.let(peers::get)
-        return { instance === lifetime && (owner == null || peer != null && !peer.retired && peers[owner] === peer) }
+        val peer = owner?.let(peerSnapshot::get)
+        return {
+            val snapshot = peerSnapshot
+            instance === lifetime && (owner == null || peer != null && !peer.retired && snapshot[owner] === peer)
+        }
     }
 
     private var listSaveJob: Job? = null
@@ -261,7 +266,7 @@ internal class SessionLists(
      * Opens a list holder for each linked server this entry may operate and whose protocol it speaks,
      * and closes any that were removed, unlinked, or lost outbound permission.
      */
-    private fun adoptServers(nextServers: List<ServerInfo>, explicitSelfId: String? = null) {
+    private fun adoptServers(nextServers: List<ServerInfo>, explicitSelfId: String? = null, publish: Boolean = true) {
         selfServerId = explicitSelfId ?: nextServers.firstOrNull { it.self == true }?.id ?: selfServerId
         servers = nextServers
         val wanted = nextServers
@@ -277,6 +282,7 @@ internal class SessionLists(
                 val peer = PeerList(id, api.forServer(id), cache?.forPeer(id, retiringCaches[id]))
                 if (!info.online) peer.status = LinkedServerStatus.OFFLINE
                 peers[id] = peer
+                peerSnapshot = peers.toMap()
                 startPeerRefresh(peer)
             } else if (!info.online) {
                 existing.status = LinkedServerStatus.OFFLINE
@@ -284,11 +290,12 @@ internal class SessionLists(
                 startPeerRefresh(existing)
             }
         }
-        publishMerged()
+        if (publish) publishMerged()
     }
 
     private fun closePeer(serverId: String, forgetCache: Boolean) {
         val peer = peers.remove(serverId) ?: return
+        peerSnapshot = peers.toMap()
         peer.retired = true
         peer.reads.cancel()
         peer.refreshJob?.cancel()
@@ -346,7 +353,11 @@ internal class SessionLists(
                 val read = peer.reads.begin()
                 val projectRead = ++peer.projectReads
                 val projectWritesAtStart = peer.projectWrites
-                val bootstrap = withContext(background) { peer.api.bootstrap() }
+                val sessionsAtStart = peer.sessions
+                val (bootstrap, reconciled) = withContext(background) {
+                    val result = peer.api.bootstrap()
+                    result to reconcileSessions(sessionsAtStart, result.sessions)
+                }
                 if (peer.retired || peers[peer.serverId] !== peer) return@launch
                 peer.bootstrapSucceeded = true
                 peer.status = LinkedServerStatus.FRESH
@@ -361,7 +372,9 @@ internal class SessionLists(
                 }
                 val held = peer.sessions
                 if (freshProjects) peer.projects = bootstrap.projects
-                if (fresh) peer.sessions = reconcileSessions(peer.sessions, bootstrap.sessions)
+                if (fresh) {
+                    peer.sessions = if (held === sessionsAtStart) reconciled else reconcileSessions(held, bootstrap.sessions)
+                }
                 peer.loaded = true
                 publishMerged()
                 schedulePeerSave(peer)
@@ -530,7 +543,10 @@ internal class SessionLists(
         refreshJob?.takeIf { it.isActive }?.let { return it }
         // Publish the job before starting: restoring a cache can immediately wake a list collector.
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            if (!entryLoaded) restoreList()
+            entryLoading = true
+            entryError = null
+            entryUnreachable = false
+            if (!entryLoaded) restoreList(publish = false)
             entryLoading = true
             entryError = null
             entryUnreachable = false
@@ -541,8 +557,12 @@ internal class SessionLists(
                 val workItemRead = ++workItemReads
                 val projectRead = ++projectReads
                 val projectWritesAtStart = projectWrites
-                // Decoding the whole list took the caller's (main) thread for tens of milliseconds.
-                val bootstrap = withContext(background) { api.bootstrap() }
+                val sessionsAtStart = entrySessions
+                // Decoding and reconciling the whole list took the caller's (main) thread for tens of milliseconds.
+                val (bootstrap, reconciled) = withContext(background) {
+                    val result = api.bootstrap()
+                    result to reconcileSessions(sessionsAtStart, result.sessions)
+                }
                 bootstrapSucceeded = true
                 refreshedAt = platformNowMillis()
                 lastConfirmedAt = refreshedAt
@@ -564,7 +584,9 @@ internal class SessionLists(
                 }
                 val held = entrySessions
                 if (freshProjects) entryProjects = bootstrap.projects
-                if (fresh) entrySessions = reconcileSessions(entrySessions, bootstrap.sessions)
+                if (fresh) {
+                    entrySessions = if (held === sessionsAtStart) reconciled else reconcileSessions(held, bootstrap.sessions)
+                }
                 if (writesAtStart == settingsWrites) entrySettings = bootstrap.settings
                 entryLoading = false
                 entryLoaded = true
@@ -685,7 +707,7 @@ internal class SessionLists(
         return prefetcher?.storedReply(session, captureTarget(session.id))
     }
 
-    private suspend fun restoreList() {
+    private suspend fun restoreList(publish: Boolean = true) {
         val stored = cache?.let { runCatching { it.loadList() }.getOrNull() } ?: return
         if (entryLoaded) return
         entryProjects = stored.projects
@@ -697,8 +719,8 @@ internal class SessionLists(
         entryTeamMembers = stored.teamMembers
         selfServerId = stored.serverId
         if (!stored.servers.isNullOrEmpty()) {
-            adoptServers(stored.servers, stored.serverId)
-        } else {
+            adoptServers(stored.servers, stored.serverId, publish = publish)
+        } else if (publish) {
             publishMerged()
         }
     }
@@ -1196,6 +1218,7 @@ internal class SessionLists(
             peer.saveJob?.cancel()
         }
         peers.clear()
+        peerSnapshot = emptyMap()
         api.locator.clear()
         prefetchJob?.cancel()
         prefetchJob = null
