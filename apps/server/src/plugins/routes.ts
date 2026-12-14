@@ -24,7 +24,7 @@ function grantOf(text: string): string[] {
 }
 
 /** Built-in plugins (docs/PLUGIN_ARCHITECTURE.md). Device codes stay in the registry; clients only see a flow id. */
-export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps, 'plugins'> & Partial<Pick<RouteDeps, 'store' | 'auth'>>): void {
+export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps, 'plugins'> & Partial<Pick<RouteDeps, 'store' | 'auth' | 'clientAccess'>>): void {
   const { plugins } = deps;
   if (deps.store && deps.auth) registerChannelRoute(app, plugins, deps.store, deps.auth);
   const install = async (request: FastifyRequest, input: Parameters<typeof plugins.install>[0], details: Record<string, unknown> = {}) => {
@@ -57,14 +57,19 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   app.post<{ Params: { id: string } }>('/api/integrations/:id/diagnostics', async request => plugins.diagnostics(request.params.id));
   app.get<{ Params: { id: string } }>('/api/integrations/:id/logs', async request => ({ logs: await plugins.logs(request.params.id) }));
   app.post<{ Params: { id: string }; Body: unknown }>('/api/integrations/:id/activate', { bodyLimit: 4096 }, async request => plugins.activateView(request.params.id, request.body));
+  const mayManageAccount = (request: FastifyRequest) => deps.clientAccess?.(request).capabilities.includes('admin') === true;
   // The plugin's own page and README (docs/PLUGIN_ARCHITECTURE.md「插件页」).
   app.get<{ Params: { id: string }; Querystring: { locale?: string; kinds?: string; path?: string; pluginCapabilities?: string } }>('/api/integrations/:id/page', async request => {
     const caps = clientCapabilities(request.headers, request.query);
-    return plugins.page(request.params.id, request.query.locale, pageKinds(clientKinds(request.query.kinds), caps), request.query.path, pageSubpages(caps));
+    return plugins.page(request.params.id, request.query.locale, pageKinds(clientKinds(request.query.kinds), caps), request.query.path, pageSubpages(caps), mayManageAccount(request));
   });
   app.post<{ Params: { id: string }; Body: unknown; Querystring: { kinds?: string; pluginCapabilities?: string } }>('/api/integrations/:id/page', { bodyLimit: 64 * 1024 }, async request => {
     const caps = clientCapabilities(request.headers, request.query);
-    return plugins.changePage(request.params.id, request.body, pageKinds(clientKinds(request.query.kinds), caps), pageSubpages(caps));
+    const admin = mayManageAccount(request) && deps.auth ? new AbortController() : undefined;
+    const unwatch = admin && deps.auth?.onRevoke(request, () => admin.abort());
+    try {
+      return await plugins.changePage(request.params.id, request.body, pageKinds(clientKinds(request.query.kinds), caps), pageSubpages(caps), admin?.signal);
+    } finally { unwatch?.(); }
   });
   app.get<{ Params: { id: string }; Querystring: { locale?: string } }>('/api/integrations/:id/readme', async request => plugins.readme(request.params.id, request.query.locale));
   app.post<{ Params: { id: string } }>('/api/integrations/:id/reload', async request => plugins.reload(request.params.id));

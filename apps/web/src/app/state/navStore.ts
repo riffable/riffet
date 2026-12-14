@@ -335,7 +335,7 @@ function locationFromAddress(address: PageAddress, state: NavState, resumeSelect
     case 'view': if (address.mainViewId) route = { kind: 'view', viewId: address.mainViewId }; break;
     case 'design': route = { kind: 'design', platform: address.designPlatform ?? 'web', chapter: address.designChapter ?? '' }; break;
     case 'plugins':
-      route = { kind: 'plugins', pluginId: address.pluginId ?? '', viewId: '', subpage: address.pluginSubpage };
+      route = { kind: 'plugins', pluginId: address.pluginId ?? '', viewId: '', subpage: address.pluginSubpage, ...(address.pluginSubpage?.kind === 'page' ? { tab: 'page' } : {}) };
       break;
     case 'settings': {
       if (address.settingsSection === 'design') {

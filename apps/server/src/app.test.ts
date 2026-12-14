@@ -45,7 +45,7 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
   // Tests pass a nonexistent CLI path to isolate from the host; keep the plugin agent backends enabled unless overridden.
   if (!plugins) await writeFile(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' }, 'riffet.antigravity': { enablement: 'on' } } }), { mode: 0o600 });
   if (webHtml !== undefined) await writeFile(join(projectDir, 'index.html'), webHtml);
-  const { app, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
+  const { app, settings, orchestration, store, terminal, nativeBackends, plugins: pluginRegistry, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
   cleanups.push(async () => {
     if (previousClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = previousClaudeDir;
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome;
@@ -62,8 +62,101 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
     method, url, headers: { host: '127.0.0.1:4317', cookie, 'x-csrf-token': csrf },
     ...(payload === undefined ? {} : { payload: payload as object }),
   });
-  return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
+  return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, pluginRegistry, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
 }
+
+it('shares one account reading across the picker and bound plugin without exposing private details', async () => {
+  const { call, nativeBackends, store, projectDir } = await boot();
+  const project = store.createProject(projectDir, 'Account usage');
+  const read = vi.spyOn(nativeBackends.registry.require('codex'), 'usage').mockResolvedValue({
+    account: { windows: [{ usedPercent: 25 }], credits: { balance: 3.5 } }, models: {}, fetchedAt: new Date().toISOString(),
+    accountDetails: { kind: 'codex.v1', groups: [], resetCredits: { availableCount: 3, credits: [{ title: 'Private detail', status: 'available' }] } },
+  });
+  const plugin = '/api/integrations/riffet.codex-account';
+  const usage = () => call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=local&wait=1`);
+  const [menu, details] = await Promise.all([usage(), call('GET', plugin + '/page?path=local')]);
+  expect(menu.json().summary).toMatchObject({
+    items: [{ kind: 'credits' }], details: { pluginId: 'riffet.codex-account', path: 'local' },
+  });
+  expect(menu.body).not.toContain('Private detail');
+  expect(details.statusCode).toBe(200);
+  expect(details.body).not.toContain('Private detail');
+  expect(read).toHaveBeenCalledTimes(1);
+  const refresh = await call('POST', plugin + '/page', { path: 'local', run: { action: 'refresh', item: 'local' } });
+  expect(refresh.json().usageInvalidation).toEqual({ backendId: 'codex', profileId: 'local' });
+  expect((await usage()).json().summary).toBeDefined();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect((await call('PATCH', plugin, { enablement: 'off' })).statusCode).toBe(200);
+  const base = (await usage()).json();
+  expect(base.account.credits.balance).toBe(3.5);
+  expect(base.summary).toBeUndefined();
+  expect(base.accountDetails).toBeUndefined();
+
+  // Even if the same profile id is reused, a late response from its previous login is discarded.
+  const late = nativeBackends.catalog.accountUsage('codex', 'local', true);
+  nativeBackends.refreshProfile('codex', 'local');
+  await expect(late).rejects.toMatchObject({ code: 'NATIVE_PROFILE_CHANGED' });
+});
+
+it('requires the bound account button, claims its reference once and rereads after a reset', async () => {
+  const { call, nativeBackends, pluginRegistry } = await boot();
+  const driver = nativeBackends.registry.require('codex');
+  // Both methods are stubbed: this test must never start a CLI or access a real credit.
+  const perform = vi.spyOn(driver, 'runAccountAction').mockResolvedValue('applied');
+  const read = vi.spyOn(driver, 'usage').mockImplementation(async () => ({
+    models: {}, fetchedAt: new Date().toISOString(),
+    accountDetails: { kind: 'codex.v1', groups: [], resetCredits: { availableCount: perform.mock.calls.length ? 0 : 1 } },
+    ...(perform.mock.calls.length ? {} : { accountAction: { ref: 'one-use-test-ref', fingerprint: 'private-card-binding' } }),
+  }));
+  const url = '/api/integrations/riffet.codex-account/page';
+  const response = await call('GET', url + '?path=local');
+  const button = response.json().page.sections.find((item: { id: string }) => item.id === 'reset-cards').items[0].buttons[0];
+  expect(button).toMatchObject({ confirm: expect.any(String), confirmDetail: expect.any(String), item: 'one-use-test-ref' });
+  expect(response.body).not.toContain('private-card-binding');
+  // A read/chat-only caller cannot get a reference or submit one obtained elsewhere.
+  const restricted = await pluginRegistry.page('riffet.codex-account', 'en');
+  expect(JSON.stringify(restricted)).not.toContain(button.item);
+  await expect(pluginRegistry.changePage('riffet.codex-account', { run: { action: button.action, item: button.item } }))
+    .rejects.toMatchObject({ statusCode: 403 });
+  const submit = (item?: string) => call('POST', url, { path: 'local', run: { action: button.action, item } });
+  expect((await submit()).statusCode).toBe(403);
+  await submit('other-ref');
+  expect(perform).not.toHaveBeenCalled();
+  const result = await submit(button.item);
+  expect(result.json().usageInvalidation).toEqual({ backendId: 'codex', profileId: 'local' });
+  expect(read).toHaveBeenCalledTimes(2);
+  await submit(button.item);
+  expect(perform).toHaveBeenCalledTimes(1);
+});
+
+it('holds a reset across profiles sharing one card and rejects refresh until the write settles', async () => {
+  const { nativeBackends } = await boot();
+  const driver = nativeBackends.registry.require('codex');
+  const catalog = nativeBackends.catalog;
+  const profile = catalog.profiles(driver)[0]!;
+  vi.spyOn(driver, 'profiles').mockReturnValue([profile, { ...profile, id: 'second', isDefault: false }]);
+  vi.spyOn(driver, 'usage').mockImplementation(async (_host, _project, target) => ({
+    models: {}, fetchedAt: new Date().toISOString(), accountDetails: { kind: 'codex.v1', groups: [] },
+    accountAction: { ref: target.id, fingerprint: 'shared-test-card' },
+  }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const perform = vi.spyOn(driver, 'runAccountAction').mockImplementation(async (_profile, _action, current) => {
+    await gate;
+    return current() ? 'applied' : 'changed';
+  });
+  const admin = new AbortController();
+  const run = (id: string) => catalog.runAccountAction('codex', id, id, admin.signal);
+  await Promise.all([profile.id, 'second'].map(id => catalog.accountUsage('codex', id)));
+  const pending = run(profile.id);
+  try {
+    await expect(run('second')).resolves.toBe('changed');
+    await expect(catalog.accountUsage('codex', profile.id, true)).rejects.toMatchObject({ code: 'ACCOUNT_ACTION_PENDING' });
+    admin.abort();
+  } finally { release(); }
+  await expect(pending).resolves.toBe('changed');
+  expect(perform).toHaveBeenCalledTimes(1);
+});
 
 describe('the official Droid plugin', () => {
   it('preserves stored sessions and profiles while the backend is off by default', async () => {

@@ -1,3 +1,4 @@
+import type { AccountActionResult, AccountUsageSnapshot } from '@riffet/plugin-api';
 import type { AgentDiscussionRequest, AgentDispatchHold, AgentExtensionLayout, AgentInterruptOutcome } from '@riffet/plugin-api/experimental/agent';
 import type {
   CapabilityReport, CommandObservation, CommandResult, ConfigFile, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeBackendUsage, NativeModelApiProtocol, ExtensionRuntimeReport, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities,
@@ -17,6 +18,13 @@ export type NativeTerminalControls = Pick<TerminalService,
   'get' | 'screen' | 'paste' | 'sendKeys' | 'stop' | 'observe' | 'subscribe' | 'withInteraction' | 'panePid'
   | 'createWarmup' | 'claimWarmup' | 'extendWarmup' | 'listWarmups' | 'stopWarmup'>
   & Partial<Pick<TerminalService, 'surfaceFrame' | 'watchSurface' | 'supportsSurfaceWatch' | 'inspectPane' | 'paneLaunchMarker' | 'adoptPaneLaunch' | 'tail'>>;
+
+export interface AccountAction { ref: string; fingerprint: string }
+export type BackendUsageReading = NativeBackendUsage & {
+  accountDetails?: AccountUsageSnapshot['details'];
+  /** Server-only binding to the benefit offered on this reading. */
+  accountAction?: AccountAction;
+};
 
 /** Server-only profile settings. Keep secrets and provider command details out of HTTP responses. */
 export interface NativeBackendProfileConfig extends NativeBackendProfile {
@@ -824,11 +832,14 @@ export interface NativeBackendDriver {
   listModels(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<ModelInfo[]>;
   /** Drops a model catalog the driver keeps itself (see `cachesModels`), so the next listing reads the provider again. */
   invalidateModels?(): void;
+  /** This login belongs to the saved account, independent of a project or a running session. */
+  accountUsageProfile?(profile: NativeBackendProfileConfig): boolean;
+  runAccountAction?(profile: NativeBackendProfileConfig, action: AccountAction, current: () => boolean): Promise<AccountActionResult>;
   /**
    * Account quota and per-model load, read live from the provider. Optional: a backend whose CLI
    * reports neither leaves it out, and the picker then shows models without either.
    */
-  usage?(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<NativeBackendUsage>;
+  usage?(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<BackendUsageReading>;
   /**
    * Skills and custom commands the provider offers in this project, for the composer's `/` menu.
    * Static built-ins stay in `capabilities().slashCommands`. Must not start or touch a conversation.

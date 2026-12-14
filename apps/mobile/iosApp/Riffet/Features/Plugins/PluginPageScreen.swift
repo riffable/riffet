@@ -13,11 +13,13 @@ let pluginPageKinds = ["meter", "agent", "link"]
 /// One screen's page: its controller (its own path, so a pushed subpage has its own) and the state it mirrors.
 @MainActor @Observable
 final class PluginPageModel {
+    let server: PluginServer
     @ObservationIgnored nonisolated(unsafe) let controller: PluginPageController
     private(set) var state: PluginPageState
     @ObservationIgnored private let subscriptions = FlowSubscriptions()
 
     init(server: PluginServer, pluginID: String, root: String?) {
+        self.server = server
         controller = server.pageController(pluginId: pluginID, root: root, kinds: pluginPageKinds)
         state = controller.state.value
         subscriptions.observe(controller.state) { [weak self] in self?.state = $0 }
@@ -42,6 +44,7 @@ struct PluginPageScreen: View {
     var title: String? = nil
     /// Set when this is the plugin's full page (`main` view): no status, a way to the plugin page instead.
     var mainView: ViewDeclaration? = nil
+    var onUsageChanged: (AccountUsageInvalidation) -> Void = { _ in }
 
     @State private var model: PluginPageModel?
     @State private var editing: EditedItem?
@@ -52,7 +55,14 @@ struct PluginPageScreen: View {
 
     private var plugins: PluginState { workbench.plugins }
     /// The descriptor as the directory has it now: status and actions move while the page is open.
-    private var current: PluginDescriptor { plugins.directory.plugins.first { $0.id == plugin.id } ?? plugin }
+    private var livePlugin: PluginDescriptor? { plugins.directory.plugins.first { $0.id == plugin.id } }
+    private var current: PluginDescriptor { livePlugin ?? plugin }
+    private var enabled: Bool { livePlugin?.enabled ?? (!plugins.directory.loaded && plugin.enabled) }
+    private var actionModel: PluginPageModel? {
+        guard enabled, let model, plugins.server === model.server, let api = workbench.api,
+              model.server.belongsTo(api: api) else { return nil }
+        return model
+    }
     private var isTop: Bool { depth == 0 }
     private var state: PluginPageState? { model?.state }
 
@@ -87,14 +97,20 @@ struct PluginPageScreen: View {
         page
             .refreshable { model?.controller.refresh() }
             .task {
-                guard model == nil, let server = plugins.server, current.enabled else { return }
+                guard model == nil, enabled, let server = plugins.server, let api = workbench.api,
+                      server.belongsTo(api: api) else { return }
                 model = PluginPageModel(server: server, pluginID: plugin.id, root: root)
             }
             .onAppear { model?.controller.setVisible(value: true) }
             .onDisappear { model?.controller.setVisible(value: false) }
+            .onChange(of: state?.usageInvalidation) { _, target in
+                guard let target else { return }
+                onUsageChanged(target)
+                model?.controller.consumeUsageInvalidation()
+            }
             .onChange(of: state?.message) { _, message in
                 guard let message, !message.isEmpty else { return }
-                RiffetToastCenter.shared.show(message, kind: .success)
+                RiffetToastCenter.shared.show(message)
                 model?.controller.consumeMessage()
             }
             .onChange(of: state?.error) { _, error in
@@ -116,7 +132,9 @@ struct PluginPageScreen: View {
                 }
             }
             .confirmationDialog(confirming?.confirm ?? "", isPresented: confirmShown, titleVisibility: .visible, presenting: confirming) { button in
-                Button(button.label, role: button.destructive ? .destructive : nil) { model?.controller.press(button: button) }
+                Button(button.label, role: button.destructive ? .destructive : nil) {
+                    actionModel?.controller.press(button: button)
+                }
             } message: { button in
                 if let detail = button.confirmDetail { Text(detail) }
             }
@@ -124,6 +142,9 @@ struct PluginPageScreen: View {
                 ForEach(item.buttons, id: \.self) { button in
                     Button(button.label, role: button.destructive ? .destructive : nil) { press(button) }.disabled(button.disabled)
                 }
+            }
+            .onChange(of: enabled) { _, enabled in
+                if !enabled { confirming = nil; rowMenu = nil }
             }
     }
 
@@ -248,7 +269,8 @@ struct PluginPageScreen: View {
     }
 
     private func press(_ button: PluginPageButton) {
-        if button.confirm != nil { confirming = button } else { model?.controller.press(button: button) }
+        guard let model = actionModel, model.state.page?.offers(button: button) == true else { return }
+        if button.confirm != nil { confirming = button } else { model.controller.press(button: button) }
     }
 
     /// One of a few values is a menu; more, or values with a second line, a picker sheet. Options that carry an
@@ -390,7 +412,7 @@ struct PluginPageScreen: View {
             if let view = current.mainPageView, mainView == nil, isTop, let root = current.mainPageRoot, root == path {
                 NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: root, mainView: view) } label: { linkLabel(item) }
             } else if depth < Int(PluginPageControllerKt.PLUGIN_PAGE_MAX_DEPTH) {
-                NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: path, depth: depth + 1, title: item.label) } label: { linkLabel(item) }
+                NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: path, depth: depth + 1, title: item.label, onUsageChanged: onUsageChanged) } label: { linkLabel(item) }
             } else {
                 linkLabel(item)
             }

@@ -178,8 +178,11 @@ struct PluginsPage: View {
                     .padding(.horizontal, Space.lg + Space.xs).padding(.bottom, Space.lg)
                     if shownTab(item) == "page", item.declared?.page != nil, item.enabled, store.selected != nil, let api = store.client {
                         // The plugin's own page is a settings form of its own, scrolling as one.
-                        PluginPageForm(api: api, plugin: item, disabled: store.busy || !store.connected) { Task { await store.refresh() } }
+                        PluginPageForm(api: api, plugin: item, disabled: store.busy || !store.connected,
+                                       isCurrent: { workbench.host.api === api && store.selected?.managementKey == item.managementKey && store.selected?.enabled == true },
+                                       onChanged: { Task { await store.refresh() } })
                             .id(item.managementKey)
+                            .id(ObjectIdentifier(api))
                     } else {
                         ScrollView {
                             VStack(alignment: .leading, spacing: Space.lg) {

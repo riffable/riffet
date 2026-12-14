@@ -73,6 +73,7 @@ data class PluginPageState(
     /** The plugin's word on what a button did. */
     val message: String? = null,
     val flow: PluginFlowState? = null,
+    val usageInvalidation: riffet.contracts.AccountUsageInvalidation? = null,
 ) {
     val atRoot: Boolean get() = trail.isEmpty()
     val canOpenSubpage: Boolean get() = trail.size < PLUGIN_PAGE_MAX_DEPTH
@@ -198,12 +199,19 @@ class PluginPageController(
      * [PluginPageButton.action] and [PluginPageButton.item] as they are.
      */
     fun press(button: PluginPageButton) {
-        if (button.disabled) return
+        if (_state.value.page?.offers(button) != true) {
+            _state.update { it.copy(error = "") }
+            return
+        }
         change { at -> api.runPluginPageButton(pluginId, locale, at, button.action, button.item, kinds) }
     }
 
     fun consumeMessage() {
         _state.update { it.copy(message = null, error = null) }
+    }
+
+    fun consumeUsageInvalidation() {
+        _state.update { it.copy(usageInvalidation = null) }
     }
 
     private fun change(send: suspend (String?) -> riffet.shared.PluginPageResponse) {
@@ -216,7 +224,7 @@ class PluginPageController(
             try {
                 val answer = send(at)
                 if (ticket == seq) {
-                    _state.update { it.copy(page = answer.page, message = answer.message) }
+                    _state.update { it.copy(page = answer.page, message = answer.message, usageInvalidation = answer.usageInvalidation) }
                     scheduleRefresh(answer.page)
                 }
             } catch (cancellation: CancellationException) {

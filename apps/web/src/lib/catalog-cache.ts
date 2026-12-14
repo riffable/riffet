@@ -43,6 +43,17 @@ export function storedReadings<T>(storageKey: string, valid: (entry: unknown) =>
       entries = previous.filter((item) => !matches(item.key));
       if (entries.length !== previous.length) persist(entries);
     },
+    update(matches: (key: string) => boolean, update: (entry: T) => T): void {
+      const previous = load();
+      const next = previous.map((item) => {
+        const entry = matches(item.key) ? update(item.entry) : item.entry;
+        return entry === item.entry ? item : { ...item, entry };
+      });
+      if (next.some((item, index) => item !== previous[index])) {
+        entries = next;
+        persist(next);
+      }
+    },
   };
 }
 

@@ -2609,10 +2609,6 @@ msgstr "Refresh"
 msgid "刷新页面"
 msgstr "Reload page"
 
-#: src/app/settings/ProviderUsage.tsx
-msgid "刷新额度"
-msgstr "Refresh quota"
-
 #: src/app/design/patterns/KeyboardChapter.tsx
 msgid "前一个命令已占用"
 msgstr "Already taken by the previous command"
@@ -9865,6 +9861,10 @@ msgstr "Call sites name a role, never .sp"
 #: src/app/design/mac/TypeChapter.tsx
 msgid "调用处只写角色，不写字号。界面、次要、侧栏三档读自 interface-styles.ts，其余各端相同。"
 msgstr "Call sites name a role, never a size. The interface, secondary and sidebar sizes come from interface-styles.ts; the rest are the same on every platform."
+
+#: src/app/design/surfaces/NewSessionChapter.tsx
+msgid "账号额度"
+msgstr "Account quota"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "质询从发言里分出来，按裁判的记录标出回答情况。"

@@ -38,6 +38,7 @@ riffet plugin unlink example.echo
 | 扩展点或静态声明 | 参考 | 先读 |
 | --- | --- | --- |
 | `agentBackends` | `plugins/riffet/cursor`、`plugins/riffet/antigravity`、`examples/plugins/echo` | `echo` 是最小形状；Cursor 是完整驱动 |
+| `accountSummary` | `plugins/riffet/codex-account` | 内置账号插件从宿主绑定的只读快照生成额度摘要，详情复用 `page`。见[账号插件](design/codex-account-plugin.md) |
 | `modelSources` | `examples/plugins/gateway-models` | 样例的 `server/index.mjs`：异步 `prepare()` 配同步 `resolve()`；完整网关适配器（`role: 'adapter'`）和额度（`usage`）见 [riffet-plugins / litellm](https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm) |
 | `views` | `plugins/riffet/canvas`、`plugins/riffet/trace`、`plugins/riffet/code-studio`、`plugins/riffet/browser`、`examples/plugins/session-stats`、`examples/plugins/declarative-tools`、`examples/plugins/workbench-sample` | 会话视图、侧栏、隔离视图、声明式渲染器、顶层 `main` 视图各一个 |
 | `queries` | `examples/plugins/workbench-sample` | 视图经消息桥 `plugin.query` 读服务端结构化数据，配合 `host.views.invalidate` 增量刷新 |

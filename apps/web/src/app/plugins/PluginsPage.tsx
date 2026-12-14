@@ -87,7 +87,10 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
 }) {
   const { t, i18n } = useLingui();
   const { nav } = useStores();
-  const modelSourceSubpage = useNav((state) => state.pluginSubpage);
+  const subpage = useNav((state) => state.pluginSubpage);
+  const modelSourceSubpage = subpage?.kind === 'page' ? undefined : subpage;
+  const pluginPagePath = subpage?.kind === 'page' ? subpage.path : undefined;
+  const onPluginSubpage = Boolean(modelSourceSubpage || pluginPagePath);
   const visit = usePageVisit('plugins');
   const list = usePlugins();
   const recovery = usePluginRecovery();
@@ -109,7 +112,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const [draft, setDraft] = useState<Record<string, string | null>>({});
   const [baseline, setBaseline] = useState<PluginDescriptor>();
   const [diagnostics, setDiagnostics] = useState<PluginDiagnostic[]>([]);
-  const detailTab = modelSourceSubpage ? 'page' : initialTab ?? (selectedViewId ? 'page' : 'overview');
+  const detailTab = subpage ? 'page' : initialTab ?? (selectedViewId ? 'page' : 'overview');
   const [readme, setReadme] = useState<{ key: string; text?: string }>();
   const [customDirty, setCustomDirty] = useState(false);
   const [customBusy, setCustomBusy] = useState(false);
@@ -343,7 +346,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const showDisabledStatus = Boolean(selected && !selected.enabled && !missing && (selectedHasModelSources || selectedHasHostBlock));
   const showStatusGroup = Boolean(selected && (selectedHasStatus || showDisabledStatus));
   const statusAction = selected && selectedHasStatus && !showDisabledStatus && selected.status?.state !== 'ready' ? deviceFlowActions[0] : undefined;
-  const remainingFlowActions = selected && !modelSourceSubpage && deviceFlowActions
+  const remainingFlowActions = selected && !onPluginSubpage && deviceFlowActions
     .filter(action => action.id !== statusAction?.id)
     .map(action => <Button key={action.id} className="self-start" size="sm" variant="secondary" disabled={missing || working || !selected.enabled || Boolean(selected.stopping) || !selected.actions.some(value => value.id === action.id)} onClick={() => setFlow({ pluginId: selected.id, action })}>{action.label}</Button>);
   const showPluginPage = selected?.declared?.page && selected.enabled && !missing;
@@ -362,11 +365,11 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const settingsHasDraft = Object.keys(draft).length > 0;
   const configuration = selected && <div className="flex min-w-0 flex-col gap-6">
     {/* The plugin decides how many pages it has: a heading switcher, not a segmented row (patterns.md §3). */}
-    {!modelSourceSubpage && configurationOptions.length > 1 && <Select appearance="heading" label={t({ message: '配置', context: 'plugin-detail-tab' })} value={configurationId ?? ''} disabled={working} onChange={value => { if (value !== configurationId) void nav.navigate(() => nav.set({ pluginViewId: value }), { history: 'replace', state: listState }); }} options={configurationOptions} />}
+    {!onPluginSubpage && configurationOptions.length > 1 && <Select appearance="heading" label={t({ message: '配置', context: 'plugin-detail-tab' })} value={configurationId ?? ''} disabled={working} onChange={value => { if (value !== configurationId) void nav.navigate(() => { nav.set({ pluginViewId: value }); nav.setPluginSubpage(undefined); }, { history: 'replace', state: listState }); }} options={configurationOptions} />}
 
     {configurationId === '' && (
       <>
-        {!modelSourceSubpage && showStatusGroup && (
+        {!onPluginSubpage && showStatusGroup && (
           <SettingsGroup>
             <div className="flex items-center justify-between gap-4 py-3">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -388,7 +391,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
           </SettingsGroup>
         )}
 
-        {selectedHasModelSources && (
+        {selectedHasModelSources && !pluginPagePath && (
           <PluginModelSourceProviders
             plugin={selected}
             subpage={modelSourceSubpage}
@@ -401,24 +404,27 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         )}
 
         {/* An Agent's configurations are read through its driver, which exists only while the plugin is on. */}
-        {!modelSourceSubpage && selected.enabled && !missing && hasAgentBackendsBlock(selected) && (
+        {!onPluginSubpage && selected.enabled && !missing && hasAgentBackendsBlock(selected) && (
           <PluginAgentBackendsBlock
             plugin={selected}
             disabled={working || missing}
             onOpenAgentSettings={(backendId, profileId) => profileId ? onOpenProviderSettings({ kind: 'edit', backendId, profileId }) : onOpenSettings('providers')}
           />
         )}
-        {!modelSourceSubpage && hasTasksBlock(selected) && <PluginTasksBlock plugin={selected} onOpenTask={onOpenTask} />}
-        {!modelSourceSubpage && hasSharesBlock(selected) && <PluginSharesBlock plugin={selected} />}
-        {!modelSourceSubpage && hasChannelsBlock(selected) && (
+        {!onPluginSubpage && hasTasksBlock(selected) && <PluginTasksBlock plugin={selected} onOpenTask={onOpenTask} />}
+        {!onPluginSubpage && hasSharesBlock(selected) && <PluginSharesBlock plugin={selected} />}
+        {!onPluginSubpage && hasChannelsBlock(selected) && (
           <PluginChannelsBlock plugin={selected} disabled={working || missing} onOpenChannels={() => onOpenSettings('channels')} onAddBot={() => onOpenSettings('channels')} />
         )}
 
         {!modelSourceSubpage && selected.declared?.page && (showPluginPage
-          ? <PluginPageView key={selected.id} pluginId={selected.id} {...(pageElsewhere ? { elsewhere: pageElsewhere } : {})} refreshKey={pageRevision} disabled={working || !reachable} onChanged={onPluginPageChanged} footer={remainingFlowActions} />
+          ? <PluginPageView key={JSON.stringify([selected.id, pluginPagePath])} pluginId={selected.id} initialPath={pluginPagePath}
+              onBack={() => void nav.navigate(() => nav.setPluginSubpage({ kind: 'page' }), { history: 'replace', state: listState })}
+              {...(pageElsewhere ? { elsewhere: pageElsewhere } : {})} refreshKey={pageRevision} disabled={working || !reachable}
+              onChanged={onPluginPageChanged} onBusyChange={setCustomBusy} footer={remainingFlowActions} />
           : <div className="flex flex-col items-start gap-3 text-sm text-fg-3"><p><Trans>启用插件后可用</Trans></p>{!missing && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable || selected.rejected || Boolean(selected.stopping)} onClick={() => void update({ enablement: 'on' })}><Trans>启用插件</Trans></Button>}</div>)}
 
-        {!modelSourceSubpage && !selected.declared?.page && selected.settings.length > 0 && (
+        {!onPluginSubpage && !selected.declared?.page && selected.settings.length > 0 && (
           <form onSubmit={e => { e.preventDefault(); void save(); }}>
             <SettingsGroup
               title={fallbackConnection ? t`默认连接` : (selectedHasModelSources || selectedHasHostBlock || showStatusGroup) ? t({ message: '设置', context: 'plugin-detail-tab' }) : undefined}

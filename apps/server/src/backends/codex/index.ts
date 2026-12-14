@@ -1,8 +1,9 @@
+import { redeemReset, usesCodexAccount } from './account-usage.js';
 import { codexGeneratedImageHomes } from '../../compat.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type {
-  ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest,
+  ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest,
   NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
 import { hasCompletedLaterRun } from '../input-release.js';
@@ -16,7 +17,7 @@ import { resolveCliExecutable } from '../shared/cli-resolve.js';
 import { AppError, sessionInTerminal } from '../../errors.js';
 import { inputAttachment, materializeAttachment } from '../attachments.js';
 import type {
-  NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeDriverCommandObservation, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig,
+  AccountAction, BackendUsageReading, NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeDriverCommandObservation, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig,
   NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage,
   NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, NativePrewarmRequest, NativePrewarmResult,
 } from '../types.js';
@@ -717,7 +718,16 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     return listModelsOf({ flavor: this.flavor, consumesProtocols: this.traits.consumesProtocols ?? [], modelSourceCatalogFromCli: this.traits.modelSourceCatalogFromCli, withTransport: (project, profile, session, read) => this.withTransport(project, profile, session, read) }, project, profile, session);
   }
 
-  usage(_host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<NativeBackendUsage> {
+  accountUsageProfile(profile: NativeBackendProfileConfig): boolean {
+    return this.flavor.id === 'codex' && usesCodexAccount(profile);
+  }
+
+  async runAccountAction(profile: NativeBackendProfileConfig, action: AccountAction, current: () => boolean) {
+    if (!this.accountUsageProfile(profile) || !current()) return 'changed' as const;
+    return this.withTransport(undefined, profile, undefined, transport => redeemReset(transport, action, current));
+  }
+
+  usage(_host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<BackendUsageReading> {
     return usageOf({ flavor: this.flavor, withTransport: (project, profile, session, read) => this.withTransport(project, profile, session, read) }, project, profile, session);
   }
 

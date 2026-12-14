@@ -322,6 +322,7 @@ private struct NativeProfileEditor: View {
     @State private var usage: NativeBackendUsage?
     @State private var quotaLoading = false
     @State private var quotaError: String?
+    @State private var quotaRefresh = 0
     @State private var executable = ""
     @State private var configDir = ""
     @State private var sourceDir = ""
@@ -410,7 +411,7 @@ private struct NativeProfileEditor: View {
         .onChange(of: source) { _, _ in models = [] }
         .onChange(of: dirty) { _, changed in
             if changed { usage = nil; quotaError = nil }
-            else if initialized, usage == nil, !quotaLoading { Task { await readUsage() } }
+            else if initialized { quotaRefresh += 1 }
         }
         .confirmationDialog(String(localized: "删除「\(profile?.name ?? "")」？", bundle: .riffet), isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) { Task { await remove() } }
@@ -437,7 +438,9 @@ private struct NativeProfileEditor: View {
                     sourcesLoaded = true
                 } catch { self.error = error.riffetMessage }
             }
-            await readUsage()
+        }
+        .task(id: quotaToken) {
+            if initialized { await readUsage() }
         }
     }
 
@@ -482,14 +485,17 @@ private struct NativeProfileEditor: View {
         } header: { RiffetSectionTitle(String(localized: "模型", bundle: .riffet)) }
         let usageSummary = usage?.account.map { account in accountSummary(account: account, now: platformNowMillis(), offsetOf: { KotlinLong(longLong: platformUtcOffsetMillis(epochMillis: $0.int64Value)) }) }
         let hasUsageSummary = usageSummary?.isEmpty == false
-        if sourceEntry?.usage?.boolValue == true || ((source == "login" || backend == .traex) && (hasUsageSummary || quotaError != nil)) {
+        if sourceEntry?.usage?.boolValue == true || ((source == "login" || backend == .traex) && (hasUsageSummary || usage?.summary != nil || quotaError != nil)) {
             Section {
                 HStack {
                     Text(verbatim: hasUsageSummary ? usageSummary! : "—").riffetFont(.body).foregroundStyle(palette.fg3)
                     Spacer()
                     if quotaLoading { ProgressView() }
                 }
-                RiffetActionRow("刷新额度", busy: quotaLoading) { Task { await readUsage() } }.disabled(dirty || (source != "login" && !availableSources.contains(source)))
+                ModelUsageSupplement(usage: usage, workbench: workbench) { changed in
+                    if changed.backendId == backend && changed.profileId == profile?.id { quotaRefresh += 1 }
+                }
+                RiffetActionRow("刷新额度", busy: quotaLoading) { quotaRefresh += 1 }.disabled(dirty || (source != "login" && !availableSources.contains(source)))
             } header: { RiffetSectionTitle(String(localized: "额度", bundle: .riffet)) }
             if let quotaError { RiffetNotice.section(.error, quotaError) }
         }
@@ -563,17 +569,24 @@ private struct NativeProfileEditor: View {
             models = found
         } catch { if token == catalogToken { self.error = error.riffetMessage } }
     }
+    private var quotaToken: String {
+        "\(initialized)|\(sourcesLoaded)|\(dirty)|\(quotaRefresh)|\(workbench.list.backendRevision)|\(usageAvailability(workbench, serverID: ""))"
+    }
+
     private func readUsage() async {
+        usage = withoutUsageSupplement(usage: usage)
+        quotaLoading = false
         let canRead = source == "login" || backend == .traex || (sourceEntry?.usage?.boolValue == true && availableSources.contains(source))
         guard !launchOnly, !dirty, canRead, let profile, let api = workbench.api else { return }
-        let token = catalogToken
-        quotaLoading = true; defer { quotaLoading = false }
+        let token = quotaToken
+        quotaLoading = true
+        defer { if quotaToken == token { quotaLoading = false } }
         do {
             let value = try await api.backendUsage(backendId: backend, projectId: nil, profileId: profile.id, sessionId: nil, global: true)
-            guard token == catalogToken, !dirty else { return }
+            guard !Task.isCancelled, quotaToken == token else { return }
             usage = value; quotaError = nil
         } catch {
-            guard token == catalogToken, !dirty else { return }
+            guard !Task.isCancelled, quotaToken == token else { return }
             quotaError = String(localized: "额度读取失败", bundle: .riffet)
         }
     }

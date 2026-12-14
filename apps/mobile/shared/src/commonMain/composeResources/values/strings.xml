@@ -380,4 +380,5 @@
     <string name="tablet_add_server">添加服务器</string>
     <string name="tablet_server_last_online">离线 · %1$s在线</string>
     <string name="tablet_this_device">这台平板</string>
+    <string name="pmodel_details">查看详情</string>
 </resources>

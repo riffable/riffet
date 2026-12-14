@@ -6,58 +6,90 @@ import RiffetKit
 @MainActor @Observable
 final class PluginPageModel {
     private(set) var page: PluginPage?
+    private(set) var path: String?
     private(set) var error: String?
     private(set) var message: String?
     private(set) var busy = false
+    private(set) var usageInvalidation: AccountUsageInvalidation?
     /// Bumped with each page read, so a refresh is scheduled once per answer.
     private(set) var revision = 0
     @ObservationIgnored private var serial = 0
 
     static var locale: String { AppLocale.current.identifier(.bcp47) }
 
-    func load(_ api: RiffetApi, plugin: String, quiet: Bool = false) async {
+    func load(_ api: RiffetApi, plugin: String, path: String?, quiet: Bool = false) async {
         serial += 1
         let reading = serial
-        if !quiet { page = nil; error = nil; message = nil }
+        if !quiet { self.path = path; page = nil; error = nil; message = nil }
         do {
-            let answer = try await api.pluginPage(id: plugin, locale: Self.locale)
-            if reading == serial, !busy { page = answer.page; revision += 1 }
-        } catch { if reading == serial, !quiet { self.error = error.riffetMessage } }
+            let answer = try await api.readPluginPage(id: plugin, locale: Self.locale, path: path, kinds: PluginPageForm.kinds)
+            if !Task.isCancelled, reading == serial, !busy { page = answer.page; revision += 1 }
+        } catch { if !Task.isCancelled, reading == serial, !quiet { self.error = error.riffetMessage } }
     }
 
     func change(_ run: () async throws -> PluginPageResponse) async -> Bool {
         guard !busy else { return false }
         serial += 1
-        busy = true; error = nil; message = nil
+        busy = true; error = nil; message = nil; usageInvalidation = nil
         defer { busy = false }
         do {
             let answer = try await run()
-            page = answer.page; message = answer.message; revision += 1
+            page = answer.page; message = answer.message; usageInvalidation = answer.usageInvalidation; revision += 1
             return true
         } catch { self.error = error.riffetMessage; return false }
     }
+
+    func rejectChange() { error = String(localized: "操作未完成") }
 }
 
 struct PluginPageForm: View {
+    static let kinds = ["meter", "link"]
+
     let api: RiffetApi
     let plugin: PluginDescriptor
     var disabled = false
+    var root: String?
+    var isCurrent: () -> Bool = { true }
+    @State private var subpages: [String] = []
+    private var path: String? { subpages.last ?? root }
     /// After a saved change: the plugin's status may have changed with it.
+    var onUsageChanged: (AccountUsageInvalidation) -> Void = { _ in }
     var onChanged: () -> Void = {}
     @State private var model = PluginPageModel()
-    @State private var confirming: PluginPageButton?
+    @State private var confirming: PendingButton?
     @Environment(\.palette) private var palette
+
+    private struct PageKey: Hashable {
+        let api: ObjectIdentifier
+        let plugin: String
+        let path: String?
+    }
+
+    private struct PendingButton {
+        let key: PageKey
+        let button: PluginPageButton
+    }
+
+    private var pageKey: PageKey { PageKey(api: ObjectIdentifier(api), plugin: plugin.id, path: path) }
 
     var body: some View {
         Form {
+            if !subpages.isEmpty {
+                Section {
+                    Button { subpages.removeLast() } label: {
+                        Label("返回", icon: "chevron.left")
+                    }
+                    .disabled(model.busy)
+                }
+            }
             if let text = model.error ?? model.message {
                 Section { Text(text).font(.callout).foregroundStyle(model.error == nil ? palette.fg3 : palette.danger).textSelection(.enabled) }
             }
-            if let page = model.page {
+            if model.path == path, let page = model.page {
                 ForEach(page.sections, id: \.id) { section in
                     Section {
                         ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
-                            PluginPageRow(item: item, heading: section.title, locked: disabled || model.busy, set: set, press: press)
+                            PluginPageRow(item: item, heading: section.title, locked: disabled || model.busy, set: set, press: press, open: subpages.count < Int(PluginPageControllerKt.PLUGIN_PAGE_MAX_DEPTH) ? { subpages.append($0) } : nil)
                         }
                     } header: {
                         if let title = section.title { SettingsSectionHeader(title: title) }
@@ -71,45 +103,67 @@ struct PluginPageForm: View {
         }
         .riffetForm()
         .scrollContentBackground(.hidden)
-        .task(id: plugin.id) { await model.load(api, plugin: plugin.id) }
+        .onChange(of: pageKey) { _, _ in confirming = nil }
+        .task(id: pageKey) {
+            guard isCurrent() else { return }
+            await model.load(api, plugin: plugin.id, path: path)
+        }
         // State that changes on its own (a download): read again while the page asks for it.
         .task(id: model.revision) {
             guard let delay = model.page?.refreshMs?.intValue else { return }
             do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-            await model.load(api, plugin: plugin.id, quiet: true)
+            guard isCurrent() else { return }
+            await model.load(api, plugin: plugin.id, path: path, quiet: true)
         }
         .confirmSheet(
             item: $confirming,
-            title: { Text(verbatim: $0.confirm ?? "") },
-            message: { item in item.confirmDetail.map { Text(verbatim: $0) } },
-            action: { button in SheetAction(verbatim: button.label, kind: button.destructive ? .danger : .primary) { run(button) } }
+            title: { Text(verbatim: $0.button.confirm ?? "") },
+            message: { item in item.button.confirmDetail.map { Text(verbatim: $0) } },
+            action: { pending in
+                SheetAction(verbatim: pending.button.label, kind: pending.button.destructive ? .danger : .primary) { run(pending) }
+            }
         )
     }
 
     private func set(_ change: PluginPageValue) {
-        let id = plugin.id, locale = PluginPageModel.locale
+        guard !disabled, isCurrent() else { return }
+        let id = plugin.id, locale = PluginPageModel.locale, path = path
         Task {
             let saved = await model.change {
                 switch change {
-                case let .text(key, value): try await api.setPluginPageText(id: id, key: key, value: value, locale: locale)
-                case let .toggle(key, on): try await api.setPluginPageToggle(id: id, key: key, on: on, locale: locale)
-                case let .list(key, values): try await api.setPluginPageList(id: id, key: key, values: values, locale: locale)
+                case let .text(key, value): try await api.setPluginPageText(id: id, key: key, value: value, locale: locale, path: path, kinds: Self.kinds)
+                case let .toggle(key, on): try await api.setPluginPageToggle(id: id, key: key, on: on, locale: locale, path: path, kinds: Self.kinds)
+                case let .list(key, values): try await api.setPluginPageList(id: id, key: key, values: values, locale: locale, path: path, kinds: Self.kinds)
                 }
             }
-            if saved { onChanged() }
+            if saved { reportChange() }
         }
     }
 
     private func press(_ button: PluginPageButton) {
-        if button.confirm != nil { confirming = button } else { run(button) }
+        let pending = PendingButton(key: pageKey, button: button)
+        if button.confirm != nil { confirming = pending } else { run(pending) }
     }
 
-    private func run(_ button: PluginPageButton) {
-        let id = plugin.id, locale = PluginPageModel.locale
+    private func run(_ pending: PendingButton) {
         Task {
-            if await model.change({ try await api.runPluginPageAction(id: id, action: button.action, item: button.item, locale: locale) }) { onChanged() }
+            let button = pending.button
+            guard !disabled, isCurrent(), pageKey == pending.key,
+                  model.path == pending.key.path, model.page?.offers(button: button) == true else {
+                model.rejectChange()
+                return
+            }
+            if await model.change({
+                try await api.runPluginPageButton(id: pending.key.plugin, locale: PluginPageModel.locale, path: pending.key.path,
+                                                  action: button.action, item: button.item, kinds: Self.kinds)
+            }), isCurrent() { reportChange() }
         }
     }
+    private func reportChange() {
+        if let target = model.usageInvalidation { onUsageChanged(target) }
+        onChanged()
+    }
+
 }
 
 enum PluginPageValue {
@@ -125,6 +179,8 @@ private struct PluginPageRow: View {
     let locked: Bool
     let set: (PluginPageValue) -> Void
     let press: (PluginPageButton) -> Void
+    let open: ((String) -> Void)?
+    @Environment(\.openURL) private var openURL
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -144,6 +200,25 @@ private struct PluginPageRow: View {
                     ForEach(Array(item.buttons.enumerated()), id: \.offset) { _, button in pageButton(button) }
                 }
             }
+        case "meter":
+            let percent = min(max(item.percent?.doubleValue ?? 0, 0), 100)
+            let quota = item.sense == "quota"
+            let shown = quota ? 100 - percent : percent
+            let figure = item.value ?? shown.formatted(.number.precision(.fractionLength(0))) + "%"
+            let tone = !quota ? palette.fg2 : shown <= 0 ? palette.danger : shown < 20 ? palette.warning : palette.fg2
+            SettingsRow(item.label, detail: item.detail) {
+                Text(verbatim: figure).monospacedDigit().foregroundStyle(tone)
+            }
+            ProgressBar(value: shown / 100, label: Text(verbatim: item.label))
+        case "link":
+            Button {
+                if let path = item.page { open?(path) }
+                else if let raw = item.url, let url = URL(string: raw), url.scheme == "https" { openURL(url) }
+            } label: {
+                SettingsRow(item.label, detail: item.detail) { Image(icon: "chevron.right").foregroundStyle(palette.fg3) }
+            }
+            .buttonStyle(.plain)
+            .disabled(locked || (item.page != nil && open == nil))
         case "buttons":
             HStack(spacing: Space.sm) { ForEach(Array(item.buttons.enumerated()), id: \.offset) { _, button in pageButton(button) } }
         default: EmptyView()
@@ -254,5 +329,54 @@ private struct PluginPageListRow: View {
         let values = draft.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init).filter { !$0.isEmpty && !item.values.contains($0) }
         draft = ""
         if !values.isEmpty { set(.list(item.key ?? "", item.values + values)) }
+    }
+}
+
+/// Keeps the plugin subpage on the same entry server as the usage read.
+struct UsageDetailsDestination: Identifiable {
+    let workbench: Workbench
+    let api: RiffetApi
+    let details: AccountUsageDetails
+    var id: String { "\(ObjectIdentifier(api))|\(details.pluginId)|\(details.path ?? "")" }
+
+    @MainActor init?(workbench: Workbench?, details: AccountUsageDetails?) {
+        guard let workbench, let details, workbench.connected, !workbench.list.unreachable,
+              let api = workbench.accountUsageAPI,
+              workbench.plugins.contains(where: { $0.id == details.pluginId && $0.enabled }) else { return nil }
+        self.workbench = workbench
+        self.api = api
+        self.details = details
+    }
+
+    @MainActor var isCurrent: Bool {
+        workbench.host.api === api && !workbench.list.unreachable &&
+            workbench.plugins.contains { $0.id == details.pluginId && $0.enabled }
+    }
+}
+
+extension Workbench {
+    /// A workbench may still be on screen while its shared host installs the next connection.
+    var accountUsageAPI: RiffetApi? {
+        guard let api = host.api, URL(string: api.baseUrl) == baseURL else { return nil }
+        return api
+    }
+}
+
+struct UsageDetailsSheet: View {
+    let destination: UsageDetailsDestination
+    var onUsageChanged: (AccountUsageInvalidation) -> Void = { _ in }
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let workbench = destination.workbench
+        let plugin = workbench.plugins.first { $0.id == destination.details.pluginId && $0.enabled }
+        SheetScaffold(plugin.map { Text(verbatim: $0.displayTitle) } ?? Text("查看详情"), scrolls: false, primary: nil, cancelTitle: "关闭") {
+            if destination.isCurrent, let plugin {
+                PluginPageForm(api: destination.api, plugin: plugin, root: destination.details.path,
+                               isCurrent: { destination.isCurrent }, onUsageChanged: onUsageChanged)
+            } else {
+                Text("额度不可用").foregroundStyle(palette.fg3).font(RiffetFont.caption)
+            }
+        }
     }
 }

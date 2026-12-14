@@ -3,6 +3,8 @@ package riffet.ui.pickers
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,8 +24,13 @@ import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import riffet.contracts.AccountUsage
+import riffet.contracts.AccountUsageDetails
+import riffet.contracts.AccountUsageInvalidation
+import riffet.contracts.NativeBackendUsage
 import riffet.contracts.ModelQuota
 import riffet.contracts.ModelStatus
 import riffet.contracts.UsageWindow
@@ -143,5 +150,48 @@ internal fun AccountQuotaStrip(account: AccountUsage, modifier: Modifier = Modif
     ) {
         if (account.limitReached) Text(stringResource(Res.string.pmodel_limit_reached), style = typography.caption.copy(fontWeight = FontWeight.Medium), color = colors.danger, maxLines = 1)
         else accountCreditsLabel(account)?.let { Text(it, style = typography.caption, color = colors.fg2, maxLines = 1) }
+    }
+}
+
+internal val LocalOpenUsageDetails = compositionLocalOf<((AccountUsageDetails, (AccountUsageInvalidation) -> Unit) -> Unit)?> { null }
+
+@Composable
+internal fun AccountUsageSupplement(
+    usage: NativeBackendUsage?,
+    openDetails: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    settings: Boolean = false,
+) {
+    val items = usageSupplement(usage) { credits ->
+        if (credits.unlimited) "Unlimited" else credits.balance?.takeIf { it.isFinite() }?.let { balance ->
+            if (balance > 0 && balance < 0.01) "<0.01" else formatQuotaAmount(balance)
+        }
+    }
+    if (items.isEmpty() && openDetails == null) return
+    val detailLabel = stringResource(Res.string.pmodel_details)
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
+    val gutter = metrics.controlInset / 2
+    val textInset = if (settings) metrics.rowPadding else metrics.rowPadding * 3 / 4
+    val press = if (openDetails != null) {
+        Modifier.clip(RoundedCornerShape(metrics.controlRadius)).clickable(role = Role.Button, onClickLabel = detailLabel, onClick = openDetails)
+    } else Modifier.semantics(mergeDescendants = true) {}
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = gutter).then(press)
+            .heightIn(min = if (settings || openDetails != null) maxOf(metrics.controlHeight, metrics.rowHeight) else metrics.segmentedHeight)
+            .padding(horizontal = textInset - gutter),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+    ) {
+        val style = if (settings) typography.bodySmall else typography.caption
+        if (items.isEmpty()) Text(detailLabel, style = style, color = colors.fg2, maxLines = 1)
+        items.forEach { item ->
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+                Text(item.label, modifier = Modifier.weight(1f), style = style, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.value, style = style.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                    color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }

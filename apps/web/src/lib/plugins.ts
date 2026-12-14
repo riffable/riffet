@@ -3,6 +3,7 @@ import { i18n } from '@lingui/core';
 import { api, HttpError, readSseStream, request, requestResponse } from './api';
 import { registerCache } from './cache-registry';
 import { createStore, useStore } from './store';
+import { invalidateModelUsage } from './usage-store';
 import { readStored, writeStored } from './utils';
 
 /**
@@ -64,9 +65,21 @@ function preloadAgentIcons(list: readonly PluginDescriptor[]): void {
 }
 
 function setList(list: PluginDescriptor[]): void {
+  const previous = store.get().list;
   store.set({ list });
   writeStored(cacheKey(), JSON.stringify(list));
   preloadAgentIcons(list);
+  if (previous) {
+    // Pages can contribute account summaries. Recheck after a local enablement change, including one
+    // announced by another client, while keeping recent core quota figures visible.
+    const activePages = (plugins: PluginDescriptor[]) => new Set(plugins.filter((plugin) =>
+      plugin.enabled && !plugin.stopping && !plugin.rejected && plugin.declared?.page).map((plugin) => plugin.id));
+    const before = activePages(previous);
+    const after = activePages(list);
+    if (before.size !== after.size || [...before].some((id) => !after.has(id))) {
+      invalidateModelUsage({ serverId: '' }, { retainBase: true });
+    }
+  }
 }
 
 /** The server's last evaluation. Concurrent callers share one request. */

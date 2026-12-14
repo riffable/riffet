@@ -156,6 +156,7 @@ internal fun PluginPageScreen(
     main: Boolean,
     links: PluginPageLinks,
     onBack: () -> Unit,
+    onUsageChanged: (riffet.contracts.AccountUsageInvalidation) -> Unit = {},
 ) {
     val controller = remember(controllers, pluginId, path, main) { controllers.of(pluginId, path, main) }
     val state by remember(controller) { controller?.state ?: kotlinx.coroutines.flow.MutableStateFlow(PluginPageState(pluginId)) }.collectAsState()
@@ -167,6 +168,12 @@ internal fun PluginPageScreen(
     val snackbar = LocalRiffetSnackbar.current
     val failed = stringResource(Res.string.app_operation_failed)
     // A change's outcome: the plugin's word, or why it failed, once.
+    LaunchedEffect(state.usageInvalidation) {
+        state.usageInvalidation?.let {
+            onUsageChanged(it)
+            controller?.consumeUsageInvalidation()
+        }
+    }
     LaunchedEffect(state.message, state.error, state.page != null, active) {
         // Only the page on top speaks: an edit page above reads the same controller's answer itself.
         if (!active) return@LaunchedEffect
@@ -262,7 +269,7 @@ private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageCont
 /** The plugin's own sections, in its order: a title, the items on one card, the footer under it. */
 @Composable
 private fun PluginSections(page: PluginPage, controller: PluginPageController, path: String?, depth: Int, links: PluginPageLinks, enabled: Boolean) {
-    var confirming by remember { mutableStateOf<PluginPageButton?>(null) }
+    var confirming by remember(controller, path) { mutableStateOf<PluginPageButton?>(null) }
     val press: (PluginPageButton) -> Unit = { button -> if (button.confirm != null) confirming = button else controller.press(button) }
     page.sections.forEach { section ->
         val items = section.items.filter { it.kind in DRAWN_KINDS }
@@ -279,7 +286,10 @@ private fun PluginSections(page: PluginPage, controller: PluginPageController, p
             message = button.confirmDetail,
             confirmLabel = button.label,
             danger = button.destructive,
-            onConfirm = { confirming = null; controller.press(button) },
+            onConfirm = {
+                confirming = null
+                if (enabled && controller.state.value.path == path) controller.press(button)
+            },
             onDismiss = { confirming = null },
         )
     }

@@ -84,19 +84,26 @@ function load(target: UsageTarget, refresh = false): Promise<void> {
   return request.promise;
 }
 
-/** Clears matching readings and replaces requests owned by mounted consumers. No scope clears everything. */
-export function invalidateModelUsage(scope?: UsageScope, { revalidate = true } = {}): void {
+/** Invalidates matching readings and replaces requests owned by mounted consumers. No scope matches everything. */
+export function invalidateModelUsage(scope?: UsageScope, { revalidate = true, retainBase = false } = {}): void {
   const matches = (key: string) => {
     if (!scope) return true;
     if (!key.startsWith('[')) return false;
     try {
-      const [serverId, backendId, profileId, sessionId] = JSON.parse(key) as UsageKey;
+      const [serverId, backendId, profileId] = JSON.parse(key) as UsageKey;
       return (scope.serverId === undefined || scope.serverId === serverId)
         && (scope.backendId === undefined || scope.backendId === backendId)
-        && (scope.profileId === undefined || scope.profileId === profileId || Boolean(sessionId));
+        // The server resolves default profiles and legacy sessions without a saved profile id.
+        && (scope.profileId === undefined || scope.profileId === profileId || profileId === '');
     } catch { return false; }
   };
-  readings.remove(matches);
+  if (retainBase) {
+    readings.update(matches, (usage) => {
+      if (!usage.summary) return usage;
+      const { summary: _summary, ...base } = usage;
+      return base;
+    });
+  } else readings.remove(matches);
   const refresh: UsageTarget[] = [];
   for (const [key, read] of reads) {
     if (!matches(key)) continue;

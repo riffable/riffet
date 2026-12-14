@@ -148,6 +148,26 @@ private fun windowSummary(window: UsageWindow, now: Long, offsetOf: (Long) -> Lo
 
 private fun groupThousands(value: Long): String = value.toString().reversed().chunked(3).joinToString(",").reversed()
 
+fun withoutUsageSupplement(usage: riffet.contracts.NativeBackendUsage?): riffet.contracts.NativeBackendUsage? =
+    usage?.let { if (it.summary == null) it else it.copy(summary = null) }
+
+data class UsageSupplementItem(val label: String, val value: String)
+
+/** The plugin-supplied items share the existing account and app language. */
+fun usageSupplement(usage: riffet.contracts.NativeBackendUsage?, creditsValue: (riffet.contracts.UsageCredits) -> String?): List<UsageSupplementItem> =
+    usage?.summary?.items.orEmpty().mapNotNull { item ->
+        when (item.kind) {
+            "credits" -> usage?.account?.takeIf { it.windows.isNotEmpty() || it.limitReached }?.credits?.let(creditsValue)
+                ?.let { UsageSupplementItem("Credits", it) }
+            "count" -> {
+                val label = riffet.shared.localizedPluginText(item.label, L10n.locale)?.takeIf { it.isNotBlank() }
+                val count = item.count?.takeIf { it >= 0 }
+                if (label != null && count != null) UsageSupplementItem(label, groupThousands(count)) else null
+            }
+            else -> null
+        }
+    }.distinct()
+
 /** `YYYY-MM-DDTHH:MM:SS(.fff)Z`, the only shape the server sends; anything else is no time. */
 fun parseIsoMillis(value: String): Long? {
     val match = ISO_INSTANT.find(value) ?: return null

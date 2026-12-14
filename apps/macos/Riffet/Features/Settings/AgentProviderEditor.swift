@@ -37,6 +37,7 @@ struct AgentProviderEditor: View {
     @State private var usageKey: String?
     @State private var usageLoading = false
     @State private var usageError: String?
+    @State private var usageDetails: UsageDetailsDestination?
 
     init(
         workbench: Workbench,
@@ -217,7 +218,13 @@ struct AgentProviderEditor: View {
         )
         .task { await refreshPluginDescriptors() }
         .task(id: catalogToken) { if !launchSettings { await loadCatalog() } }
-        .task(id: "\(usageScope)#\(pluginsLoaded)") { if !launchSettings { await loadUsage() } }
+        .task(id: "\(usageScope)#\(pluginsLoaded)#\(PluginsStore.shared.revision)#\(workbench.backendRevision)") { if !launchSettings { await loadUsage() } }
+        .sheet(item: $usageDetails) { destination in
+            UsageDetailsSheet(destination: destination) { target in
+                guard target.backendId == backend, target.profileId == current?.id else { return }
+                Task { await loadUsage() }
+            }
+        }
         .interactiveDismissDisabled(dirty)
         .confirmSheet("放弃未保存的更改？", isPresented: $confirmDiscard, message: Text("更改尚未保存。"), action: SheetAction("放弃更改", kind: .danger) { dismiss() }, cancelTitle: "继续编辑")
         .confirmSheet(
@@ -413,7 +420,7 @@ struct AgentProviderEditor: View {
 
     @ViewBuilder
     private var quotaBlock: some View {
-        if current != nil, draft.modelSource != nil, offered?.source.usage?.boolValue == true {
+        if current != nil, hasSourceUsage || (draft.source == "login" && (usage?.account != nil || usage?.summary != nil || usageError != nil)) {
             SettingsBlock("额度") {
                 HStack(spacing: Space.sm) {
                     Spacer(minLength: Space.sm)
@@ -422,29 +429,38 @@ struct AgentProviderEditor: View {
                         Image(icon: "arrow.clockwise")
                     }
                     .buttonStyle(IconButtonStyle())
-                    .disabled(saving || usageLoading || !matchesSaved)
+                    .disabled(saving || usageLoading || !matchesSavedUsage)
                     .tip("刷新额度")
                 }
-                if !matchesSaved {
+                if !matchesSavedUsage {
                     Text("保存后读取额度")
                         .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
-                } else if let usage, usageKey == usageScope, usage.account != nil {
-                    ModelAccountUsage(account: usage.account, loading: usageLoading)
+                } else if let usage, usageKey == usageScope, usage.account != nil || usage.summary != nil {
+                    if let account = usage.account { ModelAccountUsage(account: account) }
+                    let destination = UsageDetailsDestination(workbench: workbench, details: usage.summary?.details)
+                    ModelUsageSupplement(usage: usage, openDetails: destination.map { target in { usageDetails = target } })
                 } else if !usageLoading, usageError == nil {
                     Text("额度不可用")
                         .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                 }
-                if let usageError, matchesSaved {
+                if let usageError, matchesSavedUsage {
                     SettingsCallout(.danger, message: usageError)
                 }
             }
         }
     }
 
+    private var hasSourceUsage: Bool { draft.modelSource != nil && offered?.source.usage?.boolValue == true }
+
+    private var matchesSavedUsage: Bool {
+        matchesSaved && draft.executable == baseline.executable && draft.configDir == baseline.configDir
+            && draft.sourceDir == baseline.sourceDir
+    }
+
     private var usageScope: String {
-        "\(backendWire(backend))#\(current?.id ?? "")#\(draft.source)#\(draft.apiEndpoint)#\(draft.apiProtocol ?? "")#\(apiKey)#\(clearKey)"
+        "\(workbench.baseURL.absoluteString)#\(backendWire(backend))#\(current?.id ?? "")#\(draft.source)#\(draft.apiEndpoint)#\(draft.apiProtocol ?? "")#\(draft.executable)#\(draft.configDir)#\(draft.sourceDir)#\(apiKey)#\(clearKey)"
     }
 
     private func loadUsage() async {
@@ -453,18 +469,19 @@ struct AgentProviderEditor: View {
             usage = nil
             usageKey = request
         }
+        usage = withoutUsageSupplement(usage: usage)
         usageError = nil
         usageLoading = false
-        guard !launchSettings, pluginsLoaded, matchesSaved, offered?.source.usage?.boolValue == true,
-              let id = current?.id, let api = workbench.host.api else { return }
+        guard !launchSettings, matchesSavedUsage, draft.source == "login" || (pluginsLoaded && hasSourceUsage),
+              let id = current?.id, let api = workbench.accountUsageAPI else { return }
         usageLoading = true
         defer { if usageScope == request { usageLoading = false } }
         do {
             let result = try await api.agentUsage(agentId: backendWire(backend), projectId: nil, profileId: id, sessionId: nil, global: true)
-            guard !Task.isCancelled, usageScope == request else { return }
+            guard !Task.isCancelled, usageScope == request, workbench.host.api === api else { return }
             usage = result
         } catch {
-            guard !Task.isCancelled, usageScope == request else { return }
+            guard !Task.isCancelled, usageScope == request, workbench.host.api === api else { return }
             usageError = String(localized: "额度读取失败")
         }
     }

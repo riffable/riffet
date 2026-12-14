@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  type Contributions, type DoctorCheck, type Plugin, type PluginHost, type PluginManifest, type AgentToolGroup, type ImChannelProvider,
+  type AccountUsageSnapshot, type Contributions, type DoctorCheck, type Plugin, type PluginHost, type PluginManifest, type AgentToolGroup, type ImChannelProvider,
   type AvatarStyleProvider, type PluginChannelHandler, type CommandHandler, type ModelSourceProvider, type NativeRuntimeHook, type PluginApprovalHandler, type PluginQueryHandler, type SharePublisher, type SpeechRecognizer, type TaskProvider,
 } from '@riffet/plugin-api';
 import { AGENT_PROTOCOL_VERSION, type AgentBackend } from '@riffet/plugin-api/experimental/agent';
@@ -21,6 +21,7 @@ import * as descriptorsApi from './descriptors.js';
 import * as lifecycle from './lifecycle.js';
 import * as packagesApi from './packages.js';
 import { Flows } from './flows.js';
+import { accountSummary, type AccountUsageBinding } from './account-usage.js';
 import { Pages } from './pages.js';
 import { RESTART_DELAYS_MS, RESTART_STABLE_MS, Restarts } from './restarts.js';
 import { PluginStore } from './store.js';
@@ -59,6 +60,7 @@ export interface ResolvedCommand { declaration: CommandDeclaration; handler: Com
 export interface ResolvedQuery { declaration: QueryDeclaration; handler: PluginQueryHandler; signal: AbortSignal }
 
 export interface PluginRegistryOptions {
+  accountUsage?: readonly AccountUsageBinding[];
   stateDir: string;
   /** Defaults to the built-in list. */
   plugins?: readonly Plugin[];
@@ -135,6 +137,7 @@ export class PluginRegistry {
   private readonly restarts: Restarts;
   private readonly flows: Flows;
   private readonly pages: Pages;
+  private readonly accountBindings: readonly AccountUsageBinding[];
   private readonly invalidate: () => void;
   private readonly agentBackendProvided: (id: string) => boolean;
   private readonly changeListeners = new Set<() => void>();
@@ -190,7 +193,13 @@ export class PluginRegistry {
     this.versionInUse = options.versionInUse ?? (() => false);
 
     const self = this;
+    const accounts = options.accountUsage ?? [];
+    if (new Set(accounts.map(b => b.backendId)).size !== accounts.length || new Set(accounts.map(b => b.pluginId)).size !== accounts.length) {
+      throw new Error('A backend and its account plugin must have a unique binding');
+    }
+    this.accountBindings = accounts;
     this.ctx = {
+      accountUsage: id => accounts.find(binding => binding.pluginId === id),
       store: this.store, journal: this.journal, entries: this.entries, rejected: this.rejected, declared: this.declared,
       packProblems: this.packProblems, packages: this.packages, stateDir: options.stateDir,
       activationTimeoutMs: this.activationTimeoutMs, statusTimeoutMs: this.statusTimeoutMs,
@@ -243,6 +252,7 @@ export class PluginRegistry {
       guarded: (entry, run, failureCode) => this.guarded(entry, run, failureCode),
     });
     this.pages = new Pages({
+      accountUsage: this.ctx.accountUsage,
       loading: () => this.loading, require: id => this.require(id), events: entry => this.events(entry), ensureEntry: (entry, trigger) => lifecycle.ensureEntry(this.ctx, entry, trigger),
       guarded: (entry, run, failureCode) => this.guarded(entry, run, failureCode), update: (id, input, multilineKey) => this.update(id, input, multilineKey),
       invalidateModelCatalogs: this.invalidate,
@@ -370,8 +380,17 @@ export class PluginRegistry {
 
   // ── The plugin's page and README (docs/PLUGIN_ARCHITECTURE.md「插件页」) ──────
 
-  page(id: string, locale: string | undefined, kinds?: ReadonlySet<PluginPageExtraKind>, path?: unknown, subpages?: boolean): Promise<PluginPageResponse> { return this.pages.page(id, locale, kinds, path, subpages); }
-  changePage(id: string, input: unknown, kinds?: ReadonlySet<PluginPageExtraKind>, subpages?: boolean): Promise<PluginPageResponse> { return this.pages.changePage(id, input, kinds, subpages); }
+  accountSummary(backendId: NativeBackendId, profileId: string, snapshot: AccountUsageSnapshot) {
+    const binding = this.accountBindings.find(candidate => candidate.backendId === backendId);
+    if (!binding) return;
+    const entry = this.entries.get(binding.pluginId);
+    if (!entry || !this.permitted(entry)) return;
+    try { return accountSummary(entry, profileId, snapshot); }
+    catch { return undefined; } // A broken optional contribution must not hide the driver's reading.
+  }
+
+  page(id: string, locale: string | undefined, kinds?: ReadonlySet<PluginPageExtraKind>, path?: unknown, subpages?: boolean, admin = false): Promise<PluginPageResponse> { return this.pages.page(id, locale, kinds, path, subpages, admin); }
+  changePage(id: string, input: unknown, kinds?: ReadonlySet<PluginPageExtraKind>, subpages?: boolean, admin?: AbortSignal): Promise<PluginPageResponse> { return this.pages.changePage(id, input, kinds, subpages, admin); }
   readme(id: string, locale: string | undefined): Promise<PluginReadmeResponse> { return this.pages.readme(id, locale); }
 
   async logs(id: string): Promise<PluginLogEntry[]> { await this.loading; this.require(id); return this.journal.read(id); }

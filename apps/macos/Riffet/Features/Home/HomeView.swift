@@ -303,17 +303,20 @@ struct HomeView: View {
                         catalog: catalog.models,
                         selection: effectiveModel,
                         usage: {
-                            guard !quickChat else { return nil }
-                            return try? await workbench.host.api?.agentUsage(agentId: backend, projectId: self.project?.id, profileId: resolvedProfileId, sessionId: nil, global: projectless)
+                            guard !quickChat, let api = workbench.accountUsageAPI else { return nil }
+                            let next = try? await api.agentUsage(agentId: backend, projectId: self.project?.id, profileId: resolvedProfileId, sessionId: nil, global: projectless)
+                            return workbench.accountUsageAPI === api ? next : nil
                         },
-                        reserveAccountUsage: backend == "codex",
+                        usageDetailsWorkbench: workbench.isRemoteProject(project) ? nil : workbench,
+                        usageRevision: workbench.backendRevision,
+                        usageAvailable: project.flatMap { workbench.objectServers[$0.id] }.map { workbench.linkedStatus[$0] != .offline } ?? !workbench.list.unreachable,
                         loading: catalogLoading,
                         providers: providerModels,
                         activeProviderId: resolvedProfileId,
                         chooseInProvider: { provider, value in chooseModel(value, inProvider: provider) },
                         retryProvider: { provider in Task { await loadProfileCatalog(provider, reload: true) } },
-                        scope: "\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")|\(workbench.catalogs.connectionRevision)",
-                        usageStoreKey: "\(workbench.baseURL.absoluteString)|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")",
+                        scope: "\(project.flatMap { workbench.objectServers[$0.id] } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")|\(workbench.catalogs.connectionRevision)",
+                        usageStoreKey: "\(workbench.baseURL.absoluteString)|\(project.flatMap { workbench.objectServers[$0.id] } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")",
                         remembered: workbench.settings?.defaultsFor(agent: backend)?.profileModels ?? [:],
                         refresh: { await loadCatalog(reload: true, quietly: true); await loadProfileCatalogs() },
                         // Below, as the agent menu beside it opens.

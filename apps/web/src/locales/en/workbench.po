@@ -230,6 +230,10 @@ msgstr "Missing"
 msgid "不过期"
 msgstr "No expiry"
 
+#: src/app/AccountUsageSummary.tsx
+msgid "不限额"
+msgstr "Unlimited"
+
 #: src/app/workspace/SessionOutputPill.tsx
 msgid "与另一会话重叠"
 msgstr "Overlaps another conversation"
@@ -795,6 +799,7 @@ msgstr "Delete this session?"
 msgid "刷新"
 msgstr "Refresh"
 
+#: src/app/AccountUsageSummary.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "刷新额度"
 msgstr "Refresh quota"
@@ -2593,6 +2598,10 @@ msgstr "View"
 #: src/app/SessionInfo.tsx
 msgid "查看调用方"
 msgstr "Open calling conversation"
+
+#: src/app/AccountUsageSummary.tsx
+msgid "查看账号详情"
+msgstr "View account details"
 
 #: src/app/SessionInfo.tsx
 msgctxt "session-info-tags"

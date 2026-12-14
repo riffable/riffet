@@ -230,6 +230,10 @@ msgstr "不存在"
 msgid "不过期"
 msgstr "不过期"
 
+#: src/app/AccountUsageSummary.tsx
+msgid "不限额"
+msgstr "不限额"
+
 #: src/app/workspace/SessionOutputPill.tsx
 msgid "与另一会话重叠"
 msgstr "与另一会话重叠"
@@ -795,6 +799,7 @@ msgstr "删除这个会话？"
 msgid "刷新"
 msgstr "刷新"
 
+#: src/app/AccountUsageSummary.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "刷新额度"
 msgstr "刷新额度"
@@ -2593,6 +2598,10 @@ msgstr "查看"
 #: src/app/SessionInfo.tsx
 msgid "查看调用方"
 msgstr "查看调用方"
+
+#: src/app/AccountUsageSummary.tsx
+msgid "查看账号详情"
+msgstr "查看账号详情"
 
 #: src/app/SessionInfo.tsx
 msgctxt "session-info-tags"

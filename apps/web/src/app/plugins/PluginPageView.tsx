@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { parseSelection, PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection, type PluginClientName } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
@@ -12,6 +12,8 @@ import { RadioGroup } from '@/components/ui/radio-group';
 import { api } from '@/lib/api';
 import { useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
+import { toast } from '@/lib/toast';
+import { invalidateModelUsage } from '@/lib/usage-store';
 import { errorMessage, cn } from '@/lib/utils';
 import type { AgentModelValue } from '../session/agentModelChoice';
 import { classifyEnterGesture, isComposingKey } from '../session/composerKeyboard';
@@ -29,12 +31,13 @@ const MAX_SUBPAGE_DEPTH = 2;
  * `root` is the path this page starts at (the full-screen page's, plugins.md §6.5); a link to one of `elsewhere.pages`
  * is opened by `elsewhere.open` instead, such as the full-screen page's root from the details. When the top of the page
  * links to none of them, `elsewhere.entry` is shown under `header` so the way there is never missing.
+ * `onBusyChange` holds the enclosing editor through a destructive button's request.
  */
-export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey = 0, disabled, onChanged, header, footer, as }: { as?: PluginClientName; pluginId: string; root?: string; elsewhere?: PageElsewhere; surface?: 'page'; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
+export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere, surface, refreshKey = 0, disabled, onChanged, onBusyChange, header, footer, as }: { as?: PluginClientName; pluginId: string; root?: string; initialPath?: string; onBack?: () => void; elsewhere?: PageElsewhere; surface?: 'page'; refreshKey?: number; disabled?: boolean; onChanged?: () => void; onBusyChange?: (busy: boolean) => void; header?: ReactNode; footer?: ReactNode }) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
-  const { lists, handlers } = useStores();
-  const [trail, setTrail] = useState<string[]>([]);
+  const { lists, handlers, nav } = useStores();
+  const [trail, setTrail] = useState<string[]>(() => initialPath ? [initialPath] : []);
   const path = trail.at(-1) ?? root;
   const atRoot = trail.length === 0;
   const [page, setPage] = useState<PluginPage>();
@@ -42,11 +45,18 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
+  const buttonScope = useRef<symbol | undefined>(undefined);
   const busyRef = useRef(false);
   const requestSeqRef = useRef(0);
   const pendingRefreshRef = useRef(false);
   const lastRefreshKeyRef = useRef(refreshKey);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // A background read can update the page while a confirmation is open. Navigation or disabling
+  // its source revokes the confirmation instead, even if the same path is later reopened.
+  useLayoutEffect(() => {
+    buttonScope.current = disabled ? undefined : Symbol();
+    return () => { buttonScope.current = undefined; };
+  }, [pluginId, path, disabled]);
 
   const silentRead = useCallback((signal?: AbortSignal) => {
     const seq = ++requestSeqRef.current;
@@ -90,19 +100,28 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
     return () => window.clearTimeout(timer);
   }, [page, silentRead]);
 
-  const change = async (body: Omit<PluginPageChange, 'locale'>) => {
+  const change = async (body: Omit<PluginPageChange, 'locale'>, destructive = false) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError(''); setMessage('');
+    if (destructive) onBusyChange?.(true);
     // Invalidate any in-flight background GET so stale reads never overwrite this write.
     const seq = ++requestSeqRef.current;
+    const visit = nav.getVisit().id;
+    const isCurrent = () => alive.current && seq === requestSeqRef.current;
+    const leftPage = () => !isCurrent() || nav.getVisit().id !== visit;
     try {
       const answer = await api.changePluginPage(pluginId, { ...body, locale, ...(path ? { path } : {}) });
+      if (answer.usageInvalidation) invalidateModelUsage({ ...answer.usageInvalidation, serverId: '' }, { retainBase: true });
       onChanged?.();
-      if (!alive.current || seq !== requestSeqRef.current) return;
-      setPage(answer.page); setMessage(answer.message ?? '');
-    } catch (e) { if (alive.current && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '操作失败' }))); }
-    finally {
+      if (destructive && answer.message && leftPage()) toast.info(answer.message);
+      if (isCurrent()) { setPage(answer.page); setMessage(answer.message ?? ''); }
+    } catch (e) {
+      const message = errorMessage(e, t({ message: '操作失败' }));
+      if (destructive && leftPage()) toast.error(message);
+      if (isCurrent()) setError(message);
+    } finally {
       busyRef.current = false;
+      if (destructive) onBusyChange?.(false);
       if (alive.current) {
         setBusy(false);
         if (pendingRefreshRef.current) {
@@ -114,8 +133,12 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
   };
   const set = (key: string, value: string | boolean | string[] | null) => change({ set: { key, value } });
   const press = async (button: PluginPageButton) => {
+    const scope = buttonScope.current;
+    if (!scope || busyRef.current) return;
+    const navigation = nav.getNavigationRevision();
     if (button.confirm && !await confirmDialog({ title: button.confirm, description: button.confirmDetail, confirmLabel: button.label, destructive: button.destructive })) return;
-    await change({ run: { action: button.action, ...(button.item !== undefined ? { item: button.item } : {}) } });
+    if (buttonScope.current !== scope || nav.getNavigationRevision() !== navigation) return;
+    await change({ run: { action: button.action, ...(button.item !== undefined ? { item: button.item } : {}) } }, button.destructive);
   };
   const locked = disabled || busy;
   const reveal = async (key: string) => (await api.revealSecret({ kind: 'plugin', pluginId, key })).value;
@@ -130,7 +153,10 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
   const navigation: PageNavigation = { open, openSession, canOpen: trail.length < MAX_SUBPAGE_DEPTH, ...(elsewhere ? { elsewhere: elsewhere.pages } : {}) };
 
   const back = !atRoot && <div className="-mb-2 flex min-w-0 items-center gap-2">
-    <Button type="button" size="icon-xs" variant="quiet" aria-label={t`返回`} onClick={() => setTrail(trail.slice(0, -1))}><IconArrowLeft /></Button>
+    <Button type="button" size="icon-xs" variant="quiet" disabled={busy && disabled} aria-label={t`返回`} onClick={() => {
+      if (trail.length === 1 && initialPath && onBack) onBack();
+      else setTrail(trail.slice(0, -1));
+    }}><IconArrowLeft /></Button>
     {page?.title && <h3 className={cn('min-w-0 truncate text-fg', surface === 'page' ? 'text-xl font-semibold' : 'text-sm font-semibold')}>{page.title}</h3>}
   </div>;
   if (!page) return <div className="flex min-w-0 flex-col gap-6">

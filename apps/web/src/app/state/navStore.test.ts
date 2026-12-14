@@ -3,6 +3,7 @@ import { clearNavigationVisits, createNavStore, NO_PAGE, STORAGE_KEYS } from './
 import { resolveMemberLandingSession } from '@/lib/project-family';
 import type { PageHistoryEntry } from '@/lib/overlay-navigation';
 import type { AgentMember, Session } from '@contracts';
+import { pageAddressUrl, readPageAddress } from './page-url';
 
 const history = vi.hoisted(() => ({
   installHistory: vi.fn(),
@@ -34,6 +35,19 @@ describe('automatic navigation receipt', () => {
     const refused = nav.get().pluginOpenRevision;
     expect(await nav.navigate(() => nav.openPlugins('riffet.cursor', 'riffet.cursor/providers'))).toBe(false);
     expect(nav.get().pluginOpenRevision).toBe(refused);
+  });
+
+  it('restores a declarative plugin page with its exact target after reload', () => {
+    const pathname = '/plugins';
+    const search = '?id=riffet.account&page=profile%2Fabc';
+    vi.stubGlobal('window', { location: { pathname, search, hash: '' } });
+    expect(createNavStore().get()).toMatchObject({
+      pluginsOpen: true,
+      pluginId: 'riffet.account',
+      pluginDetailTab: 'page',
+      pluginSubpage: { kind: 'page', path: 'profile/abc' },
+    });
+    expect(pageAddressUrl(readPageAddress({ pathname, search }))).toBe(pathname + search);
   });
 
   it('restores an explicit projectless choice independently from the selected conversation project', () => {

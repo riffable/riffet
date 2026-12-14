@@ -47,7 +47,9 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
   app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;refresh?:string;wait?:string}}>('/api/backends/:id/usage',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
     const {project,session}=queryContext(request);
-    const usage=await nativeBackends.catalog.usage(request.params.id,project,session?.backendProfileId??request.query.profileId,session,{refresh:request.query.refresh==='1',wait:request.query.wait==='1'});
+    const usage=await nativeBackends.catalog.usage(request.params.id,project,session?.backendProfileId??request.query.profileId,session,{refresh:request.query.refresh==='1',wait:request.query.wait==='1',
+      summarize:(backendId,profileId,snapshot)=>deps.plugins.accountSummary(backendId,profileId,snapshot),
+    });
     return usage??{models:{},fetchedAt:new Date().toISOString()};
   });
   app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;refresh?:string}}>('/api/backends/:id/slash',async(request)=>{

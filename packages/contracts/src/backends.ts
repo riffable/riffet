@@ -1,3 +1,4 @@
+import type { LocalizedText } from './plugins.js';
 import type { NativeBackendId } from './agent-ids.js';
 import type { GatewayProtocol } from './plugin-management.js';
 
@@ -87,8 +88,16 @@ export interface ModelStatus {
   dailyQuotaKey?: string;
   dailyQuota?: ModelDailyQuota;
 }
+export interface AccountUsageSummary {
+  /** Credits refer to the existing balance. Supplemental counts use their own display name. */
+  items: Array<{ kind: 'credits' } | { kind: 'count'; label: LocalizedText; count: number }>;
+  /** Local to the server that answered the usage request. */
+  details?: { pluginId: string; path?: string };
+}
+
 /** What the signed-in account may still use with a backend, and how busy each of its models is. */
 export interface NativeBackendUsage {
+  summary?: AccountUsageSummary;
   account?: { plan?: string; windows: UsageWindow[]; credits?: { balance?: number; unlimited?: boolean }; limitReached?: boolean };
   /** Keyed by `ModelInfo.value`; provider aliases also resolve older cached catalogs. */
   models: Record<string, ModelStatus>;

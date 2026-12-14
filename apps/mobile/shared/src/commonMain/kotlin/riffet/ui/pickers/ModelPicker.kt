@@ -42,6 +42,8 @@ import androidx.compose.material3.HorizontalDivider
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.ensureActive
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -190,6 +192,9 @@ internal fun ModelPickerPages(
     activeProfileId: String? = null,
     /** The backend, session and project these figures belong to; backends can share a profile id. */
     usageScopeKey: String? = null,
+    usageServerId: String = "",
+    usageAvailable: Boolean = true,
+    usageRevision: Long = 0,
     /** Model plus the provider it belongs to. Called instead of [onSelect] while [groups] are shown. */
     onSelectChoice: ((profileId: String, selection: String) -> Unit)? = null,
     onRetryGroup: ((profileId: String) -> Unit)? = null,
@@ -209,11 +214,23 @@ internal fun ModelPickerPages(
     // the previous provider's figures are dropped first instead of being mislabelled.
     // The last read of this scope is shown at once and replaced by the fresh one; a failed read keeps it.
     val usageStore = remember { ModelUsageStore(createAppPreferences()) }
+    val server = riffet.ui.agents.rememberPluginServer()
+    val pluginDirectory by remember(server) { server?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsState()
+    val enabledPlugins = pluginDirectory.plugins.filter { it.enabled }.map { it.id }
+    val localUsage = usageServerId.isEmpty()
+    val pluginsForScope = enabledPlugins.takeIf { localUsage }
+    val openDetails = LocalOpenUsageDetails.current
+    LaunchedEffect(server, localUsage, loadUsage != null) {
+        if (localUsage && loadUsage != null) server?.plugins?.ensureLoaded()
+    }
     var usage by remember(usageScopeKey, activeProfileId) { mutableStateOf(usageScopeKey?.let(usageStore::load)) }
-    LaunchedEffect(loadUsage != null, usageScopeKey, activeProfileId) {
+    LaunchedEffect(loadUsage != null, usageScopeKey, activeProfileId, usageAvailable, usageRevision, pluginsForScope) {
+        usage = withoutUsageSupplement(usage)
+        if (!usageAvailable) return@LaunchedEffect
         val load = loadUsage ?: return@LaunchedEffect
         val fresh = try { load() } catch (cancellation: kotlinx.coroutines.CancellationException) { throw cancellation } catch (_: Throwable) { null }
         if (fresh != null) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             usage = fresh
             usageScopeKey?.let { usageStore.save(it, fresh) }
         }
@@ -329,7 +346,14 @@ internal fun ModelPickerPages(
                 val models = shownGroup?.models ?: catalog
                 val current = shownGroup == null || shownGroup.profileId == activeProfileId
                 val waiting = if (shownGroup != null) shownGroup.loading && models.isEmpty() else catalogLoading && models.isEmpty()
-                val account = usage?.account?.takeIf { current && !waiting }
+                val shownUsage = usage?.takeIf { current && !waiting }
+                val details = shownUsage?.summary?.details
+                val pluginEnabled = details == null || !localUsage || !pluginDirectory.loaded || details.pluginId in enabledPlugins
+                val summary = shownUsage?.takeIf { pluginEnabled && usageAvailable && it.summary != null }
+                val showDetails: (() -> Unit)? =
+                    if (details != null && summary != null && localUsage && details.pluginId in enabledPlugins && openDetails != null) {
+                        { dismiss(); openDetails(details) { usageScopeKey?.let(usageStore::invalidate) } }
+                    } else null
                 val reason = shownGroup?.takeIf { !it.available }?.let { it.unavailableReason ?: stringResource(Res.string.pmodel_unavailable) }
                 val failed = shownGroup?.takeIf { it.error != null }
                 val currentIndex = if (current && !waiting) models.indexOfFirst { it.value == parsed.model } else -1
@@ -398,7 +422,9 @@ internal fun ModelPickerPages(
                     }
                 }
                 ModelPanelFooter(
-                    account = account,
+                    account = shownUsage?.account,
+                    supplement = summary,
+                    openDetails = showDetails,
                     params = params,
                     enabled = disabledReason == null,
                     onChange = applyParam,
@@ -429,6 +455,8 @@ private fun PlaceholderRow(index: Int) {
 @Composable
 private fun ModelPanelFooter(
     account: riffet.contracts.AccountUsage?,
+    supplement: NativeBackendUsage?,
+    openDetails: (() -> Unit)?,
     params: List<ModelParam>,
     enabled: Boolean,
     onChange: (id: String, value: String) -> Unit,
@@ -437,13 +465,14 @@ private fun ModelPanelFooter(
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val showQuota = hasAccountQuota(account)
-    if (params.isEmpty() && !showQuota) {
+    if (params.isEmpty() && !showQuota && supplement == null) {
         Spacer(Modifier.height(metrics.controlInset))
         return
     }
     Column(Modifier.fillMaxWidth().padding(vertical = metrics.controlInset / 2), verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
         if (LocalInterfaceStyle.current.components.sheets.headerLine) HorizontalDivider(color = colors.line)
         if (showQuota && account != null) AccountQuotaStrip(account, Modifier.padding(horizontal = SheetInset))
+        AccountUsageSupplement(supplement, openDetails, Modifier.padding(horizontal = SheetInset))
         if (params.isNotEmpty()) ParamStrip(params = params, enabled = enabled, onChange = onChange, onOpenList = onOpenList)
     }
 }

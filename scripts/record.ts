@@ -152,7 +152,7 @@ const outBase = check ? mkdtempSync(join(tmpdir(), 'riffet-drift-')) : outFlag >
 const realRows = new Map<string, JournalRow[]>();
 
 /** Keys whose values describe the account, the provider or the machine rather than the protocol. */
-const DROPPED_KEYS = /^(account|accounts|email|planType|rateLimits|rateLimitsByLimitId|rate_limits|credits|authMode|apiKey|baseUrl|base_url|model_providers|modelProviders|env|http_headers|headers|token|accessToken|userAgent|serviceTier|service_tier|instructionSources|creator_account_id|creator_user_id|internal_chat_message_metadata_passthrough|encrypted_content|comp_hash)$|instructions/i;
+const DROPPED_KEYS = /^(account|accounts|email|planType|rateLimits|rateLimitsByLimitId|rateLimitResetCredits|rateLimitUpsell|accountId|creditId|idempotencyKey|rate_limits|credits|authMode|apiKey|baseUrl|base_url|model_providers|modelProviders|env|http_headers|headers|token|accessToken|userAgent|serviceTier|service_tier|instructionSources|creator_account_id|creator_user_id|internal_chat_message_metadata_passthrough|encrypted_content|comp_hash)$|instructions/i;
 /** Requests about the account or the provider configuration: kept, so the replay takes the same path, with an empty answer. */
 const EMPTIED_METHODS = /^(account\/|config\/read$)/;
 /**

@@ -299,6 +299,8 @@ class PluginApprovalStore(private val api: RiffetApi, private val scope: Corouti
 class PluginServer(val serverId: String, internal val api: RiffetApi, parentScope: CoroutineScope) {
     private val scope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Main.immediate)
 
+    fun belongsTo(api: RiffetApi): Boolean = this.api === api
+
     val plugins = PluginDirectoryStore(api, scope)
     val agents = AgentRosterStore(api, plugins, scope)
     val approvals = PluginApprovalStore(api, scope)

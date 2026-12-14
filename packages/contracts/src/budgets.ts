@@ -808,6 +808,11 @@ export const DICTATION_BUDGET = {
 
 /** The model picker's memory: the provider→model record in settings and what a client keeps to paint at once. */
 export const MODEL_PICKER_BUDGET = {
+  /** Supplemental figures on one line, and per-label length in each language. */
+  summaryItems: 2,
+  summaryLabelChars: 48,
+  /** Maximum detail rows per collection in a cached account reading. */
+  accountRows: 100,
   /** Providers per agent whose last model the server remembers (`NativeBackendDefaults.profileModels`); the oldest goes first. */
   rememberedProviders: 32,
   /** Model lists and quota readings a client keeps across restarts, each; the least recently read goes first. */

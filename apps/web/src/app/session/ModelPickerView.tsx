@@ -13,6 +13,7 @@ import type { UsageTarget } from '@/lib/usage-store';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { accountFigures, loadHint, loadTone, statusQuotaTags } from '@/lib/usage';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
+import { useAccountUsageSummary } from '../AccountUsageSummary';
 import type { Choice } from './model';
 import { isComposingKey } from './composerKeyboard';
 
@@ -375,7 +376,7 @@ export interface ModelPickerProps {
 interface PickerHost {
   usage?: NativeBackendUsage;
   usageLoading: boolean;
-  reloadUsage: () => void;
+  reloadUsage: (refresh?: boolean) => void;
   waited: boolean;
   failure?: string;
   failureDetail?: string;
@@ -399,6 +400,7 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const setOpen = useCallback((next: boolean) => { if (!controlled) setOpenState(next); onOpenChangeRef.current?.(next); }, [controlled]);
+  const supplement = useAccountUsageSummary(usage, usageTarget, () => setOpen(false));
   const [openCycle, setOpenCycle] = useState(0);
   const [query, setQuery] = useState('');
   const isMobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
@@ -571,23 +573,22 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
    * The account's quota sits under the parameters: it describes the provider in force as they do.
    * "All models" is what a model's own quota tag cannot say — every model draws on these windows,
    * and a tagged model on its own cap besides. Metered windows stack one per row with remaining
-   * share and reset time always visible; a refresh dims the figures in place so the menu neither
-   * shifts nor empties every 30 seconds.
+   * share and reset time visible. Background updates keep the previous figures in place.
    */
   const windowFigures = usageFigures.filter((figure) => figure.kind === 'window');
   const fallbackFigures = usageFigures.filter((figure) => figure.kind !== 'window');
   const limitFigure = usageFigures.find((figure) => figure.kind === 'limit');
-  const accountRow = usageFigures.length > 0 || (usageLoading && !usage) ? (
+  const accountRow = usageFigures.length > 0 ? (
     windowFigures.length > 0 ? (
-      <div aria-busy={usageLoading || undefined} className="flex flex-col gap-1.5">
-        <div className="flex min-h-5 items-baseline justify-between gap-3">
-          <span className="flex min-w-0 items-baseline gap-1.5">
+      <div className="flex flex-col gap-1.5">
+        <div className="flex min-h-5 items-center gap-3">
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
             <span className="truncate text-xs font-medium text-fg-2">Quota left</span>
             <span className="truncate text-2xs text-fg-3">All models</span>
           </span>
           {limitFigure && <span className="shrink-0 text-xs font-medium text-danger">{limitFigure.value}</span>}
         </div>
-        <div className={cn('flex flex-col gap-1 transition-opacity', usageLoading && 'opacity-60')}>
+        <div className="flex flex-col gap-1">
           {windowFigures.map((figure, index) => (
             <Tip key={`${figure.name ?? ''}:${index}`} label={figure.hint} side="top">
               <div className="flex min-h-5 items-baseline justify-between gap-3 text-xs tabular-nums">
@@ -602,16 +603,15 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
         </div>
       </div>
     ) : (
-      <div aria-busy={usageLoading || undefined} className="flex min-h-6 items-center gap-3">
+      <div className="flex min-h-6 items-center gap-3">
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-xs font-medium text-fg-2">Quota left</span>
           <span className="truncate text-2xs text-fg-3">All models</span>
         </span>
-        <span className={cn('flex shrink-0 items-center gap-2.5 text-xs tabular-nums transition-opacity', usageLoading && fallbackFigures.length > 0 && 'opacity-60')}>
+        <span className="flex shrink-0 items-center gap-2.5 text-xs tabular-nums">
           {fallbackFigures.map((figure, index) => (
             <span key={`${figure.kind}:${index}`} className={cn('font-medium', figureToneClass[figure.tone])}>{figure.value}</span>
           ))}
-          {!fallbackFigures.length && <Spinner className="size-3 text-fg-4" />}
         </span>
       </div>
     )
@@ -739,7 +739,6 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
       className={rowClass(provider.id === previewProvider?.id, unusable(provider))}
     >
       <span className="min-w-0 flex-1 truncate">{provider.label}</span>
-      {provider.loading && <Spinner />}
       {provider.id === activeProvider?.id && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
     </button>
   );
@@ -758,7 +757,6 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
           >
             {group.agent.icon}
             <span className="min-w-0 flex-1 truncate">{group.agent.label}</span>
-            {!providerTier && group.providers.some((provider) => provider.loading) && <Spinner />}
             {group.agent.id === activeAgentId && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
           </button>
         </Fragment>))}
@@ -779,7 +777,6 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
               >
                 {runner.agent.icon}
                 <span className="min-w-0 flex-1 truncate">{runner.agent.label}</span>
-                {!runnerTier && runner.providers.some((provider) => provider.loading) && <Spinner />}
                 {inForce && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
               </button>
             );
@@ -810,7 +807,6 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
           className={rowClass(provider.id === previewProvider?.id)}
         >
           <span className="min-w-0 flex-1 truncate">{provider.label}</span>
-          {provider.loading && <Spinner />}
           {provider.id === activeProvider?.id && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
         </button>
       ))}
@@ -826,7 +822,8 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
    * parameters and quota expand the popover down to `max-h` instead of squeezing the lists.
    */
   const [lockedHeight, setLockedHeight] = useState<number>();
-  const footerCount = settingsRows.length + (previewIsActive && accountRow ? 1 + windowFigures.length : 0);
+  const showQuota = previewIsActive && Boolean(accountRow || supplement);
+  const footerCount = settingsRows.length + (showQuota ? Number(Boolean(accountRow)) + windowFigures.length + Number(Boolean(supplement)) : 0);
   useEffect(() => {
     if (!open || !providerColumn) { setLockedHeight(undefined); return; }
     if (side === 'top' && (loading || (usageLoading && !usage))) return;
@@ -929,10 +926,13 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
         )}
         {/* Both describe the provider in force and go while another is previewed; what comes and
             goes at the bottom moves nothing above it. */}
-        {(settingsRows.length > 0 || (previewIsActive && accountRow)) && (
+        {(settingsRows.length > 0 || showQuota) && (
           <div className="flex shrink-0 flex-col gap-3 edge-t bg-subtle/60 px-3 py-3">
             {settingsRows}
-            {previewIsActive && accountRow}
+            {showQuota && <div className="flex flex-col gap-1">
+              {accountRow}
+              {supplement}
+            </div>}
           </div>
         )}
         {/* Mounted after the listboxes so their refs are attached before this layout effect runs. */}

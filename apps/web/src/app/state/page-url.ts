@@ -16,7 +16,8 @@ export type SettingsDetail =
   | { kind: 'provider'; backendId: string; profileId: string };
 export type PluginSubpage =
   | { kind: 'all-providers' }
-  | { kind: 'models'; backendId: string; profileId: string; from?: 'all-providers' };
+  | { kind: 'models'; backendId: string; profileId: string; from?: 'all-providers' }
+  | { kind: 'page'; path?: string };
 
 /**
  * The shareable part of a workbench location:
@@ -77,7 +78,9 @@ export function readPageAddress(location: Pick<Location, 'pathname' | 'search'>)
     const pluginId = head === 'plugins' ? search.get('id') : undefined;
     if (pluginId) {
       address.pluginId = pluginId;
-      if (backendId && profileId) address.pluginSubpage = { kind: 'models', backendId, profileId, ...(search.has('all') ? { from: 'all-providers' } : {}) };
+      const path = search.get('page');
+      if (path !== null) address.pluginSubpage = { kind: 'page', path: path || undefined };
+      else if (backendId && profileId) address.pluginSubpage = { kind: 'models', backendId, profileId, ...(search.has('all') ? { from: 'all-providers' } : {}) };
       else if (search.has('all')) address.pluginSubpage = { kind: 'all-providers' };
     }
     const mainViewId = head === 'view' ? search.get('id') : undefined;
@@ -100,7 +103,8 @@ export function pageAddressUrl(address: PageAddress): string {
       query.set('backend', pluginSubpage.backendId);
       query.set('profile', pluginSubpage.profileId);
       if (pluginSubpage.from) query.set('all', '1');
-    } else if (pluginSubpage) query.set('all', '1');
+    } else if (pluginSubpage?.kind === 'all-providers') query.set('all', '1');
+    else if (pluginSubpage?.kind === 'page') query.set('page', pluginSubpage.path ?? '');
     return `/plugins?${query}`;
   }
   if (page === 'design') {

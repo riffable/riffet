@@ -5,6 +5,7 @@ import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconHistor
 import { StatusDot } from '@/components/ui/controls';
 import { menuSurface } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { AccountUsageSummaryRow } from '../../AccountUsageSummary';
 import { Chapter, Frame, Matrix, Plate, Specimen, Value } from '../specimen';
 import { ComposerCard } from './ComposerFigure';
 import { Legend, Line, Mark } from './wire';
@@ -153,6 +154,13 @@ function Start() {
           { label: t`整体`, cells: [<Value key="w">660 · {t`无提供商栏时`} 500</Value>, <Value key="s">max-h min(64dvh, 420)</Value>] },
         ]}
       />
+      <Specimen name={t`账号额度`} prop="AccountUsageSummaryRow">
+        <div className="flex w-full min-w-0 flex-col gap-2">
+          <AccountUsageSummaryRow items={[{ label: 'Credits', value: '1,240.25' }]} openDetails={() => undefined} />
+          <AccountUsageSummaryRow items={[]} openDetails={() => undefined} />
+          <AccountUsageSummaryRow items={[{ label: 'Credits', value: '1,240.25' }]} />
+        </div>
+      </Specimen>
     </div>
   );
 }

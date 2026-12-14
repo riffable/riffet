@@ -356,6 +356,14 @@ export async function createApp(options: AppOptions = {}) {
     decide:async(pluginId,id,actionId)=>{const {handler,signal}=await plugins.approvalHandler(pluginId);return handler.decide(id,actionId,{signal});},
     opened:approval=>{void push.approval(approval).catch(()=>undefined);}});
   const plugins=new PluginRegistry({stateDir,serverPorts:()=>{const address=listening?.();return [...(options.port?[options.port]:[]),...(address&&typeof address==='object'&&'port' in address&&typeof address.port==='number'?[address.port]:[])];},...(options.plugins?{plugins:options.plugins}:{}),invalidateModelCatalogs:()=>{clearAuxiliaryAuthCache();nativeBackends.catalog.invalidateModelCatalogs();},savedModelSources:()=>settings.savedModelSources(),agentProfiles:backendId=>isNativeBackendId(backendId)?settings.agentProfiles(backendId):[],agentBackendProvided:(id:string):boolean=>isNativeBackendId(id)&&backendRegistry.isCore(id),versionInUse:(pluginId:string,version:string):boolean=>{try{return tasks.usesPluginVersion(pluginId,version);}catch{return true;}},runningTasks:(pluginId:string):number=>{try{return tasks.runningCount(pluginId);}catch{return 0;}},startTask:(input):ReturnType<TaskService['start']>=>tasks.start(input),
+    accountUsage: [{
+      pluginId: 'riffet.codex-account', backendId: 'codex',
+      run: (id, ref, signal) => nativeBackends.catalog.runAccountAction('codex', id, ref, signal),
+      reader: {
+        targets: () => nativeBackends.catalog.accountTargets('codex'),
+        read: (id, options) => nativeBackends.catalog.accountUsage('codex', id, options?.refresh),
+      },
+    }],
     // docs/PLUGIN_ARCHITECTURE.md「模型用途」: a completion on the model chosen for the use, else its fallback (`default` or `chat`).
     modelTargets:pluginModelTargets(backendId=>nativeBackends.catalog.gatewayProfiles(backendId),recordAuxiliaryCall,(code,message,status)=>new AppError(code,message,status)),
     completeModel:(request,uses):Promise<string>=>completeForPlugin(request,uses,{default:()=>settings.getSettings().auxiliaryModels?.default,chat:()=>settings.getSettings().auxiliaryModels?.chat,use:id=>settings.getSettings().pluginModels?.[id]},(backendId):ReturnType<GatewayProfiles>=>nativeBackends.catalog.gatewayProfiles(backendId),{error:(code,message,status,details)=>new AppError(code,message,status,details),record:recordAuxiliaryCall}),

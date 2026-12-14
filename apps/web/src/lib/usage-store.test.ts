@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { MODEL_PICKER_BUDGET } from '@contracts';
+import { MODEL_PICKER_BUDGET, type AccountUsageSummary } from '@contracts';
 import { invalidateModelUsage, usageStore, type UsageTarget } from './usage-store';
 
 const local: UsageTarget = { backendId: 'claude', profileId: 'account' };
 const peer: UsageTarget = { ...local, serverId: 'peer' };
-const reading = (fetchedAt: string) => Response.json({ models: {}, fetchedAt });
+const reading = (fetchedAt: string, summary?: AccountUsageSummary) => Response.json({ models: {}, fetchedAt, summary });
 
 function pendingResponse() {
   let resolve!: (response: Response) => void;
@@ -55,22 +55,31 @@ it('shares one reading, supersedes an older request and isolates the linked serv
   }
 });
 
-it('revalidates only the invalidated mounted scope and drops its late result', async () => {
+it('revalidates an invalidated summary without dropping the base reading or touching other targets', async () => {
   const pending = pendingResponse();
-  const fetcher = vi.fn<typeof fetch>().mockReturnValueOnce(pending.promise)
-    .mockResolvedValueOnce(reading('peer')).mockResolvedValueOnce(reading('after change'));
+  const summary = { items: [], details: { pluginId: 'test.account', path: 'account' } };
+  const other = { ...local, profileId: 'other' };
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reading('base', summary))
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(reading('peer', summary))
+    .mockResolvedValueOnce(reading('other', summary))
+    .mockResolvedValueOnce(reading('after change'));
   vi.stubGlobal('fetch', fetcher);
+  await usageStore.load(local);
   const stop = usageStore.observe(local);
   try {
     const first = usageStore.load(local);
     await usageStore.load(peer);
-    invalidateModelUsage({ serverId: '', backendId: local.backendId, profileId: local.profileId });
+    await usageStore.load(other);
+    invalidateModelUsage({ serverId: '', backendId: local.backendId, profileId: local.profileId }, { retainBase: true });
+    expect(usageStore.read(local).usage).toEqual({ models: {}, fetchedAt: 'base' });
     await usageStore.load(local);
-    pending.resolve(reading('before change'));
+    pending.resolve(reading('before change', summary));
     await first;
-    expect(usageStore.read(local).usage?.fetchedAt).toBe('after change');
-    expect(usageStore.read(peer).usage?.fetchedAt).toBe('peer');
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(usageStore.read(local).usage).toEqual({ models: {}, fetchedAt: 'after change' });
+    expect(usageStore.read(peer).usage).toEqual({ models: {}, fetchedAt: 'peer', summary });
+    expect(usageStore.read(other).usage).toEqual({ models: {}, fetchedAt: 'other', summary });
+    expect(fetcher).toHaveBeenCalledTimes(5);
   } finally {
     stop();
   }

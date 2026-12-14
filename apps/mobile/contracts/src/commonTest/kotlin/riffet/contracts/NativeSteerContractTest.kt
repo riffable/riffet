@@ -12,6 +12,7 @@ class NativeSteerContractTest {
                 "unavailable": {"quotaLimited":true,"dailyQuotaKey":"gpt_6"}
             }
         }""")
+        assertNull(usage.summary)
         assertEquals(300, usage.models.getValue("Orange-O55").quota?.remaining)
         val daily = usage.models.getValue("GPT-6.1-Sol")
         assertEquals("gpt_6_1", daily.dailyQuotaKey)
@@ -26,6 +27,22 @@ class NativeSteerContractTest {
         val old = RiffetJson.instance.decodeFromString<ModelStatus>("""{"loadPercent":123}""")
         assertNull(old.quotaLimited)
         assertNull(old.dailyQuotaKey)
+    }
+
+    @Test fun `account usage keeps supported summary items around future items`() {
+        val usage = RiffetJson.instance.decodeFromString<NativeBackendUsage>("""{
+            "account": {"credits":{"balance":1240.125}},
+            "summary": {
+                "items":[{"kind":"credits"},{"kind":"future","label":[1],"count":{"approximate":4}},{"kind":"count","label":{"en":"Resets"},"count":2}],
+                "details":{"pluginId":"test.account","path":"provider-a"}
+            }
+        }""")
+        val summary = assertNotNull(usage.summary)
+        assertEquals(1240.125, usage.account?.credits?.balance)
+        assertEquals(listOf("credits", "count"), summary.items.map { it.kind })
+        assertEquals(2L, summary.items.last().count)
+        assertEquals(mapOf("en" to "Resets"), summary.items.last().label)
+        assertEquals(AccountUsageDetails("test.account", "provider-a"), summary.details)
     }
 
     @Test fun `old settings and status cannot opt a client into steering`() {

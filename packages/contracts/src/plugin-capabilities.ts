@@ -81,13 +81,14 @@ const WEB: readonly string[] = [
 
 /**
  * The Mac draws list, form, detail and tasks views in the side panel and the settings pages it has native renderers for,
- * the `message` menu, the six base page items, and hosts web code views of the side panel in a `WKWebView` (which is why it
+ * the `message` menu, base page items, meters, links and subpages, and hosts web code views of the side panel in a `WKWebView` (which is why it
  * is also a `client.web`: `InspectorViewRegistry.webRenderer` offers views that declare the web).
  */
 const MACOS: readonly string[] = [
   ...(['list', 'detail', 'form', 'tasks'] as const).map(pluginCapability.renderer),
   pluginCapability.location('sidebar'),
   pluginCapability.location('settings'),
+  pluginCapability.page('meter'), pluginCapability.page('link'), PLUGIN_CAPABILITY_SUBPAGE,
   pluginCapability.commandMenu('message'),
   ...PLUGIN_COMMAND_RESULT_KINDS.map(pluginCapability.commandResult),
   pluginCapability.client('macos'),

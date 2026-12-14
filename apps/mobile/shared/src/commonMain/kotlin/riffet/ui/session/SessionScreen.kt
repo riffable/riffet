@@ -1500,7 +1500,10 @@ fun SessionScreen(
                         onMore = if (!quickChat || (capabilities?.modes?.size ?: 0) > 1) ({ sheet = SessionSheet.Settings }) else null,
                         onRetryCatalog = { controller.retryCatalog(current.agent ?: "cursor", current.backendProfileId, current.projectId) },
                         loadUsage = { controller.usage(current.agent ?: "cursor") },
-                        usageScopeKey = "${current.backendId}|${current.id}|${current.backendProfileId ?: ""}",
+                        usageScopeKey = "${api?.baseUrl}|${ownerId.orEmpty()}|${current.backendId}|${current.id}|${current.backendProfileId.orEmpty()}",
+                        usageServerId = ownerId.orEmpty(),
+                        usageAvailable = if (ownerId == null) !store.list.value.unreachable else linkedStatus[ownerId] != riffet.contracts.LinkedServerStatus.OFFLINE,
+                        usageRevision = store.list.value.backendRevision,
                         groups = providerGroups,
                         activeProfileId = current.backendProfileId,
                         onSelectChoice = { profileId, selection ->

@@ -1,8 +1,9 @@
-import type { ModelInfo, NativeBackendUsage, Project, Session } from '../../../../../packages/contracts/src/index.js';
+import { usesCodexAccount } from './account-usage.js';
+import type { ModelInfo, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { fetchGatewayModels } from '../shared/gateway-models.js';
 import { modelSourceOf, modelSourceProvider, modelSourceSupportsProtocols, prepareSource, resolveSource, sourceCatalog } from '../shared/model-source.js';
-import type { NativeBackendProfileConfig } from '../types.js';
+import type { BackendUsageReading, NativeBackendProfileConfig } from '../types.js';
 import { listModels, readUsage } from './catalog.js';
 import type { CodexFlavor } from './flavors.js';
 import { usesOwnProvider } from './flavors.js';
@@ -49,10 +50,10 @@ export async function listModelsOf(ctx: ModelListContext, project: Project | und
   return await builtIn();
 }
 
-export async function usageOf(ctx: Pick<ModelListContext, 'flavor' | 'withTransport'>, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<NativeBackendUsage> {
+export async function usageOf(ctx: Pick<ModelListContext, 'flavor' | 'withTransport'>, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<BackendUsageReading> {
   // TRAE's managed runtime route stops the CLI from publishing its internal daily bindings, so
   // usage reads through a fresh read-only CLI with the same profile instead of a live session.
   // Explicit profile or global configuration still reaches that CLI through the normal env.
   const live = ctx.flavor.id === 'traex' ? undefined : session;
-  return await ctx.withTransport(project, profile, live, transport => readUsage(transport, ctx.flavor, { account: ctx.flavor.id === 'traex' || !usesOwnProvider(profile.config) }));
+  return await ctx.withTransport(project, profile, live, transport => readUsage(transport, ctx.flavor, { account: ctx.flavor.id === 'codex' && usesCodexAccount(profile) }));
 }

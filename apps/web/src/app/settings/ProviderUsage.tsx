@@ -1,17 +1,16 @@
-import { useCallback } from 'react';
+import { useCallback, type ReactNode } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { NativeBackendUsage, UsageWindow } from '@contracts';
-import { IconRefreshCw } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/controls';
 import { Progress, type ProgressTone } from '@/components/ui/progress';
-import { Tip } from '@/components/ui/tooltip';
 import { useUsage, type UsageTarget } from '@/lib/usage-store';
 import { formatDate, formatDateTime, formatNumber, formatTime, isJustNow, timeAgo } from '@/lib/i18n/format';
 import { formatQuotaAmount } from '@/lib/usage';
 import { cleanLabel, cn, errorMessage } from '@/lib/utils';
+import { UsageRefreshButton, useAccountUsageSummary } from '../AccountUsageSummary';
 
 export function remainingPercent(usedPercent: number): number {
   return Math.max(0, Math.min(100, Math.round(100 - usedPercent)));
@@ -184,11 +183,12 @@ export function hasUsageContent(usage: NativeBackendUsage | undefined, showPlan 
 }
 
 /** Account windows, fallback credits and per-model quotas rendered consistently in provider settings and plugin pages. */
-export function QuotaDetails({ usage, maxModelMeters, showPlan = false }: {
+export function QuotaDetails({ usage, maxModelMeters, showPlan = false, supplement }: {
   usage: NativeBackendUsage;
   /** Caps inline per-model meters when a dedicated Models subpage is right below. */
   maxModelMeters?: number;
   showPlan?: boolean;
+  supplement?: ReactNode;
 }) {
   // Subscribe to locale switches so pure `i18n._` helpers re-render in the active language.
   const { i18n: activeI18n } = useLingui();
@@ -199,7 +199,7 @@ export function QuotaDetails({ usage, maxModelMeters, showPlan = false }: {
   const shownModels = maxModelMeters !== undefined ? modelQuotas.slice(0, maxModelMeters) : modelQuotas;
   const hasZeroWindow = windows.some((w) => remainingPercent(w.usedPercent) <= 0);
   const showCredits = windows.length === 0 && hasAccountCredits(account);
-  const hasContent = Boolean((showPlan && account?.plan) || windows.length || showCredits || account?.limitReached || shownModels.length);
+  const hasContent = Boolean((showPlan && account?.plan) || windows.length || showCredits || account?.limitReached || shownModels.length || supplement);
 
   if (!hasContent) {
     return (
@@ -247,6 +247,7 @@ export function QuotaDetails({ usage, maxModelMeters, showPlan = false }: {
           resetsAt={item.resetsAt}
         />
       ))}
+      {supplement && <div className="py-1">{supplement}</div>}
     </div>
   );
 }
@@ -264,10 +265,10 @@ export function useProviderUsage(target?: UsageTarget) {
 }
 
 /** Mounted for one saved connection inside 设置 › 模型提供商; shares cache and meters with the plugin page. */
-export function ProviderUsage({ target, hideWhenEmpty = false }: { target: UsageTarget; hideWhenEmpty?: boolean }) {
-  const { t } = useLingui();
+export function ProviderUsage({ target, hideWhenEmpty = false, onOpenDetails }: { target: UsageTarget; hideWhenEmpty?: boolean; onOpenDetails?: () => void }) {
   const { usage, loading, error, refresh } = useProviderUsage(target);
-  if (hideWhenEmpty && !error && !hasUsageContent(usage, true)) return null;
+  const supplement = useAccountUsageSummary(usage, target, onOpenDetails);
+  if (hideWhenEmpty && !error && !supplement && !hasUsageContent(usage, true)) return null;
   const fetched = formatFetchedLabel(usage?.fetchedAt);
   return (
     <div className="flex flex-col py-3.5">
@@ -276,15 +277,13 @@ export function ProviderUsage({ target, hideWhenEmpty = false }: { target: Usage
           <span className="text-sm font-medium text-fg"><Trans>额度</Trans></span>
           {fetched && <span className="text-xs text-fg-4">{fetched}</span>}
         </div>
-        <Tip label={t`刷新额度`}>
-          <Button variant="ghost" size="icon-xs" aria-label={t`刷新额度`} busy={loading} onClick={refresh}><IconRefreshCw /></Button>
-        </Tip>
+        <UsageRefreshButton loading={loading} refresh={refresh} />
       </div>
       {loading && !usage ? (
         <div className="flex justify-center py-4"><Spinner /></div>
       ) : (
         <div className={cn('mt-1 transition-opacity duration-[var(--duration-fast)]', loading && 'opacity-60')}>
-          {usage && <QuotaDetails usage={usage} showPlan />}
+          {usage && <QuotaDetails usage={usage} showPlan supplement={supplement} />}
         </div>
       )}
       {error && (

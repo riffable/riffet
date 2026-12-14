@@ -336,6 +336,14 @@ internal sealed interface RiffetPage {
     data class Subagent(val target: SubagentTarget) : RiffetPage
     data class Terminal(val target: TerminalTarget) : RiffetPage
     data class AgentSettings(val session: Session, val launchOnly: Boolean) : RiffetPage
+    data class PluginUsage(
+        val details: riffet.contracts.AccountUsageDetails,
+        val owner: riffet.shared.RiffetApi,
+        val depth: Int = if (details.path == null) 0 else 1,
+        val key: String? = null,
+        val main: Boolean = false,
+        val onChanged: (riffet.contracts.AccountUsageInvalidation) -> Unit,
+    ) : RiffetPage
     /** One plugin approval, on [serverId] ("" for the entry server), by `pluginId/id` ([riffet.shared.PluginApproval.key]). */
     data class PluginApproval(val serverId: String, val key: String) : RiffetPage
 }

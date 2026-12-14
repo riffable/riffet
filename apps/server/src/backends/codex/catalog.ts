@@ -1,6 +1,8 @@
-import type { ModelConfigOption, ModelDailyQuota, ModelInfo, ModelStatus, NativeBackendUsage, UsageWindow } from '../../../../../packages/contracts/src/index.js';
+import type { BackendUsageReading } from '../types.js';
+import type { ModelConfigOption, ModelDailyQuota, ModelInfo, ModelStatus } from '../../../../../packages/contracts/src/index.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import type { NativeModelSelection } from '../shared/model-selection.js';
+import { codexAccountUsage } from './account-usage.js';
 import { AppError } from '../../errors.js';
 import type { CodexFlavor } from './flavors.js';
 import { titleCase, str, finiteToken, asRecord, asArray } from './util.js';
@@ -237,16 +239,18 @@ export async function listModels(transport: CodexAppServerClient, flavor: CodexF
  * The two CLIs report different halves. Codex meters the ChatGPT account (`account/rateLimits/read`:
  * a weekly or five-hour window, plan, credits) and says nothing per model. TRAE CLI refuses that
  * call for its own login, but every `model/list` entry carries `businessMetadata` with the gateway's
- * current load and, for models on the internal weekly or daily quota, that quota. Each half is read
- * when the CLI offers it, and a failed half is simply absent.
+ * current load and, for models on the internal weekly or daily quota, that quota. An account read
+ * failure must not replace a good reading with an apparently successful empty one.
  */
-export async function readUsage(transport: CodexAppServerClient, flavor: CodexFlavor, options: { account?: boolean } = {}): Promise<NativeBackendUsage> {
+export async function readUsage(transport: CodexAppServerClient, flavor: CodexFlavor, options: { account?: boolean } = {}): Promise<BackendUsageReading> {
   const traex = flavor.id === 'traex';
   const [listed, limits, internal] = await Promise.all([
     transport.request<{ data?: Array<Record<string, unknown>> }>('model/list', { limit: 100, includeHidden: false }).catch(() => undefined),
     // A profile on its own provider still runs under the CLI's ChatGPT sign-in, which would answer
     // with a quota that has nothing to do with the profile's models.
-    traex || options.account === false ? Promise.resolve(undefined) : transport.request<Record<string, unknown>>('account/rateLimits/read', {}).catch(() => undefined),
+    traex || options.account === false ? Promise.resolve(undefined) : transport.request<Record<string, unknown>>('account/rateLimits/read', {}).catch(() => {
+      throw new AppError('MODEL_USAGE_UNAVAILABLE', 'Could not read Codex account limits', 502);
+    }),
     traex ? transport.request<{ dailyUsage?: unknown; usage?: unknown }>('model/internalUsage/read', {}).catch(() => undefined) : Promise.resolve(undefined),
   ]);
   // The gateway's daily counters are keyed by `quotaKey`; a model opts in through
@@ -273,17 +277,7 @@ export async function readUsage(transport: CodexAppServerClient, flavor: CodexFl
     if (!canonical.has(alias) && !models[alias]) models[alias] = entry.status;
   }
   if (traex && entries.some(entry => entry.aliases.length)) rememberAliases(transport, catalogAliasMap(entries));
-  const snapshot = asRecord(limits?.rateLimits);
-  const windows = [snapshot?.primary, snapshot?.secondary].flatMap(entry => usageWindow(asRecord(entry)) ?? []);
-  const credits = asRecord(snapshot?.credits);
-  const balance = Number(str(credits?.balance) ?? Number.NaN);
-  const account = snapshot && (windows.length || credits || str(snapshot.planType)) ? {
-    ...(str(snapshot.planType) && snapshot.planType !== 'unknown' ? { plan: str(snapshot.planType)! } : {}),
-    windows,
-    ...(credits ? { credits: { ...(Number.isFinite(balance) ? { balance } : {}), ...(credits.unlimited === true ? { unlimited: true } : {}) } } : {}),
-    ...(snapshot.rateLimitReachedType || snapshot.spendControlReached === true ? { limitReached: true } : {}),
-  } : undefined;
-  return { ...(account ? { account } : {}), models, fetchedAt: new Date().toISOString() };
+  return { ...(limits ? codexAccountUsage(limits) : {}), models, fetchedAt: new Date().toISOString() };
 }
 
 /** Quota amounts arrive as decimal strings, so they must survive beyond the integer range. */
@@ -353,12 +347,4 @@ function modelStatus(
     ...(dailyQuotaKey ? { dailyQuotaKey } : {}),
     ...(daily ? { dailyQuota: daily } : {}),
   };
-}
-
-function usageWindow(entry: Record<string, unknown> | undefined): UsageWindow | undefined {
-  const used = finiteToken(entry?.usedPercent);
-  if (used === undefined) return undefined;
-  const minutes = finiteToken(entry?.windowDurationMins);
-  const resets = finiteToken(entry?.resetsAt);
-  return { usedPercent: used, ...(minutes ? { windowMinutes: minutes } : {}), ...(resets ? { resetsAt: new Date(resets * 1000).toISOString() } : {}) };
 }

@@ -299,12 +299,14 @@ export class NativeBackendService {
   }
 
   forgetProfile(backendId: NativeBackendId, profileId: string): void {
+    this.catalog.invalidateAccountUsage(backendId, profileId);
     for (const [sessionId, selected] of this.sessionProfiles) {
       if (selected.driver.id === backendId && selected.profile.id === profileId) this.sessionProfiles.delete(sessionId);
     }
   }
 
   refreshProfile(backendId: NativeBackendId, profileId: string): void {
+    this.catalog.invalidateAccountUsage(backendId, profileId);
     if (!this.catalog.traits(backendId).liveProfileConfig) return;
     const driver = this.registry.require(backendId);
     const profile = this.catalog.profiles(driver).find(item => item.id === profileId);

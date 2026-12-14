@@ -15,8 +15,9 @@ struct ModelControls: View {
     let catalog: [ModelInfo]
     let selection: String?
     var usage: (() async -> NativeBackendUsage?)?
-    /// Reserves the familiar account row before its first reading; returned account data always shows.
-    var reserveAccountUsage = false
+    var usageDetailsWorkbench: Workbench?
+    var usageRevision: Int64 = 0
+    var usageAvailable = true
     /// The catalog is still being read: the chip shows a spinner, and with nothing to list
     /// yet it does not open.
     var loading = false
@@ -49,9 +50,28 @@ struct ModelControls: View {
     /// The agent, provider and session [loaded] describes: reopening the popup keeps its figures
     /// on the rows until the new read lands, another provider's are dropped at once.
     @State private var loadedKey: String?
-    @State private var loadingUsage = false
+    @State private var details: UsageDetailsDestination?
 
-    private var usageKey: String { "\(scope)|\(activeProviderId ?? "")" }
+    private var usageKey: String { "\(usageStoreKey ?? "")|\(scope)|\(activeProviderId ?? "")" }
+    private var readKey: String? {
+        guard open else { return nil }
+        return "\(usageKey)|\(usageRevision)|\(usageAvailable)|\(PluginsStore.shared.revision)"
+    }
+
+    private var summaryEnabled: Bool {
+        loaded?.summary?.details.map { details in
+            usageDetailsWorkbench?.plugins.contains { $0.id == details.pluginId && $0.enabled } ?? true
+        } ?? true
+    }
+
+    private var shownUsage: NativeBackendUsage? {
+        guard loadedKey == usageKey else { return nil }
+        return summaryEnabled && usageAvailable ? loaded : withoutUsageSupplement(usage: loaded)
+    }
+
+    private var destination: UsageDetailsDestination? {
+        UsageDetailsDestination(workbench: usageDetailsWorkbench, details: shownUsage?.summary?.details)
+    }
 
     /// The models the current selection is read against. Right after choosing another provider's
     /// model the main catalog can still be a request behind, so prefer the loaded provider list.
@@ -64,13 +84,10 @@ struct ModelControls: View {
         let resolved = resolveModelSelection(catalog: activeModels, selection: selection)
         let params = catalogParams(catalog: activeModels, model: resolved.model, overrides: resolved.params)
         Button {
-            if !open, usage != nil {
-                loadingUsage = true
+            if !open, usage != nil, loadedKey != usageKey {
                 // The stored reading is on the rows from the first frame; another scope's is dropped.
-                if loadedKey != usageKey {
-                    loaded = usageStoreKey.flatMap { storedModelUsage.load(scope: $0) }
-                    loadedKey = usageKey
-                }
+                loaded = usageStoreKey.flatMap { storedModelUsage.load(scope: $0) }
+                loadedKey = usageKey
             }
             open.toggle()
         } label: {
@@ -89,11 +106,23 @@ struct ModelControls: View {
         .accessibilityValue(modelSelectionSummary(catalog: activeModels, selection: selection))
         .anchoredPopup(isPresented: $open, edge: popupEdge, inset: PopoverSurface<EmptyView>.inset) {
             PopoverSurface {
-                ModelPanel(catalog: catalog, selection: selection, resolved: resolved, params: params, loaded: loadedKey == usageKey ? loaded : nil,
-                           reserveAccountUsage: reserveAccountUsage, loadingUsage: loadingUsage,
+                ModelPanel(catalog: catalog, selection: selection, resolved: resolved, params: params, loaded: shownUsage,
+                           openDetails: destination.map { target in { details = target; open = false } },
                            providers: providers, activeProviderId: activeProviderId, remembered: remembered,
                            choose: choose, chooseInProvider: chooseInProvider, retryProvider: retryProvider)
             }
+        }
+        .sheet(item: $details) { destination in
+            UsageDetailsSheet(destination: destination) { target in
+                guard loadedKey == usageKey, loaded?.summary?.details == destination.details,
+                      activeProviderId == nil || activeProviderId == target.profileId else { return }
+                loaded = nil
+                if let usageStoreKey { storedModelUsage.invalidate(scope: usageStoreKey) }
+            }
+        }
+        .onChange(of: usageRevision) { _, _ in loaded = withoutUsageSupplement(usage: loaded) }
+        .onChange(of: summaryEnabled) { _, enabled in
+            if !enabled { loaded = withoutUsageSupplement(usage: loaded) }
         }
         // Directory and quota reads are independent; a slow catalog must not delay current quota.
         .task(id: open ? usageKey : nil) {
@@ -101,24 +130,22 @@ struct ModelControls: View {
             await refresh?()
         }
         // A provider switch writes a new usage read, so the popup's own quota follows it too.
-        .task(id: open ? usageKey : nil) {
-            guard open else { loadingUsage = false; return }
+        .task(id: readKey) {
+            guard open else { return }
             let key = usageKey
-            loadingUsage = true
             // Drop another provider's figures before awaiting the new read; this one's stay until
             // their replacement lands.
             if loadedKey != key {
                 loaded = usageStoreKey.flatMap { storedModelUsage.load(scope: $0) }
                 loadedKey = key
             }
-            guard !Task.isCancelled, let usage else { loadingUsage = false; return }
+            guard usageAvailable, !Task.isCancelled, let usage else { return }
             let snapshot = await usage()
             guard !Task.isCancelled else { return }
             if let snapshot {
                 loaded = snapshot
                 if let usageStoreKey { storedModelUsage.save(scope: usageStoreKey, usage: snapshot) }
             }
-            loadingUsage = false
         }
     }
 }
@@ -142,8 +169,7 @@ struct ModelPanel: View {
     let resolved: ParsedSelection
     let params: [ModelParam_]
     let loaded: NativeBackendUsage?
-    let reserveAccountUsage: Bool
-    let loadingUsage: Bool
+    var openDetails: (() -> Void)?
     var providers: [ProviderModels] = []
     var activeProviderId: String?
     var remembered: [String: String] = [:]
@@ -180,7 +206,9 @@ struct ModelPanel: View {
         return providers.reduce(providers.count) { max($0, $1.models?.count ?? 1) }
     }
     private var accountUsageHeight: CGFloat {
-        reserveAccountUsage || loaded?.account != nil ? ModelAccountUsage.height(account: loaded?.account) : 0
+        let primary = ModelAccountUsage.height(account: loaded?.account)
+        let supplement = !usageSupplement(usage: loaded, creditsValue: ModelUsageCopy.creditsValue).isEmpty || openDetails != nil ? ModelUsageSupplement.rowHeight : 0
+        return primary + supplement
     }
     /// The parameters and quota rows of the provider in force, whether or not they are shown.
     private var activeChrome: CGFloat { (params.isEmpty ? 0 : CGFloat(params.count) * 32 + 17) + (accountUsageHeight > 0 ? accountUsageHeight + 1 : 0) }
@@ -225,8 +253,11 @@ struct ModelPanel: View {
             }
             if accountUsageHeight > 0 && isActiveProvider {
                 PanelRule().frame(height: 1)
-                ModelAccountUsage(account: loaded?.account, loading: loadingUsage)
-                    .frame(height: accountUsageHeight)
+                if let account = loaded?.account {
+                    ModelAccountUsage(account: account)
+                        .frame(height: ModelAccountUsage.height(account: account))
+                }
+                ModelUsageSupplement(usage: loaded, openDetails: openDetails)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -392,23 +423,70 @@ struct ModelPanel: View {
     }
 }
 
+struct ModelUsageSupplement: View {
+    static let rowHeight: CGFloat = Space.xl + Space.xs
+    let usage: NativeBackendUsage?
+    var openDetails: (() -> Void)?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let items = usageSupplement(usage: usage, creditsValue: ModelUsageCopy.creditsValue)
+        if !items.isEmpty || openDetails != nil {
+            Group {
+                if let openDetails {
+                    Button(action: openDetails) { row(items) }
+                        .buttonStyle(HoverRowStyle())
+                        .accessibilityHint("查看详情")
+                } else {
+                    row(items)
+                }
+            }
+            .padding(.horizontal, Space.md - Space.xs)
+        }
+    }
+
+    private func row(_ items: [UsageSupplementItem]) -> some View {
+        HStack(spacing: Space.sm) {
+            if items.isEmpty { Text("查看详情") }
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    Text(verbatim: item.label)
+                    Spacer(minLength: 0)
+                    Text(verbatim: item.value)
+                        .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+                        .monospacedDigit().foregroundStyle(palette.fg2)
+                }
+            }
+        }
+        .font(RiffetFont.caption)
+        .foregroundStyle(palette.fg3)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: Self.rowHeight)
+        .padding(.horizontal, Space.xs)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct ModelAccountUsage: View {
     private static let headerHeight: CGFloat = 18
     private static let rowHeight: CGFloat = 20
     private static let verticalInset: CGFloat = 8
     static func height(account: AccountUsage?) -> CGFloat {
-        if let windows = account?.windows, !windows.isEmpty {
+        guard let account else { return 0 }
+        let windows = account.windows
+        if !windows.isEmpty {
             return headerHeight + Space.xs + CGFloat(windows.count) * rowHeight + CGFloat(max(0, windows.count - 1)) * Space.xxs + verticalInset * 2
         }
+        guard hasAccountQuota(account: account) || planName(account: account) != nil else { return 0 }
         return rowHeight + verticalInset * 2
     }
-    let account: AccountUsage?
-    let loading: Bool
+    let account: AccountUsage
     @Environment(\.palette) private var palette
 
     var body: some View {
         Group {
-            if let account, !account.windows.isEmpty {
+            if !account.windows.isEmpty {
                 let hasZeroWindow = account.windows.contains { $0.usedPercent >= 100 }
                 VStack(alignment: .leading, spacing: Space.xs) {
                     HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
@@ -425,11 +503,10 @@ struct ModelAccountUsage: View {
                             usageWindowView(window).frame(height: Self.rowHeight)
                         }
                     }
-                    .opacity(loading ? 0.6 : 1)
                 }
                 .padding(.horizontal, Space.md)
                 .padding(.vertical, Self.verticalInset)
-            } else if let account, account.limitReached {
+            } else if account.limitReached {
                 HStack(spacing: Space.sm) {
                     Text(verbatim: "Quota left").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg2)
                     Spacer()
@@ -438,29 +515,22 @@ struct ModelAccountUsage: View {
                 .frame(height: Self.rowHeight)
                 .padding(.horizontal, Space.md)
                 .padding(.vertical, Self.verticalInset)
-            } else if let credits = account?.credits, credits.unlimited || credits.balance != nil {
+            } else if let credits = account.credits.flatMap(ModelUsageCopy.creditsValue) {
                 HStack(spacing: Space.sm) {
                     Text(verbatim: "Quota left").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg2)
                     Spacer()
-                    Text(verbatim: credits.unlimited ? "Unlimited credits" : "\(credits.balance!.doubleValue.rounded(.towardZero).formatted(.number.precision(.fractionLength(0)))) credits")
+                    Text(verbatim: "\(credits) credits")
                         .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).monospacedDigit().foregroundStyle(palette.fg2)
                 }
                 .frame(height: Self.rowHeight)
                 .padding(.horizontal, Space.md)
                 .padding(.vertical, Self.verticalInset)
-            } else if let plan = account?.plan, !plan.isEmpty {
-                Text(plan.replacingOccurrences(of: "_", with: " ").capitalized).font(RiffetFont.caption).foregroundStyle(palette.fg3)
+            } else if let plan = planName(account: account) {
+                Text(verbatim: plan).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: Self.rowHeight)
                     .padding(.horizontal, Space.md)
                     .padding(.vertical, Self.verticalInset)
-            } else {
-                HStack(spacing: Space.sm) {
-                    if loading { Spinner(size: .mini) }
-                    Text(verbatim: loading ? "Reading quota…" : "Quota unavailable").font(RiffetFont.text(RiffetTextSize.x2xs)).foregroundStyle(palette.fg4)
-                }
-                .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .center)
-                .padding(.vertical, Self.verticalInset)
             }
         }
     }
@@ -520,6 +590,14 @@ struct ModelStatusTags: View {
 /// Usage figures in the model panel, which reads in English throughout as the web's does (model,
 /// parameter and provider names are English). Worded as the shared layer's `en` table.
 enum ModelUsageCopy {
+    static func creditsValue(_ credits: UsageCredits) -> String? {
+        if credits.unlimited { return "Unlimited" }
+        guard let balance = credits.balance?.doubleValue, balance.isFinite else { return nil }
+        let format = FloatingPointFormatStyle<Double>.number.locale(AppLocale.current).precision(.fractionLength(0...2))
+        if balance > 0, balance < 0.01 { return "<\((0.01).formatted(format))" }
+        return balance.formatted(format)
+    }
+
     private static let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     private static let fractionalISO: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()

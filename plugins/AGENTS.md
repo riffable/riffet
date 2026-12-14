@@ -7,7 +7,7 @@ verify:
 
 ## 职责
 
-内置插件的注册清单与未单独成模块的内置插件：avatars、canvas、trace、translate、channel-feishu；browser 在 `plugins.browser`，cursor、antigravity、grok、code-studio 各有模块文档。
+内置插件的注册清单与未单独成模块的内置插件：avatars、canvas、codex-account、trace、translate、channel-feishu；browser 在 `plugins.browser`，cursor、antigravity、grok、code-studio 各有模块文档。
 
 ## 入口
 
@@ -33,6 +33,7 @@ verify:
 - `channel-feishu` 读回消息时（`plugins/riffet/channel-feishu/read.ts`）：合并转发的子消息（嵌套的转发也在内）只随 `GET /messages/{转发 id}` 铺平返回、不能单独读，其中的文件只能用最外层转发的 id 下载；卡片要带 `card_msg_content_type=user_card_content` 才是原样内容；话题按 `container_id_type=thread` 读，不支持时间范围。
 - `channel-feishu` 的卡片（JSON 2.0，`plugins/riffet/channel-feishu/markdown.ts`）：图片元素只认预设尺寸，自定义的 `"宽px 高px"` 会被静默丢掉，`stretch` 直接报错，不写尺寸时铺满宽度；Markdown 里的 `![](image_key)` 也铺满宽度。`**负担。**后面` 这类加粗紧贴中文标点时不显示为加粗；列表后紧跟的段落会被并进最后一项。
 - `translate` 经 `host.models` 调用辅助模型，不持有密钥。
+- `codex-account` 从 `host.accountUsage` 读取选中提供商的官方额度。重置卡总数以官方总数为准，明细可以只返回一部分。仅在卡片可核对时启用「使用」，保留宿主确认。读取和刷新不得触发兑换。
 
 ## 排障
 

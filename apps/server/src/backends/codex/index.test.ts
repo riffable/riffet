@@ -23,6 +23,7 @@ import { resolveCliExecutable } from '../shared/cli-resolve.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage, NativeDispatchBinding } from '../types.js';
 import type { NativeRuntimeHook, RuntimeContext } from '@riffet/plugin-api';
 import { CodexBackendAdapter } from './index.js';
+import { codexAccountUsage, redeemReset } from './account-usage.js';
 import type { CodexSessionRuntime } from './runtime.js';
 import { CodexSubagents } from './subagents.js';
 import { CodexTurnMetering } from './metering.js';
@@ -5682,16 +5683,60 @@ describe('backend usage', () => {
     await h.adapter.dispose(h.host, h.session.id);
   });
 
+  it('rechecks a reset against the same login and exact card and never retries an uncertain write', async () => {
+    const card = { id: 'test-card', status: 'available', resetType: 'codexRateLimits', expiresAt: null };
+    const first = { ...card, id: 'earlier', expiresAt: 4_000_000_000 };
+    const limits = { accountId: 'test-account', rateLimitResetCredits: { availableCount: 2, credits: [card, first] } };
+    const action = codexAccountUsage(limits).accountAction!;
+    expect(action.ref).toBeTruthy();
+    expect(codexAccountUsage({ ...limits, accountId: undefined }).accountAction).toBeUndefined();
+    expect(codexAccountUsage({ ...limits, rateLimitResetCredits: { availableCount: 2, credits: [first] } }).accountAction).toBeUndefined();
+    const request = vi.fn().mockResolvedValueOnce({ ...limits, accountId: 'other' })
+      .mockResolvedValueOnce({ ...limits, rateLimitResetCredits: { availableCount: 1, credits: [card] } })
+      .mockResolvedValueOnce(limits).mockResolvedValueOnce(limits).mockRejectedValueOnce(new Error('reply lost'));
+    const fake = { request } as unknown as CodexAppServerClient;
+    for (const current of [true, true, false]) expect(await redeemReset(fake, action, () => current)).toBe('changed');
+    expect(request.mock.calls.every(([method]) => method === 'account/rateLimits/read')).toBe(true);
+    expect(await redeemReset(fake, action, () => true)).toBe('unknown');
+    expect(request).toHaveBeenCalledTimes(5);
+    expect(request).toHaveBeenLastCalledWith('account/rateLimitResetCredit/consume', {
+      creditId: first.id, idempotencyKey: expect.any(String),
+    });
+    const retry = codexAccountUsage(limits).accountAction!;
+    expect(retry.ref).not.toBe(action.ref);
+    request.mockResolvedValueOnce(limits).mockResolvedValueOnce({ outcome: 'alreadyRedeemed' });
+    expect(await redeemReset(fake, retry, () => true)).toBe('applied');
+    expect(request.mock.calls[6]).toEqual(request.mock.calls[4]);
+  });
+
   it('reads the Codex account plan, windows and credits', async () => {
     const h = makeHarness();
     await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
     h.transport!.setRateLimits({ rateLimits: {
       planType: 'pro', primary: { usedPercent: 2, windowDurationMins: 10080, resetsAt: 1792297071 }, secondary: null,
       credits: { hasCredits: true, unlimited: false, balance: '62497.7488560000' }, rateLimitReachedType: null, spendControlReached: false,
+    }, accountId: 'private-id', rateLimitsByLimitId: {
+      codex: { primary: { usedPercent: 2 } },
+      other: { limitName: 'Shared', secondary: { usedPercent: 17, windowDurationMins: 300 } },
+    }, rateLimitResetCredits: {
+      availableCount: 3, credits: [{ id: 'private-key', title: 'Reset', status: 'available', grantedAt: 1792297071, expiresAt: null }],
     } });
     const usage = await h.adapter.usage(h.host, h.project, h.profile, h.session);
     expect(usage.account).toEqual({ plan: 'pro', windows: [{ usedPercent: 2, windowMinutes: 10080, resetsAt: new Date(1792297071 * 1000).toISOString() }], credits: { balance: 62497.748856 } });
     expect(usage.models).toEqual({});
+    expect(usage.accountDetails).toMatchObject({
+      groups: [{ id: 'other', name: 'Shared', windows: [{ usedPercent: 17, windowMinutes: 300 }] }],
+      resetCredits: { availableCount: 3, credits: [{ status: 'available', expiresAt: null, title: 'Reset' }] },
+    });
+    expect(JSON.stringify(usage)).not.toContain('private-');
+    h.transport!.setRateLimits({ rateLimits: { credits: { balance: null } }, rateLimitResetCredits: { availableCount: 2, credits: null } });
+    const countOnly = await h.adapter.usage(h.host, h.project, h.profile, h.session);
+    expect(countOnly.accountDetails?.resetCredits).toEqual({ availableCount: 2 });
+    expect(countOnly.account?.credits?.balance).toBeUndefined();
+    h.transport!.setRateLimits(undefined);
+    await expect(h.adapter.usage(h.host, h.project, h.profile, h.session)).rejects.toMatchObject({ code: 'MODEL_USAGE_UNAVAILABLE' });
+    const keyed = { ...h.profile, config: { ...h.profile.config, apiKey: 'test' } };
+    expect((await h.adapter.usage(h.host, h.project, keyed, h.session)).accountDetails).toBeUndefined();
     await h.adapter.dispose(h.host, h.session.id);
   });
 });

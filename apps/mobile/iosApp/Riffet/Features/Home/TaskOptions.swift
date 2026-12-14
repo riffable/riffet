@@ -210,7 +210,11 @@ struct NewTaskModelPicker: View {
     @Environment(\.palette) private var palette
     private var effectiveProfile: String { selectedProfileID ?? profiles.first { $0.isDefault?.boolValue == true }?.id ?? "" }
     private var keys: [String] { profiles.isEmpty ? [""] : profiles.map(\.id) }
-    private var usageScope: ModelUsageScope { ModelUsageScope(server: ObjectIdentifier(workbench), backend: agent, project: projectID, profiles: keys, retry: reader.retries) }
+    private var usageScope: ModelUsageScope {
+        let serverID = workbench.serverOf(projectID)
+        return ModelUsageScope(server: ObjectIdentifier(workbench), linkedServer: serverID, backend: agent, project: projectID,
+                               profiles: keys, retry: reader.retries, availability: usageAvailability(workbench, serverID: serverID))
+    }
     var body: some View {
         RiffetList {
             if reader.loading { Section { ProgressView() } }
@@ -220,6 +224,10 @@ struct NewTaskModelPicker: View {
             ForEach(keys, id: \.self) { key in
                 Section {
                     ModelAccountUsageSummary(account: reader.usage(key)?.account)
+                    ModelUsageSupplement(usage: reader.usage(key), workbench: workbench.serverOf(projectID).isEmpty ? workbench : nil) { target in
+                        guard target.profileId == key, AgentID.wire(target.backendId) == agent else { return }
+                        Task { await reader.refreshUsage(workbench: workbench, scope: usageScope, key: key) }
+                    }
                     if let error = reader.failures[key] { RiffetNotice(kind: .error, message: error, actionTitle: String(localized: "重试", bundle: .riffet), action: { reader.retries += 1 }) }
                     if let catalog = reader.catalogs[key] {
                         if !catalog.available { RiffetNotice(kind: .warning, message: catalog.reason ?? String(localized: "不可用", bundle: .riffet)) }
@@ -239,7 +247,10 @@ struct NewTaskModelPicker: View {
         }.accessibilityIdentifier("newTaskModelList")
             .navigationTitle("模型").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索模型")
-            .task(id: usageScope) { await reader.load(workbench: workbench, agent: agent, projectID: projectID, keys: keys, first: effectiveProfile, scope: usageScope) }
+            .task(id: usageScope) {
+                let scope = usageScope
+                await reader.load(workbench: workbench, agent: agent, projectID: projectID, keys: keys, first: effectiveProfile, scope: scope, serverID: scope.linkedServer)
+            }
     }
 }
 
@@ -281,8 +292,10 @@ struct SessionOptionsView: View {
     }
     private var context: NativeContext? { workbench.selected?.id == session.id ? workbench.context : nil }
     private var usageScope: ModelUsageScope {
-        ModelUsageScope(server: ObjectIdentifier(workbench), backend: current.agentID,
-                        project: current.projectId, profiles: [current.backendProfileId ?? ""], session: current.id)
+        let serverID = workbench.serverOf(current.id)
+        return ModelUsageScope(server: ObjectIdentifier(workbench), linkedServer: serverID, backend: current.agentID,
+                               project: current.projectId, profiles: [current.backendProfileId ?? ""], session: current.id,
+                               availability: usageAvailability(workbench, serverID: serverID))
     }
     private var usage: NativeBackendUsage? { usageRead?.scope == usageScope ? usageRead?.value : nil }
     private var tools: [String] { pendingTools ?? ToolGroups.shared.picks(groups: current.toolGroups) }
@@ -339,6 +352,11 @@ struct SessionOptionsView: View {
                 if focus == .all {
                     if catalog.capabilities.supportsModelSelection {
                         ModelOptions(catalog: catalog.models, selection: current.model ?? catalog.defaultModel, providers: providers(catalog), usage: usage,
+                                     usageWorkbench: remoteSession ? nil : workbench, onUsageChanged: { target in
+                                         let profile = current.backendProfileId ?? catalog.profiles.first { $0.isDefault?.boolValue == true }?.id
+                                         guard target.backendId == current.backendId, target.profileId == profile else { return }
+                                         Task { await loadUsage(usageScope) }
+                                     },
                                      switchTo: { profile, value in change { api in try await api.nativeSwitchProfile(id: session.id, backendProfileId: profile, model: value) } onDone: { Task { await load() } } }) { value in change { api in try await api.nativeSetModel(id: session.id, model: value) } }
                             .disabled(pending || current.archivedAt != nil)
                     } else { Section { Text("此 Agent 不支持在客户端切换模型。").foregroundStyle(palette.fg2) } }
@@ -392,7 +410,7 @@ struct SessionOptionsView: View {
     }
     @MainActor private func loadUsage(_ scope: ModelUsageScope) async {
         usageRead = nil
-        guard focus == .all, let api = workbench.api else { return }
+        guard focus == .all, workbench.list.linkedStatusOf(serverId: scope.linkedServer) != .offline, let api = workbench.api else { return }
         do {
             let value = try await api.agentUsage(agentId: current.agentID, projectId: nil, profileId: nil, sessionId: current.id, global: false)
             try Task.checkCancellation()
@@ -651,6 +669,7 @@ struct ModelUsageScope: Hashable {
     let profiles: [String]
     var session: String? = nil
     var retry = 0
+    var availability = ""
 }
 
 struct ModelAccountUsageSummary: View {
@@ -712,6 +731,59 @@ private func localizedUsageCredits(_ account: AccountUsage) -> String? {
     return String(localized: "\(value) 点", bundle: .riffet)
 }
 
+struct ModelUsageSupplement: View {
+    let usage: NativeBackendUsage?
+    let workbench: Workbench?
+    var onUsageChanged: (AccountUsageInvalidation) -> Void = { _ in }
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let details = usage?.summary?.details
+        let plugin = workbench?.plugins.directory.plugins.first { $0.id == details?.pluginId && $0.enabled }
+        let active = details == nil || workbench?.plugins.directory.loaded != true || plugin != nil
+        let items = active ? usageSupplement(usage: usage, creditsValue: creditsValue) : []
+        Group {
+            if let workbench, workbench.api != nil, !workbench.list.unreachable, let details, let plugin {
+                NavigationLink {
+                    PluginPageScreen(workbench: workbench, plugin: plugin, root: details.path,
+                                     depth: details.path == nil ? 0 : 1, onUsageChanged: onUsageChanged)
+                } label: { row(items) }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .buttonStyle(RiffetRowPressStyle.rounded)
+                .accessibilityHint(String(localized: "查看详情", bundle: .riffet))
+            } else if !items.isEmpty {
+                row(items)
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.groupInset - RiffetMetrics.floatingGap,
+                                  bottom: 0, trailing: RiffetMetrics.groupInset - RiffetMetrics.floatingGap))
+    }
+
+    private func row(_ items: [UsageSupplementItem]) -> some View {
+        HStack(spacing: RiffetMetrics.floatingGap) {
+            if items.isEmpty { Text(String(localized: "查看详情", bundle: .riffet)) }
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .firstTextBaseline, spacing: RiffetMetrics.floatingGap) {
+                    Text(verbatim: item.label)
+                    Spacer(minLength: 0)
+                    Text(verbatim: item.value).riffetFont(.caption, weight: .medium).monospacedDigit().foregroundStyle(palette.fg2)
+                }
+            }
+        }
+        .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+        .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget, alignment: .leading)
+        .padding(.horizontal, RiffetMetrics.floatingGap)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func creditsValue(_ credits: UsageCredits) -> String? {
+        if credits.unlimited { return String(localized: "不限", bundle: .riffet) }
+        guard let balance = credits.balance?.doubleValue, balance.isFinite else { return nil }
+        let format = FloatingPointFormatStyle<Double>.number.locale(AppLocalization.shared.locale).precision(.fractionLength(0...2))
+        return balance > 0 && balance < 0.01 ? "<\((0.01).formatted(format))" : balance.formatted(format)
+    }
+}
+
 /// Exact model IDs and the server's reported quota and load values.
 func modelUsageLabel(_ status: ModelStatus?) -> String? {
     guard let status else { return nil }
@@ -747,14 +819,19 @@ private struct ModelOptions: View {
     /// Non-empty groups the models by provider; `catalog` belongs to the one marked current.
     var providers: [ModelProvider] = []
     var usage: NativeBackendUsage?
+    var usageWorkbench: Workbench?
+    var onUsageChanged: (AccountUsageInvalidation) -> Void
     var switchTo: (String, String) -> Void = { _, _ in }
     let choose: (String) -> Void
     @Environment(\.palette) private var palette
     var body: some View {
         Section("模型") {
-            if providers.isEmpty { ModelAccountUsageSummary(account: usage?.account) }
+            if providers.isEmpty {
+                ModelAccountUsageSummary(account: usage?.account)
+                ModelUsageSupplement(usage: usage, workbench: usageWorkbench, onUsageChanged: onUsageChanged)
+            }
             NavigationLink {
-                ModelSelectionList(catalog: catalog, selection: selection, providers: providers, usage: usage, switchTo: switchTo, choose: choose)
+                ModelSelectionList(catalog: catalog, selection: selection, providers: providers, usage: usage, usageWorkbench: usageWorkbench, onUsageChanged: onUsageChanged, switchTo: switchTo, choose: choose)
             } label: { Text(selection?.isEmpty == false ? modelSelectionSummary(catalog: catalog, selection: selection) : String(localized: "选择模型", bundle: .riffet)).fixedSize(horizontal: false, vertical: true) }
             .disabled(catalog.isEmpty)
             if catalog.isEmpty { Text(String(localized: "没有可用的模型", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3) }
@@ -771,6 +848,8 @@ private struct ModelSelectionList: View {
     let selection: String?
     var providers: [ModelProvider] = []
     var usage: NativeBackendUsage?
+    var usageWorkbench: Workbench?
+    var onUsageChanged: (AccountUsageInvalidation) -> Void
     var switchTo: (String, String) -> Void = { _, _ in }
     let choose: (String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -781,7 +860,10 @@ private struct ModelSelectionList: View {
         RiffetList {
             ForEach(groups) { provider in
                 Section {
-                    if provider.isCurrent { ModelAccountUsageSummary(account: usage?.account) }
+                    if provider.isCurrent {
+                        ModelAccountUsageSummary(account: usage?.account)
+                        ModelUsageSupplement(usage: usage, workbench: usageWorkbench, onUsageChanged: onUsageChanged)
+                    }
                     ProviderModelRows(provider: provider, query: query, selection: selection, usage: provider.isCurrent ? usage : nil, switchTo: switchTo, choose: choose)
                 }
                 header: { if !providers.isEmpty { Text(provider.name) } }

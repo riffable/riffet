@@ -128,6 +128,7 @@ export async function bounded(run: () => void | Promise<void>, ms: number): Prom
 
 /** Shared internal state and callbacks connecting `registry.ts` with `descriptors.ts`, `lifecycle.ts`, and `packages.ts`. */
 export interface RegistryContext {
+  accountUsage(id: string): import('./account-usage.js').AccountUsageBinding | undefined;
   readonly store: PluginStore;
   readonly journal: PluginLogs;
   readonly entries: Map<string, Entry>;

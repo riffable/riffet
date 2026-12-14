@@ -34,10 +34,10 @@ function Context({ usage, compression, close }: QueryProps) {
   </DialogBody>;
 }
 
-function Usage({ session }: QueryProps) {
+function Usage({ session, close }: QueryProps) {
   const profileId = session.backendProfileId ?? session.nativeRuntime?.profileId;
   return <DialogBody>
-    <ProviderUsage target={{ backendId: sessionBackend(session), serverId: serverOfObject(session.id), profileId, sessionId: profileId ? undefined : session.id }} />
+    <ProviderUsage target={{ backendId: sessionBackend(session), serverId: serverOfObject(session.id), profileId, sessionId: profileId ? undefined : session.id }} onOpenDetails={close} />
   </DialogBody>;
 }
 

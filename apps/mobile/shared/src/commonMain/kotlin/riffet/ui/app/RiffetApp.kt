@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +78,8 @@ import riffet.ui.onboarding.OnboardingPage
 import riffet.ui.onboarding.SetupActions
 import riffet.ui.pairing.PairingScreen
 import riffet.ui.platform.RiffetImageAuth
+import riffet.ui.plugins.PluginPageControllers
+import riffet.ui.plugins.mainPage
 import riffet.ui.session.SubagentScreen
 import riffet.ui.settings.AgentRecoverySettings
 import riffet.ui.settings.ExtensionsPage
@@ -247,7 +250,23 @@ fun RiffetApp(
         DisposableEffect(snackbar) { onDispose { snackbar.clear() } }
         val hub = installed?.plugins
         key(store) {
-          CompositionLocalProvider(riffet.ui.agents.LocalPluginHub provides hub) {
+          val usagePageScope = rememberCoroutineScope()
+          CompositionLocalProvider(
+              riffet.ui.agents.LocalPluginHub provides hub,
+              riffet.ui.pickers.LocalOpenUsageDetails provides { details, onChanged ->
+                  if (api != null) navigation.pages.push(RiffetPage.PluginUsage(details, owner = api, onChanged = onChanged))
+              },
+          ) {
+            val usageControllers = remember(hub, usagePageScope) { PluginPageControllers(hub?.server(""), usagePageScope) }
+            LaunchedEffect(usageControllers, navigation.pages) {
+                snapshotFlow {
+                    navigation.pages.entries.mapNotNull { entry ->
+                        (entry.route as? RiffetPage.PluginUsage)?.takeIf { it.owner === api }?.let {
+                            PluginPageControllers.key(it.details.pluginId, it.details.path, it.main)
+                        }
+                    }.toSet()
+                }.collect { usageControllers.retain(it) }
+            }
             val roster = riffet.ui.agents.rememberAgentRosterState(
                 gate = { installed?.tempo?.awaitContent(); installed?.tempo?.work?.checkpoint() },
             ).roster
@@ -482,6 +501,11 @@ fun RiffetApp(
                                         onSettingsSaved = store::applySavedSettings,
                                         onProfilesChanged = store::invalidateBackendCatalog,
                                     )
+                                    is RiffetPage.PluginUsage -> if (page.owner === api) {
+                                        PluginUsagePage(page, navigation, usageControllers, back)
+                                    } else {
+                                        LaunchedEffect(page) { back() }
+                                    }
                                     is RiffetPage.PluginApproval -> riffet.ui.plugins.PluginApprovalPage(page.key, onBack = back, serverId = page.serverId)
                                 }
                                 }
@@ -516,6 +540,45 @@ private fun RefreshOwnerOnResume(owner: OwnerController?, tempo: Tempo?) {
         tempo?.awaitContent()
         tempo?.work?.checkpoint()
         owner.refresh()
+    }
+}
+
+@Composable
+private fun PluginUsagePage(
+    route: RiffetPage.PluginUsage,
+    navigation: RiffetNavigation,
+    controllers: PluginPageControllers,
+    back: () -> Unit,
+) {
+    val server = riffet.ui.agents.rememberPluginServer()
+    val directory by remember(server) {
+        server?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState())
+    }.collectAsState()
+    LaunchedEffect(server) { server?.plugins?.ensureLoaded() }
+    val id = route.details.pluginId
+    val path = route.details.path
+    val plugin = directory.plugins.firstOrNull { it.id == id }
+    fun open(path: String?, depth: Int, main: Boolean = route.main, key: String? = null) {
+        navigation.pages.push(route.copy(details = route.details.copy(path = path), depth = depth, key = key, main = main))
+    }
+    if (route.key != null) {
+        riffet.ui.plugins.PluginValueEditPage(controllers, id, path, route.key, route.main, onBack = back, onDone = back)
+    } else {
+        riffet.ui.plugins.PluginPageScreen(
+            controllers = controllers, plugin = plugin, pluginId = id, path = path, depth = route.depth,
+            main = route.main, onBack = back, onUsageChanged = route.onChanged,
+            links = riffet.ui.plugins.PluginPageLinks(
+                openSubpage = { child, depth -> open(child, depth) },
+                openDetail = { open(null, 0, main = false) },
+                openMain = { plugin?.mainPage?.let { open(it.renderer?.root, 0, main = true) } },
+                mainRoot = plugin?.mainPage?.renderer?.root.takeIf { !route.main },
+                editValue = { at, key -> open(at, route.depth, key = key) },
+                openSession = { navigation.request(it) },
+                sessionTitle = { null },
+                openAgents = { navigation.pages.popToRoot(); navigation.tab = HomeTab.SETTINGS },
+                api = route.owner,
+            ),
+        )
     }
 }
 

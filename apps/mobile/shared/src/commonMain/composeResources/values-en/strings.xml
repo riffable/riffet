@@ -380,4 +380,5 @@
     <string name="tablet_add_server">Add server</string>
     <string name="tablet_server_last_online">Offline · Last online %1$s</string>
     <string name="tablet_this_device">This tablet</string>
+    <string name="pmodel_details">View details</string>
 </resources>

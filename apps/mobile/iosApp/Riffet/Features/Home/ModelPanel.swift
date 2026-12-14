@@ -30,6 +30,8 @@ private struct ModelPanel: View {
     var note: String?
     var caption: String?
     var enabled = true
+    var usageWorkbench: Workbench?
+    var onUsageChanged: (ModelPanelGroup, AccountUsageInvalidation) -> Void = { _, _ in }
     let pick: (ModelPanelGroup, ModelInfo) -> Void
     var parameters: [ModelInfo]?
     var choose: (String) -> Void = { _ in }
@@ -104,6 +106,7 @@ private struct ModelPanel: View {
         } else if let group = shown, !placeholder {
             Section {
                 if let account = group.usage?.account { ModelAccountUsageSummary(account: account) }
+                ModelUsageSupplement(usage: group.usage, workbench: usageWorkbench) { onUsageChanged(group, $0) }
                 if let failure = group.failure {
                     RiffetNotice(kind: .error, message: failure, actionTitle: retry == nil ? nil : String(localized: "重试", bundle: .riffet), action: retry)
                 } else if let unavailable = group.unavailable {
@@ -222,7 +225,7 @@ struct NewTaskModelPanel: View {
     private var fresh: Bool { scope != nil && reader.scope == scope }
     private var selection: String? { draft.model ?? selectedCatalog.flatMap { entry in let model = choice(entry).model; return model.isEmpty ? nil : model } }
     private var scope: ModelUsageScope? {
-        draft.projectID.map { ModelUsageScope(server: ObjectIdentifier(workbench), linkedServer: serverID, backend: agent, project: $0, profiles: keys, retry: reader.retries) }
+        draft.projectID.map { ModelUsageScope(server: ObjectIdentifier(workbench), linkedServer: serverID, backend: agent, project: $0, profiles: keys, retry: reader.retries, availability: usageAvailability(workbench, serverID: serverID)) }
     }
 
     /// A linked server's choice names and draws its Agents by that server.
@@ -234,6 +237,11 @@ struct NewTaskModelPanel: View {
                    groups: groups, selection: selection, loading: loading || reader.loading || !fresh,
                    error: error ?? agentsError, retry: retryRead,
                    note: note, caption: sourceLabel, enabled: (catalog ?? agentEntry)?.available == true,
+                   usageWorkbench: serverID.isEmpty ? workbench : nil,
+                   onUsageChanged: { group, target in
+                       guard target.profileId == group.id, AgentID.wire(target.backendId) == agent, let scope else { return }
+                       Task { await reader.refreshUsage(workbench: workbench, scope: scope, key: group.id) }
+                   },
                    pick: { group, model in
                        guard let picked = (fresh ? reader.catalogs[group.id] : nil) ?? (group.id == effectiveProfile ? catalog : nil) ?? reader.kept(agent, draft.projectID, group.id, serverID: serverID) else { return }
                        let remembered = activeSettings?.defaultsFor(agent: agent)?.profileModels?[group.id]
@@ -279,7 +287,7 @@ struct NewTaskModelPanel: View {
                 ?? (key == effectiveProfile ? catalog : nil)
                 ?? reader.kept(agent, draft.projectID, key, serverID: serverID)
             return ModelPanelGroup(id: key, title: profiles.first { $0.id == key }?.name, models: entry?.models ?? [],
-                                   isCurrent: key == effectiveProfile, usage: (fresh ? reader.usage(key) : nil) ?? reader.keptUsage(agent, draft.projectID, key, serverID: serverID),
+                                   isCurrent: key == effectiveProfile, usage: (fresh ? reader.usage(key) : nil) ?? reader.keptUsage(agent, draft.projectID, key, serverID: serverID, base: workbench.baseURL.absoluteString),
                                    unavailable: entry.flatMap { $0.available ? nil : $0.reason ?? String(localized: "不可用", bundle: .riffet) },
                                    failure: fresh ? reader.failures[key] : nil)
         }
@@ -321,17 +329,26 @@ struct SessionModelPanel: View {
     @State private var loading = true
     @State private var pending = false
     /// The quota last read for this provider, so its line is there from the first frame instead of arriving late.
-    @State private var usage: NativeBackendUsage?
+    @State private var usageRead: (key: String, value: NativeBackendUsage)?
 
     init(workbench: Workbench, session: Session, catalog: NativeBackendCatalogEntry? = nil, more: @escaping () -> AnyView, close: @escaping () -> Void) {
         self.workbench = workbench; self.session = session; self.catalog = catalog; self.more = more; self.close = close
-        _usage = State(initialValue: ModelUsageStore(preferences: createAppPreferences()).load(scope: Self.usageKey(session)))
+        let storedKey = Self.usageKey(session, workbench: workbench)
+        let key = storedKey + "|" + usageAvailability(workbench, serverID: workbench.serverOf(session.id))
+        let stored = ModelUsageStore(preferences: createAppPreferences()).load(scope: storedKey)
+        _usageRead = State(initialValue: stored.map { (key, $0) })
     }
 
     /// Shared with the new-conversation panel: the same provider in the same project.
-    private static func usageKey(_ session: Session) -> String {
-        "\(ProfileCatalogs.agentKey(session.agentID))|\(session.projectId)|\(session.backendProfileId ?? "")"
+    private static func usageKey(_ session: Session, workbench: Workbench) -> String {
+        ProfileCatalogs.storeKey(session.agentID, session.projectId, session.backendProfileId ?? "",
+                                 serverID: workbench.serverOf(session.id), base: workbench.baseURL.absoluteString)
     }
+
+    private var usageKey: String {
+        Self.usageKey(current, workbench: workbench) + "|" + usageAvailability(workbench, serverID: workbench.serverOf(current.id))
+    }
+    private var usage: NativeBackendUsage? { usageRead?.key == usageKey ? usageRead?.value : nil }
 
     private var current: Session { workbench.selected?.id == session.id ? workbench.selected ?? session : workbench.listedSession(session.id) ?? session }
     private var shown: NativeBackendCatalogEntry? { loaded ?? catalog }
@@ -342,6 +359,13 @@ struct SessionModelPanel: View {
         ModelPanel(groups: groups, selection: selection, loading: loading, error: shown == nil ? error : nil, retry: { Task { await load() } },
                    note: note, caption: current.state.isActive && note == nil ? String(localized: "修改将在 Agent 下次空闲时应用。", bundle: .riffet) : nil,
                    enabled: !pending && !archived,
+                   usageWorkbench: workbench.serverOf(current.id).isEmpty ? workbench : nil,
+                   onUsageChanged: { group, target in
+                       guard target.profileId == group.id, AgentID.wire(target.backendId) == current.agentID,
+                             current.backendProfileId == nil || current.backendProfileId == group.id else { return }
+                       ModelUsageStore(preferences: createAppPreferences()).invalidate(scope: Self.usageKey(current, workbench: workbench))
+                       Task { await loadUsage() }
+                   },
                    pick: { group, model in
                        let value = pickedSelection(catalog: group.models, model: model.value, currentSelection: group.isCurrent ? selection : nil, remembered: nil)
                        let id = session.id
@@ -354,7 +378,7 @@ struct SessionModelPanel: View {
                    more: more)
             .accessibilityElement(children: .contain).accessibilityIdentifier("sessionModelPanel")
             .task { await load() }
-            .task(id: current.backendProfileId) { await loadUsage() }
+            .task(id: usageKey) { await loadUsage() }
     }
 
     private var note: String? {
@@ -391,12 +415,17 @@ struct SessionModelPanel: View {
     }
 
     @MainActor private func loadUsage() async {
-        guard let api = workbench.api else { return }
+        let key = usageKey
+        let storeKey = Self.usageKey(current, workbench: workbench)
+        let store = ModelUsageStore(preferences: createAppPreferences())
+        usageRead = store.load(scope: storeKey).map { (key, $0) }
+        guard workbench.list.linkedStatusOf(serverId: workbench.serverOf(current.id)) != .offline, let api = workbench.api else { return }
         do {
             let value = try await api.agentUsage(agentId: current.agentID, projectId: nil, profileId: nil, sessionId: current.id, global: false)
             try Task.checkCancellation()
-            usage = value
-            ModelUsageStore(preferences: createAppPreferences()).save(scope: Self.usageKey(current), usage: value)
+            guard key == usageKey else { return }
+            usageRead = (key, value)
+            store.save(scope: storeKey, usage: value)
         } catch { /* Unknown quota does not prevent choosing a model. */ }
     }
 
@@ -440,9 +469,9 @@ struct SessionModelPanel: View {
     /// The quota this device last read for a provider, looked up once: shown with a kept list in the
     /// same frame, before the reading task has seeded this scope's figures.
     @ObservationIgnored private var keptUsages: [String: NativeBackendUsage?] = [:]
-    func keptUsage(_ agent: String, _ projectID: String?, _ key: String, serverID: String = "") -> NativeBackendUsage? {
+    func keptUsage(_ agent: String, _ projectID: String?, _ key: String, serverID: String, base: String) -> NativeBackendUsage? {
         guard let projectID else { return nil }
-        let storeKey = Self.storeKey(agent, projectID, key, serverID: serverID)
+        let storeKey = Self.storeKey(agent, projectID, key, serverID: serverID, base: base)
         if let known = keptUsages[storeKey] { return known }
         let value = usageStore.load(scope: storeKey)
         keptUsages[storeKey] = value
@@ -451,8 +480,10 @@ struct SessionModelPanel: View {
 
     /// How an Agent is written in the keys this device stored: a built-in by its Kotlin name, as before plugin Agents.
     static func agentKey(_ agent: String) -> String { AgentID.builtin(agent)?.name ?? agent }
-    static func storeKey(_ agent: String, _ projectID: String, _ key: String, serverID: String = "") -> String {
-        serverID.isEmpty ? "\(agentKey(agent))|\(projectID)|\(key)" : "\(serverID)|\(agentKey(agent))|\(projectID)|\(key)"
+    static func storeKey(_ agent: String, _ projectID: String, _ key: String, serverID: String = "", base: String? = nil) -> String {
+        let scope = "\(agentKey(agent))|\(projectID)|\(key)"
+        if let base { return "\(base)|\(serverID)|\(scope)" }
+        return serverID.isEmpty ? scope : "\(serverID)|\(scope)"
     }
     func kept(_ agent: String, _ projectID: String?, _ key: String, serverID: String = "") -> NativeBackendCatalogEntry? {
         guard let projectID else { return nil }
@@ -464,7 +495,7 @@ struct SessionModelPanel: View {
         loading = true; failures = [:]; catalogs = [:]
         self.scope = scope
         defer { if !Task.isCancelled { loading = false } }
-        seedUsage(agent: agent, projectID: projectID, keys: keys, scope: scope, serverID: serverID)
+        seedUsage(agent: agent, projectID: projectID, keys: keys, scope: scope, serverID: serverID, base: workbench.baseURL.absoluteString)
         guard let api = workbench.apiForServer(serverID) else { for key in keys { failures[key] = String(localized: "未连接服务器", bundle: .riffet) }; return }
         let ordered = keys.contains(first) ? [first] + keys.filter { $0 != first } : keys
         await withTaskGroup(of: (String, Result<NativeBackendCatalogEntry, Error>).self) { group in
@@ -495,15 +526,24 @@ struct SessionModelPanel: View {
         await loadUsage(workbench: workbench, agent: agent, projectID: projectID, keys: ordered, scope: scope, serverID: serverID)
     }
 
-    private func seedUsage(agent: String, projectID: String, keys: [String], scope: ModelUsageScope, serverID: String = "") {
+    private func seedUsage(agent: String, projectID: String, keys: [String], scope: ModelUsageScope, serverID: String, base: String) {
         guard usages?.scope != scope else { return }
-        usages = (scope, Dictionary(uniqueKeysWithValues: keys.compactMap { key in usageStore.load(scope: Self.storeKey(agent, projectID, key, serverID: serverID)).map { (key, $0) } }))
+        usages = (scope, Dictionary(uniqueKeysWithValues: keys.compactMap { key in usageStore.load(scope: Self.storeKey(agent, projectID, key, serverID: serverID, base: base)).map { (key, $0) } }))
+    }
+
+    func refreshUsage(workbench: Workbench, scope: ModelUsageScope, key: String) async {
+        guard usages?.scope == scope else { return }
+        let storedKey = Self.storeKey(scope.backend, scope.project, key, serverID: scope.linkedServer, base: workbench.baseURL.absoluteString)
+        usageStore.invalidate(scope: storedKey)
+        keptUsages.removeValue(forKey: storedKey)
+        usages?.values[key] = withoutUsageSupplement(usage: usages?.values[key])
+        await loadUsage(workbench: workbench, agent: scope.backend, projectID: scope.project, keys: [key], scope: scope, serverID: scope.linkedServer)
     }
 
     private func loadUsage(workbench: Workbench, agent: String, projectID: String, keys: [String], scope: ModelUsageScope, serverID: String = "") async {
-        func storeKey(_ key: String) -> String { Self.storeKey(agent, projectID, key, serverID: serverID) }
-        seedUsage(agent: agent, projectID: projectID, keys: keys, scope: scope, serverID: serverID)
-        guard let api = workbench.apiForServer(serverID) else { return }
+        func storeKey(_ key: String) -> String { Self.storeKey(agent, projectID, key, serverID: serverID, base: workbench.baseURL.absoluteString) }
+        seedUsage(agent: agent, projectID: projectID, keys: keys, scope: scope, serverID: serverID, base: workbench.baseURL.absoluteString)
+        guard workbench.list.linkedStatusOf(serverId: serverID) != .offline, let api = workbench.apiForServer(serverID) else { return }
         await withTaskGroup(of: (String, NativeBackendUsage?).self) { group in
             for key in keys {
                 group.addTask {
@@ -516,8 +556,14 @@ struct SessionModelPanel: View {
                 guard let value else { continue }
                 usages?.values[key] = value
                 usageStore.save(scope: storeKey(key), usage: value)
-                keptUsages[storeKey(key)] = value
+                keptUsages[storeKey(key)] = withoutUsageSupplement(usage: value)
             }
         }
     }
+}
+
+@MainActor
+func usageAvailability(_ workbench: Workbench, serverID: String) -> String {
+    if !serverID.isEmpty { return workbench.list.linkedStatusOf(serverId: serverID)?.name ?? "" }
+    return "\(workbench.list.unreachable)|\(workbench.list.backendRevision)|" + workbench.plugins.directory.plugins.filter(\.enabled).map(\.id).joined(separator: "|")
 }

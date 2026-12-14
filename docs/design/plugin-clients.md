@@ -14,7 +14,7 @@
 | 外观资源（`appearance`） | 完整 | 字体、背景 | 配色、字体、背景、图标包 | 部分 |
 | 辅助模型（`modelUses`）、工具组（`agentTools`） | 完整 | 完整 | 完整 | 完整 |
 | 插件审批（`/api/plugin-approvals`） | 收件箱 | 无 | 无 | 只有推送 |
-| 插件页（`page`） | 全部条目种类与子页 | 6 种基础条目，按 M 类冻结 | 请求接口已有，不绘制 | 同 Android |
+| 插件页（`page`） | 全部条目种类与子页 | 6 种基础条目、额度条、链接与子页 | 全部条目种类与子页 | 同 Android |
 | 声明式视图（`renderer`） | `list` `form` `detail` `tasks` `page` | `list` `form` `detail` `tasks`，只在 `sidebar` | 无 | 无 |
 | 命令（`commands`） | 命令面板、快捷键、`message`、`selection` | `message` | 无 | 无 |
 | 代码视图（网页入口） | iframe 隔离视图与内置应用内模块 | 侧栏的隔离视图（`WKWebView`） | 无 | 无 |

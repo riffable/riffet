@@ -1,7 +1,8 @@
+import type { AccountActionResult, AccountUsageSnapshot } from '@riffet/plugin-api';
 import { catalogEntry } from '../../../../packages/contracts/src/index.js';
 import { createHash } from 'node:crypto';
 import type {
-  GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
+  AccountUsageSummary, GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
   NativeBackendProfileSettings, NativeBackendProfilesResponse, NativeModelApiProtocol, NativeModelSource, NativeProfileContinuation, NativeSlashCatalog, NativeSlashItem, Project, Session,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
@@ -18,7 +19,7 @@ import { cliVersionReport } from './shared/cli-version.js';
 import { noteCliVersion } from '../compat-signals.js';
 import { backendIdOf } from '../session-identity.js';
 import { publicScopeOf } from '../session-audience.js';
-import { withDriverGateway, type NativeBackendAvailability, type NativeBackendDriver, type NativeBackendHost, type NativeBackendProfileConfig, type NativeBackendTraits, type NativePrewarmRequest, type NativePrewarmResult } from './types.js';
+import { withDriverGateway, type BackendUsageReading, type NativeBackendAvailability, type NativeBackendDriver, type NativeBackendHost, type NativeBackendProfileConfig, type NativeBackendTraits, type NativePrewarmRequest, type NativePrewarmResult } from './types.js';
 
 const MODEL_LIST_FRESH_MS = 5 * 60_000;
 const MAX_MODEL_LISTINGS = 64;
@@ -151,6 +152,10 @@ export function profileDefaultModel(driver: NativeBackendDriver, profile: Native
   return raw ? driver.normalizeModel?.(raw, profile) ?? raw : undefined;
 }
 
+function driverUsageKey(profile: NativeBackendProfileConfig, project?: Project): string {
+  return createHash('sha256').update(JSON.stringify([profile.backendId, profile.id, profile.config, project?.cwd ?? null])).digest('hex');
+}
+
 export interface BackendCatalogOptions {
   defaultProfileId?: (backendId: NativeBackendId) => string | undefined;
   profiles?: {
@@ -170,7 +175,13 @@ export class BackendCatalog {
   private readonly slashListings = new FreshCache<NativeSlashItem[]>(SLASH_LIST_FRESH_MS, MAX_MODEL_LISTINGS);
   /** What a launch loads per backend, profile and directory (`loadedExtensions`); a probe can start a CLI, so a read is kept for a while. */
   private readonly loadedListings = new Map<string, { at: number; value?: LoadedExtensions; request?: Promise<LoadedExtensions> }>();
-  private readonly usageReads = new Map<string, { freshUntil: number; value?: NativeBackendUsage; request?: Promise<NativeBackendUsage | undefined> }>();
+  private readonly usageReads = new Map<string, {
+    freshUntil: number;
+    account?: { backendId: NativeBackendId; profileId: string };
+    acting?: boolean;
+    value?: BackendUsageReading;
+    request?: Promise<BackendUsageReading | undefined>;
+  }>();
   private readonly availability = new Map<string, AvailabilityEntry>();
   private readonly availabilityProbes = new Map<string, Promise<AvailabilityEntry>>();
 
@@ -691,13 +702,75 @@ export class BackendCatalog {
     return listed.filter((item): item is NativeProfileContinuation => item !== undefined);
   }
 
+  /** A live session may keep its launch credentials. A new account read must use the saved ones. */
+  invalidateAccountUsage(backendId: NativeBackendId, profileId: string): void {
+    for (const [key, read] of this.usageReads) {
+      if (read.account?.backendId === backendId && read.account.profileId === profileId) this.usageReads.delete(key);
+    }
+  }
+
+  /** Only the bound core driver decides which of its profiles use the signed-in account. */
+  accountTargets(backendId: NativeBackendId): Array<{ id: string; name: string }> {
+    const driver = this.registry.get(backendId);
+    if (!driver?.accountUsageProfile || !this.registry.isCore(backendId)) return [];
+    return this.profiles(driver).filter(profile => driver.accountUsageProfile!(profile) && !usageRoute(driver, profile)?.source)
+      .map(({ id, name }) => ({ id, name }));
+  }
+
+  async accountUsage(backendId: NativeBackendId, id: string, refresh = false): Promise<AccountUsageSnapshot> {
+    if (!this.accountTargets(backendId).some(target => target.id === id)) {
+      throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'This account is unavailable', 404);
+    }
+    const result = await this.readUsage(backendId, undefined, id, undefined, { refresh, wait: true });
+    if (!result?.details) throw new AppError('MODEL_USAGE_UNAVAILABLE', 'Account usage is unavailable', 502);
+    return structuredClone({ usage: result.usage, details: result.details, actionRef: result.actionRef });
+  }
+
+  /** Claim the displayed action before any await. Replacement or eviction revokes the pending check. */
+  async runAccountAction(backendId: NativeBackendId, id: string, ref: string, signal: AbortSignal): Promise<AccountActionResult> {
+    const driver = this.registry.require(backendId);
+    const profile = this.profiles(driver).find(item => item.id === id);
+    if (!profile || !this.registry.isCore(backendId) || !driver.runAccountAction ||
+        !driver.accountUsageProfile?.(profile) || usageRoute(driver, profile)?.source) return 'changed';
+    const key = driverUsageKey(profile);
+    const entry = this.usageReads.get(key);
+    const action = entry?.value?.accountAction;
+    if (!entry || entry.acting || entry.request || !action || action.ref !== ref || signal.aborted ||
+        entry.freshUntil - USAGE_FRESH_MS + USAGE_STALE_MS <= Date.now()) return 'changed';
+    // Profiles can share a login. Claim the same benefit only once across those profiles.
+    const matches = (read: typeof entry) => read.value?.accountAction?.fingerprint === action.fingerprint;
+    for (const read of this.usageReads.values()) if (read.acting && matches(read)) return 'changed';
+    entry.acting = true;
+    const current = () => !signal.aborted && this.usageReads.get(key) === entry;
+    try { return await driver.runAccountAction(profile, action, current); }
+    catch { return 'unknown'; }
+    finally {
+      // The page read after the button must fetch the provider's authoritative result.
+      for (const [otherKey, read] of this.usageReads) {
+        if (read === entry || matches(read)) this.usageReads.delete(otherKey);
+      }
+    }
+  }
+
+  async usage(backendId: string, project: Project | undefined, profileId?: string, session?: Session, options: {
+    refresh?: boolean; wait?: boolean;
+    summarize?: (backendId: NativeBackendId, profileId: string, snapshot: AccountUsageSnapshot) => AccountUsageSummary | undefined;
+  } = {}): Promise<NativeBackendUsage | undefined> {
+    const result = await this.readUsage(backendId, project, profileId, session, options);
+    if (!result) return;
+    const { usage, details } = result;
+    // Re-evaluate the current activation on cache hits too. Only public fields leave the catalog.
+    const summary = details && options.summarize?.(result.backendId, result.profileId, { usage, details });
+    return summary ? { ...usage, summary } : usage;
+  }
+
   /**
    * Account quota and per-model load for one backend profile, from its selected model source or
    * its CLI. A named source never inherits the CLI login's quota. Reused for a short while; profiles
    * pointing to the same model source with the same address and key share one cached read.
    * Clients with their own last reading can wait for revalidation once the fresh period ends.
    */
-  async usage(backendId: string, project: Project | undefined, profileId?: string, session?: Session, options: { refresh?: boolean; wait?: boolean } = {}): Promise<NativeBackendUsage | undefined> {
+  private async readUsage(backendId: string, project: Project | undefined, profileId: string | undefined, session: Session | undefined, options: { refresh?: boolean; wait?: boolean }) {
     if (!isNativeBackendId(backendId)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
     const driver = this.registry.require(backendId);
     const profiles = this.profiles(driver);
@@ -709,6 +782,9 @@ export class BackendCatalog {
     const route = usageRoute(driver, profile);
     if (!route) return undefined;
     const { source } = route;
+    // Account-wide reads use the current saved login, not a live session retaining a previous profile.
+    const account = !source && driver.accountUsageProfile?.(profile) && this.registry.isCore(backendId);
+    const usageProject = account ? undefined : project;
     const key = source
       ? createHash('sha256').update(JSON.stringify([
         'source',
@@ -716,27 +792,42 @@ export class BackendCatalog {
         typeof profile.config.apiEndpoint === 'string' ? profile.config.apiEndpoint.trim() : '',
         typeof profile.config.apiKey === 'string' ? profile.config.apiKey.trim() : '',
       ])).digest('hex')
-      : createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config, project?.cwd ?? null])).digest('hex');
+      : driverUsageKey(profile, usageProject);
+    const projectUsage = (reading: BackendUsageReading | undefined) => {
+      if (!reading) return;
+      const usage: NativeBackendUsage = { ...(reading.account ? { account: reading.account } : {}), models: reading.models, fetchedAt: reading.fetchedAt };
+      return { backendId: driver.id, profileId: profile.id, usage, details: account ? reading.accountDetails : undefined,
+        actionRef: account && !read?.acting ? reading.accountAction?.ref : undefined };
+    };
     let read = this.usageReads.get(key);
+    if (read?.acting) {
+      if (options.refresh) throw new AppError('ACCOUNT_ACTION_PENDING', 'Account action in progress', 409);
+      return projectUsage(read.value);
+    }
     const refresh = options.refresh === true;
-    if (!refresh && read?.value && read.freshUntil > Date.now()) return read.value;
+    if (!refresh && read?.value && read.freshUntil > Date.now()) return projectUsage(read.value);
     const stale = !refresh && !options.wait && read?.value && read.freshUntil - USAGE_FRESH_MS + USAGE_STALE_MS > Date.now() ? read.value : undefined;
     if (!read) {
-      read = { freshUntil: 0 };
+      read = { freshUntil: 0, ...(account ? { account: { backendId, profileId: profile.id } } : {}) };
       this.usageReads.set(key, read);
       if (this.usageReads.size > MAX_MODEL_LISTINGS) this.usageReads.delete(this.usageReads.keys().next().value!);
     }
     const entry = read;
-    entry.request ??= (source ? sourceUsage(source, profile) : driver.usage!(this.host, project, profile, session))
-      .then(value => { entry.value = value; entry.freshUntil = value ? Date.now() + USAGE_FRESH_MS : 0; return value; })
+    entry.request ??= (source ? sourceUsage(source, profile) : driver.usage!(this.host, usageProject, profile, account ? undefined : session))
+      .then(value => {
+        if (account && this.usageReads.get(key) !== entry) throw new AppError('NATIVE_PROFILE_CHANGED', 'Account changed during refresh', 409);
+        entry.value = value;
+        entry.freshUntil = value ? Date.now() + USAGE_FRESH_MS : 0;
+        return value;
+      })
       .catch(error => {
         if (error instanceof AppError && error.statusCode < 500) throw error;
         const raw = error instanceof Error ? error.message : 'Could not read usage';
         throw new AppError('MODEL_USAGE_UNAVAILABLE', safeBackendReason(raw, profile), error instanceof AppError && error.statusCode >= 500 ? error.statusCode : 502);
       })
       .finally(() => { entry.request = undefined; });
-    if (stale) { entry.request.catch(() => undefined); return stale; }
-    return await entry.request;
+    if (stale) { entry.request.catch(() => undefined); return projectUsage(stale); }
+    return projectUsage(await entry.request);
   }
 
   /**

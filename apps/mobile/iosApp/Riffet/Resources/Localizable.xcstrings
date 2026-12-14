@@ -1422,6 +1422,16 @@
         }
       }
     },
+    "查看详情" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View details"
+          }
+        }
+      }
+    },
     "查看引用时的记录": {
       "localizations": {
         "en": {

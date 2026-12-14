@@ -1,6 +1,7 @@
 package riffet.ui.settings.providers
 
 import androidx.compose.runtime.*
+import kotlinx.coroutines.ensureActive
 import riffet.ui.design.GroupRow
 import riffet.ui.design.Spinner
 import org.jetbrains.compose.resources.stringResource
@@ -73,22 +74,37 @@ internal fun ProviderQuota(controller: SettingsController, backend: NativeBacken
     val isLogin = profile.modelSource == null && profile.apiEndpoint.isNullOrBlank()
     val active = isLogin || profile.modelSource in available
     val canRead = hasSourceUsage || isLogin || backend == NativeBackendId.TRAEX
+    val server = riffet.ui.agents.rememberPluginServer()
+    val directory by remember(server) { server?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsState()
+    val enabledPlugins = directory.plugins.filter { it.enabled }.map { it.id }
+    val openDetails = riffet.ui.pickers.LocalOpenUsageDetails.current
+    LaunchedEffect(server) { server?.plugins?.ensureLoaded() }
     var usage by remember(controller, backend, profile) { mutableStateOf<NativeBackendUsage?>(null) }
     var error by remember(controller, backend, profile) { mutableStateOf(false) }
     var loading by remember(controller, backend, profile) { mutableStateOf(false) }
     var retry by remember { mutableStateOf(0) }
-    LaunchedEffect(controller, backend, profile, dirty, canRead, active, retry) {
-        if (dirty && !isLogin) { usage = null; error = false }
+    LaunchedEffect(controller, backend, profile, dirty, canRead, active, retry, enabledPlugins) {
+        usage = riffet.ui.pickers.withoutUsageSupplement(usage)
+        if (dirty) { usage = null; error = false }
         if (dirty || !canRead || !active) { loading = false; return@LaunchedEffect }
         loading = true
-        controller.usage(backend, profile.id).onSuccess { usage = it; error = false }.onFailure { error = true }
+        val result = controller.usage(backend, profile.id)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        result.onSuccess { usage = it; error = false }.onFailure { error = true }
         loading = false
     }
     if (!canRead) return
     val summary = usage?.account?.let { riffet.ui.pickers.accountSummary(it) }
-    if (!hasSourceUsage && !error && summary.isNullOrBlank()) return
+    val details = usage?.summary?.details
+    val pluginEnabled = details == null || !directory.loaded || details.pluginId in enabledPlugins
+    val supplemental = usage?.takeIf { pluginEnabled && it.summary != null }
+    val showDetails: (() -> Unit)? = if (details != null && details.pluginId in enabledPlugins && openDetails != null && !dirty) {
+        { openDetails(details) { target -> if (target.backendId == backend && target.profileId == profile.id) retry++ } }
+    } else null
+    if (!hasSourceUsage && !error && summary.isNullOrBlank() && supplemental == null) return
     SettingsGroup(stringResource(Res.string.prov_quota)) {
         GroupRow(title = summary?.takeIf { it.isNotBlank() } ?: "—", trailing = { if (loading) Spinner() })
+        riffet.ui.pickers.AccountUsageSupplement(supplemental, showDetails, settings = true)
         if (!active) SettingsFootnote(stringResource(Res.string.prov_unavailable))
         else if (error) SettingsFootnote(stringResource(Res.string.prov_quota_failed))
         SettingsActionRow(stringResource(if (error) Res.string.settings_retry else Res.string.prov_refresh_quota), enabled = !dirty && active && !loading, onClick = { retry++ })

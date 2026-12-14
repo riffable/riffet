@@ -781,11 +781,16 @@ struct SessionModelControls: View {
             }
             if let catalog, catalog.capabilities.supportsModelSelection {
                 ModelControls(catalog: catalog.models, selection: session.model, usage: quickChat ? nil : {
-                    try? await workbench.host.api?.agentUsage(agentId: session.agentID, projectId: nil, profileId: nil, sessionId: session.id, global: false)
-                }, reserveAccountUsage: !quickChat && session.agentID == "codex", loading: loading, providers: providers, activeProviderId: session.backendProfileId, chooseInProvider: { provider, value in
+                    guard let api = workbench.accountUsageAPI else { return nil }
+                    let next = try? await api.agentUsage(agentId: session.agentID, projectId: nil, profileId: nil, sessionId: session.id, global: false)
+                    return workbench.accountUsageAPI === api ? next : nil
+                }, usageDetailsWorkbench: workbench.isRemoteSession(session) ? nil : workbench,
+                   usageRevision: workbench.backendRevision,
+                   usageAvailable: workbench.objectServers[session.id].map { workbench.linkedStatus[$0] != .offline } ?? !workbench.list.unreachable,
+                   loading: loading, providers: providers, activeProviderId: session.backendProfileId, chooseInProvider: { provider, value in
                     Task { await workbench.switchProfile(provider, model: value, for: session.id) }
-                }, scope: "\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(workbench.catalogs.connectionRevision)",
-                   usageStoreKey: "\(workbench.baseURL.absoluteString)|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")",
+                }, scope: "\(workbench.objectServers[session.id] ?? "")|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(workbench.catalogs.connectionRevision)",
+                   usageStoreKey: "\(workbench.baseURL.absoluteString)|\(workbench.objectServers[session.id] ?? "")|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")",
                    remembered: workbench.settings?.defaultsFor(agent: session.agentID)?.profileModels ?? [:], refresh: refresh) { value in
                     Task { await workbench.setModel(value, for: session.id) }
                 }

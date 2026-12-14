@@ -1100,7 +1100,10 @@ private fun HomeContent(
                         remembered = config.rememberedModels,
                         groups = config.providerGroups(),
                         activeProfileId = config.profileId,
-                        usageScopeKey = "$activeServerId|${config.agent}|${target?.id.orEmpty()}|${config.profileId ?: ""}",
+                        usageScopeKey = "${api?.baseUrl}|$activeServerId|${config.agent}|${target?.id.orEmpty()}|${config.profileId.orEmpty()}",
+                        usageServerId = activeServerId,
+                        usageAvailable = serverUnavailableReason == null,
+                        usageRevision = list.backendRevision,
                         onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection); config.rememberPick(store::applySavedSettings) },
                         onRetryGroup = { profileId -> config.retryProviderCatalog(target?.id, profileId) },
                         agents = agents,
@@ -1295,7 +1298,7 @@ internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, setting
             remembered = config.rememberedModels,
             groups = config.providerGroups(),
             activeProfileId = config.profileId,
-            usageScopeKey = "${config.agent}|$projectId|${config.profileId ?: ""}",
+            usageScopeKey = "${config.usageServerKey()}|${config.agent}|$projectId|${config.profileId.orEmpty()}",
             onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection) },
             onRetryGroup = { profileId -> config.retryProviderCatalog(projectId, profileId) },
             agents = agents,
@@ -1632,6 +1635,8 @@ internal class HomeConfig(
             }
         }
     }
+
+    fun usageServerKey(): String = serverApi()?.baseUrl.orEmpty()
 
     /** Reads quota and load for the backend and profile this composer is on, or null without an API. */
     fun usageLoader(projectId: String?): (suspend () -> riffet.contracts.NativeBackendUsage)? {

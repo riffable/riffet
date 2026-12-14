@@ -111,7 +111,12 @@ export interface PluginPage {
 }
 
 /** `GET /api/integrations/:id/page?locale=`, and the answer to a change. `message` is the plugin's word on what a button did. */
-export interface PluginPageResponse { page: PluginPage; message?: string }
+export interface PluginPageResponse {
+  page: PluginPage;
+  message?: string;
+  /** A successful refresh on this server replaced the provider's cached reading. */
+  usageInvalidation?: { backendId: import('./agent-ids.js').NativeBackendId; profileId: string };
+}
 
 /** `POST /api/integrations/:id/page`: one change, `set` or `run`. A list is sent whole. `null` clears the setting. */
 export interface PluginPageChange {

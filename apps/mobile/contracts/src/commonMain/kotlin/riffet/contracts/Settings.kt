@@ -2,8 +2,13 @@ package riffet.contracts
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonTransformingSerializer
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -122,7 +127,38 @@ data class NativeBackendUsage(
     val account: AccountUsage? = null,
     val models: Map<String, ModelStatus> = emptyMap(),
     val fetchedAt: String? = null,
+    val summary: AccountUsageSummary? = null,
 )
+
+@Serializable
+data class AccountUsageSummary(
+    @Serializable(with = AccountUsageSummaryItemsSerializer::class)
+    val items: List<AccountUsageSummaryItem> = emptyList(),
+    val details: AccountUsageDetails? = null,
+)
+
+/** Future items can introduce fields that have different types, even when their names match. */
+private object AccountUsageSummaryItemsSerializer :
+    JsonTransformingSerializer<List<AccountUsageSummaryItem>>(ListSerializer(AccountUsageSummaryItem.serializer())) {
+    override fun transformDeserialize(element: JsonElement): JsonElement = JsonArray(
+        (element as? JsonArray).orEmpty().filter { item ->
+            val kind = ((item as? JsonObject)?.get("kind") as? JsonPrimitive)?.contentOrNull
+            kind == "credits" || kind == "count"
+        },
+    )
+}
+@Serializable
+data class AccountUsageSummaryItem(
+    val kind: String,
+    val label: Map<String, String>? = null,
+    val count: Long? = null,
+)
+
+@Serializable
+data class AccountUsageDetails(val pluginId: String, val path: String? = null)
+
+@Serializable
+data class AccountUsageInvalidation(val backendId: NativeBackendId, val profileId: String)
 
 @Serializable
 data class NativeBackendOption(

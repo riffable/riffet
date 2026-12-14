@@ -2607,10 +2607,6 @@ msgstr ""
 msgid "刷新页面"
 msgstr ""
 
-#: src/app/settings/ProviderUsage.tsx
-msgid "刷新额度"
-msgstr ""
-
 #: src/app/design/patterns/KeyboardChapter.tsx
 msgid "前一个命令已占用"
 msgstr ""
@@ -9860,6 +9856,10 @@ msgstr ""
 
 #: src/app/design/mac/TypeChapter.tsx
 msgid "调用处只写角色，不写字号。界面、次要、侧栏三档读自 interface-styles.ts，其余各端相同。"
+msgstr ""
+
+#: src/app/design/surfaces/NewSessionChapter.tsx
+msgid "账号额度"
 msgstr ""
 
 #: src/app/design/surfaces/CouncilChapter.tsx

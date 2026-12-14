@@ -421,10 +421,18 @@ data class PluginPageDeclaration(val title: Map<String, String>? = null)
  * skipped, so a newer server cannot break the page.
  */
 @Serializable
-data class PluginPageResponse(val page: PluginPage = PluginPage(), val message: String? = null)
+data class PluginPageResponse(
+    val page: PluginPage = PluginPage(),
+    val message: String? = null,
+    val usageInvalidation: riffet.contracts.AccountUsageInvalidation? = null,
+)
 
 @Serializable
-data class PluginPage(val sections: List<PluginPageSection> = emptyList(), val refreshMs: Int? = null, val title: String? = null)
+data class PluginPage(val sections: List<PluginPageSection> = emptyList(), val refreshMs: Int? = null, val title: String? = null) {
+    fun offers(button: PluginPageButton): Boolean = !button.disabled && sections.any { section ->
+        section.items.any { item -> button in item.buttons || item.options.any { !it.disabled && it.button == button } }
+    }
+}
 
 @Serializable
 data class PluginPageSection(val id: String, val title: String? = null, val footer: String? = null, val items: List<PluginPageItem> = emptyList())
