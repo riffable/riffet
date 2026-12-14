@@ -5,36 +5,40 @@ import RiffetKit
 struct ConnectionSettingsView: View {
     let workbench: Workbench?
     @Environment(AppModel.self) private var model
-    @Environment(\.palette) private var palette
     @State private var pairing = false
     @State private var pairingTarget: PairedServer?
     var body: some View {
-        RiffetForm {
-            PairedServersSection(model: model) { server in
-                pairingTarget = server
-                pairing = true
-            }
-            // An action and a way to the next page: each its own card (mobile.md §2.4).
-            Section {
-                RiffetActionRow(verbatim: String(localized: "配对新服务器", bundle: .riffet), enabled: !model.connectionBusy) { pairingTarget = nil; pairing = true }
-            }
+        Group {
             if let workbench {
-                Section {
-                    NavigationLink { PairDeviceView(workbench: workbench) } label: { SettingsRowLabel(title: String(localized: "配对新设备", bundle: .riffet)) }
-                }
+                DevicesView(workbench: workbench, connectionSections: AnyView(serverSections))
+                    .id(ObjectIdentifier(workbench))
+            } else {
+                RiffetList { serverSections }
             }
-            if let error = model.error { RiffetNotice.section(.error, error) }
         }
         .navigationTitle(String(localized: "服务器与设备", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .task { await model.refreshPairedServers() }
         .sheet(isPresented: $pairing) {
             NavigationStack {
-                PairingView(model: model, initialServer: pairingTarget).toolbar {
+                PairingView(model: model, initialServer: pairingTarget, initialAddress: pairingTarget == nil ? "" : nil).toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { pairing = false }.disabled(model.connectionBusy)
                     }
                 }
             }.interactiveDismissDisabled(model.connectionBusy)
+        }
+    }
+
+    private var serverSections: some View {
+        Group {
+            PairedServersSection(model: model, onAdd: { pairingTarget = nil; pairing = true }) { server in
+                pairingTarget = server
+                pairing = true
+            }
+            if let workbench {
+                LinkedServersSection(workbench: workbench)
+            }
+            if let error = model.error { RiffetNotice.section(.error, error) }
         }
     }
 }
@@ -89,6 +93,7 @@ private struct RenameServerAlert: ViewModifier {
 struct PairedServersSection: View {
     let model: AppModel
     var connects = false
+    var onAdd: (() -> Void)? = nil
     let onPair: (PairedServer) -> Void
     @Environment(\.palette) private var palette
     @State private var forgetting: PairedServer?
@@ -135,20 +140,24 @@ struct PairedServersSection: View {
                         Button("忘记服务器", systemImage: "trash", role: .destructive) { forgetting = server }
                     }
             }
+            if let onAdd {
+                RiffetActionRow(verbatim: String(localized: "配对新服务器", bundle: .riffet), enabled: !model.connectionBusy, action: onAdd)
+            }
         } header: { RiffetSectionTitle(String(localized: "已配对服务器", bundle: .riffet)) } footer: { Text("仅保存在这台设备") }
         .forgetServerDialog(model, target: $forgetting)
         .renameServerSheet(model, target: $renaming)
     }
 
     private func row(_ server: PairedServer) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: RiffetMetrics.groupGap) {
+            SettingsIcon(symbol: "server.rack")
             VStack(alignment: .leading, spacing: 4) {
-                Text(server.displayName).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                Text(model.pairedServerName(server)).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
                 Text(server.baseUrl).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
             }
             Spacer(minLength: 0)
             if model.switchingOrigin == server.origin { ProgressView() }
-            else if model.isCurrent(server) { Text("当前").riffetFont(.body).foregroundStyle(palette.fg3) }
+            else if model.isCurrent(server) { Text("当前", bundle: .riffet).riffetFont(.body).foregroundStyle(palette.fg3) }
             else if let failure = model.serverFailures[server.origin] { Text(failure).riffetFont(.caption).foregroundStyle(palette.fg3) }
         }
         .frame(minHeight: RiffetMetrics.rowMinHeight)
@@ -185,9 +194,60 @@ private struct ServerDetailView: View {
             }
         }
         .disabled(model.connectionBusy)
-        .navigationTitle(server?.displayName ?? "").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(server.map { model.pairedServerName($0) } ?? "").navigationBarTitleDisplayMode(.inline)
         .onChange(of: server == nil) { _, gone in if gone { dismiss() } }
         .forgetServerDialog(model, target: $forgetting)
         .renameServerSheet(model, target: $renaming)
+    }
+}
+
+extension AppModel {
+    func pairedServerName(_ server: PairedServer) -> String {
+        if isCurrent(server), let workbench, let name = HomeServersKt.selfServerName(list: workbench.list) { return name }
+        return server.displayName
+    }
+}
+
+extension Workbench {
+    var linkedServers: [ServerInfo] { list.servers.filter { !$0.isSelf } }
+
+    func linkedServerOnline(_ server: ServerInfo) -> Bool {
+        ToolGroups.shared.isServerOnline(server: server, linkedStatus: list.linkedStatus)
+    }
+
+    func linkedServerStatus(_ server: ServerInfo) -> String {
+        if !linkedServerOnline(server) { return String(localized: "离线", bundle: .riffet) }
+        if !server.compatible { return String(localized: "版本不兼容", bundle: .riffet) }
+        if list.linkedStatus[server.id] == .loading { return String(localized: "同步中", bundle: .riffet) }
+        if !server.outbound { return String(localized: "未允许本机操作", bundle: .riffet) }
+        return String(localized: "在线", bundle: .riffet)
+    }
+}
+
+private struct LinkedServersSection: View {
+    let workbench: Workbench
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let servers = workbench.linkedServers
+        if !servers.isEmpty {
+            Section {
+                ForEach(servers, id: \.id) { server in
+                    HStack(spacing: RiffetMetrics.groupGap) {
+                        SettingsIcon(symbol: "link")
+                        VStack(alignment: .leading, spacing: RiffetMetrics.terminalInset / 2) {
+                            Text(server.name).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                            if let note = server.note ?? server.alias, !note.isEmpty, note != server.name {
+                                Text(note).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        Text(workbench.linkedServerStatus(server))
+                            .riffetFont(.caption).foregroundStyle(palette.fg3)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } header: { RiffetSectionTitle(String(localized: "互联服务器", bundle: .riffet)) }
+        }
     }
 }

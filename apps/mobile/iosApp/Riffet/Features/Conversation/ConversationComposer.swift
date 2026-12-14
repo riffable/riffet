@@ -13,6 +13,14 @@ struct ConversationComposer: View {
     var onOptionsClosed: () -> Void = {}
     /// Incremented by the page to put the cursor in the input (after quoting a message).
     var focusRequest = 0
+    /// True while a model/mode/config switch or startup is settling: keeps drafting open, holds Send.
+    var configSwitching = false
+    /// Incremented by the page to open the model panel (e.g. from `/model`).
+    var openModelPanelTrigger = 0
+    /// Intercepts workbench-local `/` commands. Returns true if handled.
+    var onWorkbenchCommand: ((String, String) -> Bool)? = nil
+    /// Auto-opens the session terminal when a terminal-output `/` command is submitted.
+    var onOpenTerminal: (() -> Void)? = nil
     /// The `/` or `@` token being typed; the page docks its menu above this composer.
     @Binding var menu: ComposerMenuToken?
     let slash: NativeSlashCatalog?
@@ -40,7 +48,12 @@ struct ConversationComposer: View {
     private var quickChat: Bool { session.agentID == AgentID.chat }
     private var busy: Bool { workbench.sendState.sending || workbench.sendState.interrupting }
     private var submission: SlashSubmission { slashSubmission(text: draft.text, catalog: slash, capabilities: catalog?.capabilities) }
-    private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() && submission == .message }
+    private var canSteerNow: Bool {
+        (workbench.control?.activeTurn?.canSteer ?? true) && !configSwitching && workbench.status?.profilePending?.boolValue != true
+    }
+    private var wantsSteer: Bool { workbench.store.prefersSteerWhileRunning() && submission == .message }
+    private var defaultSendSteers: Bool { wantsSteer && canSteerNow }
+    private var steerUnavailable: Bool { wantsSteer && !canSteerNow && workbench.control?.activeTurn != nil }
     private var sendLabel: String { defaultSendSteers ? String(localized: "补充到当前任务", bundle: .riffet) : workbench.working ? String(localized: "加入发送队列", bundle: .riffet) : String(localized: "发送消息", bundle: .riffet) }
     private var modelName: String { NativeConfigurationSummary.shortModel(catalog: catalog, selection: session.model) }
     /// How full the context window is, once the agent has reported it for this session.
@@ -48,11 +61,8 @@ struct ConversationComposer: View {
         guard workbench.selected?.id == session.id, let context = workbench.context, context.size > 0, context.used >= 0 else { return nil }
         return Double(context.used) / Double(context.size)
     }
-    private var acceptsMessages: Bool {
-        workbench.serverBadge(for: session.id)?.offline != true &&
-            (catalog?.capabilities.requiresLiveTerminal?.boolValue != true ||
-                nativeConversationLive(session: session, status: workbench.status, requiresLiveTerminal: true))
-    }
+    /// Durable sends auto-resume sleeping runtimes on the server; only an offline linked server blocks sending.
+    private var acceptsMessages: Bool { workbench.serverBadge(for: session.id)?.offline != true }
     private var hasContent: Bool { !draft.text.isEmpty || !draft.attachments.isEmpty || !draft.references.isEmpty || !draft.pendingFiles.isEmpty }
     /// Focused or holding a draft the card grows its footer; otherwise it stays one line.
     private var expanded: Bool { focused || voice.hasContent(hasContent) || handsFree || padLayout.isTablet || modelPanel }
@@ -118,6 +128,9 @@ struct ConversationComposer: View {
         .onChange(of: focusRequest) { _, _ in
             voice.setMode(false)
             Task { focused = true }
+        }
+        .onChange(of: openModelPanelTrigger) { _, count in
+            if count > 0 { focused = false; modelPanel = true }
         }
         .onChange(of: scenePhase) { _, phase in
             voice.scenePhaseChanged(phase)
@@ -210,7 +223,7 @@ struct ConversationComposer: View {
     static let barHeight: CGFloat = RiffetMetrics.sendButton + 2 * sendEdge
     private static let toolWidth: CGFloat = 40
     private static let glyphSize: CGFloat = 20
-    private var canSend: Bool { acceptsMessages && draft.canSend && !draft.uploading && !busy && !voice.dictating }
+    private var canSend: Bool { acceptsMessages && !configSwitching && draft.canSend && !draft.uploading && !busy && !voice.dictating }
     private var tools: some View {
         HStack(spacing: 0) {
             plusMenu
@@ -281,6 +294,17 @@ struct ConversationComposer: View {
     }
     @ViewBuilder private var feedback: some View {
         if let error = draft.error ?? workbench.sendState.error { RiffetNotice(kind: .error, message: error, boxed: true) }
+        if steerUnavailable && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && acceptsMessages && !configSwitching {
+            HStack(spacing: RiffetMetrics.floatingGap) {
+                Text("当前步骤暂不支持中途补充", bundle: .riffet).riffetFont(.caption).foregroundStyle(palette.fg2).lineLimit(1)
+                Spacer(minLength: 4)
+                Button { send(interrupt: false, enqueue: true) } label: {
+                    Text("加入队列", bundle: .riffet).riffetFont(.caption, weight: .medium).foregroundStyle(palette.accent)
+                }.buttonStyle(.plain)
+            }
+            .padding(.horizontal, RiffetMetrics.groupInset).padding(.vertical, RiffetMetrics.floatingGap)
+            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius, style: .continuous))
+        }
         // Uncertain delivery clears with the receipt.
     }
     @ViewBuilder private var attachmentChips: some View {
@@ -316,14 +340,28 @@ struct ConversationComposer: View {
         draft.attachmentReceiver(workbench: workbench, projectID: session.projectId)
     }
     private func send(interrupt: Bool, enqueue: Bool = false) {
-        guard acceptsMessages else { return }
+        guard acceptsMessages, !configSwitching else { return }
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !enqueue, trimmed.hasPrefix("/"), let onWorkbenchCommand {
+            let body = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+            let split = body.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+            let cmd = split.first.map { String($0).lowercased() } ?? ""
+            let arg = split.count > 1 ? String(split[1]).trimmingCharacters(in: .whitespaces) : ""
+            if !cmd.isEmpty, onWorkbenchCommand(cmd, arg) {
+                draft.error = nil
+                draft.text = ""
+                draft.save()
+                focused = false; expandedEditor = false
+                return
+            }
+        }
         let action = submission
         guard action != .reject else {
             draft.error = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "")
             return
         }
         draft.error = nil
-        let queue = enqueue || (!interrupt && action != .message)
+        let queue = enqueue || steerUnavailable || (!interrupt && action != .message)
         let text = draft.text, attachments = draft.attachments, references = draft.references, revision = draft.textRevision
         draft.save()
         let mentioned = draft.liveMentions()
@@ -332,6 +370,7 @@ struct ConversationComposer: View {
             if draft.text.isEmpty && draft.attachments.isEmpty && draft.references.isEmpty && draft.pendingFiles.isEmpty {
                 focused = false; expandedEditor = false
             }
+            if action == .terminal { onOpenTerminal?() }
             onSent()
         }
         Task {

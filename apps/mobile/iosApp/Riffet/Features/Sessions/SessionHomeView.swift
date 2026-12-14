@@ -59,7 +59,8 @@ struct SessionHomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     private static let topID = "tasks.top"
     private var preferenceKey: String { "riffet.ios.\(workbench.baseURL.absoluteString).home." }
-    private var list: SessionListState { workbench.homeList }
+    private var presentation: SessionListPresentation { workbench.homeListPresentation }
+    private var list: SessionListState { presentation.list }
 
     init(workbench: Workbench, scrollToTop: Int = 0, openSessionID: String? = nil, onOpen: RouteAction, sidebar: Bool = false) {
         self.workbench = workbench
@@ -110,14 +111,10 @@ struct SessionHomeView: View {
     private var sessions: [Session] {
         let projects = list.projects
         let liveProjectMap = resolvedProjectMap(projects, showArchived: false)
-        let allProjectMap = resolvedProjectMap(projects, showArchived: true)
-        let activeProjectMap = filter == .archived ? allProjectMap : liveProjectMap
-        let names = Dictionary(projects.map { project -> (String, String) in
-            if let originName = activeProjectMap[project.id]?.name, originName != project.name {
-                return (project.id, "\(project.name) \(originName)")
-            }
-            return (project.id, project.name)
-        }, uniquingKeysWith: { first, _ in first })
+        let activeProjectMap = filter == .archived ? resolvedProjectMap(projects, showArchived: true) : liveProjectMap
+        let names = presentation.projectNames
+        let selectedProject = scopedProject
+        let projectlessScope = selectedProject?.system == "task-workspace"
         // Quick chats have no project to scope by: 快速对话 lists the live ones, and 已归档 without a
         // project scope adds the archived ones; every other filter leaves them out.
         let chats = chatProject?.id
@@ -127,15 +124,21 @@ struct SessionHomeView: View {
         let selfServerID = list.selfServerId
         let objectServers = list.objectServers
         let needle = trimmedQuery
-        return listedSessions(order.sorted(list)).filter {
-            ($0.id == openSessionID || activeScope == .all || HomeServersKt.inServerScope(session: $0, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers)) &&
-            ($0.projectId == chats ? withChats : filter != .quickChat) &&
-            (($0.archivedAt != nil || liveProjectMap[$0.projectId] == nil) == (filter == .archived)) &&
-            (scope == nil || activeProjectMap[$0.projectId]?.id == scope || $0.projectId == scope || ($0.projectId == chats && filter == .quickChat)) &&
-            (filter != .running || $0.state.isActive) && (filter != .waiting || $0.state == .waiting) &&
-            (filter != .unread || $0.id == openSessionID || SidebarModelKt.isDoneUnseen(session: $0)) &&
-            (tag == nil || $0.tags.contains(tag!)) &&
-            (needle.isEmpty || "\($0.title) \(names[$0.projectId] ?? "") \($0.tags.joined(separator: " "))".localizedCaseInsensitiveContains(needle))
+        return listedSessions(order.sorted(list)).filter { session in
+            let owner = activeProjectMap[session.projectId]
+            let matchesScope = scope == nil || owner?.id == scope || session.projectId == scope ||
+                (projectlessScope && owner?.system == "task-workspace") || (session.projectId == chats && filter == .quickChat)
+            guard (session.id == openSessionID || activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers)),
+                  (session.projectId == chats ? withChats : filter != .quickChat),
+                  (session.archivedAt != nil || liveProjectMap[session.projectId] == nil) == (filter == .archived), matchesScope,
+                  filter != .running || session.state.isActive,
+                  filter != .waiting || session.state == .waiting,
+                  filter != .unread || session.id == openSessionID || SidebarModelKt.isDoneUnseen(session: session),
+                  tag.map({ session.tags.contains($0) }) ?? true else { return false }
+            if needle.isEmpty { return true }
+            let projectName = names[session.projectId] ?? ""
+            let originName = owner?.id == session.projectId ? "" : owner?.name ?? ""
+            return "\(session.title) \(projectName) \(originName) \(session.tags.joined(separator: " "))".localizedCaseInsensitiveContains(needle)
         }
     }
     /// The 项目 scope's projects with what their listed sessions add up to: the list's own groups (Android
@@ -170,16 +173,17 @@ struct SessionHomeView: View {
     private var chatProject: Project? { list.projects.first { $0.isQuickChat && $0.archivedAt == nil } }
     private var scopedProject: Project? {
         guard let scope else { return nil }
-        return list.projects.first { $0.id == scope }
+        return list.projects.first { $0.id == scope } ?? scopeEntries.first { $0.id == scope }?.project
     }
     /// 快速对话 only when the server keeps quick chats.
     private var filters: [HomeFilter] { HomeFilter.allCases.filter { $0 != .quickChat || chatProject != nil } }
     private var scopeIsUnavailable: Bool {
-        guard let scope else { return false }
+        guard scope != nil else { return false }
         let state = list
         // A missing project in the device copy or a failed read is not an authoritative removal.
         guard state.loaded, !state.loading, state.cachedAt == nil, state.error == nil else { return false }
-        return !list.projects.contains { $0.id == scope && $0.archivedAt == nil && $0.isTaskTarget }
+        guard let project = scopedProject else { return true }
+        return project.archivedAt != nil || (!project.isTaskTarget && project.system != "task-workspace")
     }
     private var availableTags: [String] { Set(listedSessions(list.sessions).flatMap(\.tags)).sorted() }
     /// Catching up, the server not known to be gone (docs/MOBILE.md「连接状态」).
@@ -195,8 +199,24 @@ struct SessionHomeView: View {
         return AppModel.connectionMessage(error)
     }
 
+    private var defaultContent: SessionListContent? {
+        let snapshot = presentation
+        guard snapshot.locale == L10n.shared.locale, trimmedQuery.isEmpty, filter == .all, scope == nil, tag == nil,
+              effectiveServerScope == (peerServers.isEmpty ? .all : .relevant) else { return nil }
+        if grouping == .time {
+            let midnight = TimelineClockKt.localDayStart(epochMillis: Int64(Date.now.timeIntervalSince1970 * 1_000))
+            guard snapshot.defaultTimeDayStart == midnight else { return nil }
+        }
+        // The iPad keeps its open row during a scope change, even if it lives on a peer outside the default scope.
+        if let openSessionID, let opened = snapshot.sessionById(sessionId: openSessionID),
+           !peerServers.isEmpty, !HomeServersKt.inServerScope(session: opened, scope: .relevant, peerId: nil,
+                                                            selfServerId: list.selfServerId, objectServers: list.objectServers) { return nil }
+        return grouping == .project ? snapshot.defaultProjectContent : snapshot.defaultTimeContent
+    }
+
     @ViewBuilder private var sessionList: some View {
-        let visible = sessions
+        let items = listItems()
+        let workItems = presentation.workItemsById
         ScrollViewReader { proxy in
             List {
                 if !sidebar {
@@ -206,7 +226,7 @@ struct SessionHomeView: View {
                 // One ForEach over headers and sessions. List runs its content closure for every item on
                 // each pass, so the closure only picks the row's frame; what a row shows is worked out in
                 // `SessionRowLabel`, for the rows on screen (ios-performance.md §2.4).
-                ForEach(listItems(visible)) { item in
+                ForEach(items) { item in
                     switch item {
                     case let .header(_, title, count, first): groupHeader(title, count: count, first: first)
                     case let .project(project, count, collapsed, unreadCount, first):
@@ -220,12 +240,12 @@ struct SessionHomeView: View {
                         )
                     case let .session(session, underProject):
                         // Under a project's own heading the second line names the Agent instead (Android `SessionList`).
-                        SessionRow(session: session, workbench: workbench, openSessionID: openSessionID, showsProject: scope == nil && !underProject, actions: rowActions, sidebar: sidebar)
+                        sessionRow(session, underProject: underProject, workItem: session.workItemId.flatMap { workItems[$0] })
                     case let .approval(approval):
                         PluginApprovalRow(entry: approval) { rowActions.open(.approval(approval.serverId, approval.approval.key)) }
                     }
                 }
-                if visible.isEmpty && shownApprovals.isEmpty {
+                if items.isEmpty {
                     Group {
                         if list.loading && !list.loaded {
                             ProgressView()
@@ -257,6 +277,14 @@ struct SessionHomeView: View {
             if phase != .active { workbench.setHomeListScrolling(false, owner: ObjectIdentifier(rowActions)) }
         }
     }
+    private func sessionRow(_ session: Session, underProject: Bool, workItem: WorkItemSummary?) -> some View {
+        // When waiting or failure takes precedence in the row's label, VoiceOver can still read the task state.
+        let priorityStatus = session.state == .waiting || (session.state == .failed && session.id != openSessionID && SidebarModelKt.isDoneUnseen(session: session))
+        return SessionRow(session: session, workbench: workbench, openSessionID: openSessionID,
+                          showsProject: scope == nil && !underProject, actions: rowActions, sidebar: sidebar)
+            .accessibilityValue(priorityStatus ? workItem.map { TaskStatusIcon.label($0.status) } ?? "" : "")
+    }
+
     /// 项目 ▾ opens the project sheet; with a project picked it shows its name, highlighted.
     private var projectChip: some View {
         let picked = scopedProject
@@ -502,22 +530,48 @@ struct SessionHomeView: View {
     }
     /// The list's rows in order: what needs the reader, then what is still working, lead; a pinned
     /// session that is running shows among the running ones and returns to 置顶 when it settles.
-    private func listItems(_ visible: [Session]) -> [HomeListItem] {
-        let waiting = visible.filter { $0.state == .waiting }
-        let running = visible.filter { $0.state != .waiting && $0.state.isActive }
-        let settled = visible.filter { $0.state != .waiting && !$0.state.isActive }
-        let pinned = settled.filter { $0.pinnedAt != nil }
-        let recent = settled.filter { $0.pinnedAt == nil }
+    private func listItems() -> [HomeListItem] {
         var items: [HomeListItem] = []
-        items.reserveCapacity(visible.count + 8)
         func group(_ key: String, _ title: String, _ sessions: [Session], leading: [HomeListItem] = []) {
             guard !sessions.isEmpty || !leading.isEmpty else { return }
             items.append(.header("group." + key, title, count: sessions.count + leading.count, first: items.isEmpty))
             items.append(contentsOf: leading + sessions.map { .session($0, underProject: false) })
         }
-        group("waiting", String(localized: "待处理", bundle: .riffet), waiting, leading: shownApprovals.map(HomeListItem.approval))
-        group("running", String(localized: "正在运行", bundle: .riffet), running)
-        group("pinned", String(localized: "置顶", bundle: .riffet), pinned)
+        func priorityGroups(waiting: [Session], running: [Session], pinned: [Session]) {
+            group("waiting", String(localized: "待处理", bundle: .riffet), waiting, leading: shownApprovals.map(HomeListItem.approval))
+            group("running", String(localized: "正在运行", bundle: .riffet), running)
+            group("pinned", String(localized: "置顶", bundle: .riffet), pinned)
+        }
+        func projectGroup(_ project: Project, sessions: [Session], unreadCount: Int) {
+            guard !sessions.isEmpty else { return }
+            let collapsed = trimmedQuery.isEmpty ? collapsedProjects.contains(project.id) : filterCollapsed.contains(project.id)
+            items.append(.project(project, count: sessions.count, collapsed: collapsed, unreadCount: unreadCount, first: items.isEmpty))
+            if !collapsed { items.append(contentsOf: sessions.map { .session($0, underProject: true) }) }
+        }
+
+        if let projected = defaultContent {
+            let waitingCount = projected.live.prefix { $0.state == .waiting }.count
+            priorityGroups(waiting: Array(projected.live.prefix(waitingCount)), running: Array(projected.live.dropFirst(waitingCount)), pinned: projected.pinned)
+            let snapshot = presentation
+            let summaries = snapshot.defaultProjectSummaries
+            let open = openSessionID.flatMap { snapshot.sessionById(sessionId: $0) }
+            for entry in projected.groups where !entry.sessions.isEmpty {
+                let unreadCount = summaries[entry.project.id]?.unreadCount ?? 0
+                let openIsUnread = unreadCount > 0 && (open.map { SidebarModelKt.isDoneUnseen(session: $0) } ?? false) &&
+                    entry.sessions.contains { $0.id == openSessionID }
+                projectGroup(entry.project, sessions: entry.sessions, unreadCount: Int(unreadCount) - (openIsUnread ? 1 : 0))
+            }
+            for bucket in projected.buckets { group("time." + bucket.label, bucket.label, bucket.sessions) }
+            return items
+        }
+
+        let visible = sessions
+        items.reserveCapacity(visible.count)
+        let settled = visible.filter { !$0.state.isActive }
+        priorityGroups(waiting: visible.filter { $0.state == .waiting },
+                       running: visible.filter { $0.state != .waiting && $0.state.isActive },
+                       pinned: settled.filter { $0.pinnedAt != nil })
+        let recent = settled.filter { $0.pinnedAt == nil }
         if grouping == .project && scope == nil {
             let projectMap = resolvedProjectMap(list.projects, showArchived: filter == .archived)
             let projectOrder = Dictionary(list.projects.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
@@ -565,20 +619,9 @@ struct SessionHomeView: View {
                 if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
                 return lhs.orderIndex < rhs.orderIndex
             }
-            let searching = !trimmedQuery.isEmpty
             for entry in sortedGroups {
-                let collapsed = searching ? filterCollapsed.contains(entry.project.id) : collapsedProjects.contains(entry.project.id)
-                // Waiting and running sessions are already lifted into their own top sections, so collapsed
-                // project groups can only hide unread settled sessions.
                 let unreadCount = entry.sessions.count { $0.id != openSessionID && SidebarModelKt.isDoneUnseen(session: $0) }
-                items.append(.project(
-                    entry.project,
-                    count: entry.sessions.count,
-                    collapsed: collapsed,
-                    unreadCount: unreadCount,
-                    first: items.isEmpty
-                ))
-                if !collapsed { items.append(contentsOf: entry.sessions.map { .session($0, underProject: true) }) }
+                projectGroup(entry.project, sessions: entry.sessions, unreadCount: unreadCount)
             }
             group("unknown", String(localized: "其他会话", bundle: .riffet), unknown)
         } else {

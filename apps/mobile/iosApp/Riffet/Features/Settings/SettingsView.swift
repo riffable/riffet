@@ -68,7 +68,6 @@ struct SettingsView: View {
     /// Read here so the row shows the tab just chosen on its page.
     @AppStorage(RootTab.launchKey) private var launchRaw = RootTab.newTask.rawValue
     @State private var language = AppLanguage.current
-    @State private var deviceCount: Int?
     @State private var exporting = false
     @State var exportError: String?
     @State private var logFile: SettingsLogFile?
@@ -83,19 +82,16 @@ struct SettingsView: View {
             await RiffetNotifications.shared.refreshAuthorization()
             await model.refreshPairedServers()
             await workbench?.refreshOwner()
-            if let devices = try? await workbench?.api?.devices() { deviceCount = devices.count }
         }
     }
 
     /// A phone's settings page covers the tab bar; a wide window keeps its tabs in reach, as 任务 does.
     var pushHidesTabs: Bool { !(widthClass == .regular && heightClass == .regular) }
 
-    /// The connected server as a person reads it: the name given on this phone, else the server's own name, else its
-    /// address (mobile.md §2.4: a name, not an address).
+    /// The current server's reported name, with the paired record available before its list arrives.
     var coverServer: String {
         let paired = model.pairedServers.first(where: model.isCurrent)
-        if let name = paired?.name, !name.isEmpty { return name }
-        return serverName ?? paired?.displayName ?? String(localized: "未连接", bundle: .riffet)
+        return paired.map { model.pairedServerName($0) } ?? serverName ?? String(localized: "未连接", bundle: .riffet)
     }
 
     @ViewBuilder func row(_ entry: SettingsEntry) -> some View {
@@ -200,7 +196,6 @@ struct SettingsView: View {
                 SettingsEntry(title: String(localized: "服务器与设备", bundle: .riffet), icon: "link", value: workbench == nil ? nil : coverServer,
                               identifier: "connection", aliases: [String(localized: "连接与配对", bundle: .riffet), String(localized: "连接与访问", bundle: .riffet)],
                               kind: .link { AnyView(ConnectionSettingsView(workbench: workbench)) }),
-                server(String(localized: "已授权设备", bundle: .riffet), "iphone", value: deviceCount.map(String.init)) { AnyView(DevicesView(workbench: $0)) },
                 server(String(localized: "服务状态", bundle: .riffet), "gauge.with.dots.needle.33percent", identifier: "serviceStatus",
                        aliases: [String(localized: "服务器状态", bundle: .riffet)]) { AnyView(ServiceStatusView(workbench: $0)) },
             ]),

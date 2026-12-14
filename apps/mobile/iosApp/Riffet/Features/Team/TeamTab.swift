@@ -58,7 +58,7 @@ struct TeamTab: View {
 
     @ViewBuilder private var phone: some View {
         let _ = derived.update(workbench)
-        let members = derived.members
+        let members = workbench.listPresentation.sortedTeamMembers
         let resolved = resolve(members)
         Group {
             if let member = resolved {
@@ -93,7 +93,8 @@ struct TeamTab: View {
         let topicLine: TeamTopicLine? = member.continuous ? nil : TeamTopicLine(
             label: shown.flatMap { workbench.listedSession($0)?.shownTitle }.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "新话题", bundle: .riffet),
             pickable: !topics.isEmpty || shown != nil)
-        let barState = TeamBarState(current: member, members: members, waiting: derived.othersWaiting(member.id), topic: topicLine)
+        let othersWaiting = workbench.listPresentation.teamMemberRowStates.contains { $0.key != member.id && $0.value.mark == .waiting }
+        let barState = TeamBarState(current: member, members: members, waiting: othersWaiting, topic: topicLine)
         let title = bar.view(workbench)
         return Group {
             if let shown {
@@ -165,7 +166,7 @@ struct TeamTab: View {
 
     /// The conversation [owner]'s composer just started; dropped when the tab has moved on to another member since.
     private func begin(_ id: String, owner: String) {
-        guard resolve(derived.members)?.id == owner else { return }
+        guard resolve(workbench.listPresentation.sortedTeamMembers)?.id == owner else { return }
         topic = TeamTopicState(owner: owner, picked: id, started: id)
     }
 
@@ -229,37 +230,27 @@ struct TeamRootTarget: Equatable {
     @ObservationIgnored var openMember: (String) -> Void = { _ in }
 }
 
-/// The team as the tab reads it, worked out once per list and saved order rather than on every pass
-/// (ios-performance.md §2.1): the members in order and this server's conversations, then per member as asked.
+/// The tab's conversation cache, updated once per list and read for the open member.
 @MainActor private final class TeamDerived {
-    private struct Key: Equatable {
-        let list: HeldIdentity
-        let order: [String]?
-    }
-    private var key: Key?
+    private var key: HeldIdentity?
     private var projects: [Project] = []
-    private var servers: [String: String] = [:]
-    private(set) var members: [AgentMember] = []
     /// This server's conversations: a linked server's are under its own members, whose ids can be the same.
     private(set) var sessions: [Session] = []
     private var topicsByMember: [String: [Session]] = [:]
     private var mainByMember: [String: Session] = [:]
     private var withoutMain: Set<String> = []
-    private var waiting: Set<String>?
 
     func update(_ workbench: Workbench) {
         let list = workbench.list
-        let key = Key(list: HeldIdentity(list), order: workbench.settings?.teamMemberOrder)
+        let key = HeldIdentity(list)
         guard key != self.key else { return }
         self.key = key
         projects = list.projects
-        members = sortTeamMembers(members: list.teamMembers ?? [], order: key.order)
-        servers = list.objectServers
+        let servers = list.objectServers
         sessions = servers.isEmpty ? list.sessions : list.sessions.filter { servers[$0.id] == nil }
         topicsByMember = [:]
         mainByMember = [:]
         withoutMain = []
-        waiting = nil
     }
 
     func topics(_ member: AgentMember) -> [Session] {
@@ -275,15 +266,6 @@ struct TeamRootTarget: Equatable {
         let main = memberMain(member: member, projects: projects, sessions: sessions)
         if let main { mainByMember[member.id] = main } else { withoutMain.insert(member.id) }
         return main
-    }
-
-    /// A member other than the current one has a conversation waiting on the reader (the stack's dot).
-    func othersWaiting(_ currentID: String) -> Bool {
-        let waiting = self.waiting ?? Set(members.filter {
-            memberRowState(member: $0, projects: projects, sessions: sessions, members: members, objectServers: servers).mark == .waiting
-        }.map(\.id))
-        self.waiting = waiting
-        return waiting.contains { $0 != currentID }
     }
 }
 

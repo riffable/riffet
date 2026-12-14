@@ -86,7 +86,7 @@ struct ConversationTool: View {
         }
         return HStack(spacing: 8) {
             if tool.opensSubagent {
-                let route = ConversationSubagentRoute(sessionID: item.event.sessionId, projectID: projectID, toolCallID: tool.id,
+                let route = ConversationSubagentRoute(sessionID: item.event.sessionId, projectID: projectID, toolCallID: item.subagent?.lane ?? tool.id,
                                                       title: tool.title, parentItems: parentItems)
                 if let openInlineSubagent {
                     Button { openInlineSubagent(route) } label: {
@@ -594,11 +594,14 @@ struct ConversationSubagentPage: View {
     let parentItems: [any TimelineItem]?
     /// The child's projection, info and grouping, computed off the main thread by the shared presenter.
     @State private var page: SubagentPresentation?
+    @State private var openEpoch: Int32?
+    @State private var retryNumber = 0
     @State private var refresh = ScrollRefreshGate()
     @State private var processExpansion: [String: Bool] = [:]
     @State private var toolPresentations = ConversationToolPresentationMemo()
     @State private var historyPrefetch = TranscriptHistoryPrefetch()
-    @State private var followsTail = false
+    @State private var followsTail = true
+    @State private var scrollRequest: ConversationTranscriptList.Request?
     @State private var disclosureState = ConversationDisclosureState()
     @State private var selection: ConversationSelection?
     @Environment(\.colorScheme) private var colorScheme
@@ -607,39 +610,61 @@ struct ConversationSubagentPage: View {
     @Environment(\.conversationReturnToMain) private var returnToMain
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    private var current: SubagentPresentation? { page?.toolCallId == toolCallID ? page : nil }
-    private var transcript: SubagentTranscript? { current?.transcript ?? workbench.subagents.first { $0.toolCallId == toolCallID }?.transcript }
-    private var running: Bool { transcript?.running?.boolValue == true }
+    private var laneID: String {
+        if toolCallID.hasPrefix("sub:") { return String(toolCallID.dropFirst("sub:".count)) }
+        if toolCallID.hasPrefix("subagent-activity:") { return String(toolCallID.dropFirst("subagent-activity:".count)) }
+        return toolCallID
+    }
+    private var ownsLane: Bool {
+        let opened = workbench.store.openSession.value
+        return opened.sessionId == sessionID && opened.epoch == openEpoch
+    }
+    private var current: SubagentPresentation? { openEpoch != nil && page?.toolCallId == laneID ? page : nil }
+    private var running: Bool { current?.running == true }
     private var items: [any TimelineItem] { current?.items ?? [] }
     private var olderPageKey: String? {
         historyPrefetch.next(firstKey: current?.grouping.rows.first?.key, canLoad: current?.hasBefore == true
-            && workbench.loadingSubagent == nil && workbench.subagentError == nil)
+            && current?.loadingOlder == false && current?.olderError == nil && current?.error == nil)
     }
     private var subtitle: String {
-        if let error = current?.error { return AppModel.connectionMessage(error) }
+        guard current?.loaded == true else { return "" }
         return [current?.info?.type, current?.info?.model, running ? String(localized: "运行中", bundle: .riffet) : String(localized: "已结束", bundle: .riffet)].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
         Group {
-            if transcript != nil {
+            if !items.isEmpty || current?.loaded == true && current?.error == nil {
                 ConversationTranscriptList(
-                    rows: rows, request: nil, followsTail: followsTail, accessibilityValue: subtitle, currentApprovalID: nil,
+                    rows: rows, request: scrollRequest, followsTail: followsTail && current?.hasAfter != true,
+                    accessibilityValue: subtitle, currentApprovalID: nil,
                     topKey: current?.grouping.rows.first?.key,
-                    onPosition: { _, _, _, topKey in
+                    onPosition: { _, atEnd, _, topKey in
+                        guard ownsLane else { return }
+                        workbench.store.setSubagentReaderAtEnd(toolCallId: laneID, atEnd: atEnd)
                         if historyPrefetch.settledFirstKey != topKey { historyPrefetch.settledFirstKey = topKey }
                     },
                     onBeginDragging: { followsTail = false },
                     onEndDragging: { followsTail = $0 },
                     onReady: {},
                     onScrollInteraction: { refresh.setScrolling($0) },
-                    criticalRefreshRevision: current.map { "\($0.criticalRefreshRevision)|\($0.error ?? "")|\(workbench.subagentError ?? "")" },
+                    criticalRefreshRevision: current.map {
+                        "\($0.criticalRefreshRevision)|\($0.error ?? "")|\($0.olderError ?? "")|\($0.newerError ?? "")|\($0.loadingOlder)|\($0.loadingNewer)"
+                    },
                     requestedRefreshRevision: current?.requestedRefreshRevision
                 )
                 .environment(\.conversationDisclosureState, disclosureState)
                 .environment(\.conversationSelectText, { selection = ConversationSelection(text: $0) })
+            } else if let error = current?.error {
+                ContentUnavailableView {
+                    Label(String(localized: "会话连接失败", bundle: .riffet), systemImage: "exclamationmark.bubble")
+                        .riffetFont(.headline)
+                } description: {
+                    Text(AppModel.connectionMessage(error)).riffetFont(.caption).foregroundStyle(palette.fg3)
+                } actions: {
+                    Button(String(localized: "重试", bundle: .riffet), action: retryStream).riffetFont(.label)
+                }
             } else {
-                ContentUnavailableView("正在等待子 Agent 会话", systemImage: "person.crop.circle.badge.clock")
+                ProgressView().tint(palette.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         // Nested children return through the first child's dismissal, reaching the main session in one step.
@@ -656,23 +681,42 @@ struct ConversationSubagentPage: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(current?.info?.title ?? title).riffetFont(.label, weight: .semibold).lineLimit(1)
-                    Text(subtitle).riffetFont(.caption).foregroundStyle(current?.error != nil ? palette.danger : running ? palette.accent : palette.fg3).lineLimit(1)
+                    if !subtitle.isEmpty {
+                        Text(subtitle).riffetFont(.caption).foregroundStyle(running ? palette.accent : palette.fg3).lineLimit(1)
+                    }
                 }
             }
         }
         .onChange(of: olderPageKey) { _, key in
-            guard let key else { return }
+            guard let key, ownsLane else { return }
             historyPrefetch.didRequest(key)
-            workbench.store.loadOlderSubagent(toolCallId: toolCallID)
+            workbench.store.loadOlderSubagent(toolCallId: laneID)
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { refresh.finish() } }
         .onDisappear { refresh.cancel() }
         .sheet(item: $selection) { ConversationSelectionSheet(selection: $0) }
-        .task(id: toolCallID) {
-            guard workbench.selected?.id == sessionID, let presenter = workbench.host.presenter else { return }
-            for await next in presenter.subagent(toolCallId: toolCallID, parent: parentItems) {
+        .task(id: sessionID) {
+            let flow = workbench.store.openSession
+            for await _ in flow {
+                guard !Task.isCancelled else { return }
+                let opened = flow.value
+                let epoch = opened.sessionId == sessionID ? opened.epoch : nil
+                if openEpoch != epoch { openEpoch = epoch }
+            }
+        }
+        .task(id: "\(sessionID)|\(laneID)|\(openEpoch ?? -1)|\(retryNumber)") {
+            guard !Task.isCancelled else { return }
+            refresh.cancel()
+            historyPrefetch = TranscriptHistoryPrefetch()
+            page = nil
+            guard let openEpoch, let presenter = workbench.host.presenter else { return }
+            for await next in presenter.subagent(toolCallId: laneID, parent: parentItems) {
                 if Task.isCancelled { return }
+                let opened = workbench.store.openSession.value
+                guard opened.sessionId == sessionID, opened.epoch == openEpoch else { return }
                 publish(next)
+                // Releasing this failed collection lets the next retry open a fresh child stream.
+                if next.error != nil { return }
             }
         }
     }
@@ -681,8 +725,16 @@ struct ConversationSubagentPage: View {
         let previous = current
         let immediate = previous?.loaded != next.loaded || previous?.error != next.error || previous?.running != next.running
             || previous?.criticalRefreshRevision != next.criticalRefreshRevision
+            || previous?.loadingOlder != next.loadingOlder || previous?.loadingNewer != next.loadingNewer
+            || previous?.olderError != next.olderError || previous?.newerError != next.newerError
         let target = $page
         refresh.submit(immediate: immediate, requestedRevision: next.requestedRefreshRevision) { target.wrappedValue = next }
+    }
+
+    private func retryStream() {
+        guard ownsLane else { return }
+        workbench.store.clearSubagentError(toolCallId: laneID)
+        retryNumber += 1
     }
 
     private var rows: [ConversationTranscriptList.Row] {
@@ -694,14 +746,20 @@ struct ConversationSubagentPage: View {
                 .environment(\.colorScheme, colorScheme).environment(\.dynamicTypeSize, dynamicTypeSize)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.top, top))))
         }
-        if let error = workbench.subagentError {
+        if let error = current?.error {
+            append("meta.connection", revision: error, top: RiffetMetrics.floatingGap, Button(action: retryStream) {
+                Label(String(localized: "会话连接失败", bundle: .riffet), systemImage: "arrow.clockwise").riffetFont(.caption)
+            }.buttonStyle(.plain).foregroundStyle(palette.danger).frame(maxWidth: .infinity))
+        } else if let error = current?.olderError {
             append("meta.history", revision: error, top: 8, Button {
-                workbench.store.clearSubagentError(); workbench.store.loadOlderSubagent(toolCallId: toolCallID)
-            } label: { Label("更早的消息加载失败", systemImage: "arrow.clockwise").riffetFont(.caption) }
+                guard ownsLane else { return }
+                workbench.store.clearSubagentError(toolCallId: laneID)
+                workbench.store.loadOlderSubagent(toolCallId: laneID)
+            } label: { Label(String(localized: "更早的消息加载失败", bundle: .riffet), systemImage: "arrow.clockwise").riffetFont(.caption) }
                 .buttonStyle(.plain).foregroundStyle(palette.fg3).frame(maxWidth: .infinity))
         }
         let entries = ConversationRenderPlan.entries(rows: current?.grouping.rows ?? [], compactAbove: [], expanded: processExpansion, focusedRow: nil,
-                                                     scope: workbench.baseURL.absoluteString + "|subagent:" + toolCallID, root: workbench.projectRoot(projectID),
+                                                     scope: workbench.baseURL.absoluteString + "|subagent:" + laneID, root: workbench.projectRoot(projectID),
                                                      tools: toolPresentations)
         for entry in entries {
             append(entry.id, revision: ConversationRenderPlan.revision(entry, speed: nil), top: entry.topSpacing,
@@ -709,10 +767,50 @@ struct ConversationSubagentPage: View {
                 followsTail = false; processExpansion[process.key] = !open
             })
         }
-        if current != nil && items.isEmpty {
-            append("meta.empty", revision: 0, top: 20, ContentUnavailableView("还没有子 Agent 输出", systemImage: "person.crop.circle.badge.clock"))
+        if current?.loaded == true && items.isEmpty {
+            append("meta.empty", revision: 0, top: RiffetMetrics.groupInset, ContentUnavailableView {
+                Label(String(localized: "还没有子 Agent 输出", bundle: .riffet), systemImage: "person.crop.circle.badge.clock")
+                    .riffetFont(.headline)
+            })
+        }
+        if let current, current.hasAfter, current.error == nil {
+            append("meta.newerHistory", revision: "\(current.loadingNewer)|\(current.newerError ?? "")",
+                   top: RiffetMetrics.floatingGap, newerHistoryActions(current))
         }
         append("transcriptEnd", revision: 0, top: 0, Color.clear.frame(height: 18).accessibilityHidden(true))
         return result
+    }
+
+    private func newerHistoryActions(_ current: SubagentPresentation) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: RiffetMetrics.floatingGap) { newerHistoryButtons(current) }
+            VStack(spacing: RiffetMetrics.floatingGap) { newerHistoryButtons(current) }
+        }.frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private func newerHistoryButtons(_ current: SubagentPresentation) -> some View {
+        if current.loadingNewer {
+            ProgressView().tint(palette.accent)
+        } else {
+            Button {
+                guard ownsLane else { return }
+                followsTail = false
+                workbench.store.setSubagentReaderAtEnd(toolCallId: laneID, atEnd: true)
+                if current.newerError != nil { workbench.store.clearSubagentError(toolCallId: laneID) }
+                workbench.store.loadNewerSubagent(toolCallId: laneID)
+            } label: {
+                if current.newerError != nil {
+                    Label(String(localized: "更新的消息加载失败", bundle: .riffet), systemImage: "arrow.clockwise")
+                } else {
+                    Text("加载更新的消息", bundle: .riffet)
+                }
+            }.buttonStyle(.bordered).riffetFont(.caption).tint(palette.accent)
+            Button(String(localized: "回到最新", bundle: .riffet)) {
+                guard ownsLane else { return }
+                followsTail = true
+                scrollRequest = .init(target: nil, anchor: .bottom)
+                workbench.store.jumpToLatestSubagent(toolCallId: laneID)
+            }.buttonStyle(.bordered).riffetFont(.caption).tint(palette.accent)
+        }
     }
 }

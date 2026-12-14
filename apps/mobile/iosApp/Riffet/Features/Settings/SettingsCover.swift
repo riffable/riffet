@@ -3,7 +3,7 @@ import RiffetKit
 
 /*
  * The settings home's cover (mobile.md §2.4「设置首页」, DECISIONS 2026-12-07「设置首页的封面」): the owner's avatar,
- * name and 「● 服务器」 on a flat paper of the theme's hue that fades into the page. On the phone, scrolling folds it:
+ * name and 「● 服务器」 on the page background. On the phone, scrolling folds it:
  * the cover rides up at half the page's speed and fades, 设置 fades into the bar, and a small avatar fades in beside
  * the search key. Only the scroll position drives it. The system bar cannot carry a view along an arc into one of its
  * items, so the avatar cross-fades instead of flying (mobile.md §2.4 records the difference).
@@ -21,29 +21,13 @@ final class SettingsCoverFold {
     func phase(_ from: CGFloat, _ to: CGFloat) -> CGFloat { min(max((progress - from) / (to - from), 0), 1) }
 }
 
-/// The paper behind the cover: solid through the bar and `solid` under it, then easing into the page over the rest of
-/// `height`. `reach` is how far it runs up past the cover's top (the bar and the status bar).
+/// The tablet's cover uses the surrounding settings column's background.
 struct SettingsCoverPaper: View {
     let reach: CGFloat
     var solid: CGFloat = RiffetSettingsCover.solid
     var height: CGFloat = RiffetSettingsCover.height
-    @Environment(\.palette) private var palette
 
-    var body: some View {
-        VStack(spacing: 0) {
-            palette.coverPaper.frame(height: reach + solid)
-            LinearGradient(stops: Self.fade.map { .init(color: palette.coverPaper.opacity(1 - $0), location: $0) }, startPoint: .top, endPoint: .bottom)
-                .frame(height: max(height - solid, 0))
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    /// An eased fade: a straight two-stop gradient leaves a visible edge where the paper ends.
-    private static let fade: [CGFloat] = (0...8).map { step in
-        let t = CGFloat(step) / 8
-        return t * t * (3 - 2 * t)
-    }
+    var body: some View { EmptyView() }
 }
 
 /// The avatar, the name and 「● 服务器」. The whole of it opens the profile; the server line opens 服务器与设备.
@@ -119,8 +103,7 @@ struct SettingsCoverIdentity: View {
 }
 
 /// The phone's cover as the list's first row: placed `RiffetSettingsCover`'s distances under the bar, riding up at
-/// half the page's speed as it scrolls (not with Reduce Motion). Its paper is the list's backdrop
-/// (`SettingsPhoneCoverPaper`): a cell clips what it holds to its card, and the paper spans the width and the bar.
+/// half the page's speed as it scrolls (not with Reduce Motion).
 struct SettingsPhoneCover: View {
     let workbench: Workbench
     let server: String
@@ -142,24 +125,12 @@ struct SettingsPhoneCover: View {
     static let height = RiffetSettingsCover.listTop - RiffetMetrics.groupGap * 3
 }
 
-/// The phone cover's paper behind the list, from the screen's top edge: it rides up at half the page's speed (with
-/// the page under Reduce Motion) and fades with the cover; pulled down past the top, its solid part grows with the gap.
+/// The phone's list supplies the page background through the navigation bar.
 struct SettingsPhoneCoverPaper: View {
     let fold: SettingsCoverFold
-    /// The status bar and the bar above the list's top.
     let reach: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        let offset = fold.offset
-        VStack(spacing: 0) {
-            SettingsCoverPaper(reach: reach + max(-offset, 0))
-                .offset(y: -max(offset, 0) * (reduceMotion ? 1 : RiffetSettingsCover.parallax))
-                .opacity(1 - fold.phase(RiffetSettingsCover.coverOut, 1))
-            Spacer(minLength: 0)
-        }
-        .ignoresSafeArea(edges: .top)
-    }
+    var body: some View { EmptyView() }
 }
 
 /// 设置 in the bar: absent at rest, fading in (and rising into place) once the cover is mostly folded.

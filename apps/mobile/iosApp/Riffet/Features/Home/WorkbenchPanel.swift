@@ -6,8 +6,7 @@ import RiffetKit
  * sheet from the new-session page's menu rather than as an edge drawer, which would fight the system's back swipe
  * (ios.md §3.1). Android's is `ui/app/WorkbenchDrawer.kt`.
  *
- * On top, fixed: the server, its state as a dot, and with other servers paired a
- * ⌄ that opens the switcher. In the middle, scrolling: 收藏的文件夹, 用量 (each Agent's tightest quota window and the
+ * On top, fixed: the server and its state, with a menu for switching or pairing. In the middle, scrolling: 收藏的文件夹, 用量 (each Agent's tightest quota window and the
  * last 30 days' sessions) and 最近项目. At the foot, fixed on its own card: 下载, 终端会话 and 扩展.
  */
 struct WorkbenchPanel: View {
@@ -34,7 +33,7 @@ struct WorkbenchPanel: View {
     @State private var paneScroll = RiffetPaneScroll()
     @State private var favoritesScroll = RiffetPaneScroll()
 
-    enum Page: Hashable { case favorites, stats, extensions, pair(String) }
+    enum Page: Hashable { case favorites, stats, extensions, pair(String?) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -88,7 +87,7 @@ struct WorkbenchPanel: View {
         let line = HStack(spacing: RiffetMetrics.terminalInset) {
             Circle().fill(state.color).frame(width: RiffetSidePanes.serverDot, height: RiffetSidePanes.serverDot)
             Text(serverName).riffetFont(.barTitle).foregroundStyle(palette.fg).lineLimit(1)
-            if !others.isEmpty {
+            if !model.pairedServers.isEmpty {
                 Image(systemName: "chevron.down").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg3)
             }
             Spacer(minLength: RiffetMetrics.terminalInset)
@@ -99,17 +98,30 @@ struct WorkbenchPanel: View {
         .frame(minHeight: RiffetSidePanes.serverHeight)
         .contentShape(Rectangle())
         Group {
-            if others.isEmpty {
-                line.accessibilityElement(children: .combine)
+            if model.pairedServers.isEmpty {
+                Button { path.append(.pair(nil)) } label: { line }
+                    .buttonStyle(RiffetDimPressStyle())
+                    .disabled(model.connectionBusy)
+                    .accessibilityLabel(String(localized: "配对新服务器", bundle: .riffet))
             } else {
                 Menu {
-                    Section(String(localized: "服务器与设备", bundle: .riffet)) {
+                    Section(String(localized: "已配对服务器", bundle: .riffet)) {
                         ForEach([current].compactMap { $0 } + others, id: \.origin) { server in
                             Button { pick(server) } label: {
                                 if model.isCurrent(server) { Label(serverName, systemImage: "checkmark") }
                                 else { Text(server.displayName) }
                             }
                         }
+                    }
+                    if let workbench, !workbench.linkedServers.isEmpty {
+                        Menu(String(localized: "互联服务器", bundle: .riffet), systemImage: "link") {
+                            ForEach(workbench.linkedServers, id: \.id) { server in
+                                Text(verbatim: "\(server.name) · \(workbench.linkedServerStatus(server))")
+                            }
+                        }
+                    }
+                    Button(String(localized: "配对新服务器", bundle: .riffet), systemImage: "qrcode.viewfinder") {
+                        path.append(.pair(nil))
                     }
                 } label: { line }
                 .buttonStyle(RiffetDimPressStyle())
@@ -277,7 +289,8 @@ struct WorkbenchPanel: View {
         case .extensions:
             if let workbench { NativeExtensionsView(workbench: workbench) }
         case let .pair(origin):
-            PairingView(model: model, initialServer: model.pairedServers.first { $0.origin == origin })
+            PairingView(model: model, initialServer: origin.flatMap { id in model.pairedServers.first { $0.origin == id } },
+                        initialAddress: origin == nil ? "" : nil)
         }
     }
 

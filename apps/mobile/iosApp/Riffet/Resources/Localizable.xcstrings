@@ -12323,6 +12323,276 @@
           }
         }
       }
+    },
+    "%@ 上的目录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Directories on %@"
+          }
+        }
+      }
+    },
+    "不活跃设备 · %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inactive devices · %lld"
+          }
+        }
+      }
+    },
+    "互联服务器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linked servers"
+          }
+        }
+      }
+    },
+    "产出" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outputs"
+          }
+        }
+      }
+    },
+    "切换模型与参数" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch model and parameters"
+          }
+        }
+      }
+    },
+    "切换规划模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toggle plan mode"
+          }
+        }
+      }
+    },
+    "加载更新的消息" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load newer messages"
+          }
+        }
+      }
+    },
+    "压缩上下文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compact context"
+          }
+        }
+      }
+    },
+    "已配对设备" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paired devices"
+          }
+        }
+      }
+    },
+    "当前步骤暂不支持中途补充" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steer isn't available during this step"
+          }
+        }
+      }
+    },
+    "打开会话终端" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open session terminal"
+          }
+        }
+      }
+    },
+    "新标题" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New title"
+          }
+        }
+      }
+    },
+    "无项目任务" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projectless task"
+          }
+        }
+      }
+    },
+    "更新的消息加载失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to load newer messages"
+          }
+        }
+      }
+    },
+    "未允许本机操作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device control off"
+          }
+        }
+      }
+    },
+    "未命名轮次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled turn"
+          }
+        }
+      }
+    },
+    "查看上下文用量" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View context usage"
+          }
+        }
+      }
+    },
+    "查看会话详情" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View session details"
+          }
+        }
+      }
+    },
+    "查看全部 %lld 个" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View all %lld"
+          }
+        }
+      }
+    },
+    "查看项目变更" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View project changes"
+          }
+        }
+      }
+    },
+    "模型已回退到 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model fell back to %@"
+          }
+        }
+      }
+    },
+    "正在加载更新的消息…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading newer messages…"
+          }
+        }
+      }
+    },
+    "正在压缩上下文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compacting context"
+          }
+        }
+      }
+    },
+    "正在发送" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sending"
+          }
+        }
+      }
+    },
+    "正在恢复会话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resuming session"
+          }
+        }
+      }
+    },
+    "选择目录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose directory"
+          }
+        }
+      }
+    },
+    "重命名当前会话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rename current session"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -49,6 +49,7 @@ import riffet.ui.state.SessionStore
 import riffet.ui.state.ListPolling
 import riffet.ui.state.ListsFeed
 import riffet.ui.state.SessionListState
+import riffet.ui.state.SessionMarks
 import riffet.ui.timeline.TimelinePresenter
 
 /** iPhone shared client: foreground-only subscriptions, durable state and origin-bound credentials. */
@@ -61,7 +62,7 @@ class IOSHost {
     internal val tokens = createDeviceTokenStore()
     internal val appearance = ForegroundAppearance(scope, "ios")
     internal val clientConfig = RiffetClientConfig(
-        features = listOf("quick-chat", "pi-agent", "antigravity-agent", riffet.contracts.SERVER_LINKS_FEATURE, AgentIds.PLUGIN_AGENTS_FEATURE),
+        features = listOf("quick-chat", "pi-agent", "antigravity-agent", "projectless-tasks", riffet.contracts.SERVER_LINKS_FEATURE, AgentIds.PLUGIN_AGENTS_FEATURE),
         pluginCapabilities = PluginCapabilities.IOS,
     )
 
@@ -85,6 +86,10 @@ class IOSHost {
 
     /** The installed store's transcript presentation, computed off the main thread. */
     var presenter: TimelinePresenter? = null
+        private set
+
+    /** Saved replies (收藏) for the installed server, same lifecycle as [store]. */
+    var marks: SessionMarks? = null
         private set
 
     val api: RiffetApi? get() = connection?.apiOrNull()
@@ -258,6 +263,7 @@ class IOSHost {
             }
         }
         presenter = TimelinePresenter(created, child)
+        marks = SessionMarks(api, child)
         _plugins.value = PluginHub(api, child)
         _store.value = created
         appearance.install(api) { !created.unauthenticated.value }
@@ -276,6 +282,7 @@ class IOSHost {
         _store.value = null
         _plugins.value = null
         presenter = null
+        marks = null
         storeScope?.cancel()
         storeScope = null
         val hadCache = cache != null
@@ -366,6 +373,7 @@ class IOSHost {
             pokes.tryReceive()
             failures = try {
                 store.pollSessions()
+                marks?.poll()
                 0
             } catch (cancellation: CancellationException) {
                 throw cancellation

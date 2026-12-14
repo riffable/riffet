@@ -66,6 +66,7 @@ private struct ConversationReadActionKey: EnvironmentKey { static let defaultVal
 private struct ConversationDisclosureStateKey: EnvironmentKey { static let defaultValue: ConversationDisclosureState? = nil }
 private struct ConversationSelectTextKey: EnvironmentKey { static let defaultValue: ((String) -> Void)? = nil }
 private struct ConversationQuoteKey: EnvironmentKey { static let defaultValue: ((String) -> Void)? = nil }
+private struct ConversationRetryFailedRunKey: EnvironmentKey { static let defaultValue: ((Run) -> Void)? = nil }
 
 /// Keep explicit reading choices for this conversation while native cells are reused.
 /// This contains only small flags; content, rendered views and persistent data live elsewhere.
@@ -110,6 +111,10 @@ extension EnvironmentValues {
     var conversationQuote: ((String) -> Void)? {
         get { self[ConversationQuoteKey.self] }
         set { self[ConversationQuoteKey.self] = newValue }
+    }
+    var conversationRetryFailedRun: ((Run) -> Void)? {
+        get { self[ConversationRetryFailedRunKey.self] }
+        set { self[ConversationRetryFailedRunKey.self] = newValue }
     }
     var conversationReadAction: () -> Void {
         get { self[ConversationReadActionKey.self] }
@@ -255,6 +260,7 @@ struct ConversationTimelineItem: View {
     @Environment(\.palette) private var palette
     @Environment(\.conversationSelectText) private var selectText
     @Environment(\.conversationQuote) private var quote
+    @Environment(\.conversationRetryFailedRun) private var retryFailedRun
     @Environment(\.conversationReadAction) private var readAction
     @Environment(\.conversationDisclosureState) private var disclosureState
     @State private var statusExpanded = false
@@ -354,6 +360,10 @@ struct ConversationTimelineItem: View {
                             Button(recovery.queuedRunIds.isEmpty ? String(localized: "继续对话", bundle: .riffet) : String(localized: "继续发送 \(recovery.queuedRunIds.count) 条消息", bundle: .riffet)) { confirmContinue = true }
                         }
                     }.riffetFont(.caption).disabled(checking || (blockageCheck != nil && workbench.blockageActionPending) || workbench.sendState.pendingRunIds.contains(run.id))
+                } else if let run = user.run, run.isFailedRun(), !needsCheck, let retryFailedRun {
+                    Button(String(localized: "重试发送", bundle: .riffet)) { retryFailedRun(run) }
+                        .riffetFont(.caption).foregroundStyle(palette.accent)
+                        .disabled(workbench.sendState.pendingRunIds.contains(run.id))
                 }
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 30)
                 .task(id: "\(user.run?.id ?? ""):\(needsCheck):\(workbench.isConnected)") {

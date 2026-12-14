@@ -75,7 +75,7 @@ final class InteractionDrafts {
             otherValue = value.otherValue; otherSelected = value.otherSelected?.boolValue
             questionIndex = value.questionIndex?.int64Value; questionCount = value.questionCount?.int64Value
             expiresAt = value.expiresAt; extendableUntil = value.extendableUntil
-            options = value.options.map { .init(id: $0.id, label: $0.label, selected: $0.selected, description: $0.description, preview: $0.preview) }
+            options = value.options.map { .init(id: $0.id, label: $0.label, selected: $0.selected, description: $0.description_, preview: $0.preview) }
             actions = value.actions.map { .init(id: $0.id, label: $0.label, tone: $0.tone, shortLabel: $0.shortLabel, detail: $0.detail) }
         }
         var value: NativeInteraction? {
@@ -215,15 +215,23 @@ struct InteractionCardView: View {
     private var current: InteractionDraft { card.currentDraft }
     private var isQuestion: Bool { shown.kind == .question }
     private var selectsOptions: Bool { interactionSelectsOptions(interaction: shown) }
+    private var renderable: Bool { isInteractionRenderable(interaction: shown) }
+    private var inline: Bool { !readOnly && renderable && shown.kind != .permission && shown.kind != .plan }
+    private var inlineOptionAction: String? {
+        guard inline, !isQuestion, selectsOptions, shown.multiple?.boolValue != true,
+              shown.allowOther?.boolValue != true, !shown.options.isEmpty else { return nil }
+        return shown.actions.first { $0.id == "answer" || $0.id == "submit" }?.id
+    }
+    private var needsTerminal: Bool { !readOnly && (!renderable || expired || card.canSync) }
     /// The action whose button shows progress: the one being verified, then the one being posted.
     private var inFlightAction: String? {
         authenticating ? tappedAction : submission?.phase == .posting ? submission?.request.action : nil
     }
     private var retryInFlight: Bool { authenticating && tappedAction == nil }
     private var sending: Bool { authenticating || submission?.phase == .posting }
-    /// The summary shows buttons for the quick approval and the refusal only; a send from anywhere else is noted in the title row.
     private var sendingWithoutSummaryButton: Bool {
         guard sending, !retryInFlight, let action = inFlightAction else { return sending && !retryInFlight }
+        if inline { return action == inlineOptionAction }
         let quick = !readOnly && shown.kind == .permission && !selectsOptions ? shown.actions.first(where: approves)?.id : nil
         let refusal = readOnly ? nil : shown.actions.first(where: refuses)?.id
         return action != quick && action != refusal
@@ -291,12 +299,23 @@ struct InteractionCardView: View {
         }
     }
 
-    /// 详情, the refusal and the approval. How long the request is does not decide which answers are offered.
     private var summaryActions: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if inline {
+                if isQuestion || selectsOptions {
+                    ViewThatFits(in: .vertical) {
+                        options(quickAction: inlineOptionAction)
+                        ScrollView { options(quickAction: inlineOptionAction) }
+                    }
+                    .frame(maxHeight: RiffetMetrics.codeOutputMaxHeight)
+                    otherAnswer
+                }
+                actionButtons(omitting: inlineOptionAction)
+                submissionActions
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { summaryButtons; quickApproval }
-                VStack(alignment: .leading, spacing: 8) { summaryButtons }
+                VStack(alignment: .leading, spacing: 8) { summaryButtons; quickApproval }
             }
             if !readOnly, !sending, card.frozen || card.notice != nil || card.error != nil || localNotice != nil || localError != nil || expired {
                 Button { showingDetails = true } label: {
@@ -330,11 +349,12 @@ struct InteractionCardView: View {
     @ViewBuilder
     private var summaryButtons: some View {
         Button("详情") { showingDetails = true }.buttonStyle(.borderless).frame(minHeight: 44)
-        if !readOnly, let action = shown.actions.first(where: refuses) {
+        if !inline, !readOnly, let action = shown.actions.first(where: refuses) {
             Button { submit(action.id) } label: { InteractionButtonLabel(text: action.id == "cancel" ? String(localized: "取消", bundle: .riffet) : String(localized: "拒绝", bundle: .riffet), running: inFlightAction == action.id) }
                 .buttonStyle(.bordered).disabled(!connected || busy)
                 .accessibilityIdentifier("interactionAction.\(action.id)")
         }
+        terminalButton
     }
 
     private var summaryNotice: String {
@@ -356,21 +376,12 @@ struct InteractionCardView: View {
                     if let message = shown.message, !message.isEmpty { messageView(message) }
                     if readOnly, let result { Text(result).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled) }
                     if !readOnly { expiryNotice }
-                    if isInteractionRenderable(interaction: shown) {
-                        if selectsOptions, !shown.options.isEmpty { options }
-                        if (isQuestion || selectsOptions), shown.allowOther?.boolValue == true || (isQuestion && shown.options.isEmpty) {
-                            TextField(shown.options.isEmpty ? "输入回答" : "其他…", text: Binding(get: { current.otherText }, set: changeOther), axis: .vertical)
-                                .textFieldStyle(.roundedBorder)
-                                .disabled(busy || !connected)
-                                .onSubmit(submitOnEnter)
-                            if shown.multiple?.boolValue == true, shown.otherSelected?.boolValue == true {
-                                Text("其他回答暂不能清空。").riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3)
-                            }
-                        }
-                        if !isQuestion, !selectsOptions { actionOptions }
+                    if renderable {
+                        if selectsOptions, !shown.options.isEmpty { options(quickAction: inlineOptionAction) }
+                        otherAnswer
+                        if !inline, !isQuestion, !selectsOptions { actionOptions }
                     } else {
                         Text("这个对话框需要在终端里处理。").riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3)
-                        if let openTerminal { Button("打开终端", action: openTerminal).buttonStyle(.bordered) }
                     }
                     if !readOnly { notices }
                     if !connected, !readOnly { Text("重连后提交").riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3) }
@@ -381,9 +392,13 @@ struct InteractionCardView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
                     if !readOnly {
-                        if isInteractionRenderable(interaction: shown) {
-                            if !isQuestion, !selectsOptions { detailActions } else { footer }
-                        } else { submissionActions }
+                        submissionActions
+                        if renderable {
+                            if inline || isQuestion || selectsOptions {
+                                actionButtons(omitting: inlineOptionAction)
+                            } else { detailActions }
+                        }
+                        terminalButton
                     }
                 }
                 .padding(16)
@@ -444,12 +459,9 @@ struct InteractionCardView: View {
     }
 
     private var detailActions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            submissionActions
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { detailButtons }
-                VStack(alignment: .leading, spacing: 8) { detailButtons }
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { detailButtons }
+            VStack(alignment: .leading, spacing: 8) { detailButtons }
         }
     }
 
@@ -500,32 +512,63 @@ struct InteractionCardView: View {
         }
     }
 
-    private var options: some View {
+    private func options(quickAction: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(shown.options, id: \.id) { option in
                 let on = current.selectedIds.contains(option.id)
                 let multiple = shown.multiple?.boolValue == true
-                Button { changeOption(option.id) } label: {
-                    HStack(spacing: 10) {
+                Button {
+                    if let quickAction { submit(quickAction, selecting: option.id) }
+                    else { changeOption(option.id) }
+                } label: {
+                    HStack(alignment: .top, spacing: 10) {
                         if multiple {
                             Image(systemName: on ? "checkmark.circle.fill" : "circle")
                                 .riffetFont(.label, weight: .regular)
                                 .foregroundStyle(on ? palette.accent : palette.fg3)
                         }
-                        Text(option.label).riffetFont(.label, weight: .regular).foregroundStyle(on ? palette.fg : palette.fg3).multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
+                        VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap / 2) {
+                            Text(option.label).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg)
+                            if let description = option.description_?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
+                                Text(description).riffetFont(.caption).foregroundStyle(palette.fg3)
+                            }
+                            if let preview = option.preview, !preview.isEmpty, on || shown.options.count <= 3 {
+                                Text(preview).riffetFont(.monoSmall).foregroundStyle(palette.fg2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(RiffetMetrics.floatingGap)
+                                    .background(palette.bg, in: RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius))
+                            }
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         if !multiple && on {
                             Image(systemName: "checkmark").riffetFont(.label, weight: .medium).foregroundStyle(palette.accent)
                         }
                     }
                     .padding(.horizontal, 8)
-                    .frame(minHeight: 44)
+                    .padding(.vertical, RiffetMetrics.floatingGap / 2)
+                    .frame(minHeight: RiffetMetrics.hitTarget)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("interactionOption.\(option.id)")
                 .disabled(busy || !connected)
                 .opacity(busy ? 0.65 : 1)
+            }
+        }
+    }
+
+    @ViewBuilder private var otherAnswer: some View {
+        if (isQuestion || selectsOptions), shown.allowOther?.boolValue == true || (isQuestion && shown.options.isEmpty) {
+            let placeholder = shown.options.isEmpty ? String(localized: "输入回答", bundle: .riffet)
+                : String(localized: "其他…", bundle: .riffet)
+            TextField(placeholder, text: Binding(get: { current.otherText }, set: changeOther), axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .riffetFont(.label)
+                .disabled(busy || !connected)
+                .onSubmit(submitOnEnter)
+            if shown.multiple?.boolValue == true, shown.otherSelected?.boolValue == true {
+                Text("其他回答暂不能清空。", bundle: .riffet).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3)
             }
         }
     }
@@ -555,22 +598,37 @@ struct InteractionCardView: View {
         }
     }
 
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            submissionActions
-            ForEach(shown.actions.filter { $0.id != "next" }, id: \.id) { action in
-                let submits = action.id == "answer" || action.id == "submit"
-                let last = (shown.questionIndex?.int64Value ?? 0) >= (shown.questionCount?.int64Value ?? Int64.max)
+    private func actionButtons(omitting quickAction: String?) -> some View {
+        let direct = !isQuestion && !selectsOptions
+        let last = shown.questionIndex == nil || shown.questionCount == nil
+            || (shown.questionIndex?.int64Value ?? 0) >= (shown.questionCount?.int64Value ?? 0)
+        return VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap) {
+            ForEach(shown.actions.filter { $0.id != quickAction && ($0.id != "next" || direct) }, id: \.id) { action in
+                let submits = carriesSelection(interaction: shown, action: action.id)
                 let label = action.id == "previous" ? String(localized: "上一题", bundle: .riffet)
                     : submits ? (last || action.label.contains("提交") ? String(localized: "提交", bundle: .riffet) : String(localized: "下一题", bundle: .riffet))
-                    : action.id == "skip" ? String(localized: "跳过", bundle: .riffet) : action.shortLabel ?? action.label
-                Button { submit(action.id) } label: { InteractionButtonLabel(text: label, running: inFlightAction == action.id, fallback: String(localized: "提交", bundle: .riffet)) }
+                    : action.id == "skip" ? String(localized: "跳过", bundle: .riffet) : action.label
+                Button { submit(action.id) } label: {
+                    InteractionButtonLabel(text: label, running: inFlightAction == action.id)
+                }
                     .buttonStyle(.bordered).tint(action.tone == "danger" ? palette.danger : palette.primary)
+                    .riffetFont(.label)
                     .disabled(!connected || busy || (submits && !answerPresent))
                     .help(action.id == "skip" ? String(localized: "跳过这组问题", bundle: .riffet) : "")
                     .accessibilityIdentifier("interactionAction.\(action.id)")
                     .modifier(DefaultActionIf(enabled: submits))
             }
+        }
+    }
+
+    @ViewBuilder private var terminalButton: some View {
+        if needsTerminal, let openTerminal {
+            Button(String(localized: "打开终端", bundle: .riffet)) {
+                showingDetails = false
+                openTerminal()
+            }
+            .buttonStyle(.bordered)
+            .riffetFont(.label)
         }
     }
 
@@ -581,19 +639,17 @@ struct InteractionCardView: View {
             HStack(spacing: 6) {
                 Button(action: retry) { InteractionButtonLabel(text: String(localized: "重试", bundle: .riffet), running: retryInFlight) }.buttonStyle(.bordered).disabled(!connected || !card.canRetry || authenticating)
                 syncButton
-                if let openTerminal { Button("终端", action: openTerminal).buttonStyle(.bordered) }
             }
         }
         if submission?.phase == .stale || submission?.phase == .uncertain {
-            HStack(spacing: 6) {
-                syncButton
-                if let openTerminal { Button("终端", action: openTerminal).buttonStyle(.bordered) }
-            }
+            syncButton
         }
     }
 
     private var syncButton: some View {
-        Button(card.syncing ? "检查中…" : "检查状态") { Task { await sync() } }.buttonStyle(.bordered).disabled(card.syncing)
+        Button(card.syncing ? String(localized: "检查中…", bundle: .riffet) : String(localized: "检查状态", bundle: .riffet)) {
+            Task { await sync() }
+        }.buttonStyle(.bordered).riffetFont(.label).disabled(card.syncing)
     }
 
     // MARK: State
@@ -618,10 +674,13 @@ struct InteractionCardView: View {
 
     // MARK: Submit and sync
 
-    private func submit(_ action: String) {
+    private func submit(_ action: String, selecting option: String? = nil) {
         if !authenticating { tappedAction = action }
         let requestID = UUID().uuidString.lowercased()
-        send(retrying: false) { $0.submit(action: action, requestId: requestID) }
+        send(retrying: false) { card in
+            let answered = option.map { card.selectOption(optionId: $0) } ?? card
+            return answered.submit(action: action, requestId: requestID)
+        }
     }
 
     private func retry() {
@@ -692,17 +751,19 @@ struct InteractionCardView: View {
     }
 
     private func extend() async {
-        guard !extending, let sessionID = workbench.selected?.id, let api = workbench.api else { return }
+        guard !extending, connected, !readOnly, !card.frozen else { return }
         let extendKey = key
         extending = true
         localError = nil
         defer { extending = false }
         do {
-            _ = try await api.nativeExtendInteraction(id: sessionID, interactionId: shown.id)
-            if let fresh = try await workbench.store.syncInteraction(), fresh.id == interaction.id {
+            let fresh = try await workbench.store.extendInteraction(interactionId: shown.id)
+            if key == extendKey, workbench.store.interactionState.value.interaction == fresh {
                 drafts.update(extendKey) { $0.interactionChanged(next: fresh) }
             }
-        } catch { localError = error.riffetMessage }
+        } catch {
+            if key == extendKey { localError = error.riffetMessage }
+        }
     }
 
     private func sync() async {
@@ -740,7 +801,7 @@ private struct InteractionButtonLabel: View {
         ZStack {
             ViewThatFits(in: .horizontal) {
                 Text(text).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                if let fallback { Text(fallback).lineLimit(1) }
+                Text(fallback ?? text)
             }.opacity(running ? 0 : 1)
             if running { ProgressView().controlSize(.small) }
         }

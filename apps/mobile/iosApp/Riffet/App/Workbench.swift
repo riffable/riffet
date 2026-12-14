@@ -32,11 +32,11 @@ final class Workbench {
     }
     /// The waiting conversations the last notification sweep saw; nil asks for a sweep at the next list.
     @ObservationIgnored private var sweptWaiting: Set<String>?
-    private var listPresentation: SessionListPresentation
+    private(set) var listPresentation: SessionListPresentation
     var list: SessionListState { listPresentation.list }
     /// The task list can hold its rendered snapshot during a gesture while commands use `list`.
     private(set) var homeList: SessionListState
-    @ObservationIgnored private var homeListPresentation: SessionListPresentation
+    private(set) var homeListPresentation: SessionListPresentation
     @ObservationIgnored private var forceNextHomeList = false
     @ObservationIgnored private let homeListRefresh = ScrollRefreshGate()
     @ObservationIgnored private var homeListScrollOwner: ObjectIdentifier?
@@ -62,6 +62,12 @@ final class Workbench {
     private(set) var history: NativeHistoryState?
     private(set) var loadingHistory = false
     private(set) var historyError: String?
+    private(set) var hasNewerHistory = false
+    private(set) var loadingNewerHistory = false
+    private(set) var newerHistoryError: String?
+    private(set) var outline: SyncOutlineState?
+    private(set) var outputs: SessionOutputsSummary?
+    var marks: SessionMarks? { host.marks }
     private(set) var cachedAt: Int64?
     private(set) var subagents: [StoredSubagent] = []
     private(set) var loadingSubagent: String?
@@ -186,6 +192,11 @@ final class Workbench {
         subscriptions.observe(store.history) { [weak self] in self?.history = $0 }
         subscriptions.observe(store.loadingHistory) { [weak self] in self?.loadingHistory = $0.boolValue }
         subscriptions.observe(store.historyError) { [weak self] in self?.historyError = $0 }
+        subscriptions.observe(store.hasNewerHistory) { [weak self] in self?.hasNewerHistory = $0.boolValue }
+        subscriptions.observe(store.loadingNewerHistory) { [weak self] in self?.loadingNewerHistory = $0.boolValue }
+        subscriptions.observe(store.newerHistoryError) { [weak self] in self?.newerHistoryError = $0 }
+        subscriptions.observe(store.outline) { [weak self] in self?.outline = $0 }
+        subscriptions.observe(store.outputs) { [weak self] in self?.outputs = $0 }
         subscriptions.observe(store.cachedAt) { [weak self] in self?.cachedAt = $0?.int64Value }
         subscriptions.observe(store.subagents) { [weak self] in self?.subagents = $0 }
         subscriptions.observe(store.loadingSubagent) { [weak self] in self?.loadingSubagent = $0 }
@@ -305,6 +316,11 @@ final class Workbench {
         if !Task.isCancelled { showLatestHomeList() }
     }
     func loadOlder() { store.loadOlder() }
+    func loadNewer() { store.loadNewer() }
+    func retryNewerHistory() { store.retryNewerHistory() }
+    func setReaderAtEnd(_ atEnd: Bool) { store.setReaderAtEnd(atEnd: atEnd) }
+    func jumpTo(pos: Int64) { store.jumpTo(pos: pos) }
+    func jumpToLatest() { store.jumpToLatest() }
     func open(_ session: Session) { store.select(session: session) }
     func open(sessionID: String) async {
         if let session = listedSession(sessionID) { open(session); return }

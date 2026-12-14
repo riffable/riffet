@@ -4,8 +4,8 @@ import RiffetKit
 /// The devices this server has authorised, and whether the assistant may change this phone's look.
 struct DevicesView: View {
     let workbench: Workbench
+    let connectionSections: AnyView
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var devices: [PublicDevice] = []
     @State private var currentID: String?
     @State private var loaded = false
@@ -27,38 +27,10 @@ struct DevicesView: View {
         // Two records under one name are told apart by when each was paired.
         let names = Dictionary(grouping: devices, by: \.name).filter { $0.value.count > 1 }.keys
         RiffetList {
-            Section {
-                Toggle(isOn: Binding(get: { appearanceAllowed }, set: { enabled in
-                    Task { await setAppearanceAllowed(enabled) }
-                })) {
-                    Text(String(localized: "允许助理修改本机 Riffet 外观", bundle: .riffet))
-                }.tint(palette.primary)
-                .disabled(savingAppearance || currentID == nil)
-            } footer: {
-                Text(String(localized: "仅在 Riffet 连接此服务器并在前台时生效。", bundle: .riffet))
-            }
-            RiffetNotice.section(.error, error, actionTitle: String(localized: "重新读取", bundle: .riffet)) { Task { await load() } }
-            if !recent.isEmpty {
-                Section { ForEach(recent, id: \.id) { row($0, pairedDate: names.contains($0.name)) } }
-            }
-            if !older.isEmpty {
-                Section {
-                    Button { withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { showOlder.toggle() } } label: {
-                        HStack {
-                            Text("较早的设备 · \(older.count)").riffetFont(.body).foregroundStyle(palette.fg)
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg3)
-                                .rotationEffect(.degrees(showOlder ? 90 : 0))
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    if showOlder { ForEach(older, id: \.id) { row($0, pairedDate: names.contains($0.name)) } }
-                }
-            }
+            connectionSections
+            devicesSection(recent: recent, older: older, repeatedNames: Set(names))
+            appearancePermission
         }
-        .overlay {
-            if loaded && devices.isEmpty && error == nil { ContentUnavailableView("没有已配对的设备", systemImage: "iphone.slash") }
-        }
-        .navigationTitle(String(localized: "已授权设备", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !older.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -80,6 +52,43 @@ struct DevicesView: View {
         .confirmationDialog("移除 \(older.count) 台设备？", isPresented: $removingOlder, titleVisibility: .visible) {
             Button("移除", role: .destructive) { Task { await revoke(older.map(\.id)) } }
         } message: { Text("移除后需要重新配对") }
+    }
+
+    private func devicesSection(recent: [PublicDevice], older: [PublicDevice], repeatedNames: Set<String>) -> some View {
+        Section {
+            if let error {
+                RiffetNotice(kind: .error, message: error, actionTitle: String(localized: "重新读取", bundle: .riffet)) { Task { await load() } }
+            }
+            ForEach(recent, id: \.id) { row($0, pairedDate: repeatedNames.contains($0.name)) }
+            if !older.isEmpty {
+                DisclosureGroup(isExpanded: $showOlder) {
+                    ForEach(older, id: \.id) { row($0, pairedDate: repeatedNames.contains($0.name)) }
+                } label: {
+                    Text("不活跃设备 · \(older.count)", bundle: .riffet).riffetFont(.body).foregroundStyle(palette.fg)
+                }
+                .tint(palette.fg3)
+            }
+            if loaded && devices.isEmpty && error == nil {
+                Text("没有已配对的设备", bundle: .riffet).riffetFont(.body).foregroundStyle(palette.fg3)
+            }
+            NavigationLink { PairDeviceView(workbench: workbench) } label: {
+                SettingsRowLabel(title: String(localized: "配对新设备", bundle: .riffet))
+            }
+        } header: { RiffetSectionTitle(String(localized: "已配对设备", bundle: .riffet)) }
+    }
+
+    private var appearancePermission: some View {
+        Section {
+            Toggle(isOn: Binding(get: { appearanceAllowed }, set: { enabled in
+                Task { await setAppearanceAllowed(enabled) }
+            })) {
+                Text("允许助理修改本机 Riffet 外观", bundle: .riffet)
+            }
+            .tint(palette.primary)
+            .disabled(savingAppearance || currentID == nil)
+        } footer: {
+            Text("仅在 Riffet 连接此服务器并在前台时生效。", bundle: .riffet)
+        }
     }
 
     private func row(_ device: PublicDevice, pairedDate: Bool) -> some View {

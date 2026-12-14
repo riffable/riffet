@@ -23,6 +23,8 @@ struct ProjectSheet: View {
     var serverID: String? = nil
     var serverNames: [String: String] = [:]
     var onBrowse: (() -> Void)?
+    var onSelectProjectless: (() -> Void)? = nil
+    var projectlessSelected = false
     let onSelect: (Project?) -> Void
     @Environment(\.padLayout) private var padLayout
     @Environment(\.dismiss) private var dismiss
@@ -60,6 +62,14 @@ struct ProjectSheet: View {
                         ProjectRowIcon(symbol: "rectangle.stack")
                         Text(allLabel).riffetFont(.body).foregroundStyle(palette.fg); Spacer(minLength: 8); check(selection == nil)
                     } action: { choose(nil) }
+                }
+                if query.isEmpty, let onSelectProjectless {
+                    plainRow(selected: projectlessSelected) {
+                        ProjectRowIcon(symbol: "square.stack")
+                        Text("无项目任务", bundle: .riffet).riffetFont(.body).foregroundStyle(palette.fg)
+                        Spacer(minLength: RiffetMetrics.floatingGap)
+                        check(projectlessSelected)
+                    } action: { onSelectProjectless(); dismiss() }
                 }
                 ForEach(rows, id: \.project.id) { row in
                     let project = row.project
@@ -324,83 +334,114 @@ struct RemoteDirectoryPicker: View {
     @State private var loading = false
     @State private var selecting = false
     @State private var error: String?
-    @State private var favorites = FolderFavoritesModel()
-    @State private var renamingFavorite: FolderFavorite?
+    @State private var editingPath = false
     @Environment(\.palette) private var palette
-    private var showFavorites: Bool { serverID.isEmpty }
-    private var hostLabel: String { serverName ?? workbench.baseURL.host ?? "Mac" }
+
+    private var title: String {
+        serverName.map { String(localized: "\($0) 上的目录", bundle: .riffet) }
+            ?? String(localized: "Mac 上的目录", bundle: .riffet)
+    }
+
     var body: some View {
         RiffetList {
-            if showFavorites, !favorites.favorites.isEmpty {
-                Section("收藏") {
-                    ForEach(favorites.favorites, id: \.id) { favorite in
-                        Button { Task { await load(favorite.path) } } label: { FolderFavoriteLabel(favorite: favorite, showsPath: false) }
-                            .buttonStyle(.plain)
-                            .disabled(!favorite.exists || loading)
-                            .contextMenu { FolderFavoriteMenu(model: favorites, favorite: favorite) { renamingFavorite = favorite } }
-                    }
-                    .onMove { source, destination in Task { await favorites.reorder(fromOffsets: source, toOffset: destination) } }
-                }
-            }
-            Section {
-                RiffetField(prompt: String(localized: "Mac 上的目录", bundle: .riffet), text: $path)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
-                    .onSubmit { Task { await load(path) } }
-            }
-            RiffetNotice.section(.error, error ?? favorites.error)
+            RiffetNotice.section(.error, error)
             if loading { ProgressView() }
             if let directory {
-                if let parent = directory.parent { Button("上一级", systemImage: "arrow.up") { Task { await load(parent) } } }
                 ForEach(directory.entries.filter { !$0.hidden }, id: \.name) { entry in
                     let child = (directory.path as NSString).appendingPathComponent(entry.name)
-                    let starred = favorites.favorite(at: child) != nil
                     Button { Task { await load(child) } } label: {
-                        HStack {
-                            Label(entry.name, systemImage: "folder")
-                            if starred { Spacer(); Image(systemName: "star.fill").foregroundStyle(palette.warning).riffetFont(.caption) }
-                        }
+                        Label(entry.name, systemImage: "folder").riffetFont(.body).foregroundStyle(palette.fg)
                     }
-                    .contextMenu { Button(starred ? "取消收藏" : "收藏", systemImage: starred ? "star.slash" : "star") { Task { await favorites.toggle(child) } } }
-                    .swipeActions(edge: .trailing) {
-                        Button { Task { await favorites.toggle(child) } } label: { Label(starred ? "取消收藏" : "收藏", systemImage: starred ? "star.slash" : "star") }.tint(palette.warning)
-                    }
-                }
-                Section {
-                    Button(selecting ? "正在添加…" : "使用这个目录") {
-                        Task {
-                            selecting = true
-                            defer { selecting = false }
-                            do {
-                                let project = try await workbench.store.openDirectory(path: directory.path, serverId: serverID.isEmpty ? nil : serverID)
-                                choose(project)
-                            } catch { self.error = error.riffetMessage }
-                        }
-                    }.disabled(selecting || loading)
-                } footer: { Text("目录位于 \(hostLabel)，不是 iPhone 的本机文件。") }
-            }
-        }
-        .navigationTitle(serverName.map { "\($0) 上的目录" } ?? String(localized: "Mac 上的目录", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if showFavorites, favorites.favorites.count > 1 { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
-            if showFavorites, let current = directory?.path {
-                let starred = favorites.favorite(at: current) != nil
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(starred ? "取消收藏此目录" : "收藏此目录", systemImage: starred ? "star.fill" : "star") { Task { await favorites.toggle(current) } }
-                        .tint(starred ? palette.warning : nil)
+                    .disabled(loading || selecting)
                 }
             }
         }
-        .modifier(FolderFavoriteRenameAlert(model: favorites, target: $renamingFavorite))
-        .task {
-            if directory == nil { await load(nil) }
-            if showFavorites { await favorites.load(workbench.api) }
+        .safeAreaInset(edge: .top, spacing: 0) { pathBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .alert(title, isPresented: $editingPath) {
+            TextField(String(localized: "Mac 上的目录", bundle: .riffet), text: $path)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button(String(localized: "取消", bundle: .riffet), role: .cancel) {}
+            Button(String(localized: "前往", bundle: .riffet)) { Task { await load(path) } }
         }
+        .task { if directory == nil { await load(nil) } }
     }
+
+    private var pathBar: some View {
+        HStack(spacing: RiffetMetrics.floatingGap) {
+            Button {
+                if let parent = directory?.parent { Task { await load(parent) } }
+            } label: {
+                Image(systemName: "arrow.up").riffetFont(.body)
+                    .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+            }
+            .disabled(directory?.parent == nil || loading || selecting)
+            .accessibilityLabel(String(localized: "上一级", bundle: .riffet))
+
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Button {
+                        path = directory?.path ?? path
+                        editingPath = true
+                    } label: {
+                        Text(directory?.path ?? String(localized: "选择目录", bundle: .riffet))
+                            .riffetFont(.body).lineLimit(1).fixedSize()
+                            .frame(minHeight: RiffetMetrics.hitTarget)
+                    }
+                    .id(directory?.path ?? "")
+                    .disabled(loading || selecting)
+                }
+                .defaultScrollAnchor(.trailing)
+                .onChange(of: directory?.path, initial: true) { _, current in
+                    if let current { scroll.scrollTo(current, anchor: .trailing) }
+                }
+            }
+
+            Button {
+                Task { await load(directory?.path) }
+            } label: {
+                Image(systemName: "arrow.clockwise").riffetFont(.body)
+                    .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+            }
+            .disabled(loading || selecting)
+            .accessibilityLabel(String(localized: "重新读取", bundle: .riffet))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.fg2)
+        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius))
+        .padding(.horizontal, RiffetMetrics.pageInset)
+        .background(palette.bg)
+    }
+
+    private var footer: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button(selecting ? String(localized: "正在添加…", bundle: .riffet) : String(localized: "使用这个目录", bundle: .riffet)) {
+                guard let directory else { return }
+                Task {
+                    selecting = true
+                    defer { selecting = false }
+                    do {
+                        let project = try await workbench.store.openDirectory(path: directory.path, serverId: serverID.isEmpty ? nil : serverID)
+                        choose(project)
+                    } catch { self.error = error.riffetMessage }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(palette.primary)
+            .disabled(directory == nil || selecting || loading)
+        }
+        .padding(.horizontal, RiffetMetrics.pageInset)
+        .padding(.vertical, RiffetMetrics.floatingGap)
+        .background(palette.bg)
+    }
+
     private func load(_ requested: String?) async {
         guard !loading else { return }
         loading = true; error = nil
         defer { loading = false }
-        do { directory = try await workbench.apiForServer(serverID)?.browse(path: requested); path = directory?.path ?? requested ?? "" }
+        do { directory = try await workbench.apiForServer(serverID)?.browse(path: requested) }
         catch { self.error = error.riffetMessage }
     }
 }

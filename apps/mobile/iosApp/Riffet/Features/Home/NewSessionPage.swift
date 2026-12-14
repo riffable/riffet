@@ -1,13 +1,13 @@
 import SwiftUI
 
 /*
- * The new-session page (docs/design/system/mobile.md §9.13): the 雾面 lights over the page, the mark in the middle
+ * The new-session page (docs/design/system/mobile.md §9.13): the mark in the middle
  * with the project and its server under it, and the composer (or the first-run setup card) docked above the tab bar.
  * Android's is `ui/home/NewSessionPage.kt`.
  *
  * The keyboard's travel drives the one fold (`KeyboardTravel`): the project and server lines fade out over its first
  * 40%, the top bar's switcher fades in over the last 60%, the mark shrinks to 48 and moves to the middle of the room
- * left above the composer, and the lights press into it. Only opacity, scale and position change; no text is measured
+ * left above the composer. Only opacity, scale and position change; no text is measured
  * again.
  */
 
@@ -67,36 +67,25 @@ struct NewSessionServerLine: View {
     }
 }
 
-/// The page under the system top bar: the lights, the centre, and `dock` above the tab bar. On a tablet the dock sits
+/// The page under the system top bar: the centre and `dock` above the tab bar. On a tablet the dock sits
 /// centred under the name instead, as wide as the reading column.
 struct NewSessionPage<Dock: View>: View {
     let place: NewSessionPlace
     let travel: KeyboardTravel
     var tablet = false
-    /// A sheet covers the page (the side panel, the `+` sheet): the lights stand still under it.
+    /// A sheet's keyboard should leave the page unfolded.
     var covered = false
     let onTitle: () -> Void
     let onServer: () -> Void
     let dismissKeyboard: () -> Void
     @ViewBuilder let dock: () -> Dock
     @Environment(\.palette) private var palette
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.scenePhase) private var phase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var visible = false
-    @State private var markCenter: CGPoint?
     @State private var captionHeight: CGFloat = 0
     @State private var pageHeight: CGFloat?
 
     var body: some View {
-        let values = scheme == .dark ? palette.values.dark : palette.values.light
         ZStack {
             palette.bg.ignoresSafeArea()
-            MistLights(accent: values.accent, page: values.bg, dark: scheme == .dark, markCenter: markCenter,
-                       keyboard: travel.height, keyboardDuration: travel.duration, keyboardCurve: travel.curve,
-                       running: visible && !covered && phase == .active && !reduceMotion)
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
             // A tap on the page's empty room puts the keyboard away. Under the stage rather than on it: on the iPad the
             // composer is in the stage, and a tap in it (moving the cursor) must not drop the keyboard.
             Color.clear
@@ -115,8 +104,9 @@ struct NewSessionPage<Dock: View>: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
-        .onAppear { visible = true; travel.onScreen = true }
-        .onDisappear { visible = false; travel.onScreen = false }
+        .onChange(of: covered, initial: true) { _, covered in travel.sheetsUp = covered }
+        .onAppear { travel.onScreen = true }
+        .onDisappear { travel.onScreen = false }
     }
 
     /// What a card in the dock leaves above it: the mark and a margin on each side of it.
@@ -136,11 +126,6 @@ struct NewSessionPage<Dock: View>: View {
                 .frame(width: mark, height: mark)
                 .allowsHitTesting(false)
                 .scaleEffect(scale)
-                // Before `position`, which fills the room: this reads the mark's own frame.
-                .onGeometryChange(for: CGPoint.self) { proxy in
-                    let frame = proxy.frame(in: .global)
-                    return CGPoint(x: frame.midX, y: frame.midY)
-                } action: { markCenter = $0 }
                 .position(x: size.width / 2, y: centre)
             caption(width: size.width - 2 * RiffetMetrics.pageInset, server: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { captionHeight = $0 }
@@ -159,10 +144,6 @@ struct NewSessionPage<Dock: View>: View {
                 .frame(width: mark, height: mark)
                 .allowsHitTesting(false)
                 .scaleEffect(1 - (1 - RiffetNewSession.markFoldedSize / mark) * fold)
-                .onGeometryChange(for: CGPoint.self) { proxy in
-                    let frame = proxy.frame(in: .global)
-                    return CGPoint(x: frame.midX, y: frame.midY)
-                } action: { markCenter = $0 }
             caption(width: min(RiffetMetrics.readingWidth, size.width - 2 * RiffetMetrics.pageInset), server: place.serverOnTablet)
                 .padding(.top, RiffetNewSession.markGap)
                 .modifier(FoldFade(keyboard: travel.height, entering: false))

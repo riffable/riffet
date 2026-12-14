@@ -30,11 +30,12 @@ struct NewTaskView: View {
     @State private var modelPanel = false
     @State private var files = false
     @State private var photos = false
+    @State private var projectlessUpload: Task<Void, Never>?
     /// The `/` or `@` token being typed: its menu docks above the card, as in a conversation.
     @State private var menu: ComposerMenuToken?
     @State private var slash = ComposerSlashCatalog()
     @State private var importing = false
-    @State private var loadedCatalog: NativeBackendCatalogEntry?
+    @State private var loadedCatalog: (key: String, entry: NativeBackendCatalogEntry)?
     @State private var loadingCatalog = false
     @State private var catalogError: String?
     @State private var sending = false
@@ -82,10 +83,16 @@ struct NewTaskView: View {
     /// The quick-chat project, whose sessions are not tasks: a pending creation in it is not this page's.
     /// The assistant keeps its own draft, apart from the task's.
     private var draft: MessageDraft { workbench.drafts.draft(member.map { "member." + $0.id } ?? (assistant != nil ? "assistant" : "new")) }
+    // The draft already persists its target. An empty value is an explicit projectless choice;
+    // nil is the initial state before the user has chosen a target. Only real project IDs reach APIs.
+    private var projectless: Bool { sceneLayout && draft.projectID == "" }
+    private var canAttach: Bool { project != nil || (projectless && activeServerID.isEmpty) }
+    private var uploading: Bool { draft.uploading || projectlessUpload != nil }
     private var homeServerOptions: [HomeServerOption] {
         assistant == nil && member == nil ? workbench.homeServerOptions : []
     }
     private var activeServerID: String {
+        if projectless { return pickedServerID }
         guard !homeServerOptions.isEmpty else { return "" }
         if !pickedServerID.isEmpty, homeServerOptions.contains(where: { $0.id == pickedServerID && $0.usable }) {
             return pickedServerID
@@ -96,13 +103,15 @@ struct NewTaskView: View {
         return ""
     }
     private var activeServer: HomeServerOption? {
-        homeServerOptions.first { $0.id == activeServerID } ?? homeServerOptions.first
+        homeServerOptions.first { $0.id == activeServerID }
     }
     private var activeBackends: [NativeBackendCatalogEntry] {
-        activeServerID.isEmpty ? workbench.backends : workbench.backends(for: activeServerID)
+        let backends = activeServerID.isEmpty ? workbench.backends : workbench.backends(for: activeServerID)
+        return projectless ? backends.filter { $0.agent != AgentID.chat } : backends
     }
     private var serverUnavailableReason: String? {
-        activeServer?.usable == false ? activeServer?.reason : nil
+        if !activeServerID.isEmpty && activeServer == nil { return String(localized: "未连接服务器", bundle: .riffet) }
+        return activeServer?.usable == false ? activeServer?.reason : nil
     }
     /// The settings the composer's defaults come from: the assistant's own choice stands in for the agent's;
     /// a linked server uses its own read-only defaults (`docs/SERVER-LINKS.md §5`).
@@ -111,7 +120,10 @@ struct NewTaskView: View {
         if assistant != nil { return AssistantKt.assistantSettings(settings: workbench.settings, backends: workbench.backends, member: workbench.teamMembers?.first(where: \.isDefault)) }
         return activeServerID.isEmpty ? workbench.settings : workbench.settings(for: activeServerID)
     }
-    private var catalog: NativeBackendCatalogEntry? { loadedCatalog.flatMap { $0.agent == agent ? $0 : nil } }
+    private var catalog: NativeBackendCatalogEntry? {
+        guard let loadedCatalog, loadedCatalog.key == contextKey else { return nil }
+        return loadedCatalog.entry
+    }
     /// The Agent's wire id: built in or a plugin's (docs/design/plugin-clients.md §5.2).
     private var agent: String {
         let restricted = assistant != nil || member != nil
@@ -124,7 +136,7 @@ struct NewTaskView: View {
             if let initial = HomeServersKt.initialRemoteHomeChoice(backends: list, settings: settings) { return initial.agent }
             return list.first(where: { $0.available })?.agent ?? list.first?.agent ?? "claude"
         }
-        let offered = restricted ? workbench.memberBackends : workbench.backends
+        let offered = restricted ? workbench.memberBackends : activeBackends
         if let chosen = offered.first(where: { $0.agent == picked }) { return chosen.agent }
         let saved = member?.target?.backendId ?? settings?.defaultAgent
         if restricted && saved == "traex" { return "traex" }
@@ -134,12 +146,12 @@ struct NewTaskView: View {
     private var project: Project? {
         if let member { return workbench.project(member.projectId) }
         if assistant != nil { return workbench.assistantProject }
-        guard let found = workbench.projects.first(where: { $0.id == draft.projectID }) else { return nil }
+        guard !projectless, let found = workbench.projects.first(where: { $0.id == draft.projectID }) else { return nil }
         if !homeServerOptions.isEmpty, workbench.serverOf(found.id) != activeServerID { return nil }
         return found
     }
     private var needsRemoteDirectory: Bool {
-        assistant == nil && member == nil && !activeServerID.isEmpty && project == nil
+        assistant == nil && member == nil && !projectless && !activeServerID.isEmpty && project == nil
     }
     /// What a warm CLI is held for: only an Agent that keeps one (Cursor) on the entry server.
     private var prewarmBody: PrewarmBody? {
@@ -166,6 +178,7 @@ struct NewTaskView: View {
     private var serversKey: String { toolsKey + ".servers" }
     /// Where linked servers are remembered: the project, or one shared scope for conversations without a project.
     private var serverScope: String? {
+        if projectless { return ToolGroups.shared.PROJECTLESS_SCOPE }
         guard let project else { return nil }
         return project.system == "task-workspace" ? ToolGroups.shared.PROJECTLESS_SCOPE : project.id
     }
@@ -226,19 +239,12 @@ struct NewTaskView: View {
             AppStateDefaults.store.set(ToolGroups.shared.encodeServers(raw: AppStateDefaults.store.string(forKey: serversKey), scope: scope, groups: groups), forKey: serversKey)
         }
     }
-    private var contextKey: String { "\(activeServerID)|\(agent)|\(draft.profileID ?? "")|\(project?.id ?? "")|\(workbench.list.backendRevision)|\(activeBackends.count)" }
+    private var contextKey: String { "\(activeServerID)|\(projectless)|\(agent)|\(draft.profileID ?? "")|\(project?.id ?? "")|\(workbench.list.backendRevision)|\(activeBackends.count)" }
     var body: some View {
         presentedBody
         .focusedSceneValue(\.workbenchSend, canStart && !voice.dictating ? { Task { await start() } } : nil)
         .task {
-            // The task draft tracks its unconfirmed submission; a quick chat left by an earlier version is not a task's.
-            let task = workbench.drafts.draft("new")
-            do {
-                if let id = task.pendingCreationID, try workbench.store.pendingCreation(id: id) == nil { task.pendingCreationID = nil }
-                if task.pendingCreationID == nil, let open = try workbench.store.pendingCreations().first(where: { $0.body.backendId != .chat }) {
-                    task.pendingCreationID = open.id
-                }
-            } catch { draft.error = error.riffetMessage }
+            if sceneLayout { recoverTaskCreation() }
             if draft.backendName == nil { draft.backendName = agent }
             // Project and model are choices the user makes before opening the keyboard.
         }
@@ -252,11 +258,11 @@ struct NewTaskView: View {
         })
         .task(id: RunningKey(list: HeldIdentity(workbench.homeList), project: sceneLayout ? project?.id : nil)) { await countRunning() }
         .onChange(of: draft.projectID) { _, id in
-            if !pickedServerID.isEmpty, let id, workbench.serverOf(id) == pickedServerID { pickedServerID = "" }
+            if !pickedServerID.isEmpty, let id, !id.isEmpty, workbench.serverOf(id) == pickedServerID { pickedServerID = "" }
         }
         .onAppear { prewarm.hold(api: workbench.api, body: prewarmBody); draft.dropBlankText() }
         .onChange(of: prewarmBody) { _, body in prewarm.hold(api: workbench.api, body: body) }
-        .onDisappear { draft.cancelUploads(); prewarm.close(); voice.teardown() }
+        .onDisappear { projectlessUpload?.cancel(); draft.cancelUploads(); prewarm.close(); voice.teardown() }
         .onChange(of: writing) { _, now in
             if now, voice.mode { voice.setMode(false) }
             if !now { draft.dropBlankText() }
@@ -319,7 +325,7 @@ struct NewTaskView: View {
         }
         .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: importAll ? nil : project?.id, open: onOpenSession) }
         .sheet(isPresented: $plusOpen, onDismiss: runPlusPending) {
-            HomePlusSheet(title: place.title ?? String(localized: "新会话", bundle: .riffet), uploading: draft.uploading, offered: plusOffered,
+            HomePlusSheet(title: place.title ?? String(localized: "新会话", bundle: .riffet), uploading: uploading, offered: plusOffered,
                           terminalServer: activeServer?.name ?? place.server) { pick in
                 if pick == .terminal { terminalOpen = true } else { plusPending = pick }
             }
@@ -340,10 +346,9 @@ struct NewTaskView: View {
         .navigationDestination(isPresented: $terminalOpen) {
             if let project { TerminalPage(workbench: workbench, projectID: project.id).modifier(PushedPageTabBar()) }
         }
-        .onChange(of: sheetShown, initial: true) { _, shown in travel.sheetsUp = shown }
         .sheet(isPresented: $files) { DocumentAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); files = false } }
         .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); photos = false } }
-        .attachmentDrop(enabled: project != nil && !sending && !draft.uploading && draft.pendingCreationID == nil, allowLargeFiles: agent != AgentID.chat, picked)
+        .attachmentDrop(enabled: canAttach && !locked && !uploading, allowLargeFiles: agent != AgentID.chat, picked)
         .confirmationDialog("停止跟踪这次提交？", isPresented: $discardPending, titleVisibility: .visible) {
             Button("停止跟踪", role: .destructive) {
                 do { if let id = draft.pendingCreationID { try workbench.store.discardPreparedCreation(id: id) }; draft.pendingCreationID = nil }
@@ -352,9 +357,20 @@ struct NewTaskView: View {
         } message: { Text("任务可能已创建，请先查看会话列表") }
     }
     private var projectChoices: some View {
-        ProjectSheet(workbench: workbench, selection: project?.id, serverID: homeServerOptions.isEmpty ? nil : activeServerID, onBrowse: { browsing = true }) {
+        ProjectSheet(workbench: workbench, selection: project?.id, serverID: homeServerOptions.isEmpty ? nil : activeServerID,
+                     onBrowse: { browsing = true }, onSelectProjectless: sceneLayout ? selectProjectless : nil,
+                     projectlessSelected: projectless) {
             projects = false; sceneProjects = false
             if let picked = $0 { pickedServerID = ""; draft.projectID = picked.id }
+        }
+    }
+
+    private func selectProjectless() {
+        guard !hasAttachments, !locked else { return }
+        pickedServerID = activeServerID
+        draft.projectID = ""
+        if AgentID.normalized(draft.backendName) == AgentID.chat {
+            resetAgent(to: agent)
         }
     }
 
@@ -368,13 +384,11 @@ struct NewTaskView: View {
         if setupShown {
             return NewSessionPlace(title: "Riffet", switchable: false, server: serverName, online: online, serverSwitch: serverSwitch)
         }
-        if needsRemoteDirectory {
-            return NewSessionPlace(title: String(localized: "添加目录", bundle: .riffet), switchable: true, server: serverName, online: online, serverSwitch: serverSwitch)
-        }
-        guard project != nil || workbench.list.loaded else {
+        guard projectless || project != nil || workbench.list.loaded else {
             return NewSessionPlace(title: nil, switchable: false, server: nil, online: false)
         }
-        return NewSessionPlace(title: project?.name ?? String(localized: "选择项目", bundle: .riffet), switchable: true, server: serverName,
+        let title = projectless ? String(localized: "无项目任务", bundle: .riffet) : project?.name ?? String(localized: "选择项目", bundle: .riffet)
+        return NewSessionPlace(title: title, switchable: true, server: serverName,
                                online: online, running: project == nil ? 0 : projectRunning, serverSwitch: serverSwitch)
     }
 
@@ -396,11 +410,11 @@ struct NewTaskView: View {
     private func openProjects() {
         guard !hasAttachments, !locked else { return }
         writing = false
-        if needsRemoteDirectory || workbench.projects.isEmpty { directories = true } else { sceneProjects = true }
+        sceneProjects = true
     }
 
     private var hasNotes: Bool {
-        serverUnavailableReason != nil || needsRemoteDirectory || (catalog?.available == false && catalog?.reason != nil)
+        serverUnavailableReason != nil || (catalog?.available == false && catalog?.reason != nil)
             || draft.error != nil || draft.pendingCreationID != nil
     }
 
@@ -417,7 +431,8 @@ struct NewTaskView: View {
 
     private var plusOffered: Set<HomePlusSheet.Pick> {
         var offered: Set<HomePlusSheet.Pick> = []
-        if project != nil { offered.formUnion([.photos, .files, .terminal]) }
+        if canAttach { offered.formUnion([.photos, .files]) }
+        if project != nil { offered.insert(.terminal) }
         if activeServerID.isEmpty { offered.insert(.importTerminal) }
         return offered
     }
@@ -475,11 +490,6 @@ struct NewTaskView: View {
         } else {
             ZStack {
                 palette.bg.ignoresSafeArea().onTapGesture { writing = false }
-                if padLayout.isTablet && member == nil {
-                    RadialGradient(colors: [palette.accentSoft, palette.bg], center: .center,
-                                   startRadius: 0, endRadius: RiffetMetrics.readingWidth / 2)
-                        .ignoresSafeArea().allowsHitTesting(false)
-                }
                 GeometryReader { viewport in
                 ScrollView {
                     // The composer block sits at the page's vertical centre; the room above it holds the mark.
@@ -516,9 +526,9 @@ struct NewTaskView: View {
     private var voiceActive: Bool { voice.mode && voiceInput }
     private var holdInFooter: Bool { voiceActive && !voice.textEmpty(draft) }
     private var locked: Bool { sending || draft.pendingCreationID != nil }
-    private var hasAttachments: Bool { !draft.attachments.isEmpty || !draft.pendingFiles.isEmpty || !draft.references.isEmpty }
+    private var hasAttachments: Bool { uploading || !draft.attachments.isEmpty || !draft.pendingFiles.isEmpty || !draft.references.isEmpty }
     private var canStart: Bool {
-        !sending && serverUnavailableReason == nil && (draft.pendingCreationID != nil || (draft.canSend && project != nil && !loadingCatalog && catalog?.available == true))
+        !sending && serverUnavailableReason == nil && (draft.pendingCreationID != nil || (draft.canSend && !uploading && (project != nil || projectless) && !loadingCatalog && catalog?.available == true))
     }
     private func openModelPanel() {
         guard !sending, draft.pendingCreationID == nil else { return }
@@ -533,10 +543,10 @@ struct NewTaskView: View {
     }
 
     /// The setup card stands in the composer's place while there is no Agent or no project (patterns.md §1.5).
-    private var setupShown: Bool { assistant == nil && ConnectedSetupCard.needed(workbench, skipped: setupSkipped) }
+    private var setupShown: Bool { assistant == nil && !projectless && ConnectedSetupCard.needed(workbench, skipped: setupSkipped) }
     @ViewBuilder private var cardSlot: some View {
         if setupShown {
-            ConnectedSetupCard(workbench: workbench, pickProject: { writing = false; if workbench.projects.isEmpty { directories = true } else { projects = true } },
+            ConnectedSetupCard(workbench: workbench, pickProject: { writing = false; projects = true },
                                skip: { withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { setupSkipped = true } })
                 .riffetAdaptivePicker(isPresented: $projects, onDismiss: finishProjectBrowse) { projectChoices }
         } else {
@@ -583,37 +593,103 @@ struct NewTaskView: View {
                     .accessibilityLabel(String(localized: "模型：\(NativeConfigurationSummary.configuration(catalog: catalog, profileID: draft.profileID, selection: draft.model))", bundle: .riffet))
                     .accessibilityValue(catalogStatus)
                     .riffetAdaptivePicker(isPresented: $modelPanel, modelPanel: true) {
-                        NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, agent: agent, loading: loadingCatalog, error: catalogError,
-                                          retry: { Task { await loadCatalog(reload: true) } }, assistant: assistant != nil || member != nil,
-                                          serverID: activeServerID, sourceLabel: modelSourceLabel,
-                                          more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, agent: agent,
-                                              loading: loadingCatalog, error: catalogError, retry: { Task { await loadCatalog(reload: true) } },
-                                              toolDevices: localToolsSupported ? toolDevices.devices : nil,
-                                              toolPlugins: localToolsSupported ? toolDevices.plugins : nil,
-                                              toolServers: allowServers ? workbench.list.servers : [],
-                                              toolLinkedStatus: workbench.list.linkedStatus,
-                                              toolAgents: callsOffered,
-                                              allowToolServers: allowServers,
-                                              rememberApproval: assistant == nil && member == nil && activeServerID.isEmpty,
-                                              toolGroups: pickedTools, onPickTools: pickTools, extensions: extensions)) },
-                                          close: { modelPanel = false })
+                        if projectless {
+                            projectlessOptions.riffetTypeBoundary()
+                        } else {
+                            NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, agent: agent, loading: loadingCatalog, error: catalogError,
+                                              retry: { Task { await loadCatalog(reload: true) } }, assistant: assistant != nil || member != nil,
+                                              serverID: activeServerID, sourceLabel: modelSourceLabel,
+                                              more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, agent: agent,
+                                                  loading: loadingCatalog, error: catalogError, retry: { Task { await loadCatalog(reload: true) } },
+                                                  toolDevices: localToolsSupported ? toolDevices.devices : nil,
+                                                  toolPlugins: localToolsSupported ? toolDevices.plugins : nil,
+                                                  toolServers: allowServers ? workbench.list.servers : [],
+                                                  toolLinkedStatus: workbench.list.linkedStatus,
+                                                  toolAgents: callsOffered,
+                                                  allowToolServers: allowServers,
+                                                  rememberApproval: assistant == nil && member == nil && activeServerID.isEmpty,
+                                                  toolGroups: pickedTools, onPickTools: pickTools, extensions: extensions)) },
+                                              close: { modelPanel = false })
+                        }
                     }
                 Spacer(minLength: 4)
                 }
-                if draft.uploading { ProgressView().controlSize(.small).padding(.trailing, 4) }
+                if uploading { ProgressView().controlSize(.small).padding(.trailing, 4) }
                 RiffetSendButton(enabled: canStart && !voice.dictating) { Task { await start() } }
                     .accessibilityLabel(sending ? "正在开始" : draft.pendingCreationID == nil ? "开始任务" : "重试创建")
                     .accessibilityIdentifier("startTask")
                 }
             }.padding(.leading, Self.toolsLeading).padding(.trailing, Self.toolsTrailing).padding(.bottom, 6)
         }
-        // On the new-session page the composer is the raised paper over the mist, with the floating shadow in light
+        // On the new-session page the composer is the raised card over the page, with the floating shadow in light
         // (Android's hero composer under the Riffet style); a member's and the assistant's page keep the card fill.
         .background(sceneLayout ? palette.bgElevated : palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
         .riffetFloatingShadow(visible: sceneLayout && scheme == .light)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { voice.hold.composerFrame = $0 }
     }
     /// The text field's room: `minHeight` plus its 16 above and 6 below.
+    /// Projectless tasks read the server-wide catalog and use the same model and tool controls.
+    private var projectlessOptions: some View {
+        let offered = activeBackends.filter(\.available)
+        let entry = catalog ?? offered.first { $0.agent == agent }
+        let profiles = entry?.profiles ?? []
+        return RiffetForm {
+            if !offered.isEmpty {
+                Section {
+                    RiffetPickerRow(title: String(localized: "Agent", bundle: .riffet),
+                                    options: offered.map { .init(id: $0.agent, title: workbench.agentLabel($0.agent, serverID: activeServerID)) },
+                                    selection: Binding(get: { agent }, set: { resetAgent(to: $0) }))
+                    if profiles.count > 1 {
+                        RiffetPickerRow(title: String(localized: "服务商配置", bundle: .riffet),
+                                        options: profiles.map { .init(id: $0.id, title: $0.name) },
+                                        selection: Binding(get: { draft.profileID ?? profiles.first { $0.isDefault?.boolValue == true }?.id ?? profiles[0].id },
+                                                           set: { draft.profileID = $0; draft.model = nil; draft.mode = nil; draft.approval = nil }))
+                    }
+                }
+            }
+            if loadingCatalog {
+                Section { ProgressView() }
+            } else if let catalogError {
+                RiffetNotice.section(.error, catalogError, actionTitle: String(localized: "重新读取", bundle: .riffet)) {
+                    Task { await loadCatalog(reload: true) }
+                }
+            } else if let catalog, catalog.available {
+                let choice = NativeConfigurationSummary.choice(catalog: catalog, draft: draft, settings: settings)
+                if catalog.capabilities.supportsModelSelection && !catalog.models.isEmpty {
+                    Section {
+                        RiffetPickerRow(title: String(localized: "模型", bundle: .riffet),
+                                        options: catalog.models.map { .init(id: $0.value, title: cleanLabel(value: $0.name)) },
+                                        selection: Binding(get: { resolveModelSelection(catalog: catalog.models, selection: draft.model).model },
+                                                           set: { draft.model = pickedSelection(catalog: catalog.models, model: $0, currentSelection: draft.model, remembered: nil) }))
+                    }
+                    ModelParameterSection(catalog: catalog.models, selection: draft.model, settingsControls: true) { draft.model = $0 }
+                }
+                if catalog.capabilities.supportsModeSelection && !catalog.capabilities.modes.isEmpty {
+                    Section {
+                        RiffetPickerRow(title: String(localized: "工作模式", bundle: .riffet),
+                                        options: catalog.capabilities.modes.map { .init(id: Optional($0.id), title: $0.label) },
+                                        selection: Binding(get: { choice.mode }, set: { draft.mode = $0 }))
+                    }
+                }
+                if catalog.capabilities.supportsPermissionSelection && !catalog.capabilities.permissions.isEmpty {
+                    Section {
+                        RiffetPickerRow(title: String(localized: "权限模式", bundle: .riffet),
+                                        options: catalog.capabilities.permissions.map { .init(id: Optional($0.id), title: $0.label) },
+                                        selection: Binding(get: { choice.approval }, set: { draft.approval = $0 }))
+                    }
+                }
+                if phonesShown {
+                    Section {
+                        ToolsPickerLink(value: pickedTools, devices: localToolsSupported ? toolDevices.devices : nil, onChange: pickTools,
+                                        plugins: localToolsSupported ? toolDevices.plugins : nil, servers: allowServers ? workbench.list.servers : [],
+                                        linkedStatus: workbench.list.linkedStatus, agents: callsOffered, allowServers: allowServers)
+                    }
+                }
+            }
+        }
+        .navigationTitle(String(localized: "Agent 与模型", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+    }
+
     private var fieldRoom: CGFloat { fieldMinHeight + 22 }
     /// The room less the bar's insets, never thinner than the send button: the one-line field on the new-session page
     /// would leave a 24pt sliver.
@@ -693,7 +769,11 @@ struct NewTaskView: View {
     }
     private func selectHomeServer(_ targetID: String) {
         guard targetID != activeServerID else { return }
-        draft.backendName = nil; draft.profileID = nil; draft.model = nil; draft.mode = nil; draft.approval = nil
+        resetAgent(to: nil)
+        if projectless {
+            pickedServerID = targetID
+            return
+        }
         if let preferred = HomeServersKt.preferredProjectForServer(projects: workbench.list.projects, sessions: workbench.list.sessions, objectServers: workbench.list.objectServers, serverId: targetID) {
             pickedServerID = ""
             draft.projectID = preferred.id
@@ -703,7 +783,7 @@ struct NewTaskView: View {
         draft.projectID = nil
         directories = true
     }
-    private var citesFiles: Bool { assistant == nil && agent != AgentID.chat }
+    private var citesFiles: Bool { assistant == nil && !projectless && agent != AgentID.chat }
     private var citesSessions: Bool { catalog?.capabilities.supportsSessionReferences == true }
     private var slashKey: String { workbench.baseURL.absoluteString + "|" + contextKey }
     private func updateMenu(_ value: String) {
@@ -771,7 +851,11 @@ struct NewTaskView: View {
                     chip { Text(attachment.name).lineLimit(1) } remove: { draft.attachments.removeAll { $0.id == attachment.id } }
                 }
                 ForEach(draft.pendingFiles) { file in
-                    PendingAttachmentChip(file: file, draft: draft, workbench: workbench, projectID: project?.id)
+                    if projectless {
+                        projectlessFileChip(file)
+                    } else {
+                        PendingAttachmentChip(file: file, draft: draft, workbench: workbench, projectID: project?.id)
+                    }
                 }
                 ForEach(Array(draft.references.enumerated()), id: \.offset) { _, reference in
                     chip {
@@ -805,10 +889,6 @@ struct NewTaskView: View {
             if let reason = serverUnavailableReason {
                 RiffetNotice(kind: .warning, message: activeServer.map { "\($0.name) · \(reason)" } ?? reason, boxed: true)
             }
-            if needsRemoteDirectory, let name = activeServer?.name {
-                RiffetNotice(kind: .info, message: String(localized: "先在 \(name) 选择一个目录", bundle: .riffet),
-                             actionTitle: String(localized: "选择目录", bundle: .riffet), action: { writing = false; directories = true }, boxed: true)
-            }
             if let reason = catalog?.reason, catalog?.available == false { RiffetNotice(kind: .warning, message: reason, boxed: true) }
             if let error = draft.error { RiffetNotice(kind: .error, message: error, boxed: true) }
             if draft.pendingCreationID != nil {
@@ -841,22 +921,23 @@ struct NewTaskView: View {
     private func loadCatalog(reload: Bool = false) async {
         let serverID = activeServerID
         let projectID = project?.id
-        if projectID == nil && serverID.isEmpty {
+        let key = contextKey
+        if projectID == nil && serverID.isEmpty && !projectless {
             loadedCatalog = nil; catalogError = nil; loadingCatalog = false
             return
         }
         if !serverID.isEmpty, activeBackends.isEmpty {
             await workbench.loadRemoteConfig(serverID: serverID)
         }
+        guard !Task.isCancelled, contextKey == key else { return }
         if draft.profileID == nil, draft.model == nil,
            let savedProfile = settings?.defaultsFor(agent: agent)?.profileId,
            activeBackends.first(where: { $0.agent == agent })?.profiles.contains(where: { $0.id == savedProfile }) == true {
             draft.profileID = savedProfile
             return // The context-key task restarts for the saved provider before loading its catalog.
         }
-        let key = contextKey
         if !reload, let cached = workbench.cachedCatalog(agent, profileID: draft.profileID, projectID: projectID, serverID: serverID) {
-            if loadedCatalog !== cached { loadedCatalog = cached }
+            if loadedCatalog?.entry !== cached || loadedCatalog?.key != key { loadedCatalog = (key, cached) }
             loadingCatalog = false; catalogError = nil
         } else {
             loadingCatalog = true; catalogError = nil
@@ -865,30 +946,83 @@ struct NewTaskView: View {
             guard let loaded = try await workbench.loadCatalog(agent, profileID: draft.profileID, projectID: projectID, reload: reload, serverID: serverID) else {
                 throw ClientFailure(String(localized: "Mac 未返回此 Agent 的模型与配置，请重试读取。", bundle: .riffet))
             }
-            guard contextKey == key else { return }
+            guard !Task.isCancelled, contextKey == key else { return }
             if draft.profileID == nil, draft.model == nil,
                let savedProfile = settings?.defaultsFor(agent: agent)?.profileId,
                loaded.profiles.contains(where: { $0.id == savedProfile }) {
                 draft.profileID = savedProfile; loadingCatalog = false
                 return
             }
-            loadedCatalog = loaded; loadingCatalog = false
+            loadedCatalog = (key, loaded); loadingCatalog = false
             let choice = NativeConfigurationSummary.choice(catalog: loaded, draft: draft, settings: settings)
             if draft.model != choice.model { draft.model = choice.model }
             if let mode = draft.mode, mode != choice.mode { draft.mode = nil }
             if let approval = draft.approval, approval != choice.approval || approval == settings?.defaultsFor(agent: agent)?.approval { draft.approval = nil }
         } catch is CancellationError {
-            if contextKey == key { loadingCatalog = false }
+            if !Task.isCancelled, contextKey == key { loadingCatalog = false }
         } catch {
-            guard contextKey == key else { return }
+            guard !Task.isCancelled, contextKey == key else { return }
             catalogError = error.riffetMessage; loadedCatalog = nil; loadingCatalog = false
         }
     }
-    private var picked: (Result<[ImportedAttachment], Error>) -> Void {
-        draft.attachmentReceiver(workbench: workbench, projectID: project?.id)
+    private func resetAgent(to selected: String?) {
+        draft.backendName = selected
+        draft.profileID = nil; draft.model = nil; draft.mode = nil; draft.approval = nil
     }
+
+    private func recoverTaskCreation() {
+        do {
+            let pending = try draft.pendingCreationID.flatMap { try workbench.store.pendingCreation(id: $0) }
+                ?? workbench.store.pendingCreations().first { $0.body.backendId != .chat && $0.body.agentMemberId == nil }
+            if draft.pendingCreationID != pending?.id { draft.pendingCreationID = pending?.id }
+            if let pending, pending.body.projectId == nil {
+                if draft.projectID != "" { draft.projectID = "" }
+                pickedServerID = pending.targetServerId ?? ""
+            }
+        } catch { draft.error = error.riffetMessage }
+    }
+
+    private var picked: (Result<[ImportedAttachment], Error>) -> Void {
+        guard projectless else { return draft.attachmentReceiver(workbench: workbench, projectID: project?.id) }
+        return { result in
+            switch result {
+            case .success(let files): uploadProjectless(files)
+            case .failure(let error):
+                if projectless && activeServerID.isEmpty { draft.error = error.riffetMessage }
+            }
+        }
+    }
+
+    private func projectlessFileChip(_ file: ImportedAttachment) -> some View {
+        ProjectlessFileChip(
+            file: file,
+            uploading: uploading,
+            onRetry: { uploadProjectless([], retry: file) },
+            onRemove: {
+                projectlessUpload?.cancel()
+                draft.removePending(file.id)
+            }
+        )
+    }
+
+    /// The page owns the in-flight task, and the existing draft owns any staged file after it is saved.
+    private func uploadProjectless(_ imports: [ImportedAttachment], retry: ImportedAttachment? = nil) {
+        guard projectless, activeServerID.isEmpty, !locked, !uploading, workbench.api != nil,
+              AppModel.shared.workbench === workbench else {
+            imports.forEach { $0.removeLocalCopy() }
+            return
+        }
+        projectlessUpload = ProjectlessAttachmentUploader.start(
+            imports: imports,
+            retry: retry,
+            draft: draft,
+            workbench: workbench,
+            onFinish: { projectlessUpload = nil }
+        )
+    }
+
     private func start() async {
-        guard !sending else { return }
+        guard !sending, serverUnavailableReason == nil else { return }
         sending = true; draft.error = nil
         defer { sending = false }
         do {
@@ -896,7 +1030,7 @@ struct NewTaskView: View {
             if let id = draft.pendingCreationID, let saved = try workbench.store.pendingCreation(id: id) {
                 request = saved
             } else {
-                guard let project, draft.canSend, let catalog, catalog.available else { return }
+                guard (project != nil || projectless), draft.canSend, !uploading, let catalog, catalog.available else { return }
                 if agent == AgentID.chat, draft.attachments.contains(where: { $0.size > BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES }) {
                     draft.error = AttachmentImportError.tooLarge.localizedDescription
                     return
@@ -916,11 +1050,20 @@ struct NewTaskView: View {
                 } else {
                     pickedTools
                 }
-                request = try workbench.store.prepareMemberCreation(agentMemberId: member?.id, projectId: project.id, prompt: draft.text, attachments: draft.attachments,
-                    backendId: AgentID.builtin(agent), backendProfileId: draft.profileID, model: draft.model,
-                    mode: choice.mode, approval: choice.approval, context: draft.references, agentId: agent,
-                    toolGroups: submitToolGroups,
-                    extensionsOff: extensions != nil && !extensionsOff.isEmpty ? extensionsOff : nil)
+                let disabledExtensions = extensions != nil && !extensionsOff.isEmpty ? extensionsOff : nil
+                if projectless {
+                    draft.save()
+                    request = try await workbench.store.prepareDraftCreation(draftId: "new", serverId: activeServerID,
+                        agentMemberId: nil, projectId: nil, prompt: draft.text, attachments: draft.attachments,
+                        backendId: AgentID.builtin(agent), backendProfileId: draft.profileID, model: draft.model,
+                        mode: choice.mode, approval: choice.approval, context: draft.references, agentId: agent,
+                        toolGroups: submitToolGroups, extensionsOff: disabledExtensions)
+                } else {
+                    request = try workbench.store.prepareMemberCreation(agentMemberId: member?.id, projectId: project?.id,
+                        prompt: draft.text, attachments: draft.attachments, backendId: AgentID.builtin(agent),
+                        backendProfileId: draft.profileID, model: draft.model, mode: choice.mode, approval: choice.approval,
+                        context: draft.references, agentId: agent, toolGroups: submitToolGroups, extensionsOff: disabledExtensions)
+                }
                 draft.pendingCreationID = request.id
             }
             prewarm.sent()
@@ -948,38 +1091,5 @@ struct NewTaskView: View {
             }
             onStart(session)
         } catch { draft.error = error.riffetMessage }
-    }
-}
-
-
-/// The mark, the line with the card, and what hangs below, in a page at least one viewport tall. The
-/// line and the card are centred on their own, so what is below them never moves them; the room
-/// above holds the mark, up to 104pt, hidden when under 56pt or while folded away.
-struct NewTaskLayout: Layout {
-    var minHeight: CGFloat
-    var markShown: Bool
-    var tablet = false
-    private func heights(_ width: CGFloat, _ subviews: Subviews) -> (anchor: CGFloat, below: CGFloat) {
-        let proposal = ProposedViewSize(width: width, height: nil)
-        return (subviews[1].sizeThatFits(proposal).height, subviews[2].sizeThatFits(proposal).height)
-    }
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 0
-        let (anchor, below) = heights(width, subviews)
-        let top = max(0, (minHeight - anchor) / 2)
-        return CGSize(width: width, height: max(minHeight, top + anchor + below))
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (anchor, below) = heights(bounds.width, subviews)
-        let top = max(0, (minHeight - anchor) / 2)
-        let room = top - 24
-        let side = markShown && room >= 56 ? min(104, room) : 0
-        let markTop = tablet ? max(0, top - side - RiffetMetrics.groupGap) : (top - side) / 2
-        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.minY + markTop), anchor: .top,
-                          proposal: ProposedViewSize(width: side, height: side))
-        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + top), anchor: .topLeading,
-                          proposal: ProposedViewSize(width: bounds.width, height: anchor))
-        subviews[2].place(at: CGPoint(x: bounds.minX, y: bounds.minY + top + anchor), anchor: .topLeading,
-                          proposal: ProposedViewSize(width: bounds.width, height: below))
     }
 }

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Aligned iPhone client surfaces and session behavior with Android and Web: removed accent ambient/cover gradients on the new-session page, iPad composer, and settings cover; wired bidirectional Sync v3 history paging, full `/outline` turn jumps, and out-of-window subagent transcripts; added direct-send auto-resume, workbench `/` commands, proactive steer-to-queue fallback, failed-turn retry, 1-tap choice/confirmation cards with option previews, session outputs/context `/compact`/marks in details, projectless tasks, unified server/device settings with sidebar quick pairing, and background-projected session/team lists.
 - Upgraded linked-server remote execution for granted conversations: long-running commands seamlessly continue as managed background jobs with automatic completion notices, full on-disk logs with head/tail previews and remote `tail`/`offset`/`grep` reading (`remote_wait`, `remote_read`, `remote_stop`), interactive PTY jobs (`tty` and `remote_input`), environment/toolchain discovery (`remote_list`), and direct link-tunnel file transfer and incremental directory sync (`remote_transfer`, `remote_sync`). Older peers fall back cleanly.
 
 - In agent conversations on the web, Mac, iOS and Android, you can upload files and videos up to 1 GiB each, track progress, cancel and retry. Images keep their 24 MiB limit. Large files require an updated server.

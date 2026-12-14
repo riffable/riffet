@@ -89,6 +89,8 @@ struct ComposerMenuDock: View {
     let picked: () -> Void
     /// The members and Agents `@` can name; nil where the server has no team members.
     var mentions: MentionOptions? = nil
+    /// Workbench-local `/` commands (e.g. /model, /diff, /terminal) merged into the slash menu.
+    var extraCommands: [NativeSlashItem] = []
     @Binding var slash: ComposerSlashCatalog
     @State private var files: [FileEntry] = []
     @State private var loading = true
@@ -113,9 +115,15 @@ struct ComposerMenuDock: View {
     private var rows: [Row] {
         switch token.kind {
         case .slash:
-            guard let catalog = slash.catalog(for: source.key) else { return [] }
+            let catalog = slash.catalog(for: source.key)
             let leading = token.remaining(from: draft.text).allSatisfy(\.isWhitespace)
-            let items = slashCandidates(items: catalog.items, leading: leading, inlineSkills: catalog.inlineSkills)
+            var merged = catalog?.items ?? []
+            if leading, !extraCommands.isEmpty {
+                let existing = Set(merged.map { $0.name.lowercased() })
+                merged.append(contentsOf: extraCommands.filter { !existing.contains($0.name.lowercased()) })
+            }
+            guard !merged.isEmpty else { return [] }
+            let items = slashCandidates(items: merged, leading: leading, inlineSkills: catalog?.inlineSkills ?? false)
             return rankSlashItems(items: items, query: token.query, limit: 200).map(Row.command)
         case .mention:
             var result: [Row] = []
