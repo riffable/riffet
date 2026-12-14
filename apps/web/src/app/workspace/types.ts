@@ -57,7 +57,15 @@ export interface WorkspacePane {
   anchorTabId?: string;
 }
 
+export interface CallSplit {
+  callerId: string;
+  calleeId: string;
+  active: boolean;
+}
+
 export interface WorkspaceState {
+  /** Only the first entry can own the visible split. Others are suspended until the caller returns. */
+  callSplits: CallSplit[];
   tabStyle: TabStyle;
   openMode: TabOpenMode;
   newMode: TabNewMode;

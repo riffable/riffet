@@ -78,7 +78,7 @@ export type WorkspaceTab =
 5. **未保存草稿保护**：所有关闭或替换路径（单关、关闭其他、关闭右侧、关闭窗格、`⌥W`）对持有未保存草稿的 `file` 标签均先弹出确认；预览标签一旦编辑变脏自动转为保留标签且不被新预览替换；`Workbench` 根部常驻 `useDraftsGuard()` 作为页面刷新/关闭兜底。
 6. **双焦点与跨会话隔离**：
    - `activePaneId`（键盘与标签操作焦点）与 `activeSessionPaneId`（引用、批注、文件改动跟随目标）分离，并在非会话标签激活时经 `anchorTabId` 回退到最近会话；
-   - 侧栏打开新会话时使用 `activeSessionPaneId`，已打开的会话在原栏聚焦；
+   - 侧栏打开新会话时使用 `activeSessionPaneId`，已打开的会话在原栏聚焦。单栏点开 Agent 调用后，切到第三个会话或新会话页会收起自动分屏，回到调用方时恢复上次查看的调用，焦点留在调用方。关闭任一栏或归档、删除任一会话会清除这组记录。已有手动分屏沿用原布局，调整分栏比例、方向或手动并排打开内容后也按手动分屏处理。调用关系随工作区保存在当前浏览器，按调用方会话 ID 记录，数量上限沿用 `WEB_NAVIGATION_BUDGET.maxVisitSnapshots`；
    - 输入框引用（`uiStore.referencesBySession`）和会话信息浮窗（`uiStore.sessionInfoSessionId`）严格按会话隔离；文件引用仅发给同项目会话，跨项目自动走 `quoteInProject`；
    - 双栏并排不同后端/服务器会话时，各自独立读取对应服务器与 Profile 的模型目录和能力。
 7. **状态同步**：所有标签/窗格增删改及跨浏览器标签 `storage` 同步后，统一将当前有效活跃会话镜像回 `navStore`（无会话时清空 `nav.sessionId`）。

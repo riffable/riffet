@@ -25,6 +25,10 @@ function session(id: string, projectId = 'project'): Session {
   };
 }
 
+function called(id: string, caller = 'caller'): Session {
+  return { ...session(id), origin: { kind: 'call', sessionId: caller } };
+}
+
 function dependencies(sessions = [session('one')], selected = sessions[0]?.id ?? '') {
   const listsBase = createStore({
     loaded: true,
@@ -661,7 +665,8 @@ describe('workspace invariants', () => {
   it('opens called sessions beside a specified source pane and declines excluded sessions', () => {
     const memberCall: Session = { ...session('member-call'), agentMemberId: 'member-1' };
     const archivedCall: Session = { ...session('archived-call'), archivedAt: '2026-01-02T00:00:00.000Z' };
-    const workspace = createWorkspaceStore(dependencies([session('caller'), session('call-a'), session('call-b'), memberCall, archivedCall], 'caller'));
+    const deps = dependencies([session('caller'), called('call-a'), called('call-b'), session('other'), memberCall, archivedCall]);
+    const workspace = createWorkspaceStore(deps);
 
     // Single pane splits beside the caller pane and focuses the called session.
     expect(workspace.openSession('call-a', { split: true, fromPaneId: 'pane-1' })).toBe(true);
@@ -677,5 +682,87 @@ describe('workspace invariants', () => {
     expect(workspace.openSession('member-call', { split: true, fromPaneId: 'pane-1' })).toBe(false);
     expect(workspace.openSession('archived-call', { split: true, fromPaneId: 'pane-1' })).toBe(false);
     expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call-b']);
+
+    deps.nav.set({ sessionId: 'other' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:other']);
+    deps.nav.set({ sessionId: 'caller' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call-b']);
+    expect(activeSessionIdOf(workspace.get())).toBe('caller');
+
+    workspace.closeTab('pane-2', 'session:call-b');
+    deps.nav.set({ sessionId: 'other' });
+    deps.nav.set({ sessionId: 'caller' });
+    expect(workspace.get().panes).toHaveLength(1);
+  });
+
+  it('keeps automatic splits scoped to each caller across reload and retires hidden calls', () => {
+    const sessions = [session('caller'), called('call'), session('other'), called('second', 'other')];
+    const deps = dependencies(sessions);
+    const workspace = createWorkspaceStore(deps);
+    const beside = { split: true, fromPaneId: 'pane-1' };
+    workspace.openSession('call', beside);
+    deps.nav.set({ sessionId: 'other' });
+    workspace.openSession('second', beside);
+
+    const after = dependencies(sessions, 'second');
+    const reloaded = createWorkspaceStore(after);
+    after.nav.set({ sessionId: 'caller' });
+    expect(reloaded.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call']);
+    after.lists.upsertSession({ ...called('second', 'other'), archivedAt: '2026-01-02T00:00:00.000Z' });
+    after.lists.upsertSession(called('second', 'other'));
+    after.nav.set({ sessionId: 'other' });
+    expect(reloaded.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:other']);
+  });
+
+  it('preserves manual panes when opening a call or taking over an automatic split', () => {
+    const deps = dependencies([session('caller'), called('call'), session('other')]);
+    const workspace = createWorkspaceStore(deps);
+    workspace.openSession('other', { split: true, keep: true });
+    workspace.openSession('call', { split: true, fromPaneId: 'pane-1' });
+    deps.nav.set({ sessionId: 'other' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:other']);
+
+    workspace.closePane('pane-2');
+    workspace.openSession('call', { split: true, fromPaneId: 'pane-1' });
+    workspace.resizePanes([3, 2]);
+    deps.nav.set({ sessionId: 'other' });
+    expect(workspace.get().panes.map((pane) => pane.weight)).toEqual([0.6, 0.4]);
+  });
+
+  it('keeps the remaining call scoped when closing a sibling and respects an explicit close after folding', () => {
+    const deps = dependencies([session('caller'), called('first'), called('second'), session('other')]);
+    const workspace = createWorkspaceStore(deps);
+    workspace.setStyle('inline');
+    workspace.setOpenMode('keep');
+    const beside = { split: true, fromPaneId: 'pane-1' };
+    workspace.openSession('first', beside);
+    workspace.openSession('second', beside);
+    workspace.closeTab('pane-2', 'session:second');
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:first']);
+
+    deps.nav.set({ sessionId: 'other' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:other']);
+    workspace.closeTab('pane-1', 'session:first');
+    deps.nav.set({ sessionId: 'caller' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller']);
+  });
+
+  it('keeps tabs unique when switching out of an automatic split and back via tabs', () => {
+    const deps = dependencies([session('caller'), called('call'), called('second'), session('other')]);
+    const workspace = createWorkspaceStore(deps);
+    workspace.setStyle('inline');
+    workspace.setOpenMode('keep');
+    workspace.openSession('other');
+    workspace.openSession('caller');
+    workspace.openSession('call', { split: true, fromPaneId: 'pane-1' });
+    workspace.openSession('second', { split: true, fromPaneId: 'pane-1' });
+    workspace.focusTab('pane-2', 'session:call');
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call']);
+    workspace.focusTab('pane-1', 'session:other');
+    expect(workspace.get().panes).toHaveLength(1);
+    expect(workspace.get().panes[0]!.tabs.map((tab) => tab.id)).toContain('session:call');
+    workspace.focusTab('pane-1', 'session:caller');
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call']);
+    expect(workspace.get().panes.flatMap((pane) => pane.tabs)).toHaveLength(4);
   });
 });

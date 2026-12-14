@@ -2099,3 +2099,9 @@
 - **原因**：用户 2026-12-12 说自动聚焦输入框很打扰：只是来看一眼的页面也亮起一圈焦点，键盘被拿走。
 - **否决**：在没有焦点时把打字转给输入框（空格翻页、`/` 过滤侧栏这类单键会被吞掉）。
 - **规则**：[界面](system/surfaces.md) §1.8；`apps/macos/Riffet/Features/Composer/ComposerView.swift`、`ComposerTextView.swift`（`focusAnswered`）、`App/Workbench.swift`（`newSessionToWrite`）；`apps/web/src/app/use-global-shortcuts.ts`（`focusNewSessionComposer`）。
+
+## 2026-12-14 · Agent 调用自动展开的分屏跟随调用方
+
+- **决定**：补充 2026-12-09 的 Agent 调用分屏规则。Web 桌面从单栏点开调用后，切到其他会话时收起分屏，回到调用方时恢复最后查看的调用，焦点留在调用方。手动关闭后清除这组记录。已有手动分屏或用户接着调整了分屏布局时，继续沿用工作区的分屏。
+- **原因**：点开调用是为了对照两段会话。把分屏沿用到其他会话，会让读者每次切走都得手动关掉一栏。
+- **规则**：[工作区窗格](../WORKSPACE-PANES.md) §3.2、[界面](system/surfaces.md) §1.4。
