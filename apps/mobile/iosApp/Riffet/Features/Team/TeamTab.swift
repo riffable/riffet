@@ -93,7 +93,7 @@ struct TeamTab: View {
         let topicLine: TeamTopicLine? = member.continuous ? nil : TeamTopicLine(
             label: shown.flatMap { workbench.listedSession($0)?.shownTitle }.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "新话题", bundle: .riffet),
             pickable: !topics.isEmpty || shown != nil)
-        let othersWaiting = workbench.listPresentation.teamMemberRowStates.contains { $0.key != member.id && $0.value.mark == .waiting }
+        let othersWaiting = workbench.listPresentation.hasOtherWaitingMember(memberId: member.id)
         let barState = TeamBarState(current: member, members: members, waiting: othersWaiting, topic: topicLine)
         let title = bar.view(workbench)
         return Group {
@@ -193,9 +193,9 @@ struct TeamTab: View {
     /// conversation, or any open topic of a fresh one, on this server. Nil for the rest, which open as a page.
     @MainActor static func root(of session: Session, in workbench: Workbench) -> TeamRootTarget? {
         let list = workbench.list
-        guard list.objectServers[session.id] == nil, let member = workbench.member(of: session) else { return nil }
+        guard list.serverOf(objectId: session.id).isEmpty, let member = workbench.member(of: session) else { return nil }
         if member.continuous {
-            let sessions = list.objectServers.isEmpty ? list.sessions : list.sessions.filter { list.objectServers[$0.id] == nil }
+            let sessions = !list.hasObjectServers() ? list.sessions : list.sessions.filter { list.serverOf(objectId: $0.id).isEmpty }
             guard memberMain(member: member, projects: list.projects, sessions: sessions)?.id == session.id else { return nil }
         } else {
             guard !memberSessions(member: member, sessions: [session]).isEmpty else { return nil }
@@ -246,8 +246,7 @@ struct TeamRootTarget: Equatable {
         guard key != self.key else { return }
         self.key = key
         projects = list.projects
-        let servers = list.objectServers
-        sessions = servers.isEmpty ? list.sessions : list.sessions.filter { servers[$0.id] == nil }
+        sessions = !list.hasObjectServers() ? list.sessions : list.sessions.filter { list.serverOf(objectId: $0.id).isEmpty }
         topicsByMember = [:]
         mainByMember = [:]
         withoutMain = []

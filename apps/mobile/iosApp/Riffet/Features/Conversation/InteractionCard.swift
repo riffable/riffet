@@ -99,7 +99,7 @@ final class InteractionDrafts {
     func beginSubmission(for key: String) -> Bool { inFlight.insert(key).inserted }
     func endSubmission(for key: String) { inFlight.remove(key) }
     private init() {
-        if let data = UserDefaults.standard.data(forKey: receiptsKey), let saved = try? JSONDecoder().decode([String: Pending].self, from: data) { receipts = saved }
+        if let data = AppStateDefaults.data(forKey: receiptsKey), let saved = try? JSONDecoder().decode([String: Pending].self, from: data) { receipts = saved }
     }
 
     /// The card as it first mounts in this process: an answer persisted before the app went away
@@ -169,8 +169,8 @@ final class InteractionDrafts {
         return receipts.filter { $0.key.hasPrefix(prefix) }.compactMap { $0.value.interaction?.value }
     }
     private func persist() {
-        if receipts.isEmpty { UserDefaults.standard.removeObject(forKey: receiptsKey) }
-        else if let data = try? JSONEncoder().encode(receipts) { UserDefaults.standard.set(data, forKey: receiptsKey) }
+        if receipts.isEmpty { AppStateDefaults.remove(receiptsKey) }
+        else if let data = try? JSONEncoder().encode(receipts) { AppStateDefaults.store.set(data, forKey: receiptsKey) }
     }
 }
 

@@ -84,6 +84,7 @@ struct ProjectHeaderRow: View {
 struct SessionRow: View {
     let session: Session
     let workbench: Workbench
+    let projectIndex: SessionProjectIndex
     let openSessionID: String?
     let showsProject: Bool
     let actions: SessionRowActions
@@ -91,7 +92,8 @@ struct SessionRow: View {
 
     var body: some View {
         Button { actions.open(.session(session.id, session.state == .waiting)) } label: {
-            SessionRowLabel(session: session, workbench: workbench, openSessionID: openSessionID, showsProject: showsProject, sidebar: sidebar)
+            SessionRowLabel(session: session, workbench: workbench, projectIndex: projectIndex, openSessionID: openSessionID,
+                            showsProject: showsProject, sidebar: sidebar)
         }
         .buttonStyle(RiffetRowPressStyle(radius: RiffetMetrics.controlRadius))
         .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous))
@@ -151,8 +153,9 @@ struct SessionRowPreview: View {
 
     var body: some View {
         let name = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
+        let snapshot = workbench.homeListPresentation
         HStack(alignment: .top, spacing: RiffetMetrics.groupGap) {
-            SessionMark(agent: session.agentID, taskStatus: session.workItemId.flatMap { id in workbench.homeList.workItems?.first { $0.id == id } }?.status,
+            SessionMark(agent: session.agentID, taskStatus: session.workItemId.flatMap { snapshot.workItemOf(workItemId: $0) }?.status,
                         running: session.state.isActive && session.state != .waiting, cutout: palette.bg)
                 .environment(\.agentServer, workbench.serverOf(session.id))
             VStack(alignment: .leading, spacing: 2) {
@@ -169,7 +172,7 @@ struct SessionRowPreview: View {
 
     /// Agent · project · how long ago.
     private var meta: String {
-        let project = workbench.homeList.projects.first { $0.id == session.projectId }?.name
+        let project = workbench.homeListPresentation.projectNameOf(projectId: session.projectId)
         let ago = ServerTime.date(SidebarModelKt.activityAt(session: session))
             .map { $0.formatted(.relative(presentation: .named, unitsStyle: .wide).locale(AppLocalization.shared.locale)) }
         return [workbench.agentLabel(session.agentID), project, ago].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -190,6 +193,7 @@ final class SessionRowActions {
 struct SessionRowLabel: View {
     let session: Session
     let workbench: Workbench
+    let projectIndex: SessionProjectIndex
     /// The session open beside the list on a wide window.
     let openSessionID: String?
     let showsProject: Bool
@@ -261,7 +265,7 @@ struct SessionRowLabel: View {
     /// The task this conversation works on (`Session.workItemId`): its status rides on the mark.
     private var task: WorkItemSummary? {
         guard let id = session.workItemId else { return nil }
-        return workbench.homeList.workItems?.first { $0.id == id }
+        return workbench.homeListPresentation.workItemOf(workItemId: id)
     }
 
     /// After the status word: why it failed, else where it runs, or under a project's own heading the Agent.
@@ -270,17 +274,11 @@ struct SessionRowLabel: View {
         if showsProject { return displayProjectName(for: session.projectId) ?? String(localized: "项目", bundle: .riffet) }
         return workbench.agentLabel(session.agentID)
     }
-    /// Walks worktree chains up to their origin project so worktree sessions show the origin's name.
+    /// Kotlin's name index holds each checkout's own name; the row displays its origin's name.
     private func displayProjectName(for projectID: String) -> String? {
-        let projects = workbench.homeList.projects
-        guard var current = projects.first(where: { $0.id == projectID }) else { return nil }
-        var visited: Set<String> = [current.id]
-        while let originID = current.worktree?.originProjectId,
-              let origin = projects.first(where: { $0.id == originID }),
-              visited.insert(origin.id).inserted {
-            current = origin
-        }
-        return current.name
+        let snapshot = workbench.homeListPresentation
+        let origin = projectIndex.resolved(in: snapshot.list, showArchived: true)[projectID]
+        return snapshot.projectNameOf(projectId: origin?.id ?? projectID) ?? origin?.name
     }
     /// Today the clock, yesterday its name, within a week the weekday, else month/day.
     func timeText(_ session: Session) -> String { sessionRowTime(SidebarModelKt.activityAt(session: session)) }
@@ -354,6 +352,64 @@ final class SessionOrder {
     func sorted(_ list: SessionListState) -> [Session] {
         if list !== source { source = list; sorted = SessionOrderKt.sortSessions(sessions: list.sessions) }
         return sorted
+    }
+}
+
+/// Each page retains the group owners for its current list. Archived owners are also needed for row names.
+@MainActor final class SessionProjectIndex {
+    private var source: HeldIdentity?
+    private var live: [String: Project]?
+    private var all: [String: Project]?
+
+    func resolved(in list: SessionListState, showArchived: Bool) -> [String: Project] {
+        let identity = HeldIdentity(list)
+        if source != identity {
+            source = identity
+            live = nil
+            all = nil
+        }
+        if let cached = showArchived ? all : live { return cached }
+        let projects = list.projects
+        let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var resolved: [String: Project] = [:]
+        resolved.reserveCapacity(projects.count)
+        for project in projects {
+            var current = project
+            var visited: Set<String> = [project.id]
+            // Archiving any node hides its descendants from the live project groups.
+            while showArchived || current.archivedAt == nil {
+                guard let originID = current.worktree?.originProjectId, let origin = byID[originID] else {
+                    resolved[project.id] = current
+                    break
+                }
+                guard visited.insert(originID).inserted else {
+                    resolved[project.id] = project
+                    break
+                }
+                current = origin
+            }
+        }
+        if showArchived { all = resolved } else { live = resolved }
+        return resolved
+    }
+}
+
+extension SessionListPresentation {
+    /// For an entry-server project in the projection, the live card has every running session in its group.
+    @MainActor func runningCount(projectID: String, serverID: String, projects: SessionProjectIndex) async -> Int {
+        let list = self.list
+        if serverID.isEmpty, !locale.isEmpty, list.serverOf(objectId: projectID).isEmpty {
+            let owners = projects.resolved(in: list, showArchived: false)
+            if owners[projectID]?.id == projectID {
+                return defaultProjectContent.live.count {
+                    owners[$0.projectId]?.id == projectID && SidebarModelKt.isRunningSession(session: $0)
+                }
+            }
+        }
+        return await Task.detached(priority: .userInitiated) {
+            SidebarModelKt.visibleGroups(projects: list.projects, sessions: list.sessions, query: "", showArchived: false)
+                .first { $0.project.id == projectID }?.sessions.count { SidebarModelKt.isRunningSession(session: $0) } ?? 0
+        }.value
     }
 }
 

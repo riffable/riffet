@@ -14,7 +14,7 @@ enum HomeFilter: String, CaseIterable {
         }
     }
 }
-/// The list's arrangement, in Android's order and words; the raw values are what `@AppStorage` keeps.
+/// The list's arrangement, in Android's order and words.
 enum HomeGrouping: String, CaseIterable {
     case project = "按项目", time = "按时间"
     var title: String {
@@ -44,6 +44,8 @@ struct SessionHomeView: View {
     @State private var tag: String?
     @State private var showingProjects = false
     @State private var scopeCache = ScopeEntriesCache()
+    @State private var statsCache = HomeStatsCache()
+    @State private var projectIndex = SessionProjectIndex()
     @State private var showingServers = false
     @State private var serverScope: ServerScopeKind = .relevant
     @State private var serverScopePeerID: String?
@@ -69,12 +71,11 @@ struct SessionHomeView: View {
         self.onOpen = onOpen
         self.sidebar = sidebar
         let key = "riffet.ios.\(workbench.baseURL.absoluteString).home."
-        let defaults = UserDefaults.standard
-        _scope = State(initialValue: defaults.string(forKey: key + "project"))
-        _filter = State(initialValue: HomeFilter(rawValue: defaults.string(forKey: key + "filter") ?? "") ?? .all)
-        _grouping = State(initialValue: HomeGrouping(rawValue: defaults.string(forKey: key + "grouping") ?? "") ?? .time)
-        _collapsedProjects = State(initialValue: Set(defaults.stringArray(forKey: key + "collapsedProjects") ?? []))
-        _tag = State(initialValue: defaults.string(forKey: key + "tag"))
+        _scope = State(initialValue: AppStateDefaults.string(forKey: key + "project"))
+        _filter = State(initialValue: HomeFilter(rawValue: AppStateDefaults.string(forKey: key + "filter") ?? "") ?? .all)
+        _grouping = State(initialValue: HomeGrouping(rawValue: AppStateDefaults.string(forKey: key + "grouping") ?? "") ?? .time)
+        _collapsedProjects = State(initialValue: Set(AppStateDefaults.object(forKey: key + "collapsedProjects") as? [String] ?? []))
+        _tag = State(initialValue: AppStateDefaults.string(forKey: key + "tag"))
     }
     private var peerServers: [ServerInfo] {
         list.servers.filter { !$0.isSelf && $0.outbound && $0.compatible }
@@ -93,13 +94,51 @@ struct SessionHomeView: View {
         case .peer: peerServers.first { $0.id == effectiveServerPeerID }?.name
         }
     }
-    private var projectServerNames: [String: String] {
-        guard !peerServers.isEmpty else { return [:] }
-        var map: [String: String] = [:]
-        for project in list.projects {
-            if let badge = HomeServersKt.serverBadgeFor(objectId: project.id, list: list) { map[project.id] = badge.label }
+    private var homeStats: HomeStatsCache {
+        let snapshot = presentation
+        let list = snapshot.list
+        let activeScope = effectiveServerScope
+        let activePeer = activeScope == .peer ? serverScopePeerID : nil
+        let hasPeers = !peerServers.isEmpty
+        let locale = L10n.shared.locale
+        let useProjection = activeScope == (hasPeers ? .relevant : .all) && snapshot.locale == locale
+        let key = HomeStatsCache.Key(list: HeldIdentity(list), scope: activeScope, peerID: activePeer, locale: locale, projected: useProjection)
+        guard statsCache.key != key else { return statsCache }
+
+        let memberProjects = self.memberProjects
+        let unlisted = snapshot.locale.isEmpty
+            ? SidebarModelKt.unlistedSessionIds(sessions: list.sessions, openSessionId: nil, projects: list.projects) as NSSet
+            : snapshot.defaultUnlistedIds as NSSet
+        let objectServers = useProjection || activeScope == .all ? [:] : list.objectServers
+        let selfServerID = list.selfServerId
+        var tags: Set<String> = []
+        var running = 0
+        var waiting = 0
+        for session in list.sessions where !isTeamSession(session, memberProjects) {
+            if !unlisted.contains(session.id) { tags.formUnion(session.tags) }
+            guard !useProjection, session.state.isActive, session.archivedAt == nil,
+                  activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer,
+                                                                     selfServerId: selfServerID, objectServers: objectServers) else { continue }
+            running += 1
+            if session.state == .waiting { waiting += 1 }
         }
-        return map
+        if useProjection {
+            let live = snapshot.defaultProjectContent.live
+            running = live.count
+            waiting = live.prefix { $0.state == .waiting }.count
+        }
+        var serverNames: [String: String] = [:]
+        if hasPeers {
+            for project in list.projects {
+                serverNames[project.id] = HomeServersKt.serverBadgeFor(objectId: project.id, list: list)?.label
+            }
+        }
+        statsCache.key = key
+        statsCache.runningCount = running
+        statsCache.waitingCount = waiting
+        statsCache.availableTags = tags.sorted()
+        statsCache.projectServerNames = serverNames
+        return statsCache
     }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func listedSessions(_ sessions: [Session]) -> [Session] {
@@ -109,9 +148,8 @@ struct SessionHomeView: View {
     }
 
     private var sessions: [Session] {
-        let projects = list.projects
-        let liveProjectMap = resolvedProjectMap(projects, showArchived: false)
-        let activeProjectMap = filter == .archived ? resolvedProjectMap(projects, showArchived: true) : liveProjectMap
+        let liveProjectMap = projectIndex.resolved(in: list, showArchived: false)
+        let activeProjectMap = filter == .archived ? projectIndex.resolved(in: list, showArchived: true) : liveProjectMap
         let names = presentation.projectNames
         let selectedProject = scopedProject
         let projectlessScope = selectedProject?.system == "task-workspace"
@@ -185,7 +223,6 @@ struct SessionHomeView: View {
         guard let project = scopedProject else { return true }
         return project.archivedAt != nil || (!project.isTaskTarget && project.system != "task-workspace")
     }
-    private var availableTags: [String] { Set(listedSessions(list.sessions).flatMap(\.tags)).sorted() }
     /// Catching up, the server not known to be gone (docs/MOBILE.md「连接状态」).
     private var statusPending: Bool { workbench.listConnection is ConnectionViewSyncing }
     private var connectionStatus: String { String(localized: "同步中", bundle: .riffet) }
@@ -216,7 +253,7 @@ struct SessionHomeView: View {
 
     @ViewBuilder private var sessionList: some View {
         let items = listItems()
-        let workItems = presentation.workItemsById
+        let snapshot = presentation
         ScrollViewReader { proxy in
             List {
                 if !sidebar {
@@ -240,7 +277,7 @@ struct SessionHomeView: View {
                         )
                     case let .session(session, underProject):
                         // Under a project's own heading the second line names the Agent instead (Android `SessionList`).
-                        sessionRow(session, underProject: underProject, workItem: session.workItemId.flatMap { workItems[$0] })
+                        sessionRow(session, underProject: underProject, workItem: session.workItemId.flatMap { snapshot.workItemOf(workItemId: $0) })
                     case let .approval(approval):
                         PluginApprovalRow(entry: approval) { rowActions.open(.approval(approval.serverId, approval.approval.key)) }
                     }
@@ -280,7 +317,7 @@ struct SessionHomeView: View {
     private func sessionRow(_ session: Session, underProject: Bool, workItem: WorkItemSummary?) -> some View {
         // When waiting or failure takes precedence in the row's label, VoiceOver can still read the task state.
         let priorityStatus = session.state == .waiting || (session.state == .failed && session.id != openSessionID && SidebarModelKt.isDoneUnseen(session: session))
-        return SessionRow(session: session, workbench: workbench, openSessionID: openSessionID,
+        return SessionRow(session: session, workbench: workbench, projectIndex: projectIndex, openSessionID: openSessionID,
                           showsProject: scope == nil && !underProject, actions: rowActions, sidebar: sidebar)
             .accessibilityValue(priorityStatus ? workItem.map { TaskStatusIcon.label($0.status) } ?? "" : "")
     }
@@ -294,19 +331,13 @@ struct SessionHomeView: View {
             .accessibilityLabel(String(localized: "项目", bundle: .riffet)).accessibilityIdentifier("sessionProjectFilter")
     }
     /// A filter's title with how many sessions need the reader or are working, when that is a count to act on.
-    private func filterTitle(_ filter: HomeFilter) -> String {
-        guard filter == .waiting || filter == .running else { return filter.title }
-        let memberProjects = self.memberProjects
-        let activeScope = effectiveServerScope
-        let activePeer = effectiveServerPeerID
-        let selfServerID = list.selfServerId
-        let objectServers = list.objectServers
-        let count = order.sorted(list).count { session in
-            let stateMatches = filter == .waiting ? session.state == .waiting : session.state.isActive
-            return stateMatches && session.archivedAt == nil && !isTeamSession(session, memberProjects) &&
-                (activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers))
+    private func filterTitle(_ filter: HomeFilter, stats: HomeStatsCache) -> String {
+        let total: Int
+        switch filter {
+        case .running: total = stats.runningCount
+        case .waiting: total = stats.waitingCount + workbench.plugins.waitingApprovals
+        default: return filter.title
         }
-        let total = count + (filter == .waiting ? workbench.plugins.waitingApprovals : 0)
         return total > 0 ? "\(filter.title) \(total)" : filter.title
     }
     private var shownApprovals: [ServerApproval] {
@@ -339,7 +370,8 @@ struct SessionHomeView: View {
                     projectChip.padding(.leading, RiffetMetrics.pageInset).zIndex(1)
                 }
                 // The bar insets its chips by the page margin; pull it back so they follow the project chip closely.
-                RiffetChipBar(items: filters.map { .init(value: $0, title: filterTitle($0)) }, selection: $filter)
+                let stats = homeStats
+                RiffetChipBar(items: filters.map { .init(value: $0, title: filterTitle($0, stats: stats)) }, selection: $filter)
                     .padding(.leading, 6 - RiffetMetrics.pageInset).clipped()
                     .accessibilityIdentifier("sessionFilter")
             }
@@ -386,7 +418,7 @@ struct SessionHomeView: View {
             }
             projectChip.padding(.horizontal, RiffetMetrics.pageInset).padding(.vertical, RiffetMetrics.floatingGap)
                 .riffetAdaptivePicker(isPresented: $showingProjects) {
-                    ProjectScopeSheet(entries: scopeEntries, selection: scope, serverNames: projectServerNames) { scope = $0?.id }
+                    ProjectScopeSheet(entries: scopeEntries, selection: scope, serverNames: homeStats.projectServerNames) { scope = $0?.id }
                 }
             sessionList.listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden)
                 .riffetHideTopScrollEdge().scrollDismissesKeyboard(.interactively)
@@ -448,7 +480,7 @@ struct SessionHomeView: View {
                 }
             }
             .sheet(isPresented: $showingProjects) {
-                ProjectScopeSheet(entries: scopeEntries, selection: scope, serverNames: projectServerNames) { scope = $0?.id }
+                ProjectScopeSheet(entries: scopeEntries, selection: scope, serverNames: homeStats.projectServerNames) { scope = $0?.id }
             }
     }
     private var preferenceHome: some View {
@@ -463,7 +495,7 @@ struct SessionHomeView: View {
             }
     }
     private func savePreference(_ value: String?, field: String) {
-        UserDefaults.standard.set(value as Any?, forKey: preferenceKey + field)
+        AppStateDefaults.store.set(value, forKey: preferenceKey + field)
     }
     private var renameAlertHome: some View {
         preferenceHome.alert("重命名会话", isPresented: renamingPresented) { renameActions }
@@ -502,7 +534,7 @@ struct SessionHomeView: View {
     @ToolbarContentBuilder private var homeToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
-                let filterTags = availableTags
+                let filterTags = homeStats.availableTags
                 // Values lead and carry no icon, so neither do the actions after them (mobile.md §1.1).
                 // Titled like Android's menu label. A Picker's own label never shows in a menu, and wrapped in a
                 // titled Section it drops the title, so each value is a Toggle: the menu draws it checked like one.
@@ -553,10 +585,9 @@ struct SessionHomeView: View {
             let waitingCount = projected.live.prefix { $0.state == .waiting }.count
             priorityGroups(waiting: Array(projected.live.prefix(waitingCount)), running: Array(projected.live.dropFirst(waitingCount)), pinned: projected.pinned)
             let snapshot = presentation
-            let summaries = snapshot.defaultProjectSummaries
             let open = openSessionID.flatMap { snapshot.sessionById(sessionId: $0) }
             for entry in projected.groups where !entry.sessions.isEmpty {
-                let unreadCount = summaries[entry.project.id]?.unreadCount ?? 0
+                let unreadCount = snapshot.projectSummaryOf(projectId: entry.project.id)?.unreadCount ?? 0
                 let openIsUnread = unreadCount > 0 && (open.map { SidebarModelKt.isDoneUnseen(session: $0) } ?? false) &&
                     entry.sessions.contains { $0.id == openSessionID }
                 projectGroup(entry.project, sessions: entry.sessions, unreadCount: Int(unreadCount) - (openIsUnread ? 1 : 0))
@@ -573,7 +604,7 @@ struct SessionHomeView: View {
                        pinned: settled.filter { $0.pinnedAt != nil })
         let recent = settled.filter { $0.pinnedAt == nil }
         if grouping == .project && scope == nil {
-            let projectMap = resolvedProjectMap(list.projects, showArchived: filter == .archived)
+            let projectMap = projectIndex.resolved(in: list, showArchived: filter == .archived)
             let projectOrder = Dictionary(list.projects.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
             var grouped: [String: (project: Project, sessions: [Session])] = [:]
             var unknown: [Session] = []
@@ -630,38 +661,6 @@ struct SessionHomeView: View {
         return items
     }
 
-    /// Maps each project ID to its display group: worktrees walk up to their origin project (with
-    /// cycle protection). When `showArchived` is false, any archived node along the chain hides the
-    /// checkout with its origin; when true, traversal continues through archived origins so their
-    /// worktree sessions stay grouped under the archived origin (mirroring KMP `sidebarProjectMap`).
-    private func resolvedProjectMap(_ projects: [Project], showArchived: Bool) -> [String: Project] {
-        let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var resolved: [String: Project] = [:]
-        resolved.reserveCapacity(projects.count)
-        for project in projects {
-            var current = project
-            var visited: Set<String> = []
-            var hidden = false
-            while true {
-                if !showArchived && current.archivedAt != nil {
-                    hidden = true
-                    break
-                }
-                visited.insert(current.id)
-                guard let originID = current.worktree?.originProjectId,
-                      let origin = byID[originID] else { break }
-                if visited.contains(origin.id) {
-                    current = project
-                    break
-                }
-                current = origin
-            }
-            if !hidden {
-                resolved[project.id] = current
-            }
-        }
-        return resolved
-    }
     private func serverTimestamp(_ value: String?) -> TimeInterval {
         ServerTime.date(value)?.timeIntervalSinceReferenceDate ?? -TimeInterval.infinity
     }
@@ -716,7 +715,7 @@ struct SessionHomeView: View {
         withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) {
             if collapsedProjects.contains(id) { collapsedProjects.remove(id) } else { collapsedProjects.insert(id) }
         }
-        UserDefaults.standard.set(Array(collapsedProjects), forKey: preferenceKey + "collapsedProjects")
+        AppStateDefaults.store.set(Array(collapsedProjects), forKey: preferenceKey + "collapsedProjects")
     }
     /// What the new-session page does not offer: files, changes and the terminal live there.
     @ViewBuilder private func projectLinks(_ project: Project) -> some View {
@@ -730,4 +729,20 @@ struct SessionHomeView: View {
 @MainActor private final class ScopeEntriesCache {
     var key: [AnyHashable] = []
     var entries: [ProjectScopeEntry] = []
+}
+
+@MainActor private final class HomeStatsCache {
+    struct Key: Equatable {
+        let list: HeldIdentity
+        let scope: ServerScopeKind
+        let peerID: String?
+        let locale: String
+        let projected: Bool
+    }
+
+    var key: Key?
+    var runningCount = 0
+    var waitingCount = 0
+    var availableTags: [String] = []
+    var projectServerNames: [String: String] = [:]
 }

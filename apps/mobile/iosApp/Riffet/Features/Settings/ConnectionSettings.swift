@@ -218,7 +218,7 @@ extension Workbench {
     func linkedServerStatus(_ server: ServerInfo) -> String {
         if !linkedServerOnline(server) { return String(localized: "离线", bundle: .riffet) }
         if !server.compatible { return String(localized: "版本不兼容", bundle: .riffet) }
-        if list.linkedStatus[server.id] == .loading { return String(localized: "同步中", bundle: .riffet) }
+        if list.linkedStatusOf(serverId: server.id) == .loading { return String(localized: "同步中", bundle: .riffet) }
         if !server.outbound { return String(localized: "未允许本机操作", bundle: .riffet) }
         return String(localized: "在线", bundle: .riffet)
     }

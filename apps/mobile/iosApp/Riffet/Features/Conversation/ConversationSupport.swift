@@ -216,24 +216,84 @@ final class PagePresence {
     var shown = false
 }
 
-/// The rows of earlier `transcriptRows` passes, by id. A row kept as it was is not written again; rows
-/// that left the transcript are dropped once they make up a quarter of what is held, so it holds little
-/// more than the list does.
-final class TranscriptRowCache {
-    typealias Entry = (top: CGFloat, row: ConversationTranscriptList.Row)
-    private var scope = ""
-    private var rows: [String: Entry] = [:]
+    /// The rows of earlier `transcriptRows` passes, by id, plus a whole-pass cache keyed by every input
+    /// that can affect row output. Unrelated UI state changes (opening sheets/menus, typing) return the
+    /// cached rows in O(1) without re-running `ConversationRenderPlan.entries`.
+    final class TranscriptRowCache {
+        typealias Entry = (top: CGFloat, row: ConversationTranscriptList.Row)
+        private var scope = ""
+        private var rows: [String: Entry] = [:]
+        private var lastFingerprint: Int?
+        private(set) var cachedRows: [ConversationTranscriptList.Row] = []
+        private(set) var cachedEntries: [ConversationRenderPlan.Entry] = []
+        private(set) var token = 0
 
-    func begin(scope: String) {
-        guard scope != self.scope else { return }
-        self.scope = scope
-        rows.removeAll()
+        func fingerprint(
+            presentation: TimelinePresentation?,
+            readingAbove: Bool,
+            focusedRow: String?,
+            expanded: [String: Bool],
+            find: (key: String, value: ConversationFindHighlight)?,
+            docked: String?,
+            workingLabel: String?,
+            working: Bool,
+            agents: Int,
+            workflows: Int,
+            loadingNewer: Bool,
+            newerError: String?,
+            supportsTerminal: Bool,
+            environment: AnyHashable,
+            blockage: SessionBlockage?,
+            records: [ConversationInteractionLedger.Record]
+        ) -> Int {
+            var fp = Hasher()
+            fp.combine(presentation.map { ObjectIdentifier($0) })
+            fp.combine(presentation?.requestedRefreshRevision ?? -1)
+            fp.combine(presentation?.criticalRefreshRevision ?? -1)
+            fp.combine(readingAbove)
+            fp.combine(focusedRow)
+            fp.combine(expanded)
+            fp.combine(find?.key); fp.combine(find?.value)
+            fp.combine(docked)
+            fp.combine(workingLabel)
+            fp.combine(working)
+            fp.combine(agents); fp.combine(workflows)
+            fp.combine(loadingNewer)
+            fp.combine(newerError)
+            fp.combine(supportsTerminal)
+            fp.combine(environment)
+            fp.combine(blockage?.id); fp.combine(blockage?.reason); fp.combine(blockage?.operation); fp.combine(blockage?.deadline)
+            fp.combine(blockage?.target?.runId); fp.combine(blockage?.target?.nativeTurnId)
+            fp.combine(records.count)
+            for r in records { fp.combine(r.id); fp.combine(r.interaction.revision); fp.combine(r.waiting); fp.combine(r.confirmed); fp.combine(r.result); fp.combine(r.afterRow) }
+            return fp.finalize()
+        }
+
+        func hit(fingerprint: Int) -> [ConversationTranscriptList.Row]? {
+            guard lastFingerprint == fingerprint, !cachedRows.isEmpty else { return nil }
+            return cachedRows
+        }
+
+        func store(fingerprint: Int, rows: [ConversationTranscriptList.Row], entries: [ConversationRenderPlan.Entry]) {
+            lastFingerprint = fingerprint
+            cachedRows = rows
+            cachedEntries = entries
+            token &+= 1
+        }
+
+        func begin(scope: String) {
+            guard scope != self.scope else { return }
+            self.scope = scope
+            rows.removeAll()
+            lastFingerprint = nil
+            cachedRows = []
+            cachedEntries = []
+        }
+        func row(_ id: String) -> Entry? { rows[id] }
+        func keep(_ id: String, _ entry: Entry) { rows[id] = entry }
+        func end(keeping current: [ConversationTranscriptList.Row]) {
+            guard rows.count > current.count + current.count / 4 + 16 else { return }
+            let ids = Set(current.map(\.id))
+            rows = rows.filter { ids.contains($0.key) }
+        }
     }
-    func row(_ id: String) -> Entry? { rows[id] }
-    func keep(_ id: String, _ entry: Entry) { rows[id] = entry }
-    func end(keeping current: [ConversationTranscriptList.Row]) {
-        guard rows.count > current.count + current.count / 4 + 16 else { return }
-        let ids = Set(current.map(\.id))
-        rows = rows.filter { ids.contains($0.key) }
-    }
-}

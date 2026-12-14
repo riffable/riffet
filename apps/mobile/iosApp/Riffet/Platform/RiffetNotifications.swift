@@ -19,7 +19,7 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// Approval rows or an approval's page on screen: a pushed approval then needs no banner.
     @ObservationIgnored var approvalsOnScreen = 0
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
-    @ObservationIgnored private var deliveredEvents = UserDefaults.standard.stringArray(forKey: "riffet.ios.notification-events") ?? []
+    @ObservationIgnored private var deliveredEvents = AppStateDefaults.object(forKey: "riffet.ios.notification-events") as? [String] ?? []
     @ObservationIgnored private var pendingEvents: Set<String> = []
     @ObservationIgnored private var readAuthorization: UNAuthorizationStatus?
     @ObservationIgnored private var installed = false
@@ -88,7 +88,7 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
         if let eventKey {
             deliveredEvents.append(eventKey)
             deliveredEvents = Array(deliveredEvents.suffix(200))
-            UserDefaults.standard.set(deliveredEvents, forKey: "riffet.ios.notification-events")
+            AppStateDefaults.store.set(deliveredEvents, forKey: "riffet.ios.notification-events")
         }
     }
 

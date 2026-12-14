@@ -85,6 +85,9 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
     }
 
     let rows: [Row]
+    /// Monotonic token bumped only when `rows` actually changed; lets `updateUIViewController` skip
+    /// dictionary rebuilds and snapshot diffing when unrelated parent `@State` changes (sheets, menus).
+    var rowsToken: Int? = nil
     let request: Request?
     let followsTail: Bool
     let accessibilityValue: String
@@ -136,6 +139,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var rowsByID: [String: Row] = [:]
         private var orderedRows: [Row] = []
         private var orderedIDs: [String] = []
+        private var lastRowsToken: Int?
         private var appliedRevisions: [String: AnyHashable] = [:]
         /// Rows of the applied snapshot drawn as prose (`TranscriptProseCell`), the rest by `TranscriptCell`.
         private var appliedProse: Set<String> = []
@@ -707,6 +711,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 scheduleEnvironmentRefresh()
             }
             if resumedTail && !isInteracting { detachedByUser = false; heldRow = nil }
+            let requestChanged = value.request != nil && value.request?.id != lastRequestID
             if let request = value.request, request.id != lastRequestID {
                 lastRequestID = request.id
                 pendingRequest = request
@@ -715,21 +720,29 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 detachedByUser = request.target != nil
                 findCell = request.anchor == .find ? request.target : nil
             }
-            // Off-screen cells read the newest row when their provider is called.
-            var nextRows: [String: Row] = [:]
-            var nextIDs: [String] = [], nextOrdered: [Row] = []
-            nextRows.reserveCapacity(value.rows.count); nextIDs.reserveCapacity(value.rows.count); nextOrdered.reserveCapacity(value.rows.count)
-            for row in value.rows {
-                // A malformed caller cannot hand duplicate identifiers to diffable data source.
-                if nextRows.updateValue(row, forKey: row.id) == nil { nextIDs.append(row.id); nextOrdered.append(row) }
+            let sameRows = value.rowsToken != nil && value.rowsToken == lastRowsToken
+            if !sameRows {
+                lastRowsToken = value.rowsToken
+                // Off-screen cells read the newest row when their provider is called.
+                var nextRows: [String: Row] = [:]
+                var nextIDs: [String] = [], nextOrdered: [Row] = []
+                nextRows.reserveCapacity(value.rows.count); nextIDs.reserveCapacity(value.rows.count); nextOrdered.reserveCapacity(value.rows.count)
+                for row in value.rows {
+                    // A malformed caller cannot hand duplicate identifiers to diffable data source.
+                    if nextRows.updateValue(row, forKey: row.id) == nil { nextIDs.append(row.id); nextOrdered.append(row) }
+                }
+                rowsByID = nextRows; orderedIDs = nextIDs; orderedRows = nextOrdered
             }
-            rowsByID = nextRows; orderedIDs = nextIDs; orderedRows = nextOrdered
             guard isViewLoaded else { return }
             trackBottomInset()
             applyTopInset(value.topInset)
-            collection.accessibilityValue = value.accessibilityValue
-            applyLatestRows()
-            collection.setNeedsLayout()
+            if collection.accessibilityValue != value.accessibilityValue {
+                collection.accessibilityValue = value.accessibilityValue
+            }
+            if !sameRows || requestChanged || resumedTail || appliedEnvironmentRevision != environmentRevision || !viewportChanged.isEmpty {
+                applyLatestRows()
+                collection.setNeedsLayout()
+            }
         }
 
         /// Only the composer raises the keyboard; transcript text is read-only, so its selection is left alone.

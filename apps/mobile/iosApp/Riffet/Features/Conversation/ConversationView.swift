@@ -401,8 +401,9 @@ struct ConversationView: View {
         let draft = workbench.drafts.draft("session.\(sessionID)")
         let transcript = Group {
             if ready {
+                let builtRows = transcriptRows(session, draft: draft)
                 ConversationTranscriptList(
-                    rows: transcriptRows(session, draft: draft), request: scrollRequest,
+                    rows: builtRows, rowsToken: rowCache.token, request: scrollRequest,
                     followsTail: followsTail, accessibilityValue: scrollAccessibilityValue,
                     currentApprovalID: nil,
                     bottomInset: composerHeight,
@@ -647,25 +648,36 @@ struct ConversationView: View {
     }
 
     private func transcriptRows(_ session: Session, draft: MessageDraft) -> [ConversationTranscriptList.Row] {
+        rowCache.begin(scope: sessionID + "|" + session.projectId)
         let records = ledger.records(for: ledgerKey)
-        let byRow = Dictionary(grouping: records, by: \.afterRow)
         let presentation = workbench.presentation?.sessionId == sessionID ? workbench.presentation : nil
+        let find = findHighlight
+        let docked = dockedInteraction?.id
+        let workingLabel = workingFooterLabel
+        let agents = workbench.delegatedAgents, workflows = workbench.delegatedWorkflows
+        let environment = rowRevision(colorScheme, dynamicTypeSize, locale.identifier, themeStore.codeThemeId)
+        let expandedMap = effectiveProcessExpansion()
+        let planFingerprint = rowCache.fingerprint(
+            presentation: presentation, readingAbove: !nearBottom, focusedRow: focusedRow,
+            expanded: expandedMap, find: find, docked: docked, workingLabel: workingLabel,
+            working: workbench.working, agents: agents, workflows: workflows,
+            loadingNewer: workbench.loadingNewerHistory, newerError: workbench.newerHistoryError,
+            supportsTerminal: supportsTerminal, environment: environment, blockage: blockage, records: records
+        )
+        if let cached = rowCache.hit(fingerprint: planFingerprint) {
+            probe.entries = rowCache.cachedEntries
+            return cached
+        }
+        let byRow = Dictionary(grouping: records, by: \.afterRow)
         let rows = presentation?.grouping.rows ?? []
         let compactAbove = (presentation?.compactAbove ?? []).map(\.boolValue)
         // Keyed by Kotlin strings: a hit compares through Unicode normalisation, so the keys are copied
         // native once rather than compared slowly for every entry.
         let speeds = (presentation?.speeds ?? [:]).reduce(into: [String: SpeedTag]()) { $0[ConversationRenderPlan.nativeKey($1.key)] = $1.value }
-        let entries = ConversationRenderPlan.entries(rows: rows, compactAbove: compactAbove, expanded: effectiveProcessExpansion(), focusedRow: focusedRow,
+        let entries = ConversationRenderPlan.entries(rows: rows, compactAbove: compactAbove, expanded: expandedMap, focusedRow: focusedRow,
                                                      scope: workbench.baseURL.absoluteString + "|" + sessionID, readingAbove: !nearBottom,
                                                      disclosureState: disclosureState, root: workbench.projectRoot(session.projectId), tools: toolPresentations)
         var result: [ConversationTranscriptList.Row] = []
-        let find = findHighlight
-        // A row whose revision and spacing are unchanged keeps the view built for it last pass: the list
-        // only reconfigures a cell when its revision changes, so building it again is thrown away, and
-        // on a live session every append rebuilt every row (ios-performance.md §2.4).
-        rowCache.begin(scope: sessionID + "|" + session.projectId)
-        // What every row draws with, hashed once per pass rather than into each row.
-        let environment = rowRevision(colorScheme, dynamicTypeSize, locale.identifier, themeStore.codeThemeId)
         func append<V: View>(_ id: String, revision: AnyHashable, top: CGFloat = 0, highlight: ConversationFindHighlight? = nil, content: @autoclosure () -> V) {
             let revision = highlight.map { rowRevision(revision, environment, $0) } ?? rowRevision(revision, environment)
             if let kept = rowCache.row(id), kept.top == top, kept.row.revision == revision {
@@ -693,7 +705,6 @@ struct ConversationView: View {
             rowCache.keep(id, (content.top, row))
             result.append(row)
         }
-        let docked = dockedInteraction?.id
         func appendRecords(_ values: [ConversationInteractionLedger.Record]) {
             // The question the agent waits on is docked above the composer; it joins the transcript once answered.
             for record in values where !(record.waiting && record.id == docked) {
@@ -744,7 +755,6 @@ struct ConversationView: View {
             let rowKeys = Set(rows.map(\.key))
             appendRecords(records.filter { $0.afterRow.map { !rowKeys.contains($0) } ?? false })
         }
-        let workingLabel = workingFooterLabel
         if let label = workingLabel {
             append("working", revision: label, top: 12,
                    content: HStack(spacing: 8) {
@@ -755,7 +765,6 @@ struct ConversationView: View {
                 .accessibilityElement(children: .ignore).accessibilityLabel(label)
                 .accessibilityIdentifier("conversationWorking"))
         }
-        let agents = workbench.delegatedAgents, workflows = workbench.delegatedWorkflows
         if workingLabel == nil && workbench.selected?.id == sessionID && agents + workflows > 0 && !entries.isEmpty {
             let label = agents > 0 && workflows > 0 ? String(localized: "\(agents) 个子 Agent、\(workflows) 个工作流运行中", bundle: .riffet)
                 : agents > 0 ? String(localized: "\(agents) 个子 Agent 运行中", bundle: .riffet)
@@ -782,6 +791,7 @@ struct ConversationView: View {
         }
         append("transcriptEnd", revision: 0, content: Color.clear.frame(height: 18).accessibilityHidden(true))
         rowCache.end(keeping: result)
+        rowCache.store(fingerprint: planFingerprint, rows: result, entries: entries)
         return result
     }
 

@@ -25,11 +25,15 @@ class ModelUsageStore internal constructor(
     @Serializable
     private class Entry(val scope: String, val at: Long, val usage: NativeBackendUsage)
 
+    /** Decoded once per store: opening the model panel reads several providers in one frame. */
+    private var entries: List<Entry>? = null
+
     private fun read(): List<Entry> {
-        val text = preferences.string(KEY) ?: return emptyList()
-        val entries = runCatching { RiffetJson.instance.decodeFromString<List<Entry>>(text) }.getOrNull() ?: return emptyList()
+        val decoded = entries ?: preferences.string(KEY)
+            ?.let { text -> runCatching { RiffetJson.instance.decodeFromString<List<Entry>>(text) }.getOrNull() }
+            .orEmpty()
         val oldest = now() - MODEL_PICKER_BUDGET_STORED_MAX_AGE_MS
-        return entries.filter { it.at >= oldest }
+        return decoded.filter { it.at >= oldest }.also { entries = it }
     }
 
     fun load(scope: String): NativeBackendUsage? = read().firstOrNull { it.scope == scope }?.usage
@@ -37,11 +41,15 @@ class ModelUsageStore internal constructor(
     fun save(scope: String, usage: NativeBackendUsage) {
         val kept = read().filter { it.scope != scope } + Entry(scope, now(), usage)
         val bounded = kept.takeLast(MODEL_PICKER_BUDGET_STORED_SCOPES)
+        entries = bounded
         preferences.setString(KEY, RiffetJson.instance.encodeToString(bounded))
     }
 
     /** Forgets every stored figure, e.g. after a provider credential changed. */
-    fun clear() = preferences.setString(KEY, null)
+    fun clear() {
+        entries = emptyList()
+        preferences.setString(KEY, null)
+    }
 
     private companion object {
         const val KEY = "model-usage-v1"

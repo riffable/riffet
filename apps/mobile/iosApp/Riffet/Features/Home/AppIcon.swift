@@ -246,60 +246,90 @@ private extension LiveBrandStyle {
     func pose(_ part: LivePart, at elapsed: Double) -> LivePose {
         Self.tracks[self]?[part]?.pose(at: elapsed) ?? LivePose()
     }
+
+    /// One complete cycle before an ambient mark settles to 0 Hz (aligned with Android `LiveBrandMark`).
+    var settleDuration: Double {
+        switch self {
+        case .mane: 1.8
+        case .beat: 2.0
+        case .draw: 3.8
+        case .mood, .gaze: 5.0
+        case .run: 0.7
+        }
+    }
 }
 
 /// The tap's bounce: scale .86 / -4 degrees, to 1.07 / 2 degrees, then settled.
 private let liveBounce = LiveTrack(0.36, .bezier(0.2, 0.8, 0.3, 1), [(0, LivePose(r: -4, s: 0.86)), (0.55, LivePose(r: 2, s: 1.07)), (1, LivePose())])
 
-/// The mark as a living logo: it plays one of six loops, a random one each time it appears, and a
-/// tap swaps it for another with a short bounce. A fixed `style` plays that loop only and ignores
-/// taps. Decoration only: it reports nothing, never changes its layout, and stands still under
-/// Reduce Motion.
+/// The mark as a living logo: ambient marks play one cycle at 30 Hz and settle to a 0 Hz static mark
+/// so idle pages never keep a 120 Hz DisplayLink or RenderBox IOSurface churn alive; tapping replays
+/// another style for one cycle. Only an explicit `.run` loading mark loops while visible and active.
 struct LiveBrandMark: View {
     var front: Color
     var back: Color
     var style: LiveBrandStyle? = nil
-    /// Plays `style` through once and stays at its resting mark (the first-launch welcome); only `.draw` has a resting end.
+    /// Plays `style` through once and stays at its resting mark (the first-launch welcome).
     var once = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var finished = false
+    @State private var visible = false
+    @State private var playSerial = 0
     @State private var picked = LiveBrandStyle.random()
     @State private var started = Date()
     @State private var bounced = false
     private var current: LiveBrandStyle { style ?? picked }
+    /// Only an explicit `.run` loading indicator loops indefinitely; ambient marks settle to 0 Hz.
+    private var loops: Bool { style == .run && !once }
 
     var body: some View {
         let animated = !reduceMotion
         let current = current
+        let active = animated && visible && scenePhase == .active && (!finished || loops)
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                // The canvas is wider than the mark: speed lines and the bounce reach past its box.
+                // The canvas is wider than the mark only while animating (speed lines / bounce).
                 GeometryReader { box in
                     let side = min(box.size.width, box.size.height)
-                    // motion-loop: ambient brand mark, animated is false under Reduce Motion
-                    TimelineView(.animation(paused: !animated || finished)) { timeline in
-                        let elapsed = once ? min(timeline.date.timeIntervalSince(started), 3.8) : timeline.date.timeIntervalSince(started)
-                        Canvas { context, size in
-                            Self.draw(&context, size: size, unit: side / 24, style: current, elapsed: animated ? elapsed : nil,
-                                      bounce: animated && bounced ? elapsed : nil, front: front, back: back)
+                    if active {
+                        // motion-loop: 30 Hz stepped brand mark, paused offscreen/background and settled to 0 Hz once done
+                        TimelineView(.periodic(from: started, by: 1.0 / 30.0)) { timeline in
+                            let raw = max(0, timeline.date.timeIntervalSince(started))
+                            let elapsed = loops ? raw : min(raw, current.settleDuration)
+                            Canvas { context, size in
+                                Self.draw(&context, size: size, unit: side / 24, style: current, elapsed: elapsed,
+                                          bounce: bounced ? raw : nil, front: front, back: back)
+                            }
+                            .frame(width: side * 3, height: side * 3)
                         }
-                        .frame(width: side * 3, height: side * 3)
+                        .frame(width: box.size.width, height: box.size.height)
+                    } else {
+                        Canvas { context, size in
+                            Self.draw(&context, size: size, unit: side / 24, style: current, elapsed: nil,
+                                      bounce: nil, front: front, back: back)
+                        }
+                        .frame(width: box.size.width, height: box.size.height)
                     }
-                    .frame(width: box.size.width, height: box.size.height)
                 }
                 .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
-            .task(id: once) {
-                guard once else { return }
-                try? await Task.sleep(for: .seconds(4))
-                finished = true
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+            .task(id: "\(playSerial)|\(loops)|\(visible)|\(scenePhase == .active)|\(animated)") {
+                guard animated, visible, scenePhase == .active, !loops, !finished else { return }
+                let remaining = max(0, current.settleDuration - Date().timeIntervalSince(started))
+                if remaining > 0 {
+                    try? await Task.sleep(for: .seconds(remaining))
+                }
+                if !Task.isCancelled { finished = true; bounced = false }
             }
             .onTapGesture {
                 guard style == nil, animated else { return }
-                picked = .random(except: picked); started = Date(); bounced = true
+                picked = .random(except: picked); started = Date(); bounced = true; finished = false; playSerial += 1
             }
             .accessibilityHidden(true)
     }

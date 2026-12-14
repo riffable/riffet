@@ -210,21 +210,17 @@ struct RiffetAdaptivePicker<Panel: View>: ViewModifier {
         let maximum = min(layout.height * RiffetPanelMetrics.fraction, RiffetMetrics.tabletPickerMaxHeight)
         let anchoredHeight = height.map { min($0, maximum) } ?? (modelPanel ? maximum : nil)
         let opaque = layout.isTablet || layout.windowed
-        content.popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
-            Group {
-                if modelPanel {
-                    NavigationStack { panel() }
-                        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(RiffetPanelMetrics.fraction), .large])
-                        .presentationDragIndicator(.hidden)
-                        .presentationContentInteraction(.scrolls)
-                } else { panel() }
+        Group {
+            if layout.isTablet {
+                content.popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
+                    pickerBody(opaque: opaque, anchoredHeight: anchoredHeight, maximum: maximum)
+                        .presentationCompactAdaptation(horizontal: .sheet, vertical: .sheet)
+                }
+            } else {
+                content.sheet(isPresented: $isPresented) {
+                    pickerBody(opaque: opaque, anchoredHeight: nil, maximum: maximum)
+                }
             }
-            .frame(width: layout.isTablet ? RiffetMetrics.pickerWidth : nil,
-                   height: layout.isTablet ? anchoredHeight : nil)
-            .frame(maxHeight: layout.isTablet ? maximum : nil)
-            .background(opaque ? palette.bgPopover : .clear)
-            .presentationBackground(opaque ? AnyShapeStyle(palette.bgPopover) : AnyShapeStyle(.regularMaterial))
-            .presentationCompactAdaptation(horizontal: .sheet, vertical: .sheet)
         }
         .onChange(of: isPresented) { _, shown in
             if !shown, let onDismiss {
@@ -234,6 +230,23 @@ struct RiffetAdaptivePicker<Panel: View>: ViewModifier {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func pickerBody(opaque: Bool, anchoredHeight: CGFloat?, maximum: CGFloat) -> some View {
+        Group {
+            if modelPanel {
+                NavigationStack { panel() }
+                    .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(RiffetPanelMetrics.fraction), .large])
+                    .presentationDragIndicator(.hidden)
+                    .presentationContentInteraction(.scrolls)
+            } else { panel() }
+        }
+        .frame(width: layout.isTablet ? RiffetMetrics.pickerWidth : nil,
+               height: layout.isTablet ? anchoredHeight : nil)
+        .frame(maxHeight: layout.isTablet ? maximum : nil)
+        .background(opaque ? palette.bgPopover : .clear)
+        .presentationBackground(opaque ? AnyShapeStyle(palette.bgPopover) : AnyShapeStyle(.regularMaterial))
     }
 }
 

@@ -37,6 +37,10 @@ final class Workbench {
     /// The task list can hold its rendered snapshot during a gesture while commands use `list`.
     private(set) var homeList: SessionListState
     private(set) var homeListPresentation: SessionListPresentation
+    /// Tab badges derived off the root `body` pass: updated only when the counts actually change.
+    private(set) var hasTeamMembers = false
+    private(set) var teamBadgeCount = 0
+    private(set) var tasksBadgeCount = 0
     @ObservationIgnored private var forceNextHomeList = false
     @ObservationIgnored private let homeListRefresh = ScrollRefreshGate()
     @ObservationIgnored private var homeListScrollOwner: ObjectIdentifier?
@@ -122,9 +126,13 @@ final class Workbench {
     private(set) var remoteBackendErrors: [String: String] = [:]
     private(set) var remoteBackendsLoaded: Set<String> = []
     @ObservationIgnored private lazy var remoteHomeStore = RemoteHomeStore(preferences: createAppPreferences())
-    /// Linked servers available for new sessions; empty when no links exist.
-    var homeServerOptions: [HomeServerOption] { HomeServersKt.buildHomeServerOptions(servers: list.servers, linkedStatus: list.linkedStatus) }
-    func serverOf(_ objectID: String?) -> String { objectID.flatMap { list.objectServers[$0] } ?? "" }
+    /// Linked servers available for new sessions; cached per list snapshot so `body` never bridges `list.linkedStatus`.
+    private(set) var homeServerOptions: [HomeServerOption] = []
+    /// Active task-target projects; cached per list snapshot so `body` never bridges and filters `list.projects`.
+    private(set) var projects: [Project] = []
+    /// O(1) Kotlin lookup: never subscript `list.objectServers` from Swift (`Dictionary._unconditionallyBridgeFromObjectiveC`
+    /// would copy and NFC-hash all thousands of entries on every single call).
+    func serverOf(_ objectID: String?) -> String { objectID.map { list.serverOf(objectId: $0) } ?? "" }
     func serverBadge(for objectID: String?) -> ServerBadgeInfo? { HomeServersKt.serverBadgeFor(objectId: objectID, list: list) }
     func apiForServer(_ serverID: String) -> RiffetApi? { serverID.isEmpty ? api : api?.forServer(serverId: serverID) }
     func backends(for serverID: String) -> [NativeBackendCatalogEntry] { serverID.isEmpty ? backends : (remoteBackends[serverID] ?? []) }
@@ -147,7 +155,6 @@ final class Workbench {
     var ownerAvatarURL: URL? { owner.flatMap { api?.ownerAvatarUrl(owner: $0) }.flatMap(URL.init(string:)) }
     var settings: AppSettings? { list.settings }
     var grouping: TimelineGrouping? { presentation?.sessionId == selected?.id ? presentation?.grouping : nil }
-    var projects: [Project] { list.projects.filter { $0.archivedAt == nil && $0.isTaskTarget } }
     var selectedProject: Project? { project(selected?.projectId) }
     var isConnected: Bool { connection is RiffetConnectionStateLive }
     /// The server answered the latest list read: what "已连接" means outside a conversation.
@@ -165,6 +172,11 @@ final class Workbench {
         self.listPresentation = initial
         self.homeListPresentation = initial
         self.homeList = initialList
+        self.hasTeamMembers = initialList.teamMembers != nil
+        self.teamBadgeCount = Int(initial.badges.team)
+        self.tasksBadgeCount = Int(initial.badges.tasks)
+        self.projects = initialList.projects.filter { $0.archivedAt == nil && $0.isTaskTarget }
+        self.homeServerOptions = HomeServersKt.buildHomeServerOptions(servers: initialList.servers, linkedStatus: initialList.linkedStatus)
         self.projectRoots = Dictionary(initialList.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
         self.drafts = DraftStore(server: baseURL.absoluteString)
         self.resources = ResourceClient(baseURL: baseURL, host: host)
@@ -267,16 +279,27 @@ final class Workbench {
         if force { forceNextHomeList = false }
         guard force || listPresentation !== next else { return }
         if list !== next.list {
-            projectRoots = Dictionary(next.list.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
+            let nextProjects = next.list.projects
+            projectRoots = Dictionary(nextProjects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
+            projects = nextProjects.filter { $0.archivedAt == nil && $0.isTaskTarget }
             // Approvals are read on every server the list shows: the entry server and each usable linked one.
             let linked = HomeServersKt.buildHomeServerOptions(servers: next.list.servers, linkedStatus: next.list.linkedStatus)
+            homeServerOptions = linked
             plugins.syncApprovalServers([""] + linked.filter { !$0.isSelf && $0.usable }.map(\.id))
         }
         listPresentation = next
         homeListRefresh.submit(immediate: force || homeListPresentation.mustPublish(next: next)) { [weak self] in
             guard let self else { return }
             homeListPresentation = next
-            if homeList !== next.list { homeList = next.list }
+            if homeList !== next.list {
+                homeList = next.list
+                let hasTeam = next.list.teamMembers != nil
+                if hasTeamMembers != hasTeam { hasTeamMembers = hasTeam }
+                let team = Int(next.badges.team)
+                if teamBadgeCount != team { teamBadgeCount = team }
+                let tasks = Int(next.badges.tasks)
+                if tasksBadgeCount != tasks { tasksBadgeCount = tasks }
+            }
         }
     }
 

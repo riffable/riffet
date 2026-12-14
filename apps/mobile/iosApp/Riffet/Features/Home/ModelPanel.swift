@@ -275,7 +275,9 @@ struct NewTaskModelPanel: View {
     private var groups: [ModelPanelGroup] {
         guard note == nil, (catalog ?? agentEntry)?.agent == agent else { return [] }
         return keys.map { key in
-            let entry = (fresh ? reader.catalogs[key] : nil) ?? reader.kept(agent, draft.projectID, key, serverID: serverID)
+            let entry = (fresh ? reader.catalogs[key] : nil)
+                ?? (key == effectiveProfile ? catalog : nil)
+                ?? reader.kept(agent, draft.projectID, key, serverID: serverID)
             return ModelPanelGroup(id: key, title: profiles.first { $0.id == key }?.name, models: entry?.models ?? [],
                                    isCurrent: key == effectiveProfile, usage: (fresh ? reader.usage(key) : nil) ?? reader.keptUsage(agent, draft.projectID, key, serverID: serverID),
                                    unavailable: entry.flatMap { $0.available ? nil : $0.reason ?? String(localized: "不可用", bundle: .riffet) },
@@ -432,6 +434,7 @@ struct SessionModelPanel: View {
     /// or provider paints from them at once while its fresh read runs.
     @ObservationIgnored private var keptLists: [String: NativeBackendCatalogEntry]?
     @ObservationIgnored private let catalogStore = ModelCatalogStore(preferences: createAppPreferences())
+    @ObservationIgnored private let usageStore = ModelUsageStore(preferences: createAppPreferences())
 
     func usage(_ key: String) -> NativeBackendUsage? { usages?.values[key] }
     /// The quota this device last read for a provider, looked up once: shown with a kept list in the
@@ -441,7 +444,7 @@ struct SessionModelPanel: View {
         guard let projectID else { return nil }
         let storeKey = Self.storeKey(agent, projectID, key, serverID: serverID)
         if let known = keptUsages[storeKey] { return known }
-        let value = ModelUsageStore(preferences: createAppPreferences()).load(scope: storeKey)
+        let value = usageStore.load(scope: storeKey)
         keptUsages[storeKey] = value
         return value
     }
@@ -464,43 +467,57 @@ struct SessionModelPanel: View {
         seedUsage(agent: agent, projectID: projectID, keys: keys, scope: scope, serverID: serverID)
         guard let api = workbench.apiForServer(serverID) else { for key in keys { failures[key] = String(localized: "未连接服务器", bundle: .riffet) }; return }
         let ordered = keys.contains(first) ? [first] + keys.filter { $0 != first } : keys
-        for key in ordered {
-            do {
-                let entry = try await api.agentCatalog(agentId: agent, profileId: key.isEmpty ? nil : key, projectId: projectID, allModels: false, global: false)
-                try Task.checkCancellation()
-                catalogs[key] = entry
-                catalogStore.save(scope: Self.storeKey(agent, projectID, key, serverID: serverID), catalog: entry)
-                if entry.available, !entry.models.isEmpty { keptLists?[Self.storeKey(agent, projectID, key, serverID: serverID)] = entry }
-            } catch is CancellationError { return }
-            catch {
-                if Task.isCancelled { return }
-                failures[key] = error.riffetMessage
+        await withTaskGroup(of: (String, Result<NativeBackendCatalogEntry, Error>).self) { group in
+            for key in ordered {
+                group.addTask {
+                    do {
+                        let entry = try await api.agentCatalog(agentId: agent, profileId: key.isEmpty ? nil : key, projectId: projectID, allModels: false, global: false)
+                        return (key, .success(entry))
+                    } catch {
+                        return (key, .failure(error))
+                    }
+                }
+            }
+            for await (key, outcome) in group {
+                if Task.isCancelled || self.scope != scope { return }
+                switch outcome {
+                case let .success(entry):
+                    catalogs[key] = entry
+                    let storeKey = Self.storeKey(agent, projectID, key, serverID: serverID)
+                    catalogStore.save(scope: storeKey, catalog: entry)
+                    if entry.available, !entry.models.isEmpty { keptLists?[storeKey] = entry }
+                case let .failure(error):
+                    if !(error is CancellationError) { failures[key] = error.riffetMessage }
+                }
             }
         }
+        if Task.isCancelled || self.scope != scope { return }
         await loadUsage(workbench: workbench, agent: agent, projectID: projectID, keys: ordered, scope: scope, serverID: serverID)
     }
 
     private func seedUsage(agent: String, projectID: String, keys: [String], scope: ModelUsageScope, serverID: String = "") {
         guard usages?.scope != scope else { return }
-        let store = ModelUsageStore(preferences: createAppPreferences())
-        usages = (scope, Dictionary(uniqueKeysWithValues: keys.compactMap { key in store.load(scope: Self.storeKey(agent, projectID, key, serverID: serverID)).map { (key, $0) } }))
+        usages = (scope, Dictionary(uniqueKeysWithValues: keys.compactMap { key in usageStore.load(scope: Self.storeKey(agent, projectID, key, serverID: serverID)).map { (key, $0) } }))
     }
 
     private func loadUsage(workbench: Workbench, agent: String, projectID: String, keys: [String], scope: ModelUsageScope, serverID: String = "") async {
-        let store = ModelUsageStore(preferences: createAppPreferences())
         func storeKey(_ key: String) -> String { Self.storeKey(agent, projectID, key, serverID: serverID) }
         seedUsage(agent: agent, projectID: projectID, keys: keys, scope: scope, serverID: serverID)
         guard let api = workbench.apiForServer(serverID) else { return }
-        for key in keys {
-            do {
-                let value = try await api.agentUsage(agentId: agent, projectId: projectID, profileId: key.isEmpty ? nil : key, sessionId: nil, global: false)
-                try Task.checkCancellation()
-                guard usages?.scope == scope else { return }
+        await withTaskGroup(of: (String, NativeBackendUsage?).self) { group in
+            for key in keys {
+                group.addTask {
+                    let value = try? await api.agentUsage(agentId: agent, projectId: projectID, profileId: key.isEmpty ? nil : key, sessionId: nil, global: false)
+                    return (key, value)
+                }
+            }
+            for await (key, value) in group {
+                if Task.isCancelled || usages?.scope != scope { return }
+                guard let value else { continue }
                 usages?.values[key] = value
-                store.save(scope: storeKey(key), usage: value)
+                usageStore.save(scope: storeKey(key), usage: value)
                 keptUsages[storeKey(key)] = value
-            } catch is CancellationError { return }
-            catch { if Task.isCancelled { return } }
+            }
         }
     }
 }

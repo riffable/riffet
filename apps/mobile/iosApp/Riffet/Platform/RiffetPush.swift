@@ -45,7 +45,7 @@ final class RiffetPush {
     @ObservationIgnored private var pendingForce = false
     /// Push payloads name their server by its `serverId` (`instanceId` from an older server); each
     /// report records which origin that is.
-    @ObservationIgnored private var servers = UserDefaults.standard.dictionary(forKey: "riffet.ios.push-servers") as? [String: String] ?? [:]
+    @ObservationIgnored private var servers = AppStateDefaults.object(forKey: "riffet.ios.push-servers") as? [String: String] ?? [:]
     @ObservationIgnored private var storedClient: IOSPush?
     var client: IOSPush {
         if let storedClient { return storedClient }
@@ -151,7 +151,7 @@ final class RiffetPush {
                 if !ids.isEmpty, Set(servers.filter { $0.value == server.origin }.keys) != Set(ids) {
                     servers = servers.filter { $0.value != server.origin }
                     for id in ids { servers[id] = server.origin }
-                    UserDefaults.standard.set(servers, forKey: "riffet.ios.push-servers")
+                    AppStateDefaults.store.set(servers, forKey: "riffet.ios.push-servers")
                 }
             } catch {
                 // Tried again at the next change or return to the foreground.
@@ -181,9 +181,9 @@ final class RiffetPush {
 
     /// Random and kept on the device, so pairing again replaces this device's earlier record.
     static let installationId: String = {
-        if let saved = UserDefaults.standard.string(forKey: "riffet.ios.installation-id") { return saved }
+        if let saved = AppStateDefaults.string(forKey: "riffet.ios.installation-id") { return saved }
         let made = UUID().uuidString.lowercased()
-        UserDefaults.standard.set(made, forKey: "riffet.ios.installation-id")
+        AppStateDefaults.store.set(made, forKey: "riffet.ios.installation-id")
         return made
     }()
 

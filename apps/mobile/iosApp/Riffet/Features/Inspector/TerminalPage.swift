@@ -293,9 +293,9 @@ final class IOSTerminalController {
 
     private static var clientID: String {
         let key = "riffet.iphone.terminal-client"
-        if let id = UserDefaults.standard.string(forKey: key) { return id }
+        if let id = AppStateDefaults.string(forKey: key) { return id }
         let id = "iphone-" + UUID().uuidString.lowercased()
-        UserDefaults.standard.set(id, forKey: key)
+        AppStateDefaults.store.set(id, forKey: key)
         return id
     }
 

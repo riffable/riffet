@@ -57,7 +57,15 @@ data class SessionListState(
     val objectServers: Map<String, String> = emptyMap(),
     /** A local list action has been applied, so its result can be displayed mid-scroll. */
     val localListRevision: Long = 0L,
-)
+) {
+    /** O(1) lookup without bridging [objectServers] to a Swift Dictionary (ios-performance.md). */
+    fun serverOf(objectId: String): String = objectServers[objectId].orEmpty()
+
+    fun hasObjectServers(): Boolean = objectServers.isNotEmpty()
+
+    /** O(1) lookup without bridging [linkedStatus] to a Swift Dictionary. */
+    fun linkedStatusOf(serverId: String): LinkedServerStatus? = linkedStatus[serverId]
+}
 
 private val EMPTY_SESSION_LIST_CONTENT = SessionListContent(emptyList(), emptyList(), emptyList(), emptyList())
 
@@ -82,6 +90,18 @@ class SessionListPresentation internal constructor(
     val locale: String = "",
 ) {
     fun sessionById(sessionId: String): Session? = sessionsById[sessionId]
+
+    /** O(1) lookups without bridging Kotlin Maps to Swift Dictionaries on every render pass. */
+    fun projectNameOf(projectId: String): String? = projectNames[projectId]
+
+    fun workItemOf(workItemId: String): WorkItemSummary? = workItemsById[workItemId]
+
+    fun projectSummaryOf(projectId: String): ProjectGroupSummary? = defaultProjectSummaries[projectId]
+
+    fun teamMemberRowStateOf(memberId: String): MemberRowState? = teamMemberRowStates[memberId]
+
+    fun hasOtherWaitingMember(memberId: String): Boolean =
+        teamMemberRowStates.any { (id, state) -> id != memberId && state.mark == riffet.shared.MemberRowMark.WAITING }
 
     fun mustPublish(next: SessionListPresentation): Boolean =
         criticalSessionRevision != next.criticalSessionRevision ||

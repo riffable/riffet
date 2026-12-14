@@ -16,9 +16,9 @@ struct NewTaskView: View {
     @State private var projects = false
     /// The project sheet opened from the new-session page's name (the setup card and the project line own `projects`).
     @State private var sceneProjects = false
-    /// Sessions running in the page's project, as the scope sheet and the side panel count them; worked out off the
-    /// main thread once per list and project.
+    /// Sessions running in the page's project, counted once per list and selection.
     @State private var projectRunning = 0
+    @State private var projectIndex = SessionProjectIndex()
     @State private var servers = false
     @State private var browsing = false
     @State private var directories = false
@@ -41,7 +41,7 @@ struct NewTaskView: View {
     @State private var sending = false
     @State private var discardPending = false
     @State private var toolDevices = ToolDevices()
-    @State private var remembered: (scope: String?, groups: [String])?
+    @State private var toolsCache = RememberedToolsCache()
     /// Per-member tool-group override; kept separate from the regular conversation preference.
     @State private var memberToolPick: (key: String, groups: [String])?
     /// MCP servers and Skills switched off for this task only; a new one starts with everything on.
@@ -174,51 +174,31 @@ struct NewTaskView: View {
         return assistant != nil ? "assistant" : ""
     }
     private var memberToolsEdited: Bool { isMemberComposer && memberToolPick?.key == memberToolsKey }
-    /// The last pick on this device; only the phones/plugins available now are shown and sent.
-    private var serversKey: String { toolsKey + ".servers" }
     /// Where linked servers are remembered: the project, or one shared scope for conversations without a project.
     private var serverScope: String? {
         if projectless { return ToolGroups.shared.PROJECTLESS_SCOPE }
         guard let project else { return nil }
         return project.system == "task-workspace" ? ToolGroups.shared.PROJECTLESS_SCOPE : project.id
     }
-    private var rememberedTools: [String] {
-        if let remembered, remembered.scope == serverScope { return remembered.groups }
-        return ToolGroups.shared.picks(groups: ToolGroups.shared.decode(raw: UserDefaults.standard.string(forKey: toolsKey))
-            + ToolGroups.shared.decodeServers(raw: AppStateDefaults.store.string(forKey: serversKey), scope: serverScope))
-    }
     private var rawTools: [String] {
         if isMemberComposer {
             if let pick = memberToolPick, pick.key == memberToolsKey { return pick.groups }
             return ToolGroups.shared.picks(groups: effectiveMember?.toolGroups)
         }
-        return rememberedTools
+        return toolsCache.groups(for: toolsKey, scope: serverScope)
     }
     private var offersTools: Bool { agent != AgentID.chat && catalog?.capabilities.supportsRiffetTools == true }
     private var localToolsSupported: Bool { activeServerID.isEmpty && offersTools }
-    private var callsOffered: Bool { offersTools }
-    private var allowServers: Bool { localToolsSupported }
     private var pickedTools: [String] {
         ToolsPick.offeredPicks(
             devices: localToolsSupported ? toolDevices.devices : nil,
             value: rawTools,
             plugins: localToolsSupported ? toolDevices.plugins : nil,
-            servers: allowServers ? workbench.list.servers : [],
+            servers: localToolsSupported ? workbench.list.servers : [],
             linkedStatus: workbench.list.linkedStatus,
-            agents: callsOffered,
-            allowServers: allowServers,
+            agents: offersTools,
+            allowServers: localToolsSupported,
             keepSelectedUnavailable: isMemberComposer
-        )
-    }
-    private var phonesShown: Bool {
-        offersTools && ToolsPick.offered(
-            devices: localToolsSupported ? toolDevices.devices : nil,
-            value: isMemberComposer ? pickedTools : [],
-            plugins: localToolsSupported ? toolDevices.plugins : nil,
-            servers: allowServers ? workbench.list.servers : [],
-            linkedStatus: workbench.list.linkedStatus,
-            agents: callsOffered,
-            allowServers: allowServers
         )
     }
     private var extensions: ExtensionsPick? {
@@ -233,11 +213,16 @@ struct NewTaskView: View {
             memberToolPick = (key: memberToolsKey, groups: cleaned)
             return
         }
-        remembered = (serverScope, cleaned)
-        UserDefaults.standard.set(ToolGroups.shared.encode(groups: groups), forKey: toolsKey)
-        if let scope = serverScope {
-            AppStateDefaults.store.set(ToolGroups.shared.encodeServers(raw: AppStateDefaults.store.string(forKey: serversKey), scope: scope, groups: groups), forKey: serversKey)
+        let scope = serverScope
+        AppStateDefaults.store.set(ToolGroups.shared.encode(groups: cleaned), forKey: toolsKey)
+        if let scope {
+            let key = toolsKey + ".servers"
+            AppStateDefaults.store.set(ToolGroups.shared.encodeServers(raw: AppStateDefaults.store.string(forKey: key), scope: scope, groups: cleaned), forKey: key)
         }
+        // Replacing the cache publishes the explicit pick; filling it on a read leaves the view alone.
+        let cache = RememberedToolsCache()
+        cache.entry = (toolsKey, scope, cleaned)
+        toolsCache = cache
     }
     private var contextKey: String { "\(activeServerID)|\(projectless)|\(agent)|\(draft.profileID ?? "")|\(project?.id ?? "")|\(workbench.list.backendRevision)|\(activeBackends.count)" }
     var body: some View {
@@ -256,11 +241,12 @@ struct NewTaskView: View {
             guard let api = workbench.apiForServer(activeServerID) else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }
             return try await api.agentSlashCatalog(agentId: agent, projectId: project?.id, profileId: draft.profileID, sessionId: nil, global: project == nil)
         })
-        .task(id: RunningKey(list: HeldIdentity(workbench.homeList), project: sceneLayout ? project?.id : nil)) { await countRunning() }
+        .task(id: RunningKey(list: HeldIdentity(workbench.homeListPresentation), project: sceneLayout ? project?.id : nil, serverID: activeServerID)) { await countRunning() }
         .onChange(of: draft.projectID) { _, id in
             if !pickedServerID.isEmpty, let id, !id.isEmpty, workbench.serverOf(id) == pickedServerID { pickedServerID = "" }
         }
-        .onAppear { prewarm.hold(api: workbench.api, body: prewarmBody); draft.dropBlankText() }
+        // Conversation options can update the remembered servers while this page is away.
+        .onAppear { prewarm.hold(api: workbench.api, body: prewarmBody); draft.dropBlankText(); toolsCache = RememberedToolsCache() }
         .onChange(of: prewarmBody) { _, body in prewarm.hold(api: workbench.api, body: body) }
         .onDisappear { projectlessUpload?.cancel(); draft.cancelUploads(); prewarm.close(); voice.teardown() }
         .onChange(of: writing) { _, now in
@@ -392,16 +378,12 @@ struct NewTaskView: View {
                                online: online, running: project == nil ? 0 : projectRunning, serverSwitch: serverSwitch)
     }
 
-    private struct RunningKey: Equatable { let list: HeldIdentity; let project: String? }
+    private struct RunningKey: Equatable { let list: HeldIdentity; let project: String?; let serverID: String }
 
     /// The project's group as the session list draws it (worktrees under their origin, no team sessions), counted.
     private func countRunning() async {
         guard sceneLayout, let id = project?.id else { projectRunning = 0; return }
-        let list = workbench.homeList
-        let count = await Task.detached(priority: .userInitiated) { () -> Int in
-            SidebarModelKt.visibleGroups(projects: list.projects, sessions: list.sessions, query: "", showArchived: false)
-                .first { $0.project.id == id }?.sessions.filter { SidebarModelKt.isRunningSession(session: $0) }.count ?? 0
-        }.value
+        let count = await workbench.homeListPresentation.runningCount(projectID: id, serverID: activeServerID, projects: projectIndex)
         // The detached count runs on when the task is cancelled: a slower one for an older list must not land last.
         guard !Task.isCancelled else { return }
         if count != projectRunning { projectRunning = count }
@@ -603,10 +585,10 @@ struct NewTaskView: View {
                                                   loading: loadingCatalog, error: catalogError, retry: { Task { await loadCatalog(reload: true) } },
                                                   toolDevices: localToolsSupported ? toolDevices.devices : nil,
                                                   toolPlugins: localToolsSupported ? toolDevices.plugins : nil,
-                                                  toolServers: allowServers ? workbench.list.servers : [],
+                                                  toolServers: localToolsSupported ? workbench.list.servers : [],
                                                   toolLinkedStatus: workbench.list.linkedStatus,
-                                                  toolAgents: callsOffered,
-                                                  allowToolServers: allowServers,
+                                                  toolAgents: offersTools,
+                                                  allowToolServers: localToolsSupported,
                                                   rememberApproval: assistant == nil && member == nil && activeServerID.isEmpty,
                                                   toolGroups: pickedTools, onPickTools: pickTools, extensions: extensions)) },
                                               close: { modelPanel = false })
@@ -678,11 +660,11 @@ struct NewTaskView: View {
                                         selection: Binding(get: { choice.approval }, set: { draft.approval = $0 }))
                     }
                 }
-                if phonesShown {
+                if offersTools {
                     Section {
                         ToolsPickerLink(value: pickedTools, devices: localToolsSupported ? toolDevices.devices : nil, onChange: pickTools,
-                                        plugins: localToolsSupported ? toolDevices.plugins : nil, servers: allowServers ? workbench.list.servers : [],
-                                        linkedStatus: workbench.list.linkedStatus, agents: callsOffered, allowServers: allowServers)
+                                        plugins: localToolsSupported ? toolDevices.plugins : nil, servers: localToolsSupported ? workbench.list.servers : [],
+                                        linkedStatus: workbench.list.linkedStatus, agents: offersTools, allowServers: localToolsSupported)
                     }
                 }
             }
@@ -1043,7 +1025,7 @@ struct NewTaskView: View {
                 let choice = NativeConfigurationSummary.choice(catalog: catalog, draft: draft, settings: settings)
                 // For a member / assistant composer, omit `toolGroups` unless the user edited them here so
                 // the server authoritatively applies the member's configured defaults.
-                let submitToolGroups: [String]? = if !phonesShown {
+                let submitToolGroups: [String]? = if !offersTools {
                     nil
                 } else if isMemberComposer {
                     memberToolsEdited ? pickedTools : nil
@@ -1091,5 +1073,18 @@ struct NewTaskView: View {
             }
             onStart(session)
         } catch { draft.error = error.riffetMessage }
+    }
+}
+
+@MainActor private final class RememberedToolsCache {
+    var entry: (key: String, scope: String?, groups: [String])?
+
+    func groups(for key: String, scope: String?) -> [String] {
+        if let entry, entry.key == key, entry.scope == scope { return entry.groups }
+        let kit = ToolGroups.shared
+        let groups = kit.decode(raw: AppStateDefaults.string(forKey: key))
+            + kit.decodeServers(raw: AppStateDefaults.store.string(forKey: key + ".servers"), scope: scope)
+        entry = (key, scope, groups)
+        return groups
     }
 }

@@ -46,8 +46,6 @@ struct RiffetRootView: View {
     @State private var teamRoot = TeamRootRequest()
     /// Bumped when the current Tasks tab is tapped again; the list scrolls to its top.
     @State private var tasksScrollTop = 0
-    @State private var deletionShown = false
-    @State private var deletionConfirmed = false
     private var currentTab: RootTab { RootTab(rawValue: tabRaw) ?? .newTask }
     private var tabSelection: Binding<RootTab> {
         Binding(get: { currentTab }, set: { value in
@@ -56,7 +54,7 @@ struct RiffetRootView: View {
         })
     }
     /// The server has team members: the 助理 tab is 团队.
-    private var teamTab: Bool { workbench?.homeList.teamMembers != nil }
+    private var teamTab: Bool { workbench?.hasTeamMembers == true }
     /// What the pages of the 团队 stack open, bound to this stack's path on each pass.
     private var refreshedTeamNavigator: TeamNavigator {
         teamNavigator.open = { assistantPath.append(.session($0, false)) }
@@ -69,11 +67,6 @@ struct RiffetRootView: View {
         teamRoot.push = { assistantPath = [.session($0, true)] }
         teamRoot.openMember = { assistantPath.append(.member($0)) }
         return teamRoot
-    }
-    /// Each tab's badge counts the waiting conversations it lists: 团队 the members', 任务 the rest.
-    private var waiting: WaitingCounts? {
-        guard let list = workbench?.homeList else { return nil }
-        return waitingCounts(sessions: list.sessions, projects: list.projects, team: list.teamMembers != nil)
     }
     private var openTaskID: String? {
         if case let .session(id, _)? = stackTop { return id }
@@ -208,7 +201,8 @@ struct RiffetRootView: View {
     }
 
     private var tabs: some View {
-        let waiting = self.waiting
+        let teamBadge = workbench?.teamBadgeCount ?? 0
+        let tasksBadge = (workbench?.tasksBadgeCount ?? 0) + (workbench?.plugins.waitingApprovals ?? 0)
         return TabView(selection: tabSelection) {
             NavigationStack(path: $newPath) {
                 Group {
@@ -244,7 +238,7 @@ struct RiffetRootView: View {
             .tint(palette.accent)
             .tabItem { Image(systemName: teamTab ? "person.2" : "sparkles").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.assistant.title(team: teamTab)) }
             .tag(RootTab.assistant)
-            .badge(Int(waiting?.team ?? 0))
+            .badge(teamBadge)
             NavigationStack(path: $taskPath) {
                 taskList
                     .background(TabBarVisibility(hidden: false))
@@ -254,7 +248,7 @@ struct RiffetRootView: View {
             .tint(palette.accent)
             .tabItem { Image(systemName: "checklist").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.tasks.title) }
             .tag(RootTab.tasks)
-            .badge(Int(waiting?.tasks ?? 0) + (workbench?.plugins.waitingApprovals ?? 0))
+            .badge(tasksBadge)
             NavigationStack {
                 SettingsView(workbench: workbench)
             }
@@ -271,51 +265,20 @@ struct RiffetRootView: View {
             if workbench == nil || model.landOnNewTask { tabRaw = RootTab.newTask.rawValue; model.landOnNewTask = false }
         }
         .environment(\.connectServer, { tabRaw = RootTab.newTask.rawValue })
-        .confirmationDialog(deletionTitle, isPresented: $deletionShown, titleVisibility: .visible, presenting: workbench?.deletion) { request in
-            Button(String(localized: "删除", bundle: .riffet), role: .destructive) {
-                deletionConfirmed = true
-                Task {
-                    await workbench?.confirmDeletion(request)
-                    if let failure = request.error { RiffetToastCenter.shared.error(failure); workbench?.deletion = nil }
-                    else if workbench?.deletion === request { deletionConfirmed = false; deletionShown = true }
-                }
+        .modifier(RootWorkbenchObservers(
+            workbench: workbench,
+            stackTop: stackTop,
+            onRemoved: { ids in
+                let gone: (MobileRoute) -> Bool = { if case let .session(id, _) = $0 { ids.contains(id) } else { false } }
+                newPath.removeAll(where: gone)
+                assistantPath.removeAll(where: gone)
+                taskPath.removeAll(where: gone)
             }
-        } message: { request in
-            Text(deletionSummary(request))
-        }
-        .onChange(of: workbench?.deletion?.id) { _, id in deletionConfirmed = false; deletionShown = id != nil }
-        .onChange(of: deletionShown) { _, shown in if !shown && !deletionConfirmed { workbench?.deletion = nil } }
-        .onChange(of: workbench?.removal) { _, removal in
-            guard let ids = removal?.ids else { return }
-            let gone: (MobileRoute) -> Bool = { if case let .session(id, _) = $0 { ids.contains(id) } else { false } }
-            newPath.removeAll(where: gone)
-            assistantPath.removeAll(where: gone)
-            taskPath.removeAll(where: gone)
-        }
+        ))
         .onChange(of: model.pendingSessionID) { _, _ in consumeNavigation() }
         .onChange(of: model.pendingPrompt) { _, _ in consumeNavigation() }
         .onChange(of: model.pendingHome) { _, _ in consumeNavigation() }
         .onChange(of: model.pendingApproval) { _, _ in consumeNavigation() }
-        // An operation's failure is a toast; a conversation that could not open says so on its own page
-        // (`presentsOperationError` leaves that one to it).
-        .onChange(of: workbench?.error) { _, error in
-            guard let error, presentsOperationError else { return }
-            RiffetToastCenter.shared.error(error)
-            workbench?.error = nil
-        }
-    }
-    private var deletionTitle: String {
-        guard let session = workbench?.deletion?.session else { return "" }
-        let name = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
-        return String(localized: "删除会话「\(name)」？", bundle: .riffet)
-    }
-    /// What the server says the deletion removes, in one sentence.
-    private func deletionSummary(_ request: SessionDeletion) -> String {
-        let effects = request.preview.effects
-        var parts = [String(localized: "所有设备都会移除，无法恢复。项目文件和 CLI 历史保留。", bundle: .riffet)]
-        if effects.discussions > 0 { parts.append(String(localized: "同时删除 \(Int(effects.discussions)) 个侧边聊天。", bundle: .riffet)) }
-        if effects.schedules > 0 { parts.append(String(localized: "\(Int(effects.schedules)) 个定时计划继续运行。", bundle: .riffet)) }
-        return parts.joined(separator: " ")
     }
     @ViewBuilder private var taskList: some View {
         if let workbench {
@@ -359,16 +322,6 @@ struct RiffetRootView: View {
         case .settings: nil
         }
     }
-    private var presentsOperationError: Bool {
-        guard let workbench, workbench.error != nil else { return false }
-        // Only the current tab's stack top can suppress the toast (its
-        // conversation is being replaced anyway); another tab's leftover
-        // destination must not hide an error from the page in front.
-        if case let .session(id, _) = stackTop,
-           workbench.selected?.id != id,
-           workbench.listedSession(id) == nil { return false }
-        return true
-    }
     private func consumeNavigation() {
         guard let workbench else { return }
         if model.pendingHome { tabRaw = RootTab.tasks.rawValue; taskPath = []; model.pendingHome = false }
@@ -390,5 +343,64 @@ struct RiffetRootView: View {
             if !prompt.isEmpty { draft.text = draft.text.isEmpty ? prompt : draft.text + "\n\n" + prompt }
             startNew(); model.pendingPrompt = nil
         }
+    }
+}
+
+/// Observes transient workbench events (`deletion`, `removal`, `error`) outside `RiffetRootView.body`
+/// so they never trigger a full 4-tab rebuild (docs/guide/ios-performance.md §2.3).
+private struct RootWorkbenchObservers: ViewModifier {
+    let workbench: Workbench?
+    let stackTop: MobileRoute?
+    let onRemoved: (Set<String>) -> Void
+    @State private var deletionShown = false
+    @State private var deletionConfirmed = false
+
+    private var deletionTitle: String {
+        guard let session = workbench?.deletion?.session else { return "" }
+        let name = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
+        return String(localized: "删除会话「\(name)」？", bundle: .riffet)
+    }
+
+    private func deletionSummary(_ request: SessionDeletion) -> String {
+        let effects = request.preview.effects
+        var parts = [String(localized: "所有设备都会移除，无法恢复。项目文件和 CLI 历史保留。", bundle: .riffet)]
+        if effects.discussions > 0 { parts.append(String(localized: "同时删除 \(Int(effects.discussions)) 个侧边聊天。", bundle: .riffet)) }
+        if effects.schedules > 0 { parts.append(String(localized: "\(Int(effects.schedules)) 个定时计划继续运行。", bundle: .riffet)) }
+        return parts.joined(separator: " ")
+    }
+
+    private var presentsOperationError: Bool {
+        guard let workbench, workbench.error != nil else { return false }
+        if case let .session(id, _) = stackTop,
+           workbench.selected?.id != id,
+           workbench.listedSession(id) == nil { return false }
+        return true
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(deletionTitle, isPresented: $deletionShown, titleVisibility: .visible, presenting: workbench?.deletion) { request in
+                Button(String(localized: "删除", bundle: .riffet), role: .destructive) {
+                    deletionConfirmed = true
+                    Task {
+                        await workbench?.confirmDeletion(request)
+                        if let failure = request.error { RiffetToastCenter.shared.error(failure); workbench?.deletion = nil }
+                        else if workbench?.deletion === request { deletionConfirmed = false; deletionShown = true }
+                    }
+                }
+            } message: { request in
+                Text(deletionSummary(request))
+            }
+            .onChange(of: workbench?.deletion?.id) { _, id in deletionConfirmed = false; deletionShown = id != nil }
+            .onChange(of: deletionShown) { _, shown in if !shown && !deletionConfirmed { workbench?.deletion = nil } }
+            .onChange(of: workbench?.removal) { _, removal in
+                guard let ids = removal?.ids else { return }
+                onRemoved(ids)
+            }
+            .onChange(of: workbench?.error) { _, error in
+                guard let error, presentsOperationError else { return }
+                RiffetToastCenter.shared.error(error)
+                workbench?.error = nil
+            }
     }
 }
