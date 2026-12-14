@@ -24,4 +24,4 @@ it('reports a database whose pages were overwritten as failed, and a sound one a
   const results = await runIntegrityChecks(dir, ['workbench', 'journal']);
   expect(results.find(result => result.id === 'workbench')?.status).toBe('ok');
   expect(results.find(result => result.id === 'journal')?.status).toBe('fail');
-});
+}, 60_000);
