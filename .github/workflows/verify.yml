@@ -156,6 +156,17 @@ jobs:
         run: |
           pnpm build:index
           cargo test --locked --manifest-path crates/riffet-index/Cargo.toml
+      - name: Ensure ripgrep for the legacy search reference
+        run: |
+          # The workspace parity tests compare the native index against the ripgrep-backed
+          # legacy search; the degraded JS fallback is not parity-equivalent.
+          if command -v rg >/dev/null 2>&1; then rg --version | head -1; exit 0; fi
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update && sudo apt-get install -y ripgrep
+          else
+            brew install ripgrep
+          fi
+          rg --version | head -1
       - name: Tests
         run: pnpm test
       - name: Production build
