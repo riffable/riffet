@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The default icon on the web, Mac, iOS and Android is now a black horse with a blue mane on white. Settings → Icons offers 12 choices each on white and dark backgrounds, including the original icon.
+
 - Surfaced `open-terminal` blockage notices when queued Claude Code messages are held by a terminal draft, recorded redacted surface-drift samples for suspect start-of-input drafts, and added grouped drift summaries to `riffet doctor` and `pnpm cli:compat weekly`.
 - Fixed Claude Code contextual ghost suggestions (dimmed multi-word prompts with spaces) being misread as user terminal drafts in `riffet-mux`, and recognized Claude Code `※ recap:` notices as idle status.
 - Verified and adapted Agent CLI compatibility for Claude Code `2.1.346`, Codex `0.177.4`, Pi `1.10.0`, Antigravity `1.5.30`, Factory Droid `1.33.0`, and Cursor CLI `2026.12.10-bbb5732`: adapted Claude Code `2.1.346` lowercase background-panel key hints, Cursor `2026.12.10` Plan/Ask mode footer, chunked-paste submit timing, and fresh background-task pill settle, hardened forced terminal stop to reclaim detached helper processes without cgroup v2, and prevented transient transcript-read races from interrupting dispatch status tracking.

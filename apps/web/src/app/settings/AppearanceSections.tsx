@@ -8,7 +8,8 @@ import { AppearanceBackdrop } from '@/components/appearance-backdrop';
 import { Button } from '@/components/ui/button';
 import { Badge, Select, Segmented } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { appIcons, setAppIcon, useAppIcon } from '@/lib/app-icon';
+import { appIconName, setAppIcon, useAppIcon } from '@/lib/app-icon';
+import { appIconGroups } from '@/lib/app-icon-colors';
 import { palettesOf, selectAppearanceItem, selectLocalMonoFont, selectPreset, syncAppearance, useAppearance } from '@/lib/appearance';
 import { APPEARANCE_SELECTION_TEXT_LIMIT } from '@/lib/appearance-select';
 import { BUILTIN_CODE_THEMES } from '@/lib/code-themes.generated';
@@ -333,16 +334,23 @@ export function AppIconSection() {
   const permissionIconStyle = usePermissionIconStyle();
   return <div className="flex flex-col gap-6">
     <Group title={t`应用图标`} action={<span className="text-2xs text-fg-4"><Trans>仅保存在这个浏览器</Trans></span>}>
-      <div className="flex flex-wrap gap-2 pt-3.5 pb-2">
-        {appIcons.map((icon) => <Tip key={icon.id} label={icon.name}><button
-          type="button"
-          aria-label={icon.name}
-          aria-pressed={icon.id === appIcon}
-          onClick={() => setAppIcon(icon.id)}
-          className={cn('rounded-card border-2 p-0.5 transition-colors', icon.id === appIcon ? 'border-accent' : 'border-transparent hover:border-line-strong')}
-        >
-          <AppIconTile accent={icon.accent} className="size-10" />
-        </button></Tip>)}
+      <div className="@container flex flex-col gap-3 pt-3.5 pb-2">
+        {appIconGroups.map((icons) => (
+          <div key={icons[0].tile} className="grid w-fit grid-cols-4 gap-2 @sm:grid-cols-6 @2xl:grid-cols-12">
+            {icons.map((icon) => {
+              const label = appIconName(icon);
+              return <Tip key={icon.id} label={label}><button
+                type="button"
+                aria-label={label}
+                aria-pressed={icon.id === appIcon}
+                onClick={() => setAppIcon(icon.id)}
+                className={cn('rounded-card border-2 p-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-focus', icon.id === appIcon ? 'border-accent' : 'border-transparent hover:border-line-strong')}
+              >
+                <AppIconTile icon={icon} />
+              </button></Tip>;
+            })}
+          </div>
+        ))}
       </div>
       <p className="pb-3.5 text-xs text-fg-3"><Trans>已安装的 Web 应用图标不变。</Trans></p>
     </Group>

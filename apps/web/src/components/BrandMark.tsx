@@ -2,7 +2,9 @@ import { useEffect, useId, useRef, useState, type ReactNode, type SVGProps } fro
 import { useAppearanceLogo } from '@/lib/appearance';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
-import { APP_ICON_TILE, BRAND_BODY, BRAND_EYE, BRAND_MANE, BRAND_TEETH, BRAND_TILE_TRANSFORM, BRAND_VIEWBOX } from '@/lib/app-icon';
+import { BRAND_BODY, BRAND_EYE, BRAND_MANE, BRAND_TEETH, BRAND_VIEWBOX } from '@/lib/brand-geometry';
+import { faviconUrl } from '@/lib/app-icon';
+import type { AppIcon } from '@/lib/app-icon-colors';
 
 function usePluginLogoUrl(disabled?: boolean): string | undefined {
   const logo = useAppearanceLogo();
@@ -49,18 +51,9 @@ export function GitHubMark(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-/** The app icon as a picker shows it: the mark on the dark tile, the mane in `accent`. */
-export function AppIconTile({ accent, ...props }: SVGProps<SVGSVGElement> & { accent: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 32 32" {...props}>
-      <rect width="32" height="32" rx="8" fill={APP_ICON_TILE.tile} />
-      <g transform={BRAND_TILE_TRANSFORM} strokeLinejoin="round">
-        <path d={BRAND_MANE} fill={accent} stroke={accent} strokeWidth=".6" />
-        <path d={`${BRAND_BODY}${BRAND_EYE}`} fill={APP_ICON_TILE.front} fillRule="evenodd" />
-        <path d={BRAND_BODY} fill="none" stroke={APP_ICON_TILE.front} />
-      </g>
-    </svg>
-  );
+/** Preview the same SVG as the tab, including the selected background. */
+export function AppIconTile({ icon }: { icon: AppIcon }) {
+  return <img alt="" draggable={false} className="size-10 rounded-card ring-1 ring-line-soft" src={faviconUrl(icon)} />;
 }
 
 const LIVE_STYLES = ['mane', 'mood', 'beat', 'draw', 'run', 'gaze'] as const;

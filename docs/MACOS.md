@@ -413,7 +413,7 @@ String Catalog，源语言 `zh-Hans`，键就是中文原文。每个 target 一
 | 菜单栏常驻 | `MenuBarExtra(.window)` | 图标为单色标识（有会话等待确认时换成气泡），显示运行中 / 等待确认的数量；可选在图标旁显示进度（「N 待确认」，或唯一运行会话的标题与计时，多个时「N 个运行中」）；面板列出运行中的会话（当前步骤与计时，对应 Android 的常驻通知）、待确认项（内联按钮，开启 Touch ID 时同样先验证）、服务状态与告警 |
 | 只留菜单栏 | `NSApp.setActivationPolicy(.accessory)` | 设置项：关闭最后一个主窗口后才隐藏 Dock 图标，主窗口再次出现时恢复 |
 | Dock 角标 | `NSDockTile.badgeLabel` | 等待确认的会话数 |
-| 应用图标颜色 | `NSApp.applicationIconImage` | 设置 → 外观里 6 选 1，只在运行时生效；退出后 Dock、Finder 与启动台显示 bundle 自带的蓝色图标 |
+| 应用图标颜色 | `NSApp.applicationIconImage` | 设置 → 图标里可选白底黑马、黑底白马各 12 款，只在运行时生效；退出后 Dock、Finder 与启动台显示 应用包自带的白底黑马蓝鬃毛图标 |
 | 可操作通知 | `UNNotificationCategory`、`UNNotificationAction`、`UNTextInputNotificationAction` | 完成 / 失败 / 中断 / 等待确认，规则与 Android 相同；确认通知带审批按钮或单选项（权限类在开启 Touch ID 时先验证，失败另发一条说明），完成通知带回复框，回复走同一条 outbox；会话离开 `waiting` 时撤回并移除它的 category；正在看的会话不发通知 |
 | 专注模式 | `SetFocusFilterIntent` | 专注过滤器「提醒范围」：全部提醒 / 只提醒等待确认 / 静音完成通知；Dock 角标不受影响 |
 | 全局快捷提问 | `KeyboardShortcuts` 3.1.0 | 任意应用里打开主 App 的快速对话页（默认 ⌥Space，避开输入法切换的 ⌃Space、⌃⌥Space 和 Finder 的 ⌥⌘Space）；旧版默认的 ⌃⌥Space 会迁成 ⌥Space（`QuickPromptShortcutMigration`，只跑一次），其他自定义键保持不变 |

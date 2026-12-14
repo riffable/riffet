@@ -2,6 +2,7 @@ package riffet.ui.settings
 
 import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.AnimatedVisibility
@@ -61,6 +62,7 @@ import riffet.ui.icons.BrandMark
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuText
 import riffet.ui.platform.ApprovalVerification
 import riffet.ui.platform.KeepAliveNotice
@@ -527,22 +529,25 @@ internal fun pageAnimationLabel(value: PageAnimation): String = stringResource(
 )
 
 @Composable
-private fun appIconLabel(value: AppIcon): String = stringResource(
-    when (value) {
-        AppIcon.BLUE -> Res.string.settings_app_icon_blue
-        AppIcon.PURPLE -> Res.string.settings_app_icon_purple
-        AppIcon.MAGENTA -> Res.string.settings_app_icon_magenta
-        AppIcon.PINK -> Res.string.settings_app_icon_pink
-        AppIcon.RED -> Res.string.settings_app_icon_red
-        AppIcon.ORANGE -> Res.string.settings_app_icon_orange
-        AppIcon.YELLOW -> Res.string.settings_app_icon_yellow
-        AppIcon.LIME -> Res.string.settings_app_icon_lime
-        AppIcon.GREEN -> Res.string.settings_app_icon_green
-        AppIcon.CYAN -> Res.string.settings_app_icon_cyan
-        AppIcon.GRAPHITE -> Res.string.settings_app_icon_graphite
+private fun appIconLabel(value: AppIcon): String {
+    val color = when (value) {
+        AppIcon.BLUE, AppIcon.LIGHT_BLUE -> Res.string.settings_app_icon_blue
+        AppIcon.PURPLE, AppIcon.LIGHT_PURPLE -> Res.string.settings_app_icon_purple
+        AppIcon.MAGENTA, AppIcon.LIGHT_MAGENTA -> Res.string.settings_app_icon_magenta
+        AppIcon.PINK, AppIcon.LIGHT_PINK -> Res.string.settings_app_icon_pink
+        AppIcon.RED, AppIcon.LIGHT_RED -> Res.string.settings_app_icon_red
+        AppIcon.ORANGE, AppIcon.LIGHT_ORANGE -> Res.string.settings_app_icon_orange
+        AppIcon.YELLOW, AppIcon.LIGHT_YELLOW -> Res.string.settings_app_icon_yellow
+        AppIcon.LIME, AppIcon.LIGHT_LIME -> Res.string.settings_app_icon_lime
+        AppIcon.GREEN, AppIcon.LIGHT_GREEN -> Res.string.settings_app_icon_green
+        AppIcon.CYAN, AppIcon.LIGHT_CYAN -> Res.string.settings_app_icon_cyan
+        AppIcon.GRAPHITE, AppIcon.LIGHT_GRAPHITE -> Res.string.settings_app_icon_graphite
         AppIcon.WHITE -> Res.string.settings_app_icon_white
-    },
-)
+        AppIcon.LIGHT_BLACK -> Res.string.settings_app_icon_black
+    }
+    val label = if (value.light) Res.string.settings_app_icon_light_tile else Res.string.settings_app_icon_dark_tile
+    return stringResource(label, stringResource(color))
+}
 
 @Composable
 internal fun TypographySection() {
@@ -586,24 +591,23 @@ private fun TextSizeRow(value: TextSize, onChange: (TextSize) -> Unit) {
     }
 }
 
-private val AppIconTileColor = Color(0xFF15171A)
+private val DarkIconTile = Color(0xFF15171A)
 
-/** One launcher icon drawn like the icon itself: the dark tile and the mark in its accent. */
+/** Launcher artwork keeps its own colours regardless of the settings page theme. */
 @Composable
 private fun AppIconTile(icon: AppIcon, size: Dp) {
+    val shape = RoundedCornerShape(size * 0.225f)
     Box(
-        modifier = Modifier.size(size).clip(RoundedCornerShape(size * 0.225f)).background(AppIconTileColor),
+        modifier = Modifier.size(size).clip(shape).background(if (icon.light) Color.White else DarkIconTile)
+            .border(LocalInterfaceStyle.current.metrics.hairlineWidth, LocalRiffetColors.current.line, shape),
         contentAlignment = Alignment.Center,
     ) {
         // The favicon's proportions: the 24-unit mark scaled to 0.87 of the tile.
-        BrandMark(fg = Color.White, accent = icon.accent, modifier = Modifier.fillMaxSize(0.87f))
+        BrandMark(fg = if (icon.light) Color.Black else Color.White, accent = icon.accent, modifier = Modifier.fillMaxSize(0.87f))
     }
 }
 
-/**
- * The current launcher icon, opening a menu of all of them. Twelve tiles in one row of a phone-wide
- * card left each too small to tell apart, so the choice is a list with the colour named beside it.
- */
+/** The current launcher icon opens a scrollable list of variants grouped by background. */
 @Composable
 internal fun AppIconPicker() {
     var current by remember { mutableStateOf(currentAppIcon()) }
@@ -618,6 +622,7 @@ internal fun AppIconPicker() {
         )
         RiffetDropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = 224.dp)) {
             AppIcon.entries.forEach { icon ->
+                if (icon == AppIcon.BLUE) RiffetMenuSeparator()
                 RiffetMenuItem(
                     onClick = {
                         open = false

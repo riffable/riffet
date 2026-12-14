@@ -1,6 +1,8 @@
 import { useMemo, useState, type ComponentType, type CSSProperties } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { PermissionGlyph, permissionIconStyles, permissionTiers, setPermissionIconStyle, usePermissionIconStyle, type PermissionIconStyle, type PermissionTier } from '@/app/session/ApprovalPicker';
+import { AppIconTile } from '@/components/BrandMark';
+import { appIconGroups } from '@/lib/app-icon-colors';
 import * as icons from '@/components/icons';
 import { IconSearch, IconSparkles } from '@/components/icons';
 import { Input, Segmented } from '@/components/ui/controls';
@@ -135,6 +137,15 @@ export function IconChapter() {
           ))}
           {!shown.length && <p className="col-span-full bg-bg py-12 text-center text-sm text-fg-3">{t`没有匹配的图标`}</p>}
         </div>
+      </Plate>
+      <Plate number={4} title={t`应用图标`}>
+        <Frame className="grid gap-3 p-6">
+          {appIconGroups.map((group) => (
+            <div key={group[0].tile} className="flex flex-wrap gap-2">
+              {group.map((icon) => <AppIconTile key={icon.id} icon={icon} />)}
+            </div>
+          ))}
+        </Frame>
       </Plate>
     </Chapter>
   );

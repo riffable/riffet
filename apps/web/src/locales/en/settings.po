@@ -4749,6 +4749,7 @@ msgstr "In-app modules"
 msgid "应用内模块经 usePluginHost().ui 取得。"
 msgstr "In-app modules get it through usePluginHost().ui."
 
+#: src/app/design/foundations/IconChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "应用图标"
 msgstr "App icon"

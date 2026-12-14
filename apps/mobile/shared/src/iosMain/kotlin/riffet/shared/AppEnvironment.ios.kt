@@ -15,5 +15,5 @@ actual fun appBuildInfo(): AppBuildInfo {
 actual fun rememberNotificationAccess() = NotificationAccess.UNSUPPORTED
 actual fun openNotificationSettings() = Unit
 actual val appIconSupported = false
-actual fun currentAppIcon() = AppIcon.BLUE
+actual fun currentAppIcon() = AppIcon.LIGHT_BLUE
 actual fun setAppIcon(icon: AppIcon) = Unit

@@ -600,24 +600,29 @@ struct TerminalSettings: View {
 struct AppIconSettings: View {
     @Environment(\.palette) private var palette
 
+    private func iconGrid(_ variants: [AppIconVariant]) -> some View {
+        let prefs = DisplayPreferences.shared
+        let current = AppIconVariant.named(prefs.appIcon).id
+        return LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: AppIconTile.width, maximum: AppIconTile.width), spacing: Space.md)],
+            alignment: .leading,
+            spacing: Space.md
+        ) {
+            ForEach(variants) { variant in
+                AppIconTile(variant: variant, selected: variant.id == current) {
+                    prefs.appIcon = variant.id
+                }
+            }
+        }
+        .padding(.vertical, Space.xs)
+    }
+
     var body: some View {
         @Bindable var prefs = DisplayPreferences.shared
         Form {
             SettingsBlock("应用图标") {
-                let current = AppIconVariant.named(prefs.appIcon).id
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: AppIconTile.width, maximum: AppIconTile.width), spacing: Space.md)],
-                    alignment: .leading,
-                    spacing: Space.md
-                ) {
-                    ForEach(AppIconVariant.all) { variant in
-                        AppIconTile(variant: variant, selected: variant.id == current) {
-                            prefs.appIcon = variant.id
-                        }
-                    }
-                }
-                .padding(.vertical, Space.xs)
-
+                iconGrid(AppIconVariant.light)
+                iconGrid(AppIconVariant.dark)
                 SettingsHint("退出后 Dock 显示默认图标。")
             }
 
@@ -819,10 +824,10 @@ private struct AppIconTile: View {
     var body: some View {
         let radius = Self.side * 0.22
         Button(action: action) {
-            BrandMark(front: .white, back: variant.accent)
+            BrandMark(front: variant.front, back: variant.accent)
                 .frame(width: Self.side * 0.87, height: Self.side * 0.87)
                 .frame(width: Self.side, height: Self.side)
-                .background(AppIconVariant.tile, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .background(variant.tile, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .padding(Space.xs)
                 .overlay(
                     RoundedRectangle(cornerRadius: radius + Space.xs, style: .continuous)

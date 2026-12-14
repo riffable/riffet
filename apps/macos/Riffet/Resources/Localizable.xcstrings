@@ -17354,6 +17354,16 @@
         }
       }
     },
+    "白底 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "White · %@"
+          }
+        }
+      }
+    },
     "白色": {
       "localizations": {
         "en": {
@@ -21238,6 +21248,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sans"
+          }
+        }
+      }
+    },
+    "黑底 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black · %@"
+          }
+        }
+      }
+    },
+    "黑色": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black"
           }
         }
       }

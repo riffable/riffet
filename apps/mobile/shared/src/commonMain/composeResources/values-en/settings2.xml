@@ -35,6 +35,9 @@
     <string name="settings_app_icon_cyan">Cyan</string>
     <string name="settings_app_icon_graphite">Graphite</string>
     <string name="settings_app_icon_white">White</string>
+    <string name="settings_app_icon_black">Black</string>
+    <string name="settings_app_icon_dark_tile">Black · %1$s</string>
+    <string name="settings_app_icon_light_tile">White · %1$s</string>
 
     <!-- Idle reclaim presets -->
     <string name="settings_extra_idle_off">Off</string>

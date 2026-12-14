@@ -56,8 +56,8 @@ actual val appIconSupported = true
  */
 private fun AppIcon.component(context: Context) = ComponentName(
     context,
-    if (this == AppIcon.BLUE) "riffet.android.MainActivity"
-    else "riffet.android.AppIcon" + name.lowercase().replaceFirstChar(Char::uppercaseChar),
+    if (this == AppIcon.LIGHT_BLUE) "riffet.android.MainActivity"
+    else "riffet.android.AppIcon" + id.split('-').joinToString("") { it.replaceFirstChar(Char::uppercaseChar) },
 )
 
 /** Only the default alias is enabled in the manifest, so any other one explicitly enabled is the current icon. */
@@ -65,9 +65,9 @@ actual fun currentAppIcon(): AppIcon {
     val context = RiffetAndroid.requireContext()
     val packageManager = context.packageManager
     return AppIcon.entries.firstOrNull { icon ->
-        icon != AppIcon.BLUE &&
+        icon != AppIcon.LIGHT_BLUE &&
             packageManager.getComponentEnabledSetting(icon.component(context)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-    } ?: AppIcon.BLUE
+    } ?: AppIcon.LIGHT_BLUE
 }
 
 /** Enables the new alias before disabling the rest, so the app never has no launcher entry. */

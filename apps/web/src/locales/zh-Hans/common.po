@@ -692,6 +692,10 @@ msgid "白"
 msgstr "白"
 
 #: src/lib/app-icon.ts
+msgid "白底 · {color}"
+msgstr "白底 · {color}"
+
+#: src/lib/app-icon.ts
 msgid "白色"
 msgstr "白色"
 
@@ -933,6 +937,14 @@ msgstr "黄色"
 #: src/lib/theme-role-labels.ts
 msgid "黑"
 msgstr "黑"
+
+#: src/lib/app-icon.ts
+msgid "黑底 · {color}"
+msgstr "黑底 · {color}"
+
+#: src/lib/app-icon.ts
+msgid "黑色"
+msgstr "黑色"
 
 #: src/components/runner/RunnerGame.tsx
 msgid "黑马跑酷"

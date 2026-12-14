@@ -35,6 +35,9 @@
     <string name="settings_app_icon_cyan">青色</string>
     <string name="settings_app_icon_graphite">石墨</string>
     <string name="settings_app_icon_white">白色</string>
+    <string name="settings_app_icon_black">黑色</string>
+    <string name="settings_app_icon_dark_tile">黑底 · %1$s</string>
+    <string name="settings_app_icon_light_tile">白底 · %1$s</string>
 
     <!-- Idle reclaim presets -->
     <string name="settings_extra_idle_off">关闭</string>
