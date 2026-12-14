@@ -1,4 +1,5 @@
 import type { Session } from '../../../../packages/contracts/src/index.js';
+import { IMAGE_OCR_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { Auth } from '../auth.js';
 import { materializeAttachment } from '../backends/attachments.js';
 import { AppError } from '../errors.js';
@@ -66,11 +67,13 @@ async function deviceResult(workspace: WorkspaceService, call: StoredDeviceCall,
   return { content: [{ type: 'text', text: json(value) }, ...images], structuredContent: value };
 }
 
+const MAX_INPUT_PIXELS = IMAGE_OCR_BUDGET.maxPixels * 2;
+
 /** A JPEG no larger than PREVIEW_EDGE on its long side, or undefined when the image cannot be decoded. */
 async function previewImage(data: Buffer): Promise<{ data: string; mimeType: string } | undefined> {
   try {
     const { default: sharp } = await import('sharp');
-    const encoded = await sharp(data, { limitInputPixels: 64 * 1024 * 1024 }).autoOrient()
+    const encoded = await sharp(data, { limitInputPixels: MAX_INPUT_PIXELS }).autoOrient()
       .resize({ width: PREVIEW_EDGE, height: PREVIEW_EDGE, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
     return { data: encoded.toString('base64'), mimeType: 'image/jpeg' };
   } catch { return undefined; }

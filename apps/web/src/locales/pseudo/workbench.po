@@ -74,12 +74,20 @@ msgstr ""
 msgid "{discussions, plural, other {同时删除 # 个侧边聊天。}}"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "{extensionCount} 项"
+msgstr ""
+
 #: src/app/SidebarUserMenu.tsx
 msgid "{inboxCount} 条收件箱待处理"
 msgstr ""
 
 #: src/plugins/ProjectTaskBar.tsx
 msgid "{label}（运行中）"
+msgstr ""
+
+#: src/app/WorkbenchPanels.tsx
+msgid "{panelHeight} 像素"
 msgstr ""
 
 #: src/app/team/ExportMemberDialog.tsx
@@ -147,7 +155,6 @@ msgid "Riffet 调用这台电脑上安装的 CLI，装好任意一个即可"
 msgstr ""
 
 #: src/app/ProjectHome.tsx
-#: src/app/WorkbenchPanels.tsx
 msgid "Shell 终端"
 msgstr ""
 
@@ -277,6 +284,10 @@ msgstr ""
 msgid "产出"
 msgstr ""
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "仅保存在这个浏览器"
+msgstr ""
+
 #: src/app/SessionSearchDialog.tsx
 #: src/app/Sidebar.tsx
 msgid "仅本机"
@@ -382,6 +393,10 @@ msgstr ""
 
 #: src/app/hostShortcuts.ts
 msgid "会话内查找"
+msgstr ""
+
+#: src/app/onboarding/Onboarding.tsx
+msgid "会话右侧"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -494,10 +509,6 @@ msgstr ""
 msgid "先在 {0} 选择一个目录"
 msgstr ""
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "全局用户画像（USER.md）"
-msgstr ""
-
 #: src/app/ImportSessionDialog.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/Sidebar.tsx
@@ -539,6 +550,10 @@ msgstr ""
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "全部模型"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "关于你"
 msgstr ""
 
 #: src/app/plugins/PluginFlowDialog.tsx
@@ -793,6 +808,13 @@ msgstr ""
 msgid "剩余 {left}%"
 msgstr ""
 
+#: src/app/Header.tsx
+#: src/app/Sidebar.tsx
+#: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
+msgid "加入会话列表"
+msgstr ""
+
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 msgid "加入标签栏"
@@ -820,6 +842,10 @@ msgstr ""
 
 #: src/app/use-session-actions.ts
 msgid "原会话已不存在，只能查看收藏里保存的内容"
+msgstr ""
+
+#: src/app/SessionInfo.tsx
+msgid "原定 {fallbackOriginal}"
 msgstr ""
 
 #: src/app/use-session-actions.ts
@@ -904,11 +930,6 @@ msgstr ""
 msgid "变更"
 msgstr ""
 
-#: src/app/Header.tsx
-#: src/app/WorkbenchPanels.tsx
-msgid "变更与文件"
-msgstr ""
-
 #: src/app/Sidebar.tsx
 msgid "只看未读"
 msgstr ""
@@ -976,6 +997,10 @@ msgstr ""
 
 #: src/app/ResumeInTerminalDialog.tsx
 msgid "命令已复制，但 Riffet 中的会话进程未停止"
+msgstr ""
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "命令菜单"
 msgstr ""
 
 #: src/app/CommandPalette.tsx
@@ -1096,6 +1121,10 @@ msgstr ""
 msgid "复制模型 ID"
 msgstr ""
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "外观"
+msgstr ""
+
 #: src/app/plugins/PluginMark.tsx
 msgctxt "plugin-group"
 msgid "外观"
@@ -1143,6 +1172,15 @@ msgstr ""
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "完成"
+msgstr ""
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgctxt "plugin-client-preview"
+msgid "客户端"
+msgstr ""
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "客户端预览"
 msgstr ""
 
 #: src/app/team/ImportMemberDialog.tsx
@@ -1372,6 +1410,10 @@ msgstr ""
 msgid "已连接"
 msgstr ""
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "布局"
+msgstr ""
+
 #: src/app/team/ExportMemberDialog.tsx
 msgid "带上的记忆"
 msgstr ""
@@ -1403,6 +1445,10 @@ msgstr ""
 msgid "开始"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "开始任务前"
+msgstr ""
+
 #: src/app/plugins/PluginsNav.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "异常"
@@ -1427,6 +1473,10 @@ msgstr ""
 msgid "当前会话 · {0}"
 msgstr ""
 
+#: src/app/ProjectHome.tsx
+msgid "当前会话无法使用 /{name}"
+msgstr ""
+
 #: src/app/plugins/PluginsPage.tsx
 #: src/plugins/UnavailableView.tsx
 msgid "当前客户端版本不兼容"
@@ -1440,6 +1490,18 @@ msgstr ""
 #: src/app/team/MemberSidebarSessions.tsx
 msgctxt "workbench-session-pending"
 msgid "待确认"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉「{title}」"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉「{title}」？"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -1482,10 +1544,6 @@ msgstr ""
 msgid "成功"
 msgstr ""
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "成员专属权限"
-msgstr ""
-
 #: src/app/Sidebar.tsx
 msgid "成员操作"
 msgstr ""
@@ -1494,21 +1552,12 @@ msgstr ""
 msgid "成员目录与历史会话保留在磁盘上，不再出现在团队列表中。"
 msgstr ""
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "成员规则（AGENTS.md）"
-msgstr ""
-
 #: src/app/Header.tsx
 msgid "成员设置"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "成员设置分类"
-msgstr ""
-
-#. placeholder {0}: TEAM_BUDGET.globalUserProfileChars
-#: src/app/team/MemberConfigDialog.tsx
-msgid "所有成员只读，最多 {0} 字"
 msgstr ""
 
 #: src/app/SessionDeletion.tsx
@@ -1560,6 +1609,10 @@ msgstr ""
 
 #: src/app/workbenchPalette.tsx
 msgid "打开扩展管理"
+msgstr ""
+
+#: src/app/workbenchPalette.tsx
+msgid "打开插件中心"
 msgstr ""
 
 #: src/app/workbenchPalette.tsx
@@ -1684,7 +1737,6 @@ msgstr ""
 
 #: src/app/plugins/PluginsNav.tsx
 #: src/app/plugins/PluginsPage.tsx
-#: src/app/sidebarDestinations.ts
 #: src/app/Workbench.tsx
 msgid "插件"
 msgstr ""
@@ -1695,6 +1747,12 @@ msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件不可用"
+msgstr ""
+
+#: src/app/plugins/PluginsPage.tsx
+#: src/app/sidebarDestinations.ts
+#: src/app/Workbench.tsx
+msgid "插件中心"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -1777,10 +1835,6 @@ msgstr ""
 msgid "撤销失败"
 msgstr ""
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "操作任务看板"
-msgstr ""
-
 #: src/app/plugins/PluginPageView.tsx
 #: src/app/plugins/PluginSources.tsx
 #: src/app/plugins/PluginsPage.tsx
@@ -1861,6 +1915,10 @@ msgstr ""
 
 #: src/plugins/CodeFile.tsx
 msgid "收起比较"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "改代码的先问我"
 msgstr ""
 
 #: src/app/App.tsx
@@ -2075,6 +2133,7 @@ msgstr ""
 msgid "无法创建成员"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
 #: src/plugins/host.ts
 msgid "无法删除"
 msgstr ""
@@ -2266,6 +2325,10 @@ msgstr ""
 msgid "无法读取终端会话"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "无法读取记忆"
+msgstr ""
+
 #: src/app/team/MemberAvatar.tsx
 msgid "无法读取这张图片"
 msgstr ""
@@ -2298,10 +2361,6 @@ msgstr ""
 
 #: src/app/use-session-actions.ts
 msgid "无法重新打开终端"
-msgstr ""
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "无需 @ 即可自主调用其他团队成员"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -2540,6 +2599,7 @@ msgctxt "session-info-tags"
 msgid "标签"
 msgstr ""
 
+#: src/app/onboarding/Onboarding.tsx
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "标签样式"
 msgstr ""
@@ -2625,6 +2685,10 @@ msgstr ""
 msgid "每日运行上限"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "每晚，以及主对话压缩前"
+msgstr ""
+
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "每次新开"
@@ -2706,6 +2770,14 @@ msgstr ""
 
 #: src/app/Sidebar.tsx
 msgid "没有进行中的会话"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "派任务给成员和 Agent 并跟进"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "派任务给成员和 Agent 并跟进，限绑定项目"
 msgstr ""
 
 #: src/app/SidebarUserMenu.tsx
@@ -2870,6 +2942,10 @@ msgstr ""
 msgid "直接添加为项目"
 msgstr ""
 
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "视图"
+msgstr ""
+
 #: src/app/team/MemberConfigDialog.tsx
 #: src/app/useServerLabel.tsx
 msgid "离线"
@@ -2885,6 +2961,13 @@ msgstr ""
 
 #: src/app/Sidebar.tsx
 msgid "离线 · 显示刚刚保存的列表"
+msgstr ""
+
+#: src/app/Header.tsx
+#: src/app/Sidebar.tsx
+#: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
+msgid "移出会话列表"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -3023,7 +3106,6 @@ msgid "管理互联…"
 msgstr ""
 
 #: src/app/Workbench.tsx
-#: src/app/workbenchPalette.tsx
 msgid "管理插件"
 msgstr ""
 
@@ -3056,10 +3138,6 @@ msgstr ""
 
 #: src/plugins/ProjectTerminals.tsx
 msgid "终端面板"
-msgstr ""
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "绑定代码项目时生效"
 msgstr ""
 
 #: src/app/team/CreateMemberDialog.tsx
@@ -3111,6 +3189,11 @@ msgstr ""
 msgid "置顶项目"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgctxt "team-member-tab"
+msgid "职责"
+msgstr ""
+
 #: src/app/team/CreateMemberDialog.tsx
 msgid "职责、常用步骤、输出规范或边界…"
 msgstr ""
@@ -3131,12 +3214,9 @@ msgstr ""
 msgid "聚焦输入框"
 msgstr ""
 
-#: src/app/SessionInfo.tsx
-msgid "能力"
-msgstr ""
-
 #: src/app/team/MemberConfigDialog.tsx
-msgid "能力权限"
+msgctxt "team-member-tab"
+msgid "能力"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -3175,6 +3255,10 @@ msgstr ""
 msgid "要在 {0} 做什么？"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "要增加或更正，直接告诉「{displayName}」"
+msgstr ""
+
 #: src/plugins/CodeFile.tsx
 msgid "覆盖保存"
 msgstr ""
@@ -3183,12 +3267,17 @@ msgstr ""
 msgid "规则"
 msgstr ""
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "规则与画像"
+#: src/app/team/MemberMemory.tsx
+msgid "记下的事"
 msgstr ""
 
-#: src/app/SessionInfo.tsx
+#: src/app/team/MemberConfigDialog.tsx
+msgctxt "team-member-tab"
 msgid "记忆"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "记忆整理"
 msgstr ""
 
 #: src/app/SessionInfo.tsx
@@ -3258,10 +3347,6 @@ msgstr ""
 msgid "读写代码目录"
 msgstr ""
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "读写看板任务与全量会话列表"
-msgstr ""
-
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "读取中…"
 msgstr ""
@@ -3282,6 +3367,10 @@ msgstr ""
 msgid "读取项目文件"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "调度"
+msgstr ""
+
 #: src/app/Workbench.tsx
 msgid "调整侧栏宽度"
 msgstr ""
@@ -3298,17 +3387,13 @@ msgstr ""
 msgid "调整面板宽度"
 msgstr ""
 
+#: src/app/WorkbenchPanels.tsx
+msgid "调整面板高度"
+msgstr ""
+
 #: src/app/SessionInfo.tsx
 msgctxt "session-origin"
 msgid "调用"
-msgstr ""
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "调用其他 Agent"
-msgstr ""
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "调用团队成员"
 msgstr ""
 
 #: src/plugins/TasksView.tsx
@@ -3438,6 +3523,10 @@ msgstr ""
 msgid "还没有提供商使用 {pluginName}"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "还没有记忆"
+msgstr ""
+
 #: src/app/plugins/PluginTasksBlock.tsx
 msgid "还没有运行过任务"
 msgstr ""
@@ -3475,6 +3564,10 @@ msgstr ""
 #: src/app/Header.tsx
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgid "连接中"
+msgstr ""
+
+#: src/app/SidebarUserMenu.tsx
+msgid "连接其他服务器"
 msgstr ""
 
 #: src/app/plugins/PluginChannelsBlock.tsx
@@ -3533,6 +3626,14 @@ msgstr ""
 #: src/app/plugins/PluginsPage.tsx
 msgctxt "plugin-configuration"
 msgid "通用"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "都先问我"
+msgstr ""
+
+#: src/app/SidebarUserMenu.tsx
+msgid "配对新设备"
 msgstr ""
 
 #: src/app/App.tsx
@@ -3633,6 +3734,10 @@ msgstr ""
 
 #: src/app/state/listsStore.ts
 msgid "需要你确认"
+msgstr ""
+
+#: src/app/WorkbenchPanels.tsx
+msgid "面板"
 msgstr ""
 
 #: src/app/plugins/PluginMark.tsx

@@ -179,13 +179,13 @@ struct ShortcutSettings: View {
                 if store.isOverridden(id) {
                     Button { store.reset(id); notice = nil } label: { Image(icon: "arrow.counterclockwise") }
                         .buttonStyle(IconButtonStyle(size: 24))
-                        .help("恢复默认")
+                        .tip("恢复默认")
                         .accessibilityLabel("恢复默认")
                 }
                 if !store.chords(id).isEmpty {
                     Button { store.set(id, chords: []); notice = nil } label: { Image(icon: "xmark") }
                         .buttonStyle(IconButtonStyle(size: 24))
-                        .help("清除")
+                        .tip("清除")
                         .accessibilityLabel("清除")
                 }
             }

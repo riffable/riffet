@@ -22,19 +22,38 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 
 ## 不变量
 
-- 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定；设备令牌只发给签发它的源，401 后停止订阅与轮询。
+- 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定。设备令牌只发给签发它的源，入口拒绝设备后停止订阅与轮询。HTTP 与会话 SSE 的 401 依据实际请求路径标记是否经过链接，转发状态码无法判定哪端拒绝了请求。
 - 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。
 - 缓存按服务器、项目与会话隔离，每份缓存有容量上限与释放时机，上限来自 `:contracts` 的预算常量。
 - 本模块不依赖任何 UI 框架；Compose 与 SwiftUI 只消费这里的状态。
+- `SessionListPresentation` 在后台流预计算默认会话列表分组、时间带、摘要与排序后的团队成员行状态，界面组合期只读结果。
+- `tempoBackgroundDispatcher` 在 Android 上以独立 `THREAD_PRIORITY_BACKGROUND` 线程池隔离 `TempoWork` 后台切片；从 `TempoWork` 调用的读取须走线程安全快照（如 `SessionLists.peerSnapshot`），不在共享调度器线程上修改优先级。
 - 新增数据结构放 `:contracts`，不在这里重复定义线上格式。
 
 ## 外部行为
+
+- 普通前台唤醒只提前结束当前 SSE 退避。正在连接的请求沿用原队列，换网时才替换旧网络上的连接。发布连接状态后再通知可达性，避免恢复回调重复重拨。
+- Android 时间线随可见订阅执行分组和 Markdown 准备。恢复时同一窗口沿用上一帧，重新打开同一会话按 epoch 隔离。Apple 宿主保持持续投影，供原生界面同步读取。
+
+- 终端正文与提交回车一起准入。单次输入按服务端的 UTF-16 长度上限检查，待发队列另按 UTF-8 字节和条数计费。
+
+- `src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#groupAdjacentToolRunEntries` 与 Web 同步，执行中的相邻同目标调用也参与合并。回合结束后仍缺结果的调用单独显示。
+- 打开会话只读对应通道的元数据。首次容量淘汰或索引维护才需要完整目录，扫描时保留本次进程读过的访问时间。
+- 前台打开完整的满窗口快照时最多分两段解码，仍按日志顺序回放，遇到损坏行就停下并放弃续传游标。调整 user、assistant 或 tool 行字段时，用 TimelineCacheTest 核对嵌套字段和未知结构与协议解码一致。
+- Android 启动预读只使用已校验的活动配对。ListCache 在原有缓存锁内交接读取任务，在锁外等待。新写入、清理或取消都要释放尚未使用的结果。调用方在配对锁内只能派发预读，不能等待列表。
+- 通知与离屏预取可能同时读取一份转录。两者都经 TimelineCache.readForPrefetch 记录读取时的版本，写入时在原锁内核对。只更新游标也属于新版本，读取时没有副本则还要排除期间发生的清理。
+- 时间线日志与元数据的 logId 或长度不匹配时放弃续传游标。离线搜索按正文版本核对索引。排查断线重发时同时核对命令 ID、入口和目标服务器，写入待发送记录失败时停止提交。
 
 - 与服务端经 HTTP 与 SSE 通信，契约与服务端 `packages/contracts` 同步。
 - iOS 与 macOS 以 `RiffetKit.framework` 嵌入使用，Android 作为 Gradle 依赖使用。
 
 ## 排障
 
+- `RunStandingParityTest` 的差异表按中文收录投递标签。英文环境出现未登记的标签差异时，先检查比对期间的 `L10n.locale` 和测试结束后的恢复。
+
 - 切换网络或服务器后停在旧连接：看 `RiffetConnection` 的重连与 `TransportPins` 的主机比对。
+- 日志里反复出现 `Failed to connect to <名字>.local/[IPv6]`：mDNS 有时只给 IPv6，而服务端多半只监听 IPv4。`RiffetConnection.reach` 在只有 `.local` 名字能证明时，会再比一轮本网络发现的地址，把线路换到具体 IP；仍停在 `.local` 上时，看发现结果是否为空（iOS 传入的候选为空）。
+- 扫码配对成功、随后一直连不上，保存的源是 Mac 在别的网络上的旧地址：配对探测（`RiffetConnection.probe`）必须直连，不能经 `ServerRoutes`。旧配对给该源存过线路时，经线路的探测会替一个本网络不可达的地址应答，新凭据却不带线路。应用日志 `[pair]` 记有二维码里的地址和最终选中的地址。
+- 换网络后 `reach` 一直报 `no address answered`，`[reach] discovered` 里却有 Mac 的地址：Mac 在 mDNS 上通告所有网卡的地址（VPN、代理的虚拟网卡），本网络往往只能连通其中一个，所以发现结果要带上 `DiscoveredServer.hosts` 的每个地址，不能只取第一个。
 - 服务端升级后客户端同步被拒：`src/commonMain/kotlin/riffet/shared/SyncStream.kt#SyncServerTooOldException` 与 `SyncRejectedException` 区分过旧与被拒绝。
 - 协议字段新增后旧客户端崩溃：先跑 `pnpm gen:contracts:check`，字段必须可缺省。

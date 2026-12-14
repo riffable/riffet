@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as processes from '../../process/index.js';
+import { assertNotHeldElsewhere } from '../service-dispatch.js';
+import { CodexExternalSessions } from './external-sessions.js';
+import { codexFlavor } from './flavors.js';
 import { externalEntryOf, holderOf, listExternalThreads } from './external.js';
 
 const thread = (over: Record<string, unknown>) => ({ id: 't1', cwd: '/w', preview: 'hello', updatedAt: 100, source: 'cli', ...over });
@@ -10,6 +14,20 @@ describe('codex external sessions', () => {
     expect(externalEntryOf(thread({ originator: 'Codex Desktop', source: 'appServer' }))?.source).toBe('desktop');
     expect(externalEntryOf(thread({ source: { subAgent: { thread_spawn: {} } } }))).toBeUndefined();
     expect(externalEntryOf(thread({ parentThreadId: 'p' }))).toBeUndefined();
+  });
+
+  it('defers a second writer while holder discovery is incomplete and recovers on the next check', async () => {
+    const external = new CodexExternalSessions({ flavor: codexFlavor, withManagementTransport: vi.fn(), ownAddresses: () => [] });
+    const check = () => assertNotHeldElsewhere({} as never, { nativeSessionId: 'thread' } as never,
+      { external } as never, { config: { executable: '/bin/codex' } } as never);
+    const sample = vi.spyOn(processes, 'snapshot');
+    try {
+      sample.mockResolvedValueOnce(undefined).mockResolvedValueOnce({
+        complete: true, rows: new Map(), groups: new Map(), children: new Map(), sampledAt: Date.now(),
+      });
+      await expect(check()).rejects.toMatchObject({ code: 'CLI_BUSY' });
+      await expect(check()).resolves.toBeUndefined();
+    } finally { sample.mockRestore(); }
   });
 
   it('pages until the limit and finds the holder', async () => {

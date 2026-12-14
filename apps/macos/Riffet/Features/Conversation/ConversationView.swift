@@ -56,7 +56,10 @@ struct ConversationView: View {
 
     /// The provider this conversation ran on is gone: readable and handable-off, never sendable.
     private var providerMissing: Bool { workbench.providerMissing(for: session) }
-    private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() }
+    private var defaultSendSteers: Bool {
+        workbench.store.prefersSteerWhileRunning()
+            && slashSubmission(text: composer.text, catalog: slash, capabilities: catalog?.capabilities) == .message
+    }
     private var feedbackScope: String { "\(workbench.baseURL.absoluteString)|\(session.projectId)|\(session.id)" }
     private var feedbackActive: Bool { workbench.assembledSession == session.id && visualization == nil && subagents.isEmpty && nativeNoticeDetail == nil }
 
@@ -102,6 +105,9 @@ struct ConversationView: View {
         .task(id: catalogKey) {
             guard !Task.isCancelled else { return }
             let request = RequestContext { catalogKey }
+            // A provider switch keeps the session id but changes its command policy.
+            let cached = workbench.catalogs.cachedSlashCatalog(for: session)
+            if cached !== slash { slash = cached }
             let loaded = await workbench.catalogs.slashCatalog(for: session)
             guard request.isCurrent, isCurrentSession, loaded !== slash else { return }
             slash = loaded
@@ -142,9 +148,7 @@ struct ConversationView: View {
             visualization = VisualizationTarget(path: path, title: note.userInfo?["title"] as? String ?? path, wide: note.userInfo?["wide"] as? Bool ?? false)
         }
         .sheet(item: $visualization) { target in
-            let size = VisualizationPresentation.sheetSize(wide: target.wide, visibleFrame: NSScreen.main?.visibleFrame)
-            VisualizationSheet(path: target.path, title: target.title, projectId: session.projectId)
-                .frame(width: size.width, height: size.height)
+            VisualizationSheet(path: target.path, title: target.title, projectId: session.projectId, wide: target.wide)
         }
         .sheet(isPresented: Binding(get: { !subagents.isEmpty }, set: { if !$0 { subagents = [] } })) {
             SubagentSheet(workbench: workbench, session: session, stack: $subagents)
@@ -182,7 +186,7 @@ struct ConversationView: View {
                             .padding(.horizontal, Column.gutter)
                             .frame(maxWidth: .infinity)
                         if workbench.showsCanvas {
-                            CanvasPage(workbench: workbench, session: session, composer: session.terminalHold != nil ? AnyView(TerminalHoldBar(workbench: workbench, session: session)) : AnyView(composerView(state, fullscreen: nil)), showTranscript: { workbench.showsCanvasPage = false })
+                            CanvasPage(workbench: workbench, session: session, composer: session.terminalHold != nil ? (workbench.control?.blockage == nil ? AnyView(TerminalHoldBar(workbench: workbench, session: session)) : AnyView(EmptyView())) : AnyView(composerView(state, fullscreen: nil)), blockage: state.blockage != nil && !state.archived && !messageOwnsBlockageCheck ? AnyView(blockageNotice(state)) : nil, showTranscript: { workbench.showsCanvasPage = false })
                         } else {
                             // One list per conversation: another one's rows, scroll offset and row sizes never carry over.
                             TranscriptView(workbench: workbench, session: session, railHidden: asideShown, bottomInset: floatingDock ? composerDockHeight : 0, link: asideLink, restoreInput: { run in
@@ -205,7 +209,7 @@ struct ConversationView: View {
                                 // The dismissible one floats: it comes and goes without moving the transcript.
                                 .overlay(alignment: .top) {
                                     VStack(spacing: Space.xs) {
-                                        nativeNoticeBars(notices)
+                                        if state.blockage == nil { nativeNoticeBars(notices) }
                                         bookmarkNoticeBar(notices)
                                     }
                                         .frame(maxWidth: Column.width)
@@ -257,7 +261,7 @@ struct ConversationView: View {
             }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
-            composer.accept(providers: providers, upload: { try await workbench.upload($0, projectId: session.projectId) })
+            composer.accept(providers: providers, upload: { try await workbench.upload($0, projectId: session.projectId, quickChat: quickChat) })
             return true
         }
     }
@@ -280,33 +284,36 @@ struct ConversationView: View {
                         .transition(ComposerMotion.insert)
                     }
                     .id("\(feedbackScope)|provider-missing")
-                    if let interaction = workbench.interaction, state.requiredAction == nil || !interaction.actions.isEmpty {
+                    if let interaction = workbench.interaction, (workbench.control?.blockage == nil && state.requiredAction == nil) || !interaction.actions.isEmpty {
                         InteractionCardView(workbench: workbench, interaction: interaction, openTerminal: state.supportsTerminal ? { openDrawer() } : nil)
                             .id(interaction.id)
                             .transition(ComposerMotion.insert)
                     }
-                    FeedbackRegion(value: requiredActionText(state), active: feedbackActive) { text, live in
-                        NoticeBar(tone: live && state.startupNotice == nil ? .warning : .neutral, symbol: "sparkles", text: text) {
-                            if live, canOpenRequiredSettings(state) {
-                                Button("在 Web 中打开") {
-                                    guard canOpenRequiredSettings(self.state) else { return }
-                                    WebHandoff.open(.settings(section: self.state.requiredAction?.target == "provider" ? "providers" : "backends"), in: workbench)
-                                }.buttonStyle(ChipButtonStyle())
-                            } else if live && canOpenRequiredTerminal(state) {
-                                Button("打开终端") {
-                                    guard canOpenRequiredTerminal(self.state) else { return }
-                                    openDrawer()
-                                }.buttonStyle(ChipButtonStyle())
-                            } else if live && state.startupNotice != nil {
-                                Button("重试连接") { workbench.store.retry() }.buttonStyle(ChipButtonStyle())
+                    if state.blockage == nil || state.requiredAction != nil {
+                        FeedbackRegion(value: requiredActionText(state), active: feedbackActive) { text, live in
+                            NoticeBar(tone: live && state.startupNotice == nil ? .warning : .neutral, symbol: "sparkles", text: text) {
+                                if live, canOpenRequiredSettings(state) {
+                                    Button("在 Web 中打开") {
+                                        guard canOpenRequiredSettings(self.state) else { return }
+                                        WebHandoff.open(.settings(section: self.state.requiredAction?.target == "provider" ? "providers" : "backends"), in: workbench)
+                                    }.buttonStyle(ChipButtonStyle())
+                                } else if live && canOpenRequiredTerminal(state) {
+                                    Button("打开终端") {
+                                        guard canOpenRequiredTerminal(self.state) else { return }
+                                        openDrawer()
+                                    }.buttonStyle(ChipButtonStyle())
+                                } else if live && state.startupNotice != nil {
+                                    Button("重试连接") { workbench.store.retry() }.buttonStyle(ChipButtonStyle())
+                                }
                             }
+                            .transition(ComposerMotion.insert)
                         }
-                        .transition(ComposerMotion.insert)
+                        .id("\(feedbackScope)|attention")
                     }
-                    .id("\(feedbackScope)|attention")
                 }
                 .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
             }
+            if !workbench.showsCanvas { blockageNotice(state) }
             ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: fullscreen, planInAside: asideShown)
             FeedbackRegion(value: workbench.configurationError ?? workbench.recoveryError?.text, active: feedbackActive) { error, live in
                 HStack {
@@ -320,14 +327,43 @@ struct ConversationView: View {
             // The canvas hosts the composer itself, over its next-question slot.
             if !workbench.showsCanvas {
                 if session.terminalHold != nil {
-                    TerminalHoldBar(workbench: workbench, session: session)
-                        .onAppear { fullscreen = false }
+                    if workbench.control?.blockage == nil {
+                        TerminalHoldBar(workbench: workbench, session: session)
+                            .onAppear { fullscreen = false }
+                    }
                 } else {
                     composerView(state, fullscreen: $fullscreen)
                         .frame(maxHeight: fullscreen ? .infinity : nil)
                 }
                 if !fullscreen { catalogStatusLine(status) }
             }
+        }
+    }
+
+    private var messageOwnsBlockageCheck: Bool {
+        guard let blockage = workbench.control?.blockage, blockage.operation == "release_input",
+              blockage.target?.runId?.isEmpty == false, blockage.deadline == nil, !blockage.actions.isEmpty else { return false }
+        return blockage.actions.allSatisfy { $0.kind == "check-status" && !$0.token.isEmpty }
+    }
+
+    @ViewBuilder
+    private func blockageNotice(_ state: ConversationState) -> some View {
+        if session.archivedAt == nil, !messageOwnsBlockageCheck, let blockage = workbench.control?.blockage {
+            FeedbackRegion(value: L10n.shared.blockageTitle(blockage: blockage), active: feedbackActive, identity: { _ in AnyHashable(blockage.id) }) { _, _ in
+            SessionBlockageNotice(blockage: blockage, pending: workbench.blockageActionPending,
+                disabled: !(workbench.connection is RiffetConnectionStateLive),
+                terminalBinding: workbench.control?.terminalBinding,
+                onAction: { action in Task { await workbench.runBlockageAction(action, blockage: blockage, for: session.id) } },
+                onOpenTerminal: state.supportsTerminal && session.terminalId == workbench.control?.terminalBinding?.terminalId ? {
+                    guard isCurrentSession, workbench.control?.blockage == blockage,
+                          let binding = workbench.control?.terminalBinding,
+                          session.terminalId == binding.terminalId,
+                          blockage.actions.contains(where: { $0.kind == "open-terminal" && $0.token == "\(binding.terminalId):\(binding.terminalEpoch)" }) else { return }
+                    openDrawer()
+                } : nil)
+            }
+                .id("\(session.id)|\(blockage.id)")
+                .transition(ComposerMotion.insert)
         }
     }
 
@@ -343,8 +379,8 @@ struct ConversationView: View {
             sendEnabled: catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live,
             fullscreen: fullscreen,
             onSend: { interrupt in Task { await send(interrupt: interrupt, state: state) } },
-            onStop: state.canStop || workbench.sendState.interrupting ? { Task { await workbench.interrupt() } } : nil,
-            upload: { file in try await workbench.upload(file, projectId: session.projectId) }
+            onStop: workbench.canStop || workbench.sendState.interrupting ? { Task { await workbench.interrupt(sessionID: session.id) } } : nil,
+            upload: { file in try await workbench.upload(file, projectId: session.projectId, quickChat: quickChat) }
         ) {
             if !quickChat {
                 SessionControls(workbench: workbench, session: session, catalog: catalog)
@@ -459,7 +495,7 @@ struct ConversationView: View {
     private func readingNotices(_ state: ConversationState) -> ReadingNotices {
         var notices = ReadingNotices(history: state.historyWarning)
         let progressDetail = workbench.connection is RiffetConnectionStateLive ? workbench.control?.activeTurn?.progress?.retryDetail : nil
-        if let notice = state.notice ?? progressDetail, state.noticeLevel != "info", notice != state.historyWarning,
+        if workbench.control?.blockage == nil, let notice = state.notice ?? progressDetail, state.noticeLevel != "info", notice != state.historyWarning,
            state.requiredAction == nil || notice != workbench.status?.connection?.message {
             notices.native = notice
             notices.nativeError = state.noticeLevel == "error"
@@ -509,7 +545,7 @@ struct ConversationView: View {
         if let text = notices.bookmark {
             NoticeBar(tone: .neutral, symbol: "bookmark", text: text, floating: true) {
                 Button { workbench.notice = nil } label: { Image(icon: "xmark") }
-                    .buttonStyle(IconButtonStyle(size: 20)).help("关闭")
+                    .buttonStyle(IconButtonStyle(size: 20)).tip("关闭")
             }
             .transition(AnyTransition.opacity.combined(with: .offset(y: -8)))
         }
@@ -570,9 +606,14 @@ struct ConversationView: View {
             TerminalSurface(workbench: workbench, terminalId: terminalId, accessory: {
                 Button { workbench.showsTerminalPage = false } label: { Label("对话", icon: "bubble.left.and.text.bubble.right") }
                     .buttonStyle(ChipButtonStyle())
-                    .help("切换对话视图")
+                    .tip("切换对话视图")
             })
             .id(terminalId)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if state.blockage != nil, !state.archived, !messageOwnsBlockageCheck {
+                    blockageNotice(state).padding(.horizontal, Column.gutter).padding(.vertical, Space.sm)
+                }
+            }
         } else if !state.statusKnown, state.connectionNotice != .failed, !state.archived {
             // The session's status has not arrived: do not call it "not running" yet.
             terminalConnecting(state)
@@ -626,6 +667,7 @@ struct ConversationView: View {
             let detail = L10n.shared.requiredActionDetail(target: action.target, canOpen: canOpenRequiredSettings(state) || canOpenRequiredTerminal(state), hasQueuedMessages: queued)
             return detail.map { title + "\n" + $0 } ?? title
         }
+        guard state.blockage == nil else { return nil }
         if state.unknownAttention && state.supportsTerminal {
             return String(localized: "\(state.label) 正在等待操作。\(String(localized: "请打开终端继续。"))")
         }
@@ -676,7 +718,7 @@ struct ConversationView: View {
     /// Schedules the draft as a later turn of this conversation; the draft is cleared once the server has it.
     private func sendLater(_ date: Date) async {
         let composer = composer
-        guard composer.canSend, !composer.schedulingLater else { return }
+        guard composer.canSend, !composer.schedulingLater, composer.submissionRoute(slash, capabilities: catalog?.capabilities) != .reject else { return }
         composer.schedulingLater = true
         defer { composer.schedulingLater = false }
         let submission = composer.submission()
@@ -697,24 +739,19 @@ struct ConversationView: View {
         let submission = composer.submission()
         let text = submission.text
         let startsNewTopic = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/new" && isStandingMain
+        let destination: SlashSubmission = startsNewTopic ? .conversation : composer.submissionRoute(slash, capabilities: catalog?.capabilities)
+        guard destination != .reject else { return }
         // Before the message lands: once it does, the latest turn is the one being sent.
         TranscriptController.followSent(in: session.id)
-        if await workbench.send(text, attachments: submission.attachments, interrupt: interrupt, enqueue: enqueue, onStored: {
+        let queue = enqueue || (!interrupt && destination != .message)
+        if await workbench.send(text, attachments: submission.attachments, interrupt: interrupt, enqueue: queue, onStored: {
             composer.clear(sent: submission)
             composer.flushDraft()
         }) {
             // The source draft was transferred to the Outbox before the network request.
             // As the fullscreen button leaves it.
             if fullscreen && composer.text.isEmpty && composer.items.isEmpty { withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { fullscreen = false } }
-            guard !startsNewTopic else { return }
-            if let command = text.trimmingCharacters(in: .whitespaces).firstMatch(of: /^\/(\S+)/)?.1 {
-                let name = String(command)
-                let skill = slash?.items.contains { $0.name == name && $0.isSkill } == true
-                // `/compact` is shown in the transcript as a system activity; the terminal has nothing more to say.
-                if !skill, name != "compact", state.backend == "claude" || PluginAgentRegistry.renderer(for: state.backend, plugins: PluginsStore.shared.items)?.commandNeedsTerminal?(name) == true {
-                    openDrawer()
-                }
-            }
+            if destination == .terminal, state.supportsTerminal, isCurrentSession { openDrawer() }
         }
     }
 }
@@ -727,10 +764,10 @@ struct ConversationState {
     let label: String
     let supportsTerminal: Bool
     let status: ConversationStatus
-    let canStop: Bool
     let notice: String?
     let noticeLevel: String?
     let historyWarning: String?
+    let blockage: SessionBlockage?
     let requiredAction: NativeRequiredAction?
     let requiredActionTitle: String?
     let startupNotice: String?
@@ -745,7 +782,7 @@ struct ConversationState {
     var archived: Bool { status.archived }
     var recognizedInteraction: Bool { status.recognizedInteraction }
     var unknownAttention: Bool { status.unknownAttention }
-    var autoOpenAttention: Bool { unknownAttention && requiredAction == nil }
+    var autoOpenAttention: Bool { unknownAttention && requiredAction == nil && blockage == nil }
     var connectionNotice: ConnectionNotice? { status.connectionNotice }
     var needsResume: Bool { statusKnown && !live && !archived && !starting && !syncing && connectionNotice == nil }
     /// The header's status badge (`NativeSession.tsx`'s `status` slot).
@@ -758,12 +795,14 @@ struct ConversationState {
         // Until the catalog arrives, a conversation that already has a terminal has one.
         supportsTerminal = capabilities.map { $0.supportsTerminal?.boolValue ?? ($0.interactionTransport == .terminal || $0.interactionTransport == .both) } ?? (session.terminalId != nil)
         let native = workbench.status
-        if session.archivedAt == nil, native?.phase == .starting, native?.noticeLevel == "info", let notice = native?.notice, !notice.isEmpty {
+        blockage = workbench.control?.blockage
+        if blockage == nil, session.archivedAt == nil, native?.phase == .starting, native?.noticeLevel == "info", let notice = native?.notice, !notice.isEmpty {
             startupNotice = L10n.shared.startupNotice(text: notice)
         } else {
             startupNotice = nil
         }
         if let action = native?.requiredAction, session.archivedAt == nil, workbench.interaction?.actions.isEmpty != false,
+           (blockage == nil || action.reason != "terminal"),
            let title = L10n.shared.requiredActionTitle(reason: action.reason, target: action.target, agent: label) {
             requiredAction = action
             requiredActionTitle = title
@@ -779,11 +818,6 @@ struct ConversationState {
         self.status = status
         let sendOwnsLaunch = workbench.control?.inbox.contains { $0.kind == "message" } == true
         self.sendOwnsLaunch = sendOwnsLaunch
-        if let control = workbench.control {
-            canStop = !status.archived && status.live && control.activeTurn?.canStop == true
-        } else {
-            canStop = !status.archived && status.live && capabilities?.supportsInterrupt == true && !status.starting
-        }
         var historyWarning: String?
         if native?.history?.state == "error" {
             historyWarning = native?.history?.message ?? String(localized: "历史同步失败")
@@ -797,7 +831,7 @@ struct ConversationState {
         self.historyWarning = historyWarning
         // Only suppress a reason when the current page actually shows it in full elsewhere.
         let showsFailure = !status.archived && !status.live && !status.starting && !sendOwnsLaunch && status.connectionNotice != .failed && status.connectionNotice != .conflict
-        if let notice = native?.notice, !notice.isEmpty,
+        if blockage == nil, let notice = native?.notice, !notice.isEmpty,
            (!showsFailure || notice != session.error),
            (!showsConnection || notice != native?.connection?.message),
            notice != historyWarning {
@@ -906,6 +940,8 @@ struct NoticeBar<Actions: View>: View {
     let text: String
     /// Over other content (the transcript): an opaque surface of its own, as the docks have.
     var floating = false
+    /// Multiple actions wrap below the reason, sharing its text column.
+    var stackedActions = false
     var textLineLimit: Int?
     var onTextTruncation: ((Bool) -> Void)?
     var onTextDetails: (() -> Void)?
@@ -917,38 +953,23 @@ struct NoticeBar<Actions: View>: View {
 
     var body: some View {
         let bare = tone == .neutral && !floating
-        HStack(spacing: Space.sm + 2) {
+        HStack(alignment: stackedActions ? .firstTextBaseline : .center, spacing: Space.sm + 2) {
             Image(icon: symbol).font(.riffet(size: S(12))).foregroundStyle(color)
-            Text(text).font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
-                .lineLimit(textLineLimit)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    guard onTextTruncation != nil || onTextDetails != nil else { return }
-                    visibleTextHeight = height
-                    if fullTextHeight > 0 {
-                        textTruncated = fullTextHeight > height + 1
-                        onTextTruncation?(textTruncated)
+            if stackedActions {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    noticeText
+                    FlowLayout(spacing: Space.xs) {
+                        detailsAction
+                        actions
                     }
                 }
-                .background {
-                    if onTextTruncation != nil || onTextDetails != nil {
-                        Text(text).font(.riffet(size: S(13)))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .hidden().accessibilityHidden(true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                fullTextHeight = height
-                                if visibleTextHeight > 0 {
-                                    textTruncated = height > visibleTextHeight + 1
-                                    onTextTruncation?(textTruncated)
-                                }
-                            }
-                    }
-                }
-            Spacer(minLength: Space.sm)
-            if textTruncated, let onTextDetails {
-                Button("查看详情", action: onTextDetails).buttonStyle(ChipButtonStyle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                noticeText
+                Spacer(minLength: Space.sm)
+                detailsAction
+                actions
             }
-            actions
         }
         .padding(.horizontal, bare ? 0 : Space.md)
         .padding(.vertical, bare ? 2 : Space.sm)
@@ -961,6 +982,42 @@ struct NoticeBar<Actions: View>: View {
             }
         }
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(bare ? Color.clear : palette.line, lineWidth: 1))
+    }
+
+
+    private var noticeText: some View {
+        Text(text).font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
+            .lineLimit(textLineLimit)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard onTextTruncation != nil || onTextDetails != nil else { return }
+                visibleTextHeight = height
+                if fullTextHeight > 0 {
+                    textTruncated = fullTextHeight > height + 1
+                    onTextTruncation?(textTruncated)
+                }
+            }
+            .background {
+                if onTextTruncation != nil || onTextDetails != nil {
+                    Text(text).font(.riffet(size: S(13)))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden().accessibilityHidden(true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            fullTextHeight = height
+                            if visibleTextHeight > 0 {
+                                textTruncated = height > visibleTextHeight + 1
+                                onTextTruncation?(textTruncated)
+                            }
+                        }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var detailsAction: some View {
+        if textTruncated, let onTextDetails {
+            Button("查看详情", action: onTextDetails).buttonStyle(ChipButtonStyle())
+        }
     }
 
     private var color: Color {
@@ -1009,6 +1066,71 @@ struct SubagentTarget: Identifiable {
     let title: String
 }
 
+/// The control snapshot owns one persistent reason and its available ways out.
+struct SessionBlockageNotice: View {
+    let blockage: SessionBlockage
+    var pending = false
+    var disabled = false
+    var terminalBinding: TerminalBinding?
+    let onAction: (SessionBlockageAction) -> Void
+    var onOpenTerminal: (() -> Void)?
+    @State private var confirming: SessionBlockageAction?
+
+    private var offered: [SessionBlockageAction] {
+        guard blockage.deadline == nil else { return [] }
+        var seen = Set<String>()
+        return blockage.actions.filter { action in
+            guard !action.token.isEmpty, seen.insert(action.kind).inserted,
+                  L10n.shared.blockageActionTitle(kind: action.kind) != nil else { return false }
+            if action.kind == "end-runtime" || action.kind == "check-status" { return blockage.target?.runId?.isEmpty == false }
+            if action.kind == "open-terminal" {
+                guard onOpenTerminal != nil, let binding = terminalBinding else { return false }
+                return action.token == "\(binding.terminalId):\(binding.terminalEpoch)"
+            }
+            return true
+        }
+    }
+
+    var body: some View {
+        let wraps = !offered.isEmpty || pending
+        ViewThatFits(in: .horizontal) {
+            if wraps { bar(stacked: false).fixedSize(horizontal: false, vertical: true) }
+            bar(stacked: wraps)
+        }
+        .textSelection(.enabled)
+        .confirmSheet(
+            item: $confirming,
+            title: { Text(verbatim: L10n.shared.blockageConfirmationTitle(kind: $0.kind)) },
+            message: { Text(verbatim: L10n.shared.blockageConfirmation(kind: $0.kind) ?? "") },
+            action: { action in
+                SheetAction(verbatim: L10n.shared.blockageActionTitle(kind: action.kind) ?? "", kind: .danger) {
+                    guard offered.contains(where: { $0.kind == action.kind && $0.token == action.token }) else { return }
+                    onAction(action)
+                }
+            }
+        )
+    }
+
+    /// The reason with its ways out: on one row when the width allows, below the reason otherwise.
+    private func bar(stacked: Bool) -> some View {
+        NoticeBar(tone: .neutral, symbol: "clock", text: L10n.shared.blockageTitle(blockage: blockage), floating: true, stackedActions: stacked, textLineLimit: stacked ? nil : 1) {
+            if let ending = offered.first(where: { $0.kind == "end-runtime" }), !offered.contains(where: { $0.kind == "check-status" }) {
+                Button(L10n.shared.blockageActionTitle(kind: "check-status") ?? "") {
+                    onAction(SessionBlockageAction(kind: "check-status", token: ending.token))
+                }.buttonStyle(ChipButtonStyle()).disabled(disabled || pending)
+            }
+            ForEach(offered, id: \.kind) { action in
+                Button(L10n.shared.blockageActionTitle(kind: action.kind) ?? "") {
+                    if action.kind == "open-terminal" { onOpenTerminal?() }
+                    else if L10n.shared.blockageConfirmation(kind: action.kind) != nil { confirming = action }
+                    else { onAction(action) }
+                }.buttonStyle(ChipButtonStyle(active: true)).disabled(disabled || pending)
+            }
+            if pending { Spinner(size: .mini) }
+        }
+    }
+}
+
 /// What floats above the input: the goal, the todo list and queued messages.
 struct ComposerDocks: View {
     let workbench: Workbench
@@ -1049,14 +1171,14 @@ struct ComposerDocks: View {
                     Spacer(minLength: Space.sm)
                     Button { Task { await tasks.delete(followUp) } } label: { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
                         .buttonStyle(IconButtonStyle(size: 26))
-                        .help("取消")
+                        .tip("取消")
                         .accessibilityLabel("取消")
                 }
                 .transition(ComposerMotion.insert)
             }
             ForEach(recoveryOnly ? [] : workbench.queued, id: \.id) { run in
                 // A send still submitting has no run on the server to act on yet.
-                let blocked = workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control)
+                let blocked = workbench.sendState.interrupting || workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control)
                 let governed = workbench.control != nil
                 let showSteer = governed ? allows("steer", on: run) : (supportsSteer && workbench.status?.activeTurn != nil)
                 let showSendNow = governed ? allows("send_now", on: run) && workbench.control?.activeTurn?.canStop == true && supportsTargetedStop : supportsTargetedStop
@@ -1064,8 +1186,20 @@ struct ComposerDocks: View {
                 let showCancel = !governed || allows("cancel", on: run)
                 DockCard {
                     Image(icon: "clock").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
-                    Text(run.prompt).lineLimit(1).font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text(run.prompt).lineLimit(1).font(RiffetFont.label).foregroundStyle(palette.fg2)
+                        if let blockage = workbench.control?.blockage,
+                           (blockage.reason == "config_pending" || blockage.reason == "send_waiting_for_config"),
+                           blockage.target?.runId == nil || blockage.target?.runId == run.id {
+                            Text(L10n.shared.blockageQueueLabel()).font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                        }
+                    }
+                    // Two lines need the room one line gets from the card's minimum height, and keep it when the column is short.
+                    .padding(.vertical, Space.sm).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: Space.sm)
+                    if let label = TimelineFormatKt.steerFallbackLabel(run: run) {
+                        Text(label).lineLimit(1).font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                    }
                     HStack(spacing: 0) {
                         if showSteer {
                             Button {
@@ -1078,26 +1212,26 @@ struct ComposerDocks: View {
                             } label: { Image(icon: "arrow.turn.up.right").font(.riffet(size: S(12), weight: .medium)) }
                                 .buttonStyle(IconButtonStyle(size: 26))
                                 .disabled(!canSteer || blocked)
-                                .help("补充到当前任务").accessibilityLabel("补充到当前任务")
+                                .tip("补充到当前任务").accessibilityLabel("补充到当前任务")
                         }
                         if showSendNow {
                         Button { Task { await workbench.sendQueuedNow(run) } } label: { Image(icon: "arrow.up").font(.riffet(size: S(11), weight: .semibold)) }
                             .buttonStyle(IconButtonStyle(size: 26))
                             .disabled(blocked)
-                            .help("停止并发送")
+                            .tip("停止并发送")
                         }
                         if showEdit {
                         Button {
                             Task { if let draft = await workbench.takeBack(run) { composer.restore(draft) } }
                         } label: { Image(icon: "pencil.line").font(.riffet(size: S(12))) }
                             .buttonStyle(IconButtonStyle(size: 26))
-                            .help("移回输入框编辑")
+                            .tip("移回输入框编辑")
                             .disabled(blocked)
                         }
                         if showCancel {
                         Button { Task { await workbench.cancelRun(run) } } label: { Image(icon: "trash").font(.riffet(size: S(11))) }
                             .buttonStyle(IconButtonStyle(size: 26))
-                            .help("移出队列")
+                            .tip("移出队列")
                             .disabled(blocked)
                         }
                     }
@@ -1211,67 +1345,6 @@ struct TodoDockView: View {
     }
 }
 
-/// The task identity reads together on the left; its live status and window action sit on the right.
-struct SubagentHeader: View {
-    let title: String
-    let role: String?
-    let model: String?
-    var breadcrumb: String? = nil
-    let status: String
-    let statusColor: Color
-    var running = false
-    var goBack: (() -> Void)? = nil
-    var confirmInMain: (() -> Void)? = nil
-    let close: () -> Void
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        HStack(spacing: Space.lg) {
-            if let goBack {
-                Button(action: goBack) { Image(icon: "chevron.left").font(.riffet(size: S(12), weight: .semibold)) }
-                    .buttonStyle(IconButtonStyle())
-                    .help("返回上一层")
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                if let breadcrumb {
-                    Text(breadcrumb).font(.riffet(size: S(10))).foregroundStyle(palette.fg4)
-                        .lineLimit(1).truncationMode(.head)
-                }
-                Text(title).font(.riffet(size: S(14), weight: .semibold)).foregroundStyle(palette.fg)
-                    .lineLimit(1)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if let role, role != title {
-                        Text(role)
-                        Text("·").foregroundStyle(palette.fg4)
-                    }
-                    if let model {
-                        Text(model).font(.riffet(size: S(11), design: .monospaced))
-                    } else {
-                        Text("模型未提供")
-                    }
-                }
-                .font(.riffet(size: S(11))).foregroundStyle(palette.fg3).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 5) {
-                if running { Spinner(size: .mini) } else { Circle().fill(statusColor).frame(width: 5, height: 5) }
-                Text(status).foregroundStyle(statusColor)
-            }
-            .font(.riffet(size: S(11)))
-            .fixedSize()
-            if let confirmInMain {
-                Button("等待确认", action: confirmInMain)
-                    .buttonStyle(ChipButtonStyle())
-                    .help("返回主会话")
-            }
-            Button("完成", action: close).keyboardShortcut(.cancelAction)
-                .buttonStyle(SolidButtonStyle(kind: .secondary))
-        }
-        .padding(.horizontal, Space.lg)
-        .padding(.vertical, Space.md)
-    }
-}
-
 /// A subagent's own transcript, read-only, opened from its Task row. A subagent row inside it opens
 /// that one on top (up to eight deep, like the web). Main-conversation confirmations stay in the
 /// main conversation; the header offers a way back without displacing this transcript.
@@ -1289,60 +1362,87 @@ struct SubagentSheet: View {
     private var activePage: SubagentPresentation? { target.flatMap { pages.page($0.id) } }
     private var activeTitle: String { stack.isEmpty ? String(localized: "子 Agent") : title(for: stack.count - 1) }
 
+    private var subtitle: String? {
+        let role = activePage?.info?.type ?? activePage?.transcript?.subagentType
+        let model = activePage?.info?.model ?? String(localized: "模型未提供")
+        return [role.flatMap { $0 == activeTitle ? nil : $0 }, model].compactMap { $0 }.joined(separator: " · ")
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            SubagentHeader(
-                title: activeTitle,
-                role: activePage?.info?.type ?? activePage?.transcript?.subagentType,
-                model: activePage?.info?.model,
-                breadcrumb: stack.count > 1 ? stack.indices.dropLast().map { title(for: $0) }.joined(separator: " › ") : nil,
-                status: statusLabel,
-                statusColor: statusColor,
-                running: activePage?.loaded == true && activePage?.running == true,
-                goBack: stack.count > 1 ? { stack.removeLast() } : nil,
-                confirmInMain: workbench.interaction != nil ? { stack = [] } : nil,
-                close: { stack = [] }
-            )
-            Divider()
-            if let target, let page = activePage, page.loaded {
-                if page.hasBefore {
-                    HStack {
-                        Spacer()
-                        olderRecordButton(toolCallId: target.id)
-                        Spacer()
+        SheetScaffold(
+            Text(verbatim: activeTitle),
+            detail: subtitle.map { Text(verbatim: $0) },
+            width: .content,
+            surface: .flush,
+            primary: SheetAction("完成") { stack = [] },
+            cancelTitle: nil,
+            content: {
+                VStack(spacing: 0) {
+                    if stack.count > 1 {
+                        Text(stack.indices.dropLast().map { title(for: $0) }.joined(separator: " › "))
+                            .font(.riffet(size: S(10))).foregroundStyle(palette.fg4)
+                            .lineLimit(1).truncationMode(.head)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Space.lg + Space.xs)
+                            .padding(.bottom, Space.xs)
                     }
-                    .padding(.vertical, Space.sm)
+                    if let target, let page = activePage, page.loaded {
+                        if page.hasBefore {
+                            HStack {
+                                Spacer()
+                                olderRecordButton(toolCallId: target.id)
+                                Spacer()
+                            }
+                            .padding(.vertical, Space.sm)
+                        }
+                        SubagentTranscriptPane(
+                            workbench: workbench,
+                            pages: pages,
+                            toolCallId: target.id,
+                            projectId: session.projectId,
+                            running: page.running,
+                            openNested: { id, title in openNested(id: id, title: title) }
+                        )
+                        .id(target.id)
+                    } else if let target, let error = activePage?.error {
+                        // The lane's stream failed before anything arrived: say so instead of spinning for good.
+                        VStack(spacing: Space.sm) {
+                            Image(icon: "exclamationmark.triangle").font(.riffet(size: 22)).foregroundStyle(palette.fg4)
+                            Text("无法加载子 Agent 执行记录").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                            Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).lineLimit(3).multilineTextAlignment(.center)
+                            Button("重试") { pages.reopen(target.id, stack: stack.map(\.id), presenter: workbench.presenter) }
+                                .buttonStyle(ChipButtonStyle())
+                        }
+                        .padding(.horizontal, Space.lg)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        VStack(spacing: Space.sm) {
+                            Spinner(size: .mini)
+                            Text("正在同步子 Agent 执行记录…").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
-                SubagentTranscriptPane(
-                    workbench: workbench,
-                    pages: pages,
-                    toolCallId: target.id,
-                    projectId: session.projectId,
-                    running: page.running,
-                    openNested: { id, title in openNested(id: id, title: title) }
-                )
-                .id(target.id)
-            } else if let target, let error = activePage?.error {
-                // The lane's stream failed before anything arrived: say so instead of spinning for good.
-                VStack(spacing: Space.sm) {
-                    Image(icon: "exclamationmark.triangle").font(.riffet(size: 22)).foregroundStyle(palette.fg4)
-                    Text("无法加载子 Agent 执行记录").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
-                    Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).lineLimit(3).multilineTextAlignment(.center)
-                    Button("重试") { pages.reopen(target.id, stack: stack.map(\.id), presenter: workbench.presenter) }
+                .frame(minHeight: 300, idealHeight: 560)
+            },
+            leading: {
+                if stack.count > 1 {
+                    Button { stack.removeLast() } label: { Image(icon: "chevron.left") }
+                        .buttonStyle(IconButtonStyle())
+                        .tip("返回上一层")
+                }
+                HStack(spacing: 5) {
+                    if activePage?.loaded == true && activePage?.running == true { Spinner(size: .mini) } else { Circle().fill(statusColor).frame(width: 5, height: 5) }
+                    Text(statusLabel).foregroundStyle(statusColor)
+                }
+                .font(.riffet(size: S(11)))
+                if workbench.interaction != nil {
+                    Button("等待确认") { stack = [] }
                         .buttonStyle(ChipButtonStyle())
+                        .tip("返回主会话")
                 }
-                .padding(.horizontal, Space.lg)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                VStack(spacing: Space.sm) {
-                    Spinner(size: .mini)
-                    Text("正在同步子 Agent 执行记录…").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }
-        .frame(minWidth: 760, idealWidth: 860, minHeight: 600, idealHeight: 720)
-        .background(palette.bg)
+        )
         .overlay { ImageViewerOverlay() }
         .environment(\.conversationProjectId, session.projectId)
         .onAppear {
@@ -1374,7 +1474,7 @@ struct SubagentSheet: View {
             .font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
         } else if let subagentError {
             HStack(spacing: Space.sm) {
-                Text("加载失败").font(.riffet(size: S(12))).foregroundStyle(palette.fg3).help(subagentError)
+                Text("加载失败").font(.riffet(size: S(12))).foregroundStyle(palette.fg3).tip(subagentError)
                 Button("重试") {
                     workbench.store.clearSubagentError()
                     workbench.store.loadOlderSubagent(toolCallId: toolCallId)

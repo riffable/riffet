@@ -1,0 +1,133 @@
+[
+ {
+  "role": "user",
+  "content": [
+   {
+    "type": "text",
+    "text": "<user_query>\nFirst use the Task tool to launch a subagent that reads notes.txt and reports its content in one line. Then run the shell command 'echo oops >&2; exit 3'. Then answer in one short sentence.\n</user_query>"
+   }
+  ],
+  "providerOptions": {
+   "cursor": {
+    "requestId": "5b5a2139-d8e2-4e6a-ac9c-8ea52f8ae7c5"
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "I’ll have a subagent read `notes.txt`, then run the requested shell command and summarize the results.\n"
+   },
+   {
+    "type": "tool-call",
+    "toolCallId": "call_5VHGpCD7m0VGs0LVEq8wz1p1",
+    "toolName": "Task",
+    "args": {
+     "description": "Read notes in one line",
+     "prompt": "Read /repo/notes.txt and report its content in exactly one line. If unavailable, report that in one line. Do not modify anything.",
+     "subagent_type": "generalPurpose",
+     "run_in_background": false
+    }
+   }
+  ],
+  "id": "msg-f0TwN5dxj6jlisU82nD3b8BR"
+ },
+ {
+  "role": "tool",
+  "content": [
+   {
+    "type": "tool-result",
+    "toolCallId": "call_5VHGpCD7m0VGs0LVEq8wz1p1",
+    "toolName": "Task",
+    "result": "This is the output of the subagent:\n\nresponse:\n<response>\nhello\n</response>\n\nAgent ID: 4246c3f4-fd75-4a09-a6ac-9271c4cfa6cb (can be used with the `resume` parameter to send a follow-up after it completes, or to link to this agent/subagent in user-facing text with `[Name](4246c3f4-fd75-4a09-a6ac-9271c4cfa6cb)`. Don't use a generic label such as `[agent]`, `[worker]`, or `[subagent]`. For cloud subagents, when the agent has edited code, link to `[Review](4246c3f4-fd75-4a09-a6ac-9271c4cfa6cb#changes)`, or, if you know the exact added and deleted line counts, `[Review +A -D](4246c3f4-fd75-4a09-a6ac-9271c4cfa6cb#changes)`, replacing A and D with those counts. Never write A or D literally. Use `[Try Live](4246c3f4-fd75-4a09-a6ac-9271c4cfa6cb#desktop)` only when the agent used computer use)"
+   }
+  ],
+  "id": "call_5VHGpCD7m0VGs0LVEq8wz1p1",
+  "providerOptions": {
+   "cursor": {
+    "highLevelToolCallResult": {
+     "outputDigest": {
+      "success": {
+       "conversationSteps": [
+        {
+         "assistantMessage": {
+          "text": "hello"
+         }
+        }
+       ],
+       "agentId": "4246c3f4-fd75-4a09-a6ac-9271c4cfa6cb",
+       "durationMs": "5326"
+      }
+     },
+     "isError": false
+    }
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "tool-call",
+    "toolCallId": "call_O9hKP3BNpsokmnp0xZKCg7Bq",
+    "toolName": "Shell",
+    "args": {
+     "command": "echo oops >&2; exit 3",
+     "description": "Requested stderr and exit command"
+    }
+   }
+  ],
+  "id": "msg-RpKjxnYmahX1op4OpEXm4MVu"
+ },
+ {
+  "role": "tool",
+  "content": [
+   {
+    "type": "tool-result",
+    "toolCallId": "call_O9hKP3BNpsokmnp0xZKCg7Bq",
+    "toolName": "Shell",
+    "result": "exit: 3\noops\n"
+   }
+  ],
+  "id": "call_O9hKP3BNpsokmnp0xZKCg7Bq",
+  "providerOptions": {
+   "cursor": {
+    "highLevelToolCallResult": {
+     "outputDigest": {
+      "failure": {
+       "command": "echo oops >&2; exit 3",
+       "workingDirectory": "/repo",
+       "exitCode": 3,
+       "stderr": "oops\n",
+       "executionTime": 2084,
+       "interleavedOutput": "oops\n",
+       "localExecutionTimeMs": 689,
+       "outputTruncated": false,
+       "outputTotalBytes": "5"
+      },
+      "sandboxPolicy": {
+       "type": "TYPE_INSECURE_NONE"
+      },
+      "isBackground": false,
+      "terminalsFolder": "/repo/.terminals",
+      "description": "Requested stderr and exit command"
+     },
+     "isError": false
+    }
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "`notes.txt` contains “hello”; the command printed “oops” to stderr and exited with code 3."
+   }
+  ],
+  "id": "msg-6GAsLSJ4uxguy3CRfNYch6fi",
+  "providerOptions": {}
+ }
+]

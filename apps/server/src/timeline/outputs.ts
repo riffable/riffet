@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs';
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
+import { canonicalPathSync, isWithinPath } from '@riffet/plugin-api/kit';
 import { OUTPUT_BUDGET, SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { FileChange, FileChangeStatus, OutputAccuracy, SessionOutputDiff, SessionOutputsSummary } from '../../../../packages/contracts/src/sync.js';
 import { textLineDelta, toolFileChanges } from '../../../../packages/timeline/src/lineDiff.js';
@@ -35,8 +35,7 @@ const MAX_ROOT_CACHE = 64;
 function resolvedRoot(root: string): string {
   const cached = realRootCache.get(root);
   if (cached !== undefined) return cached;
-  let real = resolve(root);
-  try { real = realpathSync(real); } catch { /* directory may be gone */ }
+  const real = canonicalPathSync(root);
   realRootCache.set(root, real);
   while (realRootCache.size > MAX_ROOT_CACHE) {
     const oldest = realRootCache.keys().next().value as string | undefined;
@@ -94,15 +93,16 @@ export function normalizeOutputPath(rawPath: string, root?: string): { path: str
     }
   }
 
-  // Fallback for symlinks inside the project tree.
+  // Fallback for symlinks inside the project tree and symlink-aliased deleted/uncreated paths.
   if (isAbsolute(rawPath)) {
-    try {
-      const realTarget = realpathSync(rawPath);
-      const rel = relative(resolvedRoot(root), realTarget).split(sep).join('/');
-      if (rel && rel !== '.' && !rel.startsWith('../') && !isAbsolute(rel)) {
+    const realRoot = resolvedRoot(root);
+    const realTarget = canonicalPathSync(rawPath);
+    if (isWithinPath(realRoot, realTarget)) {
+      const rel = relative(realRoot, realTarget).split(sep).join('/');
+      if (rel && rel !== '.') {
         return { path: stripLeadingDotSlash(posix.normalize(rel)), outsideProject: false };
       }
-    } catch { /* deleted or unreachable path */ }
+    }
   }
 
   return { path: normAbs, outsideProject: true };

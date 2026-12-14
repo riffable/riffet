@@ -3,6 +3,9 @@ package riffet.i18n
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import riffet.contracts.SessionBlockage
+import riffet.contracts.Run
+import riffet.contracts.TextRef
 
 /**
  * The language the shared layer words its text in: `zh-Hans` (the default) or `en`.
@@ -49,6 +52,65 @@ object L10n {
             args.getOrNull(match.groupValues[1].toInt())?.toString().orEmpty()
         }
     }
+
+    fun blockageTitle(blockage: SessionBlockage): String {
+        val key = when (blockage.reason) {
+            "stop_waiting_for_cli" -> "stop.waiting"
+            "stop_release_unconfirmed" -> "release.unconfirmed"
+            "stop_held_by_terminal" -> "release.terminal"
+            "send_waiting_for_terminal" -> "send.terminal"
+            "config_pending", "send_waiting_for_config" -> when (blockage.context["cause"]?.content) {
+                "applying" -> "config.applying"
+                "next_launch" -> "config.nextLaunch"
+                "next_turn" -> "config.nextTurn"
+                "live_background_work" -> "config.background"
+                "background_unknown" -> "config.unknownBackground"
+                "foreground_busy" -> "config.foreground"
+                "interaction" -> "config.interaction"
+                "write_in_progress" -> "config.write"
+                "starting" -> "config.starting"
+                "surface_unknown" -> "config.surface"
+                "composer_draft" -> "config.draft"
+                "binding_changed" -> "config.binding"
+                "profile_pending" -> "config.profile"
+                else -> "config.pending"
+            }
+            else -> when (blockage.operation) {
+                "stop" -> "stop.pending"
+                "release_input" -> "release.waiting"
+                "send" -> "send.pending"
+                "reconfigure" -> "config.pending"
+                else -> "unknown"
+            }
+        }
+        return uiText("blockage." + key)
+    }
+
+    fun blockageActionTitle(kind: String): String? = when (kind) {
+        "apply-config" -> uiText("blockage.action.apply")
+        "discard-pending-config" -> uiText("blockage.action.keep")
+        "restart-backend" -> uiText("blockage.action.restart")
+        "end-runtime" -> uiText("blockage.action.end")
+        "check-status" -> uiText("blockage.action.check")
+        "return-after-terminal-exit" -> uiText("blockage.action.return")
+        "open-terminal" -> openTerminalLabel()
+        else -> null
+    }
+
+    fun blockageConfirmationTitle(kind: String): String = uiText(when (kind) {
+        "apply-config" -> "blockage.confirm.apply"
+        "restart-backend" -> "blockage.confirm.restart"
+        else -> "blockage.confirm.end"
+    })
+
+    fun blockageConfirmation(kind: String): String? = when (kind) {
+        "apply-config" -> uiText("blockage.impact.apply")
+        "restart-backend" -> uiText("blockage.impact.restart")
+        "end-runtime" -> uiText("blockage.impact.end")
+        else -> null
+    }
+
+    fun blockageQueueLabel(): String = uiText("blockage.queue")
 
     fun requiredActionTitle(reason: String, target: String, agent: String): String? {
         if (target != "terminal" && target != "settings" && target != "provider" && target != "interaction") return null
@@ -103,7 +165,18 @@ object L10n {
         if (own.any { it in '㐀'..'䶿' || it in '一'..'鿿' || it in '豈'..'﫿' }) return message
         return code?.let { errorText(it, params, message) } ?: message
     }
+
+    /**
+     * A stored message beside its [ref] (`Run.error` and `errorRef`): the text [ref] names, else
+     * [message] as stored. The server attached [ref] to this very message, so its text wins even where
+     * [message] is Chinese.
+     */
+    fun storedText(ref: TextRef?, message: String): String =
+        ref?.let { errorText(it.code, it.params.orEmpty().mapValues { param -> param.value.content }, message) } ?: message
 }
+
+/** The run's failure as shown: the text its `errorRef` names, else `error` as sent. */
+fun Run.localizedError(): String? = error?.let { L10n.storedText(errorRef, it) }
 
 /** `zh-Hans` or `en`, from the platform's current language setting; read on every access. */
 internal expect fun platformLocale(): String

@@ -2,33 +2,45 @@
 // context per project. Playwright is loaded on first use, so turning the plugin on costs nothing until a browser is
 // needed.
 
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { BrowserContext } from 'playwright-core';
 
 type Playwright = typeof import('playwright-core');
 
 const require = createRequire(import.meta.url);
 
-/** The `browser` setting: empty or `bundled` for the Chromium this plugin downloads, `chrome` / `msedge` for an installed channel, or `custom` for `executablePath`. */
-export type BrowserChoice = { kind: 'bundled' } | { kind: 'channel'; channel: 'chrome' | 'msedge' } | { kind: 'path'; path: string };
+/** The `browser` setting: empty or `bundled` for the Chromium this plugin downloads, `chrome` / `msedge` for an installed channel, `chromium` for system Chromium, or `custom` for `executablePath`. */
+export type BrowserChoice =
+  | { kind: 'bundled' }
+  | { kind: 'channel'; channel: 'chrome' | 'msedge' }
+  | { kind: 'system'; browser: 'chromium' }
+  | { kind: 'path'; path: string };
 
 export function browserChoice(settings: Readonly<Record<string, string>>): BrowserChoice {
   const value = (settings.browser ?? '').trim();
   if (value === 'chrome' || value === 'msedge') return { kind: 'channel', channel: value };
+  if (value === 'chromium') return { kind: 'system', browser: 'chromium' };
   if (value === 'custom') return { kind: 'path', path: (settings.executablePath ?? '').trim() };
   return { kind: 'bundled' };
 }
 
 export function describeChoice(choice: BrowserChoice): string {
-  return choice.kind === 'bundled' ? 'Chromium (downloaded by Riffet)' : choice.kind === 'channel' ? (choice.channel === 'chrome' ? 'Google Chrome' : 'Microsoft Edge') : choice.path || 'A browser at a path';
+  if (choice.kind === 'bundled') return 'Chromium (downloaded by Riffet)';
+  if (choice.kind === 'channel') return choice.channel === 'chrome' ? 'Google Chrome' : 'Microsoft Edge';
+  if (choice.kind === 'system') return 'Chromium';
+  return choice.path || 'A browser at a path';
+}
+
+function playwrightCoreDir(): string {
+  return dirname(require.resolve('playwright-core/package.json'));
 }
 
 /** The headless shell revision this playwright-core drives. */
-function headlessRevision(): string | undefined {
+export function headlessRevision(): string | undefined {
   try {
-    const browsers = require('playwright-core/browsers.json') as { browsers: Array<{ name: string; revision: string }> };
+    const browsers = JSON.parse(readFileSync(join(playwrightCoreDir(), 'browsers.json'), 'utf8')) as { browsers: Array<{ name: string; revision: string }> };
     return browsers.browsers.find(item => item.name === 'chromium-headless-shell')?.revision;
   } catch { return undefined; }
 }
@@ -47,6 +59,16 @@ const CHANNEL_PATHS: Record<string, Partial<Record<NodeJS.Platform, string[]>>> 
   },
 };
 
+/** Default install locations of system Chromium, launched via `executablePath` because Playwright has no system-chromium channel. */
+const SYSTEM_CHROMIUM_PATHS: Partial<Record<NodeJS.Platform, string[]>> = {
+  darwin: ['/Applications/Chromium.app/Contents/MacOS/Chromium'],
+  linux: ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/local/bin/chromium', '/snap/bin/chromium'],
+};
+
+export function systemChromiumPath(platform: NodeJS.Platform = process.platform, exists: (path: string) => boolean = existsSync): string | undefined {
+  return (SYSTEM_CHROMIUM_PATHS[platform] ?? []).find(path => exists(path));
+}
+
 export class Engine {
   private playwright?: Promise<Playwright>;
 
@@ -56,6 +78,7 @@ export class Engine {
   installed(choice: BrowserChoice): boolean {
     if (choice.kind === 'path') return Boolean(choice.path) && existsSync(choice.path);
     if (choice.kind === 'channel') return (CHANNEL_PATHS[choice.channel]?.[process.platform] ?? []).some(path => existsSync(path));
+    if (choice.kind === 'system') return Boolean(systemChromiumPath());
     const revision = headlessRevision();
     if (!revision) return false;
     try {
@@ -65,7 +88,7 @@ export class Engine {
 
   /** `node <playwright-core>/cli.js install chromium-headless-shell`, into this plugin's own directory. */
   installCommand(): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
-    return { file: process.execPath, args: [require.resolve('playwright-core/cli.js'), 'install', 'chromium-headless-shell'], env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: this.browsersDir } };
+    return { file: process.execPath, args: [join(playwrightCoreDir(), 'cli.js'), 'install', 'chromium-headless-shell'], env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: this.browsersDir } };
   }
 
   /**
@@ -101,14 +124,16 @@ export class Engine {
    */
   async launch(choice: BrowserChoice, profileDir: string): Promise<BrowserContext> {
     const { chromium } = await this.load();
-    const key = choice.kind === 'bundled' ? 'bundled' : choice.kind === 'channel' ? choice.channel : choice.path;
+    const executablePath = choice.kind === 'path' ? choice.path : choice.kind === 'system' ? systemChromiumPath() : undefined;
+    if (choice.kind === 'system' && !executablePath) throw new Error('Chromium was not found on this machine');
+    const key = choice.kind === 'bundled' ? 'bundled' : choice.kind === 'channel' ? choice.channel : choice.kind === 'system' ? `system:${choice.browser}` : choice.path;
     const open = (userAgent?: string) => chromium.launchPersistentContext(profileDir, {
       headless: true,
       viewport: { width: 1280, height: 800 },
       acceptDownloads: true,
       ignoreDefaultArgs: ['--enable-automation'],
       args: ['--disable-blink-features=AutomationControlled', ...(userAgent ? [`--user-agent=${userAgent}`] : [])],
-      ...(choice.kind === 'channel' ? { channel: choice.channel } : choice.kind === 'path' ? { executablePath: choice.path } : {}),
+      ...(choice.kind === 'channel' ? { channel: choice.channel } : executablePath ? { executablePath } : {}),
     });
     const known = this.userAgents.get(key);
     const context = await open(known);

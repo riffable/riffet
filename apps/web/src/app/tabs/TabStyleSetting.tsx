@@ -14,21 +14,21 @@ function Thumb({ style, selected }: { style: TabStyle; selected: boolean }) {
         {style === 'strip' && (
           <span className="flex h-2 items-end gap-0.5 pl-[3px]">
             <i className="session-tab-current h-2 w-[22px] rounded-t-xs" />
-            <i className="mb-0.5 h-1 w-[22px] rounded-sm bg-active" />
-            <i className="mb-0.5 h-1 w-[22px] rounded-sm bg-active" />
+            <i className="mb-0.5 h-1 w-[22px] rounded-xs bg-active" />
+            <i className="mb-0.5 h-1 w-[22px] rounded-xs bg-active" />
           </span>
         )}
-        <span className={cn('flex flex-1 flex-col gap-1 rounded-md bg-bg p-[5px]', style === 'strip' && 'rounded-tl-none')}>
+        <span className={cn('flex flex-1 flex-col gap-1 rounded-control bg-bg p-[5px]', style === 'strip' && 'rounded-tl-none')}>
           {style === 'inline' && (
             <span className="flex h-[7px] gap-[3px]">
-              <i className="session-tab-current w-5 rounded-sm border border-transparent" />
+              <i className="session-tab-current w-5 rounded-xs border border-transparent" />
               <i className="w-5 rounded-xs bg-active" />
               <i className="w-5 rounded-xs bg-active" />
             </span>
           )}
           {style === 'off' && <span className="flex h-[7px]"><i className="w-11 rounded-xs bg-fg-4" /></span>}
-          <i className="h-[3px] w-[70%] rounded-sm bg-active" />
-          <i className="h-[3px] w-[45%] rounded-sm bg-active" />
+          <i className="h-[3px] w-[70%] rounded-xs bg-active" />
+          <i className="h-[3px] w-[45%] rounded-xs bg-active" />
         </span>
       </span>
     </span>

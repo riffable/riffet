@@ -19,7 +19,7 @@ final class AuxiliaryModelOptions {
 /// `profile · model`, as the server's catalog names a choice; the profile id stands in for a missing name.
 @MainActor func auxiliaryModelName(_ ref: AuxiliaryModelRef?, options: [AuxiliaryModelOption]?, off: String) -> String {
     guard let ref else { return off }
-    let profile = options?.first { $0.backendId == ref.backendId && $0.profileId == ref.profileId && $0.model == ref.model }?.profileName
+    let profile = options?.first { $0.agent == ref.agent && $0.profileId == ref.profileId && $0.model == ref.model }?.profileName
     let name = (profile?.isEmpty == false ? profile : nil) ?? ref.profileId
     return name.isEmpty ? ref.model : "\(name) · \(ref.model)"
 }
@@ -149,7 +149,7 @@ private struct AuxiliaryModelChoice: View {
         var order: [String] = []
         var byName: [String: [AuxiliaryModelOption]] = [:]
         for option in catalog.options ?? [] {
-            let base = option.profileName.isEmpty ? managementBackendName(option.backendId, workbench) : option.profileName
+            let base = option.profileName.isEmpty ? workbench.agentLabel(option.agent) : option.profileName
             let name = option.transport == "cli-process" ? "\(base) (\(String(localized: "CLI · 较慢", bundle: .riffet)))" : base
             if byName[name] == nil { order.append(name) }
             byName[name, default: []].append(option)
@@ -163,8 +163,8 @@ private struct AuxiliaryModelChoice: View {
             ForEach(groups, id: \.name) { group in
                 Section {
                     ForEach(group.options, id: \.self) { option in
-                        SettingsCheckRow(title: option.model, selected: current.map { $0.backendId == option.backendId && $0.profileId == option.profileId && $0.model == option.model } == true) {
-                            pick(AuxiliaryModelRef(backendId: option.backendId, profileId: option.profileId, model: option.model))
+                        SettingsCheckRow(title: option.model, selected: current.map { $0.agent == option.agent && $0.profileId == option.profileId && $0.model == option.model } == true) {
+                            pick(AuxiliaryModelRef.companion.of(agentId: option.agent, profileId: option.profileId, model: option.model))
                         }
                     }
                 } header: {
@@ -180,7 +180,7 @@ private struct AuxiliaryModelChoice: View {
 
     private func pick(_ ref: AuxiliaryModelRef?) {
         guard !saving else { return }
-        if ref == current { dismiss(); return }
+        if ref == current && ref?.agent == current?.agent { dismiss(); return }
         saving = true
         Task {
             defer { saving = false }
@@ -205,9 +205,10 @@ struct TaskBoardSettingsView: View {
 
     var body: some View {
         let saved = workbench.settings?.workItems
-        let backend = workbench.backends.first { $0.backendId == saved?.backendId }
+        let savedAgent = saved?.agent
+        let backend = workbench.backends.first { $0.agent == savedAgent }
         let projectID = workbench.assistantProject?.id ?? workbench.projects.first?.id
-        let agents = workbench.backends.filter { $0.available || $0.backendId == saved?.backendId }
+        let agents = workbench.pickableAgents().filter { $0.available || $0.agent == savedAgent }
         RiffetForm {
             Section {
                 Toggle(String(localized: "新会话作为任务", bundle: .riffet), isOn: Binding(
@@ -216,25 +217,24 @@ struct TaskBoardSettingsView: View {
                 )).tint(palette.primary).disabled(saving)
                 RiffetPickerRow(
                     title: String(localized: "默认 Agent", bundle: .riffet),
-                    options: [.init(id: Self.follow, title: String(localized: "跟随新会话", bundle: .riffet))] + agents.map { .init(id: $0.backendId.name, title: $0.label) },
-                    selection: Binding(get: { saved?.backendId?.name ?? Self.follow }, set: { id in
-                        let next = agents.first { $0.backendId.name == id }?.backendId
-                        save { try await $0.setWorkItemAgent(backendId: next, profileId: nil, model: nil) }
+                    options: [.init(id: Self.follow, title: String(localized: "跟随新会话", bundle: .riffet))] + agents.map { .init(id: $0.agent, title: workbench.agentLabel($0.agent)) },
+                    selection: Binding(get: { savedAgent ?? Self.follow }, set: { id in
+                        guard id != (savedAgent ?? Self.follow) else { return }
+                        save { try await $0.setWorkItemAgentId(agentId: id == Self.follow ? nil : id, profileId: nil, model: nil) }
                     })
                 ).disabled(saving)
-                if let saved, let backend, let backendId = saved.backendId, let projectID {
+                if let saved, let backend, let savedAgent, let projectID {
                     NavigationLink {
-                        NewTaskModelPicker(workbench: workbench, backend: backendId, projectID: projectID, profiles: backend.profiles,
+                        NewTaskModelPicker(workbench: workbench, agent: savedAgent, projectID: projectID, profiles: backend.profiles,
                                            selectedProfileID: saved.profileId, selection: saved.model) { _, profileID, model in
-                            save { try await $0.setWorkItemAgent(backendId: backendId, profileId: profileID, model: model) }
+                            save { try await $0.setWorkItemAgentId(agentId: savedAgent, profileId: profileID, model: model) }
                         }
                     } label: {
                         SettingsRowLabel(title: String(localized: "默认模型", bundle: .riffet), value: saved.model?.isEmpty == false ? saved.model : String(localized: "自动", bundle: .riffet))
                     }
                     .disabled(saving)
-                } else {
-                    SettingsRowLabel(title: String(localized: "默认模型", bundle: .riffet), value: String(localized: "跟随新会话", bundle: .riffet))
                 }
+                // Following the composer, the composer's model is used too: no row for a value that cannot be set.
             }
             RiffetNotice.section(.error, error)
         }
@@ -254,8 +254,7 @@ struct TaskBoardSettingsView: View {
     }
 }
 
-/// 个人助理 (docs/ASSISTANT.md §7.6): its model, what it does in the background, which spends the owner's tokens while
-/// they are away, and how it starts tasks. Saved at once, on the server, for every device.
+/// 团队: the capability packs every member shares and the delegations members follow.
 struct AssistantSettingsView: View {
     let workbench: Workbench
     @State private var setup = AssistantSetup()
@@ -265,40 +264,9 @@ struct AssistantSettingsView: View {
     @State private var removing: AssistantPack?
     @Environment(\.palette) private var palette
 
-    private static let dailyRuns: [Int32] = [10, 30, 100]
-
     var body: some View {
-        let assistant = workbench.settings?.assistant
-        // The assistant's own agent; its model comes from every provider of that agent, as the composer lists them.
-        let choice = AssistantKt.assistantChoice(saved: assistant, backends: workbench.backends)
-        let backend = workbench.backends.first { $0.backendId == choice?.backendId }
-        let projectID = workbench.assistantProject?.id
-        let daily = assistant?.dailyRuns?.int32Value ?? Int32(BudgetsKt.ASSISTANT_BUDGET_DAILY_RUNS)
-        let dailyChoices = (Self.dailyRuns.contains(daily) ? Self.dailyRuns : (Self.dailyRuns + [daily]).sorted())
         let active = setup.delegations?.filter { $0.state == "active" }.count
         RiffetForm {
-            Section {
-                if let choice, let backend, let projectID {
-                    NavigationLink {
-                        NewTaskModelPicker(workbench: workbench, backend: choice.backendId, projectID: projectID, profiles: backend.profiles,
-                                           selectedProfileID: choice.profileId, selection: choice.model) { _, profileID, model in
-                            save { try await $0.rememberAssistant(backendId: choice.backendId, profileId: profileID, model: model) }
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(String(localized: "模型", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg)
-                                Text(backend.label).riffetFont(.caption).foregroundStyle(palette.fg3)
-                            }
-                            Spacer(minLength: 8)
-                            if let model = choice.model, !model.isEmpty { Text(model).riffetFont(.body).foregroundStyle(palette.fg3).lineLimit(1) }
-                        }
-                    }
-                    .disabled(saving)
-                } else {
-                    SettingsRowLabel(title: String(localized: "模型", bundle: .riffet))
-                }
-            }
             if !setup.packs.isEmpty {
                 Section {
                     ForEach(setup.packs, id: \.id) { pack in
@@ -315,43 +283,9 @@ struct AssistantSettingsView: View {
                 }
             }
             Section {
-                Toggle(isOn: Binding(get: { assistant?.supervision?.boolValue == true }, set: { on in save { try await $0.setAssistantSupervision(on: on) } })) {
-                    describedLabel(String(localized: "跟进任务", bundle: .riffet), spent("supervise") ?? String(localized: "任务的会话停下、你不在时，核对交付或推动它", bundle: .riffet))
-                }.tint(palette.primary).disabled(saving)
-                Toggle(isOn: Binding(get: { assistant?.consolidation?.boolValue != false }, set: { on in save { try await $0.setAssistantConsolidation(on: on) } })) {
-                    describedLabel(String(localized: "记忆整理", bundle: .riffet), spent("consolidate") ?? String(localized: "每晚，以及主对话压缩前", bundle: .riffet))
-                }.tint(palette.primary).disabled(saving)
                 NavigationLink { AssistantDelegationsView(workbench: workbench, setup: setup) } label: {
                     SettingsRowLabel(title: String(localized: "委托", bundle: .riffet), value: spent("delegation") ?? active.map { String(localized: "\($0) 项进行中", bundle: .riffet) })
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    RiffetPickerRow(title: String(localized: "24 小时内最多", bundle: .riffet), options: dailyChoices.map {
-                        .init(id: $0, title: String(localized: "\(Int($0)) 次运行", bundle: .riffet))
-                    }, selection: Binding(get: { daily }, set: { value in save { try await $0.setAssistantDailyRuns(count: value) } }))
-                    .disabled(saving)
-                    if let usage {
-                        Text(usage.waiting > 0
-                             ? String(localized: "已开始 \(Int(usage.started)) 次，\(Int(usage.waiting)) 次在等", bundle: .riffet)
-                             : String(localized: "已开始 \(Int(usage.started)) 次", bundle: .riffet))
-                            .riffetFont(.caption).foregroundStyle(palette.fg3)
-                    }
-                }
-            } header: {
-                RiffetSectionTitle(String(localized: "后台运行", bundle: .riffet))
-            } footer: {
-                Text(String(localized: "用个人助理的模型，按用量计费", bundle: .riffet))
-            }
-            Section {
-                Picker(String(localized: "开始任务前", bundle: .riffet), selection: Binding(
-                    get: { assistant?.dispatch == "all" ? "all" : "edits" },
-                    set: { value in save { try await $0.setAssistantDispatch(value: value) } }
-                )) {
-                    Text(String(localized: "改代码的先问我", bundle: .riffet)).tag("edits")
-                    Text(String(localized: "都先问我", bundle: .riffet)).tag("all")
-                }
-                .pickerStyle(.menu).tint(palette.fg3).disabled(saving)
-            } header: {
-                RiffetSectionTitle(String(localized: "任务", bundle: .riffet))
             }
             RiffetNotice.section(.error, error)
         }
@@ -362,7 +296,7 @@ struct AssistantSettingsView: View {
                 removing = nil
             }
         } message: { Text(String(localized: "它的文件夹会删除，可以从个人助理目录的提交历史找回", bundle: .riffet)) }
-        .navigationTitle(String(localized: "个人助理", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(String(localized: "团队", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .task { await setup.refresh(workbench.api) }
         .task { await loadUsage() }
     }
@@ -370,7 +304,8 @@ struct AssistantSettingsView: View {
     private func describedLabel(_ title: String, _ detail: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).riffetFont(.body).foregroundStyle(palette.fg)
-            if let detail, !detail.isEmpty { Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3) }
+            // A switch's note is one line (mobile.md §2.4).
+            if let detail, !detail.isEmpty { Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
         }
     }
 
@@ -394,18 +329,5 @@ struct AssistantSettingsView: View {
     private func loadUsage() async {
         guard let api = workbench.api else { return }
         if let value = try? await api.assistantRunUsage() { usage = value }
-    }
-
-    private func save(_ write: @escaping (RiffetApi) async throws -> AppSettings) {
-        guard !saving, let api = workbench.api else { return }
-        saving = true
-        Task {
-            defer { saving = false }
-            do {
-                workbench.store.applySavedSettings(settings: try await write(api))
-                error = nil
-                await loadUsage()
-            } catch is CancellationError {} catch { self.error = error.riffetMessage }
-        }
     }
 }

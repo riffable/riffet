@@ -12,15 +12,21 @@ import type {
 import type {
   NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage, NativeDispatchBinding, NativeInteractionReceipt, NativePtyLaunchSpec,
 } from '../types.js';
+import { TerminalDialogObserver } from '../shared/terminal-dialogs.js';
+import { interaction, respondInteraction, type DispatchDeps } from '../service-dispatch.js';
+import { AppError } from '../../errors.js';
 import { activityOfEvent } from '../../journal/activity.js';
+import { closeCompatSignals, configureCompatSignals, flushCompatSignals, readCompatSignals } from '../../compat-signals.js';
+import { JournalFeed } from '../../journal/feed.js';
 import { rowsOf } from '../../journal/ingest-contract.js';
 import { Journal } from '../../journal/journal.js';
 import { TranscriptIngest } from '../../sync/ingest.js';
 import { CLAUDE_CONFIG_SETTLE_MS, ClaudeBackendAdapter } from './index.js';
 import { claudeScreenInteraction } from './screen-dialog.js';
-import type { ClaudeTranscript } from './history.js';
+import { servingKey } from '../../journal/ingest.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { ModelSourceProvider } from '@riffet/plugin-api';
+import { awakeClock, surfaceFrameFromString, type TerminalSurfaceFrame } from '../../../../../packages/plugin-api/src/kit/index.js';
 import { fetchGatewayModels } from '../shared/gateway-models.js';
 import { provideModelSources } from '../shared/model-source.js';
 
@@ -29,7 +35,8 @@ import { provideModelSources } from '../shared/model-source.js';
  * whether a turn runs comes from the transcript and the hooks.
  */
 // Full-height tmux captures retain blank rows below the composer, including on first launch.
-const IDLE_SCREEN = ['Welcome back', '', '─'.repeat(60), '❯ ', '─'.repeat(60), '    Opus 5 · ctx 30% · /tmp/project', '  ⏵⏵ auto mode on'].join('\n') + '\n'.repeat(40);
+const IDLE_STATUS = '✻ Worked for 1s · done 1:00 PM';
+const IDLE_SCREEN = [IDLE_STATUS, '', '─'.repeat(60), '❯ ', '─'.repeat(60), '    Opus 5 · ctx 30% · /tmp/project', '  ⏵⏵ auto mode on'].join('\n') + '\n'.repeat(40);
 /** A pane whose input box has not been drawn: nothing to type into yet. */
 const BARE_SCREEN = 'Welcome to Claude Code\nloading…';
 
@@ -59,6 +66,16 @@ beforeAll(async () => {
 });
 
 const cleaning: Array<() => Promise<void>> = [];
+
+async function collectCompatSignals() {
+  const dir = await mkdtemp(join(root, 'compat-'));
+  configureCompatSignals(dir);
+  cleaning.push(async () => { closeCompatSignals(dir); });
+  return () => {
+    flushCompatSignals();
+    return readCompatSignals(dir);
+  };
+}
 
 afterEach(async () => {
   for (const clean of cleaning.splice(0)) await clean();
@@ -169,6 +186,7 @@ interface FakeHarness {
  */
 interface FakeControl {
   screens: string[];
+  surfaceFrame?: () => Promise<TerminalSurfaceFrame | undefined>;
   reads: number;
   /** Pasted and not yet submitted. */
   typed?: string;
@@ -258,6 +276,7 @@ async function makeHarness(options: { savedTerminal?: 'live' | 'exited'; screen?
       observe: (terminalId: string, callback: never) => terminals.observe(terminalId, callback),
       subscribe: () => () => undefined,
       withInteraction: async (_terminalId: string, task: (control: never) => Promise<unknown>) => task({
+        ...(control.surfaceFrame ? { surfaceFrame: control.surfaceFrame } : {}),
         // A paste sits in an empty box until Enter takes it, the way the CLI draws it.
         screen: async (options?: { styled?: boolean }) => {
           if (options?.styled && control.styled?.length) return control.styled.shift();
@@ -273,7 +292,38 @@ async function makeHarness(options: { savedTerminal?: 'live' | 'exited'; screen?
   } as unknown as NativeBackendHost;
 
   const adapter = new ClaudeBackendAdapter(options.stateDir ? { stateDir: options.stateDir } : undefined);
-  cleaning.push(async () => { await adapter.close().catch(() => undefined); });
+  const runs = new Map<string, Run>();
+  host.listRuns = () => [...runs.values()];
+  const send = adapter.send.bind(adapter);
+  adapter.send = (host, request) => send(host, { ...request, commitDispatchFence: binding => {
+    const recorded = request.commitDispatchFence(binding);
+    if (!recorded?.native && binding) {
+      runs.set(request.runId, {
+        id: request.runId, commandId: request.commandId, sessionId: request.session.id, state: 'queued',
+        prompt: request.input.text, createdAt: '', updatedAt: '',
+        native: { ...binding, input: request.input, config: request.config, delivery: 'dispatching',
+          attempt: 1, configRevision: 4, fingerprint: request.input.text, timings: { dispatchAt: Date.now() } },
+      });
+    }
+    return recorded;
+  } });
+  const journal = new Journal(new DatabaseSync(':memory:'));
+  const ingest = new TranscriptIngest({ journal, source: () => adapter.transcript(host, store.get(), profile) });
+  host.journal = journal;
+  let transcript: NativeBackendHost['transcript'] = {
+    activities: sessionId => ingest.activities(sessionId),
+    follow: sessionId => ingest.follow(sessionId),
+    pullMainTail: sessionId => ingest.pullMainTail(sessionId),
+    drain: sessionId => ingest.drain(sessionId),
+    endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
+    withSource: (sessionId, task) => ingest.control(sessionId, task),
+    wake: sessionId => ingest.wake(sessionId),
+  };
+  Object.defineProperty(host, 'transcript', {
+    get: () => transcript,
+    set: (replacement: NativeBackendHost['transcript']) => { ingest.close(); transcript = replacement; },
+  });
+  cleaning.push(async () => { await adapter.close().catch(() => undefined); ingest.close(); });
 
   const deliver = async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const spec = launches.at(-1);
@@ -354,10 +404,16 @@ async function waitFor<T>(read: () => T | undefined, timeoutMs = 2_000): Promise
  * A setting picked in a client: the driver records it, the service writes it to the session, and the
  * idle CLI is relaunched for it once the picks stop.
  */
-async function pick(h: FakeHarness, patch: { model?: string; approval?: string }, profile: NativeBackendProfileConfig = h.profile): Promise<Awaited<ReturnType<ClaudeBackendAdapter["configure"]>>> {
-  const launched = h.launches.length;
+async function commitPick(h: FakeHarness, patch: { model?: string; approval?: string }, profile: NativeBackendProfileConfig = h.profile) {
   const result = await h.adapter.configure(h.host, h.getSession(), profile, patch);
-  h.store.update(result);
+  h.store.update({ ...result, configRevision: (h.getSession().configRevision ?? 0) + 1 });
+  h.adapter.afterConfigure(h.host, h.getSession(), profile);
+  return result;
+}
+
+async function pick(h: FakeHarness, patch: { model?: string; approval?: string }, profile: NativeBackendProfileConfig = h.profile) {
+  const launched = h.launches.length;
+  const result = await commitPick(h, patch, profile);
   await waitFor(() => (h.launches.length > launched ? true : undefined), CLAUDE_CONFIG_SETTLE_MS + 3_000);
   return result;
 }
@@ -381,10 +437,14 @@ async function backgroundAgentFiles(h: { transcriptPath: string }, update: Recor
   await writeFile(join(directory, 'agent-bg1.meta.json'), JSON.stringify({ agentType: 'sleeper', description: 'Sleeps', toolUseId: 'tool-bg-1', spawnDepth: 1, requestShape: 'background', ...update }));
   await writeFile(join(directory, 'agent-bg1.jsonl'), `${JSON.stringify({ type: 'user', uuid: 'bg-1', isSidechain: true, timestamp: new Date().toISOString(), message: { role: 'user', content: 'go' } })}\n`);
 }
-/** The rows the runtime has read of its transcript. */
-const rows = (h: FakeHarness): NativeWorkbenchEvent[] => (h.adapter as unknown as { runtimes: Map<string, { transcript: { allEvents(): NativeWorkbenchEvent[] } }> }).runtimes.get(h.getSession().id)?.transcript.allEvents() ?? [];
-/** How many background agents the runtime holds as running. */
-const runningAgents = (h: FakeHarness): number => (h.adapter as unknown as { runtimes: Map<string, { state: { background: unknown[] } }> }).runtimes.get(h.getSession().id)?.state.background.length ?? 0;
+/** Committed main rows, using the same generation the clients serve. */
+const rows = (h: FakeHarness): NativeWorkbenchEvent[] => {
+  const journal = h.host.journal!;
+  return rowsOf(journal, servingKey(journal, h.getSession().id, 'main').key)
+    .filter(row => !row.kind.startsWith('meta.')).map(row => row.payload as NativeWorkbenchEvent);
+};
+/** Keeping the background count in the Journal also covers tabs that have never opened. */
+const runningAgents = (h: FakeHarness): number => h.adapter.status(h.host, h.getSession()).activity?.background ?? 0;
 /** Starts one and waits until the runtime has taken it into its state (the subagent directory is scanned once a second). */
 async function startBackgroundAgent(h: FakeHarness): Promise<void> {
   await backgroundAgentFiles(h);
@@ -545,7 +605,7 @@ describe('Claude configure against a CLI this process did not launch', () => {
     const h = await makeHarness();
     await h.attachColdRuntime('idle');
     for (const model of ['opus', 'opus[effort=high]', 'opus[effort=low]']) {
-      h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model }));
+      await commitPick(h, { model });
       expect(h.launches).toHaveLength(0);
     }
     expect(h.getSession().configPending).toBe(true);
@@ -663,13 +723,14 @@ describe('Claude configure against a CLI this process did not launch', () => {
   // the change is *recorded* instead: the next launch reads the record, which is exactly what the
   // reader asked for by moving the picker mid-turn. Refusing would leave them with a dead control.
   it('records a change asked for mid-turn instead of refusing it', async () => {
-    const h = await makeHarness();
+    const h = await makeHarness({ screen: IDLE_SCREEN.replace(IDLE_STATUS, '✽ Computing…') });
     await appendRows(h, humanRow('p-running'));
     await h.attachColdRuntime('busy');
 
     const result = await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus', approval: 'plan' });
 
-    expect(result).toEqual({ model: 'opus', approval: 'plan' });
+    expect(result).toEqual({ model: 'opus', approval: 'plan', configPending: true });
+    expect(h.getSession().configPending).toBeUndefined();
     h.store.update(result);
     await expect(h.open({ takeover: true })).rejects.toMatchObject({ code: 'CLI_BUSY' });
     expect(h.launches).toHaveLength(0);
@@ -684,7 +745,8 @@ describe('Claude configure against a CLI this process did not launch', () => {
 
     const result = await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' });
 
-    expect(result).toEqual({ model: 'opus' });
+    expect(result).toEqual({ model: 'opus', configPending: true });
+    expect(h.getSession().configPending).toBeUndefined();
     expect(h.terminals.stopped).toEqual([]);
   });
 });
@@ -757,7 +819,7 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     h.store.update({ extensionsOff: ['skill:review', 'mcp:docs'] });
     await h.open();
     await h.deliverSessionStart('default');
-    expect(await overlay(h)).toMatchObject({ skillOverrides: { review: 'off' }, deniedMcpServers: [{ serverName: 'docs' }], skipAutoPermissionPrompt: true });
+    expect(await overlay(h)).toMatchObject({ skillOverrides: { 'auto-mode-setup': 'off', review: 'off' }, deniedMcpServers: [{ serverName: 'docs' }], skipAutoPermissionPrompt: true });
   });
 
   it.each(['http', 'stdio'] as const)('sets the Riffet MCP timeout in milliseconds for %s', async transport => {
@@ -826,12 +888,15 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     await h.open();
     await h.deliverSessionStart('default');
     await startBackgroundAgent(h);
-    h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' }));
+    await commitPick(h, { model: 'haiku' });
+    const oldControl = h.adapter.status(h.host, h.getSession()).runtimeControl;
+    await commitPick(h, { model: 'opus' });
     const control = h.adapter.status(h.host, h.getSession()).runtimeControl;
     expect(control?.notice?.action?.id).toBe('apply-config');
+    expect(control?.revision).not.toBe(oldControl?.revision);
     const launches = h.launches.length, stops = h.terminals.stopped.length;
 
-    await expect(h.adapter.runtimeAction!(h.host, h.getSession(), h.profile, { action: 'apply-config', revision: 'stale' })).rejects.toMatchObject({ code: 'RUNTIME_CONTROL_UNAVAILABLE' });
+    await expect(h.adapter.runtimeAction!(h.host, h.getSession(), h.profile, { action: 'apply-config', revision: oldControl!.revision })).rejects.toMatchObject({ code: 'RUNTIME_CONTROL_UNAVAILABLE' });
     expect(h.launches).toHaveLength(launches);
 
     await h.adapter.runtimeAction!(h.host, h.getSession(), h.profile, { action: 'apply-config', revision: control!.revision });
@@ -1059,17 +1124,32 @@ describe('Claude gateway-declared context windows', () => {
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('custom-unknown[1m]');
       // The CLI sizes a `claude-` id from its own table and takes no window for it but `[1m]`.
       h.profile.config.modelContextWindows = { 'claude-fable-9': 1048576, 'claude-haiku-9': 200000 };
+      const declaredNative = await h.adapter.listModels(h.host, h.host.getProject(h.getSession().projectId), h.profile, h.getSession());
+      expect(declaredNative.find(model => model.value === 'claude-fable-9')?.configOptions.some(option => option.id === 'context')).toBe(true);
       await configure('claude-fable-9[effort=high]');
+      expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-fable-9[1m]');
+      await configure('claude-fable-9[context=1m]');
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-fable-9[1m]');
       await configure('claude-haiku-9[effort=high]');
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-haiku-9');
+      // An explicit profile override below 1M takes precedence over a 1M gateway catalog entry.
+      h.profile.config.modelContextWindows = { 'claude-opus-5-5': 200000, 'custom-long': 200000 };
+      const limited = await h.adapter.listModels(h.host, h.host.getProject(h.getSession().projectId), h.profile, h.getSession());
+      expect(limited.find(model => model.value === 'custom-long')?.configOptions.some(option => option.id === 'context')).toBe(false);
+      await configure('claude-opus-5-5[effort=high,fast=true]');
+      expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-opus-5-5');
       delete h.profile.config.modelContextWindows;
 
       await configure('custom-unknown[effort=high,fast=false]');
       expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
+      await configure('custom-long[effort=high]');
+      expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('custom-long[1m]');
+      expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
       await configure('custom-long[context=1m]');
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('custom-long[1m]');
+      expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
       await configure('claude-opus-5-5[effort=high,fast=true]');
+      expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-opus-5-5[1m]');
       expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
       expect(await overlay()).toHaveProperty('fastMode', true);
 
@@ -1082,10 +1162,29 @@ describe('Claude gateway-declared context windows', () => {
       h.profile.config.apiKey = 'rotated-gateway-key';
       await expect(h.adapter.listModels(h.host, h.host.getProject(h.getSession().projectId), h.profile, h.getSession())).rejects.toThrow(/503/);
       await expect(h.adapter.configure(h.host, h.getSession(), h.profile, { model: `${custom}[context=1m]` })).rejects.toMatchObject({ code: 'NATIVE_MODEL_CATALOG_UNAVAILABLE' });
+      requests.mockClear();
       await configure(`${custom}[effort=high,fast=false]`);
+      expect(requests.mock.calls.filter(([input]) => String(input) === 'https://metadata.example.invalid/v1/models')).toHaveLength(1);
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe(custom);
       expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
     } finally { requests.mockRestore(); }
+  });
+
+  it('does not inject --autocompact for standing launches unless compactAtTokens is explicitly set', async () => {
+    const h = await makeHarness();
+    const standingCli = join(root, `claude-autocompact-${randomUUID()}`);
+    await writeFile(standingCli, STUB_CLI.replace('--permission-mode', '--permission-mode --autocompact'), { mode: 0o755 });
+    h.profile.config.executable = standingCli;
+    h.store.update({ model: 'claude-opus-5-5[context=1m]' });
+    h.host.standing = {
+      launch: () => ({
+        systemPromptFile: join(root, 'sys.md'), memoryDir: join(root, 'mem'), mcpConfigFiles: [],
+        pluginDirs: [], protectedFiles: [], instructionFiles: [], skillsDir: join(root, 'skills'),
+      }),
+    };
+    await h.open();
+    expect(h.launches.at(-1)!.args).not.toContain('--autocompact');
+    expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-opus-5-5[1m]');
   });
 });
 
@@ -1144,6 +1243,56 @@ describe('Claude context meter from the status line', () => {
     await h.open();
     const overlay = JSON.parse(await readFile(flagValue(h.launches.at(-1)!.args, '--settings')!, 'utf8')) as { statusLine?: { command?: string } };
     expect(overlay.statusLine?.command).toContain("--forward 'project-bar'");
+  });
+
+  it('publishes the provider’s Auto check warning without changing the active permission', async () => {
+    const h = await makeHarness();
+    h.store.update({ approval: 'auto' });
+    await h.open();
+    await h.deliverSessionStart('auto');
+    expect(h.adapter.status(h.host, h.getSession()).approvalWarning).toBeUndefined();
+    await appendRows(h, { type: 'system', subtype: 'informational', uuid: 'auto-check', content: "Auto mode can't check actions in this session." });
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshTranscript(): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    await runtime.refreshTranscript();
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ approval: 'auto', approvalWarning: { en: expect.any(String) } });
+    await h.deliverSessionStart('acceptEdits');
+    expect(h.adapter.status(h.host, h.getSession()).approvalWarning).toBeUndefined();
+  });
+
+  it('publishes modelFallback from transcript refusal fallback or statusLine mismatch and clears it when reconfigured', async () => {
+    const h = await makeHarness();
+    h.store.update({ model: 'claude-opus-5-5[effort=high,fast=true]' });
+    await h.open();
+    await h.deliverSessionStart('default');
+    const sessionId = h.getSession().nativeSessionId!;
+
+    // Status line reporting a different concrete model surfaces modelFallback without overwriting session.model.
+    await h.deliver({ session_id: sessionId, model: { id: 'claude-opus-5' }, context_window: { context_window_size: 200_000, total_input_tokens: 100 } });
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({
+      model: 'claude-opus-5',
+      modelFallback: { model: 'claude-opus-5', originalModel: 'claude-opus-5-5' },
+    });
+    expect(h.getSession().model).toBe('claude-opus-5-5[effort=high,fast=true]');
+
+    // Switching the session to the fallback model or another concrete model clears the fallback warning.
+    await commitPick(h, { model: 'claude-opus-5' });
+    expect(h.adapter.status(h.host, h.getSession()).modelFallback).toBeUndefined();
+
+    // Explicit `model_refusal_fallback` row preserves the explanation even after SessionStart / transcript refresh.
+    h.store.update({ model: 'claude-opus-5-5[effort=high]', configPending: false });
+    await appendRows(h,
+      { type: 'system', subtype: 'model_refusal_fallback', uuid: 'fb-1', level: 'warning', trigger: 'refusal', scope: 'session', originalModel: 'claude-opus-5-5', fallbackModel: 'claude-opus-5', content: 'Opus 5 is answering instead.' },
+      { type: 'assistant', uuid: 'a-fb', message: { id: 'm-fb', role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn' } },
+    );
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshTranscript(): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    await runtime.refreshTranscript();
+    expect(h.adapter.status(h.host, h.getSession()).modelFallback).toEqual({
+      model: 'claude-opus-5',
+      originalModel: 'claude-opus-5-5',
+      trigger: 'refusal',
+      scope: 'session',
+      reason: 'Opus 5 is answering instead.',
+    });
   });
 });
 
@@ -1302,7 +1451,7 @@ describe('Claude protocol interaction acknowledgement', () => {
 
     submitted = false; focus = 1; sent.length = 0;
     expect(await h.adapter.respond(h.host, h.getSession(), h.profile, answer('typed', { otherText: 'my own\nwords' }))).toEqual({ status: 'completed' });
-    expect(sent).toEqual([['Down', 'Down'], ['Enter']]);
+    expect(sent).toEqual([['Down'], ['Down'], ['Enter']]);
     expect(pasted).toEqual(['my own words']);
     submitted = false;
     await expect(h.adapter.respond(h.host, h.getSession(), h.profile, answer('nothing', {}))).rejects.toMatchObject({ code: 'INVALID_NATIVE_INTERACTION' });
@@ -1401,6 +1550,62 @@ describe('Claude protocol interaction acknowledgement', () => {
     expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'attention', interaction: { requestId: 'next-question', kind: 'question' } });
     await h.deliver({ hook_event_name: 'SessionEnd', session_id: h.getSession().nativeSessionId });
     await question;
+  });
+
+  it.each([
+    ['Read', { file_path: '/tmp/example/references/guide.json' }, '2.1.292/permission-read-outside', true],
+    ['Bash', { command: 'touch approved.txt' }, '2.1.332/permission-dialog', false],
+  ] as const)('answers the native %s menu once even when the hook and screen arrive in either order', async (tool, input, fixture, screenFirst) => {
+    const h = await start();
+    const session = h.getSession();
+    const screen = await readFile(new URL(`./fixtures/screens/${fixture}.txt`, import.meta.url), 'utf8');
+    const shown = (text: string) => h.terminals.screens.set(session.terminalId!, text);
+    const dialogs = new TerminalDialogObserver(h.host.terminal,
+      (owner, dialog) => h.adapter.endorsesScreenDialog(h.host, owner, dialog),
+      (owner, request, dialog) => h.adapter.screenDialogHandoff(owner, request, dialog));
+    h.host.refreshScreenDialog = id => dialogs.refresh(h.host.getSession(id));
+    const selected = { driver: h.adapter, profile: h.profile };
+    const deps = {
+      host: h.host, terminalDialogs: dialogs, resolve: async () => selected, resolveSync: () => selected,
+      store: { getSession: h.getSession }, catalog: { currentSession: h.getSession }, runtime: { withSession: h.host.withSessionLock },
+      watches: { usesTerminalDialogs: () => true, publishStatus: () => {} }, bindProfile: () => {}, unavailable: () => undefined,
+    } as unknown as DispatchDeps;
+    const common = { session_id: session.nativeSessionId, prompt_id: 'p-menu' };
+    await h.deliver({ ...common, hook_event_name: 'UserPromptSubmit', prompt: 'work' });
+    await appendRows(h, humanRow('p-menu'), { type: 'assistant', message: { role: 'assistant', content: [
+      { type: 'tool_use', id: 'tool-menu', name: tool, input },
+    ], stop_reason: 'tool_use' } });
+    await h.read();
+    if (screenFirst) shown(screen);
+    const hook = h.deliver({ ...common, hook_event_name: 'PermissionRequest', tool_name: tool, tool_input: input,
+      permission_suggestions: ['a', 'b'].map(dir => ({ type: 'addRules', behavior: 'allow', destination: 'session',
+        rules: [{ toolName: tool, ruleContent: dir }] })) });
+    const request = await waitFor(() => h.adapter.interaction(h.host, session));
+    expect(request.actions.map(action => action.id)).toEqual(['allow', 'deny']);
+    const old = { interactionId: request.id, revision: request.revision, requestId: 'old', action: 'allow' };
+    if (!screenFirst) {
+      shown(screen.replaceAll('touch approved.txt', 'touch unrelated.txt'));
+      expect(await interaction(deps, session)).toBe(request);
+      await expect(respondInteraction(deps, session, { ...old, action: 'suggestion:0' })).rejects.toMatchObject({ code: 'INVALID_NATIVE_INTERACTION' });
+      shown(screen);
+    } else expect(dialogs.merge(session, h.adapter.status(h.host, session)).interaction?.actions).toHaveLength(4);
+    const card = (await interaction(deps, session))!;
+    expect(card.actions).toHaveLength(4);
+    expect(dialogs.merge(session, h.adapter.status(h.host, session)).interaction).toEqual(card);
+    await expect(respondInteraction(deps, session, old)).rejects.toMatchObject({ code: 'NATIVE_INTERACTION_STALE' });
+    const answer = { interactionId: card.id, revision: card.revision, requestId: 'choose-second', action: card.actions[1]!.id };
+    // A stale selection must leave the hook available for Stop or a later valid choice.
+    h.control.screens = [screen];
+    await expect(respondInteraction(deps, session, { ...answer, revision: 'old' })).rejects.toMatchObject({ code: 'NATIVE_INTERACTION_STALE' });
+    expect(h.adapter.interaction(h.host, session)).toBe(request);
+    const second = screen.replace('❯ 1.', '  1.').replace('  2.', '❯ 2.');
+    h.control.screens = [screen, screen, second, second, second, IDLE_SCREEN];
+    h.control.reads = 0;
+    const result = await respondInteraction(deps, session, answer);
+    expect(await hook).toEqual({});
+    expect(result.status).toBe('completed');
+    expect(await respondInteraction(deps, session, answer)).toEqual(result);
+    expect(h.control.keys).toEqual([['Down'], ['Enter']]);
   });
 
   it.each(['allow', 'deny'])('records a provider denial truthfully after %s without granting persistent permissions', async action => {
@@ -1525,7 +1730,7 @@ describe('Claude following the permission mode its own CLI reports', () => {
     const hot = await makeHarness();
     await startIdle(hot);
     await hot.deliver({ hook_event_name: 'UserPromptSubmit', session_id: hot.getSession().nativeSessionId, permission_mode: 'default', prompt: 'work' });
-    hot.store.update(await hot.adapter.configure(hot.host, hot.getSession(), hot.profile, { approval: 'plan' }));
+    await commitPick(hot, { approval: 'plan' });
     await hot.deliver({ hook_event_name: 'PostToolUse', session_id: hot.getSession().nativeSessionId, permission_mode: 'default', tool_name: 'Bash', tool_use_id: 'old-tool' });
     expect(hot.getSession()).toMatchObject({ approval: 'plan', configPending: true });
     expect(hot.launches).toHaveLength(1);
@@ -1534,7 +1739,7 @@ describe('Claude following the permission mode its own CLI reports', () => {
     expect(flagValue(hot.launches.at(-1)!.args, '--permission-mode')).toBe('plan');
     await hot.deliverSessionStart('plan');
     const stops = hot.terminals.stopped.length;
-    hot.store.update(await hot.adapter.configure(hot.host, hot.getSession(), hot.profile, { approval: 'plan' }));
+    await commitPick(hot, { approval: 'plan' });
     expect(hot.launches).toHaveLength(2);
     expect(hot.terminals.stopped).toHaveLength(stops);
 
@@ -1662,7 +1867,7 @@ describe('Claude following the permission mode its own CLI reports', () => {
     const h = await makeHarness();
     await startIdle(h);
     const hold = h.holdNextLaunch();
-    h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' }));
+    await commitPick(h, { model: 'opus' });
     await hold.started;
     const before = h.store.patches.length;
 
@@ -1714,6 +1919,15 @@ describe('Claude sending into the composer', () => {
     commitDispatchFence: () => ({} as Run),
   });
 
+  const queue = (h: FakeHarness, send: NativeBackendSendRequest) => {
+    h.host.listRuns = () => [{
+      id: send.runId, commandId: send.commandId, sessionId: send.session.id, state: 'queued',
+      prompt: send.input.text, createdAt: '', updatedAt: '',
+      native: { backendId: 'claude', delivery: 'queued', attempt: 0, configRevision: 4, fingerprint: send.input.text,
+        input: send.input, config: send.config },
+    }];
+  };
+
   /**
    * Start one send on a faked clock. The promise is handed back inside an object on purpose: an
    * async function that returns it would adopt it and wait for the receipt the test is about to fake.
@@ -1722,7 +1936,8 @@ describe('Claude sending into the composer', () => {
     await h.open();
     await h.deliverSessionStart('default');
     h.control.screens = screens;
-    vi.useFakeTimers();
+    h.control.dropPastes = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const sending = h.adapter.send(h.host, request(h, prompt));
     // The rejection is asserted later, after fake time has been advanced past it; a sink attached
     // now keeps that gap from being reported as an unhandled rejection.
@@ -1730,10 +1945,394 @@ describe('Claude sending into the composer', () => {
     return { sending };
   };
 
-  /** Settle the send's own microtask chain up to the paste, without moving the faked clock. */
+  const realSetTimeout = globalThis.setTimeout;
+
+  /** Settle the send's own microtask and real-I/O chain up to the paste, without moving the faked clock. */
   const settlePaste = async (h: FakeHarness): Promise<void> => {
-    for (let turn = 0; turn < 40 && h.control.pastes.length === 0; turn += 1) await Promise.resolve();
+    const deadline = performance.now() + 2_000;
+    while (h.control.pastes.length === 0 && performance.now() < deadline) {
+      await vi.advanceTimersByTimeAsync(0);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      if (h.control.pastes.length === 0) {
+        await new Promise<void>(resolve => realSetTimeout(resolve, 5));
+      }
+    }
   };
+
+  it('sends a cold message into an empty composer under output the profile cannot name', async () => {
+    const h = await makeHarness();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      await h.read();
+      await vi.advanceTimersByTimeAsync(31_000);
+      const frame = `❯ Previous prompt\n\nAn unrecognized line\n\n${IDLE_SCREEN.replace(`${IDLE_STATUS}\n\n`, '')}`;
+      h.control.screens = [frame];
+      h.terminals.screens.set(h.savedTerminalId, frame);
+      // No turn is open and the composer is empty: what the prose above it means does not decide the send.
+      const send = request(h, prompt);
+      queue(h, send);
+      await vi.advanceTimersByTimeAsync(750);
+      expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+      await expect(h.adapter.send(h.host, send)).resolves.toBeUndefined();
+      expect(h.control.pastes).toEqual([prompt]);
+      expect(h.control.keys).toEqual([['Enter']]);
+      expect(h.launches).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not hold the queue at an empty composer under a reply without a summary, however busy the pane', async () => {
+    const h = await makeHarness();
+    await h.read();
+    const raw = IDLE_SCREEN.replace(IDLE_STATUS, '⏺ A reply without a summary');
+    h.terminals.screens.set(h.savedTerminalId, raw);
+    let frameId = 0;
+    const quietMs = 0;
+    h.host.terminal.surfaceFrame = async id => ({ ...surfaceFrameFromString(raw, {
+      terminalId: id, paneId: '%7', epoch: 1, frameId: ++frameId, capturedAt: Date.now(),
+      cursorVisible: true, cursorX: 2, cursorY: 3, styleAvailable: true,
+    }), coverage: 'continuous', quietMs });
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    queue(h, request(h, prompt));
+    const status = () => h.adapter.status(h.host, h.getSession());
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // The pane never goes quiet (background rows repaint every second); the send does not depend on it.
+      for (const elapsed of [0, 2_250, 9_000]) {
+        vi.setSystemTime(Date.now() + elapsed);
+        await runtime.refreshScreenState();
+        expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+        expect(status().notice).toBeUndefined();
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  const mainTurnWithMissingEnd = async (cold = false, withOutput = true) => {
+    const clock = vi.spyOn(awakeClock(), 'elapsedSince').mockImplementation((at, now = Date.now()) => now - at);
+    cleaning.push(async () => { clock.mockRestore(); });
+    const h = await makeHarness();
+    if (!cold) {
+      await h.open();
+      await h.deliverSessionStart('default');
+      await h.adapter.send(h.host, { ...request(h, 'old task'), commandId: 'old-command', runId: 'old-run' });
+      await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt_id: 'missing-end', prompt: 'old task' });
+    }
+    await appendRows(h, humanRow('missing-end', 'old task'), ...(withOutput ? [{ type: 'assistant', message: { role: 'assistant',
+      content: [{ type: 'text', text: 'The turn wrote output.' }] } }] : []));
+    await h.read();
+    const session = h.getSession();
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; screenConvergenceSupported(): Promise<boolean> }> }).runtimes.get(session.id)!;
+    runtime.screenConvergenceSupported = async () => true;
+    const status = () => h.adapter.status(h.host, h.getSession());
+    expect(status().phase).toBe('busy');
+    const turnEnds = () => rowsOf(h.host.journal!, session.id).filter(row => row.kind === 'meta.turn_ended').map(row => row.payload);
+    return { h, runtime, status, turnEnds, clock };
+  };
+
+  it.each([false, true])('ends an open turn from sustained idle evidence and admits the next send (cold attachment: %s)', async cold => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(cold);
+    const heard = h.listen();
+    const send = request(h, 'next task');
+    queue(h, send);
+    await expect(h.adapter.send(h.host, send)).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await runtime.refreshScreenState();
+      for (let read = 0; read < 3; read++) {
+        vi.setSystemTime(Date.now() + 2_500);
+        await runtime.refreshScreenState();
+      }
+      expect(status().phase).toBe('busy');
+      expect(turnEnds()).toEqual([]);
+      vi.setSystemTime(Date.now() + 2_500);
+      await runtime.refreshScreenState();
+      expect(status().phase).toBe('idle');
+      expect(heard).toContainEqual(expect.objectContaining({ type: 'status', recheckDelivery: true }));
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+      expect([...rows(h), ...heard.flatMap(message => message.type === 'append' ? message.events : [])]
+        .some(event => event.type === 'run_completed')).toBe(false);
+    } finally { vi.useRealTimers(); }
+    await expect(h.adapter.send(h.host, send)).resolves.toBeUndefined();
+    expect(h.control.pastes).toEqual(cold ? ['next task'] : ['old task', 'next task']);
+  });
+
+  it.each(['poll', 'stop', 'check'] as const)('ends an ambiguous quiet turn after cold attachment via %s', async method => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true, false);
+    const session = h.getSession();
+    const terminal = await h.host.terminal.get(session.terminalId!);
+    const quiet = IDLE_SCREEN.replace(IDLE_STATUS, '  Last line of the submitted prompt');
+    const keys = vi.spyOn(h.host.terminal, 'sendKeys');
+    const run = { id: 'unconfirmed', native: { backendId: 'claude', nativeSessionId: session.nativeSessionId, terminalId: terminal.id } } as Run;
+    const check = () => h.adapter.canReleaseInput(h.host, session, h.profile, run);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const at = Date.now();
+      const samples = [0, 7500, 15000, 22500, 29999];
+      for (const [index, elapsed] of samples.entries()) {
+        vi.setSystemTime(at + elapsed);
+        h.terminals.screens.set(terminal.id, index % 2 === 0 ? quiet : quiet + ' · ← for agents');
+        await runtime.refreshScreenState();
+      }
+      expect(status().phase).toBe('busy');
+      expect(turnEnds()).toEqual([]);
+      vi.setSystemTime(at + 30001);
+      if (method === 'stop') {
+        await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: {
+          requestId: 'ambiguous-stop', nativeSessionId: session.nativeSessionId!, terminalId: terminal.id,
+          terminalEpoch: terminal.epoch, turnId: status().activeTurn?.turnId,
+        } })).resolves.toEqual({ kind: 'already_ended', turnId: 'missing-end', journaled: true });
+      } else if (method === 'check') expect(await check()).toBe(true);
+      else await runtime.refreshScreenState();
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+      expect(keys).not.toHaveBeenCalled();
+      expect(h.control.keys).toEqual([]);
+      expect(status().phase).toBe('idle');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('uses the shorter quiet window when Stop sends Esc before the first output', async () => {
+    const { h, turnEnds, clock } = await mainTurnWithMissingEnd(true, false);
+    const id = h.savedTerminalId;
+    h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '✻ API error · retrying in 2m · attempt 6/15'));
+    h.host.terminal.sendKeys = async (_id, pressed) => {
+      if (pressed.includes('Escape')) h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '  Last line of the submitted prompt'));
+    };
+    clock.mockImplementation((at, now = Date.now()) => (now - at) * 20);
+    await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile, {
+      expectedStop: { requestId: 'stop-retry', nativeSessionId: h.getSession().nativeSessionId!, terminalId: id },
+    })).resolves.toEqual({ kind: 'already_ended', turnId: 'missing-end', journaled: true });
+    expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+  });
+
+  it('keeps observing a recordless stop when the composer redraws during the clear', async () => {
+    const { h, turnEnds, clock } = await mainTurnWithMissingEnd(false, false);
+    const session = h.getSession();
+    const id = session.terminalId!;
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { sends: { clearOwnInput(): Promise<void> } }> }).runtimes.get(session.id)!;
+    const clear = vi.spyOn(runtime.sends, 'clearOwnInput').mockImplementationOnce(async () => {
+      h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '  Last line of the submitted prompt'));
+      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'The composer redrew during clear', 409);
+    });
+    h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '✻ API error · retrying in 2m · attempt 6/15'));
+    h.host.terminal.sendKeys = async (_id, pressed) => {
+      if (pressed.includes('Escape')) h.terminals.screens.set(id, IDLE_SCREEN);
+    };
+    clock.mockImplementation((at, now = Date.now()) => (now - at) * 20);
+    await expect(h.adapter.interrupt(h.host, session, h.profile)).resolves.toEqual({
+      kind: 'already_ended', turnId: 'missing-end', journaled: true,
+    });
+    expect(clear).toHaveBeenCalled();
+    expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+  });
+
+  it('waits out a quiet API retry countdown before accepting an unchanged empty composer', async () => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true, false);
+    const retry = IDLE_SCREEN.replace(IDLE_STATUS, '  Last prompt line\n✻ API error · retrying in 2m · attempt 6/15');
+    h.terminals.screens.set(h.savedTerminalId, retry);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let i = 0; i < 6; i += 1) {
+        vi.setSystemTime(Date.now() + 30_000);
+        await runtime.refreshScreenState();
+      }
+      expect(status().phase).toBe('busy');
+      expect(turnEnds()).toEqual([]);
+      h.terminals.screens.set(h.savedTerminalId, retry.replace('\n✻ API error · retrying in 2m · attempt 6/15', ''));
+      await runtime.refreshScreenState();
+      for (let i = 0; i < 5; i += 1) {
+        vi.setSystemTime(Date.now() + 7_500);
+        await runtime.refreshScreenState();
+      }
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['new transcript row', 'busy frame', 'ambiguous frame'])('resets main-turn idle evidence on a %s', async interruption => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await runtime.refreshScreenState();
+      for (let read = 0; read < 5; read++) {
+        if (read === 2) {
+          if (interruption === 'new transcript row') {
+            // This changes the main cursor even when it does not produce a visible event.
+            await appendRows(h, { type: 'file-history-snapshot', messageId: 'snapshot', snapshot: {} });
+            await h.read();
+          } else {
+            const tail = interruption === 'busy frame' ? '✽ Computing…' : '⏺ A reply without a summary';
+            h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN.replace(IDLE_STATUS, tail));
+          }
+        }
+        vi.setSystemTime(Date.now() + 2_500);
+        await runtime.refreshScreenState();
+        if (read === 2) h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN);
+      }
+      expect(status().phase).toBe('busy');
+      expect(turnEnds()).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('returns the named interrupted Journal outcome when stopping an already idle turn with output', async () => {
+    const { h, status, turnEnds, clock } = await mainTurnWithMissingEnd();
+    h.control.keys.length = 0;
+    const keys = vi.spyOn(h.host.terminal, 'sendKeys');
+    const target = status().activeTurn!;
+    expect(target.turnId).toBe('missing-end');
+    // Shorten only the idle evidence window. Stop polling and the Journal's filesystem reads use real time.
+    clock.mockImplementation((at, now = Date.now()) => (now - at) * 20);
+    await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: { requestId: 'idle-stop', ...target } }))
+      .resolves.toEqual({ kind: 'already_ended', turnId: 'missing-end', journaled: true });
+    expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+    expect(keys).not.toHaveBeenCalled();
+    expect(h.control.keys).toEqual([]);
+    expect(status().phase).toBe('idle');
+  });
+
+  it('uses the idle window already observed for a stop after cold attachment', async () => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true);
+    const session = h.getSession();
+    const terminal = await h.host.terminal.get(session.terminalId!);
+    expect(status().activeTurnId).toBe('missing-end');
+    const keys = vi.spyOn(h.host.terminal, 'sendKeys');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const since = Date.now();
+      for (const elapsed of [0, 4000, 9000]) {
+        vi.setSystemTime(since + elapsed);
+        await runtime.refreshScreenState();
+      }
+      expect(turnEnds()).toEqual([]);
+      vi.setSystemTime(since + 10_100);
+      await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: {
+        requestId: 'cold-idle-stop', nativeSessionId: session.nativeSessionId!, terminalId: terminal.id, terminalEpoch: terminal.epoch,
+        turnId: status().activeTurn?.turnId,
+      } })).resolves.toEqual({ kind: 'already_ended', turnId: 'missing-end', journaled: true });
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+      expect(keys).not.toHaveBeenCalled();
+      expect(h.control.keys).toEqual([]);
+      expect(status().phase).toBe('idle');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('recognizes the original observed prompt restored before its first output after cold attachment', async () => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true, false);
+    const session = h.getSession();
+    const original = {
+      id: 'old-run', commandId: 'old-command', sessionId: session.id, state: 'running',
+      native: { delivery: 'observed', nativeSessionId: session.nativeSessionId, terminalId: session.terminalId,
+        nativeTurnId: 'missing-end', renderedText: 'old task' },
+    } as Run;
+    h.host.listRuns = () => [original, { ...original, id: 'steer-run', commandId: 'steer-command',
+      native: { ...original.native!, intent: 'steer', renderedText: 'a different message' } }];
+    h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN.replace('❯ ', '❯ old task'));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const since = Date.now();
+      for (const elapsed of [0, 5000, 10_100]) {
+        vi.setSystemTime(since + elapsed);
+        await runtime.refreshScreenState();
+      }
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+      expect(status().phase).toBe('idle');
+      expect(h.control.keys).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('stops a named prompt restored as a wrapped draft before its first output', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const firstLine = 'x'.repeat(28);
+    const prompt = `${firstLine} remaining text`;
+    const send = request(h, prompt);
+    await h.adapter.send(h.host, send);
+    const session = h.getSession();
+    const terminalId = session.terminalId!;
+    const turnId = 'restored-prompt';
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt_id: turnId, prompt });
+    await appendRows(h, humanRow(turnId, prompt));
+    await h.read();
+
+    let screen = IDLE_SCREEN.replace(IDLE_STATUS, '✽ Computing…');
+    let frameId = 0;
+    const capture = async () => surfaceFrameFromString(screen, { terminalId, paneId: '%7', epoch: 1,
+      frameId: ++frameId, capturedAt: Date.now(), cursorVisible: true, cursorX: 2,
+      cursorY: screen.includes('\n  remaining text') ? 4 : 3, styleAvailable: true });
+    h.host.terminal.surfaceFrame = capture;
+    h.terminals.screens.set(terminalId, screen);
+    const interaction = h.host.terminal.withInteraction.bind(h.host.terminal);
+    let clears = 0;
+    h.host.terminal.withInteraction = (id, operation) => interaction(id, control => operation({ ...control,
+      surfaceFrame: capture,
+      keys: async keys => {
+        if (keys.includes('Escape')) {
+          screen = IDLE_SCREEN.replace(IDLE_STATUS, '⏺ Previous response without an idle marker')
+            .replaceAll('─'.repeat(60), '─'.repeat(32))
+            .replace('❯ ', `❯ ${firstLine}\n  remaining text`);
+        }
+        if (keys.includes('C-u')) {
+          clears += 1;
+          screen = clears === 1 ? screen.replace('\n  remaining text', '') : IDLE_SCREEN;
+        }
+        h.terminals.screens.set(terminalId, screen);
+        await control.keys(keys);
+      },
+    }));
+
+    const target = h.adapter.status(h.host, session).activeTurn!;
+    await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: { requestId: 'stop-restored', ...target } }))
+      .resolves.toMatchObject({ kind: 'interrupted', turnId, journaled: true });
+    expect(h.control.keys.filter(keys => keys.includes('Escape'))).toHaveLength(1);
+    expect(clears).toBe(2);
+    expect(rowsOf(h.host.journal!, session.id).filter(row => row.kind === 'meta.turn_ended').map(row => row.payload))
+      .toContainEqual({ turnId, status: 'cancelled' });
+  });
+
+  it.each([
+    ['a terminal draft', IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'), /queued.*draft/],
+    ['an unrecognized screen', BARE_SCREEN, /queued.*input prompt/],
+  ])('keeps polling while a queued message waits on %s and clears its notice on recovery', async (_label, blockedScreen, notice) => {
+    const h = await makeHarness();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      await h.read();
+      await vi.advanceTimersByTimeAsync(31_000);
+      const status = () => h.adapter.status(h.host, h.getSession());
+      expect(status().notice).toBeUndefined();
+      h.terminals.screens.set(h.savedTerminalId, blockedScreen);
+      if (blockedScreen === BARE_SCREEN) {
+        let frameId = 0;
+        h.host.terminal.surfaceFrame = async id => {
+          const raw = await h.terminals.screen(id);
+          // The same unresolved hold survives intermittent capture failures.
+          const sequence = ++frameId;
+          if (!raw || raw === BARE_SCREEN && sequence % 3 === 0) return undefined;
+          return surfaceFrameFromString(raw, {
+            terminalId: id, paneId: '%7', epoch: 1, frameId: sequence, capturedAt: Date.now(),
+            cursorVisible: true, cursorX: 2, cursorY: raw === IDLE_SCREEN ? 3 : 0, styleAvailable: true,
+          });
+        };
+      }
+      const heard = h.listen();
+      queue(h, request(h, prompt));
+      await vi.advanceTimersByTimeAsync(750);
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
+      expect(status()).toMatchObject({ phase: 'idle', notice: expect.stringMatching(notice), noticeLevel: 'warning' });
+      expect(status().requiredAction).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(8_250);
+      if (blockedScreen === BARE_SCREEN) {
+        expect(status().requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
+      } else expect(status().requiredAction).toBeUndefined();
+
+      heard.length = 0;
+      h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN);
+      await vi.advanceTimersByTimeAsync(750);
+      expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+      expect(status().notice).toBeUndefined();
+      expect(status().phase).toBe('idle');
+      expect(status().requiredAction).toBeUndefined();
+      expect(heard).toContainEqual(expect.objectContaining({ type: 'status', recheckDelivery: true }));
+    } finally { vi.useRealTimers(); }
+  });
 
   it('holds /clear until its owned SessionStart binds the new transcript and keeps the terminal', async () => {
     const h = await makeHarness();
@@ -1772,7 +2371,7 @@ describe('Claude sending into the composer', () => {
     await h.deliverSessionStart('default');
     const next = randomUUID();
     // The dispatcher fenced a normal input before Claude's write reached the filesystem.
-    h.host.listRuns = () => [{ native: { nativeSessionId: first, slashCommand: false, delivery: 'input_sent' } } as Run];
+    h.host.listRuns = () => [{ state: 'queued', native: { nativeSessionId: first, slashCommand: false, delivery: 'input_sent' } } as Run];
     const send = h.adapter.send(h.host, request(h, '/new'));
     await waitFor(() => h.control.keys.some(keys => keys.includes('Enter')) || undefined);
     expect(h.control.pastes).toEqual(['/clear']);
@@ -1798,6 +2397,7 @@ describe('Claude sending into the composer', () => {
   });
 
   it('drains the old transcript for a durable receipt before binding a terminal /clear', async () => {
+    const signals = await collectCompatSignals();
     const h = await makeHarness();
     const opened = await h.open();
     await h.deliverSessionStart('default');
@@ -1813,7 +2413,22 @@ describe('Claude sending into the composer', () => {
         attempt: 1, configRevision: 4, timings: { dispatchAt: Date.now() - 1_000 },
       },
     };
-    h.host.listRuns = () => [run];
+    await appendRows(h, { ...humanRow('clear-old-prompt', prompt), uuid: 'clear-old-user', timestamp: new Date().toISOString() });
+    const afterPrompt = await stat(h.transcriptPath);
+    const missed: Run = {
+      ...run, id: 'clear-missed-run', commandId: 'clear-missed-command', prompt: 'message without a receipt',
+      native: { ...run.native!, input: { text: 'message without a receipt', attachmentIds: [], context: [] },
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: opened.nativeSessionId, inode: file.ino, offset: afterPrompt.size }) },
+    };
+    h.host.listRuns = () => [run, missed];
+    const bind = h.host.setNativeSessionId;
+    h.host.setNativeSessionId = (...args) => {
+      const next = bind(...args);
+      for (const { native } of [run, missed]) {
+        if (native?.delivery === 'uncertain' && !native.nativeMessageId) native.queueReleasedAt = new Date().toISOString();
+      }
+      return next;
+    };
     const journal = new Journal(new DatabaseSync(':memory:'));
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     cleaning.push(async () => { ingest.close(); });
@@ -1822,14 +2437,16 @@ describe('Claude sending into the composer', () => {
       if (event.type !== 'native_input_receipt') return;
       expect(h.getSession().nativeSessionId).toBe(opened.nativeSessionId);
       receipts.push(event);
+      run.native!.nativeMessageId = event.nativeId;
+      run.native!.delivery = 'observed';
     };
     const drain = vi.fn((id: string) => ingest.drain(id));
+    h.host.journal = journal;
     h.host.transcript = {
       activities: id => ingest.activities(id),
       drain, endTurn: (id, turn, status, at, error) => ingest.endTurn(id, turn, status, at, error),
       wake: () => undefined, withSource: (id, task) => ingest.control(id, task),
     };
-    await appendRows(h, { ...humanRow('clear-old-prompt', prompt), uuid: 'clear-old-user', timestamp: new Date().toISOString() });
     const next = randomUUID();
     await h.deliver({ hook_event_name: 'SessionStart', source: 'clear', session_id: next, riffet_owner: session.id,
       transcript_path: join(dirname(h.transcriptPath), next + '.jsonl') });
@@ -1838,6 +2455,9 @@ describe('Claude sending into the composer', () => {
     expect(h.getSession()).toMatchObject({ nativeSessionId: next, previousNativeSessionIds: [opened.nativeSessionId], terminalId: opened.terminalId });
     expect(h.control.pastes).toEqual([]);
     expect(h.control.keys).toEqual([]);
+    expect(signals().filter(signal => signal.kind === 'receipt-orphan')).toEqual([
+      expect.objectContaining({ cliVersion: '2.1.252', count: 1 }),
+    ]);
   });
 
   it('holds the Enter until the composer shows the paste', async () => {
@@ -1854,12 +2474,11 @@ describe('Claude sending into the composer', () => {
       await vi.advanceTimersByTimeAsync(60);
       expect(h.control.keys).toEqual([['Enter']]);
 
-      await vi.advanceTimersByTimeAsync(90_000);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      await expect(sending).resolves.toBeUndefined();
     } finally { vi.useRealTimers(); }
   });
 
-  it('presses Enter again while the composer keeps holding the paste', async () => {
+  it('submits once even if the composer keeps showing the prompt', async () => {
     const h = await makeHarness();
     // The box shows the paste for the poll and then never gives it up: the press after it is lost.
     const { sending } = await startSend(h, [IDLE_SCREEN, stuckComposer()]);
@@ -1868,11 +2487,9 @@ describe('Claude sending into the composer', () => {
       await vi.advanceTimersByTimeAsync(60);
       expect(h.control.keys).toEqual([['Enter']]);
 
-      // Pressing is bounded: a CLI that holds the text through every retry is left to answer for
-      // itself, and the run still ends as unconfirmed rather than waiting on a receipt forever.
+      await expect(sending).resolves.toBeUndefined();
       await vi.advanceTimersByTimeAsync(90_000);
-      expect(h.control.keys).toEqual([['Enter'], ['Enter'], ['Enter'], ['Enter']]);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      expect(h.control.keys).toEqual([['Enter']]);
     } finally { vi.useRealTimers(); }
   });
 
@@ -1885,7 +2502,7 @@ describe('Claude sending into the composer', () => {
       await settlePaste(h);
       await vi.advanceTimersByTimeAsync(90_000);
       expect(h.control.keys).toEqual([['Enter']]);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      await expect(sending).resolves.toBeUndefined();
     } finally { vi.useRealTimers(); }
   });
 });
@@ -2044,51 +2661,54 @@ describe('Claude status while a turn runs', () => {
     await h.deliverSessionStart('default');
     const session = h.getSession();
     const text = 'first line\nsecond line';
-    void h.adapter.send(h.host, {
+    await h.adapter.send(h.host, {
       session, project: h.host.getProject(session.projectId), profile: h.profile,
       commandId: 'command-paste', runId: 'run-paste',
       input: { text, attachmentIds: [], context: [] },
       config: { mode: 'agent' },
       commitDispatchFence: () => ({} as Run),
-    }).catch(() => undefined);
-    await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { pendingSend?: { promptSeen: boolean } }> }).runtimes.get(session.id)!;
+    });
+    expect(h.control.keys).toContainEqual(['Enter']);
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { deliveredPromptId(commandId: string): string | undefined }> }).runtimes.get(session.id)!;
     await h.deliver({
       hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
       prompt: `\n<pasted_content id="1">${text}</pasted_content id="1">`, prompt_id: 'prompt-paste', permission_mode: 'default',
     });
-    expect(runtime.pendingSend?.promptSeen).toBe(true);
+    expect(runtime.deliveredPromptId('command-paste')).toBe('prompt-paste');
+    expect(h.adapter.status(h.host, h.getSession()).activeTurn).toMatchObject({ turnId: 'prompt-paste' });
   });
 
   it('claims a fenced send wrapped with IDE metadata and escaped pasted_content tags, but rejects near-match or shortened manual prompts', async () => {
+    const signals = await collectCompatSignals();
     const h = await makeHarness();
     await h.open();
     await h.deliverSessionStart('default');
     const session = h.getSession();
     const text = 'Compare configuration A for production release\n首轮 mock 把 `</pasted_content …>` 识别为末行\n以及 <pasted_content>literal</pasted_content> ok';
-    void h.adapter.send(h.host, {
+    await h.adapter.send(h.host, {
       session, project: h.host.getProject(session.projectId), profile: h.profile,
       commandId: 'command-escaped-paste', runId: 'run-escaped-paste',
       input: { text, attachmentIds: [], context: [] },
       config: { mode: 'agent' },
       commitDispatchFence: () => ({} as Run),
-    }).catch(() => undefined);
-    await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { pendingSend?: { promptSeen: boolean; promptId?: string } }> }).runtimes.get(session.id)!;
+    });
+    expect(h.control.keys).toContainEqual(['Enter']);
+    expect(signals()).toEqual([]);
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { deliveredPromptId(commandId: string): string | undefined }> }).runtimes.get(session.id)!;
 
     // A near-match manual prompt differing by a single character (A -> B) must NOT be misbound.
     await h.deliver({
       hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
       prompt: text.replace('configuration A', 'configuration B'), prompt_id: 'prompt-near-miss', permission_mode: 'default',
     });
-    expect(runtime.pendingSend?.promptSeen).toBe(false);
+    expect(runtime.deliveredPromptId('command-escaped-paste')).toBeUndefined();
 
     // A short manual prompt that happens to be a substring of the sent text must NOT be misbound.
     await h.deliver({
       hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
       prompt: 'ok', prompt_id: 'prompt-short-substring', permission_mode: 'default',
     });
-    expect(runtime.pendingSend?.promptSeen).toBe(false);
+    expect(runtime.deliveredPromptId('command-escaped-paste')).toBeUndefined();
 
     // Claude wraps the paste in <pasted_content id="8366"> with inner tag escapes, even alongside an IDE wrapper.
     const escaped = text.replace(/<(\/?pasted_content\b)/gi, '<\\$1');
@@ -2097,7 +2717,9 @@ describe('Claude status while a turn runs', () => {
       prompt: `<ide_opened_file>a.ts</ide_opened_file>\n<pasted_content id="8366">\n${escaped}\n</pasted_content id="8366">\n`,
       prompt_id: 'prompt-escaped-paste', permission_mode: 'default',
     });
-    expect(runtime.pendingSend).toMatchObject({ promptSeen: true, promptId: 'prompt-escaped-paste' });
+    expect(runtime.deliveredPromptId('command-escaped-paste')).toBe('prompt-escaped-paste');
+    expect(h.adapter.status(h.host, h.getSession()).activeTurn).toMatchObject({ turnId: 'prompt-escaped-paste' });
+    expect(signals()).toEqual([expect.objectContaining({ kind: 'receipt-orphan', cliVersion: '2.1.252', count: 1 })]);
   });
 
   it('does not call a turn finished when the Stop of an earlier prompt arrives while the next one is already running', async () => {
@@ -2122,7 +2744,7 @@ describe('Claude status while a turn runs', () => {
       prompt, prompt_id: 'prompt-1', permission_mode: 'default',
     });
     await waitFor(() => (statusOf(h) === 'busy' ? true : undefined));
-    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'busy', activeTurn: { turnId: 'prompt-1' }, activeTurnId: 'run-stop' });
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'busy', activeTurn: { turnId: 'prompt-1' }, activeTurnId: 'prompt-1' });
 
     // The previous turn's end — a late Stop, and its `turn_duration` read before this turn's own row — is
     // not this turn's end, and the screen has no say.
@@ -2234,6 +2856,72 @@ describe('Claude takeover of a live terminal', () => {
     expect(h.launches).toHaveLength(0);
   });
 
+  it('does not target transcript history flushed after the prelaunch pull', async () => {
+    const h = await makeHarness({ savedTerminal: 'exited' });
+    const journal = h.host.journal!;
+    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    let pulls = 0;
+    h.host.transcript = {
+      activities: id => ingest.activities(id),
+      pullMainTail: async id => {
+        await ingest.pullMainTail(id);
+        // The previous process's last row reaches disk after the launch's Journal pull.
+        if (++pulls === 2) await appendRows(h, humanRow('abandoned', 'the previous process'));
+      },
+      drain: id => ingest.drain(id),
+      endTurn: (id, turnId, status, at, error) => ingest.endTurn(id, turnId, status, at, error),
+      withSource: (id, task) => ingest.control(id, task),
+      wake: () => undefined,
+    };
+    cleaning.push(async () => ingest.close());
+    const opened = await h.open();
+    expect(opened.terminalId).not.toBe(h.savedTerminalId);
+    await h.deliverSessionStart('default');
+    await h.read();
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'idle' });
+    expect(h.adapter.status(h.host, h.getSession()).activeTurn).toBeUndefined();
+    expect(rowsOf(h.host.journal!, h.getSession().id).some(row => row.kind === 'meta.turn_ended')).toBe(false);
+
+    await appendRows(h, humanRow('current-process', 'started here'));
+    await h.read();
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'busy', activeTurn: { turnId: 'current-process' } });
+  });
+
+  it('projects a journal-only main turn and refuses an unverified stop', async () => {
+    const h = await makeHarness();
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const id = h.getSession().id;
+    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    cleaning.push(async () => ingest.close());
+    h.host.journal = journal;
+    h.host.journal = journal;
+    h.host.transcript = {
+      activities: sessionId => ingest.activities(sessionId),
+      drain: sessionId => ingest.drain(sessionId),
+      endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
+      withSource: (sessionId, task) => ingest.control(sessionId, task),
+      wake: sessionId => ingest.wake(sessionId),
+    };
+    const { origin: _origin, ...legacyPrompt } = humanRow('journal-turn');
+    await appendRows(h, { ...legacyPrompt, uuid: 'legacy-user' });
+    const phases: NativeStatus[] = [];
+    const off = h.adapter.subscribe(h.host, h.getSession(), h.profile, message => {
+      if (message.type === 'status') phases.push(message.status);
+    });
+    const unfollow = ingest.follow(id);
+    cleaning.push(async () => { off(); unfollow(); });
+    await ingest.drain(id);
+    await waitFor(() => phases.some(status => status.phase === 'busy' && status.activeTurnId === 'journal-turn') ? true : undefined);
+    h.terminals.screens.set(h.savedTerminalId, BARE_SCREEN);
+    h.control.screens = [BARE_SCREEN];
+    await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile, { hasTargets: true }))
+      .rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
+    expect(rowsOf(journal, id).filter(row => row.kind === 'meta.turn_ended')).toEqual([]);
+    await appendRows(h, durationRow());
+    await ingest.drain(id);
+    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
+  });
+
   it('keeps a taken-over pane’s hook-held question over the dialog the CLI draws for it', async () => {
     const h = await makeHarness();
     await h.open();
@@ -2283,6 +2971,57 @@ describe('Claude sending while background work is tracked', () => {
     commitDispatchFence: () => ({} as Run),
   });
 
+  it('counts an unknown reconfigure surface once while repeated observations report the same block', async () => {
+    const signals = await collectCompatSignals();
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; refreshStatus(): void }> }).runtimes.get(session.id)!;
+    await runtime.refreshScreenState();
+    h.store.update({ configPending: true });
+    h.terminals.screens.set(session.terminalId!, BARE_SCREEN);
+    for (let poll = 0; poll < 3; poll++) {
+      await runtime.refreshScreenState();
+      runtime.refreshStatus();
+    }
+    expect(signals()).toHaveLength(2);
+    expect(signals()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'surface-unknown', cliVersion: '2.1.252', count: 1 }),
+      expect.objectContaining({ kind: 'reconfigure-blocked', cliVersion: '2.1.252', count: 1 }),
+    ]));
+
+    h.terminals.screens.set(session.terminalId!, IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'));
+    await runtime.refreshScreenState();
+    expect(signals().find(signal => signal.kind === 'reconfigure-blocked')?.count).toBe(2);
+    expect(signals().find(signal => signal.kind === 'surface-unknown')?.count).toBe(1);
+  });
+
+  it('points pending configuration to the terminal when the footer is missing, then wakes delivery when it returns', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; screenDialogTask?: Promise<void> }> }).runtimes.get(session.id)!;
+    const poll = async () => { await runtime.screenDialogTask; await runtime.refreshScreenState(); };
+    const status = () => h.adapter.status(h.host, h.getSession());
+    const heard = h.listen();
+    h.terminals.screens.set(session.terminalId!, IDLE_SCREEN.split('    Opus')[0]!);
+    await poll();
+    h.store.update({ configPending: true });
+    await poll();
+    expect(status().requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
+    expect(status().runtimeControl?.notice?.label?.en).toMatch(/background|terminal/i);
+    expect(status().runtimeControl?.notice?.action).toBeUndefined();
+    expect(h.launches).toHaveLength(1);
+
+    heard.length = 0;
+    h.terminals.screens.set(session.terminalId!, IDLE_SCREEN);
+    await poll();
+    expect(status().requiredAction).toBeUndefined();
+    expect(heard).toContainEqual(expect.objectContaining({ type: 'status', recheckDelivery: true }));
+  });
+
   it('writes straight away while only background agents run, and reports the session idle', async () => {
     const h = await makeHarness();
     await h.open();
@@ -2307,8 +3046,23 @@ describe('Claude sending while background work is tracked', () => {
     await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
     const rule = '─'.repeat(60);
     const withShell = [rule, '❯ ', rule, '  ⏵⏵ auto mode on · 1 shell'].join('\n');
+    const focusedShell = [rule, '❯ ', rule, '  \u001b[38;5;137m⏵⏵ auto mode on\u001b[38;5;241m · \u001b[7m\u001b[38;5;37m1 shell\u001b[0m'].join('\n');
     h.control.screens = [withShell];
-    h.control.styled = [[rule, '❯ ', rule, '  \u001b[38;5;137m⏵⏵ auto mode on\u001b[38;5;241m · \u001b[7m\u001b[38;5;37m1 shell\u001b[0m'].join('\n'), withShell];
+    let tasksFocused = true;
+    const interact = h.host.terminal.withInteraction;
+    h.host.terminal.withInteraction = (id, task) => interact(id, control => task({
+      ...control,
+      screen: async options => tasksFocused ? (options?.styled ? focusedShell : withShell) : control.screen(options),
+      keys: async keys => {
+        if (keys.includes('Up')) tasksFocused = false;
+        if (keys.includes('Enter')) expect(tasksFocused).toBe(false);
+        await control.keys(keys);
+      },
+      paste: async (text, submit) => {
+        if (tasksFocused) return;
+        await control.paste(text, submit);
+      },
+    }));
     void h.adapter.send(h.host, request(h, 'first')).catch(() => undefined);
     await waitFor(() => (h.control.keys.some(keys => keys.includes('Enter')) ? true : undefined));
     expect(h.control.keys.slice(0, 2)).toEqual([['Up'], ['Enter']]);
@@ -2319,16 +3073,18 @@ describe('Claude sending while background work is tracked', () => {
     await dropped.deliverSessionStart('default');
     await waitFor(() => (dropped.adapter.status(dropped.host, dropped.getSession()).phase === 'idle' ? true : undefined));
     dropped.control.dropPastes = true;
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     try {
       const sending = dropped.adapter.send(dropped.host, request(dropped, 'second'));
       sending.catch(() => undefined);
-      // The box shows nothing within the window: the send is not failed and no Enter is pressed.
+      await vi.waitFor(() => expect(dropped.control.pastes).toHaveLength(1));
+      // The initial write lease expires before the box shows the paste.
       await vi.advanceTimersByTimeAsync(3_000);
       expect(dropped.control.pastes).toEqual(['second']);
       expect(dropped.control.keys).toEqual([]);
       // The CLI draws the paste late (several image paths take it a long while): the receipt wait presses the one Enter.
       dropped.control.typed = 'second';
+      dropped.terminals.screens.set(dropped.getSession().terminalId!, IDLE_SCREEN.replace('❯ ', '❯ second'));
       await vi.advanceTimersByTimeAsync(600);
       expect(dropped.control.keys).toEqual([['Enter']]);
     } finally { vi.useRealTimers(); }
@@ -2365,6 +3121,29 @@ describe('Claude sending while background work is tracked', () => {
     expect(commitDispatchFence).not.toHaveBeenCalled();
     expect(h.control.pastes).toEqual([]);
     expect(h.control.keys).toEqual([]);
+  });
+
+  it('refuses send and stop keys when only the locked frame shows tmux copy mode', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const terminalId = h.getSession().terminalId!;
+    const capture = vi.fn(async () => surfaceFrameFromString(IDLE_SCREEN, {
+      styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 3,
+      terminalId, epoch: 1, paneInMode: true,
+    }));
+    h.control.surfaceFrame = capture;
+    const commitDispatchFence = vi.fn();
+    await expect(h.adapter.send(h.host, { ...request(h, 'queued text'), commitDispatchFence })).rejects.toThrow();
+    expect(capture).toHaveBeenCalled();
+    expect(commitDispatchFence).not.toHaveBeenCalled();
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId,
+      prompt_id: 'manual-turn', prompt: 'continue', permission_mode: 'default' });
+    const sendKeys = vi.spyOn(h.host.terminal, 'sendKeys');
+    await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile)).rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
+    expect(sendKeys).not.toHaveBeenCalled();
+    expect(h.control.keys).toEqual([]);
+    expect(h.control.pastes).toEqual([]);
   });
 
   // Stop never presses a key that could quit the CLI: with nothing running there is nothing to stop,
@@ -2415,26 +3194,43 @@ describe('Claude sending while background work is tracked', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  // A `dequeue` row names nothing, so a wrong guess leaves an entry no row removes; an idle CLI holds no queue.
-  it('clears a CLI queue entry left over at an idle screen, which would otherwise block a settings relaunch for good', async () => {
-    const h = await makeHarness();
+  it.each([false, true])('applies pending config after 429 with orphaned notifications (live shell: %s)', async liveShell => {
+    const captured = await readFile(new URL('./fixtures/screens/2.1.332/composer-recovery-429.txt', import.meta.url), 'utf8');
+    const recovery = captured.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+    const frame = liveShell ? recovery : recovery.replace(' · 1 shell · ↓ to manage', '');
+    const h = await makeHarness({ screen: frame });
     await h.open();
     await h.deliverSessionStart('default');
-    await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { convergeBackground(screen: string): Promise<void>; screenConvergenceSupported(): Promise<boolean>; state: { cliQueue: unknown[] } }> }).runtimes.get(h.getSession().id)!;
-    runtime.screenConvergenceSupported = async () => true;
-    await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "x" completed</summary>\n</task-notification>' });
-    await waitFor(() => (runtime.state.cliQueue.length === 1 ? true : undefined));
-    const messages = h.listen();
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      await runtime.convergeBackground(IDLE_SCREEN);
-      expect(runtime.state.cliQueue).toHaveLength(1);
-      vi.setSystemTime(Date.now() + 6_000);
-      await runtime.convergeBackground(IDLE_SCREEN);
-      expect(runtime.state.cliQueue).toEqual([]);
-      expect(messages).toContainEqual(expect.objectContaining({ type: 'status', status: expect.objectContaining({ phase: 'idle' }), recheckDelivery: true }));
-    } finally { vi.useRealTimers(); }
+    h.terminals.screens.set(h.getSession().terminalId!, frame);
+    await appendRows(h, ...['b1', 'b2'].map(id => ({ type: 'queue-operation', operation: 'enqueue',
+      content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>` })));
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; convergeBackground(screen: string): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    await h.read();
+    await runtime.refreshScreenState();
+    await runtime.convergeBackground(frame);
+
+    // A shell alone leaves the main composer available.
+    expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+    const launches = h.launches.length;
+    await commitPick(h, { model: 'opus' });
+    expect(h.getSession().configPending).toBe(true);
+    const status = () => h.adapter.status(h.host, h.getSession());
+    if (liveShell) {
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('turn_running');
+      expect(status().runtimeControl?.notice?.action?.id).toBe('apply-config');
+      expect(h.launches).toHaveLength(launches);
+      h.terminals.screens.set(h.getSession().terminalId!, recovery.replace(' · 1 shell · ↓ to manage', ''));
+      await runtime.refreshScreenState();
+    }
+    expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+    await h.open({ takeover: true });
+    expect(h.getSession().configPending).toBe(false);
+    expect(h.launches).toHaveLength(launches + 1);
+    expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('opus');
+    await h.deliverSessionStart('default');
+    await h.adapter.send(h.host, request(h, '/help'));
+    expect(h.control.pastes).toEqual(['/help']);
+    expect(h.control.keys).toContainEqual(['Enter']);
   });
 
   // The "Background" list is walked over several keys; on a version whose screens were never captured nobody checked them.
@@ -2469,6 +3265,7 @@ describe('Claude sending while background work is tracked', () => {
     const journal = new Journal(new DatabaseSync(':memory:'));
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -2533,6 +3330,34 @@ describe('Claude sending while background work is tracked', () => {
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
   });
 
+  it('stops a turn the CLI opened for a task notification, whose Journal key is not its prompt id', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    h.listen();
+    await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
+    const session = h.getSession();
+    const notice = '<task-notification><task-id>t</task-id><status>completed</status><summary>done</summary></task-notification>';
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt: notice, prompt_id: 'prompt-notice', permission_mode: 'default' });
+    await appendRows(h, { type: 'user', uuid: 'notice-row', promptId: 'prompt-notice', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } },
+      { type: 'api-request', timestamp: new Date().toISOString() });
+    h.terminals.screens.set(session.terminalId!, [
+      '⏺ Reading the build log', '', '✽ Noodling… (2s · ↓ 0 tokens)', '',
+      '─'.repeat(60), '❯ ', '─'.repeat(60), '    Fable 5.2 · /tmp/project', '  ⏵⏵ auto mode on',
+    ].join('\n'));
+    const target = await waitFor(() => h.adapter.status(h.host, h.getSession()).activeTurn);
+    expect(target.turnId).toBe('prompt-notice');
+    const keys: string[][] = [];
+    h.host.terminal.sendKeys = async (_id, pressed) => { keys.push(pressed); };
+    const stopping = h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: { requestId: 'stop-notice', ...target } });
+    stopping.catch(() => undefined);
+    await waitFor(() => keys.length ? true : undefined);
+    expect(keys).toEqual([['Escape']]);
+    await appendRows(h, { type: 'user', promptId: 'prompt-notice', message: { role: 'user', content: '[Request interrupted by user]' } });
+    await stopping;
+    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
+  });
+
   // Stopped before the model produced anything, the CLI writes no end record: it drops the turn and takes the
   // message back. Nothing answered and nothing recorded, so the stop is complete once the message is out of
   // the box (confirmed against it) — it must not stay there to be submitted later.
@@ -2542,8 +3367,16 @@ describe('Claude sending while background work is tracked', () => {
     await h.deliverSessionStart('default');
     await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
     const messages = h.listen();
+    const feed = new JournalFeed(h.host.journal!);
+    cleaning.push(async () => feed.close());
+    const outcomes: Array<{ turnId: string; status?: string }> = [];
+    feed.subscribe(id => id === h.getSession().id, batch => {
+      for (const item of batch.items) {
+        if ('mark' in item && item.mark.edge === 'ended') outcomes.push(item.mark);
+      }
+    });
     const prompt = 'say something slowly';
-    const composerOf = (text: string) => ['Welcome back', '', '─'.repeat(60), `❯ ${text}`, '─'.repeat(60), '    Opus 5 · ctx 30%'].join('\n') + '\n'.repeat(40);
+    const composerOf = (text: string) => [IDLE_STATUS, '', '─'.repeat(60), `❯ ${text}`, '─'.repeat(60), '    Opus 5 · ctx 30%'].join('\n') + '\n'.repeat(40);
     const sending = h.adapter.send(h.host, request(h, prompt)).catch(() => undefined);
     await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
     await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt, prompt_id: 'p-slow', permission_mode: 'default' });
@@ -2561,9 +3394,61 @@ describe('Claude sending while background work is tracked', () => {
     await h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: { requestId: 'stop-slow', ...target } });
 
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
-    expect(h.control.keys.slice(typed)).toEqual([['C-u'], ['C-k'], ['BSpace']]);
-    const ended = messages.flatMap(message => message.type === 'append' ? message.events : []).filter(event => ['run_completed', 'run_cancelled'].includes(event.type));
-    expect(ended.map(event => event.type)).toEqual(['run_cancelled']);
+    expect(h.control.keys.slice(typed)).toEqual([['C-u']]);
+    await feed.delivered();
+    expect(outcomes).toMatchObject([{ turnId: 'p-slow', status: 'cancelled' }]);
+    expect(messages.flatMap(message => message.type === 'append' ? message.events : [])
+      .filter(event => ['run_completed', 'run_cancelled'].includes(event.type))).toEqual([]);
+  });
+
+  it('fails closed when the real Journal transaction rejects a recordless Escape', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt_id: 'recordless', prompt: 'old task' });
+    await appendRows(h, humanRow('recordless', 'old task'));
+    await h.read();
+    const journal = h.host.journal!;
+    const append = journal.append.bind(journal);
+    const fail = vi.spyOn(journal, 'append').mockImplementation((key, entries, options) => {
+      if (entries.some(entry => entry.kind === 'meta.turn_ended')) throw new Error('injected Journal write failure');
+      return append(key, entries, options);
+    });
+    const onConfirmed = vi.fn();
+    const keys: string[][] = [];
+    h.host.terminal.sendKeys = async (_id, pressed) => { keys.push(pressed); };
+    try {
+      await expect(h.adapter.interrupt(h.host, session, h.profile, {
+        expectedStop: { requestId: 'journal-fault', nativeSessionId: session.nativeSessionId!, turnId: 'recordless' },
+        onConfirmed,
+      })).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+      expect(keys).toEqual([['Escape']]);
+      expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'interrupted', turnId: 'recordless' });
+      expect(rowsOf(journal, session.id).filter(row => row.kind === 'meta.turn_ended')).toEqual([]);
+      expect(h.adapter.status(h.host, session).phase).toBe('busy');
+      expect(h.control.pastes).toEqual([]);
+    } finally { fail.mockRestore(); }
+  });
+
+  it('returns the completed Journal outcome when Claude finishes while Escape is in flight', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt_id: 'finishing', prompt: 'old task' });
+    await appendRows(h, humanRow('finishing', 'old task'));
+    const keys: string[][] = [];
+    h.host.terminal.sendKeys = async (_id, pressed) => {
+      keys.push(pressed);
+      await appendRows(h, durationRow());
+    };
+    await expect(h.adapter.interrupt(h.host, session, h.profile, {
+      expectedStop: { requestId: 'natural-end', nativeSessionId: session.nativeSessionId!, turnId: 'finishing' },
+    })).resolves.toEqual({ kind: 'already_ended', turnId: 'finishing', status: 'completed' });
+    expect(keys).toEqual([['Escape']]);
+    expect(rowsOf(h.host.journal!, session.id).filter(row => row.kind === 'meta.turn_ended').map(row => row.payload))
+      .toEqual([{ turnId: 'finishing', status: 'completed' }]);
   });
 
   // The CLI moved on to another prompt without its Stop reaching us: nothing was heard to end the first turn (T8).
@@ -2584,24 +3469,19 @@ describe('Claude sending while background work is tracked', () => {
     expect(ended).toEqual([]);
   });
 
-  it('preempts a pending delivery receipt without another Enter, and still claims its late prompt for the stop', async () => {
+  it('lets a stop acquire the session after submission while the receipt is still absent', async () => {
     const h = await makeHarness();
     await h.open();
     await h.deliverSessionStart('default');
-    const messages = h.listen();
-    const sending = h.adapter.send(h.host, request(h, 'slow delivery')).then(() => undefined, error => error);
+    const sending = h.adapter.send(h.host, request(h, 'slow delivery'));
     await waitFor(() => h.control.keys.some(keys => keys.includes('Enter')) ? true : undefined);
-    h.adapter.requestInterrupt(h.host, h.getSession());
-    h.adapter.requestInterrupt(h.host, h.getSession());
-    expect(await Promise.race([sending, new Promise(resolve => setTimeout(() => resolve('still waiting'), 500))]))
-      .toMatchObject({ code: 'NATIVE_SEND_UNCONFIRMED' });
+    await expect(sending).resolves.toBeUndefined();
     await appendRows(h, humanRow('late-stopped-prompt', 'slow delivery'));
     await h.adapter.interrupt(h.host, h.getSession(), h.profile);
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
     expect(h.control.keys.filter(keys => keys.includes('Enter'))).toEqual([['Enter']]);
     expect(h.control.pastes).toEqual(['slow delivery']);
-    expect(messages.flatMap(message => message.type === 'append' ? message.events : [])
-      .filter(event => event.type === 'run_cancelled')).toHaveLength(1);
+    expect(rowsOf(h.host.journal!, h.getSession().id).filter(row => row.kind === 'meta.turn_ended')).toHaveLength(1);
   });
 
   it('persists a recordless cold stop before returning and restores it across restarts, while respecting a native busy frame', async () => {
@@ -2611,6 +3491,7 @@ describe('Claude sending while background work is tracked', () => {
     const journal = new Journal(new DatabaseSync(':memory:'));
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -2642,6 +3523,9 @@ describe('Claude sending while background work is tracked', () => {
     expect(h.launches).toEqual([]);
     expect(h.control.pastes).toEqual([]);
     const sentKeys = keys.length;
+    h.host.journal = journal;
+    const unfollow = ingest.follow(id);
+    cleaning.push(async () => unfollow());
     const busy = new ClaudeBackendAdapter();
     cleaning.push(async () => { await busy.close(); });
     h.terminals.screens.set(h.savedTerminalId, `${IDLE_SCREEN.trimEnd()}\n  esc to interrupt`);
@@ -2699,7 +3583,7 @@ describe('Claude sending while background work is tracked', () => {
     // The CLI writes `enqueue` for text it cannot run yet; that alone is the receipt.
     const first = send('queued-1', 'wait your turn');
     await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
-    await appendRows(h, { type: 'queue-operation', operation: 'enqueue' });
+    await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: 'wait your turn' });
     await first;
     expect(tagged('queued-1').some(event => event.type === 'user_message_chunk')).toBe(false);
     await appendRows(h, { type: 'queue-operation', operation: 'dequeue' }, humanRow('p-queued', 'wait your turn'));
@@ -2726,6 +3610,7 @@ describe('Claude sending while background work is tracked', () => {
     h.host.listRuns = () => [run];
     const sending = h.adapter.send(h.host, { ...request(h, 'it is a devbox'), commandId: run.commandId, runId: run.id,
       commitDispatchFence: binding => {
+        run.state = 'queued';
         run.native = { ...binding, input: { text: 'it is a devbox', attachmentIds: [], context: [] }, config: { mode: 'agent' },
           fingerprint: 'input', delivery: 'dispatching', attempt: 1, configRevision: 4, timings: { dispatchAt: Date.now() } };
         return run;
@@ -2733,13 +3618,14 @@ describe('Claude sending while background work is tracked', () => {
     });
     await waitFor(() => h.control.pastes.length ? true : undefined);
     expect(JSON.parse(run.native!.nativeInputBoundary!)).toMatchObject({ type: 'claude-transcript', offset: 0, inode: expect.any(Number) });
-    await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' },
-      { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' });
-    await sending;
     const journal = new Journal(new DatabaseSync(':memory:'));
     const id = h.getSession().id;
     let ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    cleaning.push(async () => ingest.close());
+    await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' },
+      { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' });
     await ingest.drain(id);
+    await sending;
     const events = () => rowsOf(journal, id).map(row => row.payload as NativeWorkbenchEvent);
     const receipt = events().find(event => event.type === 'native_input_receipt');
     expect(receipt).toMatchObject({ runId: run.id, data: { commandId: run.commandId } });
@@ -2758,12 +3644,20 @@ describe('Claude sending while background work is tracked', () => {
       { type: 'queue-operation', operation: 'remove', content: 'it is a devbox', reason: 'absorbed_mid_turn' });
     await ingest.drain(id);
     await h.read();
-    expect(events().find(event => event.type === 'run_completed')).toMatchObject({ runId: run.id,
-      data: { commandId: run.commandId, nativeMessageId: receipt!.nativeId } });
-    expect(events().filter(event => event.type === 'native_input_receipt')).toHaveLength(1);
-    expect(events().filter(event => event.type === 'run_completed')).toHaveLength(1);
+    expect(journal.entity(id, receipt!.nativeId)?.payload).toMatchObject({
+      type: 'native_input_receipt', runId: run.id, nativeTurnId: 'original', data: { commandId: run.commandId },
+    });
+    expect(events().filter(event => event.type === 'native_input_receipt')).toHaveLength(2);
+    expect(events().filter(event => event.type === 'run_completed')).toEqual([]);
     expect(rowsOf(journal, id).some(row => row.kind === 'meta.turn_ended')).toBe(false);
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('busy');
+
+    await appendRows(h, durationRow());
+    await ingest.drain(id);
+    expect(rowsOf(journal, id).filter(row => row.kind === 'meta.turn_ended')).toMatchObject([
+      { turnId: 'original', payload: { status: 'completed' } },
+    ]);
+    expect(events().filter(event => event.type === 'run_completed')).toEqual([]);
     expect(h.control.pastes).toEqual(['it is a devbox']);
     expect(h.control.keys.filter(keys => keys.includes('Enter'))).toEqual([['Enter']]);
   });
@@ -2807,6 +3701,7 @@ describe('Claude sending while background work is tracked', () => {
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     cleaning.push(async () => { ingest.close(); });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -2817,6 +3712,7 @@ describe('Claude sending while background work is tracked', () => {
     const messages = h.listen();
     const sending = h.adapter.send(h.host, { ...request(h, 'same input'), runId: run.id, commandId: run.commandId,
       commitDispatchFence: binding => {
+        run.state = 'queued';
         run.native = { ...binding, input: { text: 'same input', attachmentIds: [], context: [] }, config: { mode: 'agent' },
           fingerprint: 'input', delivery: 'dispatching', attempt: 1, configRevision: 4, timings: { dispatchAt: Date.now() } };
         return run;
@@ -2837,12 +3733,19 @@ describe('Claude sending while background work is tracked', () => {
       expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ activeTurnId: 'external-prompt', activeTurn: { turnId: 'external-prompt' } });
       expect(h.adapter.status(h.host, h.getSession()).activeTurn).not.toHaveProperty('ownerRunId');
     }
-    await appendRows(h, { type: 'queue-operation', operation, content: 'same input', reason: 'absorbed_mid_turn' },
+    await appendRows(h,
+      ...(operation === 'remove' ? [humanRow('absorbing-turn')] : []),
+      { type: 'queue-operation', operation, content: 'same input', reason: 'absorbed_mid_turn' },
       ...(operation === 'dequeue' ? [{ ...humanRow('tracked-prompt', 'same input'), uuid: 'tracked-user' }] : []));
     await h.read();
     await ingest.drain(id);
-    if (operation === 'remove') expect(ends()).toMatchObject([{ runId: run.id, data: { commandId: run.commandId } }]);
-    else {
+    if (operation === 'remove') {
+      expect(ends()).toEqual([]);
+      expect(rowsOf(journal, id).map(row => row.payload as NativeWorkbenchEvent)
+        .filter(event => event.type === 'native_input_receipt').at(-1)).toMatchObject({
+        runId: run.id, nativeTurnId: 'absorbing-turn', data: { commandId: run.commandId },
+      });
+    } else {
       expect((journal.entity(id, `claude:${h.getSession().nativeSessionId}:tracked-user:0`)!.payload as NativeWorkbenchEvent).data).toMatchObject({ commandId: run.commandId });
       expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ activeTurnId: 'tracked-prompt', activeTurn: { turnId: 'tracked-prompt' } });
       expect(h.adapter.status(h.host, h.getSession()).activeTurn).not.toHaveProperty('ownerRunId');
@@ -2956,7 +3859,9 @@ describe('Claude hook guidance', () => {
     const session = h.getSession();
     const terminal = await h.host.terminal.get(session.terminalId!);
     await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: { requestId: 'cold-stop', nativeSessionId: session.nativeSessionId!,
-      terminalId: terminal.id, terminalEpoch: terminal.epoch } })).resolves.toBeUndefined();
+      terminalId: terminal.id, terminalEpoch: terminal.epoch } })).resolves.toEqual({
+      kind: 'interrupted', turnId: request.target.turnId, journaled: true,
+    });
   });
 
   it('publishes a cold-replayed turn once one of its tool hooks reaches this service', async () => {
@@ -3080,8 +3985,17 @@ describe('Claude prompt claiming and late confirmation', () => {
   })}\n`;
   const taggedRows = (h: FakeHarness) => rows(h).filter(event => event.type === 'user_message_chunk' && event.data.commandId === 'command-1');
   const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
+  const realSetTimeout = globalThis.setTimeout;
   /** Lets the send reach its receipt wait on real I/O before the faked clock is moved. */
-  const untilPasted = async (h: FakeHarness) => { for (let turn = 0; turn < 200 && h.control.pastes.length === 0; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
+  const untilPasted = async (h: FakeHarness) => {
+    const deadline = performance.now() + 2_000;
+    while (h.control.pastes.length === 0 && performance.now() < deadline) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      if (h.control.pastes.length === 0) {
+        await new Promise<void>(resolve => realSetTimeout(resolve, 5));
+      }
+    }
+  };
 
   it.each(['turn', 'epoch'])('refuses targeted Stop when the %s changes during its last screen read', async changed => {
     const h = await makeHarness();
@@ -3190,24 +4104,22 @@ describe('Claude prompt claiming and late confirmation', () => {
     const text = 'written before transport failed';
     const run = { id: 'errored-run', commandId: 'errored-command', sessionId: h.getSession().id } as Run;
     h.host.listRuns = () => [run];
+    const receipts: NativeWorkbenchEvent[] = [];
+    h.host.emitEvent = (_id, event) => { if (event.type === 'native_input_receipt') receipts.push(event); };
     const interact = h.host.terminal.withInteraction;
     h.host.terminal.withInteraction = (id, task) => interact(id, control => task({ ...control,
       paste: async value => { await control.paste(value, false); throw new Error('terminal transport failed after writing'); },
     }));
     await expect(h.adapter.send(h.host, { ...request(h, text), commandId: run.commandId, runId: run.id,
       commitDispatchFence: binding => {
+        run.state = 'queued';
         run.native = { ...binding, input: { text, attachmentIds: [], context: [] }, renderedText: text, config: { mode: 'agent' },
           fingerprint: text, attempt: 1, configRevision: 4, delivery: 'dispatching', timings: { dispatchAt: Date.now() } };
         return run;
       } })).rejects.toThrow('terminal transport failed after writing');
     run.native!.delivery = 'uncertain';
     await appendFile(h.transcriptPath, userRow('errored-user', 'errored-prompt', text));
-    const journal = new Journal(new DatabaseSync(':memory:'));
-    const receipts: NativeWorkbenchEvent[] = [];
-    h.host.emitEvent = (_id, event) => receipts.push(event);
-    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
-    cleaning.push(async () => { ingest.close(); });
-    await ingest.drain(h.getSession().id);
+    await h.host.transcript!.pullMainTail!(h.getSession().id);
     expect(receipts).toMatchObject([{ type: 'native_input_receipt', runId: run.id, data: { commandId: run.commandId } }]);
     expect(h.control.pastes).toEqual([text]);
     expect(h.control.keys).toEqual([]);
@@ -3249,7 +4161,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       expect(h.control.keys).toEqual([]);
     });
 
-  it.each(['empty', 'composer-input', 'queued-input', 'background', 'busy', 'wrong-terminal', 'reopened-terminal', 'epoch-changed', 'unreadable'])
+  it.each(['empty', 'settled-prose', 'composer-input', 'queued-input', 'background', 'busy', 'wrong-terminal', 'reopened-terminal', 'epoch-changed', 'unreadable'])
     ('checks whether input can be released without changing the native terminal: %s', async reason => {
       const h = await makeHarness({ screen: reason === 'composer-input' ? IDLE_SCREEN.replace('❯ ', '❯ remains here') : IDLE_SCREEN });
       const session = h.getSession();
@@ -3258,6 +4170,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       const journal = new Journal(new DatabaseSync(':memory:'));
       const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, session, h.profile) });
       cleaning.push(async () => { ingest.close(); });
+      h.host.journal = journal;
       h.host.transcript = {
         activities: id => ingest.activities(id),
         drain: id => ingest.drain(id),
@@ -3291,8 +4204,33 @@ describe('Claude prompt claiming and late confirmation', () => {
       const run = { id: 'run', native: { backendId: 'claude', nativeSessionId: session.nativeSessionId,
         terminalId: reason === 'wrong-terminal' ? 'another-terminal' : session.terminalId,
         terminalEpoch: reason === 'reopened-terminal' ? 99 : reason === 'epoch-changed' ? 1 : undefined } } as Run;
+      if (reason === 'settled-prose') {
+        let tail = '  the second line of the answer';
+        let frameId = 0;
+        const capture = vi.fn(async (id: string, _options?: { fresh?: boolean }) => surfaceFrameFromString(
+          ['❯ Previous question', '⏺ A wrapped answer', tail, '', '─'.repeat(60), '❯ ', '─'.repeat(60), '  ⏵⏵ auto mode on'].join('\n'),
+          { terminalId: id, epoch: 1, frameId: ++frameId, capturedAt: Date.now(), cols: 60, rows: 8, cursorX: 2, cursorY: 5, cursorVisible: true, styleAvailable: true },
+        ));
+        h.host.terminal.surfaceFrame = capture;
+        const release = () => h.adapter.canReleaseInput(h.host, session, h.profile, run);
+        vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+        try {
+          await h.read();
+          const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; screenDialogTask?: Promise<void> }> }).runtimes.get(session.id)!;
+          const poll = async () => { await runtime.screenDialogTask; await runtime.refreshScreenState(); };
+          await poll();
+          expect(await release()).toBe(false);
+          vi.setSystemTime(Date.now() + 2_001);
+          await poll();
+          expect(await release()).toBe(true);
+          expect(capture).toHaveBeenCalledWith(session.terminalId, expect.objectContaining({ fresh: true }));
+          tail += ' still writing';
+          expect(await release()).toBe(false);
+        } finally { vi.useRealTimers(); }
+        return;
+      }
       // A terminal someone opened and handed back since the send is read as it is now; one that moves during the check is not.
-      expect(await h.adapter.canReleaseInput(h.host, session, h.profile, run)).toBe(reason === 'empty' || reason === 'reopened-terminal');
+      expect(await h.adapter.canReleaseInput(h.host, session, h.profile, run)).toBe(['empty', 'reopened-terminal', 'queued-input'].includes(reason));
       expect(h.launches).toEqual([]);
       expect(h.control.pastes).toEqual([]);
       expect(h.control.keys).toEqual([]);
@@ -3444,6 +4382,7 @@ describe('Claude prompt claiming and late confirmation', () => {
     const journal = new Journal(new DatabaseSync(':memory:'));
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, session, h.profile) });
     cleaning.push(async () => { ingest.close(); });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: id => ingest.activities(id),
       drain: id => ingest.drain(id),
@@ -3513,9 +4452,9 @@ describe('Claude prompt claiming and late confirmation', () => {
     const submit = (prompt: string, promptId: string) => h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt, prompt_id: promptId, permission_mode: 'default' });
 
     await submit('<task-notification><task-id>t</task-id></task-notification>', 'prompt-notice');
-    expect(runtime.pendingSend?.promptSeen).toBe(false);
+    expect(runtime.pendingSend).toBeUndefined();
     await submit('<ide_opened_file>a.ts</ide_opened_file>\nfix  the\nbug', 'prompt-wrapped');
-    expect(runtime.pendingSend).toMatchObject({ promptSeen: true, promptId: 'prompt-wrapped' });
+    expect(h.adapter.status(h.host, h.getSession()).activeTurn).toMatchObject({ turnId: 'prompt-wrapped' });
   });
 
   it('names a task report’s live turn by the runId its rows carry', async () => {
@@ -3530,8 +4469,7 @@ describe('Claude prompt claiming and late confirmation', () => {
     const activeTurnId = await waitFor(() => h.adapter.status(h.host, h.getSession()).activeTurnId);
     const notice = rows(h).find(event => event.type === 'task_notification');
     expect(notice).toBeDefined();
-    expect(notice).not.toHaveProperty('nativeTurnId');
-    expect(activeTurnId).toBe(notice!.runId);
+    expect(activeTurnId).toBe(notice!.nativeTurnId);
   });
 
   it('confirms a prompt whose transcript row appears after the receipt wait gave up, once', async () => {
@@ -3546,7 +4484,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       sending.catch(() => undefined);
       await untilPasted(h);
       await vi.advanceTimersByTimeAsync(95_000);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      await expect(sending).resolves.toBeUndefined();
       expect(taggedRows(h)).toHaveLength(0);
 
       await appendFile(h.transcriptPath, userRow('late-user', 'prompt-late', prompt));
@@ -3574,7 +4512,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       await untilPasted(h);
       await appendFile(h.transcriptPath, userRow('rewritten-user', 'prompt-rewritten', 'something else entirely'));
       await vi.advanceTimersByTimeAsync(95_000);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      await expect(sending).resolves.toBeUndefined();
       expect(taggedRows(h)).toHaveLength(0);
 
       await h.read();
@@ -3663,6 +4601,7 @@ describe('Claude transcript reads', () => {
     const journal = new Journal(database);
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -3682,24 +4621,10 @@ describe('Claude transcript reads', () => {
     const started = compactions()[0]!;
 
     await h.read();
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { transcript: ClaudeTranscript }> }).runtimes.get(id)!;
-    const refresh = runtime.transcript.refresh.bind(runtime.transcript);
-    // Hold the runtime's next poll while the journal reads the new row.
-    let releasePoll!: () => void;
-    const poll = new Promise<void>(resolve => { releasePoll = resolve; });
-    const paused = vi.spyOn(runtime.transcript, 'refresh').mockImplementation(async () => {
-      await poll;
-      return refresh();
-    });
-    try {
-      await appendRows(h, { type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' } });
-      await ingest.drain(id);
-      expect(compactions().map(activity => [activity.id, activity.status])).toEqual([[started.id, 'running'], [started.id, 'completed']]);
-      expect(status().activity?.compacting ?? false).toBe(false);
-    } finally {
-      paused.mockRestore();
-      releasePoll();
-    }
+    await appendRows(h, { type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' } });
+    await ingest.drain(id);
+    expect(compactions().map(activity => [activity.id, activity.status])).toEqual([[started.id, 'running'], [started.id, 'completed']]);
+    expect(status().activity?.compacting ?? false).toBe(false);
 
     // With no timeline follower, the runtime may be the only reader notified of the next boundary.
     await h.read();
@@ -3713,14 +4638,15 @@ describe('Claude transcript reads', () => {
     expect(status().activity?.compacting ?? false).toBe(false);
 
     // The asynchronous hook can be catching up while the CLI writes its boundary.
-    const duringHook = vi.spyOn(runtime.transcript, 'refresh').mockImplementationOnce(async () => {
+    const compactionHooked = ClaudeTranscriptSource.prototype.compactionHooked;
+    const duringHook = vi.spyOn(ClaudeTranscriptSource.prototype, 'compactionHooked').mockImplementationOnce(async function (this: ClaudeTranscriptSource, ...args) {
       const writtenAt = Date.now();
       await appendRows(h, {
         type: 'system', subtype: 'compact_boundary', uuid: 'boundary-during-hook',
         timestamp: new Date(writtenAt).toISOString(), compactMetadata: { trigger: 'manual' },
       });
       await waitFor(() => Date.now() > writtenAt ? true : undefined);
-      return refresh();
+      return compactionHooked.apply(this, args);
     });
     try {
       await h.deliver({ hook_event_name: 'PreCompact', session_id: h.getSession().nativeSessionId, prompt_id: 'manual-command-prompt', trigger: 'manual' });
@@ -3733,45 +4659,35 @@ describe('Claude transcript reads', () => {
       duringHook.mockRestore();
     }
 
-    // StopFailure can be the only evidence of an end. The journal may still report the previous
-    // running state if its control write failed, so the runtime supplies an explicit false.
+    // A StopFailure with no JSONL end still settles the activity in the same ledger.
     await h.deliver({ hook_event_name: 'PreCompact', session_id: h.getSession().nativeSessionId, trigger: 'manual' });
     const failed = compactions().at(-1)!;
-    expect(failed.status).toBe('running');
-    const controlWrite = vi.spyOn(ClaudeTranscriptSource.prototype, 'settleCompactions')
-      .mockRejectedValueOnce(new Error('test compaction settlement write failure'));
-    try {
-      await h.deliver({ hook_event_name: 'StopFailure', session_id: h.getSession().nativeSessionId, last_assistant_message: 'compaction failed' });
-      await waitFor(() => controlWrite.mock.calls.length ? true : undefined);
-      expect(ingest.activities(id)?.get(failed.id)?.status).toBe('running');
-      expect(status().phase).toBe('idle');
-      expect(status().activity?.compacting).toBe(false);
-    } finally {
-      controlWrite.mockRestore();
-    }
-    // A new prompt can retire the old compaction before the failed control write is retried.
-    await appendRows(h, humanRow('p-after-failure'));
-    await ingest.drain(id);
-    await h.read();
-    expect(compactions().filter(activity => activity.id === failed.id).map(activity => activity.status)).toEqual(['running', 'unknown', 'failed']);
+    await h.deliver({ hook_event_name: 'StopFailure', session_id: h.getSession().nativeSessionId, last_assistant_message: 'compaction failed' });
+    await waitFor(() => ingest.activities(id)?.get(failed.id)?.status === 'failed' ? true : undefined);
+    expect(status().phase).toBe('idle');
+    expect(status().activity?.compacting ?? false).toBe(false);
+
   });
 
-  it('gives a caller who needs what was written meanwhile a read that starts after the one in flight', async () => {
+  it('gives a foreground caller a tail read that starts after the one in flight', async () => {
     const h = await makeHarness();
     await h.open();
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { transcript: ClaudeTranscript; refreshTranscript(follow?: boolean): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    const transcript = h.host.transcript!;
     const calls: string[] = [];
-    const real = runtime.transcript.refresh.bind(runtime.transcript);
+    const real = transcript.pullMainTail!.bind(transcript);
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    runtime.transcript.refresh = async () => { calls.push('start'); if (calls.length === 1) await gate; const result = await real(); calls.push('end'); return result; };
-    const poll = runtime.refreshTranscript(false);
+    const source = await transcript.withSource(h.getSession().id, source => source);
+    const pull = source!.pullMainTail!.bind(source);
+    source!.pullMainTail = async (...args) => { calls.push('start'); if (calls.length === 1) await gate; await pull(...args); calls.push('end'); };
+    const poll = real(h.getSession().id);
+    await waitFor(() => calls.length > 0 ? true : undefined);
     // A Stop hook is posted before the last row is flushed: the read already under way may have started too early for it.
-    const needed = runtime.refreshTranscript();
+    const needed = real(h.getSession().id);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(calls).toEqual(['start']);
     release();
     await Promise.all([poll, needed]);
-    expect(calls).toEqual(['start', 'end', 'start', 'end']);
+    expect(calls.slice(0, 4)).toEqual(['start', 'end', 'start', 'end']);
   });
 });

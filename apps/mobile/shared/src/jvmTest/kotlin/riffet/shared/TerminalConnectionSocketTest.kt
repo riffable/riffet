@@ -33,6 +33,8 @@ import riffet.ui.composer.UploadableAttachment
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -126,6 +128,34 @@ class TerminalConnectionSocketTest {
     }
 
     @Test
+    fun waitingForControlKeepsInputChargedAndRejectsTheWholePasteWithEnter() = runBlocking {
+        val info = TerminalInfo(id = "t1", projectId = "p1", title = "shell", kind = TerminalKind.SHELL, state = TerminalState.RUNNING,
+            persistent = true, epoch = 1, cols = 80, rows = 24, createdAt = "2026-01-01T00:00:00Z", ownerId = "other")
+        val server = TerminalFixture(listOf(TerminalServerMessage.State(info), TerminalServerMessage.Snapshot("", 0, 80, 24, "s")))
+        val client = HttpClient(CIO) { installRiffetClient() }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val connection = TerminalConnection(RiffetApi(client, server.baseUrl), "t1", "phone", scope, onOutput = { _, _ -> })
+        try {
+            assertFalse(connection.trySendInput("offline"))
+            connection.start()
+            withTimeout(5_000) { connection.link.first { it == TerminalLink.Live } }
+            val oversized = "x".repeat(riffet.contracts.CLIENT_WORK_BUDGET_TERMINAL_INPUT_CHARS.toInt() + 1)
+            assertFalse(connection.tryPaste(oversized, submit = true))
+            assertFalse(connection.trySendInput(oversized))
+            val chunk = "😀".repeat((CLIENT_WORK_BUDGET_TERMINAL_INPUT_BYTES / 4).toInt())
+            assertFalse(connection.tryPaste(chunk, submit = true))
+            assertTrue(connection.trySendInput("x"))
+            repeat(10_000) { connection.requestSize(80 + it % 2, 24) }
+            assertFalse(connection.tryPaste(chunk, submit = false))
+            assertTrue(connection.tryPaste(chunk.dropLast(2), submit = true))
+            assertFalse(connection.trySendInput("字"))
+            assertTrue(connection.notice.value != null)
+            connection.close()
+            assertFalse(connection.trySendInput("stale"))
+        } finally { scope.cancel(); client.close(); server.close() }
+    }
+
+    @Test
     fun aRejectedTokenStopsTheTerminalRedialLoop() = runBlocking {
         val dials = AtomicInteger(0)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -181,6 +211,15 @@ class TerminalConnectionSocketTest {
                 assertEquals("false:7:hello\r\n", events.receive())
                 val pongFrame = server.receivedBinary.receive()
                 assertEquals(TerminalWireFrame.PONG, pongFrame[0])
+                // Protocol 5: parser query replies are suppressed, while ?1004 focus reports pass through.
+                connection.sendReply("\u001b[?62;c")
+                connection.sendReply("\u001b[12;34R")
+                connection.sendReply("\u001b[I")
+                val focusFrame = server.receivedBinary.receive()
+                assertEquals(TerminalWireFrame.INPUT, focusFrame[0])
+                val focusIdLen = focusFrame[5].toInt() and 0xFF
+                assertEquals("phone", focusFrame.decodeToString(6, 6 + focusIdLen))
+                assertEquals("\u001b[I", focusFrame.decodeToString(6 + focusIdLen, focusFrame.size))
                 connection.sendInput("ls\r")
                 val inputFrame = server.receivedBinary.receive()
                 assertEquals(TerminalWireFrame.INPUT, inputFrame[0])
@@ -213,7 +252,7 @@ private class BinaryTerminalFixture(private val info: TerminalInfo, private val 
         val rawIn = socket.getInputStream()
         val headers = linkedMapOf<String, String>()
         val requestLine = readAsciiLine(rawIn) ?: return
-        check(requestLine.contains("protocol=4")) { "expected protocol=4 in $requestLine" }
+        check(requestLine.contains("protocol=$TERMINAL_NO_REPLIES_PROTOCOL")) { "expected protocol=$TERMINAL_NO_REPLIES_PROTOCOL in $requestLine" }
         while (true) {
             val line = readAsciiLine(rawIn) ?: return
             if (line.isEmpty()) break

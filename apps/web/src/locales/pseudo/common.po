@@ -54,16 +54,9 @@ msgstr ""
 msgid "{count, plural, other {# 年前}}"
 msgstr ""
 
-#: src/lib/document-title.ts
-msgid "⏸ 待确认 · {name} — {APP_TITLE}"
-msgstr ""
-
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "下载"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "中性纸底与墨水蓝。"
 msgstr ""
 
 #: src/lib/stats-format.ts
@@ -137,10 +130,6 @@ msgctxt "common-metric-sessions"
 msgid "会话"
 msgstr ""
 
-#: src/lib/themes.ts
-msgid "低饱和绿色系，暖而沉稳。"
-msgstr ""
-
 #: src/lib/theme-role-labels.ts
 msgid "侧栏"
 msgstr ""
@@ -163,6 +152,7 @@ msgstr ""
 msgid "关闭"
 msgstr ""
 
+#: src/components/ui/feedback-notice.tsx
 #: src/components/ui/overlays.tsx
 msgid "关闭通知"
 msgstr ""
@@ -319,6 +309,10 @@ msgstr ""
 msgid "图表 8"
 msgstr ""
 
+#: src/components/PdfPreview.tsx
+msgid "在新标签页打开"
+msgstr ""
+
 #: src/lib/extensions.ts
 msgid "在这里编写操作说明。"
 msgstr ""
@@ -335,10 +329,6 @@ msgstr ""
 
 #: src/lib/stats-format.ts
 msgid "失败"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "奶油纸底与墨绿黑，为长时间阅读设计。"
 msgstr ""
 
 #: src/lib/theme-role-labels.ts
@@ -417,6 +407,10 @@ msgstr ""
 
 #: src/lib/shares.ts
 msgid "当前账号没有发布权限"
+msgstr ""
+
+#: src/lib/document-title.ts
+msgid "待确认 · {name}"
 msgstr ""
 
 #: src/lib/themes.ts
@@ -542,7 +536,12 @@ msgstr ""
 msgid "无法读取密钥"
 msgstr ""
 
+#: src/lib/api/native-outbox.ts
+msgid "无法读取补充草稿，请恢复后重试"
+msgstr ""
+
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "无法预览此文件"
 msgstr ""
 
@@ -557,10 +556,6 @@ msgstr ""
 #: src/components/ui/secret-input.tsx
 msgctxt "secret-visibility"
 msgid "显示"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "暖紫玫瑰调，低饱和的纸感配色。"
 msgstr ""
 
 #: src/lib/themes.ts
@@ -587,6 +582,10 @@ msgstr ""
 msgid "服务器离线，请稍后重试"
 msgstr ""
 
+#: src/lib/api/attachment-upload.ts
+msgid "服务器返回的上传进度不正确"
+msgstr ""
+
 #: src/lib/theme-library.ts
 msgid "服务器返回的主题库无法读取"
 msgstr ""
@@ -597,10 +596,6 @@ msgstr ""
 
 #: src/components/PairingQrScanner.tsx
 msgid "未识别到配对二维码"
-msgstr ""
-
-#: src/lib/themes.ts
-msgid "柔和的低对比紫调，适合暗光环境。"
 msgstr ""
 
 #: src/lib/theme-role-labels.ts
@@ -701,6 +696,10 @@ msgid "白"
 msgstr ""
 
 #: src/lib/app-icon.ts
+msgid "白底 · {color}"
+msgstr ""
+
+#: src/lib/app-icon.ts
 msgid "白色"
 msgstr ""
 
@@ -777,11 +776,7 @@ msgid "蓝色"
 msgstr ""
 
 #: src/lib/api/native-outbox.ts
-msgid "补充消息的发送记录不完整，请恢复内容后重试"
-msgstr ""
-
-#: src/lib/api/native-outbox.ts
-msgid "补充消息的发送记录无法读取，请恢复内容后重试"
+msgid "补充草稿不完整，请恢复后重试"
 msgstr ""
 
 #: src/components/ui/feedback-notice.tsx
@@ -791,6 +786,10 @@ msgstr ""
 
 #: src/lib/shares.ts
 msgid "请先登录发布账号"
+msgstr ""
+
+#: src/lib/api/attachment-upload.ts
+msgid "请升级服务器后再上传大文件"
 msgstr ""
 
 #: src/lib/shares.ts
@@ -914,10 +913,6 @@ msgstr ""
 msgid "青柠"
 msgstr ""
 
-#: src/lib/themes.ts
-msgid "青瓷纸底与深青。"
-msgstr ""
-
 #: src/lib/app-icon.ts
 msgid "青色"
 msgstr ""
@@ -949,6 +944,14 @@ msgstr ""
 
 #: src/lib/theme-role-labels.ts
 msgid "黑"
+msgstr ""
+
+#: src/lib/app-icon.ts
+msgid "黑底 · {color}"
+msgstr ""
+
+#: src/lib/app-icon.ts
+msgid "黑色"
 msgstr ""
 
 #: src/components/runner/RunnerGame.tsx

@@ -47,7 +47,7 @@ struct AgentSettings: View {
     /// The Agents the server offers; before the list is read, the built-in ones that are not a plugin's.
     private func agents(_ workbench: Workbench) -> [String] {
         let listed = workbench.backends.filter(\.isPickable).map(\.agent)
-        return listed.isEmpty ? AgentDirectory.builtinOrder.filter { $0 != "cursor" } : listed
+        return listed.isEmpty ? AgentDirectory.builtinOrder.filter { $0 != "cursor" && $0 != "droid" } : listed
     }
 
     private func renderer(_ workbench: Workbench) -> PluginAgentRenderer? {
@@ -68,7 +68,7 @@ struct AgentSettings: View {
         return Form {
             if !providersOnly {
                 Section {
-                    Picker("默认 Agent", selection: defaultAgentBinding(workbench, settings: settings)) {
+                    FormPicker("默认 Agent", selection: defaultAgentBinding(workbench, settings: settings)) {
                         ForEach(agents(workbench), id: \.self) { Text(backendTitle($0)).tag($0) }
                     }
                     .disabled(saving)
@@ -190,6 +190,13 @@ struct AgentSettings: View {
                 .buttonStyle(.plain)
                 .disabled(saving || loading || loadError != nil)
             }
+        } else if WebHandoff.isAvailable(workbench) {
+            // A plugin's Agent has no native provider editor: that page is frozen (docs/guide/mac-scope.md), the Web's takes any Agent.
+            SettingsBlock("提供商") {
+                SettingsNavigationRow(title: String(localized: "在 Web 中打开"), symbol: "arrow.up.right.square") {
+                    WebHandoff.open(.provider(agent: backend, profile: settings?.defaultsFor(agent: backend)?.profileId ?? "default"), in: workbench)
+                }
+            }
         }
     }
 
@@ -217,7 +224,7 @@ struct AgentSettings: View {
     private func startupSection(_ workbench: Workbench, settings: AppSettings?) -> some View {
         SettingsBlock("启动设置") {
             if !profiles.isEmpty {
-                Picker("默认提供商", selection: Binding(
+                FormPicker("默认提供商", selection: Binding(
                     get: { defaultProfileId(settings) ?? profiles.first?.id ?? "" },
                     set: { id in
                         if let profile = profiles.first(where: { $0.id == id }) {
@@ -265,7 +272,7 @@ struct AgentSettings: View {
                 ?? modes.first { $0.id == "agent" }?.id
                 ?? modes.first?.id ?? ""
             let current = saved.flatMap { id in modes.first { $0.id == id }?.id } ?? fallback
-            Picker(String(localized: "默认工作模式"), selection: modeBinding(workbench, settings: settings, current: current)) {
+            FormPicker(String(localized: "默认工作模式"), selection: modeBinding(workbench, settings: settings, current: current)) {
                 ForEach(modes, id: \.id) { option in
                     Text(option.label).tag(option.id)
                 }
@@ -283,7 +290,7 @@ struct AgentSettings: View {
            !entry.capabilities.permissions.isEmpty {
             let defaultPermission = entry.capabilities.defaultPermission.flatMap { id in entry.capabilities.permissions.first { $0.id == id } }
             let defaultLabel = defaultPermission.map { String(localized: "默认（\($0.label)）") } ?? String(localized: "沿用 CLI 默认")
-            Picker(title, selection: approvalBinding(workbench, settings: settings, current: current)) {
+            FormPicker(title, selection: approvalBinding(workbench, settings: settings, current: current)) {
                 Text(defaultLabel).tag("")
                 ForEach(entry.capabilities.permissions, id: \.id) { option in
                     Text(option.label).tag(option.id)
@@ -298,6 +305,7 @@ struct AgentSettings: View {
                     HStack(spacing: Space.sm) {
                         SettingsStatusBadge(text: String(localized: "不可用"), tint: palette.fg3)
                         Button("重试") { Task { await reloadBackends(workbench) } }
+                            .buttonStyle(SolidButtonStyle(kind: .secondary))
                             .controlSize(.small)
                     }
                 }
@@ -315,6 +323,7 @@ struct AgentSettings: View {
                 switch observation {
                 case "untrusted":
                     Button("信任") { Task { await trustObservation(workbench) } }
+                        .buttonStyle(SolidButtonStyle(kind: .secondary))
                         .controlSize(.small)
                         .disabled(trusting)
                 case "active":
@@ -378,7 +387,7 @@ struct AgentSettings: View {
         let inherited = selection.wrappedValue
         let inheritedModel = resolveModelSelection(catalog: catalog, selection: inherited).model
         let selected = explicitSelection.flatMap { $0.isEmpty ? nil : resolveModelSelection(catalog: catalog, selection: $0).model } ?? ""
-        return Picker("默认模型", selection: Binding(
+        return FormPicker("默认模型", selection: Binding(
             get: { selected },
             set: { id in
                 selection.wrappedValue = id.isEmpty ? "" : id == inheritedModel && !inherited.isEmpty ? inherited : selectionForModel(catalog: catalog, model: id)
@@ -415,9 +424,8 @@ struct AgentSettings: View {
                     HStack(spacing: Space.sm) {
                         if param.options.contains(where: { $0.value == "default" }) {
                             Button("自动") { value.wrappedValue = "default" }
-                                .buttonStyle(.borderless)
-                                .font(RiffetFont.caption)
-                                .foregroundStyle(param.value == "default" ? palette.fg : palette.fg3)
+                                .buttonStyle(SolidButtonStyle(kind: param.value == "default" ? .secondary : .quiet))
+                                .controlSize(.small)
                                 .accessibilityAddTraits(param.value == "default" ? .isSelected : [])
                         }
                         Toggle(title, isOn: Binding(
@@ -425,7 +433,7 @@ struct AgentSettings: View {
                             set: { value.wrappedValue = toggledValue(param: param, on: $0, fallback: nil) }
                         ))
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                         .controlSize(.mini)
                     }
                 } else if compactParameter(param) {
@@ -437,7 +445,7 @@ struct AgentSettings: View {
                     .labelsHidden()
                     .fixedSize()
                 } else {
-                    Picker(title, selection: value) {
+                    FormPicker(title, selection: value) {
                         ForEach(listValues(param: param), id: \.value) { option in
                             Text(optionLabel(param: param, value: option.value)).tag(option.value)
                         }
@@ -723,6 +731,8 @@ struct AgentProviderRow: View {
 /// A row that opens another page or sheet.
 struct SettingsNavigationRow: View {
     let title: String
+    /// `arrow.up.right.square` for a row that leaves the app.
+    var symbol = "chevron.right"
     let action: () -> Void
     @Environment(\.palette) private var palette
 
@@ -733,7 +743,7 @@ struct SettingsNavigationRow: View {
                     .font(.riffet(size: S(13)))
                     .foregroundStyle(palette.fg)
                 Spacer(minLength: Space.sm)
-                Image(icon: "chevron.right")
+                Image(icon: symbol)
                     .font(.riffet(size: S(10), weight: .semibold))
                     .foregroundStyle(palette.fg4)
             }
@@ -749,21 +759,10 @@ private struct ProjectConfigSheet: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Space.sm) {
-                Text("项目配置")
-                    .font(.riffet(size: S(16), weight: .semibold))
-                    .foregroundStyle(palette.fg)
-                Spacer(minLength: Space.sm)
-                Button("完成") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.md)
-            Divider()
+        SheetScaffold("项目配置", width: .content, surface: .flush, primary: SheetAction("完成") { dismiss() }, cancelTitle: nil) {
+            // Within the settings window's minimum size, so the sheet never overhangs it.
             ProjectConfigSettings()
+                .frame(minHeight: 360, idealHeight: 480)
         }
-        // Within the settings window's minimum size, so the sheet never overhangs it.
-        .frame(minWidth: 760, idealWidth: 900, minHeight: 520, idealHeight: 580)
     }
 }

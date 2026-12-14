@@ -138,16 +138,13 @@ struct ChangesPanel: View {
                 leaveVanishedDiff()
             }
         }
-        .confirmationDialog(GitCopy.discardTitle(pendingPermanent.map(discardName) ?? ""), isPresented: Binding(get: { pendingPermanent != nil }, set: { if !$0 { pendingPermanent = nil } }), titleVisibility: .visible) {
-            Button(GitCopy.discard, role: .destructive) {
-                guard let paths = pendingPermanent else { return }
-                pendingPermanent = nil
-                Task { await discard(paths, permanent: true) }
-            }
-            Button(GitCopy.cancel, role: .cancel) { pendingPermanent = nil }
-        } message: {
-            Text(verbatim: GitCopy.discardUnrecoverable)
-        }
+        .confirmSheet(
+            item: $pendingPermanent,
+            title: { Text(verbatim: GitCopy.discardTitle(discardName($0))) },
+            message: { _ in Text(verbatim: GitCopy.discardUnrecoverable) },
+            action: { paths in SheetAction(verbatim: GitCopy.discard, kind: .danger) { Task { await discard(paths, permanent: true) } } },
+            cancelTitle: "Cancel"
+        )
     }
 
     private func discardName(_ paths: [String]) -> String {
@@ -157,7 +154,6 @@ struct ChangesPanel: View {
     private var root: some View {
         VStack(spacing: 0) {
             sectionBar
-            PanelRule()
             ZStack(alignment: .top) {
                 ForEach(pages) { page in
                     if mounted(page) {
@@ -199,7 +195,7 @@ struct ChangesPanel: View {
     private var refreshButton: some View {
         Button { Task { await refresh() } } label: { Image(icon: "arrow.clockwise").font(.riffet(size: S(12))) }
             .buttonStyle(IconButtonStyle())
-            .help(GitCopy.refresh)
+            .tip(GitCopy.refresh)
             .accessibilityLabel(GitCopy.refresh)
             .disabled(busy)
     }
@@ -312,6 +308,7 @@ struct ChangesPanel: View {
                     }
                     .padding(Space.xs + 2)
                 }
+                .scrollTopFade()
                 if let actionError { GitInlineError(message: actionError) }
                 ReviewBar(review: review, workbench: workbench, sessionId: checkpointSessionId)
                 CommitBar(message: $commitMessage, stagedCount: git.stagedCount, busy: busy, commit: commit)
@@ -326,7 +323,7 @@ struct ChangesPanel: View {
         return HStack(spacing: Space.sm) {
             StageBox(state: state) { Task { await stage(entries.map(\.path), state != .on) } }
                 .disabled(busy)
-                .help(state == .on ? GitCopy.unstageAll : GitCopy.stageAll)
+                .tip(state == .on ? GitCopy.unstageAll : GitCopy.stageAll)
                 .accessibilityLabel(state == .on ? GitCopy.unstageAll : GitCopy.stageAll)
             Text(verbatim: "Staged \(git.stagedCount) / \(entries.count)")
                 .font(.riffet(size: S(11.5)))
@@ -363,25 +360,24 @@ struct ChangesPanel: View {
                 if gitUnstaged(entry: entry) {
                     Button { Task { await stage([entry.path], true) } } label: { Image(icon: "plus").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
-                        .help(GitCopy.stage)
+                        .tip(GitCopy.stage)
                         .accessibilityLabel(GitCopy.stage)
                         .disabled(busy)
                 }
                 if gitStaged(entry: entry) {
                     Button { Task { await stage([entry.path], false) } } label: { Image(icon: "minus").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
-                        .help(GitCopy.unstage)
+                        .tip(GitCopy.unstage)
                         .accessibilityLabel(GitCopy.unstage)
                         .disabled(busy)
                 }
                 if workbench.local {
                     Button { FileOpener.open(path: entry.path, line: nil, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
-                        .help(plain("Open in Editor"))
+                        .tip(plain("Open in Editor"))
                         .accessibilityLabel(plain("Open in Editor"))
                 }
             }
-            PanelRule()
             if gitStaged(entry: entry), gitUnstaged(entry: entry) {
                 HStack(spacing: 0) {
                     SegmentedTrack(selection: Binding(get: { staged }, set: { diffPick = $0 }), fontSize: 11.5, inset: Space.sm) {
@@ -619,7 +615,7 @@ private struct CommitBar: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!ready)
-                .help(GitCopy.commitFiles(stagedCount))
+                .tip(GitCopy.commitFiles(stagedCount))
                 .accessibilityLabel(GitCopy.commitFiles(stagedCount))
             }
             .padding(.leading, Space.sm + 2)
@@ -747,7 +743,7 @@ struct GitEntryRow: View {
             Spacer(minLength: Space.sm)
             DiffCounts(added: entry.added?.int64Value, removed: entry.removed?.int64Value)
             if comments > 0 {
-                Image(icon: "text.bubble").font(.riffet(size: S(11))).foregroundStyle(palette.fg3).help(plain(comments == 1 ? "1 review comment" : "\(comments) review comments"))
+                Image(icon: "text.bubble").font(.riffet(size: S(11))).foregroundStyle(palette.fg3).tip(plain(comments == 1 ? "1 review comment" : "\(comments) review comments"))
             }
             StatusLetter(code: entry.index + entry.worktree)
         }
@@ -769,7 +765,7 @@ struct StatusLetter: View {
             .font(.riffet(size: S(11), weight: .medium, design: .monospaced))
             .foregroundStyle(letter == "D" ? palette.danger : palette.fg4)
             .frame(width: 12)
-            .help(help(letter))
+            .tip(help(letter))
     }
 
     private func help(_ letter: String) -> String {
@@ -804,7 +800,7 @@ struct StageBox: View {
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.5)
-        .help(state == .on ? GitCopy.unstage : GitCopy.stage)
+        .tip(state == .on ? GitCopy.unstage : GitCopy.stage)
         .accessibilityLabel(state == .on ? GitCopy.unstage : GitCopy.stage)
         .accessibilityValue(plain(state == .on ? "Staged" : state == .mixed ? "Partly staged" : "Not staged"))
     }
@@ -856,7 +852,7 @@ struct FullDiffView: View {
             let style = TranscriptStyle.current(dark: colorScheme == .dark)
             let before = before, after = after
             let work = Task.detached(priority: .userInitiated) {
-                let diff = lineDiff(before: before, after: after, context: 3, lineOffset: 0, trailingLines: 0)
+                let diff = lineDiff(before: before, after: after, context: 3, lineOffset: 0, trailingLines: 0, newLineOffset: 0, leading: 0)
                 return RowBuilder.diffSpec(RowBuilder.diffLines(diff, before: before, after: after, english: true), style: style)
             }
             let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }

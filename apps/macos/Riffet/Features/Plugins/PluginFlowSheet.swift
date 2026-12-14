@@ -23,20 +23,20 @@ struct PluginFlowSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(action.label).font(.title3.weight(.semibold))
-            if action.kind == "device-flow" {
-                Text("凭据保存在服务器。").foregroundStyle(palette.fg3)
-            }
+        SheetScaffold(
+            Text(verbatim: action.label),
+            detail: action.kind == "device-flow" ? Text("凭据保存在服务器。") : nil,
+            primary: SheetAction("关闭") { dismiss() },
+            cancelTitle: nil
+        ) {
             // A device-code login keeps the size of its code page from the first spinner to a retry:
             // the page's footprint sits under whichever step is shown.
             ZStack(alignment: .topLeading) {
                 if deviceFlow { codeFootprint }
                 VStack(alignment: .leading, spacing: 16) { steps }
             }
-            HStack { Spacer(); Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction) }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(Space.xl).frame(width: 440)
         // The task ends with the sheet, which is what stops the polling.
         .task(id: attempt) { await run() }
     }

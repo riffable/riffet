@@ -1621,6 +1621,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -1652,6 +1656,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -1735,6 +1740,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -1766,6 +1775,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -1849,6 +1859,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -1880,6 +1894,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -1963,6 +1978,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -1994,6 +2013,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2077,6 +2097,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2108,6 +2132,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2191,6 +2216,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2222,6 +2251,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2305,6 +2335,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2336,6 +2370,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2419,6 +2454,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2450,6 +2489,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2533,6 +2573,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2564,6 +2608,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2647,6 +2692,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2678,6 +2727,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2761,6 +2811,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2792,6 +2846,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2875,6 +2930,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -2906,6 +2965,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2989,6 +3049,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3020,6 +3084,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3103,6 +3168,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3134,6 +3203,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3217,6 +3287,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3248,6 +3322,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3331,6 +3406,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3362,6 +3441,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3445,6 +3525,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3476,6 +3560,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3559,6 +3644,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3590,6 +3679,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3673,6 +3763,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3704,6 +3798,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3787,6 +3882,10 @@
     "previousNativeSessionIds": [
       "text"
     ],
+    "inheritedHistory": {
+      "nativeSessionId": "text",
+      "bytes": 1
+    },
     "quickExitCount": 1,
     "nativeRuntime": {
       "address": "text",
@@ -3818,6 +3917,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3905,6 +4005,10 @@
         "previousNativeSessionIds": [
           "text"
         ],
+        "inheritedHistory": {
+          "nativeSessionId": "text",
+          "bytes": 1
+        },
         "quickExitCount": 1,
         "nativeRuntime": {
           "address": "text",
@@ -3936,6 +4040,7 @@
         "activeSince": "text",
         "pinnedAt": "text",
         "pinRank": 1,
+        "listed": true,
         "origin": {
           "kind": "fork",
           "sessionId": "text",
@@ -4110,6 +4215,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4125,6 +4231,44 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "releaseProofRequired": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy"
+          }
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "stopUnconfirmed": true
+        }
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "input": "unwritten",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ]
       }
     },
     "createdAt": "text",
@@ -4232,6 +4376,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4247,6 +4392,44 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "releaseProofRequired": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy"
+          }
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "stopUnconfirmed": true
+        }
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "input": "unwritten",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ]
       }
     },
     "createdAt": "text",
@@ -4354,6 +4537,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4369,6 +4553,44 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "releaseProofRequired": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy"
+          }
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "stopUnconfirmed": true
+        }
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "input": "unwritten",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ]
       }
     },
     "createdAt": "text",
@@ -4476,6 +4698,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4491,6 +4714,44 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "releaseProofRequired": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy"
+          }
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "stopUnconfirmed": true
+        }
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "input": "unwritten",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ]
       }
     },
     "createdAt": "text",
@@ -4598,6 +4859,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4613,6 +4875,44 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "releaseProofRequired": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy"
+          }
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "stopUnconfirmed": true
+        }
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "input": "unwritten",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ]
       }
     },
     "createdAt": "text",
@@ -4720,6 +5020,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4735,6 +5036,44 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "releaseProofRequired": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy"
+          }
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "stopUnconfirmed": true
+        }
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "input": "unwritten",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ]
       }
     },
     "createdAt": "text",
@@ -4849,6 +5188,7 @@
         "baselineSequence": 1,
         "renderedText": "text",
         "nativeInputBoundary": "text",
+        "inputReleaseProofRequired": true,
         "queueReleasedAt": "text",
         "diagnostic": {
           "code": "text",
@@ -4864,6 +5204,44 @@
           "tokens": "provider",
           "window": "stream",
           "steps": 1
+        },
+        "lifecycle": {
+          "role": "message",
+          "sentOn": true,
+          "releaseProofRequired": true,
+          "ingress": {
+            "kind": "queued",
+            "lane": "ordinary",
+            "heldForStop": true,
+            "refused": {
+              "since": 1,
+              "reason": "cli_busy"
+            }
+          },
+          "execution": {
+            "kind": "running",
+            "turn": {
+              "nativeSessionId": "text",
+              "turnId": "text",
+              "previousTurnIds": [
+                "text"
+              ],
+              "namedAt": 1
+            },
+            "busyAt": 1,
+            "firstOutputAt": 1,
+            "stopUnconfirmed": true
+          }
+        },
+        "standing": {
+          "status": "submitting",
+          "kind": "message",
+          "input": "unwritten",
+          "sentOn": true,
+          "occupying": true,
+          "actions": [
+            "check"
+          ]
         }
       },
       "createdAt": "text",
@@ -4887,6 +5265,10 @@
     "turnId": "text",
     "terminalId": "text",
     "terminalEpoch": 1
+  },
+  "NativeRunStopRequest": {
+    "requestId": "text",
+    "commandId": "text"
   },
   "NativeRuntimeActionRequest": {
     "action": "text",
@@ -4916,6 +5298,10 @@
       "previousNativeSessionIds": [
         "text"
       ],
+      "inheritedHistory": {
+        "nativeSessionId": "text",
+        "bytes": 1
+      },
       "quickExitCount": 1,
       "nativeRuntime": {
         "address": "text",
@@ -4947,6 +5333,7 @@
       "activeSince": "text",
       "pinnedAt": "text",
       "pinRank": 1,
+      "listed": true,
       "origin": {
         "kind": "fork",
         "sessionId": "text",
@@ -5099,8 +5486,22 @@
         }
       },
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text"
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "transcript": "ok",
       "notice": "text",
       "noticeLevel": "info",
@@ -5288,6 +5689,7 @@
           "baselineSequence": 1,
           "renderedText": "text",
           "nativeInputBoundary": "text",
+          "inputReleaseProofRequired": true,
           "queueReleasedAt": "text",
           "diagnostic": {
             "code": "text",
@@ -5303,6 +5705,44 @@
             "tokens": "provider",
             "window": "stream",
             "steps": 1
+          },
+          "lifecycle": {
+            "role": "message",
+            "sentOn": true,
+            "releaseProofRequired": true,
+            "ingress": {
+              "kind": "queued",
+              "lane": "ordinary",
+              "heldForStop": true,
+              "refused": {
+                "since": 1,
+                "reason": "cli_busy"
+              }
+            },
+            "execution": {
+              "kind": "running",
+              "turn": {
+                "nativeSessionId": "text",
+                "turnId": "text",
+                "previousTurnIds": [
+                  "text"
+                ],
+                "namedAt": 1
+              },
+              "busyAt": 1,
+              "firstOutputAt": 1,
+              "stopUnconfirmed": true
+            }
+          },
+          "standing": {
+            "status": "submitting",
+            "kind": "message",
+            "input": "unwritten",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "check"
+            ]
           }
         },
         "createdAt": "text",
@@ -5343,6 +5783,13 @@
         },
         "command": {
           "name": "text"
+        },
+        "modelFallback": {
+          "model": "text",
+          "originalModel": "text",
+          "trigger": "text",
+          "scope": "text",
+          "reason": "text"
         }
       }
     ],
@@ -5418,6 +5865,20 @@
         "canStop": true,
         "canSteer": true
       },
+      "stops": [
+        {
+          "requestId": "text",
+          "state": "pending",
+          "commandId": "text",
+          "runId": "text",
+          "turnId": "text",
+          "replacementRunId": "text"
+        }
+      ],
+      "terminalBinding": {
+        "terminalId": "text",
+        "terminalEpoch": 1
+      },
       "inbox": [
         {
           "id": "text",
@@ -5477,6 +5938,12 @@
           "createdAt": "text",
           "updatedAt": "text",
           "error": "text",
+          "errorRef": {
+            "code": "text",
+            "params": {
+              "key": "text"
+            }
+          },
           "diagnostic": {
             "code": "text",
             "message": "text",
@@ -5485,12 +5952,44 @@
           },
           "actions": [
             "send_now"
-          ]
+          ],
+          "standing": {
+            "status": "submitting",
+            "kind": "message",
+            "input": "unwritten",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "check"
+            ]
+          }
         }
       ],
       "held": {
         "reason": "turn_running",
         "runId": "text"
+      },
+      "blockage": {
+        "id": "text",
+        "operation": "send",
+        "reason": "text",
+        "since": "text",
+        "deadline": "text",
+        "target": {
+          "runId": "text",
+          "stopRequestId": "text",
+          "configRevision": "text",
+          "nativeTurnId": "text"
+        },
+        "context": {
+          "key": "text"
+        },
+        "actions": [
+          {
+            "kind": "text",
+            "token": "text"
+          }
+        ]
       },
       "capabilities": {
         "canStop": true,
@@ -5606,8 +6105,22 @@
       "notice": "text",
       "noticeLevel": "info",
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text"
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "profilePending": true,
       "transcript": "ok"
     }
@@ -5873,8 +6386,22 @@
         }
       },
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text"
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "transcript": "ok",
       "notice": "text",
       "noticeLevel": "info",
@@ -6068,6 +6595,7 @@
           "baselineSequence": 1,
           "renderedText": "text",
           "nativeInputBoundary": "text",
+          "inputReleaseProofRequired": true,
           "queueReleasedAt": "text",
           "diagnostic": {
             "code": "text",
@@ -6083,6 +6611,44 @@
             "tokens": "provider",
             "window": "stream",
             "steps": 1
+          },
+          "lifecycle": {
+            "role": "message",
+            "sentOn": true,
+            "releaseProofRequired": true,
+            "ingress": {
+              "kind": "queued",
+              "lane": "ordinary",
+              "heldForStop": true,
+              "refused": {
+                "since": 1,
+                "reason": "cli_busy"
+              }
+            },
+            "execution": {
+              "kind": "running",
+              "turn": {
+                "nativeSessionId": "text",
+                "turnId": "text",
+                "previousTurnIds": [
+                  "text"
+                ],
+                "namedAt": 1
+              },
+              "busyAt": 1,
+              "firstOutputAt": 1,
+              "stopUnconfirmed": true
+            }
+          },
+          "standing": {
+            "status": "submitting",
+            "kind": "message",
+            "input": "unwritten",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "check"
+            ]
           }
         },
         "createdAt": "text",
@@ -6194,6 +6760,7 @@
         "baselineSequence": 1,
         "renderedText": "text",
         "nativeInputBoundary": "text",
+        "inputReleaseProofRequired": true,
         "queueReleasedAt": "text",
         "diagnostic": {
           "code": "text",
@@ -6209,6 +6776,44 @@
           "tokens": "provider",
           "window": "stream",
           "steps": 1
+        },
+        "lifecycle": {
+          "role": "message",
+          "sentOn": true,
+          "releaseProofRequired": true,
+          "ingress": {
+            "kind": "queued",
+            "lane": "ordinary",
+            "heldForStop": true,
+            "refused": {
+              "since": 1,
+              "reason": "cli_busy"
+            }
+          },
+          "execution": {
+            "kind": "running",
+            "turn": {
+              "nativeSessionId": "text",
+              "turnId": "text",
+              "previousTurnIds": [
+                "text"
+              ],
+              "namedAt": 1
+            },
+            "busyAt": 1,
+            "firstOutputAt": 1,
+            "stopUnconfirmed": true
+          }
+        },
+        "standing": {
+          "status": "submitting",
+          "kind": "message",
+          "input": "unwritten",
+          "sentOn": true,
+          "occupying": true,
+          "actions": [
+            "check"
+          ]
         }
       },
       "createdAt": "text",
@@ -6251,6 +6856,13 @@
         },
         "command": {
           "name": "text"
+        },
+        "modelFallback": {
+          "model": "text",
+          "originalModel": "text",
+          "trigger": "text",
+          "scope": "text",
+          "reason": "text"
         }
       }
     ]
@@ -6353,6 +6965,10 @@
       "previousNativeSessionIds": [
         "text"
       ],
+      "inheritedHistory": {
+        "nativeSessionId": "text",
+        "bytes": 1
+      },
       "quickExitCount": 1,
       "nativeRuntime": {
         "address": "text",
@@ -6384,6 +7000,7 @@
       "activeSince": "text",
       "pinnedAt": "text",
       "pinRank": 1,
+      "listed": true,
       "origin": {
         "kind": "fork",
         "sessionId": "text",
@@ -6475,6 +7092,20 @@
         "canStop": true,
         "canSteer": true
       },
+      "stops": [
+        {
+          "requestId": "text",
+          "state": "pending",
+          "commandId": "text",
+          "runId": "text",
+          "turnId": "text",
+          "replacementRunId": "text"
+        }
+      ],
+      "terminalBinding": {
+        "terminalId": "text",
+        "terminalEpoch": 1
+      },
       "inbox": [
         {
           "id": "text",
@@ -6534,6 +7165,12 @@
           "createdAt": "text",
           "updatedAt": "text",
           "error": "text",
+          "errorRef": {
+            "code": "text",
+            "params": {
+              "key": "text"
+            }
+          },
           "diagnostic": {
             "code": "text",
             "message": "text",
@@ -6542,12 +7179,44 @@
           },
           "actions": [
             "send_now"
-          ]
+          ],
+          "standing": {
+            "status": "submitting",
+            "kind": "message",
+            "input": "unwritten",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "check"
+            ]
+          }
         }
       ],
       "held": {
         "reason": "turn_running",
         "runId": "text"
+      },
+      "blockage": {
+        "id": "text",
+        "operation": "send",
+        "reason": "text",
+        "since": "text",
+        "deadline": "text",
+        "target": {
+          "runId": "text",
+          "stopRequestId": "text",
+          "configRevision": "text",
+          "nativeTurnId": "text"
+        },
+        "context": {
+          "key": "text"
+        },
+        "actions": [
+          {
+            "kind": "text",
+            "token": "text"
+          }
+        ]
       },
       "capabilities": {
         "canStop": true,
@@ -6663,8 +7332,22 @@
       "notice": "text",
       "noticeLevel": "info",
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text"
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
+      },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "profilePending": true,
       "transcript": "ok"
     }
@@ -6870,6 +7553,13 @@
       },
       "command": {
         "name": "text"
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
       }
     },
     "subagent": {
@@ -7085,6 +7775,13 @@
       },
       "command": {
         "name": "text"
+      },
+      "modelFallback": {
+        "model": "text",
+        "originalModel": "text",
+        "trigger": "text",
+        "scope": "text",
+        "reason": "text"
       }
     }
   },

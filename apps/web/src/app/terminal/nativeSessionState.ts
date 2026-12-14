@@ -1,5 +1,6 @@
 import type { InboxAction, NativeStatus, Run, SessionControlSnapshot } from '@contracts';
 import type { TimelineItem } from '../session/model';
+import { isTurnLive, runOccupying, runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 /** Inbox actions keyed by the run id the dock renders. An entry id and its command id can name different copies. */
 export function inboxActionsByRun(control: SessionControlSnapshot | undefined, runs: readonly Run[]): ReadonlyMap<string, readonly InboxAction[]> | undefined {
@@ -29,16 +30,15 @@ export function turnActiveBeforeStatus(timeline: readonly TimelineItem[], runs: 
   const latestUser = latestUserIndex >= 0 && timeline[latestUserIndex]?.kind === 'user' ? timeline[latestUserIndex] : undefined;
   const latestOutput = latestOutputIndex >= 0 ? timeline[latestOutputIndex] : undefined;
   const latestUserRun = latestUser?.run;
+  // Taken up (writing or waiting its echo) or its turn running; `busyAt` stays a time fact to read, not a deleted state field.
+  const crossingWriteFence = (run: Run) => runStatusIn(run, 'sending', 'resuming', 'waiting_boundary', 'awaiting_receipt');
   const turnOutputActive = latestOutputIndex > latestUserIndex
     && Boolean(latestUser && latestOutput && (!latestUser.turn || !latestOutput.turn || latestUser.turn === latestOutput.turn))
     && Boolean(latestUserRun
-      && (latestUserRun.state === 'running' || latestUserRun.state === 'queued')
-      && !['queued', 'cancelled', 'failed', 'uncertain'].includes(latestUserRun.native?.delivery ?? '')
+      && (crossingWriteFence(latestUserRun) || isTurnLive(latestUserRun))
       && !latestUserRun.native?.timings?.busyAt
-      && (preBusyPhase || latestUserRun.state === 'queued' || phase === 'idle'));
-  const runObservedActive = runs.some((run) => !run.native?.queueReleasedAt
-    && (run.state === 'running' || (run.state === 'queued' && (run.native?.delivery === 'observed' || Boolean(run.native?.nativeMessageId || run.native?.timings?.observedAt || run.native?.timings?.providerAcceptedAt))))
-    && !run.native?.timings?.busyAt
-    && (preBusyPhase || phase === 'idle'));
+      && (preBusyPhase || phase === 'idle' || !isTurnLive(latestUserRun)));
+  const runObservedActive = runs.some((run) => !run.native?.timings?.busyAt && (preBusyPhase || phase === 'idle')
+    && (isTurnLive(run) || (runOccupying(run) && runStatusIn(run, 'outcome_unknown'))));
   return turnOutputActive || runObservedActive;
 }

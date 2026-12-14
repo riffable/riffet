@@ -4,7 +4,7 @@ import type { TerminalAppearance } from '@contracts';
 import { AppError, WarmPool, WarmupRefused, reserveWarmTerminal, resolveTerminalAppearance, terminalWarmOptions, type WarmPoolStats, type WarmStart } from '@riffet/plugin-api/kit';
 import { type AgentProjectView, type AgentReservation, type AgentSessionView, type AgentTerminalHandle } from '@riffet/plugin-api/experimental/agent';
 import { cursorAgentAdapter } from '../cli-adapter.js';
-import { cursorConfigDirectory, cursorLaunchSpec, type CursorLaunchProfile } from '../cli-driver.js';
+import { cursorConfigDirectory, cursorLaunchSecretDigest, cursorLaunchSpec, type CursorLaunchProfile } from '../cli-driver.js';
 import type { CursorPort } from '../host-port.js';
 import type { CursorLive } from './live.js';
 import type { CursorToolsLaunch } from '../backend/riffet-tools.js';
@@ -20,6 +20,8 @@ export interface NativeRuntimeConfig {
   configDir?: string;
   /** Stable non-secret identity for wrapper/account/environment selection. */
   profileKey?: string;
+  /** The launch the CLI starts with (a profile's own); the runtime's by default. Part of the warm key through its `identityKey`. */
+  launch?: CursorLaunchProfile;
   /** What decides the CLI's Riffet tool list (`CursorRiffetTools.signature`); a warm CLI is taken only with the same. */
   tools?: string;
 }
@@ -45,8 +47,8 @@ export interface NativeLaunchExtras {
 
 export interface NativeRuntimeManagerOptions {
   port: CursorPort;
-  /** `session` is the conversation being started, whose profile's catalog names the model; a warmup has none. */
-  prepareModel(model: string | undefined, project: Pick<AgentProjectView, 'cwd'>, session?: AgentSessionView): Promise<string | undefined>;
+  /** `session` is the conversation being started, whose profile's catalog names the model; a warmup names the `launch` it starts with. */
+  prepareModel(model: string | undefined, project: Pick<AgentProjectView, 'cwd'>, session?: AgentSessionView, launch?: CursorLaunchProfile): Promise<string | undefined>;
   cliPath: string;
   profile?: CursorLaunchProfile;
   configDir?: string;
@@ -140,7 +142,7 @@ export class NativeRuntimeManager {
   /** The one warm CLI, in a reserved terminal; the pool decides when it starts and ends. */
   private readonly warm: WarmPool<CursorWarm>;
   private closed = false;
-  private launchPlugin?: (session?: AgentSessionView) => Promise<string[]>;
+  private launchPlugin?: (session?: AgentSessionView, launch?: CursorLaunchProfile) => Promise<string[]>;
   private readonly port: CursorPort;
 
   constructor(private readonly options: NativeRuntimeManagerOptions) {
@@ -160,7 +162,7 @@ export class NativeRuntimeManager {
   }
 
   /** Server-owned plugins are prepared before spawn, including unused warm terminals. */
-  useLaunchPlugin(prepare: (session?: AgentSessionView) => Promise<string[]>): void { this.launchPlugin = prepare; }
+  useLaunchPlugin(prepare: (session?: AgentSessionView, launch?: CursorLaunchProfile) => Promise<string[]>): void { this.launchPlugin = prepare; }
 
   /** The host's per-session lock. */
   withSession<T>(sessionId: string, fn: () => Promise<T>): Promise<T> { return this.tracked(this.port.withSessionLock(sessionId, fn)); }
@@ -246,7 +248,7 @@ export class NativeRuntimeManager {
     if (fresh && !extras?.skipWarm) {
       // By the model as resolved now: one resolved differently at prewarm (a refreshed catalog) runs another model.
       const tools = await this.options.tools?.signature(session.id).catch(() => undefined);
-      const resourceKey = this.resourceKey(project, { ...this.sessionConfig(session), model: launchModel, ...(tools ? { tools } : {}) });
+      const resourceKey = this.resourceKey(project, { ...this.sessionConfig(session), ...(extras?.profile ? { launch: extras.profile } : {}), model: launchModel, ...(tools ? { tools } : {}) });
       const sessionId = session.id;
       const warm = await this.warm.take(resourceKey, async reservation => {
         const claimed = await this.port.terminals.claim(reservation.terminal.id, { ownerToken: reservation.ownerToken, resourceKey: reservation.resourceKey, sessionId });
@@ -361,7 +363,7 @@ export class NativeRuntimeManager {
    */
   private async startWarm(start: WarmStart, project: AgentProjectView, config: NativeRuntimeConfig): Promise<CursorWarm> {
     const modelStarted = this.now();
-    const launchModel = await this.options.prepareModel(config.model, project);
+    const launchModel = await this.options.prepareModel(config.model, project, undefined, config.launch);
     this.recordStage('prepareModel', modelStarted);
     const tools = await this.options.tools?.provisional(project.id).catch(() => undefined);
     try {
@@ -379,7 +381,7 @@ export class NativeRuntimeManager {
   private async reserveWarm(start: WarmStart, project: AgentProjectView, config: NativeRuntimeConfig, launchModel: string | undefined, resourceKey: string, tools: CursorToolsLaunch | undefined): Promise<AgentReservation> {
     const nativeSessionId = await this.createChatId(project.cwd);
     if (!nativeSessionId) throw new WarmupRefused('chat-id-unavailable');
-    const args = [...await this.launchPlugin?.() ?? [], ...tools?.args ?? [], ...this.launchArgs({ ...config, model: launchModel })];
+    const args = [...await this.launchPlugin?.(undefined, config.launch) ?? [], ...tools?.args ?? [], ...this.launchArgs({ ...config, model: launchModel })];
     const appearance = resolveTerminalAppearance(config.appearance);
     return reserveWarmTerminal(this.port.terminals, {
       projectId: project.id,
@@ -387,7 +389,7 @@ export class NativeRuntimeManager {
       resourceKey,
       nativeSessionId,
       ...(appearance ? { appearance } : {}),
-      spec: { ...cursorLaunchSpec(this.options.profile ?? this.options.cliPath, ['--resume', nativeSessionId, ...args], {}, project.cwd, { paneEnv: { ...this.options.live?.launchEnv(), ...tools?.env } }), title: 'Native startup warmup', kind: 'cursor' },
+      spec: { ...cursorLaunchSpec(config.launch ?? this.options.profile ?? this.options.cliPath, ['--resume', nativeSessionId, ...args], {}, project.cwd, { paneEnv: { ...this.options.live?.launchEnv(), ...tools?.env } }), title: 'Native startup warmup', kind: 'cursor' },
     }, start, screen => {
       const parsed = parseScreen(screen);
       if (parsed.footer && parsed.phase === 'idle') return 'ready';
@@ -402,10 +404,12 @@ export class NativeRuntimeManager {
   }
 
   private resourceKey(project: AgentProjectView, config: NativeRuntimeConfig): string {
-    const configDir = resolve(config.configDir ?? this.options.configDir ?? cursorConfigDirectory(this.options.cliPath));
+    const configDir = resolve(config.configDir ?? config.launch?.configDir ?? this.options.configDir ?? cursorConfigDirectory(this.options.cliPath));
     const identity = {
       cliPath: this.options.cliPath,
-      launchIdentity: this.options.profile?.identityKey??this.options.cliPath,
+      launchIdentity: config.launch?.identityKey ?? this.options.profile?.identityKey ?? this.options.cliPath,
+      // `identityKey` leaves the API key out; a CLI warmed before the key changed must not serve the new key's conversations.
+      launchSecret: ((launch) => launch ? cursorLaunchSecretDigest(launch) : undefined)(config.launch ?? this.options.profile),
       profileKey: config.profileKey ?? this.options.profileKey ?? this.options.cliPath,
       configDir,
       cwd: resolve(project.cwd),

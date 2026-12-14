@@ -3,7 +3,7 @@ import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { SessionShare, ShareCapability } from '@contracts';
 import { Button } from '@/components/ui/button';
-import { IconCircleAlert, IconRefreshCw } from '@/components/icons';
+import { IconCircleAlert, IconLink, IconRefreshCw } from '@/components/icons';
 import { EmptyState, Select, Spinner } from '@/components/ui/controls';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { copyWithToast } from '@/lib/files';
@@ -73,7 +73,7 @@ export function SharesSection() {
       </EmptyState>
     )}
     <FeedbackNotice scope="shares" message={items && error} tone="danger" className="px-4 py-3" />
-    {visible?.length === 0 && <p className="px-4 py-5 text-sm text-fg-3"><Trans>在会话菜单中创建分享。</Trans></p>}
+    {visible?.length === 0 && <EmptyState icon={<IconLink />} title={t`还没有分享`} description={t`在会话菜单中创建分享。`} />}
     {visible?.map(share => {
       const own = (share.publisher ? owned[share.publisher] : undefined) ?? capability;
       const elsewhere = shareManagedElsewhere(share, own);

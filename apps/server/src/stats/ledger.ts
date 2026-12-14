@@ -8,8 +8,18 @@ import { mergeObservation, observationComplete, observationValue } from './obser
 
 const TERMINAL_STATES = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const MIGRATION_MARKER = 'stats-migration-v1';
+const CLAUDE_SUBAGENT_MIGRATION_MARKER = 'stats-claude-subagent-v2';
 /** How long after a run settles its provider may still report usage for it. */
 const RUN_SETTLE_GRACE_MS = 120_000;
+const MAX_TARGET_PATH_CHARS = 512;
+const EDIT_TOOL_NAMES = new Set([
+  'edit', 'write', 'multiedit', 'notebookedit', 'strreplace',
+  'filechange', 'write_to_file', 'replace_file_content',
+]);
+const RAW_INPUT_PATH_KEYS = [
+  'file_path', 'path', 'target_file', 'notebook_path',
+  'TargetFile', 'AbsolutePath', 'FilePath', 'target_directory',
+] as const;
 
 const epoch = (iso: string | undefined): number | undefined => {
   const value = iso ? Date.parse(iso) : Number.NaN;
@@ -20,6 +30,44 @@ const tokens = (value: unknown): number | null => typeof value === 'number' && N
 const instant = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
 const span = (start: number | undefined, end: number | undefined): number | null => start !== undefined && end !== undefined && end >= start ? Math.round(end - start) : null;
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined;
+
+function normalizeTargetPath(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > MAX_TARGET_PATH_CHARS ? trimmed.slice(0, MAX_TARGET_PATH_CHARS) : trimmed;
+}
+
+function extractDiffPath(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue;
+    const item = block as Record<string, unknown>;
+    if (item.type !== 'diff') continue;
+    const path = normalizeTargetPath(item.path);
+    if (path) return path;
+  }
+  return undefined;
+}
+
+function extractTargetPath(data: Record<string, unknown>, diffPath: string | undefined): string | undefined {
+  if (Array.isArray(data.locations)) {
+    for (const loc of data.locations) {
+      if (!loc || typeof loc !== 'object') continue;
+      const path = normalizeTargetPath((loc as Record<string, unknown>).path);
+      if (path) return path;
+    }
+  }
+  if (diffPath) return diffPath;
+  if (data.rawInput && typeof data.rawInput === 'object' && !Array.isArray(data.rawInput)) {
+    const rawInput = data.rawInput as Record<string, unknown>;
+    for (const key of RAW_INPUT_PATH_KEYS) {
+      const path = normalizeTargetPath(rawInput[key]);
+      if (path) return path;
+    }
+  }
+  return undefined;
+}
 
 function sum(rows: readonly UsageStepRow[], pick: (row: UsageStepRow) => number | null): number | null {
   let total = 0;
@@ -62,6 +110,7 @@ export class StatsLedger implements StatsSink {
       if (TERMINAL_STATES.has(run.state)) this.refreshRun(run.id);
     });
     this.migrate();
+    this.migrateClaudeSubagents();
     try {
       const sessions = store.db.prepare('SELECT DISTINCT session_id FROM usage_observations WHERE run_id IS NULL').all() as Array<{ session_id: string }>;
       for (const session of sessions) this.reconcileObservations(session.session_id);
@@ -96,8 +145,10 @@ export class StatsLedger implements StatsSink {
         const value = merged ?? observationValue(recorded!)!;
         const ownerSession = recorded?.sessionId ?? sessionId;
         const owner = recorded?.runId ?? this.observationOwner(ownerSession, ownerSession === sessionId ? runId : undefined, observation)?.id;
+        const profileId = recorded?.profileId ?? text(session.backendProfileId);
         const result: RecordedUsageObservation = {
           ...value, id, coverage: conflict ? 'conflict' : observationComplete(value) ? 'complete' : 'partial', backendId,
+          ...(profileId ? { profileId } : {}),
           sessionId: recorded?.sessionId ?? sessionId,
           ...(owner ? { runId: owner } : {}), projectId: recorded?.projectId ?? session.projectId,
           cwd: recorded?.cwd ?? this.store.getProject(session.projectId).cwd,
@@ -149,9 +200,18 @@ export class StatsLedger implements StatsSink {
   }
 
   async readObservations(backendId: string): Promise<RecordedUsageObservation[]> {
-    const rows = this.store.db.prepare('SELECT observation_json FROM usage_observations WHERE backend_id=? ORDER BY rowid')
-      .all(backendId) as Array<{ observation_json: string }>;
-    return rows.map(row => JSON.parse(row.observation_json) as RecordedUsageObservation);
+    const rows = this.store.db.prepare(`
+      SELECT o.observation_json, u.profile_id AS step_profile_id
+      FROM usage_observations o
+      LEFT JOIN usage_steps u ON u.step_key = o.backend_id || ':' || o.session_id || ':' || o.id
+      WHERE o.backend_id=?
+      ORDER BY o.rowid
+    `).all(backendId) as Array<{ observation_json: string; step_profile_id: string | null }>;
+    return rows.map(row => {
+      const parsed = JSON.parse(row.observation_json) as RecordedUsageObservation;
+      if (!parsed.profileId && row.step_profile_id) parsed.profileId = row.step_profile_id;
+      return parsed;
+    });
   }
 
   subscribeObservations(listener: (observation: RecordedUsageObservation) => void, backendId?: string): () => void {
@@ -216,8 +276,8 @@ export class StatsLedger implements StatsSink {
         const session = this.store.getSession(sessionId);
         const backendId = session.backendId;
         const select = this.store.db.prepare('SELECT * FROM tool_calls WHERE session_id=? AND tool_call_id=?');
-        const upsert = this.store.db.prepare(`INSERT INTO tool_calls(session_id,tool_call_id,run_id,backend_id,tool_name,failed,at) VALUES(?,?,?,?,?,?,?)
-          ON CONFLICT(session_id,tool_call_id) DO UPDATE SET run_id=excluded.run_id,backend_id=excluded.backend_id,tool_name=excluded.tool_name,failed=excluded.failed,at=excluded.at`);
+        const upsert = this.store.db.prepare(`INSERT INTO tool_calls(session_id,tool_call_id,run_id,backend_id,tool_name,failed,at,kind,target_path) VALUES(?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(session_id,tool_call_id) DO UPDATE SET run_id=excluded.run_id,backend_id=excluded.backend_id,tool_name=excluded.tool_name,failed=excluded.failed,at=excluded.at,kind=excluded.kind,target_path=excluded.target_path`);
         for (const event of calls) {
           const data = (event.data ?? {}) as Record<string, unknown>;
           const toolCallId = text(data.toolCallId);
@@ -228,8 +288,21 @@ export class StatsLedger implements StatsSink {
           const seen = epoch(event.createdAt) ?? this.now();
           const at = existing ? Math.min(existing.at, seen) : seen;
           const runId = existing?.run_id ?? this.resolveRun(sessionId, event.runId, at)?.id ?? null;
-          if (existing && existing.tool_name === toolName && existing.failed === failed && existing.at === at && existing.run_id === runId) continue;
-          upsert.run(sessionId, toolCallId, runId, backendId, toolName, failed, at);
+          const explicitKind = text(data.kind)?.trim();
+          const diffPath = extractDiffPath(data.content);
+          const inferredKind = diffPath || EDIT_TOOL_NAMES.has(toolName.toLowerCase()) ? 'edit' : undefined;
+          const kind = explicitKind ?? existing?.kind ?? inferredKind ?? null;
+          const targetPath = extractTargetPath(data, diffPath) ?? existing?.target_path ?? null;
+          if (
+            existing
+            && existing.tool_name === toolName
+            && existing.failed === failed
+            && existing.at === at
+            && existing.run_id === runId
+            && (existing.kind ?? null) === kind
+            && (existing.target_path ?? null) === targetPath
+          ) continue;
+          upsert.run(sessionId, toolCallId, runId, backendId, toolName, failed, at, kind, targetPath);
           changed = true;
           if (runId) touched.add(runId);
         }
@@ -532,6 +605,32 @@ export class StatsLedger implements StatsSink {
       });
       this.changed();
     } catch (error) { console.error(`[riffet] stats migration ${MIGRATION_MARKER} failed; retrying on next start:`, error); }
+  }
+
+  /**
+   * One-time cleanup of legacy Claude subagent rows sourced from `<task-notification>` `<subagent_tokens>`,
+   * which only reported a child's final single API request as `output_tokens` and omitted input/cache
+   * breakdown. Per-request subagent steps are populated from `subagents/agent-*.jsonl` via `metrics-v6`.
+   */
+  private migrateClaudeSubagents(): void {
+    try {
+      if (this.store.getSetting(CLAUDE_SUBAGENT_MIGRATION_MARKER, false)) return;
+      let removed = 0;
+      this.store.transaction(() => {
+        const affected = this.store.db.prepare(`SELECT DISTINCT run_id FROM usage_steps
+          WHERE backend_id='claude' AND agent_kind='subagent' AND native_session_id IS NULL
+            AND input_tokens IS NULL AND cache_read_tokens IS NULL AND cache_write_tokens IS NULL
+            AND run_id IS NOT NULL`).all() as Array<{ run_id: string }>;
+        removed = Number(this.store.db.prepare(`DELETE FROM usage_steps
+          WHERE backend_id='claude' AND agent_kind='subagent' AND native_session_id IS NULL
+            AND input_tokens IS NULL AND cache_read_tokens IS NULL AND cache_write_tokens IS NULL`).run().changes);
+        for (const row of affected) {
+          try { this.writeRunFacts(row.run_id); } catch { /* run may have been pruned */ }
+        }
+        this.store.setSetting(CLAUDE_SUBAGENT_MIGRATION_MARKER, true);
+      });
+      if (removed > 0) this.changed();
+    } catch (error) { console.error(`[riffet] stats migration ${CLAUDE_SUBAGENT_MIGRATION_MARKER} failed; retrying on next start:`, error); }
   }
 
   /** Notifies `/api/stats/stream` subscribers when auxiliary telemetry writes new rows. */

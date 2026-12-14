@@ -198,7 +198,7 @@ Riffet 选择沿用现有模型参数表达，例如 `gemini-3.8-flash[effort=me
 2. 在会话锁内重新检查项目 cwd、归档状态、外部 holder 和现有 terminal。先复用可信的 live pane；两个视图并发打开也只能有一个 writer。
 3. 准备会话私有 bridge bundle、不可变启动配置和 launch descriptor。为每次进程启动分配 `launchId`，记录 executable identity、PID 起始时间、cwd 和 profile 指纹。
 4. `host.terminals.launch` 使用 `reuseLive: true`，监听注册先于任何输入。新会话不携带初始 prompt 参数，`supportsInitialPromptArgs=false`。
-5. 确认原生 composer 完成恢复且可完整粘贴，或有可信的有效 busy 状态。启用 MCP 的会话还须确认本次工具 inventory 就绪；服务 initialize 完成不等于首轮模型已取得工具。登录、信任、失败界面是独立状态，不误判为 ready。新项目信任与 Claude Code 驱动一致：在 Riffet 中为会话选定项目即作为信任决定，写入本次启动 `--settings` 的 `trustedWorkspaces`（并入用户已信任的目录），不改用户自己的 agy 配置，并以 info 提示说明（2026-11-13 修订：原做法让首次发送停在信任对话框，对话视图无法处理；2026-11-26 实测 1.5.10 只靠 `--settings` 就不再弹出信任对话框）。
+5. 确认原生 composer 完成恢复且可完整粘贴，或有可信的有效 busy 状态。启用 MCP 的会话还须确认本次工具 inventory 就绪；服务 initialize 完成不等于首轮模型已取得工具。登录、信任、失败界面是独立状态，不误判为 ready。新项目信任与 Claude Code 驱动一致：在 Riffet 中为会话选定项目即作为信任决定，写入本次启动 `--settings` 的 `trustedWorkspaces`（并入用户已信任的目录），不改用户自己的 agy 配置，与 Claude、Codex 一样不另行提示（2026-12-07 修订：原 info 提示在首次发送时于输入框上方闪现，已移除；2026-11-13 修订：原做法让首次发送停在信任对话框，对话视图无法处理；2026-11-26 实测 1.5.10 只靠 `--settings` 就不再弹出信任对话框）。
 
 新会话没有 native ID 时允许 terminal 先绑定 Riffet Session。首条 fence 保存 launch 与 pane 身份；可信 hook 确认 conversation ID、cwd 和 launch 后，才调用 `setNativeSessionId`。第一次绑定失败或候选冲突时停止结构化发送并保留诊断。首次 outcome 不明前不发送第二条受管消息。
 
@@ -219,6 +219,8 @@ Riffet 选择沿用现有模型参数表达，例如 `gemini-3.8-flash[effort=me
 ## 7 桥接目录和配置隔离
 
 2026-11-26 修订：新会话的原生数据根就是提供商的 `sourceDir`（默认 `~/.gemini`），对话写进 agy 自己的 `antigravity-cli/conversations/`，用户自己的 agy 和用量工具都能看到。原先为每个会话复制一份私有根，是因为 `/model`、`/mcp` 等原生命令会写持久配置、Riffet 的 MCP 也只能写进配置文件；现在 Riffet 的选择（模型、模式、审批、信任、自定义模型）都只经本次启动的 `--settings` 和参数传入，`--settings` 只带这些键，其余设置仍由 agy 读用户自己的文件；原生命令产生的持久设置沿 CLI 原生作用域，与用户直接运行 agy 一致（启动参数 `--model` 优先于 `/model` 保存的模型，已实测）。Riffet MCP 放进本会话的桥接插件，只有本进程加载。会话第一次准备时在 `initialized.json` 记下布局：`version: 2` 记录数据根；`version: 1` 是此前的私有根，这些会话继续在 `native/` 上恢复，不迁移。对话位于共享目录后，用户可能在自己的终端里同时 `agy --conversation` 打开同一对话；目前不检查这种外部持有者（Claude Code、Codex 的检查见 [TERMINAL-SESSIONS.md](TERMINAL-SESSIONS.md)）。
+
+2026-12-07 补充：agy 1.5.18 启动时会把同一数据根里 `not_fully_idle` 的对话当作「被服务重启打断」接着跑（日志 `Resuming N conversation(s) interrupted by server restart`），不管它是否正被另一个活着的 agy 进程运行；原进程那一回合随后被改写成 cancelled，审批卡提交时报「题目已更新」。1.5.25 实测不再接管其他进程持有的对话（`cli:compat` 场景 `shared-root-no-takeover`）。因此不改数据根布局；启动时若同一数据根已有其他会话的 agy 在跑、而本机 agy 低于 1.5.25，拒绝启动并提示升级（`launch.ts#assertSharedRootSafe`）。
 
 受管会话以 `--gemini_dir` 指明原生数据根，以 `--add-dir` 加载桥接工作区。不把数据根变成 Agent 工作区。额外工作区仅包含非秘密桥接插件和执行脚本，按会话隔离。会话自己的 endpoint Key、控制 token、投递基线和其他会话数据都不能放进这个可由 Agent 访问的目录。
 
@@ -994,11 +996,11 @@ frame-summary.json                     捕获帧的分片与错误复放
 
 ### 26.4 保留的限制
 
-1.5.18 实测使用独立状态目录、真实 TUI 和本机 Gemini 测试服务。Riffet 收到输入回执、流式回复与回合结束，服务重启后行序号和 generation 保持一致。Agent 模式的工作区写入弹出审批，拒绝后文件未创建。Auto 模式下观察到工作区文件直接写入，也遇到过原生审批；Riffet 以 CLI 的实际请求为准。
+1.5.18 实测使用独立状态目录、真实 TUI 和本机 Gemini 测试服务。Riffet 收到输入回执、流式回复与回合结束，服务重启后行序号和 generation 保持一致。Agent 模式的工作区写入弹出审批，拒绝后文件未创建。启用 Auto 后，工作区内的编辑通常直接执行。agy 启动时明确报告 Auto 不可用并回退到默认模式时，Web 权限图标会显示警示，工作模式勾选 Agent，Sandbox 保持选中（如已启用）。会话所属服务器读取本次启动日志，经现有会话状态同步回退结果。Mac：W 类，本次提示落在 Web。
 
 从 1.5.16 起，使用默认 `~/.gemini` 配置根的 CLI 也读 `~/.agents/skills`。扩展清单保留每个文件的来源，斜杠菜单对同名技能优先选用配置根下的文件。自定义配置根和旧会话的私有副本都只列各自配置根与项目的技能。
 
-原生协议没有 execution compare-and-cancel，因此精确定向取消仍关闭。本地 RPC 的 `--csrf_token` 只能经命令行传给 agy，同机其他用户可经 `ps` 看到；多用户机器上这是已知暴露面。粘贴在 fence 之后未被确认时，Run 进入 `uncertain`，已粘贴的内容留在 composer 里，需要用户在终端清除后才能继续发送或应用配置；agy 的清空按键未验证，没有自动清除。外部原生会话原地续接、任意 custom/nested 子 Agent MCP、多选/自由文本提问、RPC SendUserCascadeMessage、warmup、复杂符号链接与外部 manifest 迁移未开放。原生 OAuth 在私有根下需要由用户在 TUI 完成登录，本次模型调用只验收 API Key 路径。
+原生协议没有 execution compare-and-cancel，因此精确定向取消仍关闭。本地 RPC 的 `--csrf_token` 只能经命令行传给 agy，同机其他用户可经 `ps` 看到；多用户机器上这是已知暴露面。发送前只在首次 Enter **之前**的粘贴等待期（图片/文本各最长 4 秒、以 `waitFor` 轮询）检查未确认失败：若确认前台空闲、无额外附件或新会话产出且 composer 为空或可编辑草稿可经 `C-u`/`C-k`/`BSpace` 清空（避免 `C-c` 导致 `agy 1.5.18` 退出），静止复核 150 ms 无滞后输出后以 `NATIVE_INPUT_NOT_TAKEN` 退回可恢复失败而不占住队列；一旦已经按下 Enter，仍严格保持 `uncertain`（`AGY_INPUT_UNCONFIRMED`）。同时，首轮尚无 `nativeSessionId` 的未确认发送或已退出终端，已允许在同一终端与活跃归属下做只读核对恢复（打开/关闭终端抽屉导致的 `epoch` 变化不再永久阻断恢复）与干净中断结算。外部原生会话原地续接、任意 custom/nested 子 Agent MCP、多选/自由文本提问、RPC SendUserCascadeMessage、warmup、复杂符号链接与外部 manifest 迁移未开放。原生 OAuth 在私有根下需要由用户在 TUI 完成登录，本次模型调用只验收 API Key 路径。
 
 常规定制仅在新会话创建时复制；恢复保留私有修改，没有自动三方同步 donor 更新。现有 source 能展示确认 parent linkage 的单个子会话；每个调用返回多个子会话暂不展开全部 lane。内联媒体只有元数据时不补造本地文件，缓存输入计费口径未确认时不伪造未缓存 token。超大历史采用有界整分支读取，尚未做分页优化。
 

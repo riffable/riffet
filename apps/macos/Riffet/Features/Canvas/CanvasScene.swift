@@ -47,6 +47,9 @@ struct CanvasPaintState: Equatable {
     /// Zoomed out so far that cards are blocks: the slot and the edge to it are not drawn.
     var far = false
     var replaying = false
+    var unconfirmedStopSession: String?
+    var unconfirmedStopRunId: String?
+    var unconfirmedStopNativeTurnId: String?
 
     struct Mark: Equatable { var node: String, index: Int }
 }

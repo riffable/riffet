@@ -54,17 +54,10 @@ msgstr "{count, plural, one {# year} other {# years}}"
 msgid "{count, plural, other {# 年前}}"
 msgstr "{count, plural, one {# year ago} other {# years ago}}"
 
-#: src/lib/document-title.ts
-msgid "⏸ 待确认 · {name} — {APP_TITLE}"
-msgstr "⏸ Waiting for confirmation · {name} — {APP_TITLE}"
-
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "下载"
 msgstr "Download"
-
-#: src/lib/themes.ts
-msgid "中性纸底与墨水蓝。"
-msgstr "Neutral paper and ink blue."
 
 #: src/lib/stats-format.ts
 msgctxt "common-status-interrupted"
@@ -137,10 +130,6 @@ msgctxt "common-metric-sessions"
 msgid "会话"
 msgstr "Sessions"
 
-#: src/lib/themes.ts
-msgid "低饱和绿色系，暖而沉稳。"
-msgstr "Muted greens, warm and calm."
-
 #: src/lib/theme-role-labels.ts
 msgid "侧栏"
 msgstr "Sidebar"
@@ -163,6 +152,7 @@ msgstr "Keyword"
 msgid "关闭"
 msgstr "Close"
 
+#: src/components/ui/feedback-notice.tsx
 #: src/components/ui/overlays.tsx
 msgid "关闭通知"
 msgstr "Dismiss notification"
@@ -319,6 +309,10 @@ msgstr "Chart 7"
 msgid "图表 8"
 msgstr "Chart 8"
 
+#: src/components/PdfPreview.tsx
+msgid "在新标签页打开"
+msgstr "Open in new tab"
+
 #: src/lib/extensions.ts
 msgid "在这里编写操作说明。"
 msgstr "Write instructions here."
@@ -336,10 +330,6 @@ msgstr "Externally maintained"
 #: src/lib/stats-format.ts
 msgid "失败"
 msgstr "Failed"
-
-#: src/lib/themes.ts
-msgid "奶油纸底与墨绿黑，为长时间阅读设计。"
-msgstr "Cream paper with deep green-black ink, made for long reading sessions."
 
 #: src/lib/theme-role-labels.ts
 msgid "字符串"
@@ -418,6 +408,10 @@ msgstr "Accent text"
 #: src/lib/shares.ts
 msgid "当前账号没有发布权限"
 msgstr "This account doesn't have permission to publish"
+
+#: src/lib/document-title.ts
+msgid "待确认 · {name}"
+msgstr "Pending · {name}"
 
 #: src/lib/themes.ts
 msgid "微冷纸底与石板蓝。"
@@ -542,7 +536,12 @@ msgstr "Couldn't access the clipboard"
 msgid "无法读取密钥"
 msgstr "Couldn't read the key"
 
+#: src/lib/api/native-outbox.ts
+msgid "无法读取补充草稿，请恢复后重试"
+msgstr "Could not read follow-up draft; restore and retry"
+
 #: src/components/ContentPreview.tsx
+#: src/components/PdfPreview.tsx
 msgid "无法预览此文件"
 msgstr "Can't preview this file"
 
@@ -558,10 +557,6 @@ msgstr "Yesterday {time}"
 msgctxt "secret-visibility"
 msgid "显示"
 msgstr "Show"
-
-#: src/lib/themes.ts
-msgid "暖紫玫瑰调，低饱和的纸感配色。"
-msgstr "Warm rose-purple in muted, paper-like tones."
 
 #: src/lib/themes.ts
 msgid "暖象牙底与黏土橙。"
@@ -587,6 +582,10 @@ msgstr "Server offline"
 msgid "服务器离线，请稍后重试"
 msgstr "Server is offline. Try again later."
 
+#: src/lib/api/attachment-upload.ts
+msgid "服务器返回的上传进度不正确"
+msgstr "The server returned an invalid upload offset."
+
 #: src/lib/theme-library.ts
 msgid "服务器返回的主题库无法读取"
 msgstr "Couldn't read the theme library returned by the server."
@@ -598,10 +597,6 @@ msgstr "The command-line tool required for publishing isn't installed"
 #: src/components/PairingQrScanner.tsx
 msgid "未识别到配对二维码"
 msgstr "No pairing QR code found"
-
-#: src/lib/themes.ts
-msgid "柔和的低对比紫调，适合暗光环境。"
-msgstr "Soft, low-contrast purple for low light."
 
 #: src/lib/theme-role-labels.ts
 msgctxt "code-syntax-role-tag"
@@ -701,6 +696,10 @@ msgid "白"
 msgstr "White"
 
 #: src/lib/app-icon.ts
+msgid "白底 · {color}"
+msgstr "White · {color}"
+
+#: src/lib/app-icon.ts
 msgid "白色"
 msgstr "White"
 
@@ -777,12 +776,8 @@ msgid "蓝色"
 msgstr "Blue"
 
 #: src/lib/api/native-outbox.ts
-msgid "补充消息的发送记录不完整，请恢复内容后重试"
-msgstr "The follow-up message record is incomplete. Restore the content and try again."
-
-#: src/lib/api/native-outbox.ts
-msgid "补充消息的发送记录无法读取，请恢复内容后重试"
-msgstr "Couldn't read the follow-up message record. Restore the content and try again."
+msgid "补充草稿不完整，请恢复后重试"
+msgstr "Follow-up draft incomplete; restore and retry"
 
 #: src/components/ui/feedback-notice.tsx
 #: src/components/ui/overlays.tsx
@@ -792,6 +787,10 @@ msgstr "Details"
 #: src/lib/shares.ts
 msgid "请先登录发布账号"
 msgstr "Sign in to the publishing account first"
+
+#: src/lib/api/attachment-upload.ts
+msgid "请升级服务器后再上传大文件"
+msgstr "Update the server to upload large files."
 
 #: src/lib/shares.ts
 msgid "请更新发布所需的命令行工具"
@@ -914,10 +913,6 @@ msgstr "Cyan"
 msgid "青柠"
 msgstr "Lime"
 
-#: src/lib/themes.ts
-msgid "青瓷纸底与深青。"
-msgstr "Celadon paper and deep teal."
-
 #: src/lib/app-icon.ts
 msgid "青色"
 msgstr "Cyan"
@@ -949,6 +944,14 @@ msgstr "Yellow"
 
 #: src/lib/theme-role-labels.ts
 msgid "黑"
+msgstr "Black"
+
+#: src/lib/app-icon.ts
+msgid "黑底 · {color}"
+msgstr "Black · {color}"
+
+#: src/lib/app-icon.ts
+msgid "黑色"
 msgstr "Black"
 
 #: src/components/runner/RunnerGame.tsx

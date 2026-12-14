@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { TITLE_RULE_TEMPLATE_MAX, TITLE_RULE_VALUES_MAX, TITLE_RULES_MAX, type TitleRule, type TitleRuleMatch, type TitleRuleOrigin } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 
@@ -33,11 +34,11 @@ function validateMatch(raw: unknown, index: number): TitleRuleMatch {
   if (Object.keys(match).some(key => !['directories', 'agents', 'origins', 'tags'].includes(key))) throw invalid(`rule ${index} match has an unknown condition`);
   const result: TitleRuleMatch = {};
   const directories = strings(match.directories, index, 'directories', 4096);
-  if (directories) result.directories = directories.map(value => {
+  if (directories) result.directories = [...new Set(directories.map(value => {
     const expanded = value === '~' ? os.homedir() : value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value;
     if (!path.isAbsolute(expanded)) throw invalid(`rule ${index} directory ${value} must be absolute`);
-    return path.resolve(expanded);
-  });
+    return canonicalPathSync(expanded);
+  }))];
   const agents = strings(match.agents, index, 'agents', 128);
   if (agents) result.agents = agents;
   const origins = strings(match.origins, index, 'origins', 32);

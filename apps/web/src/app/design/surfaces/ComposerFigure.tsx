@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { AgentMark } from '@/components/agent-marks';
-import { IconArrowUp, IconAtSign, IconCalendarClock, IconChevronRight, IconFile, IconMaximize, IconMic, IconPlus, IconSlash, IconSquare } from '@/components/icons';
+import { AgentLogo } from '@/components/AgentLogo';
+import { IconArrowUp, IconAtSign, IconCalendarClock, IconChevronRight, IconFile, IconMaximize, IconMic, IconPlus, IconSlash, IconSquare, IconTriangleAlert } from '@/components/icons';
 import { ContextMeter } from '@/app/session/ComposerPickers';
 import type { ContextUsage } from '@/app/session/model';
 import { ApprovalPicker } from '@/app/session/ApprovalPicker';
@@ -29,6 +29,7 @@ const SPLIT_MODES: NativeBackendOption[] = [
   { id: 'agent', label: 'Agent', description: 'Asks before each file edit' },
   { id: 'plan', label: 'Plan', description: 'Investigates read-only and proposes a plan before changing anything' },
   { id: 'accept-edits', label: 'Accept edits', description: 'Edits files in the workspace without asking' },
+  { id: 'auto', label: 'Auto', description: 'Edits without asking; another model reviews commands that leave the sandbox' },
 ];
 const SPLIT_PERMISSIONS: NativeBackendOption[] = [
   { id: 'request-review', label: 'Ask each time', description: 'Asks before each command' },
@@ -37,19 +38,26 @@ const SPLIT_PERMISSIONS: NativeBackendOption[] = [
 ];
 
 /** The real permission menu for an agent with modes: the modes above, the permissions below. */
-export function SplitPermissionMenu() {
-  const [mode, setMode] = useState('accept-edits');
+export function SplitPermissionMenu({ fallback = false }: { fallback?: boolean }) {
+  const [mode, setMode] = useState(fallback ? 'auto' : 'accept-edits');
   const [approval, setApproval] = useState('proceed-in-sandbox');
-  return <ApprovalPicker value={approval} options={SPLIT_PERMISSIONS} onChange={setApproval} modes={SPLIT_MODES} mode={mode} onModeChange={setMode} compact size="sm" side="bottom" />;
+  return <ApprovalPicker value={approval} options={SPLIT_PERMISSIONS} onChange={setApproval} modes={SPLIT_MODES} mode={mode} onModeChange={setMode} backendId="antigravity" modeFallback={fallback && mode === 'auto' ? { requestedMode: 'auto', actualMode: 'agent' } : undefined} compact size="sm" side="bottom" />;
+}
+
+export function CustomPermissionMenu() {
+  const [approval, setApproval] = useState('custom');
+  return <ApprovalPicker value={approval} options={[{ id: 'on-request', label: 'Workspace Edit' }, { id: 'read-only', label: 'Read Only' }]} onChange={setApproval}
+    requestedApproval={approval === 'custom' ? 'Workspace Edit' : undefined} compact side="bottom" />;
 }
 
 /** The model button as the toolbar draws it: mark and name. */
-export function ModelPill({ agent = 'claude', label, tags, className }: { agent?: string; label: string; tags?: readonly string[]; className?: string }) {
+export function ModelPill({ agent = 'claude', label, tags, warning = false, className }: { agent?: string; label: string; tags?: readonly string[]; warning?: boolean; className?: string }) {
   return (
-    <span className={cn('inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg-3', className)}>
-      <AgentMark backend={agent} size={14} className="shrink-0" />
+    <span className={cn('inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm', warning ? 'text-warning' : 'text-fg-3', className)}>
+      <AgentLogo backend={agent} size={14} className="shrink-0" />
       <span className="max-w-44 truncate">{label}</span>
       {tags?.length ? <span className="shrink-0 text-xs text-fg-3">· {tags.join(' · ')}</span> : null}
+      {warning && <IconTriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />}
     </span>
   );
 }
@@ -77,7 +85,7 @@ export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', 
   rail?: ReactNode;
   parts?: { voice?: boolean; sendLater?: boolean; permission?: boolean; fullscreen?: boolean; context?: ContextUsage };
 }) {
-  const tool = 'grid size-7 shrink-0 place-items-center rounded-md text-fg-3';
+  const tool = 'grid size-7 shrink-0 place-items-center rounded-control text-fg-3';
   const compact = shape === 'compact';
   const send = running
     ? <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-fg"><IconSquare className="size-3 fill-current" /></span>
@@ -85,7 +93,7 @@ export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', 
   return (
     <div className={cn(
       'relative flex bg-elevated',
-      shape === 'embedded' ? 'rounded-xl border border-line bg-subtle' : 'rounded-2xl shadow-composer',
+      shape === 'embedded' ? 'rounded-card border border-line bg-subtle' : 'rounded-floating shadow-composer',
       compact ? 'flex-row items-center' : 'flex-col',
       className,
     )}>
@@ -115,7 +123,7 @@ export function ComposerCard({ shape = 'dock', placeholder, model = 'Opus 5.5', 
 /** A chip in the attachment rail: a file waiting to be sent, with its state. */
 export function AttachmentChip({ name, state }: { name: string; state?: 'uploading' }) {
   return (
-    <span className="inline-flex h-8 max-w-full items-center gap-2 rounded-md bg-muted pl-2 pr-3 text-xs text-fg-2">
+    <span className="inline-flex h-8 max-w-full items-center gap-2 rounded-control bg-muted pl-2 pr-3 text-xs text-fg-2">
       {state === 'uploading' ? <Spinner className="size-3.5" /> : <IconFile className="size-3.5 shrink-0 text-fg-3" />}
       <span className="min-w-0 truncate">{name}</span>
     </span>
@@ -134,7 +142,7 @@ export function TriggerMenu({ kind, heading, rows, className }: { kind: 'slash' 
       </div>
       <div className="flex max-h-64 flex-col overflow-y-auto p-1">
         {rows.map((row) => (
-          <span key={row.name} className={cn('flex min-h-8 w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm', row.active && 'bg-hover')}>
+          <span key={row.name} className={cn('flex min-h-8 w-full items-center gap-3 rounded-menu-item px-2 py-1.5 text-left text-sm', row.active && 'bg-hover')}>
             {row.icon}
             <span className="shrink-0 font-mono text-xs text-fg">{row.name}</span>
             {row.hint && <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{row.hint}</span>}

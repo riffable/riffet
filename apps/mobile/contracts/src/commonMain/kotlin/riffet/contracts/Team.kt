@@ -31,10 +31,8 @@ data class AgentMemberTarget(
 @Serializable
 data class AgentMemberCapabilities(
     val workspace: Boolean = false,
-    val taskBoard: Boolean = false,
+    val orchestrate: Boolean = false,
     val delegations: Boolean = false,
-    val memberCalls: Boolean = false,
-    val externalTools: Boolean = false,
     val workbenchAdmin: Boolean = false,
 )
 
@@ -62,6 +60,8 @@ data class AgentMember(
     val toolGroups: List<String>? = null,
     val memory: AgentMemberMemorySettings = AgentMemberMemorySettings(),
     val budget: AgentMemberBudget = AgentMemberBudget(),
+    /** `edits` or `all`: which tasks the member may start itself; unset is `edits`. */
+    val dispatch: String? = null,
     val projectId: String,
     val mainSessionId: String? = null,
     val pinned: Boolean? = null,

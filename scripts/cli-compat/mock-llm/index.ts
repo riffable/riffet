@@ -36,6 +36,7 @@ export { GateRegistry } from './gates.js';
 
 export {
   AUXILIARY_DEFAULT_PRIORITY,
+  grokAuxiliaryKind,
   MockLlmHub,
   replyDisconnect,
   replyError,
@@ -90,3 +91,11 @@ export {
   writeGeminiError,
   writeGeminiModels,
 } from './protocols/gemini.js';
+
+export {
+  CURSOR_AGENT_TOOL_NAMES,
+  CursorAgentServer,
+  isCursorAgentPath,
+  type CursorAgentHooks,
+  type CursorAgentOptions,
+} from './protocols/cursor-agent.js';

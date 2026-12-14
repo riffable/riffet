@@ -28,14 +28,18 @@ co-change:
 ## 不变量
 
 - `NativeSession.tsx` 中 `TranscriptView`、`Composer`、抽屉与侧边栏保持稳定树位置与 key，不因配置切换或重渲染重建挂载。
-- `TerminalView.tsx` 的 binary 协议探测、心跳与 lease epoch 校验必须保持协议一致；隐藏终端坞需待折叠动画结束后再卸载以避免空跑 WebSocket。
+- `TerminalView.tsx` 的 binary 协议探测、心跳与 lease epoch 校验必须保持协议一致；shell 终端是侧边面板的页签（`TerminalPane.tsx`），随面板在收起动画结束后卸载，避免空跑 WebSocket。
 - 涉及 `NativeSession` 文案的拆分文件留在 `apps/web/src/app/terminal/` 内以保持 Lingui `terminal` 区域归属。
 
 ## 外部行为
 
+- `useConversationCommands.ts` 只在当前 Web 会话执行工作台操作。菜单、提交和定时发送共用 `../session/slashRouting.ts`，同名 Skill 和命令文件优先。无参查询由 `ConversationQueries.tsx` 复用会话读数和目录，保留同名原生命令入口。带参调用仍按驱动目录和透传策略处理。命令分发只读能力和目录声明，禁止按 Agent 名称分支（`pnpm check:layers`）。命令走队列，切换模式后发送任务用切换响应的配置版本。
+
 - 终端流经 WebSocket 与服务端 `apps/server/src/terminal/` 通信；会话流经 `apps/web/src/app/session/useSessionSync.ts` 消费同步协议 v3。
+- `BlockageNotice.tsx` 从 `SessionControlSnapshot.blockage` 展示配置、停止和交还输入权。过期动作刷新会话流；提示带结束会话进程时，未知结果的检查并入提示（核对可继续时在提示内直接切为「继续发送 / 继续对话」，不可继续时弹提示），否则留在消息下方并由 `useNativeQueue.tsx` 保留队列里的「等待上一条消息确认」跳转。配置延后时关闭选择器，`ComposerDock` 按阻塞的 Run 说明排队原因。
 
 ## 排障
 
 - 会话转录跳动或折叠异常：先读 `apps/web/src/app/session/AGENTS.md` 并跑 `pnpm replay:transcript`。
 - 终端断连或控制权争抢：检查 `TerminalView.tsx` 的 lease epoch 与服务端 `terminal` 日志。
+- 输入框模型弹窗 provider 列表重复（如切换后出现两个同名且均带勾的 provider）：`apps/web/src/app/state/catalogStore.ts` 会话级目录缓存键须带 `backendId` 与 `profileId`（不能仅用 `session:<id>`），否则同会话切 provider 后会命中旧的 `continuations` 并导致 `nativeComposerControls.tsx#NativeModelPicker` 生成重复 `key` 触发 React 残留 DOM 节点；`NativeModelPicker` 构造 `providers` 时也须过滤掉与当前 `profileId` 相同的项并按 `profile.id` 去重。

@@ -142,9 +142,9 @@ internal object TimelineRhythm {
     val touchTarget: Dp
         @Composable @ReadOnlyComposable get() = LocalInterfaceStyle.current.metrics.controlHeight
 
-    /** Compact transcript disclosures keep a readable row independent of larger form controls. */
+    /** Compact transcript disclosures (a tool call, a run's line, folded thinking) on one pitch: two thirds of a control, at least 32. */
     val toolRowHeight: Dp
-        @Composable @ReadOnlyComposable get() = (LocalInterfaceStyle.current.metrics.controlHeight * 3 / 4).coerceAtLeast(36.dp)
+        @Composable @ReadOnlyComposable get() = (LocalInterfaceStyle.current.metrics.controlHeight * 2 / 3).coerceAtLeast(32.dp)
 
     /** Minimum gap between blocks inside one row. */
     val block: Dp

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugins_title">Plugins</string>
+    <string name="plugins_empty_title">No plugins</string>
+    <string name="plugins_empty">Plugins are installed on Web</string>
+    <string name="plugin_status_attention">Needs attention</string>
+    <string name="plugin_status_unavailable">Unavailable</string>
+    <string name="plugin_requires">Requires %1$s</string>
+    <string name="plugin_open_view">Open %1$s</string>
+    <string name="plugin_manage">Manage plugin</string>
+    <string name="plugin_secret_set">Set</string>
+    <string name="plugin_secret_clear">Clear</string>
+    <string name="plugin_meter_left">%1$s left</string>
+    <string name="plugin_copied">Copied</string>
+    <string name="plugin_flow_waiting">Waiting for authorization</string>
+    <string name="plugin_flow_expired">The code has expired</string>
+    <string name="plugin_flow_open">Authorize</string>
+    <string name="plugin_approval_done">Done</string>
+    <string name="plugin_approval_gone">Already handled or expired</string>
+    <string name="plugin_group_agents">Agents</string>
+    <string name="plugin_group_models">Model providers</string>
+    <string name="plugin_group_pages">Pages</string>
+    <string name="plugin_group_panels">Side panels</string>
+    <string name="plugin_group_sessions">Conversations</string>
+    <string name="plugin_group_share">Sharing</string>
+    <string name="plugin_group_bots">Bots</string>
+    <string name="plugin_group_appearance">Appearance</string>
+    <string name="plugin_group_background">Background</string>
+</resources>

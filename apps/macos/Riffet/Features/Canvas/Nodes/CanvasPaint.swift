@@ -66,6 +66,7 @@ struct CanvasPaint: Sendable {
     /// The card's column is lit, or the pointer is on the card.
     var lit = false
     var hot = false
+    var stopUnconfirmed = false
 
     static let farThreshold: CGFloat = 0.36
 

@@ -10,7 +10,7 @@
 
 ### 变体与尺寸
 
-`tone`：`neutral`（`bg-muted`）、`accent`、`success`、`warning`、`danger`（各自 `*-soft` 底，同色字）。高 20，`rounded`（4），`text-2xs font-medium`，图标 `size-3`。`title` 放细节。
+`tone`：`neutral`（`bg-muted`）、`accent`、`success`、`warning`、`danger`（各自 `*-soft` 底，同色字）。高 20，`rounded-piece`，`text-2xs font-medium`，图标 `size-3`。`title` 放细节。
 
 ### 状态
 
@@ -86,7 +86,7 @@
 
 ### 用途
 
-快捷键。一个键一枚；组合键并排多枚。高 20，`rounded`（4），`bg-muted`，`text-2xs`，`fg-3`。
+快捷键。一个键一枚；组合键并排多枚。高 20，`rounded-piece`，`bg-muted`，`text-2xs`，`fg-3`。
 
 ### 文案
 
@@ -96,15 +96,15 @@
 
 - `Kbd` 本身不拆分组合键，调用方传入 `shortcutCaps` 给出的键帽数组；`lib/platform.ts` 的 `shortcutLabel` 只用于不在快捷键表里的固定键（⌘S、缩放滚轮）。
 
-## AgentMark · AgentLogo
+## AgentLogo
 
 ### 用途
 
-标识一个后端（Claude Code、Codex、Cursor、DeepSeek、Droid、pi、TRAE CLI、Antigravity）。`AgentLogo` 是入口：内置 id 画 `AgentMark`，插件 Agent 画它声明的 SVG（以 `<img>`，不内联），没有则 `IconBot`。
+标识一个后端（Claude Code、Codex、Cursor、DeepSeek、Droid、pi、TRAE CLI、Antigravity）。Web 界面统一使用 `AgentLogo`。内置 Agent 用 `AgentMark` 绘制，插件 Agent 用 `<img>` 显示声明的 SVG，缺少 SVG 时用 `IconBot`。
 
 ### 变体与尺寸
 
-`size` 为像素，常用 11（侧栏行）、14（默认）、20、28。多数标记取 `currentColor`；Codex 为渐变，pi 与 Antigravity 保留品牌色。
+`size` 为像素，常用 11（侧栏行）、14（默认）、20、28。`AgentLogo` 统一应用新建会话输入框的配色，Codex 保留渐变，pi 与 Antigravity 保留图形自带的颜色。
 
 ### 键盘与无障碍
 
@@ -112,7 +112,7 @@
 
 ### 不要
 
-- 改色或单色化品牌色标记（标签栏的 Agent 标志保留品牌色，见 DECISIONS）。
+- 在调用处给 Agent 标志设色。配色由 `AgentLogo` 应用。
 - 手改 `agent-marks.tsx`：由 `pnpm gen:marks` 从 `scripts/agent-marks/*.svg` 生成。
 
 ## OwnerAvatar
@@ -133,9 +133,9 @@
 
 | | `CodeBlock` | 围栏 `.md-code` |
 |---|---|---|
-| 位置 | `app/session/Timeline.tsx:363` | `app/session/Markdown.tsx:228` |
+| 位置 | `app/session/TimelineBlocks.tsx:135` | `app/session/Markdown.tsx:236` |
 | 用于 | 工具输出、命令结果 | Agent 回答里的代码围栏 |
-| 外观 | `bg-subtle`、`rounded-lg`，无头部 | `bg-subtle`、`rounded-lg`、头部 32 高 `bg-muted` |
+| 外观 | `bg-subtle`、`rounded-container`，无头部 | `bg-subtle`、`rounded-container`、头部 32 高 `bg-muted` |
 | 操作 | 右上角复制（悬停出现，触屏常显）；过长输出省略中段并可展开 | 头部：语言名、预览（markdown / mermaid / html）、自动换行、复制 |
 | 高亮 | 无 | refractor，按需加载 |
 
@@ -150,10 +150,10 @@
 ### 现状
 
 - `CodeBlock` 与围栏仍是两个组件（头部有无、复制按钮位置不同），只共享尺寸；`CopyButton` 已移到 `components/ui/copy-button.tsx`。
-- `DiffView`（`Timeline.tsx:401`）是第三种代码表面（`bg-subtle`、头部最小 32、`--diff-*` 颜色）。
+- `DiffView`（`TimelineBlocks.tsx:173`）是第三种代码表面（`bg-subtle`、`rounded-container`、头部最小 32、`--diff-*` 颜色）。
 
 ## 标记（Token 式 chip）
 
 ### 现状
 
-没有 `Chip` / `Token` 组件。输入框里的「将调用」标记（`/技能`、`/命令`）是手写的 `<span>`：`rounded-md bg-accent/10 text-xs text-accent`，`min-h-6`（触屏 44），带移除按钮（`app/session/Composer.tsx:1534`）。它是应用里唯一用 `accent/10` 做底的标记，与 `Badge accent` 的 `accent-soft` 是两种写法。其他类似物：`DropdownMenu` 里的当前值文字、Markdown 的 `.md-file-mention`（`Markdown.tsx:367`）。建议：出现第二处需求时抽成 `Chip`（可移除），底色取 `Badge accent` 的 `accent-soft`。
+没有 `Chip` / `Token` 组件。样张（`DisplayChapter.tsx:79`）里的示例标记是手写的 `<span>`：`rounded-small bg-accent/10 text-xs text-accent`，`min-h-6`（触屏 44）；输入框里 `@` 引用改为 textarea 下一层按正文排版高亮（`agentMentions.tsx:143`，`rounded-piece bg-accent-soft`）。其他类似物：`DropdownMenu` 里的当前值文字、Markdown 的 `.md-file-mention`（`Markdown.tsx:367`）。建议：出现第二处需求时抽成 `Chip`（可移除），底色取 `Badge accent` 的 `accent-soft`。

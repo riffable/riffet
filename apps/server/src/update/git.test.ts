@@ -150,6 +150,10 @@ describe('Git release protocol', () => {
     const { clone } = await fixture();
     await mkdir(join(clone, 'scripts'));
     await writeFile(join(clone, 'scripts/build-info.mjs'), await readFile(resolve('scripts/build-info.mjs')));
+    // The native build steps are irrelevant to snapshot pinning; stub them like build-mux.
+    await writeFile(join(clone, 'scripts/build-mux.mjs'), '');
+    await writeFile(join(clone, 'scripts/build-process.mjs'), '');
+    await writeFile(join(clone, 'scripts/build-index.mjs'), '');
     await writeFile(join(clone, '.gitignore'), '.riffet/\nnode_modules/\n');
     git(clone, 'add', '.');
     git(clone, 'commit', '-m', 'build coordinator');
@@ -236,7 +240,7 @@ describe('Git release protocol', () => {
     const manifest = JSON.parse(await readFile(join(clone, 'package.json'), 'utf8')) as Record<string, unknown>;
     const { dependencies } = JSON.parse(await readFile(resolve('package.json'), 'utf8')) as { dependencies: Record<string, string> };
     await writeFile(join(clone, 'package.json'), JSON.stringify({ ...manifest, dependencies }));
-    for (const name of ['katex', 'pdfjs-dist', 'heic-decode', 'web-tree-sitter']) {
+    for (const name of ['katex', 'web-tree-sitter']) {
       const installed = JSON.parse(await readFile(resolve('node_modules', name, 'package.json'), 'utf8')) as { version: string };
       await mkdir(join(clone, 'node_modules', name), { recursive: true });
       await writeFile(join(clone, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: installed.version }));

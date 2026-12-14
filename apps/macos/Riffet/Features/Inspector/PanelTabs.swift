@@ -1,0 +1,147 @@
+import SwiftUI
+
+/// A tab of the side panel as the bar draws it.
+struct PanelTabItem: Identifiable, Equatable {
+    let tab: InspectorTab
+    let title: String
+    let symbol: String
+    var tip: String?
+    var id: String { tab.id }
+}
+
+/// The panel's tabs: what is open there, each with its own close. They scroll sideways when they do
+/// not fit; the new-tab button stays after the last one.
+struct PanelTabBar: View {
+    let items: [PanelTabItem]
+    let selected: InspectorTab
+    let select: (InspectorTab) -> Void
+    let close: (InspectorTab) -> Void
+    let newTab: () -> Void
+
+    var body: some View {
+        // Side by side with the new-tab button while they fit; scrolling beside it when they do not.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.xxs) {
+                pills
+                newTabButton
+            }
+            HStack(spacing: Space.xxs) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) { pills }
+                        .onChange(of: selected) { _, tab in proxy.scrollTo(tab.id) }
+                }
+                newTabButton
+            }
+        }
+    }
+
+    private var pills: some View {
+        HStack(spacing: 2) {
+            ForEach(items) { item in
+                PanelTabPill(item: item, selected: item.tab == selected, select: { select(item.tab) }, close: { close(item.tab) })
+                    .id(item.id)
+            }
+        }
+    }
+
+    private var newTabButton: some View {
+        Button(action: newTab) { Image(icon: "plus").font(RiffetFont.text(RiffetTextSize.sm)) }
+            .buttonStyle(IconButtonStyle(size: PanelWindowControls.width))
+            .tip("新标签页")
+    }
+}
+
+/// One tab: its icon, its name and its close, hugging the name up to `titleWidth`. The shown one sits on
+/// the neutral `bgActive` fill, as a sidebar row; the close is always there (a tab's width does not change
+/// under the pointer), quiet until the tab is shown or hovered.
+private struct PanelTabPill: View {
+    let item: PanelTabItem
+    let selected: Bool
+    let select: () -> Void
+    let close: () -> Void
+    @Environment(\.palette) private var palette
+    @State private var hovering = false
+
+    /// The longest a name runs before it is cut, as the web's tabs (`max-w-48` less icon and close).
+    private static let titleWidth: CGFloat = 140
+
+    var body: some View {
+        let style = DisplayPreferences.shared.style
+        HStack(spacing: 0) {
+            Button(action: select) {
+                HStack(spacing: Space.xs + 2) {
+                    Image(icon: item.symbol).font(RiffetFont.text(RiffetTextSize.xs))
+                    Text(verbatim: item.title)
+                        .font(.riffet(size: S(style.text.body)))
+                        .lineLimit(1)
+                        .frame(maxWidth: Self.titleWidth, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(selected ? palette.fg : palette.fg3)
+                .padding(.leading, Space.sm)
+                .frame(height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .tip(item.tip ?? "")
+            Button(action: close) { Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs)) }
+                .buttonStyle(IconButtonStyle(size: 20))
+                .foregroundStyle(selected || hovering ? palette.fg3 : palette.fg4)
+                .padding(.horizontal, Space.xxs)
+                .tip("关闭")
+        }
+        .background(selected ? palette.bgActive : (hovering ? palette.bgHover : .clear), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The panel's own controls at the end of its bar: where it sits, full screen, close.
+struct PanelChrome {
+    var placement: PanelPlacement
+    /// Docking beside the conversation needs a window wide enough.
+    var canDockRight: Bool
+    var setPlacement: (PanelPlacement) -> Void
+    var maximized: Bool
+    var toggleMaximized: () -> Void
+    var close: () -> Void
+}
+
+struct PanelWindowControls: View {
+    static let width: CGFloat = 26
+    let chrome: PanelChrome
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        let glyph = RiffetFont.text(RiffetTextSize.sm), box = Self.width
+        // One run of buttons, spaced as one.
+        HStack(spacing: 0) {
+            if !chrome.maximized {
+                Button { showPlacements() } label: { Image(icon: chrome.placement.symbol).font(glyph) }
+                    .buttonStyle(IconButtonStyle(size: box))
+                    .background(MenuAnchorView(anchor: anchor))
+                    .tip("面板位置")
+            }
+            Button(action: chrome.toggleMaximized) {
+                Image(icon: chrome.maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(glyph)
+            }
+            .buttonStyle(IconButtonStyle(size: box))
+            .tip(chrome.maximized ? "退出全屏 (⌥⌘F)" : "全屏 (⌥⌘F)")
+            Button(action: chrome.close) { Image(icon: "xmark").font(glyph) }
+                .buttonStyle(IconButtonStyle(size: box))
+                .tip("关闭")
+        }
+    }
+
+    private func showPlacements() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        var picked: PanelPlacement?
+        for placement in PanelPlacement.allCases {
+            let item = MenuAction.item(String(localized: placement.title)) { picked = placement }
+            item.state = placement == chrome.placement ? .on : .off
+            item.isEnabled = placement != .right || chrome.canDockRight
+            menu.addItem(item)
+        }
+        if anchor.popUp(menu), let picked { chrome.setPlacement(picked) }
+    }
+}

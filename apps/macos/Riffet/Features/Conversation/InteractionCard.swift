@@ -118,18 +118,10 @@ struct InteractionCardView: View {
             if phase == .success { showingDetails = false }
         }
         .sheet(isPresented: $showingDetails) {
-            VStack(spacing: 0) {
-                HStack {
-                    Text("审批").font(.riffet(size: S(14), weight: .semibold)).lineLimit(1)
-                    Spacer()
-                    Button("关闭") { showingDetails = false }.buttonStyle(ChipButtonStyle()).keyboardShortcut(.cancelAction)
-                }
-                .padding(Space.lg)
-                Divider()
+            SheetScaffold("审批", width: .content, surface: .flush, primary: SheetAction("关闭") { showingDetails = false }, cancelTitle: nil) {
                 detailBody
+                    .frame(minHeight: 300, idealHeight: 520)
             }
-            .frame(width: min(820, max(320, (NSScreen.main?.visibleFrame.width ?? 900) - 40)), height: min(680, max(300, (NSScreen.main?.visibleFrame.height ?? 800) - 56)))
-            .background(palette.bg)
         }
     }
 
@@ -150,7 +142,7 @@ struct InteractionCardView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("打开会话")
+                .tip("打开会话")
             }
             if summaryContext?.title != title {
                 HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
@@ -245,7 +237,7 @@ struct InteractionCardView: View {
                     if selectsOptions { options }
                     if isQuestion || selectsOptions, shown.allowOther?.boolValue == true || shown.options.isEmpty {
                         TextField(shown.options.isEmpty ? "输入回答" : "其他…", text: Binding(get: { current.otherText }, set: changeOther))
-                            .textFieldStyle(.roundedBorder).disabled(busy || !connected || otherTextLocked(interaction: shown)).onSubmit(submitOnEnter)
+                            .textFieldStyle(RiffetFieldStyle()).disabled(busy || !connected || otherTextLocked(interaction: shown)).onSubmit(submitOnEnter)
                         if otherTextLocked(interaction: shown) {
                             Text("其他回答暂不能清空。").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
                         }
@@ -273,7 +265,7 @@ struct InteractionCardView: View {
                 .padding(Space.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Divider()
+            PanelRule()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.sm) {
                     submissionActions
@@ -355,7 +347,7 @@ struct InteractionCardView: View {
                 if selectsOptions, !shown.options.isEmpty { options }
                 if isQuestion, shown.allowOther?.boolValue == true || shown.options.isEmpty {
                     TextField(shown.options.isEmpty ? "输入回答" : "其他…", text: Binding(get: { current.otherText }, set: changeOther))
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(RiffetFieldStyle())
                         // Disabled rather than refused: a field whose edit is refused can show text the draft does not hold.
                         .disabled(busy || !connected || otherTextLocked(interaction: shown))
                         .onSubmit(submitOnEnter)
@@ -437,7 +429,7 @@ struct InteractionCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 if planIsLong {
-                    Divider()
+                    PanelRule()
                     Button("查看完整计划", action: openDetails)
                         .buttonStyle(.plain)
                         .font(.riffet(size: S(12)))
@@ -566,7 +558,7 @@ struct InteractionCardView: View {
                     : action.id == "skip" ? String(localized: "跳过") : action.label
                 actionButton(label, action.tone == "danger" ? .danger : submits || action.tone == "primary" ? .primary : .secondary, posting: action.id == postingAction) { submit(action.id) }
                     .disabled(action.id != postingAction && (!connected || busy || (submits && !answerPresent)))
-                    .help(action.id == "skip" ? "跳过这组问题" : "")
+                    .tip(action.id == "skip" ? "跳过这组问题" : "")
                     .modifier(DefaultActionIf(enabled: submits))
             }
         }
@@ -752,13 +744,13 @@ private struct ExpiryCountdown: View {
                     Text(remaining > 0 ? "\(Self.format(remaining)) 后自动拒绝" : "已超时，自动拒绝")
                         .font(.riffet(size: S(12)).monospacedDigit())
                         .foregroundStyle(remaining < Self.warning ? palette.warning : palette.fg3)
-                        .help("超时后后端会自动拒绝这次请求")
+                        .tip("超时后后端会自动拒绝这次请求")
                         .accessibilityLabel(remaining > 0 ? "\(deadline.formatted(date: .omitted, time: .shortened)) 自动拒绝" : "已超时，自动拒绝")
                     if remaining > 0, let until = ServerTime.date(interaction.extendableUntil), until > deadline {
                         Button("延长", action: extend)
                             .buttonStyle(ChipButtonStyle())
                             .disabled(extending)
-                            .help("再等 10 分钟")
+                            .tip("再等 10 分钟")
                     }
                 }
             }

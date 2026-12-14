@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -82,5 +82,34 @@ describe('pi transcript location', () => {
     const midRead = await readPiTranscript(midFork!.path, midFork!.nativeSessionId);
     expect(midRead.chain.map(entry => entry.id)).toEqual(['u1', 'a1']);
     await expect(findPiTranscript(midFork!.nativeSessionId, targetRepo)).resolves.toBe(midFork!.path);
+  });
+
+  it('finds pi transcripts via canonical cwd slug across symlinked workspaces and rejects symlink escapes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-pi-symlink-'));
+    dirs.push(dir);
+    const physicalHome = join(dir, 'data00', 'home', 'alice');
+    const logicalHome = join(dir, 'home', 'alice');
+    const physicalRepo = join(physicalHome, 'repo');
+    const agent = join(dir, 'agent');
+    mkdirSync(physicalRepo, { recursive: true });
+    mkdirSync(join(dir, 'home'), { recursive: true });
+    mkdirSync(join(agent, 'sessions'), { recursive: true });
+    symlinkSync(physicalHome, logicalHome);
+    process.env.PI_CODING_AGENT_SESSION_DIR = '';
+
+    const logicalRepo = join(logicalHome, 'repo');
+    const realRepo = realpathSync(physicalRepo);
+    const created = await createPiTranscript(realRepo, agent);
+
+    // Lookup via logical symlinked cwd must hit the canonical project slug and verify header cwd.
+    await expect(findPiTranscript(created.nativeSessionId, logicalRepo, agent)).resolves.toBe(created.path);
+
+    // A symlink inside sessions/ pointing outside agent/sessions must be rejected.
+    const outside = join(dir, 'outside.jsonl');
+    writeFileSync(outside, `${JSON.stringify({
+      type: 'session', version: 3, id: 'escaped-1', timestamp: '2026-10-12T00:00:00.000Z', cwd: realRepo,
+    })}\n`);
+    symlinkSync(outside, join(agent, 'sessions', '2026-10-12T00-00-00-000Z_escaped-1.jsonl'));
+    await expect(findPiTranscript('escaped-1', logicalRepo, agent)).resolves.toBeUndefined();
   });
 });

@@ -9,16 +9,19 @@ import { ChoiceCards } from '@/components/ui/choice-card';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Spinner } from '@/components/ui/controls';
 import { api, type ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { regularProjects } from '@/lib/project-family';
 import { hostInfo } from '@/lib/platform';
 import { cn, errorMessage, tildePath } from '@/lib/utils';
 import { DirectoryPicker } from '../DirectoryPicker';
+import { SessionSideSetting } from '../session/SessionSideSetting';
 import { canAskNotifications, saveNotifications } from '../settings/notifications';
+import { ThemeGallery, ThemeModeChoice } from '../settings/ThemeChoices';
+import { TabStyleSetting } from '../tabs/TabStyleSetting';
 import { useCatalog, useLists, useNav, useSettings, useStores } from '../state/stores';
 
-type Page = 'welcome' | 'agent' | 'project' | 'notify' | 'phone';
-const ORDER: Page[] = ['welcome', 'agent', 'project', 'notify', 'phone'];
+type Page = 'welcome' | 'appearance' | 'agent' | 'project' | 'layout' | 'notify' | 'phone';
+const ORDER: Page[] = ['welcome', 'appearance', 'agent', 'project', 'layout', 'notify', 'phone'];
 
 /** The Agents with a stable one-line install; the server says whether an Agent runs, not how to get it. */
 const INSTALLS: Array<{ id: NativeBackendId; command: string }> = [
@@ -33,9 +36,9 @@ interface Pairing { code: string; expiresAt: number; qr: string }
 
 /**
  * The first-run guide on the web: the whole window, one decision per page (patterns §1.5). The page
- * comes from the server, so there is no server to pick: welcome, Agent, project, notifications, phone. A page is
- * there only while it asks for something; finishing or skipping lands on the new-session page with
- * whatever was decided.
+ * comes from the server, so there is no server to pick: welcome, appearance, Agent, project, layout, notifications,
+ * phone. A page is there only while it asks for something; finishing or skipping lands on the new-session page with
+ * whatever was decided. The two preference pages write where settings does, as they are picked.
  */
 export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, onFinish }: {
   loadBootstrap: () => Promise<unknown>;
@@ -178,11 +181,13 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
 
   const primary = useRef<() => void>(undefined);
   // Return runs the page's main button, except where it already means something (a field, a button, a dialog).
+  // A picked choice (a radio, or a selection button already pressed, like a theme card) has nothing left to do.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const target = event.target instanceof Element ? event.target : undefined;
-      if (target?.closest('input, textarea, select, a, [role="dialog"]') || (target?.closest('button') && target.getAttribute('role') !== 'radio')) return;
+      const picked = target?.getAttribute('role') === 'radio' || target?.getAttribute('aria-pressed') === 'true';
+      if (target?.closest('input, textarea, select, a, [role="dialog"]') || (target?.closest('button') && !picked)) return;
       if (!primary.current) return;
       event.preventDefault();
       primary.current();
@@ -196,6 +201,10 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
       case 'welcome': {
         primary.current = () => advance('welcome');
         return <WelcomePage onStart={() => advance('welcome')} />;
+      }
+      case 'appearance': {
+        primary.current = () => advance('appearance');
+        return <AppearancePage onContinue={() => advance('appearance')} />;
       }
       case 'agent': {
         if (!backendsRead) { primary.current = undefined; return <div className="grid h-40 place-items-center"><Spinner className="size-5" /></div>; }
@@ -212,6 +221,10 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
           <ProjectPage path={directory?.cwd} opening={opening} error={projectError} onChoose={() => void chooseDirectory()} onSkip={skipProject} onContinue={continueProject} />
           <DirectoryPicker open={browsing} onOpenChange={setBrowsing} initialPath={directory?.cwd} onPick={(path) => void openDirectory(path)} onError={setProjectError} />
         </>;
+      }
+      case 'layout': {
+        primary.current = () => advance('layout');
+        return <LayoutPage onContinue={() => advance('layout')} />;
       }
       case 'notify': {
         primary.current = () => void allowNotifications();
@@ -281,7 +294,7 @@ export function OnboardingColumn({ title, subtitle, foot, children }: { title: R
 /** The page's main button: full width, 40 high, with the dimmed return glyph that says Return runs it. */
 export function PrimaryAction({ children, busy, disabled, onClick }: { children: ReactNode; busy?: boolean; disabled?: boolean; onClick: () => void }) {
   return (
-    <Button variant="primary" size="lg" className="h-10 flex-1 rounded-xl text-sm" busy={busy} disabled={disabled} onClick={onClick}>
+    <Button variant="primary" size="lg" className="h-10 flex-1 text-sm" busy={busy} disabled={disabled} onClick={onClick}>
       {children}{!busy && <span aria-hidden className="text-primary-fg/50">↩</span>}
     </Button>
   );
@@ -308,6 +321,36 @@ export function WelcomePage({ onStart }: { onStart: () => void }) {
   );
 }
 
+/** 明暗 and 配色, applied as they are picked: the guide itself is the preview. */
+export function AppearancePage({ onContinue }: { onContinue: () => void }) {
+  const { t } = useLingui();
+  return (
+    <OnboardingColumn title={t`外观`} subtitle={t`仅保存在这个浏览器`}
+      foot={<PrimaryAction onClick={onContinue}><Trans>继续</Trans></PrimaryAction>}>
+      <ThemeModeChoice size="sm" fill />
+      <ThemeGallery className="mt-2" />
+    </OnboardingColumn>
+  );
+}
+
+/** The tab bar and a wide session's right side, with the thumbnails settings uses. */
+export function LayoutPage({ onContinue }: { onContinue: () => void }) {
+  const { t } = useLingui();
+  return (
+    <OnboardingColumn title={t`布局`} subtitle={t`仅保存在这个浏览器`}
+      foot={<PrimaryAction onClick={onContinue}><Trans>继续</Trans></PrimaryAction>}>
+      <section className="flex flex-col">
+        <h2 className="text-sm font-medium text-fg"><Trans>标签样式</Trans></h2>
+        <TabStyleSetting />
+      </section>
+      <section className="mt-2 flex flex-col">
+        <h2 className="text-sm font-medium text-fg"><Trans>会话右侧</Trans></h2>
+        <SessionSideSetting />
+      </section>
+    </OnboardingColumn>
+  );
+}
+
 export function AgentChoicePage({ agents, value, onChange, onContinue }: { agents: NativeBackendCatalogEntry[]; value: NativeBackendId | undefined; onChange: (value: NativeBackendId) => void; onContinue: () => void }) {
   const { t } = useLingui();
   const label = useBackendLabel();
@@ -316,7 +359,7 @@ export function AgentChoicePage({ agents, value, onChange, onContinue }: { agent
     label: label(entry.backendId),
     // Only what keeps a card from being picked: on every other card a line would only repeat 可用.
     ...(usable(entry) ? {} : { description: entry.needsLogin ? t`未登录` : entry.reason?.trim() || t`未安装` }),
-    tile: <AgentLogo backend={entry.backendId} size={20} style={agentMarkStyle(entry.backendId)} />,
+    tile: <AgentLogo backend={entry.backendId} size={20} />,
     disabled: !usable(entry),
   })), [agents, label, t]);
   return (
@@ -337,11 +380,11 @@ export function AgentMissingPage({ agents, rechecking, onRecheck }: { agents: Na
     <OnboardingColumn title={t`还没有可用的 Agent`}
       subtitle={hostInfo().local ? t`Riffet 调用这台电脑上安装的 CLI，装好任意一个即可` : t`Riffet 调用服务器上安装的 CLI，装好任意一个即可`}
       foot={<PrimaryAction busy={rechecking} onClick={onRecheck}><Trans>重新检测</Trans></PrimaryAction>}>
-      <div className="flex flex-col rounded-xl p-1 ring-1 ring-line ring-inset">
+      <div className="flex flex-col rounded-card p-1 ring-1 ring-line ring-inset">
         {rows.map((row) => (
           <div key={row.id} className="flex h-9 items-center gap-3 pl-2 pr-1">
             <span className="flex w-31 shrink-0 items-center gap-2 text-sm text-fg">
-              <AgentLogo backend={row.id} size={14} style={agentMarkStyle(row.id)} />
+              <AgentLogo backend={row.id} size={14} />
               <span className="truncate">{label(row.id)}</span>
             </span>
             <code className="min-w-0 flex-1 truncate font-mono text-xs text-fg-3 select-all">{row.command}</code>
@@ -358,11 +401,11 @@ export function ProjectPage({ path, opening, error, onChoose, onSkip, onContinue
   return (
     <OnboardingColumn title={t`从哪个目录开始`} subtitle={t`Agent 会在所选目录里读写文件`}
       foot={<>
-        <Button variant="ghost" size="lg" className="h-10 rounded-xl" disabled={opening} onClick={onSkip}><Trans>先不选</Trans></Button>
+        <Button variant="ghost" size="lg" className="h-10" disabled={opening} onClick={onSkip}><Trans>先不选</Trans></Button>
         <PrimaryAction disabled={!path || opening} onClick={onContinue}><Trans>继续</Trans></PrimaryAction>
       </>}>
       <button type="button" onClick={onChoose} disabled={opening}
-        className="flex h-12 w-full items-center gap-3 rounded-xl px-3 text-left outline-none ring-1 ring-line ring-inset transition-colors duration-[var(--duration-fast)] hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
+        className="flex h-12 w-full items-center gap-3 rounded-card px-3 text-left outline-none ring-1 ring-line ring-inset transition-colors duration-[var(--duration-fast)] hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
         {opening ? <Spinner className="size-4 text-fg-3" /> : <IconFolder className="size-4 shrink-0 text-fg-2" />}
         {path
           ? <span className="min-w-0 flex-1 truncate font-mono text-sm text-fg" dir="rtl"><bdi>{tildePath(path)}</bdi></span>
@@ -378,7 +421,7 @@ export function NotifyPage({ asking, onAllow, onLater }: { asking: boolean; onAl
   return (
     <OnboardingColumn title={t`需要你时通知你`} subtitle={t`Agent 等待审批、提问或完成时`}
       foot={<>
-        <Button variant="ghost" size="lg" className="h-10 rounded-xl" disabled={asking} onClick={onLater}><Trans>以后再说</Trans></Button>
+        <Button variant="ghost" size="lg" className="h-10" disabled={asking} onClick={onLater}><Trans>以后再说</Trans></Button>
         <PrimaryAction busy={asking} onClick={onAllow}><Trans>允许通知</Trans></PrimaryAction>
       </>}>
       {null}
@@ -392,9 +435,9 @@ export function PhonePage({ pairing, paired, onLater, onDone }: { pairing: Pairi
     <OnboardingColumn title={t`在手机上接着看`} subtitle={t`用手机上的 Riffet 扫码，离开电脑也能处理审批`}
       foot={paired
         ? <PrimaryAction onClick={onDone}><Trans>完成</Trans></PrimaryAction>
-        : <Button variant="ghost" size="lg" className="h-10 flex-1 rounded-xl" onClick={onLater}><Trans>以后再说</Trans></Button>}>
+        : <Button variant="ghost" size="lg" className="h-10 flex-1" onClick={onLater}><Trans>以后再说</Trans></Button>}>
       <div className="flex flex-col items-center gap-3">
-        <div className="grid size-52 place-items-center rounded-2xl bg-white p-4 ring-1 ring-line-soft">
+        <div className="grid size-52 place-items-center rounded-floating bg-white p-4 ring-1 ring-line-soft">
           {pairing
             ? <img alt={t`配对码`} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(pairing.qr)}`} className="size-full" />
             : <Spinner className="size-5 text-fg-4" />}

@@ -67,7 +67,7 @@ export async function startPluginEgress(addresses: SourceAddresses, transport: '
       disconnect();
     });
     const deadline = AbortSignal.any([closed.signal, AbortSignal.timeout(budget.connectMs)]);
-    const hosts = await addresses.resolveEgress(url, deadline);
+    const hosts = await addresses.resolveProxyTarget(url, deadline);
     upstream = await connectEgress(url, hosts, deadline);
     // HTTP requests and CONNECT tunnels each handle an upstream error once they own the socket.
     upstream.on('error', () => undefined);

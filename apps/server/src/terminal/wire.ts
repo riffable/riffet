@@ -14,14 +14,19 @@ export type DecodedServerBinaryFrame =
   | { type: 'ping'; timestamp: number }
   | { type: 'pong'; timestamp: number };
 
+function toPayloadBuffer(data: string | Uint8Array): Buffer {
+  if (typeof data === 'string') return Buffer.from(data, 'utf8');
+  return Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+}
+
 /**
  * Protocol 4 binary `output` frame:
  * `[0x01][seq:u32be][streamIdLen:u8][streamId:utf8][payload:utf8]`
  */
-export function encodeOutputFrame(sequence: number, streamId: string, data: string): Buffer {
+export function encodeOutputFrame(sequence: number, streamId: string, data: string | Uint8Array): Buffer {
   const idBuf = Buffer.from(streamId, 'utf8');
   const idLen = Math.min(idBuf.length, 255);
-  const payload = Buffer.from(data, 'utf8');
+  const payload = toPayloadBuffer(data);
   const frame = Buffer.allocUnsafe(6 + idLen + payload.length);
   frame[0] = OUTPUT;
   frame.writeUInt32BE(sequence >>> 0, 1);
@@ -36,12 +41,12 @@ export function encodeOutputFrame(sequence: number, streamId: string, data: stri
  * `[0x02|0x03][seq:u32be][cols:u16be][rows:u16be][streamIdLen:u8][streamId:utf8][payload:utf8|deflate-raw]`
  * Large snapshots are compressed with raw deflate when that reduces wire size.
  */
-export function encodeSnapshotFrame(sequence: number, cols: number, rows: number, streamId: string, data: string): Buffer {
+export function encodeSnapshotFrame(sequence: number, cols: number, rows: number, streamId: string, data: string | Uint8Array): Buffer {
   const idBuf = Buffer.from(streamId, 'utf8');
   const idLen = Math.min(idBuf.length, 255);
-  const raw = Buffer.from(data, 'utf8');
+  const raw = toPayloadBuffer(data);
   let type: number = SNAPSHOT_RAW;
-  let payload = raw;
+  let payload: Buffer = raw;
   if (raw.length >= TERMINAL_BUDGET.compressMinBytes) {
     const deflated = deflateRawSync(raw, { level: 3 });
     if (deflated.length < raw.length) {

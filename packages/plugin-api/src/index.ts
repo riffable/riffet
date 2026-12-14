@@ -14,7 +14,7 @@ import type {
 } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
-import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult } from '@riffet/contracts';
+import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
 
 export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
@@ -454,6 +454,10 @@ export interface PluginHost {
   models?: {
     complete(request: ModelCompletionRequest): Promise<string>;
     stream?(request: ModelStreamRequest): Promise<string>;
+    /** HTTP auxiliary models available to this trusted host; never contains credentials. */
+    listTargets?(): Promise<PluginModelTarget[]>;
+    /** One tool-free request to an explicit, currently available target. */
+    generate?(request: PluginGenerationRequest): Promise<PluginGenerationResult>;
   };
   /**
    * Lists available Agents, Team Members (`AgentMember`) and open projects, and runs a full agent turn returning its
@@ -471,6 +475,9 @@ export interface PluginAgentBackendSummary {
   label: string;
   available: boolean;
   defaultModel?: string;
+  /** The default profile's consultation permission. Missing when read-only consultation is unavailable. */
+  consultPermission?: string;
+  supportsStopOnAbort?: boolean;
 }
 
 export interface PluginAgentMemberSummary {
@@ -529,6 +536,10 @@ export interface PluginAgentRunRequest {
   /** Max wait before aborting the wait (default 5 min, max 15 min). */
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** False keeps a new plugin conversation out of the main list. Continuing a session preserves its visibility. */
+  listed?: boolean;
+  /** For a new conversation only. On abort or timeout, also request a stop for this exact command. */
+  stopOnAbort?: boolean;
   /** Observe changes to this turn while waiting for the result. */
   onProgress?: (progress: PluginAgentRunProgress) => void;
 }
@@ -540,10 +551,15 @@ export interface PluginAgentRunResult {
   /** Clean final assistant Markdown answer from the turn's timeline. */
   answer: string;
   error?: string;
+  /** Resolved model and metering available in the run ledger when the turn ended. */
+  model?: string;
+  usage?: PluginModelUsage;
 }
 
 export interface PluginAgentHost {
   listBackends(): Promise<PluginAgentBackendSummary[]>;
+  /** Read the chosen Agent's default profile lazily. Listing models can start the CLI. */
+  listModels?(backendId: NativeBackendId, projectId?: string): Promise<ModelInfo[]>;
   listMembers(): PluginAgentMemberSummary[];
   listProjects(): PluginAgentProjectSummary[];
   run(request: PluginAgentRunRequest): Promise<PluginAgentRunResult>;
@@ -558,6 +574,45 @@ export interface PluginCodeNavigation {
   definition(projectId: string, query: { path: string; line: number; column?: number; word: string }, signal?: AbortSignal): Promise<CodeDefinitions>;
   references(projectId: string, query: { path: string; word: string; scope: 'module' | 'project' }, signal?: AbortSignal): Promise<CodeReferences>;
   outline(projectId: string, path: string): Promise<CodeOutline>;
+  /** Fuzzy path search across the project, honoring `.gitignore` and security boundaries. */
+  findFiles?(projectId: string, q: string, options?: { path?: string; limit?: number }): Promise<FileEntry[]>;
+  /** Indexed full-text or regular-expression search across the project with explicit completeness reporting. */
+  grep?(projectId: string, query: { q: string; path?: string; caseSensitive?: boolean; word?: boolean; regex?: boolean; include?: string; exclude?: string; limit?: number }, signal?: AbortSignal): Promise<SearchResults>;
+}
+
+export interface PluginModelTarget {
+  /** Opaque. Resolve again after a profile or catalog change. */
+  id: string;
+  label: string;
+  backendId: NativeBackendId;
+  model: string;
+  /** Grouping key for the model menu, never a credential or endpoint. */
+  providerId?: string;
+  providerName?: string;
+  /** Values the gateway protocol accepts. A particular model may support fewer. */
+  efforts?: string[];
+}
+
+/** Provider token counts, when known. Input excludes cache reads and writes. */
+export interface PluginModelUsage {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+export interface PluginGenerationRequest extends Omit<ModelCompletionRequest, 'use'> {
+  targetId: string;
+  effort?: string;
+}
+
+export interface PluginGenerationResult {
+  text: string;
+  /** The model reported by the provider. */
+  model?: string;
+  usage?: PluginModelUsage;
+  /** The output budget ended the answer. Metering still counts. */
+  cutOff?: boolean;
 }
 
 /** What `host.models.complete` sends. Thinking is off where the protocol allows; a reply cut off at `maxOutputTokens` rejects. */
@@ -788,6 +843,8 @@ export interface DoctorCheck {
   id: string; label: string; status: DoctorStatus; detail: string; fix?: string;
   /** An Agent's check sets it when its CLI is on this machine; `riffet doctor` reports "no agent CLI" only when no check did. */
   installed?: boolean;
+  /** @deprecated Ignored now that `riffet-mux` is the sole terminal host; kept for 1.0.0 plugin compatibility. */
+  requiresTmux?: false;
 }
 
 // ── Task providers ───────────────────────────────────────────────────────────
@@ -834,6 +891,8 @@ export interface TaskPlan {
   env?: Record<string, string>;
   /** A task of the same project with the same lock may not start while one runs; none means the task never waits on another. */
   lock?: string;
+  /** Defaults to the main command. `tree` requires an exclusive task scope and waits for all its processes to exit. */
+  completion?: 'command' | 'tree';
   /** Project-relative globs (`*`, `?`, `**`) of files to register as artifacts after a successful run. */
   artifacts?: string[];
 }

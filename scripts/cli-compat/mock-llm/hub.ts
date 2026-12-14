@@ -8,6 +8,7 @@ import {
   isAnthropicModelsRequest,
   writeAnthropicModels,
 } from './protocols/anthropic.js';
+import { CursorAgentServer, isCursorAgentPath, type CursorAgentHooks } from './protocols/cursor-agent.js';
 import {
   handleGeminiGenerateContent,
   isGeminiModelsRequest,
@@ -42,6 +43,8 @@ export interface MockLlmHubOptions {
   models?: MockModelInfo[];
   strict?: boolean;
   auxiliaryDefaults?: boolean;
+  /** Whether the Cursor protocol asks the CLI to run backend-driven hooks (see `cursor-agent.ts`). */
+  cursorHooks?: CursorAgentHooks;
 }
 
 const DEFAULT_MODELS: MockModelInfo[] = [
@@ -68,7 +71,16 @@ const TITLE_JSON_RE = /\bjson\b|\bisNewTopic\b|\{\s*"title"/i;
 const PROBE_SYSTEM_RE = /\b(?:connectivity|health\s*check|quota\s*check|warmup|preflight)\b/i;
 const SUGGESTION_SYSTEM_RE = /\b(?:prompt\s+suggestion|follow-up\s+suggestions|next\s+user\s+prompt|suggest\s+next)\b/i;
 
+export function grokAuxiliaryKind(req: NormalizedRequest): 'title' | 'suggestion' | undefined {
+  if (req.toolNames.length === 1 && req.toolNames[0] === 'session_title') return 'title';
+  if (!req.toolNames.length && req.system.startsWith('You predict the next line the USER will type into their coding agent.')) return 'suggestion';
+  return undefined;
+}
+
 function matchAuxiliaryRequest(req: NormalizedRequest): MockReplySpec | null {
+  const grok = grokAuxiliaryKind(req);
+  if (grok === 'suggestion') return replyText('NONE');
+  if (grok === 'title') return replyToolCall([{ id: `title_${req.id}`, name: 'session_title', arguments: { title: 'Compat session' } }]);
   if (!req.toolNames.length && req.lastUserText.startsWith('<first_message>')
     && req.lastUserText.endsWith('Reply with only the session title for the message above.')) return replyText('Compat session');
   const sys = req.system;
@@ -86,7 +98,9 @@ function matchAuxiliaryRequest(req: NormalizedRequest): MockReplySpec | null {
   }
 
   if (req.toolNames.length === 0 && SUGGESTION_SYSTEM_RE.test(sys)) {
-    return replyText('');
+    // Return a realistic multi-word mixed-script suggestion instead of silencing it, so TUI backends
+    // exercise real dim/CSI-C ghost-suggestion rendering between turns.
+    return replyText('帮我跑一下 pnpm build');
   }
 
   return null;
@@ -157,12 +171,14 @@ export class MockLlmHub {
   private _models: MockModelInfo[];
   private strictMode: boolean;
   private auxiliaryDefaultsEnabled: boolean;
+  private readonly cursorHooks: CursorAgentHooks;
 
   private server: http.Server | null = null;
   private wss: WebSocketServer | null = null;
   private boundPort = 0;
   private readonly activeSockets = new Set<Socket>();
   private readonly activeWebSockets = new Set<WebSocket>();
+  private cursorAgent: CursorAgentServer | null = null;
 
   private routeOrderSeq = 0;
   private requestIdSeq = 0;
@@ -176,6 +192,7 @@ export class MockLlmHub {
     this._models = options?.models ? [...options.models] : [...DEFAULT_MODELS];
     this.strictMode = options?.strict ?? true;
     this.auxiliaryDefaultsEnabled = options?.auxiliaryDefaults ?? true;
+    this.cursorHooks = options?.cursorHooks ?? 'none';
   }
 
   get port(): number {
@@ -280,6 +297,7 @@ export class MockLlmHub {
     }
 
     const ctx = this.createRuntimeContext();
+    this.cursorAgent = new CursorAgentServer(ctx, { hooks: this.cursorHooks });
     const wss = new WebSocketServer({ noServer: true });
     this.wss = wss;
 
@@ -335,6 +353,8 @@ export class MockLlmHub {
 
   async close(): Promise<void> {
     this.gates.releaseAll();
+    await this.cursorAgent?.close();
+    this.cursorAgent = null;
 
     const closeErr = new Error('MockLlmHub closed');
     for (const waiter of this.requestWaiters) {
@@ -492,6 +512,11 @@ export class MockLlmHub {
         const body = await this.parseJsonBody(req, res);
         if (body === undefined) return;
         await handleOpenAiChatCompletions(req, res, pathname, body, ctx);
+        return;
+      }
+
+      if (this.cursorAgent && isCursorAgentPath(pathname)) {
+        await this.cursorAgent.handle(req, res, pathname);
         return;
       }
 

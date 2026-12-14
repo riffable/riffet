@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { open, realpath } from 'node:fs/promises';
-import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
+import { tmpdir } from 'node:os';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
+import type { NativeActivity, NativeModelFallback, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { taskReportDetail } from '../../../../../packages/timeline/src/values.js';
+import { claudeModelName } from './models.js';
 import { forkedSkill } from './subagents.js';
 import {
   ACTIVITY_BLOB_LIMIT, ACTIVITY_DETAIL_LIMIT, ActivityLedger, activityEvent, activityId, activityTitle, clipDetail, isLiveActivity,
@@ -163,13 +166,34 @@ export function exitCodeOf(summary: string | undefined): number | undefined {
 
 // ---- task output files -------------------------------------------------------------------------------
 
-/** Where Claude Code keeps a background task's output: `…/tmp/claude-<uid>/<project>/<session>/tasks/<id>.output`. */
-const TASK_OUTPUT_PATH = /^\/(?:private\/)?tmp\/claude-[^/]+\/(?:[^/]+\/)+tasks\/[A-Za-z0-9._-]+$/;
+/** Where Claude Code keeps a background task's output: `<tmp>/claude-<uid>/<project>/<session>/tasks/<id>.output`. */
+const TASK_OUTPUT_TAIL = /^claude-[^/]+\/(?:[^/]+\/)+tasks\/[A-Za-z0-9._-]+$/;
+
+function taskOutputRoots(): string[] {
+  const rawTmp = tmpdir();
+  const candidates = ['/tmp', '/private/tmp', rawTmp, canonicalPathSync(rawTmp), canonicalPathSync('/tmp')];
+  const roots: string[] = [];
+  for (const candidate of candidates) {
+    const normalized = candidate.replace(/\/+$/, '');
+    if (normalized && normalized.startsWith('/') && !roots.includes(normalized)) roots.push(normalized);
+  }
+  return roots;
+}
+
+function matchesTaskOutputPath(candidate: string): boolean {
+  if (!candidate || candidate.length > 1024 || candidate.includes('\0')) return false;
+  const parts = candidate.split('/');
+  if (parts.includes('..') || parts.includes('.')) return false;
+  for (const root of taskOutputRoots()) {
+    if (!candidate.startsWith(`${root}/`)) continue;
+    if (TASK_OUTPUT_TAIL.test(candidate.slice(root.length + 1))) return true;
+  }
+  return false;
+}
 
 /** The path when it is a task output file under the CLI's own temporary directory; anything else is not ours to read. */
 export function taskOutputPath(path: string | undefined): string | undefined {
-  if (!path || path.length > 1024 || path.includes('\0') || path.split('/').includes('..')) return undefined;
-  return TASK_OUTPUT_PATH.test(path) ? path : undefined;
+  return path && matchesTaskOutputPath(path) ? path : undefined;
 }
 
 /** The last bytes of a task's output file, or `undefined` when the path is not a task output file or cannot be read. */
@@ -179,7 +203,7 @@ export async function readTaskOutputTail(path: string, limit = OUTPUT_TAIL_BYTES
   try {
     // A link inside the directory must not lead the read somewhere else.
     const real = await realpath(safe);
-    if (!TASK_OUTPUT_PATH.test(real)) return undefined;
+    if (!matchesTaskOutputPath(real)) return undefined;
     const handle = await open(real, 'r');
     try {
       const info = await handle.stat();
@@ -863,6 +887,24 @@ export class ClaudeActivities {
     const known = this.shell ? this.states.get(this.shell) : undefined;
     if (!known || !isLiveActivity(known)) return [];
     return this.put({ ...known, status: 'unknown', endedAt: at }, at, runId);
+  }
+
+  /** `system/model_refusal_fallback`: Claude switched the session/turn to another model. */
+  modelFallback(uuid: string, fallback: NativeModelFallback, at: string, runId: string | undefined): MappedEvent[] {
+    const target = claudeModelName(fallback.model);
+    const original = fallback.originalModel ? claudeModelName(fallback.originalModel) : undefined;
+    const title = original ? `${original} → ${target}` : target;
+    const detail = fallback.reason ? clipDetail(fallback.reason) : undefined;
+    return this.put({
+      id: activityId('claude', `model-fallback:${uuid}`),
+      kind: 'model_fallback',
+      status: 'completed',
+      title,
+      ...(detail ? { detail } : {}),
+      startedAt: at,
+      endedAt: at,
+      modelFallback: fallback,
+    }, at, runId);
   }
 }
 

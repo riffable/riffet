@@ -3,7 +3,7 @@ import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { STEADY_FOOTPRINT_BYTES, type AgentProcessReport, type AgentProcessUsage, type ClientMetrics, type ServiceMonitorSnapshot, type ServiceProcess } from '@contracts';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { IconActivity, IconBot, IconCircleAlert, IconCpu, IconGauge, IconMemoryStick, IconMessagesSquare, IconOctagonX, IconRefreshCw, IconServer, IconSquareTerminal, IconTerminal, IconTimer, IconZap } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, StatusDot } from '@/components/ui/controls';
@@ -37,7 +37,7 @@ const TONE_TEXT: Record<Tone, string> = { accent: 'text-accent', success: 'text-
 
 const KIND_META: Record<ServiceProcess['kind'], { label: MessageDescriptor | string; icon: typeof IconServer; tone: 'accent' | 'neutral' | 'success'; color: string; order: number }> = {
   server: { label: msg`服务器`, icon: IconServer, tone: 'accent', color: 'var(--chart-1)', order: 0 },
-  tmux: { label: 'tmux', icon: IconSquareTerminal, tone: 'neutral', color: 'var(--chart-8)', order: 1 },
+  mux: { label: 'mux', icon: IconSquareTerminal, tone: 'neutral', color: 'var(--chart-8)', order: 1 },
   agent: { label: 'Agent', icon: IconBot, tone: 'success', color: 'var(--chart-2)', order: 2 },
   child: { label: msg`子进程`, icon: IconTerminal, tone: 'neutral', color: 'var(--chart-3)', order: 3 },
 };
@@ -126,6 +126,7 @@ export function ServiceStatusSection() {
   const [terminating, setTerminating] = useState<number>();
 
   const terminate = async (process: ServiceProcess) => {
+    if (!process.instance) return;
     const session = process.sessionTitle ? t`会话「${process.sessionTitle}」` : t`它所在的会话`;
     const confirmed = await confirmDialog({
       title: t`结束进程 ${process.name}（PID ${process.pid}）？`,
@@ -139,7 +140,7 @@ export function ServiceStatusSection() {
     if (!confirmed) return;
     setTerminating(process.pid);
     try {
-      await api.terminateServiceProcess(process.pid);
+      await api.terminateServiceProcess(process.pid, process.instance);
       toast.success(t`已向 ${process.name}（PID ${process.pid}）发送结束信号`);
       await refresh(true);
     } catch (reason) {
@@ -195,13 +196,13 @@ function ServiceSkeleton() {
   const { t } = useLingui();
   return (
     <div className="flex flex-col gap-6" aria-busy aria-label={t`正在读取服务器状态`}>
-      <Skeleton className="h-5 w-56 rounded" />
+      <Skeleton className="h-5 w-56 rounded-piece" />
       <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3">
-        {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-[124px] rounded-xl" />)}
+        {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-[124px] rounded-card" />)}
       </div>
-      <Skeleton className="h-[260px] rounded-xl" />
-      <Skeleton className="h-[260px] rounded-xl" />
-      <Skeleton className="h-[220px] rounded-xl" />
+      <Skeleton className="h-[260px] rounded-card" />
+      <Skeleton className="h-[260px] rounded-card" />
+      <Skeleton className="h-[220px] rounded-card" />
     </div>
   );
 }
@@ -245,9 +246,9 @@ function Tile({ icon, label, value, format, unit, tone = 'accent', spark, badge,
   const reduced = useReducedMotion();
   const shown = useAnimatedNumber(value, reduced) ?? value;
   return (
-    <article className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-line bg-elevated p-3.5">
+    <article className="group-card flex min-w-0 flex-col gap-2.5 rounded-card bg-elevated p-3.5">
       <div className="flex min-h-5 items-center gap-2">
-        <span className={cn('grid size-6 shrink-0 place-items-center rounded-sm [&_svg]:size-3.5', TONE_CHIP[tone])}>{icon}</span>
+        <span className={cn('grid size-6 shrink-0 place-items-center rounded-small [&_svg]:size-3.5', TONE_CHIP[tone])}>{icon}</span>
         <h3 className="truncate text-xs text-fg-3">{label}</h3>
         {badge && <span className="ml-auto">{badge}</span>}
       </div>
@@ -359,8 +360,8 @@ function Fact({ label, children, mono }: { label: string; children: ReactNode; m
 
 function Counter({ icon, label, value, detail }: { icon: ReactNode; label: string; value: ReactNode; detail?: ReactNode }) {
   return (
-    <div className="flex min-w-0 items-center gap-2.5 rounded-lg bg-subtle px-3 py-2.5">
-      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-elevated text-fg-3 shadow-soft [&_svg]:size-4">{icon}</span>
+    <div className="flex min-w-0 items-center gap-2.5 rounded-container bg-subtle px-3 py-2.5">
+      <span className="grid size-8 shrink-0 place-items-center rounded-control bg-elevated text-fg-3 shadow-soft [&_svg]:size-4">{icon}</span>
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-2xs text-fg-3">{label}</span>
         <span className="truncate text-sm font-medium tabular-nums text-fg">{value}{detail && <span className="ml-1 text-xs font-normal text-fg-3">{detail}</span>}</span>
@@ -376,7 +377,7 @@ function ServerCard({ data }: { data: ServiceMonitorSnapshot }) {
     <Group title={t`服务器进程`}>
       <div className="flex flex-col gap-4 py-4">
         <div className="flex items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent [&_svg]:size-5"><IconServer /></span>
+          <span className="grid size-10 shrink-0 place-items-center rounded-card bg-accent-soft text-accent [&_svg]:size-5"><IconServer /></span>
           <div className="flex min-w-0 flex-col">
             <span className="flex items-center gap-2 text-sm font-medium text-fg">Riffet {process.version}</span>
             <Tip label={host.cpuModel}><span className="truncate text-xs text-fg-3">{host.hostname} · {host.cpuModel}</span></Tip>
@@ -544,7 +545,7 @@ function ProcessTable({ processes, agentProcesses, terminating, onTerminate }: {
                     <td className="max-w-[18rem]">
                       <div className="flex min-w-0 items-center gap-2" style={{ paddingLeft: depth * 16 }}>
                         {depth > 0 && <span aria-hidden className="-ml-2 shrink-0 text-fg-4">└</span>}
-                        <span className="grid size-6 shrink-0 place-items-center rounded-sm text-fg-2 [&_svg]:size-3.5" style={{ background: `color-mix(in srgb, ${meta.color} 16%, transparent)`, color: meta.color }}><Icon /></span>
+                        <span className="grid size-6 shrink-0 place-items-center rounded-small text-fg-2 [&_svg]:size-3.5" style={{ background: `color-mix(in srgb, ${meta.color} 16%, transparent)`, color: meta.color }}><Icon /></span>
                         <span className="flex min-w-0 flex-col">
                           <span className="flex min-w-0 items-center gap-1.5">
                             <span className="truncate font-medium text-fg">{process.name}</span>
@@ -561,7 +562,7 @@ function ProcessTable({ processes, agentProcesses, terminating, onTerminate }: {
                           <Tip label={process.sessionTitle}><span className="truncate text-fg-2">{process.sessionTitle || t`未命名会话`}</span></Tip>
                           {process.backendId && (
                             <span className="inline-flex min-w-0 items-center gap-1.5 text-2xs text-fg-4">
-                              <AgentMark backend={process.backendId} size={14} className="shrink-0" />
+                              <AgentLogo backend={process.backendId} size={14} className="shrink-0" />
                               <span className="truncate">{backendLabel(process.backendId)}</span>
                             </span>
                           )}
@@ -580,7 +581,7 @@ function ProcessTable({ processes, agentProcesses, terminating, onTerminate }: {
                     <td className="text-right tabular-nums text-fg-2">{formatBytes(process.rssBytes)}</td>
                     <td className="text-right tabular-nums text-fg-3">{formatUptime(process.elapsedSec)}</td>
                     <td className="text-right">
-                      {process.canTerminate && (
+                      {process.canTerminate && process.instance && (
                         <Button size="xs" variant="danger-ghost" disabled={terminating !== undefined && terminating !== process.pid} busy={terminating === process.pid} onClick={() => onTerminate(process)}>
                           <IconOctagonX /><Trans>结束进程</Trans>
                         </Button>

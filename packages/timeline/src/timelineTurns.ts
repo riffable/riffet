@@ -1,5 +1,6 @@
 import type { NativeWorkbenchEvent, Run } from '../../contracts/src/index.js';
 import { isUnreceivedSteer, nativeSourceIds, timelineItemTime, type TimelineItem } from './model.js';
+import { hasEchoId, hasReceivedInput, isDispatched, isInFlight, isSteerRun, isTurnLive, isWithdrawn, runInput, runOccupying, runStatusIn } from './standing.js';
 
 /**
  * Resolves the conversation turn for each displayed row. Most events carry a run id;
@@ -20,7 +21,7 @@ export function timelineTurnKeys(timeline: TimelineItem[]): string[] {
   for (const item of timeline) {
     if (item.kind !== 'user' || !item.run?.native) continue;
     const key = providerKey(item);
-    const owner = item.run.native.ownerRunId ?? (item.run.native.intent !== 'steer' ? item.run.id : undefined);
+    const owner = item.run.native.ownerRunId ?? (!isSteerRun(item.run) ? item.run.id : undefined);
     if (key && owner) ownerByTurn.set(key, owner);
   }
   // A steer is its own Run, and the CLI can stamp that Run's id on the output it causes. Such an id
@@ -92,25 +93,27 @@ export interface TimelineTurnAnalysis {
 
 /** "已核对" dismisses an uncertain send; it does not cancel the CLI. A receipt proves it arrived. */
 function hasAcknowledgedReceipt(item: TimelineItem): boolean {
-  if (item.kind !== 'user' || item.run?.state !== 'cancelled') return false;
-  const native = item.run.native;
-  return native?.stage === 'acknowledged' && native.delivery === 'cancelled'
-    && Boolean(native.nativeMessageId && nativeSourceIds(item.event).includes(native.nativeMessageId));
+  if (item.kind !== 'user' || !item.run?.native || isSteerRun(item.run)) return false;
+  // The ambiguous standing a user's own dismissal settles into (`outcome_unknown`, closed) also covers an idle or
+  // superseded turn the server inferred on its own; only this one carries its own matching echo id (identity,
+  // not state, so this reads the same whether or not `standing` happens to be attached).
+  return runStatusIn(item.run, 'outcome_unknown') && !runOccupying(item.run)
+    && Boolean(hasEchoId(item.run) && nativeSourceIds(item.event).includes(item.run.native.nativeMessageId!));
 }
 
 function isPendingUser(item: TimelineItem): boolean {
-  return item.kind === 'user' && !hasAcknowledgedReceipt(item) && (item.run?.state === 'cancelled'
-    || item.run?.native?.delivery === 'queued'
-    || item.run?.native?.delivery === 'preparing'
-    || item.run?.native?.delivery === 'cancelled'
-    || (item.run?.state === 'queued' && !item.run.native));
+  if (item.kind !== 'user' || hasAcknowledgedReceipt(item)) return false;
+  const run = item.run;
+  if (!run) return false;
+  if (!run.native) return run.state === 'queued';
+  if (isWithdrawn(run)) return true;
+  if (runStatusIn(run, 'stopped') || (runStatusIn(run, 'outcome_unknown') && !runOccupying(run))) return true;
+  return runStatusIn(run, 'submitting', 'queued') || (runStatusIn(run, 'sending', 'resuming', 'waiting_boundary') && run.native.standing?.input === 'unwritten');
 }
 
 function isDispatchedUserRun(run: Run | undefined): boolean {
-  if (!run) return false;
-  const delivery = run.native?.delivery;
-  if (delivery === 'queued' || delivery === 'preparing' || delivery === 'cancelled' || delivery === 'failed' || delivery === 'uncertain') return false;
-  return run.state === 'running' || (run.state === 'queued' && (delivery === 'dispatching' || delivery === 'input_sent' || delivery === 'observed'));
+  if (!run?.native) return false;
+  return isDispatched(run) && !runStatusIn(run, 'unconfirmed') && (isInFlight(run) || isTurnLive(run));
 }
 
 /** A completed Run can still have native output committed after its completion was observed. */
@@ -192,7 +195,7 @@ export function analyzeTimelineTurns(timeline: TimelineItem[], sessionRunning: b
     // "已核对" only dismisses delivery uncertainty; its exact native receipt can still be live.
     // A completed Run needs stronger evidence: same-turn output newer than its completion.
     // Neither rule lets an unsent prompt or an unrelated old turn inherit session activity.
-    if (latestUser?.kind === 'user' && (!latestUserIsPending || (latestOutputIndex > latestUserIndex && turnKeys[latestOutputIndex] === turnKeys[latestUserIndex] && latestUser.run?.state === 'queued' && latestUser.run.native?.delivery !== 'cancelled' && latestUser.run.native?.delivery !== 'failed'))) {
+    if (latestUser?.kind === 'user' && (!latestUserIsPending || (latestOutputIndex > latestUserIndex && turnKeys[latestOutputIndex] === turnKeys[latestUserIndex] && latestUser.run?.state === 'queued' && (!latestUser.run.native || (isInFlight(latestUser.run) && runInput(latestUser.run) === 'unwritten'))))) {
       if (!latestUser.run) {
         activeTurns.add(turnKeys[latestUserIndex]!);
       } else if (latestOutputIndex > latestUserIndex

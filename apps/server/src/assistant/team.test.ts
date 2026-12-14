@@ -12,6 +12,7 @@ import { AgentTeamService } from './team.js';
 import { AssistantStanding } from './standing.js';
 import { claudeWarmKey } from '../backends/claude/warm.js';
 import { WorkspaceService } from '../workspace/index.js';
+import { seedRun } from '../store/testing.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -147,6 +148,25 @@ describe('team members (docs/TEAM.md)', () => {
     expect((instRes.json() as { text: string }).text).toContain('Always reply concisely.');
   });
 
+  it('moves the retired 个人助理 settings into the default member once and keeps only the time zone', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-legacy-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true }));
+    await writeFile(join(stateDir, 'settings.json'), JSON.stringify({ assistant: { backendId: 'claude', model: 'opus', timeZone: 'Asia/Shanghai', supervision: true, consolidation: false, dailyRuns: 10, dispatch: 'all' } }));
+    const server = await boot(stateDir);
+    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID)).toMatchObject({ target: { backendId: 'claude', model: 'opus' }, memory: { consolidation: false }, budget: { dailyRuns: 10 }, dispatch: 'all' });
+    expect(server.settings.getSettings()).toMatchObject({ assistant: { timeZone: 'Asia/Shanghai' }, workItems: { supervisor: DEFAULT_AGENT_MEMBER_ID } });
+    expect(JSON.parse(await readFile(join(stateDir, 'settings.json'), 'utf8')).assistant).toEqual({ timeZone: 'Asia/Shanghai' });
+    // A client still sending a retired field is refused rather than silently ignored.
+    expect((await server.call('PATCH', '/api/settings', { assistant: { supervision: true } })).statusCode).toBe(400);
+    // A member saved with both retired switches off keeps 调度 off; either one on carries over.
+    const saved = server.store.getSetting<AgentMember[]>('team:members', []);
+    const retired = (on: boolean) => ({ ...saved[0]!, capabilities: { workspace: false, taskBoard: on, memberCalls: false, delegations: true, workbenchAdmin: true } as unknown as AgentMember['capabilities'] });
+    server.store.setSetting('team:members', [retired(false)]);
+    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID).capabilities.orchestrate).toBe(false);
+    server.store.setSetting('team:members', [retired(true)]);
+    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID).capabilities.orchestrate).toBe(true);
+  });
+
   it('isolates personal and project-scoped members, enforces shared USER.md budget, and filters MCP tools by capability', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-scope-'));
     const repoDir = await mkdtemp(join(tmpdir(), 'riffet-team-repo-'));
@@ -166,10 +186,8 @@ describe('team members (docs/TEAM.md)', () => {
       initialMemory: '# 持仓基线\n\n偏好指数基金定投。\n',
       capabilities: {
         workspace: false,
-        taskBoard: false,
+        orchestrate: false,
         delegations: false,
-        memberCalls: false,
-        externalTools: false,
         workbenchAdmin: false,
       },
     });
@@ -226,7 +244,7 @@ describe('team members (docs/TEAM.md)', () => {
       avatar: { kind: 'generated', request: { style: 'test.avatars/badge', seed: 'seed-1' } },
       scope: { kind: 'personal' },
       sessionMode: 'fresh',
-    });
+    }, { commit: false });
     expect(generatedMember.avatar?.kind).toBe('image');
     const generatedFile = styledTeam.avatarFile(generatedMember.id);
     expect(generatedFile?.type).toBe('image/png');
@@ -234,7 +252,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect([...generatedBytes.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
     styledTeam.delete(generatedMember.id);
 
-    // Create a project-scoped fresh member (Riffet QA) with taskBoard enabled but workbenchAdmin disabled.
+    // Create a project-scoped fresh member (Riffet QA) with 调度 but no workbench admin.
     const qaRes = await server.call('POST', '/api/team/members', {
       name: 'Riffet 验收',
       scope: { kind: 'project', projectIds: [repoProject.id] },
@@ -242,10 +260,8 @@ describe('team members (docs/TEAM.md)', () => {
       instructions: '# Riffet 验收\n\n验收通过前必须跑完回归检查。\n',
       capabilities: {
         workspace: true,
-        taskBoard: true,
+        orchestrate: true,
         delegations: false,
-        memberCalls: false,
-        externalTools: true,
         workbenchAdmin: false,
       },
     });
@@ -291,7 +307,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(personalTools).toContain('schedule_wakeup');
     expect(personalTools).toContain('session_send');
     expect(personalTools).toContain('session_list');
-    // agent_call stays exposed so explicit user @mentions work mid-conversation; AgentCallService enforces memberCalls at call time.
+    // agent_call stays exposed so explicit user @mentions work mid-conversation; AgentCallService enforces the member’s 调度 at call time.
     expect(personalTools).toContain('agent_call');
     expect(personalTools).not.toContain('capability_read');
     expect(personalTools).not.toContain('server_status');
@@ -306,7 +322,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(qaTools).not.toContain('capability_read');
     expect(qaTools).not.toContain('server_status');
 
-    // Built-in riffet:* skills follow each member's taskBoard / delegations capabilities without overwriting sibling dirs.
+    // Built-in riffet:* skills follow each member's orchestrate / delegations capabilities without overwriting sibling dirs.
     const personalHome = server.team.memberHome(personal);
     const qaHome = server.team.memberHome(qa);
     expect(personalHome.pluginDir).not.toBe(qaHome.pluginDir);
@@ -320,13 +336,13 @@ describe('team members (docs/TEAM.md)', () => {
     expect(qaSkills).toContain('tasks');
     expect(qaSkills).not.toContain('delegations');
 
-    // New project-scoped members default to taskBoard: false so board tools/skills are opt-in.
+    // Every new member orchestrates by default (docs/TEAM.md §4.1); a project member does so within its projects.
     const defaultProjMemberRes = await server.call('POST', '/api/team/members', {
       name: '默认项目成员',
       scope: { kind: 'project', projectIds: [repoProject.id] },
     });
     expect(defaultProjMemberRes.statusCode, defaultProjMemberRes.body).toBe(201);
-    expect((defaultProjMemberRes.json() as AgentMember).capabilities.taskBoard).toBe(false);
+    expect((defaultProjMemberRes.json() as AgentMember).capabilities.orchestrate).toBe(true);
 
     // Member-level toolGroups (e.g. linked servers) sync onto an active continuous main session and clear cleanly.
     const linkedServerId = '11111111-1111-4111-8111-111111111111';
@@ -346,7 +362,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect((clearedLinkRes.json() as AgentMember).toolGroups).toBeUndefined();
     expect(server.store.getSession(personalSession.id).toolGroups).toBeUndefined();
 
-    // A called member conversation (depth 1) never receives agent_call.
+    // A called member conversation (depth 1) never receives agent_call or agent_read.
     const calledQaSession = server.store.createSession({
       projectId: repoProject.id,
       agentMemberId: qa.id,
@@ -355,13 +371,18 @@ describe('team members (docs/TEAM.md)', () => {
       backendId: 'claude',
       title: '来自理财分析的咨询',
     });
-    expect(await mcpToolsOf(server, calledQaSession.id)).not.toContain('agent_call');
+    const calledQaTools = await mcpToolsOf(server, calledQaSession.id);
+    expect(calledQaTools).not.toContain('agent_call');
+    expect(calledQaTools).not.toContain('agent_read');
 
     // Default member cannot be deleted, while custom members can.
     const delDefault = await server.call('DELETE', `/api/team/members/${DEFAULT_AGENT_MEMBER_ID}`);
     expect(delDefault.statusCode).toBe(409);
     const delPersonal = await server.call('DELETE', `/api/team/members/${personal.id}`);
     expect(delPersonal.statusCode).toBe(204);
+    const standing = new AssistantStanding({ store: server.store, home: () => { throw new Error('unused'); }, team: () => server.team });
+    expect(() => standing.launch(server.store.getProject(personal.projectId), personalSession))
+      .toThrowError(expect.objectContaining({ code: 'TEAM_MEMBER_NOT_FOUND' }));
   });
 
   it('exposes agent_member (list/get/create/update) in interactive sessions and blocks it in called/background sessions', async () => {
@@ -402,7 +423,7 @@ describe('team members (docs/TEAM.md)', () => {
         instructions: '# 构建助手\n\n只负责构建与检查，不直接修改业务逻辑。',
         initialMemory: '使用 pnpm exec vite build 验证产物。',
         emoji: '📦',
-        capabilities: { workspace: true, memberCalls: true, workbenchAdmin: true },
+        capabilities: { workspace: true, orchestrate: true, workbenchAdmin: true },
         pinned: true,
       },
     });
@@ -418,7 +439,7 @@ describe('team members (docs/TEAM.md)', () => {
             scope: { kind: string; projectIds?: string[] };
             sessionMode: string;
             projectId: string;
-            capabilities: { workspace: boolean; memberCalls: boolean; workbenchAdmin: boolean };
+            capabilities: { workspace: boolean; orchestrate: boolean; workbenchAdmin: boolean };
             avatar?: { kind: string; value: string };
             pinned?: boolean;
             mention: string;
@@ -435,7 +456,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(created.projectId).toBe(repoProject.id);
     // workbenchAdmin is ignored for project members (no privilege escalation).
     expect(created.capabilities.workspace).toBe(true);
-    expect(created.capabilities.memberCalls).toBe(true);
+    expect(created.capabilities.orchestrate).toBe(true);
     expect(created.capabilities.workbenchAdmin).toBe(false);
     expect(created.avatar).toEqual({ kind: 'emoji', value: '📦' });
     expect(created.pinned).toBe(true);
@@ -467,7 +488,7 @@ describe('team members (docs/TEAM.md)', () => {
         name: '前端构建官',
         description: '负责 Web 构建与类型检查',
         emoji: '',
-        capabilities: { externalTools: true, workbenchAdmin: true },
+        capabilities: { delegations: true, workbenchAdmin: true },
         toolGroups: ['server:33333333-3333-4333-8333-333333333333', 'riffet.agents'],
         instructions: '# 前端构建官\n\n构建前必须先跑 typecheck。',
         pinned: false,
@@ -483,7 +504,7 @@ describe('team members (docs/TEAM.md)', () => {
             avatar?: unknown;
             pinned?: boolean;
             toolGroups?: string[];
-            capabilities: { externalTools: boolean; workbenchAdmin: boolean };
+            capabilities: { delegations: boolean; workbenchAdmin: boolean };
           };
           instructionsUpdated?: boolean;
         };
@@ -495,7 +516,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(updatedRes.result.structuredContent.updated.avatar).toBeUndefined();
     expect(updatedRes.result.structuredContent.updated.pinned).toBeUndefined();
     expect(updatedRes.result.structuredContent.updated.toolGroups).toBeUndefined();
-    expect(updatedRes.result.structuredContent.updated.capabilities.externalTools).toBe(true);
+    expect(updatedRes.result.structuredContent.updated.capabilities.delegations).toBe(true);
     expect(updatedRes.result.structuredContent.updated.capabilities.workbenchAdmin).toBe(false);
     expect(updatedRes.result.structuredContent.instructionsUpdated).toBe(true);
 
@@ -628,26 +649,15 @@ describe('team members (docs/TEAM.md)', () => {
     await mkdir(repoDir, { recursive: true });
     const repoProject = server.store.createProject(repoDir, 'release-repo');
 
-    // Mock backend catalog & capabilities so OrchestrationService.start() runs end-to-end.
-    vi.spyOn(server.nativeBackends.catalog, 'listBackends').mockResolvedValue([
-      {
-        backendId: 'claude',
-        label: 'Claude Code',
-        available: true,
-        models: [],
-        profiles: [{ id: 'default', name: 'Default', isDefault: true, available: true }],
-        capabilities: { supportsPermissionSelection: true, permissions: [{ id: 'plan', label: 'Plan' }], consultPermission: 'plan' },
-      },
+    // Two available agents: a call must keep the member’s selected one and use its consult permission.
+    const profile = server.nativeBackends.catalog.validateProfile('traex');
+    const capabilities = await server.nativeBackends.catalog.capabilitiesFor('traex', profile.id);
+    const memberCapabilities = { ...capabilities, supportsStandingMember: true };
+    vi.spyOn(server.nativeBackends.catalog, 'capabilitiesFor').mockResolvedValue(memberCapabilities);
+    vi.mocked(server.nativeBackends.catalog.listBackends).mockResolvedValue([
+      { backendId: 'claude', label: 'Claude Code', available: true, models: [], profiles: [profile], capabilities: { supportsStandingMember: true } },
+      { backendId: 'traex', label: 'TRAE CLI', available: true, models: [], profiles: [profile], capabilities: memberCapabilities },
     ] as never);
-    vi.spyOn(server.nativeBackends.catalog, 'capabilitiesFor').mockResolvedValue({
-      supportsPermissionSelection: true,
-      supportsModeSelection: false,
-      modes: [],
-      permissions: [{ id: 'plan', label: 'Plan' }],
-      consultPermission: 'plan',
-      extensionToggles: { mcp: false, skills: false },
-    } as never);
-    vi.spyOn(server.nativeBackends.catalog, 'validateProfile').mockReturnValue({ id: 'default', backendId: 'claude', name: 'Default', isDefault: true, config: {} } as never);
 
     // Create a project-scoped target member with a linked server tool group.
     const linkedPeerGroup = 'server:22222222-2222-4222-8222-222222222222';
@@ -655,7 +665,7 @@ describe('team members (docs/TEAM.md)', () => {
       name: 'ArchAgent 发版助手',
       scope: { kind: 'project', projectIds: [repoProject.id] },
       sessionMode: 'continuous',
-      target: { backendId: 'claude' },
+      target: { backendId: 'traex', permissionMode: 'danger-full-access' },
       toolGroups: [linkedPeerGroup],
     });
     expect(createRes.statusCode, createRes.body).toBe(201);
@@ -668,10 +678,14 @@ describe('team members (docs/TEAM.md)', () => {
     const legacyAssistantSession = server.store.createSession({
       projectId: defaultMember.projectId,
       kind: 'native',
-      backendId: 'claude',
+      backendId: 'traex',
+      nativeSessionId: '01900000-0000-7000-8000-000000000001',
       title: '个人助理',
     });
     expect(legacyAssistantSession.agentMemberId).toBeUndefined();
+    const terminal = await server.call('GET', `/api/sessions/${legacyAssistantSession.id}/resume-command`);
+    expect(terminal.statusCode).toBe(409);
+    expect(terminal.json().error.code).toBe('TERMINAL_RESUME_UNSUPPORTED');
 
     const spec = server.riffetMcp.server(legacyAssistantSession.id)!;
     const saved = JSON.parse(await readFile(spec.args.at(-1)!, 'utf8')) as { credential: string };
@@ -689,6 +703,16 @@ describe('team members (docs/TEAM.md)', () => {
     expect(listed.result.isError).toBeUndefined();
     expect(listed.result.structuredContent.agents.some(item => item.agent === `member/${release.id}`)).toBe(true);
 
+    // Another profile may advertise isolation even when the selected one cannot run a member.
+    vi.mocked(server.nativeBackends.catalog.capabilitiesFor).mockResolvedValueOnce({ ...memberCapabilities, supportsStandingMember: false });
+    const worktree = vi.spyOn(server.orchestration, 'callWorktree');
+    const unsupported = (await mcp('tools/call', {
+      name: 'agent_call', arguments: { agent: `member/${release.id}`, mode: 'work', worktree: true, prompt: 'review', wait: 0 },
+    })).json();
+    expect(unsupported.result.isError).toBe(true);
+    expect(unsupported.result.content[0].text).toContain('ASSISTANT_BACKEND_UNSUPPORTED');
+    expect(worktree).not.toHaveBeenCalled();
+
     // Calling the release member creates a session with `agentMemberId: release.id` that appears in the target member's sessions!
     const called = (await mcp('tools/call', {
       name: 'agent_call',
@@ -699,13 +723,55 @@ describe('team members (docs/TEAM.md)', () => {
     expect(called.result.isError).toBeUndefined();
     const callSessionId = called.result.structuredContent.call;
     const callSession = server.store.getSession(callSessionId);
-    expect(callSession.agentMemberId).toBe(release.id);
+    expect(callSession).toMatchObject({ backendId: 'traex', backendProfileId: profile.id, approval: 'read-only', agentMemberId: release.id });
     expect(callSession.toolGroups).toEqual([linkedPeerGroup]);
     expect(callSession.origin).toMatchObject({ kind: 'call', sessionId: legacyAssistantSession.id });
 
     const memberSessionsRes = await server.call('GET', `/api/team/members/${release.id}/sessions`);
     expect(memberSessionsRes.statusCode).toBe(200);
     expect((memberSessionsRes.json() as { sessions: Array<{ id: string }> }).sessions.map(s => s.id)).toContain(callSessionId);
+
+    // Calling agent_read over MCP while the called turn is still working returns CALL_BUSY, then pages once completed.
+    const busyRead = (await mcp('tools/call', { name: 'agent_read', arguments: { call: callSessionId } })).json() as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(busyRead.result.isError).toBe(true);
+    expect(busyRead.result.content[0]!.text).toContain('CALL_BUSY');
+
+    const calledRun = server.store.listRuns(callSessionId)[0]!;
+    const writer = server.ingest.writer(callSessionId);
+    const nowIso = new Date().toISOString();
+    const longReply = `${'X'.repeat(24_000)}TAIL-PART`;
+    writer.turnStarted('turn-1', nowIso, calledRun.id);
+    writer.commit({
+      cursor: 'c1',
+      events: [{
+        nativeId: 'msg-1',
+        type: 'agent_message_chunk',
+        data: { content: { type: 'text', text: longReply }, phase: 'final_answer' },
+        nativeTurnId: 'turn-1',
+        runId: calledRun.id,
+        sessionId: callSessionId,
+        sequence: 0,
+        createdAt: nowIso,
+      }],
+    });
+    writer.turnEnded('turn-1', 'completed', nowIso);
+    seedRun(server.store, calledRun.id, { state: 'completed' });
+    server.store.updateSession(callSessionId, { state: 'idle' });
+
+    const pagedRead = (await mcp('tools/call', {
+      name: 'agent_read',
+      arguments: { call: callSessionId, runId: calledRun.id, offset: 24_000 },
+    })).json() as {
+      result: { isError?: boolean; structuredContent: { answer: string; hasMore: boolean; totalChars: number } };
+    };
+    expect(pagedRead.result.isError).toBeUndefined();
+    expect(pagedRead.result.structuredContent).toMatchObject({
+      answer: 'TAIL-PART',
+      hasMore: false,
+      totalChars: longReply.length,
+    });
   });
 
   it('allows a continuous member to start independent topic sessions without replacing its main session', async () => {

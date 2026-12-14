@@ -26,13 +26,19 @@ import { localImagePath, useImageSource } from './imageSource';
 import { useTranscriptResources } from './transcriptResources';
 import { PrintRenderingContext } from './printRendering';
 import { markdownBlocks } from './markdownBlocks';
+import { MarkdownTable, MarkdownTableCell } from './MarkdownTable';
 import { mayContainMath, useMath, type MathModules } from './mathRenderer';
 import { useRemembered } from './rememberedState';
 import { VisualizationPreview } from './VisualizationPreview';
 import { rewriteVisualizationReferences, visualizationReferenceFromHref } from '../../../../../packages/timeline/src/index';
+import { BUILTIN_DIAGRAM_LANGUAGES } from '@contracts';
+import { diagramFrameUrl } from '@/lib/api';
+import { useServerDiagrams } from '@/lib/diagram-catalog';
+import { MessageCommandsContext } from './messageCommands';
 import { registerBounded } from '@/lib/cache-registry';
 
 const MermaidDiagram = lazy(() => import('./MermaidDiagram'));
+const DiagramFrame = createContext<(language: string) => string | undefined>(() => undefined);
 type ResourceComponents = Pick<Components, 'a' | 'img'>;
 
 function textOf(node: ReactNode): string {
@@ -155,7 +161,7 @@ const escapeText = (text: string) => text.replace(/[&<>]/g, (char) => (char === 
 /**
  * One fenced code block.
  *
- * The highlighting is refractor, lazily loaded (the same engine the file preview uses), so a fence
+ * The highlighting is Shiki, lazily loaded (the same engine the file preview uses), so a fence
  * costs nothing until it is on screen and only tokenizes once its text has settled: the fence a
  * streaming answer is still writing (its closing line not in yet) stays plain, and otherwise an
  * 80ms debounce means the work runs on the text the reader actually ends up with. Colors already
@@ -194,11 +200,12 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
   const mathFence = !cited && /^(?:math|latex|tex)$/i.test(fenceToken);
   const mathModules = useMath(mathFence && !empty);
   const math = useMemo(() => (!empty && mathFence && mathModules ? mathFenceHtml(mathModules.katex, code) : undefined), [empty, mathFence, mathModules, code]);
-  const diagram = !cited && /^(?:mermaid|mmd|dot|graphviz|gv|plantuml|puml|uml|wsd|d2|vega|vega-lite|vegalite|vl)$/i.test(fenceToken);
+  const diagramPage = useContext(DiagramFrame)(fenceToken);
+  const diagram = !cited && Boolean(diagramPage);
   const markup = !cited && /^(?:html?|svg)$/i.test(fenceToken);
   const renderable = diagram || markup || language === 'markdown' || (!cited && /^(?:md|markdown|mdx|mdc)$/i.test(fenceToken));
   const preview = printing ? diagram : previewOverride ?? diagram;
-  const previewing = preview && !(open && (diagram || markup));
+  const previewing = renderable && preview && !(open && (diagram || markup));
   const previewKey = !empty && previewing && (diagram || markup) ? `${info}\u0000${code.length}:${digest(code)}` : undefined;
   const inView = printing || observed || (previewKey !== undefined && shownPreviews.has(previewKey));
   useEffect(() => { if (observed && previewKey) rememberPreview(previewKey); }, [observed, previewKey]);
@@ -233,7 +240,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
   const previewLabel = preview ? t`显示源码` : t({ message: '渲染预览', context: 'session-render-preview-toggle' });
   const highlightPending = language && code.length > 0 && cached === undefined && !(rendered?.language === language && rendered.code === code);
   return (
-    <div ref={frame} data-print-pending={printing && !previewing && ((mathFence && !mathModules) || highlightPending) ? '' : undefined} className="md-code group/code my-3 overflow-hidden rounded-lg bg-subtle first:mt-0">
+    <div ref={frame} data-print-pending={printing && !previewing && ((mathFence && !mathModules) || highlightPending) ? '' : undefined} className="md-code group/code my-3 overflow-hidden rounded-container bg-subtle first:mt-0">
       {/*
         The header is its own surface (`bg-muted`), not the block's (`bg-subtle`): with one
         background the language and the buttons sat on the code itself and the 1px rule under them
@@ -251,7 +258,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
                 type="button"
                 aria-pressed={preview}
                 aria-label={previewLabel}
-                className={cn('inline-flex h-6 items-center rounded-sm px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', preview ? 'text-accent' : 'text-fg-2')}
+                className={cn('inline-flex h-6 items-center rounded-small px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', preview ? 'text-accent' : 'text-fg-2')}
                 onClick={() => setPreview(!preview)}
               >
                 {preview ? <IconPencilLine className="size-3.5" /> : <IconEye className="size-3.5" />}
@@ -263,7 +270,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
               type="button"
               aria-pressed={wrapped}
               aria-label={wrapped ? t`取消自动换行` : t`自动换行`}
-              className={cn('inline-flex h-6 items-center rounded-sm px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', wrapped ? 'text-fg-2' : 'text-fg-4')}
+              className={cn('inline-flex h-6 items-center rounded-small px-1.5 text-xs transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:justify-center no-hover:px-0', wrapped ? 'text-fg-2' : 'text-fg-4')}
               onClick={() => setWrapped(!wrapped)}
             >
               <IconWrapText className="size-3.5" />
@@ -274,7 +281,7 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
       </div>
       {previewing && diagram ? (
         <Suspense fallback={printing ? <div data-print-pending>{source}</div> : source}>
-          {inView ? <MermaidDiagram code={code} language={fenceToken} fallback={source} /> : source}
+          {inView ? <MermaidDiagram code={code} language={fenceToken} page={diagramPage!} fallback={source} /> : source}
         </Suspense>
       ) : previewing && markup ? (
         <ContentFence code={code} language={fenceToken} active={inView} />
@@ -331,49 +338,13 @@ const components: Components = {
     const kind = node?.properties['data-alert'];
     return <blockquote data-alert={typeof kind === 'string' ? kind : undefined}>{typeof kind === 'string' && <strong className="mb-1 block text-xs font-semibold uppercase tracking-wide">{kind}</strong>}{children}</blockquote>;
   },
-  // The table scrolls horizontally when its columns need the room, and a hidden overflow is not
-  // keyboard-reachable in Chromium unless the element itself takes focus (the reveal-on-hover rule
-  // in `styles/index.css` follows the same idea).
-  table({ children }) {
-    return <table tabIndex={0}>{children}</table>;
-  },
-  th: ({ node, ...props }) => <th {...props} data-short={isShortCell(node) || undefined} />,
-  td: ({ node, ...props }) => <td {...props} data-short={isShortCell(node) || undefined} />,
+  table: ({ node, children }) => <MarkdownTable node={node}>{children}</MarkdownTable>,
+  th: (props) => <MarkdownTableCell tag="th" {...props} />,
+  td: (props) => <MarkdownTableCell tag="td" {...props} />,
   kbd({ children }) {
     return <Kbd className="mx-0.5 align-baseline">{children}</Kbd>;
   },
 } as Components;
-
-interface HastNodeLike {
-  type: string;
-  tagName?: string;
-  value?: string;
-  properties?: Record<string, unknown>;
-  children?: HastNodeLike[];
-}
-
-/**
- * A cell short enough to read as a label (about eight CJK characters) keeps to one line. Auto table
- * layout otherwise hands a column of labels only its narrowest word while a neighbour holding one
- * long path takes the rest, and 「判定标准」 breaks over two lines. Long cells still wrap.
- */
-const SHORT_CELL_WIDTH = 16;
-
-function isShortCell(node: HastNodeLike | ExtraProps['node'] | undefined): boolean {
-  let width = 0;
-  const visit = (current: HastNodeLike): boolean => {
-    if (current.type === 'text') {
-      for (const char of current.value ?? '') {
-        width += char.charCodeAt(0) > 0x2e7f ? 2 : 1;
-        if (width > SHORT_CELL_WIDTH) return false;
-      }
-      return true;
-    }
-    if (current.type === 'element' && current.tagName === 'br') return false;
-    return (current.children ?? []).every(visit);
-  };
-  return node ? visit(node as unknown as HastNodeLike) : false;
-}
 
 /**
  * A link to a local file opens it in the side preview. The href is the file itself, so a modified
@@ -477,6 +448,12 @@ function MarkdownImage({ src, alt }: { src: string; alt: string }) {
 /** The default transform drops file URLs and bare file references such as index.ts:42. */
 function urlTransform(url: string, key: string): string {
   if (key === 'href' && visualizationReferenceFromHref(url)) return url;
+  // Codex prefixes absolute file links with sandbox:. Keep the encoded path for MarkdownLink,
+  // never forward a host (//...), app route or custom scheme to the browser.
+  if (key === 'href' && /^sandbox:\//i.test(url)) {
+    const path = url.slice('sandbox:'.length);
+    return markdownLinkTarget(path).kind === 'file' ? path : '';
+  }
   if ((key === 'src' || key === 'href') && /^file:\/\//i.test(url)) return url;
   const safe = defaultUrlTransform(url);
   return !safe && key === 'href' && markdownLinkTarget(url).kind === 'file' ? `./${url}` : safe;
@@ -705,6 +682,16 @@ function prepare(text: string, visualizationLabel: string): string {
  * clock once it is long, kept out of the parse cache, and its unclosed fence left plain.
  */
 export const Markdown = memo(function Markdown({ text, className, resourceComponents, streaming = false, chapters = false }: { text: string; className?: string; resourceComponents?: ResourceComponents; streaming?: boolean; chapters?: boolean }) {
+  const resources = useTranscriptResources();
+  const sessionId = useContext(MessageCommandsContext)?.sessionId;
+  const projectId = useFileAccess()?.projectId;
+  const { diagrams, serverId } = useServerDiagrams(sessionId, projectId);
+  const diagramFrame = useMemo(() => (language: string) => {
+    if (resources) return Object.hasOwn(resources.diagramPages, language) ? resources.diagramPages[language] : undefined;
+    if (BUILTIN_DIAGRAM_LANGUAGES.some(alias => alias === language)) return '/mermaid';
+    if (diagrams?.languages.includes(language)) return diagramFrameUrl(language, diagrams.revision, serverId);
+    return undefined;
+  }, [diagrams, resources, serverId]);
   const printing = useContext(PrintRenderingContext);
   const { t } = useLingui();
   const body = useRef<HTMLDivElement>(null);
@@ -779,7 +766,7 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
   return (
     <div ref={body} data-print-pending={printing && mayContainMath(shown.text) && !math ? '' : undefined} className={cn('md', className)}>
       <HeadingIndex.Provider value={chapters ? publishHeadings : undefined}>
-      {blocks.map((block, index) => <Fragment key={index}>{index > 0 && '\n'}<MarkdownBlock text={block.text} index={index} start={block.start} live={shown.streaming && index === blocks.length - 1} frozen={selecting} math={math} resourceComponents={resourceComponents} /></Fragment>)}
+      <DiagramFrame.Provider value={diagramFrame}>{blocks.map((block, index) => <Fragment key={index}>{index > 0 && '\n'}<MarkdownBlock text={block.text} index={index} start={block.start} live={shown.streaming && index === blocks.length - 1} frozen={selecting} math={math} resourceComponents={resourceComponents} /></Fragment>)}</DiagramFrame.Provider>
       </HeadingIndex.Provider>
     </div>
   );

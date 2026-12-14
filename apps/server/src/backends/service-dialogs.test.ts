@@ -78,6 +78,7 @@ function harness(options: { backendId?: 'claude' | 'cursor'; screenDialogs?: fal
     appendEvent: () => undefined,
     listTerminals: () => [terminalInfo],
     getProject: () => project,
+    onRunChanged: () => () => undefined, isDeliveringNativeRun: () => false,
   } as unknown as Store;
 
   const terminal = {
@@ -303,5 +304,45 @@ describe('terminal dialogs in the backend service', () => {
     await new Promise(resolve => setTimeout(resolve, 5));
     emit({ type: 'status', status: { phase: 'busy' } });
     expect(received.some(message => message.type === 'status' && message.status.interaction)).toBe(false);
+  });
+
+  it('ignores a stale async refresh frame after a newer watchSurface push cleared the dialog', async () => {
+    const { TerminalDialogObserver } = await import('./shared/terminal-dialogs.js');
+    const { surfaceFrameFromString } = await import('@riffet/plugin-api/kit');
+    let resolveSlowRefresh: ((frame: ReturnType<typeof surfaceFrameFromString>) => void) | undefined;
+    let pushFrame: ((frame: ReturnType<typeof surfaceFrameFromString>) => void) | undefined;
+    const observer = new TerminalDialogObserver({
+      get: async () => terminalInfo,
+      screen: async () => TRUST_SCREEN,
+      withInteraction: async () => { throw new Error('unused'); },
+      surfaceFrame: () => new Promise(resolve => { resolveSlowRefresh = resolve; }),
+      watchSurface: (_id, listener) => {
+        pushFrame = listener;
+        return () => { pushFrame = undefined; };
+      },
+      supportsSurfaceWatch: () => true,
+    });
+    const currentSession = session();
+    let changes = 0;
+    observer.watch(currentSession.id, () => currentSession, () => { changes += 1; });
+    await vi.waitFor(() => expect(resolveSlowRefresh).toBeDefined());
+
+    // Push frame #2 showing the dialog, then frame #3 clearing it while frame #1's refresh is still in flight.
+    pushFrame!(surfaceFrameFromString(TRUST_SCREEN, { terminalId: terminalInfo.id, epoch: terminalInfo.epoch, frameId: 2, styleAvailable: false }));
+    expect(observer.current(currentSession)?.title).toBe('Accessing workspace:');
+    pushFrame!(surfaceFrameFromString('❯ ', { terminalId: terminalInfo.id, epoch: terminalInfo.epoch, frameId: 3, styleAvailable: false }));
+    expect(observer.current(currentSession)).toBeUndefined();
+
+    // Now the stale in-flight refresh resolves with older frame #1 (still showing the dialog): must be ignored!
+    resolveSlowRefresh!(surfaceFrameFromString(TRUST_SCREEN, { terminalId: terminalInfo.id, epoch: terminalInfo.epoch, frameId: 1, styleAvailable: false }));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(observer.current(currentSession)).toBeUndefined();
+    expect(changes).toBe(2);
+
+    // A cached dialog must never hijack an offline session back into attention after terminal exit.
+    pushFrame!(surfaceFrameFromString(TRUST_SCREEN, { terminalId: terminalInfo.id, epoch: terminalInfo.epoch, frameId: 4, styleAvailable: false }));
+    expect(observer.current(currentSession)?.title).toBe('Accessing workspace:');
+    expect(observer.merge(currentSession, { phase: 'offline' })).toEqual({ phase: 'offline' });
+    observer.releaseAll();
   });
 });

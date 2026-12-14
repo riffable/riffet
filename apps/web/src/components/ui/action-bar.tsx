@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
  * iOS's panel bar are the same part, so the panels read alike on every phone.
  */
 export function ActionBar({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div role="group" className={cn('grid shrink-0 auto-cols-fr grid-flow-col overflow-hidden rounded-xl border border-line bg-elevated', className)} {...props} />;
+  return <div role="group" className={cn('grid shrink-0 auto-cols-fr grid-flow-col overflow-hidden rounded-card border border-line bg-elevated', className)} {...props} />;
 }
 
 export interface ActionBarButtonProps extends React.ComponentProps<'button'> {

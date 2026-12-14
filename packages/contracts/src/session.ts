@@ -88,6 +88,12 @@ export interface Session {
    * (`/new`). The old ids keep their transcripts readable; at most eight are kept.
    */
   previousNativeSessionIds?: string[];
+  /**
+   * A native fork's copy of the conversation it was forked from: the first `bytes` of the
+   * `nativeSessionId` transcript. The provider resumes with all of it; the workbench reads this
+   * conversation (timeline, usage, search) only from after it.
+   */
+  inheritedHistory?: { nativeSessionId: string; bytes: number };
   /** Consecutive Claude Code launches that exited within seconds; at two, the next launch starts fresh. */
   quickExitCount?: number;
   /**
@@ -132,6 +138,8 @@ export interface Session {
   pinnedAt?: string;
   /** Pin order, smaller first. */
   pinRank?: number;
+  /** True keeps a call listed while its caller is active. False hides an unpinned plugin-owned background session. */
+  listed?: boolean;
   /** Set when the workbench opened this conversation on someone's behalf rather than from the composer. */
   origin?: SessionOrigin;
   /** The conversation this one was handed off to; this one stays readable but is no longer the live thread. */

@@ -39,25 +39,43 @@ final class ShareViewController: NSViewController {
         var texts: [String] = []
         var links: [String] = []
         var files: [String] = []
+        // Attachments that could not be read, counted so the app can say so instead of presenting
+        // what is left as the whole share.
+        var skipped = 0
         for item in items {
             var found = false
+            var unsupported = 0
             for provider in item.attachments ?? [] {
-                if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier), let url = await load(provider, UTType.fileURL) as? URL {
-                    files.append(url.path)
-                    found = true
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier), let url = await load(provider, UTType.url) as? URL {
-                    if url.isFileURL { files.append(url.path) } else { links.append(url.absoluteString) }
-                    found = true
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), let text = await load(provider, UTType.plainText) as? String {
-                    texts.append(text)
-                    found = true
+                var supported = false
+                var read = false
+                if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                    supported = true
+                    if let url = await load(provider, UTType.fileURL) as? URL { files.append(url.path); read = true }
                 }
+                if !read, provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                    supported = true
+                    if let url = await load(provider, UTType.url) as? URL {
+                        if url.isFileURL { files.append(url.path) } else { links.append(url.absoluteString) }
+                        read = true
+                    }
+                }
+                if !read, provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                    supported = true
+                    if let text = await load(provider, UTType.plainText) as? String { texts.append(text); read = true }
+                }
+                if read { found = true } else if supported { skipped += 1 } else { unsupported += 1 }
             }
             // Some apps put the text on the item itself instead of an attachment.
-            if !found, let text = item.attributedContentText?.string, !text.isEmpty { texts.append(text) }
+            if !found, let text = item.attributedContentText?.string, !text.isEmpty {
+                texts.append(text)
+                found = true
+            }
+            // A type this extension does not carry (an image, say) only counts as lost when the item
+            // gave nothing else: apps often add a preview or archive beside the link that was read.
+            if !found { skipped += unsupported }
         }
         // The payload carries only content and neutral structure: the main app adds the localized
-        // "truncated" and file-list labels when it shows the prompt. A shared link lives in the URL
+        // "truncated" and file-list labels and the skipped-items notice when it shows the prompt. A shared link lives in the URL
         // query, so every part is encoded once by URLComponents rather than by hand.
         let text = texts.joined(separator: "\n\n")
         let truncated = text.count > Self.textLimit
@@ -65,6 +83,7 @@ final class ShareViewController: NSViewController {
         guard !body.isEmpty || !links.isEmpty || !files.isEmpty else { return fail(String(localized: "没有可交给 Riffet 的内容")) }
         var queryItems = [URLQueryItem(name: "prompt", value: body)]
         if truncated { queryItems.append(URLQueryItem(name: "truncated", value: "1")) }
+        if skipped > 0 { queryItems.append(URLQueryItem(name: "skipped", value: String(skipped))) }
         if !links.isEmpty { queryItems.append(URLQueryItem(name: "links", value: links.joined(separator: "\n"))) }
         if !files.isEmpty, let data = try? JSONEncoder().encode(files), let json = String(data: data, encoding: .utf8) {
             queryItems.append(URLQueryItem(name: "files", value: json))

@@ -310,6 +310,10 @@ msgstr "Reasoning output"
 msgid "总 token"
 msgstr "Total tokens"
 
+#: src/app/stats/StatsPage.tsx
+msgid "所选范围内没有数据"
+msgstr "No data in this range"
+
 #: src/app/stats/AreaChart.tsx
 msgid "拆分"
 msgstr "Group by"
@@ -600,8 +604,8 @@ msgid "还没有可拆解的 Token 数据"
 msgstr "No token breakdown data yet"
 
 #: src/app/stats/StatsPage.tsx
-msgid "还没有可统计的会话。缺失的指标显示为「—」，不是 0。"
-msgstr "No sessions to report yet. Missing metrics show as \"—\", not 0."
+msgid "还没有可统计的会话"
+msgstr "No sessions to chart yet"
 
 #: src/app/stats/SplitBars.tsx
 msgid "还没有思考档位记录"

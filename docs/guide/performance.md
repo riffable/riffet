@@ -17,6 +17,8 @@
 
 | 预算 | 含义 |
 |---|---|
+| `ANDROID_TEMPO` | Android 可选任务并行度、帧与滚动恢复条件、低内存阈值、各项执行时间预算。按[调度设计](android/startup.md#运行时调度设计)接入和回放。 |
+| `CLIENT_WORK_BUDGET` | 文件预览的条数和字节数、终端待发输入、日志队列、下载并发与排队上限 |
 | `LANE_WINDOW` | 一条车道在内存里保留的转录行数与字节数 |
 | `IMAGE_CACHE` | 解码后的图片与原始字节各自的缓存上限 |
 | `IMAGE_OCR_BUDGET` | 图片文字识别的输入字节和像素、子进程时限与输出、并发与排队数，以及 Web 和服务端的内存缓存 |
@@ -121,22 +123,22 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
 
 ### 3.10 子进程有所有者、有最后使用时间、有内存预算
 
-服务为会话拉起的长期进程（会话的 CLI、tmux 服务、Codex app-server，以及 CLI 自己启动的 MCP 子进程）由 `native/reclaim.ts` 统一回收。Pi 的交互进程在 tmux 中，遵循下述保留条件。Droid 自行停止空闲的无终端子进程。DSH 自行停止各会话共用的桥接进程。两者的阈值取自 §2 的 `AGENT_PROCESS_BUDGET`。macOS 图片文字识别（`previews/image-ocr.ts`）按需拉起单个 Vision worker 进程串行复用，由该模块所有，空闲满 `IMAGE_OCR_BUDGET.workerIdleMs`、`imageOcrCache.trim` 空闲清理、请求中止/超时、服务 `onClose`（`closeImageOcr`）或进程退出时回收（`SIGTERM` 超时升级 `SIGKILL`）。
+服务为会话拉起的长期进程（会话的 CLI、`riffet-mux` 终端宿主、Codex app-server，以及 CLI 自己启动的 MCP 子进程）由 `native/reclaim.ts` 统一回收。Pi 的交互进程跑在 `riffet-mux` 终端里，遵循下述保留条件。Droid 自行停止空闲的无终端子进程。DSH 自行停止各会话共用的桥接进程。两者的阈值取自 §2 的 `AGENT_PROCESS_BUDGET`。macOS 图片文字识别（`previews/image-ocr.ts`）按需拉起单个 Vision worker 进程串行复用，由该模块所有，空闲满 `IMAGE_OCR_BUDGET.workerIdleMs`、`imageOcrCache.trim` 空闲清理、请求中止/超时、服务 `onClose`（`closeImageOcr`）或进程退出时回收（`SIGTERM` 超时升级 `SIGKILL`）。
 
 **所有者**
 
 - 拉起或接管长期子进程时登记当前 runtime 的所有者，历史读取与正式回合遵循同一规则。巡检从所有权登记枚举进程，结合订阅与活跃回合决定保留。持久地址用于重连，进程更换地址后仍由原会话负责回收。
-- tmux 服务带两个标记：它服务的状态目录（`@riffet-state-dir`）和它的所有者进程（`@riffet-owner-pid`），见 `terminal/orphans.ts`。拉起时写在命令行里；接管了旧实例 tmux 服务的服务，每轮巡检把这两个选项重写成自己。CLI 与它的 MCP 子进程在 tmux 面板里，随面板或 tmux 服务一起结束。app-server 的所有者标识在它的 socket 目录名或 token 文件名里（`backends/shared/app-server-daemons.ts`）。
-- 巡检按可达性扫除。以下几种情况说明 tmux 服务还有主人，一律保留：有存活进程的 control client 连着它；所有者进程还活着；持有状态目录 `server.lock` 的服务还活着。其余的满足下列任一条件，连同其中的 CLI 一起结束：
+- 每个 `riffet-mux serve` 宿主的命令行自带 `--socket`、`--state-dir` 和 `--terminal-id`，见 `terminal/orphans.ts`；巡检据此枚举本用户的宿主并归属状态目录，不再使用 tmux 的 `@riffet-state-dir` / `@riffet-owner-pid` 标记。宿主经 `setsid` 脱离服务进程组，服务重启后仍按同一 socket 接管。CLI 与它的 MCP 子进程在该宿主的终端进程组里，宿主被终止时按进程组一起结束。app-server 的所有者标识在它的 socket 目录名或 token 文件名里（`backends/shared/app-server-daemons.ts`）。
+- 巡检按可达性扫除（`sweepOrphanMuxDaemons`）。以下情况说明宿主还有主人，一律保留：启动未超过宽限期；属于当前服务自己的 socket/state 目录；宿主父进程仍存活；状态目录 `server.lock` 的持有进程还活着。其余的满足下列任一条件，连同其中的 CLI 一起结束：
   - socket 已不存在；
   - 状态目录已不存在；
   - 状态目录在系统临时目录下。
 
-  状态目录在别处的 tmux 服务，只要 socket 还在就保留，服务重启后会接管它。会话记录引用不到的 tmux 会话和 app-server 照旧扫除。
+  状态目录在别处的 `riffet-mux` 宿主，只要 socket 还在且 `server.lock` 仍指向存活进程就保留，服务重启后会接管它。会话记录引用不到的宿主和 app-server 照旧扫除。
 - 状态目录在系统临时目录下的实例（测试、探针、演示）：
   - 服务连续 `tempInstanceIdleMinutes` 没有请求、没有打开的连接、也没有进行中的回合时，自行退出；
-  - 关闭时同时结束自己的 tmux 服务（`TerminalService` 的 `ephemeral`）；
-  - vitest 跑完后，`tests/global-teardown.ts` 按同样的规则结束测试留下的 tmux 服务。
+  - 关闭时同时结束自己的 `riffet-mux` 宿主（`TerminalService` 的 `ephemeral`）；
+  - vitest 跑完后，`tests/global-teardown.ts` 按同样的规则结束测试留下的 `riffet-mux` 宿主。
 
 **预热进程**
 
@@ -148,7 +150,7 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
   - 回合开始或结束（会话的 `lastActivityAt`）；
   - 每次巡检时会话事件流或终端 WebSocket 上有订阅（终端输入只能经由订阅，因此一并覆盖）；
   - 面板文字相比上一次截取有变化。
-- 面板文字先去掉自己会动的部分（`settledScreen`），再取摘要与上一次比较；摘要也持久化。还没有可比较的上一次截取时，这个面板处于 `unobserved`，本轮不回收。tmux 的 `window_activity` 只用来判断要不要重新截取，不能单独作为使用依据：tmux 会周期性地把所有窗口一起标为有绘制。
+- 面板文字先去掉自己会动的部分（`settledScreen`），再取摘要与上一次比较；摘要也持久化。还没有可比较的上一次截取时，这个面板处于 `unobserved`，本轮不回收。`riffet-mux` 的输出修订号 / 最后输出时间只用来判断要不要重新截取，不能单独作为使用依据：spinner 与周期重绘会持续推进修订号。
 
 **保留条件**
 
@@ -207,8 +209,9 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
 
 ### 服务端
 
-- §3.7：统计分析明细表（`usage_steps`、`tool_calls`、`auxiliary_calls`）目前仍与控制面同处 `workbench.db`（L0），长期重度使用后会随历史线性累积；待统计口径稳定后可独立成分析库或按日汇总归档旧明细。
-- §3.10：旧版本拉起的 tmux 服务没有所有者标记。socket 不在临时状态目录里的（`<临时目录>/riffet-<uid>-<hash>/tmux.sock`，状态目录路径过长时的位置）无法判断所有者，只在 socket 消失后扫除。这类服务只会越来越少，不另做迁移。
+- §3.8：Claude 的旧回合游标在主写队列外扫描。旧 Read 图片引用与缺失 fork 活动的回补仍可能在队列内扫描历史转写，入口见 [ClaudeTranscriptRepairs](../../apps/server/src/backends/claude/transcript-repairs.ts)。Claude 转写源的子车道读取缓存有上限，`journal/ingest.ts#JournalLaneWriter` 仍在会话写入器内保留曾打开的子车道写入器。
+- §3.7：统计明细表 `usage_steps`、`tool_calls` 与控制面同处 `workbench.db`（L0），随历史线性增长；`auxiliary_calls` 保留 90 天、最多 2 万行，不增长。2026-12-05 在一台使用约两个月的机器上，`usage_steps` 13 万行、`tool_calls` 47 万行，连同索引约 220 MB，占该库 353 MB 的六成。迁出之前要先解决三件事：用量由驱动直接上报，不能由 journal 重建，所以不能放进不备份的 `derived.db`；`stats/query.ts` 的查询与 `sessions`、`projects`、`run_facts` 联表；会话删除后这些表的行保留，这条规则还没有成文。体积对备份、`VACUUM` 和统计查询的影响尚未测量，同日的三份卡顿 profile 里没有这些路径；先量，再定独立成库还是按日汇总并归档旧明细。
+- §3.10：P4 已删除 tmux 宿主，旧版本拉起的无所有者标记 tmux server（含 `<临时目录>/riffet-<uid>-<hash>/tmux.sock` 这类状态目录过长时的回退位置）不再产生，也不做迁移；现行 `riffet-mux serve` 一律在命令行带 `--state-dir`、`--socket` 与 `--terminal-id`，巡检据此结合父进程与 `server.lock` 判定归属。
 
 ### Kotlin 共享客户端（Mac、iOS、Android）
 
@@ -226,4 +229,4 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
 
 ### Web
 
-- §3.3：每次发布对整个窗口做 `transcriptTurns` 与 `flatMap`（`app/session/TranscriptView.tsx`、`app/session/useSessionSync.ts`）。增量做法：`timelineItems` 报告首个变化下标，转录分组从该下标续算，并只替换变化的尾部回合；同样先量再改。
+- §3.3：每次发布对整个窗口做 `transcriptTurns` 与 `flatMap`（`app/session/TranscriptView.tsx`、`app/session/useSessionSync.ts`）。2026-12-05 在生产构建上量过（`pnpm perf:web run streamingLong`，约 260 轮与约 1000 轮的会话各接收 12 轮，每档 3 次；窗口稳定在约 445 行）：`timelineItems`、`transcriptTurns`、行展平合计每次到达的 p95 不超过 0.5 ms（`--cpu 4` 下单次 `transcriptTurns` 约 1.4 ms，一轮到达触发 3 次），低于 4 ms 的判据，未达到需要增量化的程度。`transcriptTurns` 本身已从首个变化的回合续算。1000 轮档的长动画帧来自 `EventSource.onoutline` 与 `useSessionSync.ts` 的 `coalesced` flush，不在这几个函数里，记在 [Web 流畅度规范](web-performance.md) §6。

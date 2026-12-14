@@ -22,6 +22,10 @@ export async function fetchCandidate(backendId: BuiltinCliBackendId, version: st
   if (channel.kind === 'npm') {
     const spec = `${channel.packageName}@${version ?? 'latest'}`;
     await execFileAsync('npm', ['install', '--prefix', dir, '--no-audit', '--no-fund', '--ignore-scripts', '--no-save', spec], { maxBuffer: 4 * 1024 * 1024 });
+    if (backendId === 'claude') {
+      const nativeBin = resolveClaudeNativeBinary(dir);
+      if (nativeBin) return nativeBin;
+    }
     return existing(join(dir, 'node_modules', '.bin', channel.command));
   }
   if (backendId === 'traex') return fetchTraex(version, dir);
@@ -32,6 +36,22 @@ export async function fetchCandidate(backendId: BuiltinCliBackendId, version: st
 function existing(path: string): string {
   if (!existsSync(path)) throw new Error(`the candidate did not install ${path}`);
   return path;
+}
+
+/**
+ * `@anthropic-ai/claude-code` ships its native binary in platform `optionalDependencies` and copies it over
+ * `bin/claude.exe` in a postinstall script. With `--ignore-scripts`, resolve the platform binary directly.
+ */
+function resolveClaudeNativeBinary(dir: string): string | undefined {
+  const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const suffixes = process.platform === 'linux'
+    ? [`linux-${process.arch}`, `linux-${process.arch}-musl`]
+    : [`${process.platform}-${process.arch}`];
+  for (const suffix of suffixes) {
+    const candidate = join(dir, 'node_modules', '@anthropic-ai', `claude-code-${suffix}`, exe);
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
 }
 
 async function download(url: string): Promise<Buffer> {
@@ -75,7 +95,8 @@ async function fetchTraex(version: string | undefined, dir: string): Promise<str
 }
 
 async function fetchAntigravity(version: string | undefined, dir: string): Promise<string> {
-  if (resolveAntigravityManifestTarget() !== `${process.platform}_${process.arch}`) throw new Error(`Antigravity publishes no build for ${process.platform}-${process.arch}`);
+  const goArch = process.arch === 'x64' ? 'amd64' : process.arch;
+  if (resolveAntigravityManifestTarget() !== `${process.platform}_${goArch}`) throw new Error(`Antigravity publishes no build for ${process.platform}-${process.arch}`);
   const manifest = JSON.parse((await download(resolveAntigravityManifestUrl())).toString('utf8')) as { version?: unknown; url?: unknown; sha512?: unknown };
   requireVersion('antigravity', version, manifest.version);
   if (typeof manifest.url !== 'string') throw new Error('Antigravity: the manifest has no download URL');

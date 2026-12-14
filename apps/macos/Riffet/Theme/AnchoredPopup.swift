@@ -80,21 +80,9 @@ private struct FloatingSurface: ViewModifier {
         content
             .background(palette.bgPopover, in: shape)
             .clipShape(shape)
+            // One edge, the same in both appearances (DECISIONS 2026-12-12): a top highlight on top of
+            // it read as a second, brighter rim in dark mode.
             .overlay(shape.strokeBorder(palette.lineStrong, lineWidth: 0.5))
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.white.opacity(0.10), location: 0),
-                            .init(color: .clear, location: 0.25),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.5
-                )
-                .opacity(scheme == .dark ? 1 : 0)
-            )
             .modifier(ElevationShadow(tier: .pop, dark: scheme == .dark))
     }
 }
@@ -237,6 +225,7 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
                 host.rootView = fitted
                 if panel.parent !== window {
                     panel.parent?.removeChildWindow(panel)
+                    panel.level = max(panel.level, window.level)
                     window.addChildWindow(panel, ordered: .above)
                 }
                 previousResponder = window.firstResponder
@@ -264,6 +253,7 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
             isClosing = false
             transitionID += 1
             previousResponder = window.firstResponder
+            panel.level = max(panel.level, window.level)
             window.addChildWindow(panel, ordered: .above)
             position()
             panel.layoutIfNeeded()

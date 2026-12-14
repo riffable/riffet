@@ -20,7 +20,7 @@ struct MarksPage: View {
     }
 
     var body: some View {
-        ScrollView {
+        PageScaffold(page: .marks, workbench: workbench, column: .document, search: PageSearch(text: $model.query.q, prompt: String(localized: "搜索收藏的内容、备注或会话"))) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let error = model.error, model.loaded != nil {
                     NoticeBar(tone: .warning, symbol: "exclamationmark.triangle", text: error) {
@@ -29,15 +29,7 @@ struct MarksPage: View {
                 }
                 content
             }
-            .padding(.horizontal, Space.xl)
-            .padding(.top, Space.lg)
-            .padding(.bottom, Space.xxl * 2)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .navigationTitle(WorkbenchPage.marks.title)
-        .pageChrome(.marks, workbench: workbench, search: PageSearch(text: $model.query.q, prompt: String(localized: "搜索收藏的内容、备注或会话"))) {
+        } actions: {
             if selecting {
                 PageActionButton(title: chosen.isEmpty ? String(localized: "删除") : String(localized: "删除 \(chosen.count) 条"), symbol: "trash") { confirmDelete = true }
                     .disabled(chosen.isEmpty)
@@ -57,17 +49,16 @@ struct MarksPage: View {
             await model.reload()
             chosen.formIntersection(model.marks.map(\.id))
         }
-        .confirmationDialog("删除 \(chosen.count) 条收藏？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) {
+        .confirmSheet(
+            Text("删除 \(chosen.count) 条收藏？"), isPresented: $confirmDelete,
+            message: Text("收藏里保存的原文也会一并删除，原会话不受影响。"),
+            action: SheetAction("删除", kind: .danger) {
                 let ids = Array(chosen)
                 Task {
                     if await model.delete(ids) { chosen = []; selecting = false }
                 }
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("收藏里保存的原文也会一并删除，原会话不受影响。")
-        }
+        )
     }
 
     // MARK: Filters
@@ -324,7 +315,7 @@ private struct MarkCard: View {
                     .monospacedDigit()
                     .foregroundStyle(palette.fg4)
                     .opacity(hovering && !selecting ? 0 : 1)
-                    .help(mark.createdAt)
+                    .tip(mark.createdAt)
                 if !selecting {
                     HStack(spacing: 2) {
                         // The jump comes first: a saved asset is opened where it was saved, and the
@@ -351,7 +342,7 @@ private struct MarkCard: View {
     private func action(_ title: String, symbol: String, run: @escaping () -> Void) -> some View {
         Button(action: run) { Image(icon: symbol).font(.riffet(size: S(11.5))) }
             .buttonStyle(IconButtonStyle(size: 22))
-            .help(title)
+            .tip(title)
     }
 
     /// A highlight reads as one: the words on their own colour, a little larger than body text.
@@ -688,9 +679,6 @@ final class MarksModel {
     }
 
     private func show(_ error: Error) {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "收藏操作失败")
-        alert.informativeText = error.riffetMessage
-        alert.runModal()
+        DrawnDialog.notice(String(localized: "收藏操作失败"), message: error.riffetMessage)
     }
 }

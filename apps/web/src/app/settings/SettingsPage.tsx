@@ -46,6 +46,7 @@ const WorkItemSettingsSection = lazy(() => import('./WorkItemSettingsSection').t
 const AssistantSettingsSection = lazy(() => import('./AssistantSettingsSection').then((module) => ({ default: module.AssistantSettingsSection })));
 const QuickChatSection = lazy(() => import('./QuickChatSection').then((module) => ({ default: module.QuickChatSection })));
 const TitleRulesSection = lazy(() => import('./TitleRulesSection').then((module) => ({ default: module.TitleRulesSection })));
+const ConversationRulesSection = lazy(() => import('./ConversationRulesSection').then((module) => ({ default: module.ConversationRulesSection })));
 const ServiceStatusSection = lazy(() => import('./ServiceStatusSection').then((module) => ({ default: module.ServiceStatusSection })));
 const StorageSection = lazy(() => import('./StorageSection').then((module) => ({ default: module.StorageSection })));
 const sectionFallback = <div className="flex justify-center py-10"><Spinner /></div>;
@@ -209,6 +210,7 @@ function SettingsSectionBody({
         <VoiceInputSection settings={settings} onSaved={onSettingsChanged} onError={onError} onOpenPlugin={(id) => void onOpenPluginDetails(id)} />
       </div>}
       {section === 'titles' && <Suspense fallback={sectionFallback}><TitleRulesSection settings={settings} onSaved={onSettingsChanged} onError={onError} /></Suspense>}
+      {section === 'rules' && <Suspense fallback={sectionFallback}><ConversationRulesSection settings={settings} onSaved={onSettingsChanged} onError={onError} /></Suspense>}
       {section === 'files' && <FilesSettingsSection settings={settings} onSaved={onSettingsChanged} onError={onError} onDirtyChange={onFilesDirtyChange} onBusyChange={onBusyChange} />}
       {section === 'connection' && <ConnectionSection onLogout={onLogout} onOpenShares={() => void onSelectSection('shares')} />}
       {section === 'shares' && <SharesSection />}
@@ -271,6 +273,9 @@ export function SettingsDialog({
           the overlay, never on <html>, so only that target is ignored. */}
       <DialogContent
         size="workspace"
+        // Opening settings is not a search: the dialog takes the focus itself, so nothing is ringed and the first Tab
+        // reaches the search field (DialogContent would otherwise hand a leading text field the focus).
+        onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true }); }}
         onEscapeKeyDown={(event) => { if (shortcutsSuspended()) event.preventDefault(); }}
         onInteractOutside={(event) => { if (event.target === document.documentElement) event.preventDefault(); }}
         className={SETTINGS_DIALOG_CLASS}
@@ -284,7 +289,7 @@ export function SettingsDialog({
         />
         <div
           style={open ? { viewTransitionName: 'settings-panel' } : undefined}
-          className="flex min-h-0 min-w-0 flex-1 flex-col"
+          className="flex min-h-0 min-w-0 flex-1 flex-col bg-grouped"
         >
           <header className="flex h-13 shrink-0 items-center gap-2 px-6 pr-12 edge-b">
             {parent && (
@@ -440,7 +445,7 @@ export function SettingsPage({
   if (!desktop) {
     return (
       <OverlayScopeContext.Provider value={mobileOverlay.scope}>
-        <div className="flex h-full min-h-0 flex-col bg-bg">
+        <div className="flex h-full min-h-0 flex-col bg-grouped">
           {!mobileDetail ? (
             <div style={{ viewTransitionName: 'settings-list' }} className="flex min-h-0 flex-1 flex-col">
               <header className="flex h-12 shrink-0 items-center gap-2 px-1.5 edge-b">
@@ -460,13 +465,13 @@ export function SettingsPage({
                   mobileGrouped.map(({ group, title, items }) => (
                     <section key={group} className="flex flex-col gap-1">
                       {title && <h2 className="px-1 pb-1 text-xs font-medium text-fg-3">{title}</h2>}
-                      <div className="flex flex-col overflow-hidden rounded-xl border border-line bg-elevated [&>*+*]:edge-t">
+                      <div className="group-card flex flex-col overflow-hidden rounded-card bg-elevated [&>*+*]:edge-t">
                         {items.map((item) => (
                           <button
                             key={item.id}
                             type="button"
                             onClick={() => void selectMobileSection(item.id)}
-                            className="flex min-h-12 items-center gap-3 px-3 text-left text-fg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+                            className="card-row flex min-h-12 items-center gap-3 px-3 text-left text-fg outline-none"
                           >
                             <item.icon className="size-4 shrink-0 text-fg-3" />
                             <span className="min-w-0 flex-1 text-sm">{item.label}</span>
@@ -498,6 +503,7 @@ export function SettingsPage({
   }
 
   return (
+    <div className="flex h-full min-h-0 flex-col bg-grouped">
     <PageScaffold
       title={
         parent ? (
@@ -525,5 +531,6 @@ export function SettingsPage({
         {body}
       </div>
     </PageScaffold>
+    </div>
   );
 }

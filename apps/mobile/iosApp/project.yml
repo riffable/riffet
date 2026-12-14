@@ -10,8 +10,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: minimal
     ARCHS: arm64
     ONLY_ACTIVE_ARCH: YES
-    MARKETING_VERSION: 0.13.0
-    CURRENT_PROJECT_VERSION: 26120201
+    MARKETING_VERSION: 0.14.0
+    CURRENT_PROJECT_VERSION: 26121101
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SUPPORTS_MACCATALYST: NO
   configs:
@@ -31,6 +31,8 @@ targets:
     sources:
       - Riffet
       - RiffetWidgets/RiffetSummaryAttributes.swift
+      - ../../macos/Riffet/Theme/AppIconVariant.swift
+      - ../../macos/Riffet/Bridge/AttachmentUpload.swift
       - ../../macos/Riffet/Bridge/Flows.swift
       - ../../macos/Riffet/Bridge/TerminalOutputInbox.swift
       - ../../macos/Riffet/Features/Transcript/MarkdownModel.swift
@@ -41,6 +43,10 @@ targets:
       - ../../macos/Riffet/Features/Transcript/UnderscoreEmphasis.swift
       - ../../macos/Riffet/Features/Transcript/TextLayout.swift
       - path: ../../macos/Riffet/Resources/highlight.js
+        type: file
+        buildPhase: resources
+      # The code face (DECISIONS 2026-12-09); its licence is in Licenses/JetBrainsMono.txt below.
+      - path: ../../macos/Riffet/Resources/Fonts/JetBrainsMono-Variable.ttf
         type: file
         buildPhase: resources
       # The full texts of the Swift packages this app links.
@@ -86,7 +92,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.riffable.iphone
         PRODUCT_NAME: Riffet
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-purple AppIcon-magenta AppIcon-pink AppIcon-red AppIcon-orange AppIcon-yellow AppIcon-lime AppIcon-green AppIcon-cyan AppIcon-graphite AppIcon-white"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: >-
+          AppIcon-blue AppIcon-purple AppIcon-magenta AppIcon-pink AppIcon-red AppIcon-orange AppIcon-yellow AppIcon-lime AppIcon-green AppIcon-cyan AppIcon-graphite AppIcon-white
+          AppIcon-light-purple AppIcon-light-magenta AppIcon-light-pink AppIcon-light-red AppIcon-light-orange AppIcon-light-yellow AppIcon-light-lime AppIcon-light-green AppIcon-light-cyan AppIcon-light-graphite AppIcon-light-black
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: Riffet/Resources/Riffet.entitlements

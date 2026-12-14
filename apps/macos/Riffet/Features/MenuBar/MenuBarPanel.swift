@@ -2,162 +2,38 @@ import ServiceManagement
 import SwiftUI
 import RiffetKit
 
-/// The menu bar item: a mark that turns into a count while conversations run or wait. With
-/// "在菜单栏显示运行进度" on it says more: how many wait, or which conversation runs and for how long.
-struct MenuBarLabel: View {
-    static let progressKey = "riffet.menu-bar-progress"
-
-    private static let mark = BrandMark.templateImage()
-
-    let model: AppModel
-    @AppStorage(MenuBarLabel.progressKey) private var showProgress = false
-
-    var body: some View {
-        let workbench = model.workbench
-        let waiting = workbench?.waitingSessions.count ?? 0
-        let running = (workbench?.activeSessions.count ?? 0) - waiting
-        HStack(spacing: 3) {
-            if waiting > 0 {
-                Image(icon: "exclamationmark.bubble.fill")
-            } else {
-                Image(nsImage: Self.mark)
-            }
-            if showProgress, waiting > 0 {
-                Text("\(waiting) 待确认")
-            } else if showProgress, running == 1, let session = workbench?.activeSessions.first(where: { $0.state != .waiting }) {
-                RunningProgress(session: session)
-            } else if showProgress, running > 1 {
-                Text("\(running) 个运行中")
-            } else if waiting > 0 {
-                Text("\(waiting)")
-            } else if running > 0 {
-                Text("\(running)")
-            }
-        }
-    }
-}
-
-/// The running conversation's title and elapsed time. It exists only while one conversation runs,
-/// so the one-second timeline does not tick when nothing does; the fixed-width digits ("05:12") keep
-/// the item from shifting every second.
-private struct RunningProgress: View {
-    let session: Session
-
-    var body: some View {
-        let title = session.shownTitle.ifEmpty(String(localized: "新会话"))
-        let shown = title.count > 16 ? String(title.prefix(16)) + "…" : title
-        if let since = ServerTime.date(session.activeSince) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text("\(shown) \(Self.elapsed(context.date.timeIntervalSince(since)))").monospacedDigit()
-            }
-        } else {
-            Text(shown)
-        }
-    }
-
-    private static func elapsed(_ interval: TimeInterval) -> String {
-        let seconds = max(0, Int(interval))
-        let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60)
-        return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, seconds % 60)
-            : String(format: "%02d:%02d", minutes, seconds % 60)
-    }
-}
-
-/// Current conversations and shortcuts into the app. Approvals stay available in the menu;
-/// navigation closes it before bringing the destination forward.
+/// The menu bar item's panel (`MenuBarController`): conversations waiting and running, and the ways into
+/// the app. Approvals can be answered here; anything else closes the panel and brings the app forward.
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openSettings) private var openSettings
-    @State private var windowAnchor = NSView()
     @State private var approvalSession: Session?
     @State private var approvalInteraction: NativeInteraction?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
-            header
-            Rectangle().fill(palette.lineStrong).frame(height: 0.5)
-            ServiceAlertBanner(compact: true)
-            if let workbench = model.workbench {
-                if let session = approvalSession, let interaction = approvalInteraction {
-                    VStack(spacing: 0) {
-                        HStack {
-                            Button { approvalSession = nil; approvalInteraction = nil } label: { Image(icon: "chevron.left") }
-                                .buttonStyle(IconButtonStyle()).accessibilityLabel(Text("返回"))
-                            Text("审批").font(RiffetFont.barTitle).lineLimit(1)
-                            Spacer()
-                        }
-                        .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
-                        Divider()
-                        InteractionCardView(workbench: workbench, interaction: interaction, sessionID: session.id, detailsOnly: true, onInteractionChange: { fresh in
-                            guard approvalSession?.id == session.id,
-                                  approvalInteraction?.id == interaction.id,
-                                  approvalInteraction?.revision == interaction.revision else { return }
-                            approvalInteraction = fresh
-                            if fresh == nil { approvalSession = nil }
-                        })
-                            .frame(height: min(520, max(280, (NSScreen.main?.visibleFrame.height ?? 800) - 180)))
-                    }
-                    .task(id: workbench.waitingSessions.first(where: { $0.id == session.id })?.updatedAt) {
-                        let requested = approvalInteraction
-                        do {
-                            let fresh = try await workbench.store.currentInteraction(sessionId: session.id)
-                            guard !Task.isCancelled, approvalSession?.id == session.id,
-                                  approvalInteraction?.id == requested?.id,
-                                  approvalInteraction?.revision == requested?.revision else { return }
-                            approvalInteraction = fresh
-                            if fresh == nil { approvalSession = nil }
-                        } catch { /* Keep the request and its retry controls during a transient disconnect. */ }
-                    }
-                    .onChange(of: workbench.waitingSessions.map(\.id)) { _, ids in
-                        if !ids.contains(session.id) { approvalSession = nil; approvalInteraction = nil }
-                    }
-                } else {
-                    sessions(workbench)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            if let workbench = model.workbench, let session = approvalSession, let interaction = approvalInteraction {
+                approval(workbench, session, interaction)
             } else {
-                Text(phaseText)
-                    .font(RiffetFont.label)
-                    .foregroundStyle(palette.fg2)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, Space.lg)
-            }
-            HStack(spacing: Space.sm) {
-                Button {
-                    navigate {
-                        WindowRouter.shared.showMain()
-                        model.whenReady { $0.showHomeTab(quickChat: false) }
-                    }
-                } label: {
-                    HStack(spacing: Space.xs + Space.xxs) {
-                        Image(icon: "square.and.pencil")
-                            .font(RiffetFont.label)
-                            .imageScale(.medium)
-                            .foregroundStyle(palette.fg2)
-                        Text("新建任务")
-                    }
-                    .frame(maxWidth: .infinity)
+                header
+                ServiceAlertBanner(compact: true)
+                    .padding(.horizontal, Space.sm)
+                    .padding(.bottom, Space.xs)
+                if let workbench = model.workbench {
+                    sessions(workbench)
+                } else {
+                    Text(phaseText)
+                        .font(RiffetFont.label)
+                        .foregroundStyle(palette.fg3)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Space.lg)
                 }
-                Button { navigate { QuickPrompt.show() } } label: {
-                    HStack(spacing: Space.xs + Space.xxs) {
-                        Image(icon: "questionmark.bubble")
-                            .font(RiffetFont.label)
-                            .imageScale(.medium)
-                            .foregroundStyle(palette.fg2)
-                        Text("快速对话")
-                    }
-                    .frame(maxWidth: .infinity)
-                }
+                footer
             }
-            .buttonStyle(MenuBarKeycapButtonStyle())
         }
-        .padding(Space.md)
-        .frame(width: 360)
-        .background(palette.bgPopover.opacity(colorScheme == .dark ? 0.84 : 0.86))
-        .background(MenuBarWindowAnchor(view: windowAnchor).frame(width: 0, height: 0))
+        .padding(Space.xs)
+        .frame(width: 340)
     }
 
     /// The server's state only when it needs attention; a healthy one keeps its manager and port in the tooltip.
@@ -165,27 +41,35 @@ struct MenuBarPanel: View {
         HStack(spacing: Space.sm) {
             HStack(spacing: Space.sm) {
                 BrandMark(front: palette.fg, back: palette.accent)
-                    .frame(width: 18, height: 18)
+                    .frame(width: Space.lg, height: Space.lg)
                 Text("Riffet")
                     .font(RiffetFont.text(RiffetTextSize.sm, weight: .semibold))
                     .foregroundStyle(palette.fg)
             }
-            .help(serverDetail ?? "")
-            Spacer()
+            .tip(serverDetail ?? "")
+            Spacer(minLength: Space.sm)
             if let serverText {
-                Circle().fill(serverColor).frame(width: 6, height: 6)
-                Text(serverText).font(RiffetFont.footnote).foregroundStyle(palette.fg3)
+                HStack(spacing: Space.xs + Space.xxs) {
+                    Circle().fill(serverColor).frame(width: 6, height: 6)
+                    Text(serverText).font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                }
             }
-            HStack(spacing: Space.xxs) {
-                Button { navigate { openSettings(); NSApp.activate() } } label: { Image(icon: "gearshape") }
-                    .help("设置")
-                    .accessibilityLabel(Text("设置"))
-                Button { NSApp.terminate(nil) } label: { Image(icon: "power") }
-                    .help("退出 Riffet（服务器继续运行）")
-                    .accessibilityLabel(Text("退出 Riffet（服务器继续运行）"))
+            HStack(spacing: 0) {
+                Button { navigate { WindowRouter.shared.showSettings() } } label: {
+                    Image(icon: "gearshape").font(RiffetFont.text(RiffetTextSize.sm))
+                }
+                .tip("设置")
+                .accessibilityLabel(Text("设置"))
+                Button { NSApp.terminate(nil) } label: {
+                    Image(icon: "power").font(RiffetFont.text(RiffetTextSize.sm))
+                }
+                .tip("退出 Riffet（服务器继续运行）")
+                .accessibilityLabel(Text("退出 Riffet（服务器继续运行）"))
             }
             .buttonStyle(IconButtonStyle())
         }
+        .padding(.leading, Space.sm)
+        .frame(height: Space.xxl + Space.xs)
     }
 
     /// The panel sizes to its content: rows fade in and out as conversations start and finish, and
@@ -194,11 +78,11 @@ struct MenuBarPanel: View {
         let waiting = workbench.waitingSessions
         let running = workbench.activeSessions.filter { $0.state != .waiting }
         return ScrollView {
-            VStack(alignment: .leading, spacing: Space.xxs) {
+            VStack(alignment: .leading, spacing: 0) {
                 if waiting.isEmpty && running.isEmpty {
                     Text("没有运行中的会话")
                         .font(RiffetFont.label)
-                        .foregroundStyle(palette.fg2)
+                        .foregroundStyle(palette.fg3)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, Space.lg)
                         .transition(.opacity)
@@ -208,7 +92,7 @@ struct MenuBarPanel: View {
                         approvalSession = session
                         approvalInteraction = interaction
                     }
-                        .transition(.opacity)
+                    .transition(.opacity)
                 }
                 ForEach(running, id: \.id) { session in
                     runningRow(workbench, session)
@@ -222,28 +106,80 @@ struct MenuBarPanel: View {
         .animation(reduceMotion ? nil : Motion.standard, value: waiting.map(\.id) + [""] + running.map(\.id))
     }
 
+    /// A conversation as the sidebar shows it: its state mark, title and project, and how long it has run.
     private func runningRow(_ workbench: Workbench, _ session: Session) -> some View {
         Button { open(workbench, session) } label: {
-            HStack(spacing: Space.sm) {
-                Spinner(size: .mini).frame(width: 14)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(session.shownTitle.ifEmpty(String(localized: "新会话"))).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
-                    if let project = workbench.project(session.projectId) {
-                        Text(project.name).font(RiffetFont.footnote).foregroundStyle(palette.fg3).lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MenuBarSessionRow(session: session, project: workbench.project(session.projectId)?.name) {
                 if let since = ServerTime.date(session.activeSince) {
                     Text(since, style: .timer)
-                        .font(RiffetFont.footnote.monospacedDigit())
-                        .foregroundStyle(palette.fg3)
+                        .font(RiffetFont.caption.monospacedDigit())
+                        .foregroundStyle(palette.fg4)
                         .fixedSize()
                 }
             }
-            .padding(.horizontal, Space.sm)
-            .padding(.vertical, Space.xs)
         }
         .buttonStyle(HoverRowStyle())
+    }
+
+    /// New task and quick chat, side by side under the list.
+    private var footer: some View {
+        HStack(spacing: Space.sm) {
+            Button {
+                navigate {
+                    WindowRouter.shared.showMain()
+                    model.whenReady { $0.showHomeTab(quickChat: false) }
+                }
+            } label: {
+                Label("新建任务", icon: "square.and.pencil").frame(maxWidth: .infinity)
+            }
+            Button { navigate { QuickPrompt.show() } } label: {
+                Label("快速对话", icon: "questionmark.bubble").frame(maxWidth: .infinity)
+            }
+        }
+        .buttonStyle(SolidButtonStyle(kind: .secondary))
+        .padding(.horizontal, Space.xs)
+        .padding(.top, Space.sm)
+        .padding(.bottom, Space.xs)
+    }
+
+    /// An approval opened from its row: the whole request, with a way back to the list.
+    private func approval(_ workbench: Workbench, _ session: Session, _ interaction: NativeInteraction) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Space.xs) {
+                Button { approvalSession = nil; approvalInteraction = nil } label: {
+                    Image(icon: "chevron.left").font(RiffetFont.text(RiffetTextSize.sm))
+                }
+                .buttonStyle(IconButtonStyle())
+                .tip("返回")
+                .accessibilityLabel(Text("返回"))
+                Text("审批").font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
+                Spacer()
+            }
+            .frame(height: Space.xxl + Space.xs)
+            PanelRule()
+            InteractionCardView(workbench: workbench, interaction: interaction, sessionID: session.id, detailsOnly: true, onInteractionChange: { fresh in
+                guard approvalSession?.id == session.id,
+                      approvalInteraction?.id == interaction.id,
+                      approvalInteraction?.revision == interaction.revision else { return }
+                approvalInteraction = fresh
+                if fresh == nil { approvalSession = nil }
+            })
+            .frame(height: min(520, max(280, (NSScreen.main?.visibleFrame.height ?? 800) - 180)))
+        }
+        .task(id: workbench.waitingSessions.first(where: { $0.id == session.id })?.updatedAt) {
+            let requested = approvalInteraction
+            do {
+                let fresh = try await workbench.store.currentInteraction(sessionId: session.id)
+                guard !Task.isCancelled, approvalSession?.id == session.id,
+                      approvalInteraction?.id == requested?.id,
+                      approvalInteraction?.revision == requested?.revision else { return }
+                approvalInteraction = fresh
+                if fresh == nil { approvalSession = nil }
+            } catch { /* Keep the request and its retry controls during a transient disconnect. */ }
+        }
+        .onChange(of: workbench.waitingSessions.map(\.id)) { _, ids in
+            if !ids.contains(session.id) { approvalSession = nil; approvalInteraction = nil }
+        }
     }
 
     private func open(_ workbench: Workbench, _ session: Session) {
@@ -253,8 +189,9 @@ struct MenuBarPanel: View {
         }
     }
 
+    /// Closes the panel before bringing the destination forward.
     private func navigate(_ action: () -> Void) {
-        windowAnchor.window?.orderOut(nil)
+        MenuBarController.shared.close()
         action()
     }
 
@@ -294,94 +231,32 @@ struct MenuBarPanel: View {
     }
 }
 
-/// Tactile keycap button for the menu bar footer: concentric `Radius.container` corner radius,
-/// 36pt height, subtle top-lit gradient surface, 0.5pt crisp border with top inner highlight, and
-/// damped 0.975 press scale.
-private struct MenuBarKeycapButtonStyle: ButtonStyle {
+/// One conversation in the panel: the sidebar's state mark, the title over its project, and a trailing note.
+private struct MenuBarSessionRow<Trailing: View>: View {
+    let session: Session
+    let project: String?
+    @ViewBuilder var trailing: Trailing
     @Environment(\.palette) private var palette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func makeBody(configuration: Configuration) -> some View {
-        KeycapBody(
-            configuration: configuration,
-            palette: palette,
-            colorScheme: colorScheme,
-            enabled: enabled,
-            reduceMotion: reduceMotion
-        )
-    }
-
-    private struct KeycapBody: View {
-        let configuration: Configuration
-        let palette: Palette
-        let colorScheme: ColorScheme
-        let enabled: Bool
-        let reduceMotion: Bool
-        @State private var hovering = false
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
-            let dark = colorScheme == .dark
-            configuration.label
-                .font(RiffetFont.barTitle)
-                .foregroundStyle(palette.fg)
-                .padding(.horizontal, Space.sm)
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background {
-                    shape.fill(surfaceFill(dark: dark))
-                        .elevation(configuration.isPressed ? nil : .raised)
+    var body: some View {
+        HStack(spacing: Space.sm) {
+            SessionStateMark(state: session.state).frame(width: Space.lg)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(session.shownTitle.ifEmpty(String(localized: "新会话")))
+                    .font(RiffetFont.label)
+                    .foregroundStyle(palette.fg)
+                    .lineLimit(1)
+                if let project {
+                    Text(project).font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1)
                 }
-                .overlay {
-                    shape.inset(by: 0.5).strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(dark ? 0.11 : 0.78),
-                                Color.white.opacity(0),
-                            ],
-                            startPoint: .top,
-                            endPoint: .center
-                        ),
-                        lineWidth: 0.5
-                    )
-                }
-                .overlay {
-                    shape.strokeBorder(
-                        dark ? Color.black.opacity(0.35) : palette.lineStrong,
-                        lineWidth: 0.5
-                    )
-                }
-                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
-                .opacity(enabled ? (configuration.isPressed ? 0.92 : 1) : 0.5)
-                .contentShape(shape)
-                .onHover { hovering = $0 && enabled }
-                .animation(reduceMotion ? nil : Motion.fast, value: hovering)
-                .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
-        }
-
-        private func surfaceFill(dark: Bool) -> AnyShapeStyle {
-            if dark {
-                let alpha = configuration.isPressed ? 0.11 : hovering ? 0.10 : 0.07
-                return AnyShapeStyle(Color.white.opacity(alpha))
             }
-            if configuration.isPressed {
-                return AnyShapeStyle(palette.bgActive)
-            }
-            let top = hovering ? palette.bgElevated : palette.bgElevated.opacity(0.96)
-            let bottom = hovering ? palette.bgSubtle.opacity(0.75) : palette.bgSubtle
-            return AnyShapeStyle(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
         }
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xs + Space.xxs)
+        .contentShape(Rectangle())
     }
-}
-
-/// Captures only this menu's window, so opening a destination never hides another app window.
-private struct MenuBarWindowAnchor: NSViewRepresentable {
-    let view: NSView
-
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 /// Menu approvals expose at most three preview lines; the complete request opens in the panel.
@@ -402,16 +277,9 @@ struct WaitingRow: View {
                     .padding(.bottom, Space.xs)
             } else {
                 Button(action: open) {
-                    HStack(spacing: Space.sm) {
-                        Circle().fill(palette.warning).frame(width: 6, height: 6).frame(width: 14)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(session.shownTitle.ifEmpty(String(localized: "新会话"))).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
-                            Text("等待你确认").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    MenuBarSessionRow(session: session, project: workbench.project(session.projectId)?.name) {
+                        Text("待确认").font(RiffetFont.caption).foregroundStyle(palette.warning).fixedSize()
                     }
-                    .padding(.horizontal, Space.sm)
-                    .padding(.vertical, Space.xs)
                 }
                 .buttonStyle(HoverRowStyle())
             }

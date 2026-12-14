@@ -289,14 +289,14 @@ function ThemeForm({ draft, mode, issues, openSyntax, onChange, onMode }: {
       </div>
 
       {issues.length > 0 && (
-        <ul className="flex flex-col gap-1 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">
+        <ul className="flex flex-col gap-1 rounded-container bg-danger-soft px-3 py-2 text-xs text-danger">
           {issues.slice(0, 8).map((issue, index) => <li key={`${index}-${issue.path}-${issue.message}`}>{issueMessage(issue)}</li>)}
           {issues.length > 8 && <li><Trans>还有 {issues.length - 8} 处问题…</Trans></li>}
         </ul>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-lg bg-muted p-0.5" role="tablist" aria-label={t`配色模式`}>
+        <div className="inline-flex rounded-control bg-muted p-0.5" role="tablist" aria-label={t`配色模式`}>
           {(['light', 'dark'] as const).map((value) => (
             <button
               key={value}
@@ -305,7 +305,7 @@ function ThemeForm({ draft, mode, issues, openSyntax, onChange, onMode }: {
               aria-selected={mode === value}
               onClick={() => onMode(value)}
               className={cn(
-                'h-7 rounded-md px-3 text-xs transition-colors',
+                'h-7 rounded-segment-thumb px-3 text-xs transition-colors',
                 mode === value ? 'bg-elevated font-medium text-fg shadow-soft' : 'text-fg-3 hover:text-fg',
               )}
             >
@@ -349,7 +349,7 @@ function ThemeForm({ draft, mode, issues, openSyntax, onChange, onMode }: {
             onMode={onMode}
           />
 
-          <details className="rounded-lg border border-line px-3 py-2">
+          <details className="rounded-container border border-line px-3 py-2">
             <summary className="cursor-pointer text-xs font-medium text-fg-2"><Trans>终端颜色（16 色）</Trans></summary>
             <div className="mt-2 grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
               {THEME_ANSI_KEYS.map((key, index) => (
@@ -499,7 +499,7 @@ function SyntaxSection({ draft, mode, defaultOpen, onChange, onMode }: {
   };
 
   return (
-    <details open={defaultOpen || undefined} className="rounded-lg border border-line px-3 py-2">
+    <details open={defaultOpen || undefined} className="rounded-container border border-line px-3 py-2">
       <summary className="cursor-pointer text-xs font-medium text-fg-2"><Trans>代码高亮（14 色）</Trans></summary>
       <div className="mt-3 flex flex-col gap-3">
         {!syntax ? (
@@ -526,7 +526,7 @@ function SyntaxSection({ draft, mode, defaultOpen, onChange, onMode }: {
         )}
 
         {importOpen && (
-          <div className="flex flex-col gap-2 rounded-lg border border-line bg-subtle p-2.5">
+          <div className="flex flex-col gap-2 rounded-container border border-line bg-subtle p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-2xs text-fg-3"><Trans>粘贴 VS Code 主题 JSON / JSONC 内容，或选择文件导入。</Trans></span>
               <input
@@ -559,7 +559,7 @@ function SyntaxSection({ draft, mode, defaultOpen, onChange, onMode }: {
             <div
               data-theme={`preview-${draft.id}`}
               data-code-theme={`preview-${draft.id}`}
-              className={cn('rounded-lg bg-subtle px-3 py-2.5 font-mono text-xs leading-5 text-fg', mode === 'dark' && 'dark')}
+              className={cn('rounded-container bg-subtle px-3 py-2.5 font-mono text-xs leading-5 text-fg', mode === 'dark' && 'dark')}
             >
               <style>{previewCss}</style>
               <pre className="overflow-x-auto">
@@ -604,7 +604,7 @@ function Preview({ draft, mode }: { draft: Draft; mode: Mode }) {
   return (
     <div
       aria-hidden
-      className={cn('flex min-h-80 select-none overflow-hidden rounded-xl border border-line bg-canvas text-2xs leading-snug text-fg', mode === 'dark' && 'dark')}
+      className={cn('flex min-h-80 select-none overflow-hidden rounded-card border border-line bg-canvas text-2xs leading-snug text-fg', mode === 'dark' && 'dark')}
       data-theme={`preview-${draft.id}`}
     >
       <style>{css}</style>
@@ -613,7 +613,7 @@ function Preview({ draft, mode }: { draft: Draft; mode: Mode }) {
           <BrandMark className="size-3.5 shrink-0 text-fg" />Riffet
         </div>
         {nav.map(({ icon: Icon, label }, index) => (
-          <div key={index} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-fg-2">
+          <div key={index} className="flex items-center gap-1.5 rounded-control px-1.5 py-1 text-fg-2">
             <Icon className="size-3 shrink-0 text-fg-3" /><span className="truncate">{label}</span>
           </div>
         ))}
@@ -622,31 +622,31 @@ function Preview({ draft, mode }: { draft: Draft; mode: Mode }) {
         <div className="flex items-center gap-1.5 px-1.5 py-1 text-fg-2">
           <IconFolderOpen className="size-3 shrink-0 text-fg-3" /><span className="truncate">riffet</span>
         </div>
-        <div className="flex items-center gap-1.5 rounded-md bg-active py-1 pr-1.5 pl-6 text-fg">
+        <div className="flex items-center gap-1.5 rounded-control bg-active py-1 pr-1.5 pl-6 text-fg">
           <span className="truncate"><Trans>主题画板</Trans></span>
           <span className="ml-auto size-1.5 shrink-0 rounded-full bg-accent" />
         </div>
-        <div className="truncate rounded-md py-1 pr-1.5 pl-6 text-fg-2"><Trans>同步失败排查</Trans></div>
-        <div className="truncate rounded-md py-1 pr-1.5 pl-6 text-fg-2"><Trans>发布说明</Trans></div>
+        <div className="truncate rounded-control py-1 pr-1.5 pl-6 text-fg-2"><Trans>同步失败排查</Trans></div>
+        <div className="truncate rounded-control py-1 pr-1.5 pl-6 text-fg-2"><Trans>发布说明</Trans></div>
       </div>
 
-      <div className="my-1.5 mr-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-card">
+      <div className="my-1.5 mr-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-container bg-card">
         <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2">
           <span className="truncate font-medium"><Trans>主题画板</Trans></span>
           <span className="ml-auto flex shrink-0 items-center gap-1 text-fg-3"><span className="size-1.5 rounded-full bg-[var(--agent-claude)]" />Claude</span>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-3 py-3">
-          <div className="max-w-[80%] self-end rounded-2xl bg-bubble px-2.5 py-1.5"><Trans>把配色改成画板</Trans></div>
+          <div className="max-w-[80%] self-end rounded-bubble bg-bubble px-2.5 py-1.5"><Trans>把配色改成画板</Trans></div>
           <p className="text-fg"><Trans>改好了，入口在 <span className="text-accent">ThemeCanvas.tsx</span>。</Trans></p>
           {/* design-rules: allow the miniature keeps one size under its 11px body */}
-          <div className="overflow-hidden rounded-md border border-line font-mono text-[10px]">
+          <div className="overflow-hidden rounded-control border border-line font-mono text-[10px]">
             <div className="border-b border-line-soft bg-subtle px-2 py-1 text-fg-3">theme-seed.ts</div>
             <div className="bg-[var(--diff-add)] px-2 py-0.5"><span className="text-[var(--diff-add-marker)]">+ </span>points: [surface, accent]</div>
             <div className="bg-[var(--diff-del)] px-2 py-0.5"><span className="text-[var(--diff-del-marker)]">- </span>palette: copy(builtin)</div>
           </div>
           <p className="text-fg-3"><Trans>2 个文件 · 用时 1 分钟</Trans></p>
         </div>
-        <div className="mx-2 mb-2 rounded-xl border border-line bg-elevated px-2.5 pt-2 pb-1.5 shadow-soft">
+        <div className="mx-2 mb-2 rounded-floating border border-line bg-elevated px-2.5 pt-2 pb-1.5 shadow-soft">
           <div className="text-fg-4"><Trans>继续描述…</Trans></div>
           <div className="mt-2 flex items-center gap-2 text-fg-3">
             <IconPlus className="size-3" />
@@ -671,7 +671,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
         aria-label={t`${label} 取色`}
         value={normalized ? normalized.slice(0, 7) : '#000000'}
         onChange={(event) => onChange(event.target.value)}
-        className="size-7 shrink-0 cursor-pointer rounded-md border border-line bg-transparent p-0.5"
+        className="size-7 shrink-0 cursor-pointer rounded-control border border-line bg-transparent p-0.5"
       />
       <label htmlFor={id} className="min-w-0 flex-1 truncate text-xs text-fg-2">{label}</label>
       <input
@@ -679,7 +679,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
         onChange={(event) => onChange(event.target.value)}
         aria-label={label}
         spellCheck={false}
-        className="h-6 w-24 shrink-0 rounded-sm border border-line bg-elevated px-1.5 font-mono text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="h-6 w-24 shrink-0 rounded-small border border-line bg-elevated px-1.5 font-mono text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus"
       />
     </div>
   );

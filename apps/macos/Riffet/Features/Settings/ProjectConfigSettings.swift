@@ -48,12 +48,14 @@ struct ProjectConfigSettings: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: projectId) { await loadList(workbench) }
         .onAppear { pickInitial(workbench) }
-        .confirmationDialog("放弃未保存的配置？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("放弃更改", role: .destructive) { if let pending { perform(workbench, pending) }; self.pending = nil }
-            Button("继续编辑", role: .cancel) { pending = nil }
-        } message: {
-            Text("当前配置或新建表单中的内容尚未保存。")
-        }
+        .confirmSheet(
+            "放弃未保存的配置？",
+            isPresented: $confirmDiscard,
+            message: Text("当前配置或新建表单中的内容尚未保存。"),
+            action: SheetAction("放弃更改", kind: .danger) { if let pending { perform(workbench, pending) }; self.pending = nil },
+            cancelTitle: "继续编辑",
+            onCancel: { pending = nil }
+        )
     }
 
     // MARK: - Project column
@@ -68,14 +70,14 @@ struct ProjectConfigSettings: View {
                 Spacer(minLength: Space.sm)
                 Button { ask(.beginCreate) } label: { Image(icon: "plus") }
                     .buttonStyle(IconButtonStyle(size: 22))
-                    .help("新建配置")
+                    .tip("新建配置")
                     .disabled(projects.isEmpty)
             }
             if projects.isEmpty {
                 ContentUnavailableView("还没有项目", icon: "folder")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Picker("项目", selection: $projectId) {
+                FormPicker("项目", selection: $projectId) {
                     ForEach(projects, id: \.id) { Text($0.name).tag($0.id) }
                 }
                 .labelsHidden()
@@ -217,11 +219,8 @@ struct ProjectConfigSettings: View {
             TextEditor(text: $text)
                 .font(.riffet(size: S(13), design: .monospaced))
                 .disabled(readOnly || busy)
-                .scrollContentBackground(.hidden)
-                .padding(Space.sm)
-                .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .riffetEditor()
             SettingsErrorText(message: error)
             if conflict {
                 SettingsActionButton("重新读取", symbol: "arrow.clockwise") {
@@ -270,11 +269,8 @@ struct ProjectConfigSettings: View {
                     .foregroundStyle(palette.fg)
                 TextEditor(text: $content)
                     .font(.riffet(size: S(13), design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .padding(Space.sm)
-                    .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
-                    .frame(minHeight: 180, maxHeight: .infinity)
+                    .frame(maxHeight: .infinity)
+                    .riffetEditor(minHeight: 180)
             }
             .padding(.vertical, 1)
             HStack(spacing: Space.sm) {

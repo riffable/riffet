@@ -155,8 +155,9 @@ struct ExtensionDetailFormContent: View {
                         LabeledContent(action.title) {
                             Button("执行") { onAction(action.id) }
                                 .disabled(isBusy || isDirty || !action.enabled)
-                                .buttonStyle(.borderless)
-                                .help(action.help ?? "")
+                                .buttonStyle(SolidButtonStyle(kind: .secondary))
+                                .controlSize(.small)
+                                .tip(action.help ?? "")
                         }
                     }
                 }
@@ -185,7 +186,7 @@ struct ExtensionDetailFormContent: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(isBusy || isDirty)
-                        .help(file.reason ?? String(localized: "打开文件"))
+                        .tip(file.reason ?? String(localized: "打开文件"))
                     }
                 }
             }
@@ -274,6 +275,7 @@ struct ExtensionRuntimeSection: View {
                         Spacer(minLength: Space.sm)
                         if entry.canLogin {
                             Button("认证") { onRuntimeAction(entry.name, "login") }
+                                .buttonStyle(SolidButtonStyle(kind: .secondary))
                                 .disabled(isBusy || isDirty)
                         }
                     }
@@ -288,10 +290,12 @@ struct ExtensionRuntimeSection: View {
                 }
                 if let onCheck {
                     Button("检查运行状态") { onCheck() }
+                        .buttonStyle(SolidButtonStyle(kind: .secondary))
                         .disabled(isBusy || isDirty)
                 }
                 if canReload {
                     Button("重载 MCP") { onReload() }
+                        .buttonStyle(SolidButtonStyle(kind: .secondary))
                         .disabled(isBusy || isDirty)
                 }
             }
@@ -349,16 +353,16 @@ struct ExtensionDocumentFormContent: View {
                 }
             }
             .padding(Space.lg)
-            Divider().overlay(palette.lineSoft)
+            PanelRule()
             TextEditor(text: $text)
                 .font(.riffet(size: S(12), design: .monospaced))
                 .foregroundStyle(palette.fg)
-                .scrollContentBackground(.hidden)
                 .disabled(!editable || isBusy)
-                .padding(Space.md)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.bgElevated)
-            Divider().overlay(palette.lineSoft)
+                .riffetEditor()
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.md)
+            PanelRule()
             VStack(alignment: .leading, spacing: Space.sm) {
                 if conflict {
                     HStack(spacing: Space.md) {
@@ -403,55 +407,32 @@ struct ExtensionPreviewSheet: View {
     let onConfirm: () -> Void
 
     @Environment(\.palette) private var palette
-    @Environment(\.workbenchScope) private var workbench
-
-    private var sheetSize: CGSize {
-        let screen = workbench.flatMap { WorkbenchWindows.window(of: $0)?.screen } ?? NSScreen.main
-        let visible = screen?.visibleFrame.size ?? CGSize(width: 1280, height: 900)
-        return CGSize(width: min(840, visible.width - 64), height: min(640, visible.height - 112))
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: Space.sm) {
-                Text(title).font(.riffet(size: S(17), weight: .semibold)).foregroundStyle(palette.fg)
+        SheetScaffold(
+            Text(verbatim: title),
+            detail: effect.isEmpty ? nil : Text(verbatim: effect),
+            width: .content,
+            primary: SheetAction(verbatim: confirmTitle, isEnabled: canConfirm, perform: onConfirm),
+            cancelTitle: "返回编辑",
+            onCancel: onCancel
+        ) {
+            VStack(alignment: .leading, spacing: Space.md) {
                 Text(path)
                     .font(.riffet(size: S(11), design: .monospaced))
                     .foregroundStyle(palette.fg2)
                     .textSelection(.enabled)
                     .lineLimit(2)
                     .truncationMode(.middle)
-                if !effect.isEmpty {
-                    Text(effect).font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
-                }
-            }
-            .padding(Space.lg)
-            Divider().overlay(palette.lineSoft)
-            ScrollView {
                 Text(text)
                     .font(.riffet(size: S(12), design: .monospaced))
                     .foregroundStyle(palette.fg)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Space.lg)
+                    .padding(Space.md)
+                    .background(palette.bgMuted, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(palette.bgElevated)
-            Divider().overlay(palette.lineSoft)
-            HStack(spacing: Space.sm) {
-                Spacer(minLength: Space.sm)
-                Button("返回编辑", action: onCancel)
-                    .buttonStyle(SolidButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                Button(confirmTitle, action: onConfirm)
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canConfirm)
-            }
-            .padding(Space.lg)
         }
-        .frame(width: sheetSize.width, height: sheetSize.height)
-        .background(palette.bg)
     }
 }
 
@@ -476,25 +457,19 @@ struct ExtensionInstallSheet: View {
     let onInstall: () -> Void
 
     @Environment(\.palette) private var palette
-    @Environment(\.workbenchScope) private var workbench
-
-    private var sheetSize: CGSize {
-        let screen = workbench.flatMap { WorkbenchWindows.window(of: $0)?.screen } ?? NSScreen.main
-        let visible = screen?.visibleFrame.size ?? CGSize(width: 1280, height: 900)
-        return CGSize(width: min(560, visible.width - 64), height: min(360, visible.height - 112))
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("安装插件")
-                .font(.riffet(size: S(17), weight: .semibold))
-                .foregroundStyle(palette.fg)
-                .padding(Space.lg)
-            Divider().overlay(palette.lineSoft)
-            ScrollView {
+        SheetScaffold(
+            "安装插件",
+            // Once installed, closing is all that is left.
+            primary: notice == nil ? SheetAction("安装", isEnabled: canInstall, perform: onInstall) : SheetAction("关闭", perform: onClose),
+            cancelTitle: notice == nil ? "取消" : nil,
+            onCancel: onClose,
+            busy: busy,
+            content: {
                 VStack(alignment: .leading, spacing: Space.lg) {
                     if !sources.isEmpty {
-                        Picker("Agent", selection: $sourceId) {
+                        FormPicker("Agent", selection: $sourceId) {
                             ForEach(sources) { Text($0.title).tag($0.id) }
                         }
                         .disabled(busy)
@@ -502,10 +477,10 @@ struct ExtensionInstallSheet: View {
                     VStack(alignment: .leading, spacing: Space.sm) {
                         Text("插件来源").font(.riffet(size: S(12), weight: .medium))
                         TextField("插件名或来源（例如 name@marketplace）", text: $target)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(RiffetFieldStyle())
                             .disabled(busy)
                     }
-                    Picker("安装范围", selection: $scope) {
+                    FormPicker("安装范围", selection: $scope) {
                         Text("用户级").tag("user")
                         if scopes.contains("project") { Text("当前项目").tag("project") }
                     }
@@ -521,28 +496,11 @@ struct ExtensionInstallSheet: View {
                     }
                 }
                 .foregroundStyle(palette.fg)
-                .padding(Space.lg)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider().overlay(palette.lineSoft)
-            HStack(spacing: Space.sm) {
+            },
+            leading: {
                 if busy { Spinner(size: .small) }
-                Spacer(minLength: Space.sm)
-                Button(notice == nil ? "取消" : "关闭", action: onClose)
-                    .buttonStyle(SolidButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(busy)
-                if notice == nil {
-                    Button("安装", action: onInstall)
-                        .buttonStyle(SolidButtonStyle(kind: .primary))
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!canInstall)
-                }
             }
-            .padding(Space.lg)
-        }
-        .frame(width: sheetSize.width, height: sheetSize.height)
-        .background(palette.bg)
+        )
     }
 }
 
@@ -565,7 +523,7 @@ struct ExtensionCreateFormContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Space.md) {
-                Picker("目标位置", selection: Binding(get: { targetId }, set: onTarget)) {
+                FormPicker("目标位置", selection: Binding(get: { targetId }, set: onTarget)) {
                     ForEach(targets, id: \.id) { target in
                         Text("\(target.label) · \(ExtensionText.scope(target.scope))").tag(target.id)
                     }
@@ -573,20 +531,20 @@ struct ExtensionCreateFormContent: View {
                 .disabled(busy)
                 TextField("相对路径", text: $path)
                     .font(.riffet(size: S(12), design: .monospaced))
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(RiffetFieldStyle())
                     .disabled(busy || pathLocked)
             }
             .padding(Space.lg)
-            Divider().overlay(palette.lineSoft)
+            PanelRule()
             TextEditor(text: $text)
                 .font(.riffet(size: S(12), design: .monospaced))
                 .foregroundStyle(palette.fg)
-                .scrollContentBackground(.hidden)
-                .padding(Space.md)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.bgElevated)
                 .disabled(busy)
-            Divider().overlay(palette.lineSoft)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .riffetEditor()
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.md)
+            PanelRule()
             VStack(alignment: .leading, spacing: Space.sm) {
                 if let error { SettingsErrorText(message: error) }
                 HStack(spacing: Space.sm) {

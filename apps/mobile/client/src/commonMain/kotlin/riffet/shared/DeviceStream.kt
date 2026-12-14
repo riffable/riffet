@@ -20,6 +20,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import riffet.contracts.AgentMember
 import riffet.contracts.AgentMemberList
 import riffet.contracts.DeviceCall
@@ -87,6 +90,18 @@ sealed interface ListsStreamEvent {
     data class Team(val members: List<AgentMember>) : ListsStreamEvent
     /** Linked servers changed (added, removed, went online/offline, or direction toggled). */
     data object Servers : ListsStreamEvent
+
+    /** What a plugin changed; `PluginHub.onListsEvent` routes these to the plugin stores of the server the stream belongs to. */
+    sealed interface Plugin : ListsStreamEvent
+
+    /** Plugins were installed, switched, reloaded or their declarations changed: read the plugin directory again. */
+    data object Integrations : Plugin
+
+    /** A plugin pushed data to a view it declared; [data] is the frame's raw JSON. */
+    data class PluginData(val data: String) : Plugin
+
+    /** The open approvals changed. [revision] only grows; null when the frame did not carry one. */
+    data class PluginApprovals(val revision: Long?) : Plugin
 }
 
 /** The lists stream plus its connection. Collecting [events] dials; [kick] cuts a backoff short. */
@@ -111,12 +126,18 @@ class ListsStreamSource(
                 "changed" -> ListsStreamEvent.Changed(event.data.orEmpty())
                 "team" -> decode(AgentMemberList.serializer(), event.data)?.let { ListsStreamEvent.Team(it.members) }
                 "servers" -> ListsStreamEvent.Servers
+                "integrations" -> ListsStreamEvent.Integrations
+                "plugin-data" -> ListsStreamEvent.PluginData(event.data.orEmpty())
+                "plugin-approvals" -> ListsStreamEvent.PluginApprovals(approvalRevision(event.data))
                 else -> null
             }
         }
         return ListsStreamSession(events, connection.asStateFlow(), kicks)
     }
 }
+
+private fun approvalRevision(data: String?): Long? =
+    runCatching { (RiffetJson.instance.parseToJsonElement(data.orEmpty()) as? JsonObject)?.get("revision")?.jsonPrimitive?.longOrNull }.getOrNull()
 
 /** Both streams beat every 15 s; three missed beats is a dead socket. */
 private val DEVICE_SILENCE: Duration = 45.seconds
@@ -172,6 +193,7 @@ private fun <T : Any> redialling(
                     }
                     if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
                     if (config.features.isNotEmpty()) header(FeaturesHeader, config.features.joinToString(","))
+                    pluginCapabilities(config)
                 },
                 // The lists stream's heartbeat is a comment; without these the watchdog would fire.
                 showCommentEvents = true,

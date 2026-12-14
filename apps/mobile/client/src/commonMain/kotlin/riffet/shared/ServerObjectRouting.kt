@@ -60,6 +60,10 @@ class ObjectServerLocator {
 private val OBJECT_PATH = Regex("^/api/(?:v3/)?(?:sessions|projects|terminals|attempts|attachments)/([^/?#]+)")
 private val OBJECT_QUERY = listOf("sessionId", "projectId")
 
+private const val LINK_PREFIX = "/api/servers/"
+
+internal fun isLinkedServerPath(path: String): Boolean = path.startsWith(LINK_PREFIX)
+
 /**
  * Rewrites `/api/<rest>` to `/api/servers/<serverId>/<rest>` when addressed to a linked peer
  * explicitly ([targetServerId]) or through a located object id in [path] or [query].
@@ -70,11 +74,11 @@ internal fun resolveServerPath(
     targetServerId: String? = null,
     locator: ObjectServerLocator? = null,
 ): String {
-    if (!path.startsWith("/api/") || path.startsWith("/api/servers/")) return path
+    if (!path.startsWith("/api/") || isLinkedServerPath(path)) return path
     val target = targetServerId?.takeIf { it.isNotEmpty() }
         ?: locator?.let { objectServerOf(path, query, it) }
         ?: return path
-    return "/api/servers/${target.enc()}/${path.removePrefix("/api/")}"
+    return "$LINK_PREFIX${target.enc()}/${path.removePrefix("/api/")}"
 }
 
 private fun objectServerOf(

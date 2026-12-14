@@ -17,7 +17,7 @@ export function CopyButton({ text, className, label, size = 'sm' }: { text: stri
       ref={copied.ref}
       aria-label={shownLabel}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center gap-1 rounded-sm text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:px-0',
+        'inline-flex shrink-0 items-center justify-center gap-1 rounded-small text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg no-hover:size-11 no-hover:px-0',
         size === 'xs' ? 'size-6' : 'h-6 px-1.5',
         className,
       )}

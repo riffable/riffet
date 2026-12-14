@@ -51,6 +51,8 @@ export class RunMetricsTracker {
   /** Last estimated text per step, so a growing live stream is only re-estimated from its tail. */
   private readonly estimated = new Map<string, { text: string; tokens: number }>();
   private lastEmitAt = Number.NEGATIVE_INFINITY;
+  /** The newest update held back by the throttle, published when its window closes. */
+  private trailing?: { step: StepMetrics; timer: ReturnType<typeof setTimeout> };
 
   constructor(
     private readonly report: (step: StepMetrics, run: RunMetrics) => void,
@@ -133,15 +135,26 @@ export class RunMetricsTracker {
   }
 
   private publish(step: StepMetrics): void {
+    if (this.trailing) clearTimeout(this.trailing.timer);
+    this.trailing = undefined;
     const run = this.aggregate();
     if (!run) return;
     this.lastEmitAt = this.now();
     this.report(step, run);
   }
 
+  /**
+   * A throttled update is published when its window closes, not dropped. A transcript can deliver
+   * one response's end and the next response in a single read, followed by nothing until a long
+   * tool call returns; dropping that update would leave the turn short by its newest response.
+   */
   private publishThrottled(step: StepMetrics): void {
-    if (this.now() - this.lastEmitAt < (this.options.throttleMs ?? 500)) return;
-    this.publish(step);
+    const wait = (this.options.throttleMs ?? 500) - (this.now() - this.lastEmitAt);
+    if (wait <= 0) return this.publish(step);
+    if (this.trailing) { this.trailing.step = step; return; }
+    const timer = setTimeout(() => { if (this.trailing) this.publish(this.trailing.step); }, wait);
+    (timer as { unref?: () => void }).unref?.();
+    this.trailing = { step, timer };
   }
 
   private now(): number {

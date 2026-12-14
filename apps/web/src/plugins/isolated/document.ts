@@ -1,5 +1,5 @@
 import { THEME_ROLES } from '@contracts';
-import { PLUGIN_BASE_STYLE, type BridgeTheme } from '@riffet/plugin-web';
+import { PLUGIN_BASE_STYLE, PLUGIN_STYLE_TOKENS, type BridgeTheme } from '@riffet/plugin-web';
 
 /*
  * The server delivers the sandboxed shell. The web host sends the palette and
@@ -28,12 +28,19 @@ export function readTheme(root: HTMLElement = document.documentElement): BridgeT
   // The reader's text size: the page's text tokens multiply by it (`PLUGIN_BASE_STYLE`).
   const scale = style.getPropertyValue('--text-scale').trim();
   if (SAFE_VALUE.test(scale)) vars['--text-scale'] = scale;
+  for (const tier of ['control', 'container', 'card'] as const) {
+    const radius = style.getPropertyValue(`--corner-${tier}`).trim();
+    if (SAFE_VALUE.test(radius)) vars[`--riffet-radius-${tier}`] = radius;
+  }
   return { scheme: root.classList.contains('dark') ? 'dark' : 'light', vars };
 }
 
-export function bootstrapStyle(theme: BridgeTheme): string {
+export function bootstrapStyle(theme: BridgeTheme, controls?: string): string {
   const vars = Object.entries(theme.vars).filter(([name, value]) => /^--[a-z0-9-]+$/.test(name) && SAFE_VALUE.test(value)).map(([name, value]) => `${name}:${value}`).join(';');
-  return `:root{color-scheme:${theme.scheme};${vars}}${PLUGIN_BASE_STYLE}`;
+  const base = controls
+    ? `${controls}\n${PLUGIN_STYLE_TOKENS}\nhtml:root{--corner-control:var(--riffet-radius-control);--corner-card:var(--riffet-radius-card);--corner-container:var(--riffet-radius-container)}`
+    : PLUGIN_BASE_STYLE;
+  return `${base}:root{color-scheme:${theme.scheme};${vars}}`;
 }
 
 /** Server-served sandboxed shell for isolated web views (avoids inheriting the parent document's `script-src 'self'` via `srcdoc`). */

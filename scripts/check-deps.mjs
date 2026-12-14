@@ -9,8 +9,6 @@ import { collectInstalledPackages } from './third-party-notices.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const dependencies = Object.entries(manifest.dependencies ?? {});
-// Existing SheetJS tarball, see docs/guide/dependencies.md §6.
-const sheetJs = 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz';
 const stableVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\+[0-9a-z-]+(?:\.[0-9a-z-]+)*)?$/i;
 const scriptFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const toolOrTestFile = /\.(?:test|spec)\.|\.d\.[cm]?ts$|^(?:vite|vitest|lingui)\.config\./;
@@ -78,7 +76,7 @@ if (Object.hasOwn(manifest, 'overrides') || Object.hasOwn(manifest.pnpm ?? {}, '
   problems.push('Move package.json overrides to pnpm-workspace.yaml.');
 }
 for (const [name, version] of dependencies) {
-  if (!stableVersion.test(version) && !(name === 'xlsx' && version === sheetJs)) {
+  if (!stableVersion.test(version)) {
     problems.push(`${name}: pin an exact stable npm version (found ${version}).`);
   }
   if (unreferenced.has(name)) problems.push(`${name}: no production reference. Remove it or move it to devDependencies.`);

@@ -2,7 +2,6 @@ package riffet.core
 
 import riffet.contracts.NativeActivity
 import riffet.contracts.NativeActivityKind
-import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeJob
 import riffet.contracts.Run
 import riffet.contracts.RunState
@@ -390,7 +389,7 @@ fun timelineTurnKeys(timeline: List<TimelineItem>): List<String> {
         val run = (item as? TimelineItem.User)?.run ?: continue
         val native = run.native ?: continue
         val turn = native.nativeTurnId ?: item.event.nativeTurnId ?: continue
-        val owner = native.ownerRunId ?: run.id.takeIf { native.intent != "steer" }
+        val owner = native.ownerRunId ?: run.id.takeIf { !run.isSteer() }
         if (owner != null) ownerByNativeTurn[turn] = owner
     }
     val keyByRun = mutableMapOf<String, String>()
@@ -445,43 +444,23 @@ data class TimelineTurnAnalysis(
 
 /** "已核对" dismisses an uncertain send; it does not cancel the CLI. A receipt proves it arrived. */
 private fun hasAcknowledgedReceipt(item: TimelineItem): Boolean {
-    if (item !is TimelineItem.User || item.run?.state != RunState.CANCELLED) return false
-    val native = item.run.native ?: return false
-    return native.stage == "acknowledged" && native.delivery == NativeDeliveryState.CANCELLED
-        && native.nativeMessageId != null && native.nativeMessageId in nativeSourceIds(item.event)
+    if (item !is TimelineItem.User || item.run?.isReleasedWithReceipt() != true) return false
+    val nativeMessageId = item.run.native?.nativeMessageId ?: return false
+    return nativeMessageId in nativeSourceIds(item.event)
 }
 
 private fun isPendingUser(item: TimelineItem): Boolean {
     if (item !is TimelineItem.User) return false
     if (hasAcknowledgedReceipt(item)) return false
     val run = item.run ?: return false
-    val delivery = run.native?.delivery
-    return run.state == RunState.CANCELLED
-        || delivery == NativeDeliveryState.QUEUED
-        || delivery == NativeDeliveryState.PREPARING
-        || delivery == NativeDeliveryState.CANCELLED
-        || (run.state == RunState.QUEUED && run.native == null)
+    return run.isPendingPrompt()
 }
 
-private fun isDispatchedUserRun(run: Run?): Boolean {
-    if (run == null) return false
-    val delivery = run.native?.delivery
-    if (delivery == NativeDeliveryState.QUEUED
-        || delivery == NativeDeliveryState.PREPARING
-        || delivery == NativeDeliveryState.CANCELLED
-        || delivery == NativeDeliveryState.FAILED
-        || delivery == NativeDeliveryState.UNCERTAIN
-    ) return false
-    return run.state == RunState.RUNNING || (run.state == RunState.QUEUED && (
-        delivery == NativeDeliveryState.DISPATCHING
-            || delivery == NativeDeliveryState.INPUT_SENT
-            || delivery == NativeDeliveryState.OBSERVED
-        ))
-}
+private fun isDispatchedUserRun(run: Run?): Boolean = run != null && run.isDispatched()
 
 /** A completed Run can still have native output committed after its completion was observed. */
 private fun outputFollowsCompletedRun(item: TimelineItem, run: Run): Boolean {
-    if (run.state != RunState.COMPLETED) return false
+    if (!run.isCompleted()) return false
     val completedAt = run.native?.timings?.get("completedAt")
         ?.takeIf { it.isFinite() }
         ?.toLong()
@@ -566,16 +545,14 @@ fun analyzeTimelineTurns(timeline: List<TimelineItem>, sessionRunning: Boolean, 
         if (latestUser is TimelineItem.User && (!latestUserIsPending || (
                 latestOutputIndex > latestUserIndex
                     && turnKeys[latestOutputIndex] == turnKeys[latestUserIndex]
-                    && latestUser.run?.state == RunState.QUEUED
-                    && latestUser.run.native?.delivery != NativeDeliveryState.CANCELLED
-                    && latestUser.run.native?.delivery != NativeDeliveryState.FAILED
+                    && latestUser.run?.isQueuedState() == true
                 ))
         ) {
             if (latestUser.run == null) {
                 activeTurns.add(turnKeys[latestUserIndex])
             } else if (latestOutputIndex > latestUserIndex
                 && turnKeys[latestOutputIndex] == turnKeys[latestUserIndex]
-                && (latestUser.run.state == RunState.QUEUED
+                && (latestUser.run.isQueuedState()
                     || hasAcknowledgedReceipt(latestUser)
                     || outputFollowsCompletedRun(timeline[latestOutputIndex], latestUser.run))
             ) {
@@ -624,7 +601,7 @@ data class ToolView(
 )
 
 /** `String(x)` for the JSON values that can appear in a command array. */
-private fun jsString(element: JsonElement?): String = when (element) {
+internal fun jsString(element: JsonElement?): String = when (element) {
     null, is JsonNull -> ""
     is JsonPrimitive -> element.content
     else -> ""
@@ -639,6 +616,8 @@ fun toolDiffStats(view: ToolView): ToolDiffStats? {
     var added = 0
     var removed = 0
     for (item in diffs) {
+        // A backend can supply the applied patch counts even when the texts are only a preview (`contentDiffStats`).
+        if (item["added"] is JsonPrimitive && item["removed"] is JsonPrimitive) { added += count(item["added"]); removed += count(item["removed"]); continue }
         val before = (item["oldText"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: ""
         val after = jsString(item["newText"])
         val diff = lineDiff(before, after, 0)
@@ -659,17 +638,60 @@ fun toolDiffStats(view: ToolView): ToolDiffStats? {
     return ToolDiffStats(added = added, removed = removed, files = diffs.map { it["path"] }.toSet().size)
 }
 
+private fun isRootPathChar(ch: Char): Boolean =
+    ch.isLetterOrDigit() || ch == '_' || ch == '.' || ch == '~' || ch == '/' || ch == '\\' || ch == '@' || ch == '+' || ch == '-'
+
+private fun isRootTrailingSlashEnd(ch: Char): Boolean =
+    ch.isWhitespace() || ch == '\'' || ch == '"' || ch == '`' || ch == ',' || ch == ';' || ch == '|' || ch == '&' || ch == ')' || ch == ']' || ch == '}'
+
+private fun replaceRoot(text: String, root: String): String {
+    if (!text.contains(root)) return text
+    val out = StringBuilder(text.length)
+    var cursor = 0
+    while (cursor < text.length) {
+        val at = text.indexOf(root, cursor)
+        if (at < 0) {
+            out.append(text, cursor, text.length)
+            break
+        }
+        val end = at + root.length
+        if (at > 0 && isRootPathChar(text[at - 1])) {
+            out.append(text, cursor, at + 1)
+            cursor = at + 1
+            continue
+        }
+        val next = text.getOrNull(end)
+        if (next == '/') {
+            val afterSlash = text.getOrNull(end + 1)
+            out.append(text, cursor, at)
+            if (afterSlash == null || isRootTrailingSlashEnd(afterSlash)) out.append('.')
+            cursor = end + 1
+            continue
+        }
+        if (next == null || !isRootPathChar(next)) {
+            out.append(text, cursor, at)
+            out.append('.')
+            cursor = end
+            continue
+        }
+        out.append(text, cursor, at + 1)
+        cursor = at + 1
+    }
+    return out.toString()
+}
+
 /** Rewrites absolute paths under the project root (including macOS /private aliases) as relative. */
 fun stripRoot(text: String, root: String?): String {
     if (root == null) return text
     val base = root.trimEnd('/')
+    if (base.isEmpty()) return text
     val roots = listOf(
         base,
         if (base.startsWith("/private/")) base.removePrefix("/private") else "/private$base",
     ).sortedByDescending { it.length }
     var result = text
     for (item in roots) {
-        result = result.split("$item/").joinToString("") { it }.split(item).joinToString(".")
+        result = replaceRoot(result, item)
     }
     return result
 }
@@ -680,8 +702,7 @@ private val PATH_SLASHER = Regex("[\\\\/]")
 private val BARE_TOOL_TITLES = Regex("^(?:bash|shell|sh|zsh|script|terminal|run command|command|execute)$", RegexOption.IGNORE_CASE)
 
 fun commandHeadline(command: String): String {
-    val joined = command.replace(LINE_CONTINUATION, " ")
-    val lines = joined.lineSequence().map { cleanLabel(it) }.filter { it.isNotEmpty() }.toList()
+    val lines = command.replace(LINE_CONTINUATION, " ").lineSequence().map(::cleanLabel).filter { it.isNotEmpty() } // Lazy: a heredoc can be thousands of lines.
     return lines.firstOrNull { !it.startsWith("#") } ?: lines.firstOrNull() ?: cleanLabel(command)
 }
 
@@ -856,7 +877,7 @@ fun toolView(event: WorkbenchEvent, root: String? = null): ToolView {
     val command = rawCommand?.let { stripRoot(it, root).replace(CD_PREFIX, "") }
     val described = describeCommandActions(records(input?.get("commandActions")), root)
     val rawTitle = described?.title ?: str(data["title"]) ?: str(data["toolName"]) ?: str(data["name"]) ?: UiText.text("core.tool.call")
-    val title = stripRoot(cleanLabel(rawTitle), root).replace(Regex("^`([^`]*)`$"), "$1")
+    val title = stripRoot(cleanLabel(rawTitle), root).replace(BACKTICKED_TITLE_RE, "$1")
     val kind = toolKind(event)
     val rawStatus = str(data["status"]) ?: str(data["state"]) ?: "completed"
     val status = if (rawStatus == "failed" && kind == "search" && finiteNumber(data["exitCode"])?.toInt() == 1) "completed" else rawStatus
@@ -885,6 +906,8 @@ data class DiffLine(
     val text: String,
     val oldNo: Long? = null,
     val newNo: Long? = null,
+    /** The unchanged lines a [DiffLineType.GAP] row stands for, when it says. */
+    val count: Long? = null,
 )
 
 data class LineDiff(val lines: List<DiffLine>, val added: Int, val removed: Int)
@@ -893,7 +916,9 @@ private const val DIFF_CELL_LIMIT = 1_200_000L
 
 /**
  * Line diff with LCS; returns null when the inputs are too large to diff cheaply. `lineOffset`
- * and `trailingLines` describe unchanged lines the server already trimmed from both sides.
+ * and `trailingLines` describe unchanged lines the server already trimmed from both sides;
+ * `newLineOffset` is where the new side starts when an earlier hunk moved it, and `leading` the
+ * unchanged lines the first gap row counts (the web's `lineDiff`).
  */
 fun lineDiff(
     before: String,
@@ -901,6 +926,8 @@ fun lineDiff(
     context: Int = 3,
     lineOffset: Long = 0,
     trailingLines: Long = 0,
+    newLineOffset: Long = lineOffset,
+    leading: Long = lineOffset,
 ): LineDiff? {
     val a = if (before.isEmpty()) emptyList() else before.split("\n")
     val b = if (after.isEmpty()) emptyList() else after.split("\n")
@@ -953,18 +980,18 @@ fun lineDiff(
         for (k in maxOf(0, index - context)..minOf(full.size - 1, index + context)) keep[k] = true
     }
     val lines = mutableListOf<DiffLine>()
-    var skipped = lineOffset
+    var skipped = leading
     full.forEachIndexed { index, line ->
         if (keep[index]) {
             if (skipped > 0) {
-                lines.add(DiffLine(DiffLineType.GAP, UiText.text("core.diff.unchangedLines", skipped)))
+                lines.add(unchangedLines(skipped))
                 skipped = 0
             }
             lines.add(
-                if (lineOffset != 0L) {
+                if (lineOffset != 0L || newLineOffset != 0L) {
                     line.copy(
                         oldNo = line.oldNo?.let { it + lineOffset },
-                        newNo = line.newNo?.let { it + lineOffset },
+                        newNo = line.newNo?.let { it + newLineOffset },
                     )
                 } else {
                     line
@@ -975,7 +1002,7 @@ fun lineDiff(
         }
     }
     skipped += trailingLines
-    if (skipped > 0 && lines.isNotEmpty()) lines.add(DiffLine(DiffLineType.GAP, UiText.text("core.diff.unchangedLines", skipped)))
+    if (skipped > 0 && lines.isNotEmpty()) lines.add(unchangedLines(skipped))
     return LineDiff(lines = lines, added = added, removed = removed)
 }
 

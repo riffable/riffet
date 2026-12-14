@@ -2,22 +2,25 @@
  * The 助理's agent, provider and model (docs/ASSISTANT.md §4), one rule for the clients' composer and
  * the server's background runs (§7).
  */
-import type { AppSettings, AssistantSettings, NativeBackendCatalogEntry, NativeBackendId } from './index.js';
+import type { AppSettings, NativeBackendCatalogEntry, NativeBackendId } from './index.js';
 
 export interface AssistantChoice { backendId: NativeBackendId; profileId?: string; model?: string }
+/** What a member saved as its agent, provider and model (`AgentMember.target`). */
+export interface SavedChoice { backendId?: NativeBackendId; profileId?: string; model?: string }
 
 /**
  * The agents the 助理 runs on, first the one it starts on: those that launch it isolated from the owner's own
  * configuration (docs/ASSISTANT.md §4). On any other it would run with the owner's instructions, skills and servers.
  */
-export const ASSISTANT_BACKENDS: readonly NativeBackendId[] = ['claude', 'codex', 'cursor', 'antigravity'];
+export const ASSISTANT_BACKENDS: readonly NativeBackendId[] = ['claude', 'codex', 'cursor', 'antigravity', 'traex'];
 
 export function isAssistantBackend(backendId: string | undefined): boolean {
   return ASSISTANT_BACKENDS.includes(backendId as NativeBackendId);
 }
 
 export function isStandingMemberBackend(entry: Pick<NativeBackendCatalogEntry, 'backendId' | 'capabilities'>): boolean {
-  return entry.capabilities.supportsStandingMember ?? isAssistantBackend(entry.backendId);
+  // TRAE gained isolation after servers started advertising this capability. Older servers never supported it.
+  return entry.capabilities.supportsStandingMember ?? (entry.backendId !== 'traex' && isAssistantBackend(entry.backendId));
 }
 
 /**
@@ -26,8 +29,13 @@ export function isStandingMemberBackend(entry: Pick<NativeBackendCatalogEntry, '
  * it is the first of {@link ASSISTANT_BACKENDS} that can run, then any other available standing-member
  * backend, rather than whichever agent the composer last used elsewhere.
  */
-export function assistantChoice(saved: AssistantSettings | undefined, backends: readonly NativeBackendCatalogEntry[]): AssistantChoice | undefined {
-  const backend = (saved?.backendId ? backends.find((entry) => entry.backendId === saved.backendId && isStandingMemberBackend(entry)) : undefined)
+export function assistantChoice(saved: SavedChoice | undefined, backends: readonly NativeBackendCatalogEntry[]): AssistantChoice | undefined {
+  const selected = backends.find(entry => entry.backendId === saved?.backendId && isStandingMemberBackend(entry));
+  // After a CLI downgrade, keep the saved identity so launch reports the incompatible profile.
+  if (!selected && saved?.backendId === 'traex') return {
+    backendId: saved.backendId, ...(saved.profileId ? { profileId: saved.profileId } : {}), ...(saved.model ? { model: saved.model } : {}),
+  };
+  const backend = selected
     ?? ASSISTANT_BACKENDS.map((id) => backends.find((entry) => entry.backendId === id && entry.available && isStandingMemberBackend(entry))).find(Boolean)
     ?? backends.find((entry) => entry.available && isStandingMemberBackend(entry));
   if (!backend) return undefined;

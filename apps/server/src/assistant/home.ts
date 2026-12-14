@@ -54,6 +54,8 @@ export interface AssistantHome {
   skillsDir: string;
   /** What a conversation in a shared chat must not read even by absolute path: the profile, the memory, the files. */
   hiddenPaths?: string[];
+  /** Riffet's state directory, for backends that restrict shared chats to their own files. */
+  publicStateRoot?: string;
 }
 
 export interface MemberHomeOptions {
@@ -67,8 +69,8 @@ export interface MemberHomeOptions {
   memberId?: string;
   /** Whether the member may query and change the workbench (`capabilities.workbenchAdmin`). */
   workbenchAdmin?: boolean;
-  /** Whether the member has task-board tools (`capabilities.taskBoard`). Defaults to true for legacy callers. */
-  taskBoard?: boolean;
+  /** Whether the member has the task board and its skills (`capabilities.orchestrate`). Defaults to true. */
+  orchestrate?: boolean;
   /** Whether the member has delegation tools (`capabilities.delegations`). Defaults to true for legacy callers. */
   delegations?: boolean;
   /**
@@ -153,7 +155,7 @@ export function ensureMemberHome(stateDir: string, cwd: string, options: MemberH
   seed(join(cwd, '.gitignore'), IGNORED);
   const runtimeDir = join(stateDir, 'assistant-runtime');
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
-  const taskBoard = options.taskBoard ?? true;
+  const taskBoard = options.orchestrate ?? true;
   const delegations = options.delegations ?? true;
   const pluginDir = taskBoard && delegations
     ? join(runtimeDir, 'riffet')
@@ -197,6 +199,7 @@ function ensurePublicMemberHome(stateDir: string, cwd: string, options: MemberHo
     protectedFiles: PROTECTED.map(file => join(cwd, file)),
     instructionFiles: [join(cwd, 'AGENTS.md')], skillsDir: join(cwd, SKILLS_DIR),
     hiddenPaths: [join(cwd, MEMORY_DIR), join(cwd, 'files'), join(cwd, USER_FILE), globalUserProfilePath(stateDir)],
+    publicStateRoot: stateDir,
   };
 }
 

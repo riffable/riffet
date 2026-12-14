@@ -50,6 +50,7 @@ riffet plugin unlink example.echo
 | `modelUses` | `plugins/riffet/translate` | `index.ts` 的声明与 `translator.ts` 里带 `use` 的调用 |
 | `tasks`、`taskProviders` | `examples/plugins/project-tasks` | 样例的 `server/index.mjs` 是最小任务提供方；完整实现见 [riffet-plugins / android](https://github.com/riffable/riffet-plugins/tree/main/plugins/android) |
 | `appearance` | `examples/plugins/graphite-theme`、`examples/plugins/tux-theme`、`examples/plugins/mono-icons` | 只有资源的包；官方纸墨主题见 [riffet-plugins / appearance-paper](https://github.com/riffable/riffet-plugins/tree/main/plugins/appearance-paper) |
+| `diagrams` | 暂无（可选图表插件在独立插件仓库维护） | 纯静态浏览器脚本，见[离线图表](#离线图表) |
 | `avatarStyles` | `plugins/riffet/avatars` | `seal.ts`；DiceBear 风格包见 [riffet-plugins / avatars-dicebear](https://github.com/riffable/riffet-plugins/tree/main/plugins/avatars-dicebear) |
 | `agentTools`、`channels`、`page` | `plugins/riffet/browser` | `activate.ts`、`page.ts` |
 | `actions` | `plugins/riffet/browser` | `run` 类操作；`device-flow` 暂无公开参考：没有不绑定某家服务的真实场景 |
@@ -68,9 +69,9 @@ my-plugin/
 
 ## 管理入口
 
-Web 和 macOS 的工作台侧栏 →「插件」，无需打开项目或模型设置。入口位于「收藏夹」下方；列表按插件出现在 Riffet 的位置分为 Agent、模型提供商、页面、侧边面板、会话、分享、机器人、外观、后台九组（[插件界面](design/system/plugins.md) §13），内置包、开发包和安装包采用同一分组。每行展示标志、名称和一行简介，并可直接启停；发布者、版本和来源在详情里。点击名称打开独立详情面板的「功能」，点击配置按钮进入「配置」；从视图的「管理插件」入口进入时打开「管理」，从模型设置进入某个配置页时直接定位到「配置」中的对应子页。
+工作台侧栏 →「插件中心」（macOS 侧栏仍为「插件」），无需打开项目或模型设置。入口位于「收藏夹」下方；列表按插件出现在 Riffet 的位置分为 Agent、模型提供商、页面、侧边面板、会话、分享、机器人、外观、后台九组（[插件界面](design/system/plugins.md) §13），内置包、开发包和安装包采用同一分组。每行展示标志、名称和一行简介，并可直接启停；发布者、版本和来源在详情里。点击名称打开独立详情面板的「介绍」，点击配置入口进入「设置」（或插件在 `contributes.page.title` 中自定义的页签名）；从视图的「管理插件」入口进入时打开「管理」，从模型设置进入某个配置页时直接定位到对应子页。
 
-详情分为四个页签：「功能」展示用途、静态声明和使用入口；「配置」承载插件字段、登录和专属配置子页；「管理」承载发布者、版本、来源、插件 ID、权限、启用策略、版本切换、卸载和删除数据；「诊断」承载状态、兼容性、依赖、日志、诊断、重载及等待任务结束时的立即处理。Cursor 的提供商和 CLI 管理都是插件提供的配置子页，区别于 Riffet 对插件包的管理。停用后仍能查看静态声明，切换页签和配置子页时保护未保存的字段。
+详情分为三个页签（与 [插件架构](PLUGIN_ARCHITECTURE.md#插件详情) 及 Web/macOS 实际界面一致）：「介绍」展示 README/简介、静态声明和使用入口；可选的「设置」（或插件自定义页签名，声明了插件页、`settings` 字段或 `settings` 视图时显示，否则不显示此页签）承载宿主状态与扩展区块、插件字段、登录和专属配置子页；「管理」承载发布者、版本、来源、插件 ID、权限、启用策略、版本切换、卸载和删除数据，**下方直接包含诊断**（状态、兼容性、依赖、日志、运行诊断、重载及等待任务结束时的立即处理）。Cursor 的提供商和 CLI 管理都是插件提供的配置子页，区别于 Riffet 对插件包的管理。停用后仍能查看静态声明，切换页签和配置子页时保护未保存的字段。
 
 管理页顶部的「卸载插件」适用于安装包和开发包，内置插件不可卸载。卸载开发包保留源目录、设置和数据，并在当前服务中持久排除该目录的自动发现；显式重新关联同一目录后恢复。安装包卸载保留设置和数据。
 
@@ -120,12 +121,13 @@ Cursor 的流计量在 CLI 报告回合结束后写入状态目录的 `cursor-us
 
 | 种类 | 字段 | 说明 |
 | --- | --- | --- |
-| `views` | `id`、`title`、`icon?`（`{ svg?, sfSymbol? }`：`svg` 是包内 24×24 的 Lucide 式线稿，至多 64 KB，由 `GET /api/view-icons/<视图 ID>`（`VIEW_ICON_ROUTE`）提供，Web 只取其中的图形、用宿主的描边和文字颜色重画，带 `transform` 或别的 `viewBox` 时退回通用图标；`sfSymbol` 给 Mac）、`locations`、`defaultLocation?`、`clients`（`web`、`macos`）、`instances`（`single`、`per-session`、`per-project`）、`when?`、`renderer?`、`files?`（`{ extensions }`，小写、不带点，至多 32 个） | 工作台视图。位置取自 `session-view`、`sidebar`、`panel`、`main`、`navigation`、`settings`、`file`。`file` 是文件视图里打开的项目文件的另一种看法，必须声明 `files.extensions`，只对这些扩展名的文件出现在「更多操作」菜单里，每个文件一个实例，`ViewContext.path` 是该文件。`main`（且 `instances: 'single'`）作为顶层工作台页面出现在侧栏「更多」里，用户可在「设置 › 侧栏」中固定并排序。`renderer` 可为 `tasks`、`list`、`form`、`detail`；由 Web/Mac 宿主绘制，操作复用本包声明的命令，不需要自定义 Web 入口。`requires` 声明客户端能力，缺失时显示不可用原因。非内置包的自定义视图位置只能是 `session-view`、`sidebar`、`file` 或单实例 `main` |
+| `views` | `id`、`title`、`icon?`（`{ svg?, sfSymbol? }`：`svg` 是包内 24×24 的 Lucide 式线稿，至多 64 KB，由 `GET /api/view-icons/<视图 ID>`（`VIEW_ICON_ROUTE`）提供，Web 只取其中的图形、用宿主的描边和文字颜色重画，带 `transform` 或别的 `viewBox` 时退回通用图标；`sfSymbol` 给 Mac）、`locations`、`defaultLocation?`、`clients`（`web`、`macos`）、`instances`（`single`、`per-session`、`per-project`）、`when?`、`renderer?`、`files?`（`{ extensions }`，小写、不带点，至多 32 个） | 工作台视图。位置取自 `session-view`、`sidebar`、`panel`、`main`、`navigation`、`settings`、`file`。`file` 是文件视图里打开的项目文件的另一种看法，必须声明 `files.extensions`，只对这些扩展名的文件出现在「更多操作」菜单里，每个文件一个实例，`ViewContext.path` 是该文件。`main`（且 `instances: 'single'`）作为顶层工作台页面出现在侧栏「更多」里，用户可在「设置 › 侧栏」中固定并排序。`renderer` 可为 `tasks`、`list`、`form`、`detail`；由 Web/Mac 宿主绘制，操作复用本包声明的命令，不需要自定义 Web 入口。`requires` 声明客户端能力。客户端发送能力集时，缺少所需能力的视图由服务端去掉；没有发送能力集的旧客户端显示不可用原因（见[多端适配](#多端适配)）。非内置包的自定义视图位置只能是 `session-view`、`sidebar`、`file` 或单实例 `main` |
 | `queries` | `[{ id, title? }]` | 供本包视图读取结构化数据的只读查询。代码在运行时提供 `queries: { [id]: { run(context) } }`，经 `POST /api/integrations/:id/queries/:name` 和消息桥 `plugin.query` 调用，响应上限 1 MB、超时 30 秒。服务端数据变化时调用 `host.views.invalidate(topic?)` 通知已挂载视图按需刷新 |
 | `assistantEvents` | `[{ id, title, description }]`（至多 16 项，`title`、`description` 是本地化文字） | 插件可以对个人助理发出的事件，`id` 是 `<插件 id>/<名称>`。助理经能力 `workbench.assistant_events` 读到已启用插件声明的主题，把它作为委托的触发 `{ kind: 'plugin-event', topic }`。运行时 `host.assistant?.emit(topic, payload?, { key? })`：未声明的主题、别的插件的主题抛 403 `PLUGIN_ASSISTANT_EVENT_UNDECLARED`；`payload` 是 JSON，序列化后至多 `ASSISTANT_BUDGET.pluginEventBytes`（16 KB），超过抛 413；`key`（至多 128 字符）相同的事件对每条委托只起一次运行，缺省时取主题与内容的哈希。服务器启动完成前 emit 抛 503，关机期间发生的事件不补发。只有进程内的包（内置、开发包、显式信任的安装包）有 `host.assistant`；隔离安装的包没有。作用范围 `global`：事件只送本机的委托。见 [助理](ASSISTANT.md) §7.3 |
 | `assistantPack` | `{ path }`（包内 `assets/` 下的文件夹，含 `.claude-plugin/plugin.json`） | 随插件提供的能力包，见 [助理](ASSISTANT.md) §8.2。载入包时检查文件夹和 `name`（小写字母、数字、连字符，至多 40 字符）。只装进程内的包（内置、开发、受信任安装）的能力包，隔离安装的包声明了也不装。插件启用时装进助理的 `packs/<name>/`，版本或内容变化时替换，停用或卸载时删除；与自带包、用户自己的包或别的插件的包重名时不安装，原因写在插件诊断里。作用范围 `global` |
-| `commands` | `id`、`title`、`when?`、`keybinding?`、`scope?`（`global`、`project`、`session`，缺省 `project`）、`params?`（与任务操作相同的字段列表）、`menus?`（`message`、`selection`）、`icon?`（`COMMAND_ICONS` 里的名字） | 命令面板与快捷键引用它；声明了 `menus` 的只出现在那些菜单里，`message` 菜单的命令收到 `context.message`、`selection` 菜单的命令收到 `context.selection`（选中的文字），都带 `context.locale`，可以返回 `{ kind: 'text', text, title? }`，显示在那条回答下方，见 [插件架构](PLUGIN_ARCHITECTURE.md)「消息菜单」。代码在运行时提供 `commands: { [id]: { run(context) } }`，`context` 是 `{ projectId?, sessionId?, args, confirm?, signal }`，返回 `{ kind: 'done', message? }`、`{ kind: 'open', view?, sessionId?, path? }` 或 `{ kind: 'task', taskId }`；要启动任务用 `host.tasks.start(projectId, actionId, params?, { providerId? })`，只能是自己的任务提供方。执行路径是 `POST /api/integrations/:id/commands/:name`，服务端按插件开启、声明与处理函数、作用域和项目会话归属、`when`、`params` 的顺序重新检查，同一 `requestId` 十分钟内只执行一次。隔离安装的包也能提供命令：处理函数在它自己的进程里运行，宿主逐字段检查返回的结果（不合格是协议错误），调用期限 60 秒，`signal` 在期限前 5 秒与插件关闭时中止；持有 `tasks.run` 的包可以用 `host.tasks.start` 启动自己的任务提供方的任务，每条新计划仍先经用户确认。包的视图经消息桥的 `commands.execute` 执行本包声明的命令，结果原样交给视图 |
+| `commands` | `id`、`title`、`when?`、`keybinding?`、`scope?`（`global`、`project`、`session`，缺省 `project`）、`params?`（与任务操作相同的字段列表）、`menus?`（`message`、`selection`）、`icon?`（`COMMAND_ICONS` 里的名字） | 命令面板与快捷键引用它；声明了 `menus` 的只出现在那些菜单里，`message` 菜单的命令收到 `context.message`、`selection` 菜单的命令收到 `context.selection`（选中的文字），都带 `context.locale`，可以返回 `{ kind: 'text', text, title? }`，显示在那条回答下方，见 [插件架构](PLUGIN_ARCHITECTURE.md)「消息菜单」。代码在运行时提供 `commands: { [id]: { run(context) } }`，`context` 是 `{ projectId?, sessionId?, args, confirm?, signal }`，返回 `{ kind: 'done', message? }`、`{ kind: 'open', view?, sessionId?, path? }` 或 `{ kind: 'task', taskId }`（客户端画不了时由服务端改写为 `{ kind: 'open', pluginPage: true }`，见[多端适配](#多端适配)）；要启动任务用 `host.tasks.start(projectId, actionId, params?, { providerId? })`，只能是自己的任务提供方。执行路径是 `POST /api/integrations/:id/commands/:name`，服务端按插件开启、声明与处理函数、作用域和项目会话归属、`when`、`params` 的顺序重新检查，同一 `requestId` 十分钟内只执行一次。隔离安装的包也能提供命令：处理函数在它自己的进程里运行，宿主逐字段检查返回的结果（不合格是协议错误），调用期限 60 秒，`signal` 在期限前 5 秒与插件关闭时中止；持有 `tasks.run` 的包可以用 `host.tasks.start` 启动自己的任务提供方的任务，每条新计划仍先经用户确认。包的视图经消息桥的 `commands.execute` 执行本包声明的命令，结果原样交给视图 |
 | `appearance` | `palettes`、`fonts`、`backgrounds`、`presets`、`iconPacks` | 配色是与自定义主题同结构的 JSON（53 个角色 × 明暗 + 各 16 个 ANSI）；字体是 woff2；背景是 PNG、JPEG 或 WebP；预设引用它们的声明 ID；图标包为 Android 使用的单色矢量 JSON。细节和限制见 [THEMES.md](THEMES.md) §7 |
+| `diagrams` | `[{ id, title?, languages, extensions?, fileSuffixes?, script, wasm? }]`（至多 16 项） | 离线渲染 Markdown 围栏和图表文件。参见[离线图表](#离线图表) |
 | `tasks` | `[{ id, title, projectType? }]` | 项目任务提供方的声明，代码在运行时提供 `taskProviders`，见 [TASKS.md](TASKS.md) |
 | modelSources | [{ id, title, hosts? }] | 模型源的静态元数据；id 与运行时模型源相同，停用时也能列出。声明不授予 models.provide 能力。`hosts` 至多 16 项，每项是小写主机名，可带前导 `*.`（匹配任意子域，不含域名本身）和 `:端口`（缺省不限端口），格式不合法时清单被拒绝。隔离安装的包声明了 `hosts` 后，该源解析出的所有地址必须落在这些主机内，或是用户自己输入的地址：档案的 `apiEndpoint`，以及本包 `text` 类设置中可解析为 http(s) 的值；不符的解析结果返回 `reason`，不交给驱动。没有声明 `hosts` 的源不受此限（兼容已安装的包）。授权确认里显示这些主机 |
 | sharePublisher | { title } | 分享发布方的静态元数据；由内置、可信开发包与可信安装包提供运行时实现 |
@@ -134,6 +136,16 @@ Cursor 的流计量在 CLI 报告回合结束后写入状态目录的 `cursor-us
 | `avatarStyles` | `[{ id, title, credit?, needsName? }]` | 个人资料的随机头像风格，`id` 是 `<插件 id>/<名称>`，`credit`（至多 300 字）是署名。代码提供 `avatarStyles: { [id]: { generate({ seed, size, ink, paper, name? }) } }`，返回 SVG；核心校验后栅格化，见 [OWNER.md](OWNER.md)「随机头像」。隔离安装的包也能提供 |
 
 `when` 是结构化条件，不是表达式：`hasProject`、`hasSession`、`projectType`、`projectSystem`（`'assistant'`）、`capability`。它只决定可见性，不授予任何权限。
+
+### 离线图表
+
+只声明 `contributes.diagrams` 的包可以省略 `entries`。每项的 `script` 是包内的预构建浏览器 IIFE，文件名以 `.js` 结尾，内容为非空 UTF-8，单个脚本至多 16 MiB。相关依赖和 WebAssembly 一同打进 IIFE，渲染时可以读取 `data:` 和 `blob:`。只有使用 WebAssembly 的引擎需要写 `"wasm": true`。
+
+- `languages` 是 1 至 16 个小写围栏别名。每项以字母或数字开头，共 1 至 32 字符，可包含连字符。`mermaid` 和 `mmd` 为内置别名。
+- `extensions` 是最多 16 个小写文件扩展名，例如 `["d2"]`。每项为 1 至 16 个字母或数字，省去前导点。
+- `fileSuffixes` 是最多 16 个小写文件名后缀，例如 `[".vega.json", ".vl.json"]`。前导点后以字母或数字开头，其余可含字母、数字、点和连字符，后缀总长为 3 至 33 字符。最具体的后缀优先于普通扩展名。
+
+脚本遵循 [Mermaid iframe 协议](PLUGIN_ARCHITECTURE.md#离线图表)。启用后，Web 会话、服务端文件预览及 Markdown 和 Notebook 中的对应代码围栏都可显示图表。停用后围栏恢复显示源码，文件恢复原有格式的预览。
 
 ### 多服务器
 
@@ -145,17 +157,69 @@ Mac：W 类工作路径。当前 SDK 的顶层页面和 `plugin.query` 由 Web �
 
 Mac：插件设置属于 M 类，原生插件页按单行显示文本字段，可在对应服务器的 Web 页面上展开编辑多行文本。
 
+## 多端适配
+
+同一个插件会被 Web、Mac、Android、iPhone 打开。各端版本不同步，插件不按客户端的名字或版本写分支。每个客户端声明自己能画什么，服务端按声明过滤和降级。规则见 [插件多端适配](design/plugin-clients.md)。
+
+**按需要选最低的一层。**
+
+| 层 | 写法 | 哪些客户端能画 |
+| --- | --- | --- |
+| 声明 | `agentBackends`、`modelSources`、`sharePublisher`、`agentTools`、`modelUses`、`commands`、审批（`host.approvals.request`）等 | 全部，由宿主在自己的位置绘制 |
+| 插件页 | `contributes.page` 加运行时 `PluginPageProvider` | 全部。客户端不认识的条目种类由服务端降级成 `row` |
+| 声明式视图 | 带 `renderer` 的 `views` | 能力集里有对应 `renderer.*` 和 `location.*` 的客户端 |
+| 代码视图 | 网页入口（`entries.web`） | Web，以及 Mac 的侧栏。手机目前不画 |
+
+**能力集。**
+- 客户端在请求头 `X-Riffet-Plugin-Capabilities` 里列出自己能画的东西，GET 请求也可以用 `?pluginCapabilities=`。
+- 名字有这几类：`renderer.<种类>`、`location.<位置>`、`page.<条目种类>`、`page.subpage`、`command.menu.<菜单>`、`command.result.<种类>`、`approval`、`icon.paths`、`client.<客户端>`、`bridge.*`。
+- 各端当前的能力集只写在 `packages/contracts/src/plugin-capabilities.ts`，由 `gen:plugin-capabilities` 生成到 Kotlin。
+- 请求里没有这个头时，服务端什么都不过滤，这是给旧客户端的兼容。
+
+**服务端按能力集做的事。**
+- 声明式视图：`renderer.<kind>`、至少一个 `location.<位置>` 和全部 `requires` 都在能力集里才列出，它的 `clients` 不起作用。
+- 代码视图：要求 `clients` 里至少有一个客户端的 `client.<名字>` 在能力集里，位置和 `requires` 的条件同上。
+- 插件页：客户端没列出的扩展条目种类降级成 `row`。打开子页的 `link` 另外需要 `page.subpage`。
+- 命令：`menus` 里客户端不支持的菜单被去掉，全部去掉时整条命令不列出。
+- 命令结果：`open` 指向客户端画不了的视图、或客户端不支持 `task` 结果时，改为 `{ kind: 'open', pluginPage: true }`，客户端会打开插件页。
+
+**作者自查。**
+- 每个代码视图在插件页里都有一行汇总，例如待处理的数量、上次同步的时间。画不了代码视图的客户端靠这一行回答「能不能用、有没有要处理的事」。
+- 要在手机上日常使用的工作页，用 `renderer: { kind: 'page', root }` 的 `main` 视图，不用网页入口。
+- 图标只用一份 `svg`，24×24 线稿，`currentColor`，不带 `transform`、`style`、`class`、蒙版、滤镜或固定颜色。服务端把它规范化成路径数据（`?format=paths`），原生客户端直接画；不能规范化的图标在原生客户端上显示为通用图标。`sfSymbol` 是给 Apple 平台的可选提示。
+- 审批的按钮只在详情里出现，不会出现在通知上，所以 `title` 和 `body` 要足够用户判断后果。
+
+`riffet-plugin check` 和 `pack` 对以下情况给出警告，不阻止加载：
+- 有代码视图但没有 `contributes.page`；
+- 图标不能规范化为路径；
+- 只写了 `sfSymbol`，没有 `svg`；
+- 声明式视图的 `clients` 没有列全。
+
+## 指定模型生成文本（`host.models`）
+
+进程内插件可以用 `await host.models.listTargets()` 读取本机辅助模型目录中的 HTTP 目标。每项有 `id`、`label`、`backendId`、`model` 和协议可用的 `efforts`。向使用者显示模型和提供商，在发送前说明哪些内容会发给该服务。旧宿主可能只有 `complete` 和 `stream`，隔离安装的包拿不到此接口。
+
+`await host.models.generate({ targetId, system, content, maxOutputTokens, effort?, timeoutMs?, signal? })` 在当前目录重新核对目标，发送一轮纯文本请求。它不创建会话、不带工具、不回退到其他提供商。目标失效时重新读取目录。省略 `effort` 用提供商默认值，模型可能只接受部分协议档位。输出上限 16,000 token，默认超时 60 秒，最长 120 秒。
+
+结果含 `text`。提供商上报时附带 `model` 和 `usage`，后者按未命中缓存的输入 `input`、输出 `output`、缓存读 `cacheRead`、缓存写 `cacheWrite` 分列。缺测字段留空。输出到达上限时 `cutOff: true`，保留部分文本和用量。
+
 ## 运行 Agent（`host.agents`）
 
 进程内插件可调用 `host.agents.run({ target, prompt, onProgress })`。每次回调给出本轮的 `sessionId`、`runId`、`status` 和截至当前的回答正文 `answer`。插件显示流式回答时用新的 `answer` 替换旧值。可选的 `activeTool` 和 `stepCount` 分别表示当前活动和已出现的工具或思考步骤数。`onProgress` 可以省略，`run()` 的 Promise 仍返回本轮结果。
 
-`signal` 中止或 `timeoutMs` 到期会结束插件的等待和进度订阅。已提交的回合继续由 Riffet 运行。
+插件用自己的页面展示批量任务时，新会话给 `host.agents.run` 传 `listed: false`。后台会话保留原记录，不进日常会话列表和完成推送。按 ID 仍可查看，置顶或把 `listed` 改为 `true` 可以显示。续写已有会话不改变它的可见性。
+
+`listBackends()` 只列 Agent 摘要。选中 Agent 后再调用 `host.agents.listModels?.(backendId, projectId)` 读取默认档案的模型和参数，这一步可能启动 CLI。
+
+`listBackends()` 的 `consultPermission` 是默认档案用于只读咨询的权限值，可传给新会话的 `target.approval`。缺失时不提供只读咨询。权限由 Agent 执行，仍可读取其可访问的项目内容。运行结果可附上已解析的 `model` 和结算时统计账本中的 `usage`，口径同上。计量尚未入账或含估算输出时用量留空。
+
+`signal` 中止或 `timeoutMs` 到期默认只结束插件的等待和进度订阅。对 `supportsStopOnAbort` 为真的后端，新会话可指定 `stopOnAbort: true`，宿主按本轮的命令 ID 停止。收到 `PLUGIN_AGENT_STOP_UNCONFIRMED` 时先核对原会话。续聊不接受这一选项。
 
 ## 代码导航（`host.code`）
 
 运行时服务，不是扩展点：进程内且声明了 `agentTools` 的插件可用，隔离安装的包没有。
 
-- 方法：`status(projectId)`、`search(projectId, q, { types?, limit? })`、`definition(projectId, { path, line, column?, word })`、`references(projectId, { path, word, scope })`、`outline(projectId, path)`；类型取自 `@riffet/contracts`。
+- 方法：`status(projectId)`、`search(projectId, q, { types?, limit? })`、`definition(projectId, { path, line, column?, word })`、`references(projectId, { path, word, scope })`、`outline(projectId, path)`、`findFiles?(projectId, q, { path?, limit? })`、`grep?(projectId, { q, path?, caseSensitive?, word?, regex?, include?, exclude?, limit? }, signal?)`；类型取自 `@riffet/contracts`。
 - 只读。`projectId` 是本服务器的项目（工具取自 `AgentToolContext.projectId`），路径与项目路由同样限在项目内，项目相对路径、行列从 1 起；`column` 缺省取该行第一个 `word`。
 - 索引没好时 `search` 返回空 `items` 加索引状态，`references` 的 `complete: false` 表示没查全：调用方必须把它们告诉 Agent，不能当作「没有」。
 - 在会话所在的服务器上执行；参考实现 `plugins/riffet/code-studio/tools.ts`，见 [工作室](CODE-STUDIO.md) §5。
@@ -317,7 +381,7 @@ Riffet 自带构建与打包工具，不依赖插件安装 CLI 或相邻源码 c
 | 范围 | 隔离安装的服务端代码 |
 | --- | --- |
 | 文件、进程 | Node 只读运行时、包与自己的状态目录，只写状态目录。子进程、Worker、原生扩展、WASI 与 Inspector 均无授权。macOS 限制进程只能给自己发信号，Linux 使用独立 PID 命名空间。 |
-| 网络 | 持有 `network` 才有宿主 HTTP(S) 代理。可用 Node 内置 `fetch` 或遵循代理环境变量的客户端。代理与 `gateway.fetchModels` 只连接公网地址，拒绝 Riffet 服务端口。声明的模型源 hosts 和用户端点限制可达主机。 |
+| 网络 | 持有 `network` 才有宿主 HTTP(S) 代理。可用 Node 内置 `fetch` 或遵循代理环境变量的客户端。在该插件的文本设置中保存 HTTP(S) 服务地址后，代理可连接这个主机和端口，包括内网和本机服务。其他目标继续按公网规则检查。读取提供商目录或额度时，宿主可代为连接用户配置的公网、内网或本机网关。授权只在这次调用期间生效。 |
 | 资源 | V8 老生代堆上限 256 MiB。Linux 用户级 systemd scope 可用时另限 512 MiB 内存和一个 CPU 的时间。 |
 | 沙箱不可用 | 激活返回 `PLUGIN_ISOLATION_UNAVAILABLE`。管理员显式设置 `RIFFET_UNSAFE_PLUGIN_PROCESS=1` 可只用 Node 权限模型运行，插件状态和 doctor 持续显示警告。此模式允许原生网络连接绕开代理。 |
 
@@ -336,7 +400,7 @@ Riffet 自带构建与打包工具，不依赖插件安装 CLI 或相邻源码 c
 3. `send`：在第一次不可逆写入之前调用 `host.commitDispatchFence`；之后上报三步，每一步只在成立时才说：已提交（写入完成）、已接受（Agent 自己产生的证据，如带 `commandId` 的回显）、完成（回合结束）。输出通过 `host.transcript.ingest` 推给核心，回合的起止用 `turns` 边表达。
 4. `interrupt`：没有它，核心拒绝停止这个 Agent 的会话。
 
-核心保存的是 commandId、排队、投递记录、journal 和会话归属，所以插件不会拿到 store、路由或终端服务。不需要改核心枚举、Web 选择器或 Mac 的显示代码：客户端从 `GET /api/backends` 取名称，声明 `X-Riffet-Features: plugin-agents` 的客户端才会收到带插件 Agent ID 的会话（移动端从不声明，看到的与以前一样）。需要终端、审批、历史导入的 Agent 要实现更多可选成员，见 PLUGIN_ARCHITECTURE.md「Agent 协议」。
+核心保存的是 commandId、排队、投递记录、journal 和会话归属，所以插件不会拿到 store、路由或终端服务。不需要改核心枚举、Web 选择器或 Mac 的显示代码：客户端从 `GET /api/backends` 取名称，声明 `X-Riffet-Features: plugin-agents` 的客户端才会收到带插件 Agent ID 的会话（Web、macOS、iOS 与 Android 目前均已声明 `plugin-agents`，未声明的旧客户端看到的与以前一样）。需要终端、审批、历史导入的 Agent 要实现更多可选成员，见 PLUGIN_ARCHITECTURE.md「Agent 协议」。
 
 
 ## 开发、配置与 SDK

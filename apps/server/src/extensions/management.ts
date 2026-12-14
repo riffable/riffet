@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { samePathSync } from '@riffet/plugin-api/kit';
 import type { ExtensionAction, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { runProcess, type ProcessResult } from '../git/exec.js';
@@ -8,7 +9,7 @@ import { redactConfigDocument } from '../settings/config-documents.js';
 import type { NativeBackendDriver, NativeBackendHost } from '../backends/types.js';
 import { resolveCliExecutable } from '../backends/shared/cli-resolve.js';
 import { versionAtLeast } from '../backends/shared/cli-version.js';
-import { codexFlavor, traexFlavor } from '../backends/codex/flavors.js';
+import { codexFlavorOf } from '../backends/codex/flavors.js';
 import type { ExtensionContext } from './types.js';
 import { SKILL_SETTINGS_MIN_VERSIONS } from './skill-settings.js';
 
@@ -29,13 +30,13 @@ export function extensionCommand(context: ExtensionContext, args: string[]): { c
   if (context.layout?.command) return context.layout.command(config, args);
   const env = { ...process.env };
   const configDir = string(config.configDir);
-  if (context.backendId === 'droid' && configDir && path.resolve(configDir.replace(/^~(?=\/|$)/, homedir())) !== path.join(homedir(), '.factory')) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
+  if (context.backendId === 'droid' && configDir && !samePathSync(configDir.replace(/^~(?=\/|$)/, homedir()), path.join(homedir(), '.factory'))) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
   if (context.backendId === 'claude' && configDir) env.CLAUDE_CONFIG_DIR = configDir;
   if (context.backendId === 'pi' && configDir) env.PI_CODING_AGENT_DIR = path.resolve(configDir.replace(/^~(?=\/|$)/, homedir()));
-  if (context.backendId === 'codex') Object.assign(env, codexFlavor.env({ configDir }));
-  if (context.backendId === 'traex') Object.assign(env, traexFlavor.env({ configDir }));
+  const flavor = codexFlavorOf(context.backendId);
+  if (flavor) Object.assign(env, flavor.env({ configDir }));
   // These commands manage local configuration; do not add gateway credentials or CLI trust flags.
-  const executable = string(config.executable) ?? (context.backendId === 'codex' ? process.env.CODEX_CLI : context.backendId === 'traex' ? process.env.TRAEX_CLI : context.backendId === 'claude' ? process.env.CLAUDE_CLI : context.backendId === 'pi' ? process.env.PI_CLI : undefined) ?? commands[context.backendId] ?? context.backendId;
+  const executable = string(config.executable) ?? (flavor ? process.env[flavor.executableEnv] : context.backendId === 'claude' ? process.env.CLAUDE_CLI : context.backendId === 'pi' ? process.env.PI_CLI : undefined) ?? commands[context.backendId] ?? context.backendId;
   return { command: resolveCliExecutable({ command: executable }).executable, args, env };
 }
 

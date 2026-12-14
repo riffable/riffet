@@ -37,7 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
-import riffet.ui.app.cardColor
+import riffet.ui.page.cardColor
 import riffet.ui.design.Group
 import riffet.ui.design.GroupRow
 import riffet.ui.design.RiffetButton
@@ -81,11 +81,13 @@ internal fun SettingsGroup(
     title: String,
     action: (@Composable () -> Unit)? = null,
     card: Boolean = true,
+    /** A fact about the whole group at the end of its title line (mobile.md §2.4: the server the group lives on). */
+    value: String? = null,
     content: @Composable () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth().bleed()) {
         if (title.isNotEmpty() || action != null) Box(Modifier.fillMaxWidth().settingsSearchAnchor(title, SettingsSearchAnchor.GROUP)) {
-            GroupTitle(title, action = action)
+            GroupTitle(title, value = value, action = action)
         } else Spacer(Modifier.size(16.dp))
         if (card) Group(content = content)
     }
@@ -108,11 +110,11 @@ internal fun SettingsRow(
     val typography = LocalRiffetTypography.current
     val colors = LocalRiffetColors.current
     val measurer = rememberTextMeasurer()
-    val titleWidth = measurer.measure(title, style = typography.body, softWrap = false, maxLines = 1).size.width
+    val titleWidth = measurer.measure(title, style = typography.row, softWrap = false, maxLines = 1).size.width
     Layout(
         content = {
             Column {
-                Text(title, style = typography.body, color = colors.fg)
+                Text(title, style = typography.row, color = colors.fg)
                 if (!description.isNullOrBlank()) Text(description, style = typography.subhead, color = colors.fg3,
                     modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
             }
@@ -147,7 +149,7 @@ internal fun SettingsButtonsRow(title: String, description: String, actions: @Co
     val typography = LocalRiffetTypography.current
     val colors = LocalRiffetColors.current
     Column(Modifier.fillMaxWidth().settingsSearchAnchor(title).padding(horizontal = metrics.rowPadding, vertical = metrics.rowPadding / 2)) {
-        Text(title, style = typography.body, color = colors.fg)
+        Text(title, style = typography.row, color = colors.fg)
         Text(description, style = typography.bodySmall, color = colors.fg3, modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
@@ -185,10 +187,19 @@ internal fun SettingsChoiceRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
+    /** Opens the choice as if the row were tapped (a search result that lands on this row); [onOpened] clears it. */
+    openRequest: Boolean = false,
+    onOpened: () -> Unit = {},
     onSelect: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     val colors = LocalRiffetColors.current
+    androidx.compose.runtime.LaunchedEffect(openRequest) {
+        if (openRequest) {
+            open = true
+            onOpened()
+        }
+    }
     Box {
         // Where the current value goes follows the platform, as SettingsNavigationRow does: Android
         // settings show it as the summary under the title, grouped (iOS-like) styles at the row's end.
@@ -200,6 +211,7 @@ internal fun SettingsChoiceRow(
             subtitle = if (trailing) subtitle else listOfNotNull(current, subtitle).joinToString("\n"),
             subtitleLines = 4, leading = leading,
             value = current.takeIf { trailing },
+            chevron = true, chevronIcon = riffet.ui.icons.RiffetIcons.ChevronsUpDown,
             enabled = enabled, onClick = { open = true }, modifier = Modifier.settingsSearchAnchor(title),
         )
         // Anchored at the row's end, where the value is.
@@ -218,13 +230,13 @@ internal fun SettingsChoiceRow(
 /**
  * A row that does one thing (mobile.md §2.4): its title is the verb, in the accent colour, or the
  * danger colour for a removal, which then belongs in its own group at the bottom of the page.
- * [busy] shows a spinner in place of the trailing slot while the action runs.
+ * [busy] shows a spinner in place of the trailing slot while the action runs. The title is the whole row: what the
+ * reader cannot infer goes under the group ([SettingsFootnote]), not under the verb as a second line.
  */
 @Composable
 internal fun SettingsActionRow(
     title: String,
     onClick: () -> Unit,
-    subtitle: String? = null,
     danger: Boolean = false,
     enabled: Boolean = true,
     busy: Boolean = false,
@@ -232,9 +244,9 @@ internal fun SettingsActionRow(
 ) {
     val colors = LocalRiffetColors.current
     GroupRow(
-        title = title, subtitle = subtitle, subtitleLines = 2, leading = leading,
+        title = title, leading = leading,
         titleColor = if (danger) colors.danger else colors.accent,
-        trailing = if (busy) ({ riffet.ui.timeline.Spinner(size = 16.dp) }) else null,
+        trailing = if (busy) ({ riffet.ui.design.Spinner(size = 16.dp) }) else null,
         enabled = enabled && !busy, onClick = onClick, modifier = Modifier.settingsSearchAnchor(title),
     )
 }
@@ -338,7 +350,7 @@ internal fun SettingsValueRow(label: String, value: String, mono: Boolean = fals
     val valueStyle = if (mono) typography.monoSmall else typography.bodySmall.copy(fontFeatureSettings = "tnum")
     if (value.length > LongSettingsValue) {
         Column(Modifier.fillMaxWidth().heightIn(min = metrics.controlHeight).padding(horizontal = metrics.pageInset, vertical = metrics.rowPadding * 3 / 4)) {
-            Text(text = label, style = typography.body, color = colors.fg)
+            Text(text = label, style = typography.row, color = colors.fg)
             Text(text = value, style = valueStyle, color = colors.fg3, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
         return
@@ -348,7 +360,7 @@ internal fun SettingsValueRow(label: String, value: String, mono: Boolean = fals
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(text = label, style = typography.body, color = colors.fg,
+        Text(text = label, style = typography.row, color = colors.fg,
             modifier = if (!LocalInterfaceStyle.current.components.lists.grouped) Modifier.weight(1f) else Modifier)
         Text(
             text = value,

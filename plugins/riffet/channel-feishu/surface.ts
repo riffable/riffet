@@ -6,9 +6,11 @@
  * The final render is split into several cards when the limits need it.
  */
 import { randomUUID } from 'node:crypto';
-import type { ChannelAddress, ChannelContext, ReplyAnchor, SurfaceState, TurnSurface, TurnView } from '@riffet/plugin-api';
+import type { ChannelAddress, ChannelContext, ReplyAnchor, SurfaceState, TurnFile, TurnSurface, TurnView } from '@riffet/plugin-api';
 import { finalCards, placeholderCard, turnCard, CARD_SAFE_BYTES, type AnswerMode, type Card } from './cards.js';
 import { CotRun, type CotOutcome, type CotRunState } from './cot.js';
+import { CHANNEL_SEND_BUDGET } from '@contracts';
+import type { AnswerImage, AnswerMedia } from './markdown.js';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
 
 export interface SurfaceDeps {
@@ -29,6 +31,8 @@ const TRAILING_MS = 300;
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 10_000;
 const MAX_STREAM_FAILURES = 5;
+/** Cap how long final card delivery waits for COT closure so a slow COT outage never stalls the answer. */
+const COT_CLOSE_WAIT_MS = 2500;
 
 /** Edit counts of the whole process in the last two minutes, per chat and overall. */
 export class PatchBudget {
@@ -98,15 +102,18 @@ export function replyTarget(address: ChannelAddress, anchor?: ReplyAnchor): stri
 }
 
 /** Replies always open or continue a thread; a withdrawn anchor falls back to a plain chat message. */
-export async function deliverCard(api: FeishuApi, chatId: string, target: string | undefined, card: Card, uuid: string = randomUUID()): Promise<string> {
-  if (!target || !isMessageId(target)) return api.sendCard(chatId, card, uuid);
+async function deliver(api: FeishuApi, chatId: string, target: string | undefined, msgType: string, content: unknown, uuid: string): Promise<string> {
+  if (!target || !isMessageId(target)) return api.sendMessage(chatId, msgType, content, uuid);
   try {
-    return await api.replyCard(target, card, true, uuid);
+    return await api.replyMessage(target, msgType, content, true, uuid);
   } catch (error) {
-    if (error instanceof FeishuApiError && error.code === 230011) return api.sendCard(chatId, card, uuid);
+    if (error instanceof FeishuApiError && error.code === 230011) return api.sendMessage(chatId, msgType, content, uuid);
     throw error;
   }
 }
+
+export const deliverCard = (api: FeishuApi, chatId: string, target: string | undefined, card: Card, uuid: string = randomUUID()): Promise<string> =>
+  deliver(api, chatId, target, 'interactive', card, uuid);
 
 /** Sends one card, degrading the answer or swapping in the placeholder as the platform demands. */
 export async function sendDegrading<T>(
@@ -114,6 +121,8 @@ export async function sendDegrading<T>(
   build: (mode: AnswerMode) => Card,
   placeholder: () => Card,
   send: (card: Card) => Promise<T>,
+  /** Fixes what the error points at in the content itself; true retries in the same mode. */
+  recover?: (error: FeishuApiError) => boolean,
 ): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -121,11 +130,22 @@ export async function sendDegrading<T>(
     } catch (error) {
       if (!(error instanceof FeishuApiError)) throw error;
       if (error.isModeration()) return send(placeholder());
+      if (attempt < 6 && recover?.(error)) continue;
       const next = degradeFor(state.mode, error);
       if (!next || attempt >= 6) throw error;
       state.mode = next;
     }
   }
+}
+
+/** A card with its image elements, and the images its Markdown shows, taken out. */
+function withoutImages(card: Card): Card {
+  const strip = (value: unknown): unknown => {
+    if (typeof value === 'string') return value.replace(/!\[[^\]]*\]\(img_[^)\s]*\)/g, '');
+    if (Array.isArray(value)) return value.filter(item => (item as { tag?: unknown } | null)?.tag !== 'img').map(strip);
+    return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, strip(item)])) : value;
+  };
+  return strip(card) as Card;
 }
 
 // ── Persisted state ──
@@ -153,6 +173,7 @@ const OUTCOME: Record<TurnView['status'], CotOutcome> = {
 class FeishuTurnSurface implements TurnSurface {
   private view: TurnView;
   private mode: AnswerMode;
+  private cotClosing?: Promise<void>;
   private messageId?: string;
   private extra: string[] = [];
   private sentLength = 0;
@@ -183,6 +204,24 @@ class FeishuTurnSurface implements TurnSurface {
 
   private get budget(): PatchBudget { return this.deps.budget ?? sharedBudget; }
 
+  private closeCot(view: TurnView, outcome: CotOutcome, error?: string): Promise<void> | undefined {
+    if (!this.cot) return undefined;
+    if (!this.cotClosing) {
+      try { this.cot.sync(view.steps, true); } catch (err) { this.deps.log.warn('feishu process sync failed', { error: String(err) }); }
+      this.cotClosing = this.cot.finish(outcome, error).catch(err => this.deps.log.warn('feishu process close failed', { error: String(err) }));
+    }
+    return this.cotClosing;
+  }
+
+  private async waitCotClose(limitMs = COT_CLOSE_WAIT_MS): Promise<void> {
+    if (!this.cotClosing) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.cotClosing,
+      new Promise<void>(resolve => { timer = setTimeout(resolve, limitMs); timer.unref?.(); }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+  }
+
   state(): SurfaceState {
     const data: SurfaceData = {
       v: 1, sessionId: this.view.sessionId, runId: this.view.runId, chatId: this.chatId,
@@ -199,13 +238,18 @@ class FeishuTurnSurface implements TurnSurface {
   update(view: TurnView): void {
     if (this.finishing || this.done) return;
     this.view = view;
-    try { this.cot?.sync(view.steps); } catch (error) { this.deps.log.warn('feishu process sync failed', { error: String(error) }); }
+    if (this.cot && !this.cotClosing) {
+      try { this.cot.sync(view.steps); } catch (error) { this.deps.log.warn('feishu process sync failed', { error: String(error) }); }
+      // Close COT early only when visible answer text starts and no tool or subagent is still running.
+      const busy = view.steps.some(step => step.state === 'running') || Boolean(view.subagents?.some(sub => sub.state === 'running'));
+      if (view.answer.trim() && !busy) void this.closeCot(view, 'done');
+    }
     this.schedule();
   }
 
-  /** The card is created with the first answer text (or at once for a turn started elsewhere). */
+  /** With COT active, wait for real answer text (except turns started elsewhere); without COT, open the card immediately for status/stop controls. */
   async start(): Promise<void> {
-    if (this.view.source === 'other-client') await this.runExclusive(() => this.createCard());
+    if (this.view.source === 'other-client' || !this.cot) await this.runExclusive(() => this.createCard());
     this.update(this.view);
   }
 
@@ -214,7 +258,7 @@ class FeishuTurnSurface implements TurnSurface {
     if (this.working || this.finishing || this.failures >= MAX_STREAM_FAILURES) return;
     const length = this.view.answer.length;
     if (!this.messageId) {
-      if (!this.view.answer.trim() && this.view.source !== 'other-client') return;
+      if (!this.view.answer.trim() && this.view.source !== 'other-client' && this.cot) return;
       this.timer = setTimeout(() => void this.runExclusive(() => this.createCard()), 0);
       return;
     }
@@ -247,6 +291,7 @@ class FeishuTurnSurface implements TurnSurface {
 
   private async createCard(): Promise<void> {
     if (this.messageId) return;
+    if (this.cotClosing) await this.waitCotClose();
     const view = this.view;
     const state = { mode: this.mode };
     try {
@@ -289,9 +334,9 @@ class FeishuTurnSurface implements TurnSurface {
     this.view = view;
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
     await this.working?.catch(() => undefined);
-    // Final tool results, trailing thoughts and tools still open go out before the run ends.
-    try { this.cot?.sync(view.steps, true); } catch (error) { this.deps.log.warn('feishu process sync failed', { error: String(error) }); }
-    const closing = this.cot?.finish(OUTCOME[view.status], view.error).catch(error => this.deps.log.warn('feishu process close failed', { error: String(error) }));
+    // Give COT a short window to settle cleanly above the final answer card without letting a COT outage stall delivery.
+    const closing = this.closeCot(view, OUTCOME[view.status], view.error);
+    await this.waitCotClose();
     try {
       await this.renderFinal(view);
     } catch (error) {
@@ -319,31 +364,90 @@ class FeishuTurnSurface implements TurnSurface {
     return this.withRateLimitRetry(() => deliverCard(this.deps.api, this.chatId, this.target, card, uuid));
   }
 
+  /** One upload: retried only when rate limited, so a stalled uplink costs one timeout, not six. */
+  private async uploadOnce(work: () => Promise<string>): Promise<string> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await work();
+      } catch (error) {
+        if (!(error instanceof FeishuApiError) || !error.isRateLimit() || attempt >= 3) throw error;
+        await sleep(this.budget.rateLimited());
+      }
+    }
+  }
+
+  /** The answer's images by `image_key`, uploaded before the final card within one deadline; one that fails or is late stays out. */
+  private async uploadImages(files: TurnFile[]): Promise<Map<string, AnswerImage>> {
+    const keys = new Map<string, AnswerImage>();
+    const deadline = Date.now() + CHANNEL_SEND_BUDGET.imageWaitMs;
+    for (const file of files) {
+      if (file.kind !== 'image' || Date.now() >= deadline) continue;
+      try {
+        const data = await file.read();
+        const key = await this.uploadOnce(() => this.deps.api.uploadImage(data, file.name));
+        keys.set(file.ref, { key, ...(file.width && file.height ? { width: file.width, height: file.height } : {}) });
+      } catch (error) {
+        this.deps.log.warn('feishu answer image upload failed', { error: String(error) });
+      }
+    }
+    return keys;
+  }
+
+  /** The answer's other files, after its cards and in the same thread, in the order it names them. */
+  private async sendFiles(files: TurnFile[]): Promise<void> {
+    for (const file of files) {
+      if (file.kind !== 'file') continue;
+      try {
+        const data = await file.read();
+        const key = await this.uploadOnce(() => this.deps.api.uploadFile(data, file.name));
+        const uuid = randomUUID();
+        this.extra.push(await this.withRateLimitRetry(() => deliver(this.deps.api, this.chatId, this.target, 'file', { file_key: key }, uuid)));
+      } catch (error) {
+        this.deps.log.warn('feishu answer file failed', { error: String(error) });
+      }
+    }
+  }
+
   private async renderFinal(view: TurnView): Promise<void> {
+    const files = view.files ?? [];
+    const images = await this.uploadImages(files);
+    // A linked file follows the cards; its local path would be a dead link in them either way.
+    const media: AnswerMedia = { images, files: new Set(files.filter(file => file.kind === 'file').map(file => file.ref)) };
     const state = { mode: this.mode };
     let cards: Card[] = [];
     const build = (mode: AnswerMode): Card => {
       this.mode = mode;
-      cards = finalCards(view, mode);
+      cards = finalCards(view, mode, media);
       return cards[0]!;
+    };
+    // An image the card refuses is dropped, not the card: the rest goes out as text.
+    const recover = (error: FeishuApiError): boolean => {
+      if (!error.isInvalidImageKey() || !images.size) return false;
+      this.deps.log.warn('feishu card refused the answer images', { error: String(error) });
+      images.clear();
+      return true;
     };
     const first = this.messageId;
     const sendFirst = (card: Card): Promise<string> => first
       ? this.withRateLimitRetry(() => this.deps.api.patchCard(first, card)).then(() => first)
       : this.sendOnce(card);
     let placeholder = false;
-    const firstId = await sendDegrading(state, build, () => { placeholder = true; return placeholderCard(view); }, sendFirst);
+    const firstId = await sendDegrading(state, build, () => { placeholder = true; return placeholderCard(view); }, sendFirst, recover);
     this.messageId = firstId;
     this.sentLength = view.answer.length;
     // The first card is the original message; the rest follow it as replies. A placeholder has no rest.
     for (const card of placeholder ? [] : cards.slice(1)) {
       try {
-        this.extra.push(await this.sendOnce(card));
+        this.extra.push(await this.sendOnce(card).catch(error => {
+          if (!(error instanceof FeishuApiError) || !error.isInvalidImageKey()) throw error;
+          return this.sendOnce(withoutImages(card));
+        }));
       } catch (error) {
         this.deps.log.warn('feishu continuation card failed', { error: String(error) });
         break;
       }
     }
+    await this.sendFiles(files);
   }
 }
 
@@ -354,7 +458,7 @@ function parseData(state: SurfaceState): SurfaceData | undefined {
 
 export async function openTurnSurface(deps: SurfaceDeps, address: ChannelAddress, view: TurnView, anchor?: ReplyAnchor): Promise<TurnSurface> {
   const target = replyTarget(address, anchor);
-  // No process surface when the COT cannot be created: the turn still gets its answer card.
+  // Open the COT right away so the user sees ONE live process card from t=0; the answer card waits until answer text arrives or finish().
   const cot = view.card.process ? await CotRun.open(deps.api, { chatId: address.chatId, ...(target ? { originMessageId: target } : {}) }, view.runId, view.sessionId) : undefined;
   if (view.card.process && !cot) deps.log.warn('feishu process message unavailable for this turn', { chatId: address.chatId });
   const surface = new FeishuTurnSurface(deps, address.chatId, target, cot, view);

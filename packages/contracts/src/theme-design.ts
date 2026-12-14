@@ -26,7 +26,7 @@ export const THEME_MOTION_BOUNDS = {
   short: [0, 2000], medium: [0, 2000], long: [0, 2000], exit: [0, 2000], pageEnter: [0, 2000], pageExit: [0, 2000],
   settleDamping: [0.5, 2], settleStiffness: [50, 5000], spatialDamping: [0.5, 2], spatialStiffness: [50, 5000], effectsStiffness: [50, 5000],
   coveredPageShift: [0, 1], coveredPageDim: [0, 1], pressOpacity: [0.1, 1], disabledOpacity: [0, 1],
-  floatingShadowOpacity: [0, 1], popScale: [0, 1], sharedAxisFraction: [0, 1],
+  floatingShadowOpacity: [0, 1], floatingShadowDarkOpacity: [0, 1], popScale: [0, 1], sharedAxisFraction: [0, 1],
 } as const;
 export const THEME_DESIGN_COLOR_ROLES = [
   'page', 'groupedPage', 'card', 'floating', 'press', 'selected', 'selectedContent', 'disabledContent', 'focus', 'hairline',

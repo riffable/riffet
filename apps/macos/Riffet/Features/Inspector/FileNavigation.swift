@@ -131,7 +131,7 @@ struct RecentFilesStrip: View {
                         symbol: FileSymbols.symbol(name), selected: file == active,
                         open: { open(file) }, close: { close(file) }
                     )
-                    .help(file)
+                    .tip(file)
                 }
             }
             .padding(.horizontal, Space.sm)
@@ -187,7 +187,6 @@ struct CodeUsagesPage: View {
             DetailHeader(title: usages.word, subtitle: usages.locations.isEmpty ? nil : "\(usages.locations.count)", back: back) {
                 if usages.searching { Spinner(size: .mini) }
             }
-            PanelRule()
             if usages.locations.isEmpty, !usages.searching {
                 Text(usages.failed ? "查找用法失败" : "没有找到用法")
                     .font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
@@ -208,6 +207,7 @@ struct CodeUsagesPage: View {
                     }
                     .padding(Space.xs + 2)
                 }
+                .scrollTopFade()
             }
         }
     }

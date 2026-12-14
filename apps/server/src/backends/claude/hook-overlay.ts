@@ -8,7 +8,7 @@ import { modelSourceOf } from '../shared/model-source.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, RiffetMcpServerSpec } from '../types.js';
 import type { ClaudeHookBridge } from './hook-bridge.js';
 import { shellQuote, readStatusLineForward, readOwnerConnection, configDirOf, gatewayBearer, apiKeyHelper, providerEnv } from './launch.js';
-import { selectedFast, gatewayContextEnv } from './models.js';
+import { selectedFast } from './models.js';
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const hookScriptPath = resolve(moduleDir, 'hook-cli.mjs');
@@ -31,6 +31,14 @@ const HOOK_TIMEOUT_MS = 10 * 60_000;
 const STANDING_TRANSCRIPT_DAYS = 3650;
 /** Skills of the CLI's built-in plugins, which `disableBundledSkills` does not cover (verified on 2.1.322). */
 const STANDING_OFF_SKILLS = ['plugin-authoring'];
+/**
+ * Off in every launch. `auto-mode-setup` is the auto-mode environment wizard: in auto mode the CLI offers it
+ * after a turn as a terminal dialog, then reads this machine's shell history and other repositories and writes
+ * the reader's global `autoMode.environment`. Conversations outside a project start in a fresh directory each
+ * time, so the offer comes back and each run records a throwaway directory. In 2.1.332 this override both
+ * withholds the offer and refuses the command.
+ */
+const LAUNCH_OFF_SKILLS = ['auto-mode-setup'];
 
 function interactionHookTimeoutMs(): number {
   const override = Number(process.env.RIFFET_CLAUDE_INTERACTION_HOOK_TIMEOUT_MS);
@@ -80,7 +88,7 @@ export class ClaudeHookOverlay {
     this.unregisterHooks = this.deps.bridge.register(this.deps.nativeSessionId, this.deps.onHook, [this.deps.session().id, ...ids]);
   }
 
-  async ensureHookServer(model: string | undefined): Promise<void> {
+  async ensureHookServer(model: string | undefined, maxTokens?: number): Promise<void> {
     const draft = this.deps.draft;
     if (draft) {
       const bridge = await this.deps.bridge.start();
@@ -115,7 +123,7 @@ export class ClaudeHookOverlay {
     const helper = apiKeyHelper(this.deps.profile());
     const provider = {
       ...providerEnv(this.deps.profile()),
-      ...await gatewayContextEnv(this.deps.profile(), model),
+      ...(maxTokens !== undefined ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(maxTokens) } : {}),
       // Anthropic documents this for bearer-only gateways, whose account availability probe cannot
       // authenticate. Native model/managed-policy gates and the upstream request still decide Fast.
       ...(gateway && fastMode === true ? { CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK: '1' } : {}),
@@ -139,12 +147,12 @@ export class ClaudeHookOverlay {
     // A standing conversation's skills are the ones in its directory. The CLI's own (code review, plugin authoring…)
     // are for coding work: `disableBundledSkills` drops them, and `plugin-authoring`, which comes with a built-in
     // plugin that switch leaves in place, is turned off by name.
-    const offSkills = [...extensionsOffNames(extensionsOff, 'skill'), ...(standing ? STANDING_OFF_SKILLS : [])];
+    const offSkills = [...LAUNCH_OFF_SKILLS, ...extensionsOffNames(extensionsOff, 'skill'), ...(standing ? STANDING_OFF_SKILLS : [])];
     const offMcp = extensionsOffNames(extensionsOff, 'mcp');
     const overlay = {
       ...owner.settings,
       ...(Object.keys(provider).length || owner.env ? { env: { ...owner.env, ...provider } } : {}),
-      ...(offSkills.length ? { skillOverrides: Object.fromEntries(offSkills.map(name => [name, 'off'])) } : {}),
+      skillOverrides: Object.fromEntries(offSkills.map(name => [name, 'off'])),
       ...(standing ? { disableBundledSkills: true } : {}),
       ...(offMcp.length ? { deniedMcpServers: offMcp.map(serverName => ({ serverName })) } : {}),
       // The workbench's own tools act only on this conversation; asking before each would make a

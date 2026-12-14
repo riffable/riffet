@@ -50,7 +50,7 @@ struct AppearancePackRows: View {
     private func row(_ title: String, current: String?, options: [(id: String, title: String)], select: @escaping (String) -> Void) -> some View {
         let shown = current.flatMap { id in options.contains { $0.id == id } ? id : nil } ?? AppearanceSelection.hostDefault
         return SettingsRow(title) {
-            Picker(title, selection: Binding(get: { shown }, set: select)) {
+            FormPicker(title, selection: Binding(get: { shown }, set: select)) {
                 Text("默认").tag(AppearanceSelection.hostDefault)
                 ForEach(options, id: \.id) { Text($0.title).tag($0.id) }
             }

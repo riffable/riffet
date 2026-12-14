@@ -2,7 +2,6 @@ package riffet.ui.state
 
 import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeBackendId
-import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeInteractionTransport
 import riffet.contracts.NativeStatus
@@ -10,6 +9,7 @@ import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Run
 import riffet.contracts.Session
 import riffet.contracts.SessionState
+import riffet.core.isInFlight
 import riffet.i18n.L10n
 
 /** Why the open conversation is not connected, as `connectionNoticeState` in `nativeHistoryLoad.ts` names it. */
@@ -46,9 +46,8 @@ fun supportsNativeTerminal(capabilities: NativeBackendCapabilities?, backend: Na
     } ?: (backend == NativeBackendId.CURSOR)
 
 /**
- * Whether the conversation is live. One that lives in its terminal ([requiresLiveTerminal]) is live, and takes a
- * message, only while it has a terminal that has not gone offline, as on web; starting and reconnecting still
- * take messages, which the server queues until the terminal is ready.
+ * Whether the conversation's runtime is currently live. Controls terminal and optional resume
+ * affordances — durable message sends auto-resume offline/hibernated runtimes on the server, as on web.
  */
 fun nativeConversationLive(session: Session, status: NativeStatus?, requiresLiveTerminal: Boolean): Boolean {
     val live = if (status != null) status.phase != NativeStatusPhase.OFFLINE else session.state.active
@@ -74,7 +73,7 @@ fun conversationStatus(
     val live = nativeConversationLive(session, status, requiresLiveTerminal)
     val archived = session.archivedAt != null
     val syncing = !archived && (status == null || connection == RiffetConnectionState.Connecting || connection == RiffetConnectionState.Idle)
-    val preparing = runs.any { it.native?.delivery in PREPARING_DELIVERIES }
+    val preparing = runs.any { it.isInFlight() }
     val starting = reopening || phase == NativeStatusPhase.STARTING ||
         (!live && session.state == SessionState.STARTING) || (!live && preparing)
     val recognizedInteraction = interaction?.actions?.isNotEmpty() == true
@@ -119,11 +118,3 @@ fun conversationStatus(
         badge = badge,
     )
 }
-
-/** A run the server accepted but has not handed to the CLI yet. */
-private val PREPARING_DELIVERIES = setOf(
-    NativeDeliveryState.QUEUED,
-    NativeDeliveryState.PREPARING,
-    NativeDeliveryState.DISPATCHING,
-    NativeDeliveryState.INPUT_SENT,
-)

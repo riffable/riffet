@@ -1,12 +1,14 @@
 import { AGENT_CALL_BUDGET, SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { captureTranscriptFile, transcriptChunks } from '../shared/transcript-file.js';
-import { resolve } from 'node:path';
+import { captureTranscriptFile, inheritedBytes, transcriptChunks } from '../shared/transcript-file.js';
 import { rm } from 'node:fs/promises';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { contextTranscriptRows, projectTranscript, type Projection } from '../shared/context-transcript.js';
+import { NATIVE_MODEL_API_PROTOCOLS } from '../../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeInteraction,
-  NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Session,
+  NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
+import { hasCompletedLaterRun } from '../input-release.js';
 import { AppError } from '../../errors.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 import type { UsageEntry, UsageTranscript } from '../../stats/types.js';
@@ -14,7 +16,7 @@ import type { CliVersionRange } from '../shared/cli-version.js';
 import type {
   NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost,
   NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage,
-  NativeDriverExternal, NativeShareReadOptions, NativeShareTranscript,
+  NativeDriverExternal, NativeFork, NativeShareReadOptions, NativeShareTranscript,
   NativeDriverStored,
 } from '../types.js';
 import { PiExternalSessions, collectOwnPiPanePids } from './external.js';
@@ -61,10 +63,12 @@ export const PI_TRAITS: NativeBackendTraits = {
   resumesByNativeId: true,
   riffetTools: true,
   mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
+  rereadsProfile: true,
+  profileSettings: { modelInputModalities: true, modelContextWindows: true, apiProtocols: NATIVE_MODEL_API_PROTOCOLS },
 };
 
 /** The Pi release range supported by this adapter. */
-export const PI_CLI_VERSIONS: CliVersionRange = { minimum: PI_MINIMUM_VERSION, testedThrough: '1.8.0' };
+export const PI_CLI_VERSIONS: CliVersionRange = { minimum: PI_MINIMUM_VERSION, testedThrough: '1.10.0' };
 
 const PI_USAGE_TOTALS = {
   input: true, output: true, cacheRead: true, cacheWrite: true, totalTokens: true,
@@ -127,7 +131,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
 
   profiles(_host: NativeBackendHost): NativeBackendProfileConfig[] { return [defaultProfile()]; }
 
-  continuationKey(profile: NativeBackendProfileConfig): string { return resolve(piProfileAgentDir(profile)); }
+  continuationKey(profile: NativeBackendProfileConfig): string { return canonicalPathSync(piProfileAgentDir(profile)); }
 
   capabilities(_host: NativeBackendHost, _profile: NativeBackendProfileConfig): NativeBackendCapabilities {
     return {
@@ -146,6 +150,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
       supportsTerminal: true,
       supportsPrewarm: false,
       supportsSessionReferences: true,
+      slashPolicy: { unknown: 'reject', result: 'conversation' },
       slashCommands: [],
       inlineSkills: false,
     };
@@ -219,8 +224,20 @@ export class PiBackendAdapter implements NativeBackendDriver {
     });
   }
 
-  async interrupt(host: NativeBackendHost, session: Session, _profile?: NativeBackendProfileConfig, options?: { beforeWrite?: () => void }): Promise<void> {
-    await getPiRuntime(host, this.stateDir).interrupt(session, options?.beforeWrite);
+  requestInterrupt(host: NativeBackendHost, session: Session): void {
+    getPiRuntime(host, this.stateDir).requestInterrupt(session.id);
+  }
+
+  async canReleaseInput(host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return getPiRuntime(host, this.stateDir).canReleaseInput(session, run);
+  }
+
+  async canReleaseAfterLaterTurn(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return await this.canReleaseInput(host, session, profile, run) && hasCompletedLaterRun(host, session, run);
+  }
+
+  async interrupt(host: NativeBackendHost, session: Session, _profile?: NativeBackendProfileConfig, options?: { beforeWrite?: () => void; onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void }): Promise<void> {
+    await getPiRuntime(host, this.stateDir).interrupt(session, options?.beforeWrite, options?.onAccepted);
   }
 
   async respond(host: NativeBackendHost): Promise<NativeInteractionResult> {
@@ -311,9 +328,10 @@ export class PiBackendAdapter implements NativeBackendDriver {
     const file = await findPiTranscript(session.nativeSessionId, cwd, typeof profile.config.configDir === 'string' ? profile.config.configDir : undefined, options.signal);
     options.signal?.throwIfAborted();
     if (!file) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The pi conversation history file does not exist', 409);
-    const transcript = await readPiTranscript(file, session.nativeSessionId, { share: true, messagesOnly: options.messagesOnly, signal: options.signal });
+    const inherited = inheritedBytes(session, session.nativeSessionId);
+    const transcript = await readPiTranscript(file, session.nativeSessionId, { share: true, messagesOnly: options.messagesOnly, signal: options.signal, ...(inherited ? { inheritedBytes: inherited } : {}) });
     options.signal?.throwIfAborted();
-    if (transcript.chain[0]?.parentId) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The pi conversation history is missing a parent message', 409);
+    if (!inherited && transcript.chain[0]?.parentId) throw new AppError('SHARE_HISTORY_UNAVAILABLE', 'The pi conversation history is missing a parent message', 409);
     const events = projectPiChain(transcript, { sessionId: session.id, unbounded: true }, entryId => {
       const runId = host.findRunIdByNativeMessage(session.id, `msg:${entryId}`);
       return runId ? { runId } : undefined;
@@ -333,7 +351,9 @@ export class PiBackendAdapter implements NativeBackendDriver {
     if (generation === known) return undefined;
     const rows: Record<string, unknown>[] = [];
     let bytes = 0;
-    for await (const result of projectTranscript(transcriptChunks(file, { stamp, signal, allowAppend: true }), PI_USAGE_PROJECTION)) {
+    // A fork's copy of its source is the source's usage, counted there.
+    const start = inheritedBytes(session, session.nativeSessionId, stamp.size);
+    for await (const result of projectTranscript(transcriptChunks(file, { stamp, start, signal, allowAppend: true }), PI_USAGE_PROJECTION)) {
       bytes += result.bytes;
       if (result.overflow || bytes > SERVER_BUDGET.backgroundReadBytes || rows.length >= SERVER_BUDGET.transcriptIndexEntries) {
         throw new AppError('NATIVE_HISTORY_TOO_LARGE', 'The pi usage index exceeds its budget', 413);
@@ -368,6 +388,11 @@ export class PiBackendAdapter implements NativeBackendDriver {
 
   interaction(): NativeInteraction | undefined { return undefined; }
 
+  configWait(session: Session, host?: NativeBackendHost) {
+    if (!session.configPending || !host) return undefined;
+    return getPiRuntime(host, this.stateDir).configWait(session);
+  }
+
   status(host: NativeBackendHost, session: Session): NativeStatus {
     return getPiRuntime(host, this.stateDir).status(session);
   }
@@ -386,7 +411,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
     targetProject: Project,
     profile: NativeBackendProfileConfig,
     options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string },
-  ): Promise<{ nativeSessionId: string; cleanup?: () => Promise<void> } | undefined> {
+  ): Promise<NativeFork | undefined> {
     if (!source.nativeSessionId) return undefined;
     if (options.upToRunId && !options.upToNativeTurnId && !options.upToNativeMessageId) return undefined;
     const sourceProject = host.getProject(source.projectId);
@@ -396,7 +421,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
       ...(options.upToNativeTurnId ? { upToNativeTurnId: options.upToNativeTurnId } : {}),
       ...(options.upToNativeMessageId ? { upToNativeMessageId: options.upToNativeMessageId } : {}),
     });
-    return forked ? { nativeSessionId: forked.nativeSessionId, cleanup: () => rm(forked.path, { force: true }).catch(() => undefined) } : undefined;
+    return forked ? { nativeSessionId: forked.nativeSessionId, inheritedBytes: forked.bytes, cleanup: () => rm(forked.path, { force: true }).catch(() => undefined) } : undefined;
   }
 
   quiesce(host: NativeBackendHost): void { quiescePiRuntime(host); }

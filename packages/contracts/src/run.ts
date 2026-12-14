@@ -1,5 +1,7 @@
 import type { NativeBackendId } from './agent-ids.js';
 import type { CapturedSessionReference, Session, SessionReferenceInput } from './session.js';
+import type { RunLifecycle } from './run-lifecycle.js';
+import type { RunStanding } from './run-standing.js';
 import type { TextRef } from './settings.js';
 
 export interface NativeRunInput {
@@ -31,6 +33,8 @@ export interface NativeStopRequest {
   requestId: string; nativeSessionId: string; turnId?: string;
   terminalId?: string; terminalEpoch?: number;
 }
+/** A Stop for a submitted main message whose provider turn may not yet be known. */
+export interface NativeRunStopRequest { requestId: string; commandId: string; }
 export interface NativeRunRecovery { run: Run; canContinue: boolean; queuedRunIds: string[]; }
 /** Config values keep the selected backend's own vocabulary and semantics. */
 export interface NativeRunConfig { model?: string; mode: string; approval?: string; }
@@ -81,6 +85,8 @@ export interface NativeRunDetails {
   renderedText?: string;
   /** Driver-written, secret-free native entry boundary captured before the input was sent. */
   nativeInputBoundary?: string;
+  /** The driver may still consume this steer after its target ends. Hold until a receipt or release proof. */
+  inputReleaseProofRequired?: true;
   /** Releases only the old uncertain-input fence, never current provider activity. */
   queueReleasedAt?: string;
   /** Technical cause retained separately from the user-facing status. */
@@ -98,6 +104,10 @@ export interface NativeRunDetails {
    * missing one. Absent means "this turn was not measured", never "zero".
    */
   metrics?: RunMetrics;
+  /** The lifecycle the run machine last gave this run (docs/TURN-LIFECYCLE.md §12). Absent on a run written before the machine, and on one read from an older server. */
+  lifecycle?: RunLifecycle;
+  /** What clients show for this run, computed by the server from its lifecycle. Always set by a server that has it; never inferred by a client. */
+  standing?: RunStanding;
 }
 
 /** Where a token count came from. An estimate is always labelled as one in the UI. */
@@ -145,7 +155,7 @@ export interface OutputRate {
   /** Absent when the window has no token samples. */
   tokens?: MetricsTokenSource | 'mixed';
 }
-export type NativeSessionInput = Pick<Session, 'projectId'> & Partial<Pick<Session, 'title' | 'tags' | 'model' | 'mode' | 'approval' | 'backendId' | 'backendProfileId' | 'nativeSessionId' | 'cursorSessionId' | 'resumePicker' | 'origin' | 'terminalAppearance' | 'toolGroups' | 'extensionsOff' | 'workItemId' | 'agentMemberId'>>;
+export type NativeSessionInput = Pick<Session, 'projectId'> & Partial<Pick<Session, 'title' | 'tags' | 'model' | 'mode' | 'approval' | 'backendId' | 'backendProfileId' | 'nativeSessionId' | 'inheritedHistory' | 'cursorSessionId' | 'resumePicker' | 'origin' | 'listed' | 'terminalAppearance' | 'toolGroups' | 'extensionsOff' | 'workItemId' | 'agentMemberId'>>;
 export interface Run {
   id: string; sessionId: string; commandId: string; prompt: string;
   state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';

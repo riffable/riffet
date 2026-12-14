@@ -229,6 +229,13 @@ enum RowSource {
     case bottom
 }
 
+/// The existing turn identity can come from a Run or directly from the provider.
+func turnMatchesStopTarget(_ turnKey: String, target: SessionBlockageTarget?) -> Bool {
+    guard let target else { return false }
+    if let runId = target.runId, !runId.isEmpty, runIdFromTurnKey(turnKey: turnKey) == runId { return true }
+    return target.nativeTurnId.map { !$0.isEmpty && $0 == turnKey } ?? false
+}
+
 /// Turns one row into positioned fragments at one width. Pure apart from the caches it reads
 /// (formula snapshots, image sizes, code colours), so it runs on the layout queue; what it had to
 /// do without is returned in `RowLayout.pending`.
@@ -242,6 +249,10 @@ struct RowBuilder {
     let stale: Bool
     let suppressesHeldFooter: Bool
     let supportsRecovery: Bool
+    let blockageNoticeRunId: String?
+    let messageCheckRunId: String?
+    let messageCheckLabel: String?
+    let unconfirmedStopTarget: SessionBlockageTarget?
 
     private var text: TranscriptText
     private var fragments: [Fragment] = []
@@ -249,6 +260,17 @@ struct RowBuilder {
     private var chapters: [RowLayout.Chapter] = []
     private var answerBody: CGRect?
     private var collectsChapters = false
+    /// Lists entered on the block path, so a nested one draws hollow bullets.
+    private var listDepth = 0
+
+    /// The shared label's word in the reader's language, as the web's 已处理 / 已停止; the elapsed time
+    /// after it stays as given. Tool verbs (Run, Read, Fetch) stay English on every client.
+    static func localizedProcess(_ label: String) -> String {
+        for (word, local) in [("Processed", String(localized: "已处理")), ("Stopped", String(localized: "已停止"))] where label.hasPrefix(word) {
+            return local + label.dropFirst(word.count)
+        }
+        return label
+    }
     private var pending: Set<String> = []
     private var ticking = false
     private var codeIndex = 0
@@ -259,7 +281,7 @@ struct RowBuilder {
     private var growing = false
     private var markdownDepth = 0
 
-    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false) {
+    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil) {
         self.style = style
         self.width = width
         self.ui = ui
@@ -268,6 +290,10 @@ struct RowBuilder {
         self.stale = stale
         self.suppressesHeldFooter = suppressesHeldFooter
         self.supportsRecovery = supportsRecovery
+        self.blockageNoticeRunId = blockageNoticeRunId
+        self.messageCheckRunId = messageCheckRunId
+        self.messageCheckLabel = messageCheckLabel
+        self.unconfirmedStopTarget = unconfirmedStopTarget
         text = TranscriptText(style: style)
     }
 
@@ -393,7 +419,7 @@ struct RowBuilder {
             case let .single(single):
                 live = single.footer == .held
                 collectsChapters = single.item is TimelineItemAssistant
-                height = singleItem(single.item, footer: single.footer, answerText: single.answerText, runId: runIdFromTurnKey(turnKey: single.turnKey), speed: speed, stopped: single.stopped, settled: single.settled, x: x, y: top, width: w)
+                height = singleItem(single.item, footer: single.footer, answerText: single.answerText, runId: runIdFromTurnKey(turnKey: single.turnKey), speed: speed, stopped: single.stopped && !turnMatchesStopTarget(single.turnKey, target: unconfirmedStopTarget), settled: single.settled, x: x, y: top, width: w)
                 if let user = single.item as? TimelineItemUser { message = user.text }
                 if let assistant = single.item as? TimelineItemAssistant { message = assistant.text }
                 if single.settled, let answer = single.answerText { message = answer }
@@ -489,7 +515,7 @@ struct RowBuilder {
             cursor += flow(items, right: x + width, width: limit, y: cursor, spacing: 6) + 6
         }
         if !item.text.isEmpty {
-            let body = text.plain(item.text, size: 14, color: style.color(\.fg), lineHeight: 22, linkify: true)
+            let body = text.plain(item.text, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true)
             let layout = TextLayout(body, width: limit - 28)
             let bubble = CGSize(width: layout.size.width + 28, height: layout.size.height + 20)
             let origin = CGPoint(x: x + width - bubble.width, y: cursor)
@@ -536,18 +562,22 @@ struct RowBuilder {
         }
         // Status, its actions, time and copy share one line at the message's trailing edge; what
         // does not fit wraps leftwards beneath, and an opened error reads under the line.
-        var footerStatus = userStatus(item, stopShown: stopShown, hasTurnOutput: hasTurnOutput)
+        let noticeOwnsRecovery = item.run.map { $0.id == blockageNoticeRunId && SendPhaseKt.messageRecovery(run: $0).needsCheck } ?? false
+        var footerStatus = noticeOwnsRecovery ? nil : userStatus(item, stopShown: stopShown, hasTurnOutput: hasTurnOutput)
+        if item.run?.id == messageCheckRunId, let messageCheckLabel {
+            footerStatus = (messageCheckLabel, style.color(\.warning))
+        }
         var actions: [(CGSize, Fragment.Kind)] = []
         var error: (id: String, text: String)?
         let metaFont = style.font(11)
-        if let run = item.run, !item.failureShown, let details = TimelineFormatKt.deliveryErrorDetails(run: run) {
+        if !noticeOwnsRecovery, let run = item.run, !item.failureShown, let details = TimelineFormatKt.deliveryErrorDetails(run: run) {
             let id = "delivery-error:\(item.key)"
             let title = footerStatus?.0 ?? String(localized: "发送失败")
             let spec = DisclosureSpec(
-                icon: .symbol("exclamationmark.circle", size: 11, color: style.color(run.native?.delivery == .failed ? \.danger : \.warning)),
+                icon: .symbol("exclamationmark.circle", size: 11, color: style.color(run.isFailedRun() ? \.danger : \.warning)),
                 title: title,
                 titleFont: metaFont,
-                danger: run.native?.delivery == .failed,
+                danger: run.isFailedRun(),
                 chevron: .always(open: ui.isOpen(id)),
                 action: .toggle(id)
             )
@@ -556,13 +586,19 @@ struct RowBuilder {
             footerStatus = nil
             error = (id, details)
         }
-        if let run = item.run, supportsRecovery {
+        if !noticeOwnsRecovery, let run = item.run, supportsRecovery || run.id == messageCheckRunId {
             let recovery = SendPhaseKt.messageRecovery(run: run)
-            if recovery.needsCheck {
+            if recovery.needsCheck || run.id == messageCheckRunId {
                 var buttons = [ButtonSpec(title: String(localized: "检查状态"), action: .checkRun(run), loading: false, compact: true)]
-                if recovery.canRetry { buttons.append(ButtonSpec(title: String(localized: "重试发送"), action: .retryRun(run), loading: false, compact: true)) }
+                if recovery.canRetry, run.id != messageCheckRunId { buttons.append(ButtonSpec(title: String(localized: "重试发送"), action: .retryRun(run), loading: false, compact: true)) }
                 actions += buttons.map { (buttonSize($0), Fragment.Kind.button($0)) }
             }
+        }
+        if item.run?.id == messageCheckRunId, let status = footerStatus {
+            // With an action beside it, status joins the existing wrapping flow; the footer only reserves time/copy.
+            let label = TextLayout(text.plain(status.0, size: 11, color: status.1), width: width)
+            actions.insert((label.size, .text(label, selectable: true)), at: 0)
+            footerStatus = nil
         }
         let time = timelineItemTime(item: item)
         // A message another agent wrote names who: the main conversation, or another agent.
@@ -571,7 +607,7 @@ struct RowBuilder {
         case "peer": String(localized: "另一个 Agent")
         default: nil
         }
-        let footer = FooterSpec(status: footerStatus, time: time, copy: item.text, trailing: true, statusSymbol: item.run?.native?.intent == "steer" ? "arrow.turn.up.right" : nil, keepsShown: !actions.isEmpty || source != nil, source: source)
+        let footer = FooterSpec(status: footerStatus, time: time, copy: item.text, trailing: true, statusSymbol: item.run?.isSteer() == true ? "arrow.turn.up.right" : nil, keepsShown: !actions.isEmpty || source != nil, source: source)
         if actions.isEmpty {
             fragments.append(Fragment(frame: CGRect(x: x, y: cursor, width: width, height: 20), kind: .footer(footer)))
             cursor += 20
@@ -603,13 +639,12 @@ struct RowBuilder {
             default: return nil
             }
         }
-        let label = nativeDeliveryLabel(run, stopShown: stopShown, hasTurnOutput: hasTurnOutput)
+        let stopUnconfirmed = unconfirmedStopTarget?.runId.map { !$0.isEmpty && $0 == run.id } ?? false
+        let label = nativeDeliveryLabel(run, stopShown: stopShown && !stopUnconfirmed, hasTurnOutput: hasTurnOutput)
         guard !label.isEmpty else { return nil }
-        switch run.native?.delivery {
-        case .failed: return (label, style.color(\.danger))
-        case .uncertain: return (label, style.color(\.warning))
-        default: return (label, style.color(\.fg3))
-        }
+        if run.isFailedRun() { return (label, style.color(\.danger)) }
+        if run.isUncertainRun() { return (label, style.color(\.warning)) }
+        return (label, style.color(\.fg3))
     }
 
     private mutating func assistantMessage(_ item: TimelineItemAssistant, footer: TurnFooter, runId: String? = nil, speed: SpeedTag?, stopped: Bool = false, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
@@ -648,9 +683,19 @@ struct RowBuilder {
         let running = row.running
         // The header names the process without its clock: the working line under the turn already
         // counts the time, and one turn shows one running state.
+        let headerTitle: String
+        if row.stopped, turnMatchesStopTarget(row.turnKey, target: unconfirmedStopTarget) {
+            // The elapsed metadata stays; the stop outcome is still owned by the blockage.
+            if let start = row.startedAt.flatMap(ServerTime.date) {
+                let end = row.endedAt.flatMap(ServerTime.date) ?? Date()
+                headerTitle = formatElapsed(seconds: max(0, Int64(end.timeIntervalSince(start))))
+            } else { headerTitle = String(localized: "思考过程") }
+        } else {
+            headerTitle = running ? String(localized: "处理中") : Self.localizedProcess(processHeaderLabel(row: row, nowMillis: Int64(Date().timeIntervalSince1970 * 1000)))
+        }
         let header = DisclosureSpec(
             icon: .symbol("sparkles", size: 12, color: style.color(\.fg4)),
-            title: running ? "Working" : processHeaderLabel(row: row, nowMillis: Int64(Date().timeIntervalSince1970 * 1000)),
+            title: headerTitle,
             titleFont: style.figures(13),
             chevron: .always(open: open),
             action: .toggleProcess
@@ -983,7 +1028,7 @@ struct RowBuilder {
         let secondary = row.mergedSecondary ?? row.secondary
         let inline = toolMetaPieces(row, mergedCount: group.items.count, showDiffStats: group.showsDiffStats, added: group.added, removed: group.removed, files: group.files)
         let header = DisclosureSpec(
-            icon: .symbol(ToolSymbols.symbol(row.icon), size: 12, color: group.failed ? style.color(\.danger) : style.color(\.fg4)),
+            icon: group.running ? .spinner : .symbol(ToolSymbols.symbol(row.icon), size: 12, color: group.failed ? style.color(\.danger) : style.color(\.fg4)),
             title: row.verb,
             titleFont: style.mono(12, .medium),
             titleMinWidth: style.s(48),
@@ -1003,7 +1048,7 @@ struct RowBuilder {
                 cursor += 7
             }
             cursor += textBlock(text.plain("#\(index + 1)", size: 11, color: style.color(\.fg4), mono: true), x: x + lead, y: cursor, width: width - lead - tail, selectable: false) + 4
-            let pres = toolPresentation(item: sub, root: root, stale: true)
+            let pres = toolPresentation(item: sub, root: root, stale: false)
             cursor += toolDetails(pres, sessionId: sub.event.sessionId, x: x + lead, y: cursor, width: width - lead - tail)
         }
         return cursor + 8 - y
@@ -1041,7 +1086,10 @@ struct RowBuilder {
                 value.append(text.plain(answer.answers.isEmpty ? String(localized: "已跳过") : answer.answers.joined(separator: String(localized: "、")), size: 13, color: style.color(\.fg)))
                 cursor += textBlock(value, x: x, y: cursor, width: width)
             case let .diff(diff):
-                cursor += self.diff(path: diff.path, diff: diff.diff, before: diff.before, after: diff.after, x: x, y: cursor, width: width)
+                // A file that came with counts but no text says why there are no lines.
+                let note = diff.diff != nil ? nil : diff.binary ? String(localized: "二进制文件") : diff.file.counted != nil ? String(localized: "改动过大，未保留内容") : nil
+                let counted = diff.file.counted.map { (Int($0.added), Int($0.removed)) }
+                cursor += self.diff(path: diff.path, diff: diff.diff, before: diff.before, after: diff.after, note: note, counted: counted, x: x, y: cursor, width: width)
             case let .terminal(terminal):
                 cursor += textBlock(text.plain(String(localized: "终端输出 · \(terminal.terminalId)"), size: 12, color: style.color(\.fg4)), x: x, y: cursor, width: width, selectable: false)
             case let .text(output):
@@ -1386,9 +1434,19 @@ struct RowBuilder {
         for (segmentIndex, segment) in segments.enumerated() {
             switch segment {
             case let .blocks(parts):
+                var previous: MarkdownBlock?
                 for (partIndex, part) in parts.enumerated() {
-                    if !first { cursor += gap }
+                    // The prose path's spacing across the seam: a list under its sentence, what a heading names under the heading.
+                    let opening: MarkdownBlock? = switch part {
+                    case let .prose(run): run.blocks.first
+                    case let .block(block): block
+                    }
+                    if !first { cursor += opening.map { TranscriptText.gap(before: $0, after: previous, base: gap) } ?? gap }
                     first = false
+                    previous = switch part {
+                    case let .prose(run): run.blocks.last
+                    case let .block(block): block
+                    }
                     growing = enclosing && segmentIndex == segments.count - 1 && partIndex == parts.count - 1
                     cursor += self.part(part, x: x, y: cursor, width: width, muted: muted, quoted: false, gap: gap, size: bodySize, lineHeight: bodyLineHeight, color: bodyColor)
                 }
@@ -1441,16 +1499,22 @@ struct RowBuilder {
             // The same marker column as the prose path in `TranscriptText.list`, from the shared
             // tokens: a list that gains a code block must not change its geometry mid-document.
             var cursor = y
-            let markerWidth: CGFloat = ordered ? MarkdownStyle.orderedMarkerBox : MarkdownStyle.unorderedMarkerBox
-            let content = x + markerWidth + MarkdownStyle.markerTextGap
+            let content = x + MarkdownStyle.listContent
+            let nested = listDepth > 0
+            listDepth += 1
+            defer { listDepth -= 1 }
             for (index, item) in items.enumerated() {
                 if index > 0 { cursor += MarkdownStyle.listItemGap }
-                let marker = TextLayout(text.marker(ordered: ordered, number: start + index, checkbox: item.checkbox, size: size), width: markerWidth)
-                let markerX = ordered ? x + markerWidth - marker.size.width : x + (markerWidth - marker.size.width) / 2
-                fragments.append(Fragment(frame: CGRect(x: markerX, y: cursor + max(0, (style.s(lineHeight) - marker.size.height) / 2), width: marker.size.width, height: marker.size.height), kind: .text(marker, selectable: false)))
+                let marker = TextLayout(text.marker(ordered: ordered, number: start + index, checkbox: item.checkbox, size: size, nested: nested), width: MarkdownStyle.markerBox * 2)
+                let markerX = ordered ? x + MarkdownStyle.orderedMarkerRight - marker.size.width : x + MarkdownStyle.unorderedMarkerCentre - marker.size.width / 2
+                // Set in the body face, the marker's first line has the text's baseline when both
+                // start at the same top; centring it in the line put it 2–3pt low.
+                fragments.append(Fragment(frame: CGRect(x: markerX, y: cursor, width: marker.size.width, height: marker.size.height), kind: .text(marker, selectable: false)))
                 var inner = cursor
                 for (blockIndex, child) in item.blocks.enumerated() {
-                    if blockIndex > 0 { inner += MarkdownStyle.listBlockGap }
+                    if blockIndex > 0 {
+                        if case .list = child { inner += MarkdownStyle.listItemGap } else { inner += MarkdownStyle.listBlockGap }
+                    }
                     inner += self.block(child, x: content, y: inner, width: width - (content - x), muted: muted, quoted: quoted, size: size, lineHeight: lineHeight, color: color)
                 }
                 cursor = max(inner, cursor + marker.size.height)
@@ -1611,20 +1675,25 @@ struct RowBuilder {
         return value.attributedSubstring(from: NSRange(location: 0, length: max(0, location - 1)))
     }
 
-    private mutating func diff(path: String?, diff: LineDiff?, before: String, after: String, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+    private mutating func diff(path: String?, diff: LineDiff?, before: String, after: String, note: String? = nil, counted: (Int, Int)? = nil, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         let boxIndex = fragments.count
         fragments.append(Fragment(frame: .zero, kind: .box(BoxSpec(fill: style.color(\.bg), stroke: style.color(\.line), radius: min(8, style.radii.container)))))
         var cursor = y
         if let path {
             let first = diff?.lines.first { $0.type == .add || $0.type == .del }.flatMap { ($0.newNo ?? $0.oldNo)?.intValue }
-            fragments.append(Fragment(frame: CGRect(x: x + 1, y: cursor + 1, width: width - 2, height: 27), kind: .diffHeader(DiffHeaderSpec(path: path, line: first, added: Int(diff?.added ?? 0), removed: Int(diff?.removed ?? 0)))))
+            let added = diff.map { Int($0.added) } ?? counted?.0 ?? 0, removed = diff.map { Int($0.removed) } ?? counted?.1 ?? 0
+            fragments.append(Fragment(frame: CGRect(x: x + 1, y: cursor + 1, width: width - 2, height: 27), kind: .diffHeader(DiffHeaderSpec(path: path, line: first, added: added, removed: removed))))
             cursor += 28
         }
-        let lines = Self.diffLines(diff, before: before, after: after, limit: Self.codeLineLimit)
-        let spec = Self.diffSpec(lines, style: style)
-        let height = min(CGFloat(lines.count) * spec.lineHeight + 8, 420)
-        fragments.append(Fragment(frame: CGRect(x: x + 1, y: cursor, width: width - 2, height: height), kind: .diff(spec)))
-        cursor += height
+        // A change with no text and nothing to say about it (an empty file written, a rename) has no body.
+        let lines = note.map { [DiffLineSpec(kind: .gap, old: "", new: "", text: $0)] }
+            ?? (diff == nil && before.isEmpty && after.isEmpty ? [] : Self.diffLines(diff, before: before, after: after, limit: Self.codeLineLimit))
+        if !lines.isEmpty {
+            let spec = Self.diffSpec(lines, style: style)
+            let height = min(CGFloat(lines.count) * spec.lineHeight + 8, 420)
+            fragments.append(Fragment(frame: CGRect(x: x + 1, y: cursor, width: width - 2, height: height), kind: .diff(spec)))
+            cursor += height
+        }
         fragments[boxIndex].frame = CGRect(x: x, y: y, width: width, height: cursor - y)
         return cursor - y
     }

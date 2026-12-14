@@ -6,8 +6,8 @@ import { sessionToolImages } from '../timeline/tool-images.js';
  * Sync v3's ingest (docs/SYNC-V3.md, 写入契约): reading a conversation's transcript into its journal
  * lanes while someone needs it current. A followed session is pulled when it is opened (a turn typed
  * into the CLI itself produces no notification), whenever its source says the native data moved, and
- * on a backoff after a failed read; one read of a session runs at a time and wakes meanwhile fold into
- * one more. A session is let go `lingerMs` after its last holder leaves.
+ * on a backoff after a failed read. Writes to the main lane are serialized and wakes coalesce. A
+ * source may advance independently bound children outside the main queue. The last release arms linger.
  */
 
 export interface TranscriptIngestDeps {
@@ -28,6 +28,9 @@ interface Followed {
   /** A pull is waiting in `tail` and will read whatever arrives before it starts. */
   pullQueued: boolean;
   failures: number;
+  mainQueued?: Promise<void>;
+  pullActive?: boolean;
+  pullAgain?: boolean;
   /** The read the latest `follow` started; settles once it caught up or failed. */
   reading?: Promise<void>;
   /** Why the last read failed, until one succeeds. */
@@ -58,7 +61,7 @@ export class TranscriptIngest {
   }
 
   /** Use the same ledger as the timeline, including while a tail window serves the first import. */
-  activities(sessionId: string): Pick<JournalLaneWriter['activities'], 'get' | 'live'> | undefined {
+  activities(sessionId: string): Pick<JournalLaneWriter['activities'], 'get' | 'live' | 'list'> | undefined {
     const writer = this.writers.get(sessionId);
     return writer && (writer.scratch ?? writer).activities;
   }
@@ -98,6 +101,7 @@ export class TranscriptIngest {
       try { entry.unwatch?.(); } catch { /* the old source is let go either way */ }
       entry.unwatch = undefined;
       // A read in flight finishes on the old source, which reads nothing; the next one reads this.
+      entry.source.cancelBackground?.();
       entry.source = source;
       if (entry.holders && source.watch) {
         try { entry.unwatch = source.watch(this.writer(sessionId), () => this.wake(sessionId)); }
@@ -115,7 +119,29 @@ export class TranscriptIngest {
   /** Reads the session again soon; a no-op for a session nobody follows. */
   wake(sessionId: string): void {
     const entry = this.followed.get(sessionId);
-    if (entry) void this.pull(sessionId, entry);
+    if (!entry) return;
+    if (entry.source.pullMainTail && !entry.mainQueued) void this.pullMainTail(sessionId).catch(() => undefined);
+    void this.pull(sessionId, entry);
+  }
+
+  /** The foreground read is queued between bounded import steps. */
+  pullMainTail(sessionId: string): Promise<void> {
+    const entry = this.entry(sessionId);
+    if (!entry) return Promise.resolve();
+    if (!entry.source.pullMainTail) return this.drain(sessionId);
+    if (!entry.holders && !entry.linger) this.linger(sessionId, entry);
+    if (entry.mainQueued) return entry.mainQueued;
+    let failure: { error: unknown } | undefined;
+    const task = this.enqueue(sessionId, entry, async () => {
+      entry.mainQueued = undefined;
+      const writer = this.writer(sessionId);
+      this.bind(entry.source, writer);
+      await entry.source.pullMainTail?.(writer, entry.abort.signal);
+    }, error => { failure = { error }; }).then(() => {
+      if (failure) throw failure.error;
+    });
+    entry.mainQueued = task;
+    return task;
   }
 
   /**
@@ -127,7 +153,11 @@ export class TranscriptIngest {
     const entry = this.entry(sessionId);
     if (!entry) return Promise.resolve();
     if (!entry.holders && !entry.linger) this.linger(sessionId, entry);
-    return this.enqueue(sessionId, entry, () => entry.source.drain(this.writer(sessionId)));
+    return this.enqueue(sessionId, entry, () => {
+      const writer = this.writer(sessionId);
+      this.bind(entry.source, writer);
+      return entry.source.drain(writer);
+    });
   }
 
   /**
@@ -141,7 +171,11 @@ export class TranscriptIngest {
     if (!entry) return Promise.resolve(undefined);
     if (!entry.holders && !entry.linger) this.linger(sessionId, entry);
     let result: T | undefined;
-    return this.enqueue(sessionId, entry, async () => { result = await task(entry.source, this.writer(sessionId)); }).then(() => result);
+    return this.enqueue(sessionId, entry, async () => {
+      const writer = this.writer(sessionId);
+      this.bind(entry.source, writer);
+      result = await task(entry.source, writer);
+    }).then(() => result);
   }
 
   /**
@@ -150,11 +184,12 @@ export class TranscriptIngest {
    */
   endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string, error?: string): Promise<void> {
     return this.control(sessionId, async (source, w) => {
-      const target = (w.scratch ?? w) as JournalLaneWriter;
-      if (source.settleTurnEnd) {
-        if (await source.settleTurnEnd(w, { turnId, status, at, error }) || hasTurnEnded(this.deps.journal, target.key, turnId)) return;
-      }
-      await source.drain(w);
+      if (source.settleTurnEnd && await source.settleTurnEnd(w, { turnId, status, at, error })) return;
+      const serving = () => (w.scratch ?? w) as JournalLaneWriter;
+      if (hasTurnEnded(this.deps.journal, serving().key, turnId)) return;
+      if (source.pullMainTail) await source.pullMainTail(w);
+      else await source.drain(w);
+      const target = serving();
       if (!hasTurnEnded(this.deps.journal, target.key, turnId)) target.turnEnded(turnId, status, at, error);
     }).then(() => undefined);
   }
@@ -219,29 +254,66 @@ export class TranscriptIngest {
 
   /** One pull waits at most: a wake while one waits is read by it. */
   private pull(sessionId: string, entry: Followed): Promise<void> {
-    if (entry.pullQueued) return entry.tail;
+    if (entry.pullQueued) {
+      if (entry.pullActive) entry.pullAgain = true;
+      return entry.reading ?? entry.tail;
+    }
     entry.pullQueued = true;
     if (entry.retry) { clearTimeout(entry.retry); entry.retry = undefined; }
-    return this.enqueue(sessionId, entry, async () => {
-      entry.pullQueued = false;
-      const writer = this.writer(sessionId);
-      // A pull reads a bounded step; one that has not caught up goes on, a turn of the event loop later.
-      while (!entry.abort.signal.aborted && !(await pullLane(entry.source, writer, entry.abort.signal)).caughtUp) await new Promise(resolve => setImmediate(resolve));
-      if (!entry.abort.signal.aborted && writer.takeRebuilt()) {
-        for (const listener of [...this.rebuiltListeners]) { try { listener(sessionId); } catch (error) { this.report(sessionId, error); } }
-      }
-      entry.failures = 0;
-      entry.failure = undefined;
-    }, error => {
+    const failed = (error: unknown) => {
       entry.failure = error;
-      // A source that failed is read again after a while, as long as someone follows the session.
       const delay = RETRY_MS[Math.min(entry.failures, RETRY_MS.length - 1)]!;
       entry.failures += 1;
       if (!entry.abort.signal.aborted && entry.holders && !entry.retry) {
         entry.retry = setTimeout(() => { entry.retry = undefined; void this.pull(sessionId, entry); }, delay);
         entry.retry.unref();
       }
-    });
+    };
+    const step = async (): Promise<void> => {
+      let again = false;
+      const source = entry.source;
+      entry.pullAgain = false;
+      try {
+        if (source.preparePull) {
+          entry.pullActive = true;
+          // Directory and child metadata probes may scan large files. No writer is held during them.
+          await this.pullMainTail(sessionId);
+          if (!entry.abort.signal.aborted) await source.preparePull(this.writer(sessionId), entry.abort.signal);
+        }
+        await this.enqueue(sessionId, entry, async () => {
+          entry.pullActive = true;
+          if (source !== entry.source) { again = true; return; }
+          const writer = this.writer(sessionId);
+          this.bind(source, writer);
+          do {
+            again = !(await pullLane(source, writer, entry.abort.signal)).caughtUp;
+            if (again && !source.pullMainTail && !entry.abort.signal.aborted) await new Promise(resolve => setImmediate(resolve));
+          } while (again && !source.pullMainTail && !entry.abort.signal.aborted);
+          if (again) return;
+          if (!entry.abort.signal.aborted && writer.takeRebuilt()) {
+            for (const listener of [...this.rebuiltListeners]) { try { listener(sessionId); } catch (error) { this.report(sessionId, error); } }
+          }
+          entry.failures = 0;
+          entry.failure = undefined;
+        }, failed);
+      } catch (error) {
+        if (!entry.abort.signal.aborted) { failed(error); this.report(sessionId, error); }
+      } finally { entry.pullActive = false; }
+      if ((again || entry.pullAgain) && !entry.abort.signal.aborted && !entry.retry) {
+        await new Promise(resolve => setImmediate(resolve));
+        return step();
+      }
+      entry.pullQueued = false;
+    };
+    const reading = step();
+    entry.reading = reading;
+    return reading;
+  }
+
+  private bind(source: TranscriptSource, writer: JournalLaneWriter): void {
+    const identity = source.identity();
+    if (identity !== undefined && writer.identity !== identity) source.cancelBackground?.();
+    writer.bindIdentity(identity);
   }
 
   private enqueue(sessionId: string, entry: Followed, task: () => Promise<void>, failed?: (error: unknown) => void): Promise<void> {

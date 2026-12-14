@@ -8,6 +8,9 @@ import type {
 } from '@riffet/plugin-api';
 import type { ChildContributions, ChildDeviceFlow, HostToChild } from '../../../../packages/plugin-api/src/runtime/protocol.js';
 import { PLUGIN_QUERY_BUDGET, type ModelStatus, type NativeBackendUsage, type UsageWindow } from '@riffet/contracts';
+import { configuredGatewayUrl, matchesConfiguredGateway } from '../backends/shared/configured-gateway.js';
+import { gatewayRootUrl } from '../backends/shared/gateway-models.js';
+import { AppError } from '../errors.js';
 import { confined } from '../plugins/development.js';
 import { HostService } from './host-service.js';
 import { startPluginEgress, type PluginEgress } from './egress.js';
@@ -55,7 +58,7 @@ export interface RemoteOptions {
   granted: readonly string[];
   settings(): Readonly<Record<string, string>>;
   secrets(): Readonly<Record<string, string>>;
-  /** The configured and bound service ports, excluded from every outbound destination. */
+  /** Riffet’s configured and bound service ports, checked before connecting. */
   serverPorts?(): readonly number[];
   /** The process failed while this activation was the live one. */
   onFailure(generation: number, reason: string): void;
@@ -262,6 +265,17 @@ function commandResultFromChild(raw: unknown): PluginCommandResult {
   throw malformed('a command result');
 }
 
+function resolvedAddresses(value: ResolvedSource): string[] {
+  return [...Object.values(value.endpoints ?? {}).map(endpoint => endpoint?.baseUrl), value.claudeBaseUrl, value.codexBaseUrl]
+    .filter((address): address is string => address !== undefined);
+}
+
+interface PreparedSource {
+  value: ResolvedSource;
+  at: number;
+  sharedKey: boolean;
+}
+
 class RemoteModelSource implements ModelSourceProvider {
   readonly role?: 'source' | 'adapter';
   readonly id: string;
@@ -273,10 +287,13 @@ class RemoteModelSource implements ModelSourceProvider {
   readonly loginAction?: string;
   readonly hint?: { text: string; command?: string };
   readonly usage?: ModelSourceProvider['usage'];
-  private readonly resolved = new Map<string, { value: ResolvedSource; at: number }>();
-  private readonly preparing = new Map<string, Promise<void>>();
+  private readonly resolved = new Map<string, PreparedSource>();
+  private readonly preparing = new Map<string, Promise<PreparedSource>>();
 
-  constructor(description: ChildContributions['modelSources'][number], private readonly call: Call, private readonly addresses: SourceAddresses, private readonly service: HostService) {
+  constructor(
+    description: ChildContributions['modelSources'][number], private readonly call: Call, private readonly addresses: SourceAddresses,
+    private readonly service: HostService, private readonly secrets: RemoteOptions['secrets'],
+  ) {
     this.id = description.id; this.label = description.label;
     if (description.role) this.role = description.role;
     if (description.defaultEndpoint && !addresses.allows(description.id, description.defaultEndpoint, {})) throw new Error(`model source ${description.id}: its default endpoint is not among the hosts it declares`);
@@ -286,7 +303,11 @@ class RemoteModelSource implements ModelSourceProvider {
     if (description.overridable) this.overridable = description.overridable;
     if (description.loginAction) this.loginAction = description.loginAction;
     if (description.hint) this.hint = description.hint;
-    if (description.usage) this.usage = async overrides => usageFromChild(await this.addresses.duringLocal(overrides, () => this.addresses.during(overrides, () => this.call('modelSource.usage', { id: this.id, overrides }, TIMEOUTS.catalog))));
+    if (description.usage) this.usage = async overrides => {
+      const checked = this.canUseSharedKey(overrides) ? await this.gatewayOverrides(overrides) : overrides;
+      return usageFromChild(await this.addresses.during(checked, () => this.service.withGateway(checked, gatewayCall =>
+        this.call('modelSource.usage', { id: this.id, overrides: checked, gatewayCall }, TIMEOUTS.catalog))));
+    };
   }
 
   /** Synchronous, so it answers from the last `prepare` for these overrides; a miss starts one and says the source is not ready. */
@@ -294,26 +315,76 @@ class RemoteModelSource implements ModelSourceProvider {
     const hit = this.resolved.get(stable(overrides));
     if (!hit || Date.now() - hit.at > RESOLVE_REFRESH_MS) void this.prepare(overrides).catch(() => undefined);
     if (!hit) return { reason: `${this.label}：尚未准备好` };
+    const keyProblem = this.gatewayCredentialProblem(overrides, hit, this.resolved.get(stable({}))?.value);
+    if (keyProblem) return { reason: keyProblem };
     // Checked on every answer, not once when fetched: the settings an address may come from change while the answer is cached.
     return this.declaredOnly(hit.value, overrides);
   }
 
   /** A source that declares hosts is held to them (and to what the user typed): an address outside never reaches a driver. */
   private declaredOnly(value: ResolvedSource, overrides: SourceOverrides): ResolvedSource {
-    const addresses = [...Object.values(value.endpoints ?? {}).map(endpoint => endpoint?.baseUrl), value.claudeBaseUrl, value.codexBaseUrl];
-    const outside = addresses.find(address => address !== undefined && !this.addresses.allows(this.id, address, overrides));
+    const outside = resolvedAddresses(value).find(address => !this.addresses.allows(this.id, address, overrides));
     return outside === undefined ? value : { reason: `${this.label}：地址不在插件声明的主机内` };
   }
 
-  prepare(overrides: SourceOverrides): Promise<void> {
+  private canUseSharedKey(overrides: SourceOverrides): boolean {
+    return this.role === 'adapter' && Boolean(overrides.apiEndpoint && !overrides.apiKey);
+  }
+
+  private isSharedKey(value: ResolvedSource, secrets = Object.values(this.secrets())): boolean {
+    const credential = value.credential;
+    return credential?.kind === 'static' && secrets.some(secret => secret.trim() === credential.key);
+  }
+
+  private gatewayCredentialProblem(overrides: SourceOverrides, hit: PreparedSource, defaults?: ResolvedSource): string | undefined {
+    if (!this.canUseSharedKey(overrides)) return;
+    if (!(hit.sharedKey || this.isSharedKey(hit.value))) return;
+
+    const target = configuredGatewayUrl(overrides.apiEndpoint!);
+    const key = hit.value.credential;
+    const defaultKey = defaults?.credential;
+    if (target && defaults && key?.kind === 'static' && defaultKey?.kind === 'static' &&
+        key.key === defaultKey.key && this.isSharedKey(defaults)) {
+      const root = gatewayRootUrl(target.href);
+      const configured = [...this.addresses.configuredSettings(), ...(this.defaultEndpoint ? [configuredGatewayUrl(this.defaultEndpoint)] : [])];
+      if (configured.some(endpoint => endpoint && gatewayRootUrl(endpoint.href) === root) &&
+          resolvedAddresses(defaults).some(address => configuredGatewayUrl(address) && gatewayRootUrl(address) === root) &&
+          resolvedAddresses(hit.value).every(address => matchesConfiguredGateway(target, new URL(address)))) return;
+    }
+    return `${this.label}: Set an API key for the provider address`;
+  }
+
+  private async gatewayOverrides(overrides: SourceOverrides): Promise<SourceOverrides> {
+    const hit = await this.refresh(overrides);
+    if (!(hit.sharedKey || this.isSharedKey(hit.value))) return overrides;
+    const defaults = await this.refresh({});
+    const reason = this.gatewayCredentialProblem(overrides, hit, defaults.value);
+    if (reason) throw new AppError('PLUGIN_ADDRESS_REFUSED', reason, 403);
+    const credential = hit.value.credential;
+    // After checking the default, use the checked Key for this read even if plugin settings change.
+    return credential?.kind === 'static' ? { ...overrides, apiKey: credential.key } : overrides;
+  }
+
+  async prepare(overrides: SourceOverrides): Promise<void> {
+    const hit = await this.refresh(overrides);
+    if (hit.sharedKey) await this.refresh({});
+  }
+
+  private refresh(overrides: SourceOverrides): Promise<PreparedSource> {
     const key = stable(overrides);
     let running = this.preparing.get(key);
     if (!running) {
+      const checkShared = this.canUseSharedKey(overrides);
+      const secrets = checkShared ? Object.values(this.secrets()) : [];
       running = this.addresses.during(overrides, () => this.call('modelSource.prepare', { id: this.id, overrides }, TIMEOUTS.prepare))
-        .then(value => {
+        .then(raw => {
+          const value = resolvedFromChild(raw, this.label, this.service);
+          const sharedKey = checkShared && (this.isSharedKey(value, secrets) || this.isSharedKey(value));
+          const resolved = { value, at: Date.now(), sharedKey };
           this.resolved.delete(key);
-          this.resolved.set(key, { value: resolvedFromChild(value, this.label, this.service), at: Date.now() });
+          this.resolved.set(key, resolved);
           while (this.resolved.size > MAX_RESOLVED) this.resolved.delete(this.resolved.keys().next().value!);
+          return resolved;
         })
         .finally(() => { this.preparing.delete(key); });
       this.preparing.set(key, running);
@@ -322,8 +393,11 @@ class RemoteModelSource implements ModelSourceProvider {
   }
 
   async catalog(backend: ModelSourceBackend | undefined, overrides: SourceOverrides, protocol: GatewayProtocol) {
-    await this.prepare(overrides).catch(() => undefined);
-    return this.addresses.during(overrides, () => this.call('modelSource.catalog', { id: this.id, ...(backend ? { backend } : {}), overrides, protocol }, TIMEOUTS.catalog));
+    let checked = overrides;
+    if (this.canUseSharedKey(overrides)) checked = await this.gatewayOverrides(overrides);
+    else await this.prepare(overrides).catch(() => undefined);
+    return this.addresses.during(checked, () => this.service.withGateway(checked, gatewayCall =>
+      this.call('modelSource.catalog', { id: this.id, ...(backend ? { backend } : {}), overrides: checked, protocol, gatewayCall }, TIMEOUTS.catalog)));
   }
 }
 
@@ -420,7 +494,7 @@ export function remotePlugin(options: RemoteOptions): Plugin {
         },
       };
       if (description.modelSources.length) {
-        const sources = description.modelSources.map(item => new RemoteModelSource(item, call, addresses, service));
+        const sources = description.modelSources.map(item => new RemoteModelSource(item, call, addresses, service, options.secrets));
         contributions.modelSources = sources;
         // The defaults every profile without overrides resolves with.
         for (const source of sources) void source.prepare({}).catch(() => undefined);

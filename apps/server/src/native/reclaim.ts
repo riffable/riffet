@@ -1,22 +1,24 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { rename, writeFile } from 'node:fs/promises';
-import { AGENT_PROCESS_BUDGET } from '../../../../packages/contracts/src/index.js';
-import type { AgentProcessReport, AgentProcessUsage, AgentRetention, AppSettings, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
+import { AGENT_PROCESS_BUDGET, TERMINAL_BUDGET } from '../../../../packages/contracts/src/index.js';
+import type { AgentProcessReport, AgentProcessUsage, AgentRetention, AppSettings, MuxDaemonHealthReport, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
+import { snapshot, type ProcessSnapshot } from '../process/index.js';
 import type { TerminalService } from '../terminal/service.js';
 import { isWarmupTerminal } from '../terminal/service.js';
 import { isAgentTerminal } from '../terminal/kinds.js';
-import type { TmuxServerProcess } from '../terminal/orphans.js';
+import { probeMux } from '../terminal/mux-bin.js';
+import type { MuxPaneProcess } from '../terminal/mux-host.js';
+import type { MuxDaemonProcess } from '../terminal/orphans.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { NativeAppServerRuntime } from '../backends/types.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
-import { sweepWorkbenchAppServers, type WorkbenchAppServer } from '../backends/shared/app-server-daemons.js';
-import { appServerCredentialDirs } from '../backends/codex/config.js';
+import { appServerCredentialDirs, sweepWorkbenchAppServers, type WorkbenchAppServer } from '../backends/shared/app-server-daemons.js';
 import { appServerOwner } from '../backends/shared/codex-app-server.js';
-import { agentMemory, memoryPressure, type AgentProcessRoots, type MemoryPressure } from './agent-processes.js';
+import { agentMemoryBreakdown, memoryPressure, type AgentProcessRoots, type MemoryPressure } from './agent-processes.js';
 
-/** A tmux session with no record behind it is this old before it counts as stray: creating one saves its record after. */
+/** A `riffet-mux` host with no record behind it is this old before it counts as stray: creating one saves its record after. */
 const ORPHAN_GRACE_MS = AGENT_PROCESS_BUDGET.orphanGraceMinutes * 60_000;
 const TICK_MS = AGENT_PROCESS_BUDGET.passMinutes * 60_000;
 const FIRST_TICK_MS = 2 * 60_000;
@@ -38,15 +40,22 @@ export interface AgentReclaimDeps {
   memory?: (roots: ReadonlyMap<string, AgentProcessRoots>) => Promise<Map<string, number>>;
   /** `memoryPressure` when absent. */
   pressure?: () => Promise<MemoryPressure>;
-  /** Ends unreachable tmux servers of other instances; not run when absent. */
-  sweepOrphans?: () => Promise<TmuxServerProcess[]>;
+  /** Ends unreachable `riffet-mux` daemons of other instances; not run when absent. */
+  sweepOrphans?: (table: ProcessSnapshot) => Promise<MuxDaemonProcess[]>;
+  /** Expected `riffet-mux` build hash for stale-daemon detection; `probeMux()` when absent. */
+  muxBuildHash?: () => Promise<string | undefined>;
 }
+
+const defaultMuxBuildHash = async (): Promise<string | undefined> => {
+  const info = await probeMux();
+  return info.status === 'ok' ? info.buildHash : undefined;
+};
 
 interface LiveAgent {
   session: Session; terminal?: TerminalInfo;
   appServer?: Pick<WorkbenchAppServer, 'address' | 'pgid'> & { lastUsedAt?: number };
   lastUsed: number; retainedBy: AgentRetention[]; rssBytes: number;
-  /** True when the live tmux server confirmed this terminal's pane no longer exists. */
+  /** True when the terminal host confirmed this terminal's pane no longer exists. */
   paneMissing?: boolean;
 }
 
@@ -102,6 +111,8 @@ export class AgentReclaimer {
   private dirty = false;
   private stopping = false;
   private last: AgentProcessReport | undefined;
+  private readonly lastMuxWarnedRss = new Map<number, { severity: 'warning' | 'critical'; rssBytes: number }>();
+  private lastStaleMuxKey = '';
 
   constructor(private readonly deps: AgentReclaimDeps) {
     if (deps.usageFile) this.load(deps.usageFile);
@@ -150,13 +161,14 @@ export class AgentReclaimer {
       if (address) bound.add(address);
     }
     const owner = appServerOwner();
-    const sweep = await sweepWorkbenchAppServers({ ...(owner ? { owner } : {}), bound, archived: bindings(all.filter(archived)) }, appServerCredentialDirs());
+    const table = await snapshot();
+    const sweep = table ? await sweepWorkbenchAppServers({ ...(owner ? { owner } : {}), bound, archived: bindings(all.filter(archived)) }, appServerCredentialDirs(), table)
+      : { stopped: [], live: [], removedArtifacts: 0 };
     if (sweep.stopped.length || sweep.removedArtifacts) this.deps.log('swept unreachable app-servers', { stopped: sweep.stopped.map(server => server.pgid), removedArtifacts: sweep.removedArtifacts });
-    await this.deps.terminal.claimServer?.();
     const strays = await this.deps.terminal.reapStraySessions(ORPHAN_GRACE_MS, now);
     if (strays.length) this.deps.log('reaped stray terminal sessions', { sessions: strays });
-    const orphans = await this.deps.sweepOrphans?.().catch(() => []) ?? [];
-    if (orphans.length) this.deps.log('ended unreachable tmux servers', { servers: orphans.map(server => ({ pid: server.pid, socket: server.socket })) });
+    const orphans = table?.complete ? await this.deps.sweepOrphans?.(table).catch(() => []) ?? [] : [];
+    if (orphans.length) this.deps.log('ended unreachable riffet-mux daemons', { daemons: orphans.map(daemon => ({ pid: daemon.pid, socket: daemon.socket })) });
     // Archiving through the API stops the CLI; any other path (an attempt discarded, say) leaves it to this.
     const stale: string[] = [];
     for (const session of all) {
@@ -169,7 +181,11 @@ export class AgentReclaimer {
     // A CLI working on its own leaves no trace in the conversation, and its runtime may not even be loaded;
     // its screen is the one witness that it is busy.
     const [drawn, panes] = await Promise.all([this.deps.terminal.paneActivity(), this.deps.terminal.paneProcesses()]);
-    const panePids = new Map(panes.panes.map(pane => [pane.terminalId, pane.pid]));
+    const paneList: ReadonlyArray<MuxPaneProcess> = panes.panes;
+    const panePids = new Map(paneList.map(pane => [pane.terminalId, pane.pid]));
+    const daemonPids = new Map(paneList.flatMap(pane => pane.daemonPid ? [[pane.terminalId, pane.daemonPid] as const] : []));
+    const paneMeta = new Map(paneList.map(pane => [pane.terminalId, pane]));
+    const muxMissing = new Set(panes.muxMissingIds ?? []);
     const live: LiveAgent[] = [];
     for (const session of sessions) {
       const terminal = this.liveTerminal(session);
@@ -181,7 +197,7 @@ export class AgentReclaimer {
       if (!terminal && !appServer) continue;
       const record = this.record(session.id);
       if (this.subscribed(session, terminal, runtime)) this.touch(record, now);
-      const paneMissing = Boolean(terminal && panes.serverPid !== undefined && !panePids.has(terminal.id) && !drawn.has(terminal.id));
+      const paneMissing = Boolean(terminal && muxMissing.has(terminal.id) && !panePids.has(terminal.id));
       const screen = terminal ? (paneMissing ? 'same' : await this.observe(record, terminal.id, drawn.get(terminal.id), now)) : 'same';
       const lastUsed = Math.max(Date.parse(session.lastActivityAt ?? session.createdAt) || 0, record.lastUsedAt, terminal ? Date.parse(terminal.createdAt) || 0 : 0, appServer?.lastUsedAt ?? 0);
       live.push({ session, ...(terminal ? { terminal } : {}), ...(appServer ? { appServer } : {}), lastUsed, retainedBy: this.retention(session, terminal, screen, now, runtime), rssBytes: 0, ...(paneMissing ? { paneMissing: true } : {}) });
@@ -189,17 +205,112 @@ export class AgentReclaimer {
     const liveIds = new Set(live.map(entry => entry.session.id));
     for (const id of [...this.usage.keys()]) if (!liveIds.has(id)) { this.usage.delete(id); this.dirty = true; }
 
-    const roots = new Map(live.map(entry => [entry.session.id, { ...(entry.terminal && panePids.has(entry.terminal.id) ? { panePid: panePids.get(entry.terminal.id)! } : {}), ...(entry.appServer ? { appServerPgid: entry.appServer.pgid } : {}) }]));
-    const [memory, pressure] = await Promise.all([
-      (this.deps.memory ?? agentMemory)(roots).catch(() => new Map<string, number>()),
+    const verifiedDaemonPid = (terminalId: string): number | undefined => {
+      const pane = paneMeta.get(terminalId);
+      const pid = pane?.daemonPid;
+      if (!pid) return undefined;
+      const row = table?.rows.get(pid);
+      if (pane.daemonStart && row && row.start !== pane.daemonStart) return undefined;
+      return pid;
+    };
+    const roots = new Map(live.map(entry => {
+      const daemonPid = entry.terminal ? verifiedDaemonPid(entry.terminal.id) : undefined;
+      return [entry.session.id, {
+        ...(entry.terminal && panePids.has(entry.terminal.id) ? { panePid: panePids.get(entry.terminal.id)! } : {}),
+        ...(daemonPid ? { daemonPid } : {}),
+        ...(entry.appServer ? { appServerPgid: entry.appServer.pgid } : {}),
+      }];
+    }));
+    const [memoryResult, pressure, expectedBuildHashRaw] = await Promise.all([
+      this.deps.memory
+        ? this.deps.memory(roots).catch(() => new Map<string, number>()).then(exclusive => ({
+            exclusive,
+            sharedBytes: 0,
+            totalBytes: undefined as number | undefined,
+          }))
+        : Promise.resolve(agentMemoryBreakdown(roots, table)),
       (this.deps.pressure ?? memoryPressure)().catch((): MemoryPressure => 'normal'),
+      daemonPids.size > 0
+        ? (this.deps.muxBuildHash ?? defaultMuxBuildHash)().catch(() => undefined)
+        : Promise.resolve(undefined),
     ]);
-    for (const entry of live) entry.rssBytes = memory.get(entry.session.id) ?? 0;
+    for (const entry of live) entry.rssBytes = memoryResult.exclusive.get(entry.session.id) ?? 0;
+
+    const expectedBuildHash = expectedBuildHashRaw?.trim().toLowerCase() || undefined;
+    interface ObservedMuxDaemon {
+      pid: number;
+      terminalId: string;
+      sessionId?: string;
+      rssBytes: number;
+      vtMemoryUsageBytes?: number;
+      stale: boolean;
+      severity?: 'warning' | 'critical';
+    }
+    const liveSessionByTerminal = new Map(live.flatMap(entry => entry.terminal ? [[entry.terminal.id, entry.session.id] as const] : []));
+    const observedMux: ObservedMuxDaemon[] = [];
+    const muxByTerminal = new Map<string, ObservedMuxDaemon>();
+    const seenDaemonPids = new Set<number>();
+    for (const pane of paneMeta.values()) {
+      const pid = pane.daemonPid;
+      if (!pid || seenDaemonPids.has(pid)) continue;
+      const row = table?.rows.get(pid);
+      if (pane.daemonStart && row && row.start !== pane.daemonStart) continue;
+      const rssBytes = row?.rssBytes ?? pane.processRssBytes;
+      if (rssBytes === undefined) continue;
+      seenDaemonPids.add(pid);
+      const paneBuildHash = pane.buildHash?.trim().toLowerCase() || undefined;
+      const stale = Boolean(expectedBuildHash && paneBuildHash !== expectedBuildHash);
+      const severity = rssBytes >= TERMINAL_BUDGET.muxRssCriticalBytes
+        ? 'critical'
+        : rssBytes >= TERMINAL_BUDGET.muxRssWarnBytes
+          ? 'warning'
+          : undefined;
+      const sessionId = liveSessionByTerminal.get(pane.terminalId) ?? this.deps.store.findTerminal?.(pane.terminalId)?.sessionId;
+      const item: ObservedMuxDaemon = {
+        pid,
+        terminalId: pane.terminalId,
+        ...(sessionId ? { sessionId } : {}),
+        rssBytes,
+        ...(pane.vtMemoryUsageBytes !== undefined ? { vtMemoryUsageBytes: pane.vtMemoryUsageBytes } : {}),
+        stale,
+        ...(severity ? { severity } : {}),
+      };
+      observedMux.push(item);
+      muxByTerminal.set(pane.terminalId, item);
+    }
+    for (const daemon of observedMux) {
+      if (!daemon.severity) continue;
+      const prev = this.lastMuxWarnedRss.get(daemon.pid);
+      const escalated = prev !== undefined && prev.severity === 'warning' && daemon.severity === 'critical';
+      const grew = prev !== undefined && daemon.rssBytes - prev.rssBytes >= TERMINAL_BUDGET.muxRssLogStepBytes;
+      if (!prev || escalated || grew) {
+        this.deps.log('riffet-mux memory anomaly', {
+          pid: daemon.pid,
+          terminalId: daemon.terminalId,
+          ...(daemon.sessionId ? { sessionId: daemon.sessionId } : {}),
+          rssBytes: daemon.rssBytes,
+          ...(daemon.vtMemoryUsageBytes !== undefined ? { vtMemoryUsageBytes: daemon.vtMemoryUsageBytes } : {}),
+          stale: daemon.stale,
+          severity: daemon.severity,
+        });
+        this.lastMuxWarnedRss.set(daemon.pid, { severity: daemon.severity, rssBytes: daemon.rssBytes });
+      }
+    }
 
     const { idleMs, memoryLimit } = this.limits(pressure);
     const picked = new Set<LiveAgent>();
+    const runawayMux = new Map<LiveAgent, { pid: number; terminalId: string; rssBytes: number }>();
+    for (const entry of live) {
+      if (!entry.terminal) continue;
+      const daemon = muxByTerminal.get(entry.terminal.id);
+      if (daemon && daemon.rssBytes >= TERMINAL_BUDGET.muxRssCriticalBytes
+        && this.work(entry.session).length === 0 && this.resumable(entry.session)) {
+        runawayMux.set(entry, { pid: daemon.pid, terminalId: entry.terminal.id, rssBytes: daemon.rssBytes });
+        picked.add(entry);
+      }
+    }
     if (idleMs) for (const entry of live) if (!entry.retainedBy.length && now - entry.lastUsed >= idleMs) picked.add(entry);
-    const total = live.reduce((sum, entry) => sum + entry.rssBytes, 0);
+    const total = memoryResult.totalBytes ?? live.reduce((sum, entry) => sum + entry.rssBytes, 0);
     if (memoryLimit) {
       let remaining = total - [...picked].reduce((sum, entry) => sum + entry.rssBytes, 0);
       for (const entry of [...live].sort((a, b) => a.lastUsed - b.lastUsed)) {
@@ -210,35 +321,92 @@ export class AgentReclaimer {
       }
     }
     const reclaimed: string[] = [];
+    const idleReclaimed: string[] = [];
+    const stoppedTerminals = new Set<string>();
     for (const entry of picked) {
       if (this.stopping) break;
-      if (await this.reclaim(entry, now)) reclaimed.push(entry.session.id);
+      const runaway = runawayMux.get(entry);
+      if (await this.reclaim(entry, now, runaway)) {
+        reclaimed.push(entry.session.id);
+        if (!runaway) idleReclaimed.push(entry.session.id);
+        if (entry.terminal) stoppedTerminals.add(entry.terminal.id);
+      }
     }
     const stopped = new Set(reclaimed);
     const kept = live.filter(entry => !stopped.has(entry.session.id)).sort((a, b) => a.lastUsed - b.lastUsed);
-    if (reclaimed.length) this.deps.log('reclaimed idle agent CLIs', { sessions: reclaimed, live: kept.length, memoryBytes: total, pressure });
+    if (idleReclaimed.length) this.deps.log('reclaimed idle agent CLIs', { sessions: idleReclaimed, live: kept.length, memoryBytes: total, pressure });
+
+    const survivingMux = observedMux.filter(daemon => !stoppedTerminals.has(daemon.terminalId));
+    const activeAnomalousPids = new Set(survivingMux.filter(daemon => daemon.severity !== undefined).map(daemon => daemon.pid));
+    for (const pid of [...this.lastMuxWarnedRss.keys()]) {
+      if (!activeAnomalousPids.has(pid)) this.lastMuxWarnedRss.delete(pid);
+    }
+    const stalePids = survivingMux.filter(daemon => daemon.stale).map(daemon => daemon.pid).sort((a, b) => a - b);
+    const staleKey = stalePids.join(',');
+    if (stalePids.length > 0 && staleKey !== this.lastStaleMuxKey) {
+      this.deps.log('stale riffet-mux daemons running', {
+        count: stalePids.length,
+        pids: stalePids,
+        ...(expectedBuildHash ? { expectedBuildHash } : {}),
+      });
+    }
+    this.lastStaleMuxKey = staleKey;
+    const muxDaemons: MuxDaemonHealthReport | undefined = survivingMux.length > 0
+      ? {
+          count: survivingMux.length,
+          totalRssBytes: survivingMux.reduce((sum, daemon) => sum + daemon.rssBytes, 0),
+          staleCount: stalePids.length,
+          anomalous: survivingMux
+            .filter((daemon): daemon is ObservedMuxDaemon & { severity: 'warning' | 'critical' } => daemon.severity !== undefined)
+            .sort((a, b) => b.rssBytes - a.rssBytes)
+            .map(daemon => ({
+              pid: daemon.pid,
+              terminalId: daemon.terminalId,
+              ...(daemon.sessionId ? { sessionId: daemon.sessionId } : {}),
+              rssBytes: daemon.rssBytes,
+              ...(daemon.vtMemoryUsageBytes !== undefined ? { vtMemoryUsageBytes: daemon.vtMemoryUsageBytes } : {}),
+              stale: daemon.stale,
+              severity: daemon.severity,
+            })),
+        }
+      : undefined;
+
     this.last = {
       checkedAt: new Date(now).toISOString(), idleMinutes: Math.round(idleMs / 60_000), memoryLimitBytes: memoryLimit, pressure,
-      memoryBytes: kept.reduce((sum, entry) => sum + entry.rssBytes, 0),
+      memoryBytes: kept.reduce((sum, entry) => sum + entry.rssBytes, 0) + (kept.length > 0 ? memoryResult.sharedBytes : 0),
       agents: kept.map((entry): AgentProcessUsage => ({
         sessionId: entry.session.id, ...(entry.terminal ? { terminalId: entry.terminal.id } : {}), rssBytes: entry.rssBytes,
         lastUsedAt: new Date(entry.lastUsed).toISOString(), retainedBy: entry.retainedBy,
         ...(!entry.retainedBy.length && idleMs ? { reclaimAt: new Date(entry.lastUsed + idleMs).toISOString() } : {}),
       })),
+      ...(muxDaemons ? { muxDaemons } : {}),
     };
     await this.save();
     return { reclaimed, swept: sweep.stopped.length + orphans.length };
   }
 
-  private async reclaim(entry: LiveAgent, now: number): Promise<boolean> {
+  private async reclaim(entry: LiveAgent, now: number, runawayMux?: { pid: number; terminalId: string; rssBytes: number }): Promise<boolean> {
     const { session: picked } = entry;
     const sessionId = picked.id;
     return await this.deps.runtime.withDetachedSession(sessionId, async () => {
       // Re-read under the lock: a message may have arrived, and even finished, since the pass looked.
       let session: Session;
       try { session = this.deps.store.getSession(sessionId); } catch { return false; }
-      if (session.archivedAt || session.lastActivityAt !== picked.lastActivityAt) return false;
+      if (session.archivedAt || session.state === 'archived') return false;
       const terminal = this.liveTerminal(session);
+      if (terminal?.id !== entry.terminal?.id || terminal?.epoch !== entry.terminal?.epoch) return false;
+      if (runawayMux) {
+        if (this.work(session).length || !this.resumable(session)) return false;
+        await this.stopAgent(session, terminal);
+        this.deps.log('reclaimed runaway riffet-mux daemon', {
+          sessionId,
+          terminalId: runawayMux.terminalId,
+          pid: runawayMux.pid,
+          rssBytes: runawayMux.rssBytes,
+        });
+        return true;
+      }
+      if (session.lastActivityAt !== picked.lastActivityAt) return false;
       // Nor may its screen have moved on since, or be unreadable: the CLI may have taken up a turn of its
       // own while the pass was deciding. If the live tmux server already confirmed this exact pane is gone,
       // skip the pane read so the stale `detached` record can transition to `exited`.
@@ -342,7 +510,7 @@ export class AgentReclaimer {
     const reasons: AgentRetention[] = [];
     if (ATTENDED.has(session.state)) reasons.push('interaction');
     else if (!RESTING.has(session.state)) reasons.push('turn');
-    if (this.deps.store.listUnfinishedNativeRuns(session.id).some(run => !run.native?.queueReleasedAt)) reasons.push('turn');
+    if (this.deps.store.listActiveRuns(session.id).length > 0) reasons.push('turn');
     // A terminal holds it: for Codex that terminal is joined to the very app-server this would stop.
     if (session.terminalHold) reasons.push('terminal-held');
     // Only known while the provider runtime is loaded; an unloaded one reports `offline`.
@@ -356,9 +524,11 @@ export class AgentReclaimer {
 
   /** Whether relaunching continues the same provider thread rather than starting over or asking; a backend that is not installed does not. */
   private resumable(session: Session): boolean {
-    if (!session.nativeSessionId || !session.backendId || !this.deps.nativeBackends.catalog.traits(session.backendId).resumesByNativeId) return false;
-    // Claude Code writes its transcript with the first message; resuming an unused id fails outright.
-    return !(session.backendId === 'claude' && !session.lastActivityAt && !this.deps.store.listRecentNativeRuns(session.id, 1).length);
+    if (!session.nativeSessionId || !session.backendId) return false;
+    const traits = this.deps.nativeBackends.catalog.traits(session.backendId);
+    if (!traits.resumesByNativeId) return false;
+    // A provider that stores a conversation with its first message cannot resume an unused id.
+    return !(traits.resumeNeedsActivity && !session.lastActivityAt && !this.deps.store.listRecentNativeRuns(session.id, 1).length);
   }
 
   private subscribed(session: Session, terminal: TerminalInfo | undefined, runtime: NativeAppServerRuntime | undefined): boolean {

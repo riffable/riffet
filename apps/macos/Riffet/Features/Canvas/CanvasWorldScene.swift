@@ -83,6 +83,7 @@ final class CanvasWorldScene: CanvasScene {
         var marked: Int?
         var lit = false
         var hot = false
+        var stopUnconfirmed = false
     }
 
     func items(for layout: CanvasLayout, state: CanvasPaintState) -> [SurfaceItem] {
@@ -164,6 +165,14 @@ final class CanvasWorldScene: CanvasScene {
         var look = Look()
         switch node.kind {
         case .agent(let agent):
+            if let ti = node.ti, layout.turns.indices.contains(ti) {
+                let turn = layout.turns[ti]
+                if layout.sessions.indices.contains(turn.si), layout.sessions[turn.si].id == state.unconfirmedStopSession {
+                    let runMatches = state.unconfirmedStopRunId.map { !$0.isEmpty && turn.runId == $0 } ?? false
+                    let nativeMatches = state.unconfirmedStopNativeTurnId.map { !$0.isEmpty && (turn.nativeId == $0 || turn.id == $0) } ?? false
+                    look.stopUnconfirmed = runMatches || nativeMatches
+                }
+            }
             if agent.running == true, let ti = node.ti, layout.turns.indices.contains(ti), let run = layout.turns[ti].runId { look.pulse = pulses[run] }
             look.lit = state.related?.contains(node.id) == true && state.hovered != node.id
             look.hot = state.pointer == node.id
@@ -210,7 +219,7 @@ final class CanvasWorldScene: CanvasScene {
         let specs: [CanvasAccessory]
         if let hit = accessoryCache[node.id], hit.key == key { specs = hit.specs } else {
             var p = paint
-            p.pulse = look.pulse; p.marked = look.marked; p.lit = look.lit; p.hot = look.hot
+            p.pulse = look.pulse; p.marked = look.marked; p.lit = look.lit; p.hot = look.hot; p.stopUnconfirmed = look.stopUnconfirmed
             let sink = CanvasAccessorySink()
             p.sink = sink
             CanvasNodePainter.draw(node, in: scratch, layout: layout, paint: p)
@@ -424,7 +433,7 @@ final class CanvasWorldScene: CanvasScene {
             if let content = item.content as? Content {
                 var paint = content.box.paint.with(zoom: zoom)
                 paint.pulse = content.look.pulse; paint.focusPath = content.look.focus; paint.marked = content.look.marked
-                paint.lit = content.look.lit; paint.hot = content.look.hot
+                paint.lit = content.look.lit; paint.hot = content.look.hot; paint.stopUnconfirmed = content.look.stopUnconfirmed
                 // The frame was widened by what the card paints outside its box: the card itself starts that far in.
                 ctx.translateBy(x: content.outset, y: content.outset)
                 CanvasNodePainter.draw(content.node, in: ctx, layout: content.box.layout, paint: paint)

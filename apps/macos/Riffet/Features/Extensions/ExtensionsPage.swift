@@ -73,17 +73,12 @@ struct ExtensionsPage: View {
             await store.ensureCapabilities(store.neededCapabilityKeys)
         }
         .onDisappear { store.stop() }
-        .confirmationDialog(
-            pendingBatch?.title ?? "",
-            isPresented: Binding(get: { pendingBatch != nil }, set: { if !$0 { pendingBatch = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingBatch
-        ) { plan in
-            Button(plan.enable ? "启用" : "停用") { Task { await store.runBatch(plan) } }
-            Button("取消", role: .cancel) {}
-        } message: { plan in
-            Text(plan.message)
-        }
+        .confirmSheet(
+            item: $pendingBatch,
+            title: { Text(verbatim: $0.title) },
+            message: { Text(verbatim: $0.message) },
+            action: { plan in SheetAction(plan.enable ? "启用" : "停用") { Task { await store.runBatch(plan) } } }
+        )
         .sheet(item: $tool) { tool in
             toolSheet(tool)
                 .interactiveDismissDisabled(toolBusy || store.operationBusy)
@@ -160,7 +155,7 @@ struct ExtensionsPage: View {
             Spacer(minLength: Space.sm)
             Button(action: dismiss) { Image(icon: "xmark").font(.riffet(size: S(10), weight: .semibold)) }
                 .buttonStyle(IconButtonStyle(size: 22))
-                .help("关闭")
+                .tip("关闭")
         }
         .padding(.horizontal, Space.lg)
         .padding(.vertical, Space.sm)
@@ -236,15 +231,18 @@ struct ExtensionsPage: View {
         .frame(width: sheetSize(width: 960, height: 760).width, height: sheetSize(width: 960, height: 760).height)
         .interactiveDismissDisabled(store.dirty || store.busy)
         .background(SheetOutsideClick { guarded { store.closeInspector() } })
-        .confirmationDialog("放弃未保存的扩展更改？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("放弃更改", role: .destructive) {
+        .confirmSheet(
+            "放弃未保存的扩展更改？",
+            isPresented: $confirmDiscard,
+            action: SheetAction("放弃更改", kind: .danger) {
                 store.dirty = false
                 let change = pendingChange
                 pendingChange = nil
                 change?()
-            }
-            Button("继续编辑", role: .cancel) { pendingChange = nil }
-        }
+            },
+            cancelTitle: "继续编辑",
+            onCancel: { pendingChange = nil }
+        )
     }
 
     // MARK: Navigation guard
@@ -348,19 +346,14 @@ struct ExtensionsPage: View {
 
     private var diagnosticsSheet: some View {
         let lines = store.diagnosticLines
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    Text("诊断").font(.riffet(size: S(18), weight: .semibold)).foregroundStyle(palette.fg)
-                    Text([store.currentSource.map { backendTitle($0.backendId) }, projectTitle].compactMap { $0 }.joined(separator: " · "))
-                        .font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                }
-                Spacer()
-                Button { tool = nil } label: { Image(icon: "xmark") }
-                    .buttonStyle(IconButtonStyle()).help("关闭")
-            }
-            .padding(Space.lg)
-            ScrollView {
+        let context = [store.currentSource.map { backendTitle($0.backendId) }, projectTitle].compactMap { $0 }.joined(separator: " · ")
+        return SheetScaffold(
+            Text("诊断"),
+            detail: context.isEmpty ? nil : Text(verbatim: context),
+            width: .content,
+            primary: SheetAction("关闭") { tool = nil },
+            cancelTitle: nil,
+            content: {
                 VStack(alignment: .leading, spacing: 0) {
                     if lines.isEmpty {
                         Text(store.loading ? "正在读取扩展" : "暂无诊断记录")
@@ -371,26 +364,21 @@ struct ExtensionsPage: View {
                                 .foregroundStyle(palette.fg2).textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Space.md)
-                            if index < lines.count - 1 { Divider().overlay(palette.lineSoft) }
+                            if index < lines.count - 1 { PanelRule() }
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Space.lg)
-            }
-            HStack(spacing: Space.sm) {
+                .frame(minHeight: 200, alignment: .top)
+            },
+            leading: {
                 Button("复制记录") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
                 }
                 .buttonStyle(ChipButtonStyle()).disabled(lines.isEmpty)
-                Spacer()
                 Button("重新读取") { store.refresh() }.buttonStyle(SolidButtonStyle()).disabled(store.loading || store.busy)
-                Button("关闭") { tool = nil }.buttonStyle(SolidButtonStyle())
             }
-            .padding(Space.lg)
-        }
-        .frame(width: sheetSize(width: 800, height: 560).width, height: sheetSize(width: 800, height: 560).height)
-        .background(palette.bg)
+        )
     }
 
     private var runtimeSheet: some View {
@@ -405,7 +393,14 @@ struct ExtensionsPage: View {
                 message: runtime.message, tools: runtime.tools ?? [], canLogin: runtime.kind == "mcp" && login
             )
         }
-        return NavigationStack {
+        return SheetScaffold(
+            "运行状态与 MCP",
+            width: .content,
+            surface: .grouped,
+            primary: SheetAction("关闭") { tool = nil },
+            cancelTitle: nil,
+            busy: toolBusy || store.operationBusy
+        ) {
             Form {
                 Section {
                     if let source { Text(backendTitle(source.backendId)).font(.riffet(size: S(12))).foregroundStyle(.secondary) }
@@ -431,14 +426,8 @@ struct ExtensionsPage: View {
                 )
             }
             .riffetForm()
-            .navigationTitle("运行状态与 MCP")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { tool = nil }.disabled(toolBusy || store.operationBusy)
-                }
-            }
+                .frame(minHeight: 360)
         }
-        .frame(width: sheetSize(width: 800, height: 620).width, height: sheetSize(width: 800, height: 620).height)
         .task(id: toolSourceKey) {
             toolError = nil
             toolOutput = nil

@@ -115,7 +115,7 @@ function Contradictions({ probe, discussion }: { probe: CouncilProbe; discussion
   return (
     <ol className="grid gap-2 @xl:grid-cols-2">
       {probe.contradictions.map((item, index) => (
-        <li key={index} className="flex min-w-0 flex-col gap-1.5 rounded-xl bg-bg px-4 py-3 text-sm">
+        <li key={index} className="flex min-w-0 flex-col gap-1.5 rounded-card bg-bg px-4 py-3 text-sm">
           <span className="flex items-center gap-1">
             {item.seats.map((id) => { const seat = seatOf(discussion, id); return seat ? <SeatMark key={id} seat={seat} /> : null; })}
             <span className="ml-1 min-w-0 truncate font-medium text-fg">{item.title}</span>
@@ -201,7 +201,7 @@ export function CouncilStage({ discussion, rows, rowLoads, onLoadRows, onRetryRe
       if (!seat) return null;
       const conclusion = item.speech.phase === 'conclusion';
       return (
-        <div key={item.speech.id} id={roundId} className={cn(gap, 'relative isolate scroll-mt-6 overflow-hidden rounded-3xl px-6 pt-5 pb-3', conclusion ? 'border border-line-strong bg-elevated' : 'bg-subtle')}>
+        <div key={item.speech.id} id={roundId} className={cn(gap, 'relative isolate scroll-mt-6 overflow-hidden rounded-bubble px-6 pt-5 pb-3', conclusion ? 'border border-line-strong bg-elevated' : 'bg-subtle')}>
           {conclusion && <Halo backend={seat.model.backendId} className="inset-x-0 -top-32 h-64" />}
           <Speech {...props(item.speech)} seat={seat} lead aside={leadBadge(item.speech)}>
             {leadExtra(item.speech) && <div className="mt-2">{leadExtra(item.speech)}</div>}
@@ -262,9 +262,9 @@ export function CouncilStageSkeleton({ summary }: { summary: CouncilSummary }) {
   const members = summary.seats.filter((seat) => !LEAD_ROLES.has(seat.role));
   const lines = (
     <div className="flex flex-col gap-2.5">
-      <Skeleton className="h-4 w-full rounded" />
-      <Skeleton className="h-4 w-11/12 rounded" />
-      <Skeleton className="h-4 w-2/3 rounded" />
+      <Skeleton className="h-4 w-full rounded-piece" />
+      <Skeleton className="h-4 w-11/12 rounded-piece" />
+      <Skeleton className="h-4 w-2/3 rounded-piece" />
     </div>
   );
   const columns = members.length >= 3 ? '@2xl:grid-cols-2 @3xl:grid-cols-3' : members.length === 2 ? '@2xl:grid-cols-2' : '';
@@ -274,14 +274,14 @@ export function CouncilStageSkeleton({ summary }: { summary: CouncilSummary }) {
         <div className="grid gap-y-8 @2xl:grid-cols-2">
           {[0, 1].map((side) => (
             <div key={side} className={cn('flex flex-col gap-3', side === 0 ? '@2xl:pr-6' : '@2xl:border-l @2xl:border-line @2xl:pl-6')}>
-              <Skeleton className="h-5 w-40 rounded" />
+              <Skeleton className="h-5 w-40 rounded-piece" />
               {lines}
             </div>
           ))}
         </div>
       ) : (
         <div className={cn('grid items-start gap-3', columns)}>
-          {members.map((_, index) => <Skeleton key={index} className="h-40 rounded-3xl" />)}
+          {members.map((_, index) => <Skeleton key={index} className="h-40 rounded-bubble" />)}
         </div>
       )}
     </div>

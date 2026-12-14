@@ -20,7 +20,9 @@ import {
   IconArrowUp,
   IconChevronDown,
   IconColumns2,
+  IconEyeOff,
   IconGitCompare,
+  IconList,
   IconPin,
   IconPinOff,
   IconPlus,
@@ -45,6 +47,7 @@ import { FileIcon, splitPath } from '../panels/fileVisuals';
 import { shortFileLabels } from '../session/toolView';
 import { useShortcutHint } from '../shortcuts';
 import { useLists, useStores } from '../state/stores';
+import { canToggleCallListed } from '../useSidebarSessions';
 import { ServerTag } from '../useServerLabel';
 import { FileTabItem, HomeTabItem, ReviewTabItem, SessionHoverCard, SessionTabItem, SessionTabLead, type SharedTabEvents } from './PaneTabItems';
 import type { ResolvedSplitOrientation, WorkspacePane, WorkspaceTab } from './types';
@@ -173,7 +176,7 @@ export const PaneTabBar = memo(function PaneTabBar({
   actionsRef,
 }: PaneTabBarProps) {
   const { t } = useLingui();
-  const { handlers } = useStores();
+  const { lists, handlers } = useStores();
   const newHint = useShortcutHint('newSession');
   const closeHint = useShortcutHint('tabClose');
   const splitHint = useShortcutHint('paneSplit');
@@ -552,6 +555,21 @@ export const PaneTabBar = memo(function PaneTabBar({
                   <>
                     <IconPin />
                     <Trans>置顶会话</Trans>
+                  </>
+                )}
+              </DropdownMenuItem>
+            )}
+            {menuSession && canToggleCallListed(menuSession, lists.get().sessions, lists.get().projects) && (
+              <DropdownMenuItem onSelect={() => handlers.sessionAction(menuSession, 'listed')}>
+                {menuSession.listed ? (
+                  <>
+                    <IconEyeOff />
+                    <Trans>移出会话列表</Trans>
+                  </>
+                ) : (
+                  <>
+                    <IconList />
+                    <Trans>加入会话列表</Trans>
                   </>
                 )}
               </DropdownMenuItem>

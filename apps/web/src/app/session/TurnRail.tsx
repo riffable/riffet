@@ -442,7 +442,7 @@ export const TurnRail = memo(function TurnRail({ className, marked, ...tracking 
       </div>
       {shown && previewTop !== undefined && (
         <span className="pointer-events-none absolute right-full mr-1.5 w-max max-w-[320px] -translate-y-1/2 animate-in fade-in-0 slide-in-from-right-1 duration-[var(--duration-fast)] ease-[var(--ease-decelerate)]" style={{ top: previewTop }}>
-          <span className="block rounded-lg bg-popover px-3 py-2 text-left text-sm text-fg shadow-pop">
+          <span className="block rounded-menu bg-popover px-3 py-2 text-left text-sm text-fg shadow-pop">
             <span className="line-clamp-4 wrap-anywhere">{shown.text}</span>
             {(shownTime || marked?.has(shown.key)) && (
               <span className="mt-1.5 flex items-center gap-1.5 text-2xs tabular-nums text-fg-4">
@@ -499,7 +499,7 @@ export const TurnOutline = memo(function TurnOutline({ topicOnly = false, ...tra
                   type="button"
                   aria-current={index === active ? 'true' : undefined}
                   onClick={() => jump(turn.key)}
-                  className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-1 text-left text-sm transition-colors hover:bg-hover', index === active ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
+                  className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-control px-2 py-1 text-left text-sm transition-colors hover:bg-hover', index === active ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
                 >
                   {/* The number is the turn list's left content, so it sits on the column's left edge —
                       the same edge as a todo's glyph and an output's file name. Right-aligning it inside

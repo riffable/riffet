@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
+import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION, SESSION_BLOCKAGE_REASON } from '@contracts';
 import { IconCircleAlert, IconCircleCheck, IconCopy, IconSmartphone, IconInfo, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { EmptyState, ShimmerText, Spinner } from '@/components/ui/controls';
@@ -11,6 +12,7 @@ import { Notice } from '@/components/ui/notice';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { Chapter, Family, Specimen } from '../specimen';
+import { BlockageNotice } from '../../terminal/BlockageNotice';
 
 const TONES = ['neutral', 'accent', 'warning', 'danger'] as const;
 
@@ -18,11 +20,11 @@ const TONES = ['neutral', 'accent', 'warning', 'danger'] as const;
 function ToastSurface({ tone, message, action }: { tone: 'success' | 'info' | 'error'; message: string; action?: string }) {
   const { t } = useLingui();
   return (
-    <div className="flex max-w-md items-start gap-2.5 rounded-xl bg-elevated py-2 pl-3 pr-2 text-sm text-fg shadow-pop">
+    <div className="flex max-w-md items-start gap-2.5 rounded-menu bg-elevated py-2 pl-3 pr-2 text-sm text-fg shadow-pop">
       {tone === 'success' ? <IconCircleCheck className="mt-0.5 size-4 shrink-0 text-success" /> : tone === 'error' ? <IconCircleAlert className="mt-0.5 size-4 shrink-0 text-danger" /> : <IconInfo className="mt-0.5 size-4 shrink-0 text-fg-3" />}
       <span className="min-w-0 flex-1">{message}</span>
-      {action && <span className="-my-0.5 inline-flex h-6 shrink-0 items-center rounded-sm bg-subtle px-2 text-sm font-medium text-fg">{action}</span>}
-      <span aria-label={t`关闭通知`} className="grid size-5 shrink-0 place-items-center rounded text-fg-3"><IconX className="size-3.5" /></span>
+      {action && <span className="-my-0.5 inline-flex h-6 shrink-0 items-center rounded-small bg-subtle px-2 text-sm font-medium text-fg">{action}</span>}
+      <span aria-label={t`关闭通知`} className="grid size-5 shrink-0 place-items-center rounded-piece text-fg-3"><IconX className="size-3.5" /></span>
     </div>
   );
 }
@@ -30,9 +32,9 @@ function ToastSurface({ tone, message, action }: { tone: 'success' | 'info' | 'e
 /** The tooltip surface as Tip draws it (tooltip.tsx:50). */
 function TipSurface({ label, kbd }: { label: string; kbd?: string }) {
   return (
-    <span className="flex max-w-72 items-center gap-2 rounded-sm bg-toast px-2 py-1 text-xs text-white shadow-pop">
+    <span className="flex max-w-72 items-center gap-2 rounded-small bg-toast px-2 py-1 text-xs text-white shadow-pop">
       <span>{label}</span>
-      {kbd && <span className="rounded bg-white/15 px-1 font-sans text-2xs text-white/80">{kbd}</span>}
+      {kbd && <span className="rounded-piece bg-white/15 px-1 font-sans text-2xs text-white/80">{kbd}</span>}
     </span>
   );
 }
@@ -75,6 +77,32 @@ export function FeedbackChapter() {
         <Specimen name={t`无图标`} prop="icon={null}">
           <div className="w-full max-w-sm"><Notice tone="neutral" icon={null}>{t`这段历史来自导入的终端会话。`}</Notice></div>
         </Specimen>
+        <Specimen name={t`会话阻塞`} wide>
+          <div className="grid w-full max-w-xl gap-2">
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'applying', operation: 'reconfigure', reason: SESSION_BLOCKAGE_REASON.pendingConfig, since: '2026-12-09T00:00:00.000Z',
+              context: { cause: 'applying' },
+              actions: [{ kind: DISCARD_PENDING_CONFIG_ACTION.id, token: 'specimen' }],
+            }} />
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'config', operation: 'send', reason: SESSION_BLOCKAGE_REASON.sendWaitingForConfig, since: '2026-12-09T00:00:00.000Z',
+              context: { cause: 'live_background_work' },
+              actions: [{ kind: APPLY_CONFIG_ACTION, token: 'specimen' }, { kind: DISCARD_PENDING_CONFIG_ACTION.id, token: 'specimen' }],
+            }} />
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'release', operation: 'release_input', reason: SESSION_BLOCKAGE_REASON.stopReleaseUnconfirmed, since: '2026-12-09T00:00:00.000Z',
+              target: { runId: 'specimen' }, actions: [{ kind: 'end-runtime', token: 'specimen' }],
+            }} />
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'handoff', operation: 'release_input', reason: SESSION_BLOCKAGE_REASON.stopHeldByTerminal, since: '2026-12-09T00:00:00.000Z',
+              actions: [{ kind: 'return-after-terminal-exit', token: 'specimen' }],
+            }} />
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'stop', operation: 'stop', reason: SESSION_BLOCKAGE_REASON.stopWaitingForCli, since: '2026-12-09T00:00:00.000Z',
+              deadline: '2026-12-09T00:00:10.000Z', actions: [],
+            }} />
+          </div>
+        </Specimen>
       </Family>
       <Family title="FeedbackNotice">
         <Specimen name={t`随来源出现与退场`} prop="message · scope" note={t`来源清空后保留一次退场动画，可显示「已恢复」。`}>
@@ -107,8 +135,8 @@ export function FeedbackChapter() {
       <Family title="Skeleton">
         <Specimen name={t`与内容同高`} prop="className" note={t`尺寸与圆角写在 className；减少动态时静止。数据到达时页面不跳动。`} wide>
           <div className="flex w-full max-w-sm flex-col gap-2">
-            <Skeleton className="h-8 rounded-md" />
-            <Skeleton className="h-12 rounded-lg" />
+            <Skeleton className="h-8 rounded-control" />
+            <Skeleton className="h-12 rounded-container" />
           </div>
         </Specimen>
       </Family>
@@ -125,7 +153,7 @@ export function FeedbackChapter() {
           <div className="flex w-full max-w-sm flex-col gap-2">
             <Button variant="secondary" aria-expanded={open} onClick={() => setOpen(!open)} className="self-start">{open ? t`收起` : t`展开`}</Button>
             <Collapse open={open}>
-              <div className={cn('rounded-xl bg-elevated p-3 text-sm text-fg-2')}>{t`失败详情：连接在 8 秒后超时。`}</div>
+              <div className={cn('rounded-card bg-elevated p-3 text-sm text-fg-2')}>{t`失败详情：连接在 8 秒后超时。`}</div>
             </Collapse>
           </div>
         </Specimen>

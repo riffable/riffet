@@ -1,13 +1,12 @@
-import { realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { NativeRuntimeNotice, NativeStatus } from '@contracts';
 import type { AgentConfigurePatch, AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
 import { readJson } from './bridge.js';
-import { sha } from './composer.js';
+import { sha, type AgySurfaceReader } from './composer.js';
 import type { PreparedAgySession } from './config.js';
 import { agyRecord, type AgyRecord, type AgySnapshot } from './protocol.js';
-import type { DeferredSteerInputs } from '@riffet/plugin-api/kit';
+import { canonicalPathSync, type DeferredSteerInputs } from '@riffet/plugin-api/kit';
 import type { AgySteerHookServer } from './steer-hooks.js';
 import type { AgyModel } from './models.js';
 import type { AgyRpc } from './rpc.js';
@@ -18,6 +17,7 @@ export interface Launch extends PreparedAgySession {
   /** The `--model` this launch passed and the labels agy reports for it (models.ts `agyLaunchModel`). */
   requestedModel?: { id: string; labels: string[] };
   configRevision?: number;
+  appearanceTone?: 'dark' | 'light';
   command: string;
   args: string[];
   marker: string;
@@ -30,6 +30,12 @@ export interface Launch extends PreparedAgySession {
 
 export interface Runtime {
   configBlocked?: 'draft';
+  terminalBlocked?: boolean;
+  surface: AgySurfaceReader;
+  surfaceEscalationSince?: number;
+  surfaceUnwatch?: () => void;
+  surfaceWake?: ReturnType<typeof setTimeout>;
+  surfaceWakePending?: boolean;
   failure?: string;
   ownershipMisses?: number;
   cancelling?: boolean;
@@ -37,6 +43,9 @@ export interface Runtime {
   models?: AgyModel[];
   /** agy started on another model than the launch asked for; said while this launch runs. */
   modelFallback?: string;
+  /** Startup log evidence, scoped to this launch and superseded by an explicit working mode. */
+  autoModeRejected?: boolean;
+  appearancePending?: boolean;
   applying?: boolean;
   conflict?: boolean;
   host: AgentHost;
@@ -134,10 +143,16 @@ export function detach(hub: Hub, id: string): void {
   const runtime = hub.runtimes.get(id);
   if (!runtime) return;
   runtime.stopped = true;
+  runtime.surfaceWakePending = false;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
   hub.steerHooks.unbind(id, runtime.launch.nonce);
   clearTimeout(runtime.timer);
   clearTimeout(runtime.frameWake);
+  clearTimeout(runtime.surfaceWake);
+  runtime.surfaceWake = undefined;
+  runtime.surfaceUnwatch?.();
+  runtime.surfaceUnwatch = undefined;
+  runtime.surface.dispose();
   runtime.stream?.abort();
   (runtime.rpc as { close?: () => void } | undefined)?.close?.();
   runtime.rpc = undefined;
@@ -156,8 +171,8 @@ function configNotice(runtime: Runtime): NativeRuntimeNotice | undefined {
     tone: 'neutral',
     label:
       runtime.configBlocked === 'draft'
-        ? { en: 'Clear the terminal input to apply settings', 'zh-Hans': '清空终端输入后应用设置' }
-        : { en: 'Restarts when idle to apply settings', 'zh-Hans': '空闲后重启以应用设置' },
+        ? { en: 'Clear terminal draft to apply', 'zh-Hans': '处理终端未发送内容后生效' }
+        : { en: 'Applies after Antigravity restarts', 'zh-Hans': 'Antigravity 空闲重启后生效' },
   };
 }
 
@@ -168,7 +183,9 @@ export function changed(hub: Hub, runtime: Runtime): void {
   runtime.host.transcript.wake(runtime.context.session.id);
   const connected = runtime.status.connection?.state === 'connected';
   const stoppable =
-    connected && (['busy', 'attention'].includes(runtime.status.phase) || (runtime.status.activity?.background ?? 0) > 0);
+    connected &&
+    ((['busy', 'attention'].includes(runtime.status.phase) && !runtime.status.requiredAction) ||
+      (runtime.status.activity?.background ?? 0) > 0);
   const notice = connected ? configNotice(runtime) : undefined;
   runtime.status.runtimeControl =
     stoppable || notice
@@ -187,7 +204,7 @@ export function changed(hub: Hub, runtime: Runtime): void {
 }
 
 export async function nativeStatus(runtime: Runtime): Promise<AgyRecord | undefined> {
-  const record = await readJson(join(runtime.launch.root, 'bridge', 'status.json'));
+  const record = await readJson(join(runtime.launch.root, 'bridge', 'status.json'), runtime.launch.root);
   if (record?.nonce !== runtime.launch.nonce || !(record.at >= runtime.launch.startedAt) || !agyRecord(record.payload)) return undefined;
   runtime.statusAt = record.at;
   return record.payload;
@@ -215,15 +232,15 @@ function launchAddedDirs(args: readonly unknown[]): string[] {
  * attached to this launch via `--add-dir` (which agy may report as `cwd` when sorting workspace paths).
  */
 export async function matchesLaunchWorkspace(runtime: Runtime, payload: AgyRecord | undefined): Promise<boolean> {
-  if (!Array.isArray(payload?.workspacePaths) || typeof payload.cwd !== 'string') return false;
-  const cwd = runtime.context.project.cwd;
-  const project = [cwd, await realpath(cwd).catch(() => cwd)];
-  if (!project.some(path => payload.workspacePaths.includes(path))) return false;
+  if (!Array.isArray(payload?.workspacePaths) || typeof payload.cwd !== 'string' || !payload.cwd) return false;
+  const project = canonicalPathSync(runtime.context.project.cwd);
+  const workspacePaths = payload.workspacePaths
+    .filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+    .map(entry => canonicalPathSync(entry));
+  if (!workspacePaths.includes(project)) return false;
   const added = Array.isArray(runtime.launch.args) ? launchAddedDirs(runtime.launch.args) : [];
-  const unique = [...new Set([runtime.launch.bridgeDir, ...project, ...added])];
-  if (unique.includes(payload.cwd)) return true;
-  const resolved = await Promise.all(unique.map(dir => realpath(dir).catch(() => dir)));
-  return resolved.includes(payload.cwd);
+  const allowed = new Set([runtime.launch.bridgeDir, runtime.context.project.cwd, ...added].map(dir => canonicalPathSync(dir)));
+  return allowed.has(canonicalPathSync(payload.cwd));
 }
 
 /**
@@ -256,13 +273,13 @@ export function idle(runtime: Runtime, status: AgyRecord | undefined): boolean {
   return true;
 }
 
+export function expectedLaunch(launch: Launch) {
+  return { command: launch.command, args: launch.args, launchMarker: launch.marker };
+}
+
 export async function owned(runtime: Runtime): Promise<number> {
-  const pids = await runtime.host.terminals.inspect(runtime.launch.terminalId, {
-    command: runtime.launch.command,
-    args: runtime.launch.args,
-    launchMarker: runtime.launch.marker,
-  });
-  if (pids === undefined) throw new Error('Antigravity terminal could not be inspected');
+  const pids = await runtime.host.terminals.inspect(runtime.launch.terminalId, expectedLaunch(runtime.launch));
+  if (pids === undefined) throw runtime.host.error('CLI_BUSY', 'Antigravity terminal could not be inspected yet', 409);
   if (pids.length !== 1) {
     runtime.ownershipMisses = (runtime.ownershipMisses ?? 0) + 1;
     throw new AgyOwnershipError('Antigravity terminal ownership could not be verified');
@@ -278,7 +295,9 @@ export async function verifyOwnership(host: AgentHost, runtime: Runtime): Promis
     try {
       return await owned(runtime);
     } catch (error) {
-      if (!(error instanceof AgyOwnershipError)) throw error;
+      const unknown = (error as { code?: unknown }).code === 'CLI_BUSY';
+      if (!(error instanceof AgyOwnershipError) && !unknown) throw error;
+      if (unknown && attempt >= OWNERSHIP_MISSES) throw error;
       if (attempt >= OWNERSHIP_MISSES) throw host.error('AGY_TERMINAL_UNVERIFIED', OWNERSHIP_FAILED, 409);
       await delay(500);
     }

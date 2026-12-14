@@ -11,6 +11,7 @@ import type { Journal } from '../journal/journal.js';
 import { LEGACY_DEFAULT_BACKEND_ID, legacyMirrorFields, requestedNativeSessionId, sessionModelLimit, type IdentifiedRun, type IdentifiedSession } from '../session-identity.js';
 import { isPlaceholderTitle } from '../session-title.js';
 import type { StorageLayoutPaths } from '../sqlite-storage.js';
+import type { RunEvent } from './run-machine.js';
 
 export const now = () => new Date().toISOString();
 export const SESSION_SNAPSHOTS_KEPT = STORAGE_BUDGET.sessionSnapshotsKept;
@@ -26,7 +27,8 @@ export const DELETED_PREFIX = 'session-deleted:';
 export const PENDING_FORK_BRIEF_PREFIX = 'pending-fork-brief:';
 export interface PendingForkBrief { brief: string; language: 'zh' | 'en'; }
 /** Settings a conversation owns outright, by key; removed with it. */
-export const SESSION_SETTING_PREFIXES = ['native-context:', 'native-interactions:', 'native-stops:', PENDING_FORK_BRIEF_PREFIX, 'riffet-mcp:binding:', 'session-reference-creation:', 'task-workspace-creation:', 'terminal-hold:', 'session-messages:'];
+export const PENDING_NATIVE_CONFIG_PREFIX = 'native-config-base:';
+export const SESSION_SETTING_PREFIXES = ['native-context:', 'native-interactions:', 'native-stops:', PENDING_FORK_BRIEF_PREFIX, 'riffet-mcp:binding:', 'session-reference-creation:', 'task-workspace-creation:', 'terminal-hold:', 'session-messages:', PENDING_NATIVE_CONFIG_PREFIX];
 export const ACTIVE_SESSION_STATES: ReadonlySet<Session['state']> = new Set(['starting', 'running', 'waiting', 'cancelling']);
 
 /** What remains of a deleted conversation: no title, message or transcript, only enough to refuse its id. */
@@ -137,6 +139,10 @@ export function normalizedNativeSessionInput(input: NativeSessionInput) {
   if (input.approval !== undefined && (typeof input.approval !== 'string' || !input.approval || input.approval.length > 100 || /[\0\r\n]/.test(input.approval))) throw new AppError('INVALID_NATIVE_APPROVAL', 'Native permission setting is invalid');
   if (input.workItemId !== undefined && (typeof input.workItemId !== 'string' || !input.workItemId || input.workItemId.length > 100)) throw new AppError('INVALID_WORK_ITEM', 'workItemId must be a string of 1 to 100 characters');
   if (input.agentMemberId !== undefined && (typeof input.agentMemberId !== 'string' || !input.agentMemberId || input.agentMemberId.length > 100 || /[\0\r\n]/.test(input.agentMemberId))) throw new AppError('INVALID_AGENT_MEMBER', 'agentMemberId must be a string of 1 to 100 characters');
+  const inherited = input.inheritedHistory;
+  if (inherited !== undefined && (inherited.nativeSessionId !== nativeSessionId || !Number.isSafeInteger(inherited.bytes) || inherited.bytes <= 0)) {
+    throw new AppError('INVALID_NATIVE_SESSION_ID', 'Inherited history must name the conversation\'s own native session');
+  }
   return {
     projectId: input.projectId,
     title: input.title || 'New conversation',
@@ -146,12 +152,15 @@ export function normalizedNativeSessionInput(input: NativeSessionInput) {
     ...(input.backendProfileId ? { backendProfileId: input.backendProfileId } : {}),
     ...(nativeSessionId ? { nativeSessionId } : {}),
     ...legacyMirrorFields(backendId, nativeSessionId),
+    // Written only by a native fork (`OrchestrationService.fork`), like `origin`.
+    ...(inherited ? { inheritedHistory: { nativeSessionId: inherited.nativeSessionId, bytes: inherited.bytes } } : {}),
     ...(input.model !== undefined ? { model: input.model } : {}),
     mode: input.mode ?? 'agent',
     ...(input.approval !== undefined ? { approval: input.approval } : {}),
     resumePicker: Boolean(input.resumePicker),
     // Written only by the server's own launch paths; `POST /api/sessions` never passes one through.
     ...(input.origin ? { origin: { ...input.origin } } : {}),
+    ...(input.origin?.kind === 'plugin' && input.listed === false ? { listed: false } : {}),
     ...(input.toolGroups?.length ? { toolGroups: [...input.toolGroups] } : {}),
     ...(input.extensionsOff?.length ? { extensionsOff: [...input.extensionsOff] } : {}),
     ...(input.workItemId ? { workItemId: input.workItemId } : {}),
@@ -189,7 +198,8 @@ export interface StorePort {
   listRuns(sessionId: string): IdentifiedRun[];
   getRun(id: string): IdentifiedRun;
   findRunByCommand(sessionId: string, commandId: string): IdentifiedRun | undefined;
-  listUnfinishedNativeRuns(sessionId?: string): IdentifiedRun[];
+  listActiveRuns(sessionId?: string): IdentifiedRun[];
+  listReconcilableRuns(sessionId?: string): IdentifiedRun[];
   listTerminals(): TerminalInfo[];
   getTerminal(id: string): TerminalInfo;
   getSetting<T>(key: string, fallback: T): T;
@@ -197,8 +207,9 @@ export interface StorePort {
   deleteSetting(key: string): void;
   getSettings(): AppSettings;
   updateRun(id: string, patch: Partial<Run>): IdentifiedRun;
-  transitionNativeRun(id: string, expectedDelivery: NativeRunDetails['delivery'][], nativePatch: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
-  requeueSteer(id: string): IdentifiedRun | undefined;
+  annotateNativeRun(id: string, nativePatch: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
+  applyRunEvent(id: string, event: RunEvent, nativePatch?: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
+  requeueSteer(id: string, options?: { provenInputEmpty: true }): IdentifiedRun | undefined;
   isSteerTargetTurnEnded(run: Run): boolean;
   createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { titleSource?: SessionTitleSource }): { session: IdentifiedSession; run: IdentifiedRun };
   normalizeNativeInput(input: NativeRunInput): NativeRunInput;

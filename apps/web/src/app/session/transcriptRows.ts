@@ -2,8 +2,9 @@ import type { NativeJob, Run, RunMetrics, TurnOutlineV3 } from '@contracts';
 import { str } from '@/lib/utils';
 import { nativeEventIds, type TimelineItem } from './model';
 import { isUnreceivedSteer, withoutLinkedActivities } from '../../../../../packages/timeline/src/model';
+import { isSteerRun, runOpen, runOutcomeUnknown, runStopped } from '../../../../../packages/timeline/src/standing';
 import { isArtifactToolData, isInteractionToolData } from '../../../../../packages/timeline/src/toolTitle';
-import { analyzeTimelineTurns, runIdFromTurnKey } from './timelineTurns';
+import { analyzeTimelineTurns, runIdFromTurnKey, type TimelineTurnAnalysis } from './timelineTurns';
 import { laneTurnOf } from '@/sync/rows';
 import { activeToolStates, currentToolActivity } from './toolView';
 
@@ -162,6 +163,51 @@ interface Plan {
 }
 const plans = new WeakMap<readonly TranscriptTurn[], Plan>();
 
+interface CachedTurnAnalysis {
+  running: boolean;
+  activeTurnId: string | undefined;
+  length: number;
+  first: TimelineItem | undefined;
+  last: TimelineItem | undefined;
+  items: TimelineItem[];
+  analysis: TimelineTurnAnalysis;
+}
+const turnAnalysisCache = new WeakMap<readonly TimelineItem[], CachedTurnAnalysis>();
+
+/**
+ * Strips linked activities and runs `analyzeTimelineTurns`, cached weakly per `timeline` array
+ * reference so `useSessionTranscript` and `transcriptTurns` share one pass within the same render.
+ */
+export function analyzeTranscriptTimeline(
+  timeline: TimelineItem[],
+  running: boolean,
+  activeTurnId?: string,
+): { items: TimelineItem[]; analysis: TimelineTurnAnalysis } {
+  const cached = turnAnalysisCache.get(timeline);
+  if (
+    cached
+    && cached.running === running
+    && cached.activeTurnId === activeTurnId
+    && cached.length === timeline.length
+    && cached.first === timeline[0]
+    && cached.last === timeline[timeline.length - 1]
+  ) {
+    return { items: cached.items, analysis: cached.analysis };
+  }
+  const items = withoutLinkedActivities(timeline);
+  const analysis = analyzeTimelineTurns(items, running, activeTurnId);
+  turnAnalysisCache.set(timeline, {
+    running,
+    activeTurnId,
+    length: timeline.length,
+    first: timeline[0],
+    last: timeline[timeline.length - 1],
+    items,
+    analysis,
+  });
+  return { items, analysis };
+}
+
 /** Fieldwise equality. `turnStatus`, `hasIncompleteTools` and `canAutoFold` are fields, so a change replans the row. */
 function sameRow(left: TranscriptRow | undefined, right: TranscriptRow): left is TranscriptRow {
   if (!left || left.type !== right.type || left.key !== right.key) return false;
@@ -198,8 +244,9 @@ export function openingNativeMetrics(item: TimelineItem, metricsByRun: ReadonlyM
  * transports without a phase retain the positional rule within each user-input segment.
  */
 export function transcriptTurns(timeline: TimelineItem[], running: boolean, metricsByRun: Map<string, RunMetrics> | undefined, previous?: readonly TranscriptTurn[], activeTurnId?: string, turnStatusByTurn?: ReadonlyMap<string, TurnOutlineV3['status']>): TranscriptTurn[] {
-  timeline = withoutLinkedActivities(timeline);
-  const { turnKeys, activeTurns, lastIndexByTurn } = analyzeTimelineTurns(timeline, running, activeTurnId);
+  const { items: filteredTimeline, analysis } = analyzeTranscriptTimeline(timeline, running, activeTurnId);
+  timeline = filteredTimeline;
+  const { turnKeys, activeTurns, lastIndexByTurn } = analysis;
   const finalAnswerIndexByTurn = new Map<string, number>();
   const failureIndexesByTurn = new Map<string, number[]>();
   const interruptedTurns = new Set<string>();
@@ -209,7 +256,7 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
   // A steer joins its owner's turn, so only the prompt that opened the turn names it.
   const sentRunByTurn = new Map<string, string>();
   /** The opening prompt's run state. `running` / `queued` means the server has not settled the turn. */
-  const openingRunStateByTurn = new Map<string, Run['state']>();
+  const openingRunOpenByTurn = new Map<string, boolean>();
   for (let index = 0; index < timeline.length; index += 1) {
     const item = timeline[index]!;
     if (item.kind === 'assistant' && item.phase === 'final_answer') finalAnswerIndexByTurn.set(turnKeys[index]!, index);
@@ -222,12 +269,12 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
     }
     const metrics = metricsByRun?.size ? openingNativeMetrics(item, metricsByRun) : undefined;
     if (metrics) nativeMetricsByTurn.set(turnKeys[index]!, metrics);
-    if (item.kind === 'user' && item.run?.native && item.run.native.intent !== 'steer') sentRunByTurn.set(turnKeys[index]!, item.run.id);
-    if (item.kind === 'user' && item.run && item.run.native?.intent !== 'steer' && !openingRunStateByTurn.has(turnKeys[index]!)) openingRunStateByTurn.set(turnKeys[index]!, item.run.state);
-    if (item.kind === 'user' && item.run?.native?.intent === 'steer' && !isUnreceivedSteer(item)) lastSteerIndexByTurn.set(turnKeys[index]!, index);
-    if (item.kind === 'user' && item.run?.native?.intent !== 'steer') {
-      if (item.run?.native?.stage === 'turn_outcome_unknown') outcomeUnknownTurns.add(turnKeys[index]!);
-      else if (item.run?.state === 'interrupted' || (item.run?.state === 'cancelled' && item.run.native?.stage !== 'acknowledged')) interruptedTurns.add(turnKeys[index]!);
+    if (item.kind === 'user' && item.run?.native && !isSteerRun(item.run)) sentRunByTurn.set(turnKeys[index]!, item.run.id);
+    if (item.kind === 'user' && item.run && !isSteerRun(item.run) && !openingRunOpenByTurn.has(turnKeys[index]!)) openingRunOpenByTurn.set(turnKeys[index]!, runOpen(item.run));
+    if (item.kind === 'user' && isSteerRun(item.run) && !isUnreceivedSteer(item)) lastSteerIndexByTurn.set(turnKeys[index]!, index);
+    if (item.kind === 'user' && !isSteerRun(item.run)) {
+      if (item.run && runOutcomeUnknown(item.run)) outcomeUnknownTurns.add(turnKeys[index]!);
+      else if (item.run && runStopped(item.run)) interruptedTurns.add(turnKeys[index]!);
     }
   }
   // Steering and user-facing decision tools (`question` / `plan` review) share a turn with the
@@ -269,8 +316,7 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
   const processingTurn = running && latestOutputTurn && activeTurns.has(latestOutputTurn) ? latestOutputTurn : undefined;
   const turnStatusOf = (key: string | undefined) => key ? turnStatusByTurn?.get(key) : undefined;
   const openingUnsettled = (key: string) => {
-    const state = openingRunStateByTurn.get(key);
-    return state === 'running' || state === 'queued';
+    return openingRunOpenByTurn.get(key) === true;
   };
   // Idle can arrive before the run is settled. Keep that turn "running" until the outline names a terminal status.
   const displayedRunning = (key: string) => {
@@ -298,7 +344,7 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
   const contextOf = (key: string): unknown[] => [
     activeTurns.has(key), key === processingTurn, lastIndexByTurn.get(key),
     finalAnswerIndexByTurn.get(key), failureIndexesByTurn.get(key)?.join(','), interruptedTurns.has(key), outcomeUnknownTurns.has(key), lastSteerIndexByTurn.get(key), sentRunByTurn.get(key), metricsForTurn(key),
-    turnStatusOf(key), incompleteToolsByTurn.get(key) ?? false, openingRunStateByTurn.get(key),
+    turnStatusOf(key), incompleteToolsByTurn.get(key) ?? false, openingRunOpenByTurn.get(key),
   ];
 
   // Where to resume: the turn holding the item before the first one that differs. The item before,
@@ -367,8 +413,7 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
     const turnKey = groupTurnKey;
     groupTurnKey = undefined;
     const turnStatus = turnStatusOf(turnKey);
-    const openingState = turnKey ? openingRunStateByTurn.get(turnKey) : undefined;
-    const openingStillOpen = openingState === 'running' || openingState === 'queued';
+    const openingStillOpen = turnKey ? openingRunOpenByTurn.get(turnKey) === true : false;
     const turnEnd = turnKey ? lastIndexByTurn.get(turnKey) : undefined;
     // A process block before a later segment boundary (interaction tool, steer, or another process
     // block in the same turn) has already finished its stage even while the turn keeps running.

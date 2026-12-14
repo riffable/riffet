@@ -2,10 +2,25 @@ package riffet.contracts
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /** Mirrors packages/contracts/src/extensions.ts. Provider-specific vocabulary stays open. */
 @Serializable
-data class ExtensionContext(val backendId: NativeBackendId, val profileId: String, val projectId: String? = null)
+data class ExtensionContext(val backendId: NativeBackendId, val profileId: String, val projectId: String? = null) {
+    /** A plugin Agent's raw id; [backendId] is then only a stand-in. Not a constructor parameter, so Swift callers keep their initializer. */
+    @Transient var agentId: String? = null
+
+    /** The Agent this context reads, whichever kind it is. */
+    val agent: String get() = agentId ?: AgentIds.wire(backendId)
+
+    companion object {
+        /** A context for any Agent id; a built-in id fills [backendId], a plugin's goes to [agentId]. */
+        fun of(agentId: String, profileId: String, projectId: String? = null): ExtensionContext {
+            val builtin = AgentIds.builtin(agentId)
+            return ExtensionContext(builtin ?: NativeBackendId.PI, profileId, projectId).also { if (builtin == null) it.agentId = agentId }
+        }
+    }
+}
 
 @Serializable
 data class ExtensionItem(

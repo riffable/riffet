@@ -6,9 +6,9 @@ import type { Journal } from '../journal/journal.js';
 import { eventLoopBusy } from '../loop-health.js';
 import { reclaimFreePages } from '../sqlite-storage.js';
 import { generationOf } from './fold.js';
+import { endedRun } from './fold-helpers.js';
 import type { StoredSubagentSummary, TimelineTables } from './tables.js';
 
-const TERMINAL_RUNS = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const RUNNING_STATES = new Set(['starting', 'running', 'waiting', 'cancelling']);
 const COLD_FIRST_MS = 5 * 60_000;
 const COLD_EVERY_MS = 6 * 60 * 60_000;
@@ -176,7 +176,7 @@ export class ColdTimelineSweeper {
   }
 
   private hasUnfinishedRuns(sessionId: string): boolean {
-    return this.deps.hasUnfinishedRuns?.(sessionId) ?? this.deps.listRuns(sessionId).some(run => !TERMINAL_RUNS.has(run.state));
+    return this.deps.hasUnfinishedRuns?.(sessionId) ?? this.deps.listRuns(sessionId).some(run => !endedRun(run, 'timeline/cold-sweep.hasUnfinishedRuns'));
   }
 
   private async dropIfCold(sessionId: string, now: number, ignoreAge = false): Promise<boolean> {

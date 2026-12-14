@@ -77,6 +77,10 @@ msgstr "{active} 运行"
 msgid "{active} 进行中"
 msgstr "{active} 进行中"
 
+#: src/app/session/ApprovalPicker.tsx
+msgid "{agent} 无法启用 {requested}，当前使用 {actual} 模式。"
+msgstr "{agent} 无法启用 {requested}，当前使用 {actual} 模式。"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "{agents} 个子 Agent 运行中"
 msgstr "{agents} 个子 Agent 运行中"
@@ -128,6 +132,10 @@ msgstr "{pendingConfirmationCount} 项待确认"
 #: src/app/session/Composer.tsx
 msgid "{referenceCount} 个引用"
 msgstr "{referenceCount} 个引用"
+
+#: src/app/session/ApprovalPicker.tsx
+msgid "{requested} 未生效，编辑文件需要确认"
+msgstr "{requested} 未生效，编辑文件需要确认"
 
 #: src/app/session/SessionWorkActions.tsx
 msgid "{running} 运行 · {done} 完成"
@@ -188,10 +196,6 @@ msgstr "Agent 附加的图片"
 #: src/app/session/useSessionSync.ts
 msgid "CLI 仍显示同一个待处理交互，请先同步当前状态。"
 msgstr "CLI 仍显示同一个待处理交互，请先同步当前状态。"
-
-#: src/app/session/useSessionSync.ts
-msgid "CLI 已响应，但当前交互已变化。请同步状态或查看终端，不要重复提交。"
-msgstr "CLI 已响应，但当前交互已变化。请同步状态或查看终端，不要重复提交。"
 
 #. placeholder {0}: item.sourceStatus
 #: src/app/session/TimelineTools.tsx
@@ -366,6 +370,7 @@ msgstr "上下文长度"
 msgid "上传中"
 msgstr "上传中"
 
+#: src/app/session/Composer.tsx
 #: src/app/session/ComposerAttachments.tsx
 #: src/app/session/useComposerUploads.ts
 msgid "上传失败"
@@ -439,6 +444,10 @@ msgstr "主对话"
 msgid "二进制"
 msgstr "二进制"
 
+#: src/app/session/TimelineBlocks.tsx
+msgid "二进制文件"
+msgstr "二进制文件"
+
 #: src/app/session/ToolsPicker.tsx
 msgid "互联机器"
 msgstr "互联机器"
@@ -485,10 +494,6 @@ msgstr "仅保存提问和回答文字，不含工具记录和附件内容"
 msgid "仅含部分历史"
 msgstr "仅含部分历史"
 
-#: src/app/session/nativeRunCommands.ts
-msgid "仍无法确认当前状态"
-msgstr "仍无法确认当前状态"
-
 #: src/app/session/Timeline.tsx
 msgid "从此处另开会话"
 msgstr "从此处另开会话"
@@ -517,9 +522,17 @@ msgstr "任务信息"
 msgid "任务失败"
 msgstr "任务失败"
 
+#: src/app/session/nativeRunCommands.ts
+msgid "任务已结束或状态更新中，请稍后重试"
+msgstr "任务已结束或状态更新中，请稍后重试"
+
 #: src/app/session/ComposerMenus.tsx
 msgid "会话"
 msgstr "会话"
+
+#: src/app/session/SessionSideSetting.tsx
+msgid "会话右侧"
+msgstr "会话右侧"
 
 #: src/app/model-chat/ModelChatSession.tsx
 msgid "会话已归档"
@@ -538,6 +551,7 @@ msgid "会话暂时无法读取，请重试"
 msgstr "会话暂时无法读取，请重试"
 
 #: src/app/session/SessionAside.tsx
+#: src/app/session/SessionSideSetting.tsx
 msgid "会话概览"
 msgstr "会话概览"
 
@@ -548,6 +562,11 @@ msgstr "会话视图"
 #: src/app/session/TranscriptView.tsx
 msgid "会话记录"
 msgstr "会话记录"
+
+#. placeholder {0}: current.label
+#: src/app/session/ApprovalPicker.tsx
+msgid "会话选择了 {requestedApproval}，当前权限为 {0}。"
+msgstr "会话选择了 {requestedApproval}，当前权限为 {0}。"
 
 #: src/app/session/speed.ts
 msgid "估算 token 数"
@@ -619,10 +638,6 @@ msgstr "停止并发送"
 msgid "停止此路输出"
 msgstr "停止此路输出"
 
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "停靠到侧边"
-msgstr "停靠到侧边"
-
 #: src/app/session/SessionHandoff.tsx
 msgid "先停止当前任务再交接"
 msgstr "先停止当前任务再交接"
@@ -635,9 +650,9 @@ msgstr "先出方案，确认后再动手"
 msgid "先确认现状和未完成的部分，然后继续完成它"
 msgstr "先确认现状和未完成的部分，然后继续完成它"
 
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "全屏"
-msgstr "全屏"
+#: src/app/session/conversationRules.ts
+msgid "全局"
+msgstr "全局"
 
 #: src/app/session/Composer.tsx
 msgid "全屏编辑"
@@ -651,9 +666,9 @@ msgstr "全文加载失败"
 msgid "全部结束"
 msgstr "全部结束"
 
-#: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/session/ImageViewer.tsx
 #: src/app/session/messageCommands.tsx
+#: src/app/session/SubagentSession.tsx
 msgid "关闭"
 msgstr "关闭"
 
@@ -664,10 +679,6 @@ msgstr "关闭侧边聊天"
 #: src/app/session/transcriptFind.tsx
 msgid "关闭查找"
 msgstr "关闭查找"
-
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "关闭面板"
-msgstr "关闭面板"
 
 #: src/app/session/ComposerPickers.tsx
 msgid "其他"
@@ -688,6 +699,10 @@ msgstr "其他回答暂不能清空。"
 #: src/app/session/Attempts.tsx
 msgid "其余尝试"
 msgstr "其余尝试"
+
+#: src/app/session/lineDiff.ts
+msgid "其余部分未显示"
+msgstr "其余部分未显示"
 
 #. placeholder {0}: compactTokens(breakdownTotal)
 #: src/app/session/ComposerPickers.tsx
@@ -761,7 +776,11 @@ msgstr "助手"
 msgid "匹配 {0}"
 msgstr "匹配 {0}"
 
-#. placeholder {0}: formatBytes(MAX_ATTACHMENT_BYTES)
+#: src/app/session/ToolsPicker.tsx
+msgid "协作"
+msgstr "协作"
+
+#. placeholder {0}: formatBytes(max)
 #. placeholder {1}: file.name
 #: src/app/session/composerAttachmentIntake.ts
 msgid "单个附件最大 {0}：{1} 超了"
@@ -798,6 +817,10 @@ msgstr "原排队消息可能已经执行，不能恢复为新消息"
 msgid "原文副本随本会话保存"
 msgstr "原文副本随本会话保存"
 
+#: src/app/session/nativeRunCommands.ts
+msgid "原消息不可用，无法重试"
+msgstr "原消息不可用，无法重试"
+
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "参数"
 msgstr "参数"
@@ -826,10 +849,6 @@ msgstr "发送失败"
 msgid "发送失败，可恢复内容后重试"
 msgstr "发送失败，可恢复内容后重试"
 
-#: src/app/session/nativeRunCommands.ts
-msgid "发送记录缺失，无法重试"
-msgstr "发送记录缺失，无法重试"
-
 #: src/app/session/Composer.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "发送设置"
@@ -848,6 +867,11 @@ msgstr "取消"
 msgctxt "session-cancel-action"
 msgid "取消"
 msgstr "取消"
+
+#. placeholder {0}: upload.name
+#: src/app/session/ComposerAttachments.tsx
+msgid "取消上传 {0}"
+msgstr "取消上传 {0}"
 
 #: src/app/session/marks.tsx
 msgid "取消收藏"
@@ -877,6 +901,11 @@ msgstr "受阻"
 #: src/app/session/Timeline.tsx
 msgid "另一个 Agent"
 msgstr "另一个 Agent"
+
+#. placeholder {0}: file.omitted.hunks
+#: src/app/session/lineDiff.ts
+msgid "另有 {0} 处改动未显示"
+msgstr "另有 {0} 处改动未显示"
 
 #: src/app/session/marks.tsx
 msgid "只能收藏位图图片"
@@ -1049,6 +1078,10 @@ msgstr "图片超过 10 MB，无法收藏"
 msgid "图表无法渲染，已保留源码"
 msgstr "图表无法渲染，已保留源码"
 
+#: src/app/session/SessionSideSetting.tsx
+msgid "圆点导航条"
+msgstr "圆点导航条"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "在 Finder 中显示"
 msgstr "在 Finder 中显示"
@@ -1197,6 +1230,10 @@ msgstr "对比 {comparingCount} 个模型"
 msgid "对话"
 msgstr "对话"
 
+#: src/app/session/ToolsPicker.tsx
+msgid "对话规则"
+msgstr "对话规则"
+
 #: src/app/session/Timeline.tsx
 msgid "导出为图片"
 msgstr "导出为图片"
@@ -1253,6 +1290,10 @@ msgstr "工作流已停止"
 msgid "工作流已完成"
 msgstr "工作流已完成"
 
+#: src/app/session/Timeline.tsx
+msgid "工具完成后补充"
+msgstr "工具完成后补充"
+
 #: src/app/session/ComposerPickers.tsx
 msgid "工具定义"
 msgstr "工具定义"
@@ -1306,6 +1347,7 @@ msgid "已关 {n}"
 msgstr "已关 {n}"
 
 #: src/app/session/SessionAside.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "已删除"
 msgstr "已删除"
 
@@ -1330,6 +1372,10 @@ msgstr "已合并到原项目"
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "已启用摘要 · {0} tok"
 msgstr "已启用摘要 · {0} tok"
+
+#: src/app/session/agentCalls.tsx
+msgid "已回复"
+msgstr "已回复"
 
 #: src/app/session/TurnProcess.tsx
 msgid "已处理"
@@ -1370,6 +1416,11 @@ msgstr "已完成里改动最小"
 msgid "已归档"
 msgstr "已归档"
 
+#: src/app/session/ComposerDock.tsx
+#: src/app/session/Timeline.tsx
+msgid "已排队，本轮后发送"
+msgstr "已排队，本轮后发送"
+
 #: src/app/session/marks.tsx
 #: src/app/session/TurnRail.tsx
 msgid "已收藏"
@@ -1390,6 +1441,14 @@ msgstr "已暂停"
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "已汇报"
 msgstr "已汇报"
+
+#: src/app/session/ModelPicker.tsx
+msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
+msgstr "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
+
+#: src/app/session/TranscriptRowView.tsx
+msgid "已由 {liveFallbackFrom} 降级为 {liveFallbackModel}"
+msgstr "已由 {liveFallbackFrom} 降级为 {liveFallbackModel}"
 
 #: src/app/session/SubagentSession.tsx
 msgid "已结束"
@@ -1423,6 +1482,10 @@ msgstr "带回主会话"
 #: src/app/model-chat/ModelChatSession.tsx
 msgid "并排对比（最多 {0} 个）"
 msgstr "并排对比（最多 {0} 个）"
+
+#: src/app/session/SubagentSession.tsx
+msgid "并排显示"
+msgstr "并排显示"
 
 #: src/app/session/Attempts.tsx
 #: src/app/session/useSessionReturn.ts
@@ -1491,14 +1554,6 @@ msgstr "当前 Agent 无法调用其他 Agent"
 msgid "当前主线"
 msgstr "当前主线"
 
-#: src/app/session/nativeRunCommands.ts
-msgid "当前任务尚未同步，请检查会话后重试"
-msgstr "当前任务尚未同步，请检查会话后重试"
-
-#: src/app/session/nativeRunCommands.ts
-msgid "当前任务已结束或尚未同步，请检查会话后重试"
-msgstr "当前任务已结束或尚未同步，请检查会话后重试"
-
 #: src/app/session/VisualizationPreview.tsx
 msgid "当前会话未关联项目，无法预览"
 msgstr "当前会话未关联项目，无法预览"
@@ -1510,6 +1565,14 @@ msgstr "当前协议不支持"
 #: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "当前协议不支持联网检索"
 msgstr "当前协议不支持联网检索"
+
+#: src/app/session/ModelPicker.tsx
+msgid "当前已切换为 {fallbackActualLabel}"
+msgstr "当前已切换为 {fallbackActualLabel}"
+
+#: src/app/session/TranscriptRowView.tsx
+msgid "当前由降级模型 {liveFallbackModel} 回答"
+msgstr "当前由降级模型 {liveFallbackModel} 回答"
 
 #: src/app/session/ComposerDock.tsx
 #: src/app/session/TimelineBlocks.tsx
@@ -1547,10 +1610,6 @@ msgstr "恢复第 {0} 轮上下文"
 msgid "恢复纳入上下文"
 msgstr "恢复纳入上下文"
 
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "悬浮"
-msgstr "悬浮"
-
 #: src/app/session/useSessionReturn.ts
 msgid "成员"
 msgstr "成员"
@@ -1558,10 +1617,6 @@ msgstr "成员"
 #: src/app/session/ModelPicker.tsx
 msgid "成员与模型"
 msgstr "成员与模型"
-
-#: src/app/session/ToolsPicker.tsx
-msgid "手机"
-msgstr "手机"
 
 #: src/app/session/Attempts.tsx
 msgid "打开"
@@ -1597,6 +1652,18 @@ msgstr "把 <0>{0}</0> 合并进原项目。"
 #: src/app/session/ComposerPickers.tsx
 msgid "指令"
 msgstr "指令"
+
+#: src/app/session/conversationRules.ts
+msgid "指定来源"
+msgstr "指定来源"
+
+#: src/app/session/conversationRules.ts
+msgid "指定目录"
+msgstr "指定目录"
+
+#: src/app/session/conversationRules.ts
+msgid "指定配置"
+msgstr "指定配置"
 
 #: src/app/session/HoldToTalk.tsx
 msgid "按住 说话"
@@ -1657,6 +1724,7 @@ msgstr "提问节选：{0}"
 msgid "提问节选：{content}"
 msgstr "提问节选：{content}"
 
+#: src/app/session/ToolsPicker.tsx
 #: src/app/session/useSessionReturn.ts
 msgid "插件"
 msgstr "插件"
@@ -1713,6 +1781,7 @@ msgstr "收藏的目录"
 #: src/app/session/MemberBackgroundRuns.tsx
 #: src/app/session/SessionAside.tsx
 #: src/app/session/SideDiscussion.tsx
+#: src/app/session/TranscriptRowView.tsx
 msgid "收起"
 msgstr "收起"
 
@@ -1723,6 +1792,10 @@ msgstr "收起对比"
 #: src/app/session/Timeline.tsx
 msgid "收起更早话题"
 msgstr "收起更早话题"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "改动过大，未保留内容"
+msgstr "改动过大，未保留内容"
 
 #: src/app/session/ZoomPanImage.tsx
 msgid "放大"
@@ -1741,6 +1814,10 @@ msgstr "放大聊天"
 #: src/app/session/HoldToTalk.tsx
 msgid "放弃"
 msgstr "放弃"
+
+#: src/app/session/SubagentSession.tsx
+msgid "整页显示"
+msgstr "整页显示"
 
 #: src/app/session/ComposerMenus.tsx
 msgid "文件"
@@ -1787,6 +1864,10 @@ msgstr "新建 Worktree"
 #: src/app/session/TimelineBlocks.tsx
 msgid "新文件"
 msgstr "新文件"
+
+#: src/app/session/ComposerDock.tsx
+msgid "新设置生效后发送"
+msgstr "新设置生效后发送"
 
 #: src/app/session/Timeline.tsx
 #: src/app/session/TurnRail.tsx
@@ -1988,6 +2069,7 @@ msgid "暂时无法确认是否已发送"
 msgstr "暂时无法确认是否已发送"
 
 #: src/app/session/nativeRunCommands.ts
+#: src/app/session/SideDiscussion.tsx
 msgid "暂时无法确认是否已发送，请先检查状态"
 msgstr "暂时无法确认是否已发送，请先检查状态"
 
@@ -2198,6 +2280,14 @@ msgstr "模型响应时间（含首字延迟）"
 msgid "模型对话面板"
 msgstr "模型对话面板"
 
+#: src/app/session/Activities.tsx
+msgid "模型已切换为 {target}"
+msgstr "模型已切换为 {target}"
+
+#: src/app/session/Activities.tsx
+msgid "模型已由 {original} 降级为 {target}"
+msgstr "模型已由 {original} 降级为 {target}"
+
 #: src/app/session/failurePresentation.ts
 msgid "模型或接口地址不可用"
 msgstr "模型或接口地址不可用"
@@ -2341,6 +2431,10 @@ msgstr "渲染预览"
 msgid "版本不兼容"
 msgstr "版本不兼容"
 
+#: src/app/session/nativeRunCommands.ts
+msgid "状态更新中，请稍后再试"
+msgstr "状态更新中，请稍后再试"
+
 #: src/app/session/SessionHandoff.tsx
 msgid "生成"
 msgstr "生成"
@@ -2361,6 +2455,10 @@ msgstr "由 {profileName} · {model} 生成"
 #: src/app/session/SessionHandoff.tsx
 msgid "由对话记录拼成"
 msgstr "由对话记录拼成"
+
+#: src/app/session/useSessionSync.ts
+msgid "界面已更新，请检查状态或查看终端，勿重复提交"
+msgstr "界面已更新，请检查状态或查看终端，勿重复提交"
 
 #: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "留空随机"
@@ -2471,6 +2569,10 @@ msgstr "等待上一条消息确认"
 msgid "等待处理"
 msgstr "等待处理"
 
+#: src/app/session/Timeline.tsx
+msgid "等待接收确认"
+msgstr "等待接收确认"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "等待本轮结束"
 msgstr "等待本轮结束"
@@ -2483,6 +2585,10 @@ msgstr "等待确认"
 #: src/app/session/Attempts.tsx
 msgid "等这个尝试完成后再采用"
 msgstr "等这个尝试完成后再采用"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "管理规则…"
+msgstr "管理规则…"
 
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "粘贴只读参考片段"
@@ -2508,6 +2614,10 @@ msgstr "约 {0} tok"
 #: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "纯文本"
 msgstr "纯文本"
+
+#: src/app/session/SessionSideSetting.tsx
+msgid "线条导航条"
+msgstr "线条导航条"
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "终端"
@@ -2670,6 +2780,10 @@ msgstr "规则"
 msgid "计划"
 msgstr "计划"
 
+#: src/app/session/ToolsPicker.tsx
+msgid "设备"
+msgstr "设备"
+
 #: src/app/session/useSessionReturn.ts
 msgid "设置"
 msgstr "设置"
@@ -2690,6 +2804,10 @@ msgstr "识别文字"
 msgid "该回复未保留 Wire 快照。仅记录当前服务内发出的脱敏请求报文。"
 msgstr "该回复未保留 Wire 快照。仅记录当前服务内发出的脱敏请求报文。"
 
+#: src/app/session/Timeline.tsx
+msgid "该回复由降级模型生成"
+msgstr "该回复由降级模型生成"
+
 #: src/app/session/FailureDetails.tsx
 msgid "详情"
 msgstr "详情"
@@ -2707,6 +2825,10 @@ msgstr "语音输入"
 #: src/app/session/DictationBar.tsx
 msgid "语音输入已关闭"
 msgstr "语音输入已关闭"
+
+#: src/app/session/useComposerSubmit.ts
+msgid "请先移除附件和引用"
+msgstr "请先移除附件和引用"
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "请在会话所属服务器的 Web 设置中继续。"
@@ -2928,7 +3050,6 @@ msgstr "连接已断开，请等待同步后再提交"
 msgid "追加"
 msgstr "追加"
 
-#: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/session/ComposerFullscreen.tsx
 msgid "退出全屏"
 msgstr "退出全屏"

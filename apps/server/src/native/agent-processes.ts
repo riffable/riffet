@@ -1,46 +1,85 @@
 import { readFile } from 'node:fs/promises';
-import { exec } from '../exec.js';
+import { macMemoryPressure, type ProcessSnapshot } from '../process/index.js';
 
-/** One row of `ps`: enough to sum a process tree's resident memory. */
-interface ProcessRow { pid: number; ppid: number; pgid: number; rssBytes: number }
+/** The roots of one conversation's processes: its CLI's pane process, its terminal host daemon (`riffet-mux`), and its app-server's process group. */
+export interface AgentProcessRoots { panePid?: number; daemonPid?: number; appServerPgid?: number }
 
-/** The roots of one conversation's processes: its CLI's pane process, its app-server's process group. */
-export interface AgentProcessRoots { panePid?: number; appServerPgid?: number }
+/** Order-independent resident memory attribution separating per-conversation exclusive trees from shared processes. */
+export interface AgentMemoryBreakdown<K> {
+  exclusive: Map<K, number>;
+  sharedBytes: number;
+  sharedPids: Map<number, K[]>;
+  totalBytes: number;
+}
 
 /**
- * Resident memory of each conversation's processes, by the key `roots` gives them: the whole tree
- * under its pane process, plus every member of its app-server's process group and their trees. A
- * process counted under one key is not counted again. Empty when `ps` cannot be read.
+ * Computes order-independent resident memory attribution across conversations:
+ * - Processes reachable from exactly one conversation count toward its `exclusive` bytes (what reclaiming it frees).
+ * - Processes reachable from multiple conversations count once toward `sharedBytes` and `sharedPids`, never charged
+ *   to an arbitrary first conversation in map iteration order.
+ * - `totalBytes` is the exact sum of every reachable process counted once (`sum(exclusive) + sharedBytes`).
+ * Returns empty / zero totals when the snapshot is missing or incomplete.
  */
-export async function agentMemory<K>(roots: ReadonlyMap<K, AgentProcessRoots>): Promise<Map<K, number>> {
-  const result = new Map<K, number>();
-  if (process.platform === 'win32' || !roots.size) return result;
-  const listed = await exec('ps', ['-A', '-o', 'pid=,ppid=,pgid=,rss='], { timeout: 3000, env: { ...process.env, LC_ALL: 'C' } }).catch(() => undefined);
-  if (!listed) return result;
-  const rows = new Map<number, ProcessRow>(), children = new Map<number, number[]>(), groups = new Map<number, number[]>();
-  for (const line of listed.stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
-    if (!match) continue;
-    const row = { pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), rssBytes: Number(match[4]) * 1024 };
-    rows.set(row.pid, row);
-    let siblings = children.get(row.ppid); if (!siblings) children.set(row.ppid, siblings = []); siblings.push(row.pid);
-    let members = groups.get(row.pgid); if (!members) groups.set(row.pgid, members = []); members.push(row.pid);
-  }
-  const counted = new Set<number>();
-  for (const [key, { panePid, appServerPgid }] of roots) {
-    let total = 0;
-    const pending = [...(panePid ? [panePid] : []), ...(appServerPgid ? groups.get(appServerPgid) ?? [] : [])];
+export function agentMemoryBreakdown<K>(
+  roots: ReadonlyMap<K, AgentProcessRoots>,
+  table: ProcessSnapshot | undefined,
+): AgentMemoryBreakdown<K> {
+  const exclusive = new Map<K, number>();
+  const sharedPids = new Map<number, K[]>();
+  if (!table?.complete) return { exclusive, sharedBytes: 0, sharedPids, totalBytes: 0 };
+
+  const { rows, children, groups } = table;
+  const ownersByPid = new Map<number, K[]>();
+
+  for (const [key, { panePid, daemonPid, appServerPgid }] of roots) {
+    exclusive.set(key, 0);
+    const seen = new Set<number>();
+    const pending = [
+      ...(panePid ? [panePid] : []),
+      ...(appServerPgid ? groups.get(appServerPgid) ?? [] : []),
+    ];
     while (pending.length) {
       const pid = pending.pop()!;
-      const row = rows.get(pid);
-      if (!row || counted.has(pid)) continue;
-      counted.add(pid);
-      total += row.rssBytes;
-      pending.push(...children.get(pid) ?? []);
+      if (seen.has(pid) || !rows.has(pid)) continue;
+      seen.add(pid);
+      const owners = ownersByPid.get(pid);
+      if (owners) owners.push(key);
+      else ownersByPid.set(pid, [key]);
+      const kids = children.get(pid);
+      if (kids) pending.push(...kids);
     }
-    result.set(key, total);
+    if (daemonPid && !seen.has(daemonPid) && rows.has(daemonPid)) {
+      seen.add(daemonPid);
+      const owners = ownersByPid.get(daemonPid);
+      if (owners) owners.push(key);
+      else ownersByPid.set(daemonPid, [key]);
+    }
   }
-  return result;
+
+  let sharedBytes = 0;
+  let totalBytes = 0;
+  for (const [pid, owners] of ownersByPid) {
+    const bytes = rows.get(pid)?.rssBytes ?? 0;
+    totalBytes += bytes;
+    if (owners.length === 1) {
+      const owner = owners[0]!;
+      exclusive.set(owner, (exclusive.get(owner) ?? 0) + bytes);
+    } else {
+      sharedBytes += bytes;
+      sharedPids.set(pid, owners);
+    }
+  }
+
+  return { exclusive, sharedBytes, sharedPids, totalBytes };
+}
+
+/**
+ * Exclusive resident memory of each conversation's processes, by the key `roots` gives them: the whole tree
+ * under its pane process, plus every member of its app-server's process group and their trees, excluding
+ * processes shared with another conversation. Do not base memory reclamation on a partial tree.
+ */
+export function agentMemory<K>(roots: ReadonlyMap<K, AgentProcessRoots>, table: ProcessSnapshot | undefined): Map<K, number> {
+  return agentMemoryBreakdown(roots, table).exclusive;
 }
 
 export type MemoryPressure = 'normal' | 'warning' | 'critical';
@@ -52,8 +91,7 @@ export type MemoryPressure = 'normal' | 'warning' | 'critical';
  */
 export async function memoryPressure(): Promise<MemoryPressure> {
   if (process.platform === 'darwin') {
-    const read = await exec('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 }).catch(() => undefined);
-    const level = Number(read?.stdout.trim());
+    const level = await macMemoryPressure() ?? 1;
     // 1 normal, 2 warn, 4 critical (`sys/kern_memorystatus.h`).
     return level >= 4 ? 'critical' : level >= 2 ? 'warning' : 'normal';
   }

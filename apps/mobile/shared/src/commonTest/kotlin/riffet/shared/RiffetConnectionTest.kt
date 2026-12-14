@@ -85,11 +85,13 @@ class RiffetConnectionTest {
         pairStatus: HttpStatusCode = HttpStatusCode.OK,
         pairing: suspend () -> Unit = {},
         bootstrap: suspend (HttpRequestData) -> HttpStatusCode = { HttpStatusCode.OK },
+        unreachable: Set<String> = emptySet(),
     ): RiffetConnection {
         val engine = MockEngine(MockEngineConfig().apply {
             // Network responses and the switch deadline must share the test's virtual clock.
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler { request ->
+                if (request.url.host in unreachable) throw IllegalStateException("no route to ${request.url.host}")
                 if (request.url.encodedPath == "/api/devices/prove") {
                     assertNull(request.authorization(), "TLS proof probe must never carry a device token")
                     return@addHandler respond("""{"error":{"code":"DEVICE_NOT_FOUND","message":"not found"}}""", HttpStatusCode.NotFound, jsonHeaders)
@@ -184,6 +186,22 @@ class RiffetConnectionTest {
         previous.sessions()
         assertEquals("mac.local", seen.last().url.host)
         assertEquals("Bearer $OLD_TOKEN", seen.last().authorization(), "an old API keeps its own service's credential")
+    }
+
+    @Test
+    fun `pairing asks each scanned address itself, not the route an old pairing of it moved to`() = runTest {
+        // Paired at the office address once; at home that origin is routed to where the Mac now answers.
+        val store = MemoryTokenStore()
+        store.pairings = """{"version":1,"activeOrigin":"http://office.lan:4317","servers":[{"origin":"http://office.lan:4317",""" +
+            """"baseUrl":"http://office.lan:4317","token":"$OLD_TOKEN","route":"http://home.lan:4317"}]}"""
+        val connection = connectionFor(store, unreachable = setOf("office.lan"))
+        connection.restore()
+
+        connection.pair(payload("office.lan").copy(hosts = listOf("office.lan", "home.lan")))
+
+        assertEquals("home.lan", seen.last { it.url.encodedPath == "/api/devices/pair" }.url.host)
+        assertEquals("http://home.lan:4317", connection.baseUrl)
+        assertEquals(NEW_TOKEN, store.tokenFor("http://home.lan:4317"))
     }
 
     @Test

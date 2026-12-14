@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AppSettings, DeviceInfo } from '@contracts';
 import { Button } from '@/components/ui/button';
+import { IconQrCode } from '@/components/icons-base';
 import { Collapse } from '@/components/ui/collapse';
 import { IconChevronRight, IconCircleAlert, IconGlobe, IconLaptop, IconRefreshCw, IconSmartphone } from '@/components/icons';
 import { EmptyState, Spinner, StatusDot, Switch } from '@/components/ui/controls';
@@ -11,6 +12,7 @@ import { confirmDialog } from '@/lib/dialogs';
 import { formatDate } from '@/lib/i18n/format';
 import { cn, errorMessage, timeAgo } from '@/lib/utils';
 import { useStores } from '../state/stores';
+import { PairDeviceDialog } from './PairingDialogs';
 import { PushKeySection } from './PushKeySection';
 import { SecurityLog } from './SecurityLog';
 import { SettingsGroup, SettingsRow } from './SettingsLayout';
@@ -33,6 +35,7 @@ export function DevicesSection({ settings, onSaved }: { settings: AppSettings; o
   const [busy, setBusy] = useState(false);
   const [idleOpen, setIdleOpen] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [pairOpen, setPairOpen] = useState(false);
   const { lists } = useStores();
   // A phone coming online or going offline shows at once.
   useEffect(() => lists.onDevices(() => setRevision((value) => value + 1)), [lists]);
@@ -76,7 +79,7 @@ export function DevicesSection({ settings, onSaved }: { settings: AppSettings; o
     </EmptyState>
     : <div className="flex justify-center p-5"><Spinner /></div>;
 
-  if (!devices.length) return <div className="flex flex-col gap-6"><EmptyState icon={<IconSmartphone />} title={t`没有已配对的设备`} />{unencrypted}<PushKeySection /><SecurityLog /></div>;
+  if (!devices.length) return <div className="flex flex-col gap-6"><EmptyState icon={<IconSmartphone />} title={t`没有已配对的设备`}><Button variant="primary" onClick={() => setPairOpen(true)}><IconQrCode /><Trans>生成配对码</Trans></Button></EmptyState>{unencrypted}<PushKeySection /><SecurityLog /><PairDeviceDialog open={pairOpen} onOpenChange={setPairOpen} /></div>;
 
   const now = Date.now();
   const idle = (device: DeviceInfo) => device.id !== currentId && !device.online && now - Date.parse(device.lastSeenAt ?? device.createdAt) > IDLE_MS;

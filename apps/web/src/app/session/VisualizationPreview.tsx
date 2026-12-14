@@ -29,7 +29,7 @@ const ThemedFrame = lazy(async () => {
         referrerPolicy="no-referrer"
         hidden={hidden}
         onError={onError}
-        className="min-h-0 flex-1 rounded-lg border border-line bg-white"
+        className="min-h-0 flex-1 rounded-container border border-line bg-white"
       />
     );
   }
@@ -78,7 +78,7 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
   const sourceButton = status === 'ready' ? (
     <button
       type="button"
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2.5 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
       onClick={() => setView((value) => value === 'source' ? 'preview' : 'source')}
     >{view === 'source' ? <><IconEye className="size-3.5" /><Trans>返回预览</Trans></> : <><IconFileCode2 className="size-3.5" /><Trans>查看源码</Trans></>}</button>
   ) : null;
@@ -86,7 +86,7 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
   const copyButton = (
     <button
       type="button"
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2.5 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
       onClick={() => void copyWithToast(filePath ?? reference.path, t`已复制文件路径`)}
     ><IconCopy className="size-3.5" /><Trans>复制路径</Trans></button>
   );
@@ -102,12 +102,12 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
         disabled={!projectId}
         onClick={() => setOpen(true)}
         className={cn(
-          'inline-flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line bg-elevated px-3.5 py-3 text-left shadow-sm transition-colors',
+          'inline-flex min-w-0 flex-1 items-center gap-3 rounded-card border border-line bg-elevated px-3.5 py-3 text-left shadow-sm transition-colors',
           projectId ? 'hover:border-accent/40 hover:bg-hover' : 'cursor-default opacity-80',
         )}
         aria-label={projectId ? t`打开交互预览：${name}` : t`交互预览不可用：${reference.path}`}
       >
-        <span className="grid size-9 shrink-0 place-items-center rounded-md bg-subtle text-accent"><IconEye className="size-4" /></span>
+        <span className="grid size-9 shrink-0 place-items-center rounded-control bg-subtle text-accent"><IconEye className="size-4" /></span>
         <span className="min-w-0 flex-1">
           <span className="block text-xs font-medium text-fg-3"><Trans>交互预览</Trans></span>
           <Tip label={name}><span className="block truncate text-sm font-medium text-fg">{name}</span></Tip>
@@ -145,7 +145,7 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
                 <p className="text-sm text-fg-2">{failure}</p>
                 <button
                   type="button"
-                  className="inline-flex h-9 items-center rounded-md bg-subtle px-3 text-sm text-fg transition-colors hover:bg-hover"
+                  className="inline-flex h-9 items-center rounded-control bg-subtle px-3 text-sm text-fg transition-colors hover:bg-hover"
                   onClick={() => setRetry((value) => value + 1)}
                 ><Trans>重试</Trans></button>
               </div>
@@ -161,7 +161,7 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
                     onError={() => { setFailure(t`无法加载交互预览，请重试`); setStatus('error'); }}
                   />
                 </Suspense>
-                <div hidden={view !== 'source'} className="min-h-0 flex-1 overflow-auto rounded-lg border border-line bg-subtle">
+                <div hidden={view !== 'source'} className="min-h-0 flex-1 overflow-auto rounded-container border border-line bg-subtle">
                   {sourceTruncated && <p className="edge-b px-3 py-2 text-xs text-fg-3"><Trans>文件较大，以下源码内容已截断。</Trans></p>}
                   <pre className="whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed text-fg">{previewContent}</pre>
                 </div>

@@ -29,6 +29,8 @@
     <!-- Diffs -->
     <string name="timeline_changed_files">Changes</string>
     <string name="timeline_new_file">New file</string>
+    <string name="timeline_deleted_file">Deleted</string>
+    <string name="timeline_diff_not_kept">Too large; content not kept</string>
 
     <!-- Attachments and markdown media -->
     <string name="timeline_attachment">Attachment</string>
@@ -106,7 +108,10 @@
     <string name="timeline_interaction_disconnected">Disconnected. Reconnect to submit.</string>
     <string name="timeline_interaction_terminal_required">Action needed in the terminal</string>
     <string name="timeline_interaction_answer_in_terminal">Answer in terminal</string>
-    <string name="timeline_interaction_terminal_fallback">This interaction cannot be shown reliably on a phone. Open the terminal for this session on the Mac, answer there, then come back and sync.</string>
+    <string name="timeline_interaction_terminal_fallback">This interaction cannot be shown reliably on a phone. Open the terminal for this session on the server, answer there, then come back and sync.</string>
+    <string name="timeline_interaction_expires_in">Auto-declines in %1$s</string>
+    <string name="timeline_interaction_extend">Extend</string>
+    <string name="timeline_interaction_extending">Extending…</string>
 
     <!-- Terminal page -->
     <string name="timeline_terminal_connecting">Connecting</string>

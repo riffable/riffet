@@ -21,10 +21,11 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.*
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageMoreAction
-import riffet.ui.app.PageStack
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.settings.SettingsFootnote
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageMoreAction
+import riffet.ui.page.PageStack
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
@@ -110,7 +111,6 @@ private fun LogsSection(api: RiffetApi) {
     SettingsGroup(stringResource(Res.string.settings_diagnostics_logs)) {
         SettingsActionRow(
             title = stringResource(Res.string.settings_upload_logs),
-            subtitle = stringResource(Res.string.settings_upload_logs_desc),
             busy = uploading,
             onClick = {
                 uploading = true
@@ -132,7 +132,6 @@ private fun LogsSection(api: RiffetApi) {
         )
         if (downloadsSupported) SettingsActionRow(
             title = stringResource(Res.string.settings_export_logs),
-            subtitle = stringResource(Res.string.settings_export_logs_desc),
             busy = exporting,
             onClick = {
                 exporting = true
@@ -155,6 +154,8 @@ private fun LogsSection(api: RiffetApi) {
             },
         )
     }
+    // Where an export lands is the one thing the rows do not say.
+    if (downloadsSupported) SettingsFootnote(stringResource(Res.string.settings_export_logs_desc))
 }
 
 @Composable
@@ -209,10 +210,13 @@ private fun EnvironmentSection(controller: SettingsController, onOpenModels: () 
                     stringResource(Res.string.settings_signed_out)
                 },
             )
-            SettingsValueRow("tmux", if (capabilities.tmux) stringResource(Res.string.settings_available) else stringResource(Res.string.settings_not_installed))
+            SettingsValueRow("riffet-mux", if (capabilities.mux == true) stringResource(Res.string.settings_available) else stringResource(Res.string.settings_not_installed))
             SettingsValueRow(stringResource(Res.string.settings_persistence), capabilities.nativePersistence)
             SettingsValueRow("Tailscale", if (capabilities.tailscale.present) capabilities.tailscale.message else stringResource(Res.string.settings_not_detected))
-            SettingsValueRow(stringResource(Res.string.settings_checked_at), capabilities.checkedAt)
+            SettingsValueRow(
+                stringResource(Res.string.settings_checked_at),
+                riffet.ui.sessionlist.relativeTimeAgo(capabilities.checkedAt, riffet.ui.timeline.platformNowMillis()) ?: capabilities.checkedAt,
+            )
             if (capabilities.models.isNotEmpty()) {
                 SettingsNavigationRow(stringResource(Res.string.setp_available_models), capabilities.models.size.toString(), onClick = onOpenModels)
             }

@@ -37,8 +37,12 @@ msgstr ""
 msgid "{backendLabel} 终端"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "{height} 像素"
+#: src/app/terminal/ConversationQueries.tsx
+msgid "{count} 个工具"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "Agent 启动后生效"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
@@ -49,8 +53,16 @@ msgstr ""
 msgid "Agent 正在运行，等它停下后再回退代码"
 msgstr ""
 
+#: src/app/terminal/nativeComposerControls.tsx
+msgid "Agent 空闲时重启后生效"
+msgstr ""
+
 #: src/app/terminal/NativeSession.tsx
 msgid "Agent 设置"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "MCP 服务"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -66,11 +78,15 @@ msgid "上一条命令退出码"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
+msgid "上一条消息仍在运行"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
 msgid "上一条消息是否已执行仍无法确认"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "上下分屏"
+#: src/app/terminal/useConversationCommands.ts
+msgid "上下文用量"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -81,7 +97,15 @@ msgstr ""
 msgid "下一个匹配"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "下一条消息生效"
+msgstr ""
+
 #: src/app/terminal/nativeComposerControls.tsx
+msgid "下条消息生效"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
 msgid "下次启动时生效"
 msgstr ""
 
@@ -99,10 +123,11 @@ msgid "中断进程 (SIGINT)"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/useConversationCommands.ts
 msgid "交接会话…"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalPane.tsx
 msgid "从预设新建终端"
 msgstr ""
 
@@ -115,28 +140,57 @@ msgstr ""
 msgid "代码将回到本轮开始前，撤销 {0} 个文件自那之后的改动。对话记录会保留，Agent 不会感知到回退，可以接着告诉它。"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "会同时中止后台任务和子 Agent"
+msgstr ""
+
 #: src/app/terminal/TerminalView.tsx
 msgid "会向终端发送 Ctrl+C。Agent CLI 会停止当前任务，并可能接着发送它自己排队的消息。"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "会话信息"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
 msgid "会话已归档"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "会话或目标已变更，请重新编辑"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "会话技能"
+msgstr ""
+
+#: src/app/terminal/useNativeSessionActions.ts
+msgid "会话状态已变化，操作未执行"
+msgstr ""
+
 #: src/app/terminal/nativeSessionViews.tsx
 msgid "会话视图"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "保存"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "保存检查点"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "停止中"
 msgstr ""
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "停止任务"
+#: src/app/terminal/useConversationCommands.ts
+msgid "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "关闭{label}"
+#: src/app/terminal/useConversationCommands.ts
+msgid "关闭快速模式"
 msgstr ""
 
 #: src/app/terminal/TerminalSearchBar.tsx
@@ -165,6 +219,10 @@ msgstr ""
 msgid "切换对话视图"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "切换模型"
+msgstr ""
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "切换终端视图"
 msgstr ""
@@ -182,12 +240,32 @@ msgstr ""
 msgid "区分大小写"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "压缩上下文"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "发送完成后生效"
+msgstr ""
+
 #: src/app/terminal/NativeSession.tsx
 msgid "发送给 {backendLabel}"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "取消切换"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "另开会话"
+msgstr ""
+
 #: src/app/terminal/TerminalView.tsx
 msgid "只读"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "可用命令"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -202,8 +280,25 @@ msgstr ""
 msgid "后台任务"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "后台任务结束后生效"
+msgstr ""
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "启动中"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "启动配置"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "启用快速模式，用量更高"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+#: src/app/terminal/useConversationCommands.ts
+msgid "命令目录未完整加载"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -222,6 +317,14 @@ msgstr ""
 msgid "回退代码到本轮开始前？"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "在侧边讨论"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "在此继续"
+msgstr ""
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "在终端中"
 msgstr ""
@@ -229,6 +332,14 @@ msgstr ""
 #: src/app/terminal/TerminalSearchBar.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "在终端中查找"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "处理终端未发送内容后生效"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "复制 {copy}"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx
@@ -239,6 +350,14 @@ msgstr ""
 msgid "完成后会自动发送排队的消息。"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "完成当前确认后生效"
+msgstr ""
+
+#: src/app/terminal/TerminalView.tsx
+msgid "密码输入中"
+msgstr ""
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "导出为 PDF…"
 msgstr ""
@@ -247,12 +366,28 @@ msgstr ""
 msgid "导出终端布局诊断"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "尚未设置目标"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "工作模式尚未生效，输入已保留"
+msgstr ""
+
 #: src/app/terminal/TerminalView.tsx
 msgid "左"
 msgstr ""
 
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "已交接给 {successorAgentLabel}，在新会话中继续。"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "已保存检查点"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "已停用"
 msgstr ""
 
 #: src/app/terminal/nativeSessionLineage.tsx
@@ -264,6 +399,15 @@ msgstr ""
 msgid "已回退 {0} 个文件"
 msgstr ""
 
+#: src/app/terminal/NativeSession.tsx
+msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "已进入计划模式"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "已连接"
 msgstr ""
@@ -272,8 +416,16 @@ msgstr ""
 msgid "已退出"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "并排分屏"
+#: src/app/terminal/useConversationCommands.ts
+msgid "已退出计划模式"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "强制结束"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "强制结束会话？"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
@@ -284,8 +436,32 @@ msgstr ""
 msgid "当前任务暂不接受补充，输入已保留"
 msgstr ""
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "当前会话"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "当前会话无法使用 /{name}"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "当前会话没有可用技能"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "当前已切换为 {fallbackActualLabel}"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "当前提供商没有这个模型"
+msgstr ""
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "待恢复"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "待连接"
 msgstr ""
 
 #: src/app/terminal/useNativeSessionActions.ts
@@ -311,8 +487,10 @@ msgstr ""
 msgid "打开"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/useConversationCommands.ts
 msgid "打开终端"
 msgstr ""
 
@@ -324,22 +502,17 @@ msgstr ""
 msgid "提供商设置"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "收起"
+#: src/app/terminal/ConversationQueries.tsx
+msgid "搜索"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
-#: src/app/terminal/TerminalDock.tsx
 msgctxt "terminal-collapse-terminal"
 msgid "收起终端"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "新建终端"
-msgstr ""
-
 #: src/app/terminal/nativeSessionHeader.tsx
-msgid "新配置将在后端重启后生效"
+msgid "新配置重启后生效"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -374,6 +547,10 @@ msgstr ""
 msgid "无法更新技能与工具"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "无法确认上条消息已停止"
+msgstr ""
+
 #: src/app/terminal/TerminalView.tsx
 msgid "无法粘贴附件"
 msgstr ""
@@ -394,6 +571,18 @@ msgstr ""
 msgid "无法重新发送消息"
 msgstr ""
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "暂无上下文用量"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
+msgid "暂时无法继续，可查看终端或强制结束"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "暂时无法读取当前会话的 MCP 状态"
+msgstr ""
+
 #: src/app/terminal/TerminalView.tsx
 msgid "更多操作"
 msgstr ""
@@ -406,8 +595,13 @@ msgstr ""
 msgid "本轮开始前没有检查点，无法回退代码。"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/nativeComposerControls.tsx
 msgid "本轮结束后生效"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "权限模式"
 msgstr ""
 
 #: src/app/terminal/nativeSessionLineage.tsx
@@ -423,12 +617,20 @@ msgstr ""
 msgid "查找内容"
 msgstr ""
 
-#: src/app/terminal/TerminalSearchBar.tsx
-msgid "正则表达式"
+#: src/app/terminal/useConversationCommands.ts
+msgid "查看变更"
 msgstr ""
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "正在停止"
+#: src/app/terminal/useConversationCommands.ts
+msgid "查看或设置目标"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "检查状态"
+msgstr ""
+
+#: src/app/terminal/TerminalSearchBar.tsx
+msgid "正则表达式"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
@@ -441,6 +643,10 @@ msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
 msgid "正在发送"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "正在应用新设置…"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -459,20 +665,60 @@ msgstr ""
 msgid "正在重新连接"
 msgstr ""
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "没有 MCP 服务"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "没有匹配项"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "没有可用命令"
+msgstr ""
+
 #: src/app/terminal/NativeSession.tsx
 msgid "没有可用模型"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "没有运行中的终端"
+#: src/app/terminal/BlockageNotice.tsx
+msgid "消息暂时无法发送"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "状态未知"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "用法：/fast [on|off]"
 msgstr ""
 
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "由 {parentAgentLabel} 交接自"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "目标不能与子命令同名"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "目标最多 {maxLength} 个字符"
+msgstr ""
+
 #: src/app/terminal/TerminalView.tsx
 msgid "空格"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "空闲后生效"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "等待 Agent 停止…"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "等待上条消息结束"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx
@@ -484,6 +730,11 @@ msgctxt "terminal-awaiting-confirmation"
 msgid "等待确认"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "等待终端可输入后生效"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "等待终端操作"
@@ -509,20 +760,51 @@ msgstr ""
 msgid "终端正在重连，请稍后再试。"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "终端运行在服务器，关闭浏览器后仍会保留。"
+#: src/app/terminal/BlockageNotice.tsx
+#: src/app/terminal/NativeSession.tsx
+msgid "终端输入框仍有未发送内容"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度"
+msgstr ""
+
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度出错"
+msgstr ""
+
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度已暂停"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "终端重连后生效"
+msgstr ""
+
+#: src/app/terminal/TerminalPane.tsx
 msgid "终端面板"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束后台任务并切换"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束后台任务并切换？"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "继续发送 {count} 条消息"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "继续对话"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "编辑目标"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -533,8 +815,20 @@ msgstr ""
 msgid "补充当前任务…"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "请先切换到计划模式，再单独发送命令"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "请先移除附件和引用"
+msgstr ""
+
 #: src/app/terminal/NativeSession.tsx
 msgid "请在会话所属服务器的 Web 设置中继续。"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "请在权限菜单中选择工作模式"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
@@ -549,8 +843,12 @@ msgstr ""
 msgid "请重新选择文件"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "调整终端高度"
+#: src/app/terminal/NativeSession.tsx
+msgid "调整子 Agent 宽度"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "账号额度"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
@@ -562,11 +860,17 @@ msgid "输入消息…"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/TerminalView.tsx
 msgid "运行中"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "运行中的任务会中断，对话记录保留"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "运行原生命令 {command}"
 msgstr ""
 
 #. placeholder {0}: runOwnerMember?.name
@@ -575,12 +879,27 @@ msgid "返回 {0}"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
-#: src/app/terminal/TerminalDock.tsx
 msgid "返回对话"
 msgstr ""
 
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "还原"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "还没有可供讨论的回答"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "这条命令不接受参数"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "这条命令不能定时发送"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "进入计划模式"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx
@@ -598,8 +917,12 @@ msgstr ""
 msgid "连接已断开"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "退出分屏"
+#: src/app/terminal/ConversationQueries.tsx
+msgid "连接异常"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "退出终端任务后可继续"
 msgstr ""
 
 #: src/app/terminal/nativeComposerControls.tsx
@@ -612,13 +935,31 @@ msgstr ""
 msgid "释放控制权"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "重启会结束这个终端的全部后台任务"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "重启会结束这个终端的全部后台任务，已识别 {count} 个"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "重启后生效"
+msgstr ""
+
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "重启并应用"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "重启并应用？"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "重命名会话"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
@@ -632,6 +973,10 @@ msgstr ""
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "重新连接"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "重试"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
@@ -650,6 +995,10 @@ msgstr ""
 msgid "附件正在上传"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "需在终端确认后台任务"
+msgstr ""
+
 #: src/app/terminal/NativeSession.tsx
 msgid "需要完成 {backendLabel} 首次设置"
 msgstr ""
@@ -666,6 +1015,6 @@ msgstr ""
 msgid "需要确认工作区信任"
 msgstr ""
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalPane.tsx
 msgid "默认 Shell"
 msgstr ""

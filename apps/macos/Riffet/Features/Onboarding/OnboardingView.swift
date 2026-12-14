@@ -39,7 +39,7 @@ struct OnboardingView: View {
                 if flow.canGoBack {
                     Button { flow.back(model: model) } label: { Image(icon: "chevron.left") }
                         .buttonStyle(IconButtonStyle(size: 28))
-                        .help("返回")
+                        .tip("返回")
                 } else {
                     Color.clear.frame(width: 28, height: 28)
                 }
@@ -178,7 +178,7 @@ private struct ServerPage: View {
             Text(title).font(RiffetFont.caption).foregroundStyle(palette.fg3)
             TextField(text: text, prompt: Text(verbatim: prompt)) { Text(title) }
                 .labelsHidden()
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(RiffetFieldStyle())
                 .controlSize(.large)
         }
     }
@@ -349,7 +349,7 @@ private struct NotifyPage: View {
         @Bindable var flow = flow
         OnboardingColumn(title: "需要你时通知你", subtitle: "Agent 等待审批、提问或完成时") {
             Toggle("登录时打开 Riffet", isOn: $flow.launchAtLogin)
-                .toggleStyle(.switch)
+                .toggleStyle(.riffetSwitch)
                 .font(RiffetFont.label)
                 .foregroundStyle(palette.fg)
                 .padding(.horizontal, Space.md)

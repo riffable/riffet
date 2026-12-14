@@ -25,14 +25,11 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.FilePreview
-import riffet.shared.RiffetApi
 import riffet.shared.RiffetHttpException
-import riffet.shared.preview
-import riffet.shared.saveFile
-import riffet.ui.app.LocalPageBack
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.PageBarProgress
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.LocalPageBack
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.PageBarProgress
+import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetTextButton
@@ -52,7 +49,7 @@ import riffet_mobile.shared.generated.resources.*
  * [onPreview] receives the file as it is after the page ends: as saved, or as read again.
  */
 @Composable
-internal fun FileEditPage(api: RiffetApi, projectId: String, preview: FilePreview, onBack: () -> Unit, onPreview: (FilePreview) -> Unit) {
+internal fun FileEditPage(project: FileCache.Project, preview: FilePreview, onBack: () -> Unit, onPreview: (FilePreview) -> Unit) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val metrics = LocalInterfaceStyle.current.metrics
@@ -71,9 +68,7 @@ internal fun FileEditPage(api: RiffetApi, projectId: String, preview: FilePrevie
 
     suspend fun write() {
         val content = text.text.toString()
-        val version = api.saveFile(projectId, base.path, content, base.hash)
-        val saved = base.copy(content = content, hash = version.hash, size = version.size, truncated = false)
-        FileCache.putPreview(projectId, saved.path, saved)
+        val saved = project.save(base, content)
         base = saved
         onPreview(saved)
         leave()
@@ -122,8 +117,7 @@ internal fun FileEditPage(api: RiffetApi, projectId: String, preview: FilePrevie
             RiffetTextButton(onClick = {
                 conflict = false
                 operate {
-                    val fresh = api.preview(projectId, base.path)
-                    FileCache.putPreview(projectId, fresh.path, fresh)
+                    val fresh = project.preview(base.path)
                     onPreview(fresh)
                     leave()
                 }
@@ -135,7 +129,7 @@ internal fun FileEditPage(api: RiffetApi, projectId: String, preview: FilePrevie
                 conflict = false
                 operate {
                     // The version now on disk is the one overwritten: its hash is what the save names.
-                    base = base.copy(hash = api.preview(projectId, base.path).hash)
+                    base = base.copy(hash = project.preview(base.path).hash)
                     write()
                 }
             }) { Text(stringResource(Res.string.files_overwrite)) }

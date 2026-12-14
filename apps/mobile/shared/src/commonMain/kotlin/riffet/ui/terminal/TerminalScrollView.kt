@@ -148,7 +148,7 @@ internal fun TerminalScrollView(
     val painter = remember(measurer, base, density) { ScreenPainter(measurer, base) }
     // The engine encodes the reports for the program's mouse mode and sends them as its replies,
     // so only while this client holds control. They name the middle of the screen, inside the pane
-    // whatever tmux draws around it.
+    // whatever riffet-mux draws around it.
     val wheel = remember(surface) {
         { steps: Int ->
             surface.post { emulator ->

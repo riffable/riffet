@@ -48,6 +48,8 @@ let sessionId = '';
 let main: LaneStream | undefined;
 try {
   server = await bootServer(dirs.stateDir);
+  await server.call('PATCH', '/api/integrations/riffet.droid', { enablement: 'on' });
+  await server.services.plugins.refresh();
   const project = server.services.store.createProject(dirs.project, 'Droid e2e');
   const first = await post<{ session: { id: string }; run: { id: string } }>('/api/sessions', {
     projectId: project.id, kind: 'native', backendId: 'droid', model, mode: 'agent', approval: 'off',

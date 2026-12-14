@@ -199,7 +199,11 @@ export class CodexTurnMetering {
     const cached = finiteToken(usage.cachedInputTokens);
     // TRAE CLI reports cache writes separately from `inputTokens`; Codex never sends the field.
     const cacheWrite = finiteToken(usage.cacheCreationInputTokens);
-    const meter = this.meterFor(turnId);
+    // `thread/resume` repeats the last turn's usage. A turn that is not being measured here (a
+    // fresh runtime, or one settled past the bounded `settled` set) has already settled; metering
+    // it again would replace its provider total with a live estimate over the time since it began.
+    const meter = this.meters.get(turnId);
+    if (!meter) return;
     const previousOutputTokens = meter.usage?.outputTokens ?? 0;
     const previousReasoningTokens = meter.usage?.reasoningTokens ?? 0;
     const advanced = !meter.usage || outputTokens > previousOutputTokens;

@@ -1,21 +1,26 @@
+import type { DiagramDeclaration } from '../../../../packages/contracts/src/plugins.js';
 import { TASK_WORKSPACE_MARKER } from '../task-workspaces/identity.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
-import { lstat, mkdir, open, opendir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { lstat, open, opendir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, Project, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
-import { expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
+import { canonicalPath, canonicalPathSync, expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, samePath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
+import { AttachmentUploads, attachmentInfo } from './attachment-uploads.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
-import { decodePreviewText, MAX_PREVIEW_FILE_BYTES, previewKind } from '../previews/formats.js';
+import { decodePreviewText, downloadOnlyPreview, MAX_PREVIEW_FILE_BYTES, previewKind } from '../previews/formats.js';
 import { CODE_INDEX_BUDGET, FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { editableText, FileWrites } from './write.js';
 import { modulesOf } from './modules.js';
 import { SymbolIndexes } from './symbols/indexes.js';
+import { WorkspaceIndexEngine } from './index-engine.js';
 
 const MAX_LIST_PAGE = 200;
 const MAX_WALK_ENTRIES = 20_000;
@@ -24,7 +29,7 @@ const MAX_DIRECTORY_SCAN = 20_000;
 const MAX_SEARCH_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = FILE_BUDGET.previewTextBytes;
 const MAX_FILE_READ_BYTES = MAX_PREVIEW_FILE_BYTES;
-const MAX_ATTACHMENT_BYTES = 24 * 1024 * 1024;
+const MAX_INLINE_ATTACHMENT_BYTES = FILE_BUDGET.inlineAttachmentBytes;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'coverage']);
 const hash = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 
@@ -59,7 +64,7 @@ export function previewImageMimeType(data: Buffer): string | undefined {
 
 /** Validate uploaded and project images by their bytes before embedding them in an isolated preview. */
 export function previewImageData(data: Buffer): { mimeType: string; data: Buffer } {
-  if (data.length > MAX_ATTACHMENT_BYTES) throw new AppError('FILE_TOO_LARGE', 'Image exceeds the preview size limit', 413);
+  if (data.length > MAX_INLINE_ATTACHMENT_BYTES) throw new AppError('FILE_TOO_LARGE', 'Image exceeds the preview size limit', 413);
   const svg = data.subarray(0, 8192).toString('utf8');
   const svgImage = !/<!DOCTYPE/i.test(svg) && /^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(svg);
   const mimeType = previewImageMimeType(data) ?? (svgImage ? 'image/svg+xml' : undefined);
@@ -245,23 +250,114 @@ export function pickerCancelled(platform: NodeJS.Platform, exit: { code: number;
 export class WorkspaceService {
   readonly stateDir: string;
   private readonly fileIndex = new FileIndex();
+  private readonly nativeIndex: WorkspaceIndexEngine;
+  private readonly ephemeral: boolean;
   /** Per-project declaration indexes (`symbols/`), opened on first use and closed by `close()`. */
   private readonly symbols: SymbolIndexes;
   private readonly projects?: () => readonly Project[];
+  private readonly resolvedProjectRoots = new Map<string, string>();
 
   /** Saves, creations, moves and deletions (`write.ts`). */
   readonly writes: FileWrites;
+  readonly uploads: AttachmentUploads;
+  /** ServerCacheRegistry adapter covering both `FileIndex` and the native `riffet-index` daemon. */
+  readonly indexCache: {
+    name: string;
+    stats: () => { entries: number; bytes: number };
+    trim: (reason: 'idle' | 'pressure') => void;
+  };
 
-  constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void; projects?: () => readonly Project[] }) {
+  constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void; projects?: () => readonly Project[]; indexBackend?: 'native' | 'legacy'; indexBin?: string; ephemeral?: boolean }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
+    this.uploads = new AttachmentUploads(this.stateDir);
+    const resolvedTmp = path.resolve(tmpdir());
+    let realTmp: string | undefined;
+    try { realTmp = realpathSync(resolvedTmp); } catch { /* ignore */ }
+    const canonicalState = canonicalPathSync(this.stateDir);
+    this.ephemeral = options.ephemeral ?? (
+      isWithin(resolvedTmp, this.stateDir)
+      || (realTmp !== undefined && (isWithin(realTmp, this.stateDir) || isWithin(realTmp, canonicalState)))
+    );
     if (options.projects) this.projects = options.projects;
-    this.writes = new FileWrites({ stateDir: this.stateDir, noteWrite: options.noteWrite });
+    this.nativeIndex = new WorkspaceIndexEngine({ stateDir: this.stateDir, ephemeral: this.ephemeral, ...(options.indexBackend ? { backend: options.indexBackend } : {}), ...(options.indexBin ? { bin: options.indexBin } : {}) });
+    this.writes = new FileWrites({
+      stateDir: this.stateDir,
+      noteWrite: (absolutePath) => {
+        options.noteWrite?.(absolutePath);
+        this.noteWorkspaceWrite(absolutePath);
+      },
+    });
     this.symbols = new SymbolIndexes({ stateDir: this.stateDir, paths: root => this.fileIndex.paths(root), untracked: root => this.fileIndex.untracked(root) });
+    this.indexCache = {
+      name: 'workspace-index',
+      stats: () => {
+        const legacy = this.fileIndex.cacheStats();
+        const native = this.nativeIndex.cacheStats();
+        return { entries: legacy.entries + native.entries, bytes: legacy.bytes + native.bytes };
+      },
+      trim: (reason) => {
+        this.fileIndex.trim(reason);
+        this.nativeIndex.trim(reason);
+      },
+    };
+  }
+
+  private realRootOf(logicalRoot: string): string | undefined {
+    const cached = this.resolvedProjectRoots.get(logicalRoot);
+    if (cached) return cached;
+    try {
+      const real = realpathSync(logicalRoot);
+      if (this.resolvedProjectRoots.size > 256) this.resolvedProjectRoots.clear();
+      this.resolvedProjectRoots.set(logicalRoot, real);
+      return real;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private noteWorkspaceWrite(absolutePath: string): void {
+    const resolved = path.resolve(absolutePath);
+    const canonical = canonicalPathSync(resolved);
+    for (const project of this.projects?.() ?? []) {
+      const logicalRoot = path.resolve(project.cwd);
+      const realRoot = this.realRootOf(logicalRoot);
+      let matchedRoot: string | undefined;
+      let matchedTarget: string | undefined;
+      if (isWithin(logicalRoot, resolved)) {
+        matchedRoot = logicalRoot;
+        matchedTarget = resolved;
+      } else if (realRoot && isWithin(realRoot, canonical)) {
+        matchedRoot = realRoot;
+        matchedTarget = canonical;
+      } else if (realRoot && isWithin(realRoot, resolved)) {
+        matchedRoot = realRoot;
+        matchedTarget = resolved;
+      }
+      if (!matchedRoot || !matchedTarget) continue;
+      this.fileIndex.invalidate(logicalRoot);
+      if (realRoot && realRoot !== logicalRoot) this.fileIndex.invalidate(realRoot);
+      const rel = path.relative(matchedRoot, matchedTarget).split(path.sep).join('/');
+      if (rel && rel !== '..' && !rel.startsWith('../')) {
+        this.nativeIndex.notifyDirty(realRoot ?? logicalRoot, [rel]);
+      }
+    }
+  }
+
+  /** True when the native `riffet-index` daemon is enabled to push live workspace change events. */
+  hasNativeWatch(): boolean {
+    return this.nativeIndex.isNativeWatchingEnabled();
+  }
+
+  /** Subscribe to real-time workspace file-change events from `riffet-index` (no-op unsubscribe when legacy). */
+  subscribeChanges(root: string, listener: (event: { kind: 'dirty' | 'rescan'; paths?: string[] }) => void): () => void {
+    return this.nativeIndex.subscribeChanges(root, listener);
   }
 
   /** Stops index builds and parser workers and closes the index files; the server calls it on shutdown. */
-  close(): Promise<void> { return this.symbols.close(); }
+  async close(): Promise<void> {
+    await Promise.all([this.uploads.close(), this.symbols.close(), this.nativeIndex.close(this.ephemeral)]);
+  }
 
   /** A read from a parent conversation may name a file by its full path in a managed descendant. */
   async worktreeFile(project: Project, path: string): Promise<{ project: Project; path: string }> {
@@ -348,6 +444,9 @@ export class WorkspaceService {
     const root = await projectRoot(project);
     const base = await resolveScopedPath(root, options.path ?? '.', true);
     const { limit, offset } = pageArgs(options);
+    const within = base === root ? '' : toProjectRelative(root, base);
+    const nativeHits = await this.nativeIndex.search(root, within, needle, limit, offset, signal, options);
+    if (nativeHits) return nativeHits;
     const narrowed = await this.narrowedSearch(root, base, needle, limit, offset, signal, options);
     if (narrowed) return narrowed;
     const searched = await ripgrepSearch(root, base, needle, limit, offset, signal, options);
@@ -448,37 +547,54 @@ export class WorkspaceService {
   /** Where the symbol under the cursor is declared, by search: its file, what that imports, its directory, then the project. */
   async definition(project: ProjectRef, query: DefinitionQuery, signal?: AbortSignal): Promise<CodeDefinitions> {
     const root = await projectRoot(project);
-    return findDefinitions(new CodeNav(root, () => this.fileIndex.paths(root), signal, this.symbols), query);
+    return findDefinitions(new CodeNav(root, () => this.fileIndex.paths(root), signal, this.nativeIndex.createSymbolLookup(this.symbols)), query);
   }
 
   /** Whole-word uses of a symbol in the files of the same language, within the file's module or the whole project. */
   async references(project: ProjectRef, query: ReferenceQuery, signal?: AbortSignal): Promise<CodeReferences> {
     const root = await projectRoot(project);
-    return findReferences(new CodeNav(root, () => this.fileIndex.paths(root), signal, this.symbols), query);
+    return findReferences(new CodeNav(root, () => this.fileIndex.paths(root), signal, this.nativeIndex.createSymbolLookup(this.symbols)), query);
   }
 
   /** Declarations matching `q`, best first; empty with the index's state until it is ready. Asking starts no build: `watchCodeIndex` does. */
   async symbolSearch(project: ProjectRef, q: string, options: { types: boolean; limit: number }): Promise<CodeSymbolResults> {
-    return this.symbols.search(await projectRoot(project), q, options);
+    const root = await projectRoot(project);
+    const native = await this.nativeIndex.symbolSearch(root, q, options);
+    return native ?? this.symbols.search(root, q, options);
   }
 
   /** The declarations of one file, parsed directly: no index needed. */
   async outline(project: ProjectRef, filePath: string): Promise<CodeOutline> {
     const root = await projectRoot(project);
     const target = await resolveReadablePath(root, filePath, false, [this.stateDir]);
-    return this.symbols.outline(target, toProjectRelative(root, target));
+    const relative = toProjectRelative(root, target);
+    const native = await this.nativeIndex.outline(root, relative);
+    return native ?? this.symbols.outline(target, relative);
   }
 
-  async codeIndexStatus(project: ProjectRef): Promise<CodeIndexStatus> { return this.symbols.status(await projectRoot(project)); }
+  async codeIndexStatus(project: ProjectRef): Promise<CodeIndexStatus> {
+    const root = await projectRoot(project);
+    return (await this.nativeIndex.codeIndexStatus(root)) ?? this.symbols.status(root);
+  }
 
-  async rebuildCodeIndex(project: ProjectRef): Promise<CodeIndexStatus> { return this.symbols.rebuild(await projectRoot(project)); }
+  async rebuildCodeIndex(project: ProjectRef): Promise<CodeIndexStatus> {
+    const root = await projectRoot(project);
+    return (await this.nativeIndex.rebuildCodeIndex(root)) ?? this.symbols.rebuild(root);
+  }
 
-  /** Builds and checks the index only while a page renews its `lease`; once every page dropped or let its lease lapse, a build in progress stops (`SymbolIndexes.watch`). */
-  async watchCodeIndex(project: ProjectRef, lease: string, watching: boolean): Promise<CodeIndexStatus> { return this.symbols.watch(await projectRoot(project), lease, watching); }
+  /** Builds and checks the index via `riffet-index` when active (avoiding WASM worker pools), falling back to `SymbolIndexes` otherwise. */
+  async watchCodeIndex(project: ProjectRef, lease: string, watching: boolean): Promise<CodeIndexStatus> {
+    const root = await projectRoot(project);
+    const native = await this.nativeIndex.watchCodeIndex(root, watching);
+    if (native) return native;
+    return this.symbols.watch(root, lease, watching);
+  }
 
   /** The build-system modules of a project, from its file list. */
   async codeModules(project: ProjectRef): Promise<CodeModules> {
     const root = await projectRoot(project);
+    const native = await this.nativeIndex.modules(root, path.basename(root));
+    if (native) return { modules: native };
     const list = await this.fileIndex.paths(root);
     return list ? modulesOf(list, path.basename(root)) : { modules: [] };
   }
@@ -494,6 +610,10 @@ export class WorkspaceService {
     if (await stat(target).then(() => true, () => false)) return target;
     const mention = filePath.replace(/^\.\//, '');
     if (!mention || path.isAbsolute(mention) || mention.startsWith('~') || mention.split('/').includes('..')) return target;
+    const nativeMatch = await this.nativeIndex.resolveSuffix(root, mention);
+    if (nativeMatch !== null) {
+      return nativeMatch === undefined ? target : resolveReadablePath(root, nativeMatch, false, [this.stateDir], harnessImageHomes, this.stateDir, generatedImageHomes);
+    }
     const listing = await this.fileIndex.paths(root);
     if (!listing) return target;
     let named: string | undefined;
@@ -511,10 +631,13 @@ export class WorkspaceService {
    * cannot be listed that way (no git, no ripgrep) and the tree is walked instead.
    */
   private async rankedFind(root: string, base: string, query: string, limit: number, offset: number): Promise<FileEntry[] | undefined> {
-    const listing = await this.fileIndex.paths(root);
-    if (!listing) return undefined;
     const prefix = base === root ? '' : `${toProjectRelative(root, base)}/`;
-    const best = (await rankPaths(listing, query, limit + offset, prefix)).slice(offset);
+    let best = await this.nativeIndex.findPaths(root, query, limit, offset, prefix);
+    if (!best) {
+      const listing = await this.fileIndex.paths(root);
+      if (!listing) return undefined;
+      best = (await rankPaths(listing, query, limit + offset, prefix)).slice(offset);
+    }
     const entries: FileEntry[] = [];
     for (const { path: relative, directory } of best) {
       // Listed paths are git's or ripgrep's: each is checked against the project before it is shown.
@@ -529,7 +652,7 @@ export class WorkspaceService {
     return entries;
   }
 
-  async preview(project: ProjectRef, filePath: string, options: { allowOutside?: boolean } = {}): Promise<FilePreview> {
+  async preview(project: ProjectRef, filePath: string, options: { allowOutside?: boolean; diagrams?: readonly DiagramDeclaration[] } = {}): Promise<FilePreview> {
     const root = await projectRoot(project);
     const target = await this.readablePath(root, filePath, options.allowOutside === true);
     let info;
@@ -538,7 +661,7 @@ export class WorkspaceService {
     const path = isWithin(root, target) ? toProjectRelative(root, target) : target;
     // A player streams the file by range (`routes/workspace.ts#sendFile`): nothing here needs its bytes,
     // and its size does not decide whether it can be shown.
-    if (previewKind(path) === 'media') {
+    if (previewKind(path, undefined, options.diagrams) === 'media') {
       return { path, content: '', hash: hash(`${info.size}:${info.mtimeMs}`), size: info.size, binary: true, truncated: info.size > MAX_FILE_READ_BYTES, render: { kind: 'media' } };
     }
     if (info.size > MAX_FILE_READ_BYTES) {
@@ -546,19 +669,20 @@ export class WorkspaceService {
       // binary from text without reading the rest. Text this large has nothing it could show.
       const head = await readFileHead(target, 8192);
       // The size lets a client read the end instead (a log), by range.
-      if (!head.includes(0)) throw new AppError('FILE_TOO_LARGE', `File exceeds the ${MAX_FILE_READ_BYTES} byte preview limit`, 413, undefined, { size: String(info.size) });
-      return { path, content: '', hash: hash(Buffer.concat([head, Buffer.from(`:${info.size}:${info.mtimeMs}`)])), size: info.size, binary: true, truncated: true };
+      const kind = previewKind(path, head, options.diagrams);
+      if (kind !== 'pdf' && !downloadOnlyPreview(path) && !head.includes(0)) throw new AppError('FILE_TOO_LARGE', `File exceeds the ${MAX_FILE_READ_BYTES} byte preview limit`, 413, undefined, { size: String(info.size) });
+      return { path, content: '', hash: hash(Buffer.concat([head, Buffer.from(`:${info.size}:${info.mtimeMs}`)])), size: info.size, binary: true, truncated: true, ...(kind === 'pdf' ? { render: { kind } } : {}) };
     }
     const data = await readFileBounded(target, MAX_FILE_READ_BYTES);
     const sample = data.subarray(0, 8192);
-    const imageMimeType = data.byteLength <= MAX_ATTACHMENT_BYTES ? previewImageMimeType(data) : undefined;
-    const text = imageMimeType ? undefined : decodePreviewText(data.subarray(0, MAX_PREVIEW_BYTES));
-    const binary = Boolean(imageMimeType) || text === undefined;
-    const kind = previewKind(path, sample);
+    const imageMimeType = data.byteLength <= MAX_INLINE_ATTACHMENT_BYTES ? previewImageMimeType(data) : undefined;
+    const kind = previewKind(path, sample, options.diagrams);
+    const text = imageMimeType || kind === 'pdf' || (kind !== 'diagram' && downloadOnlyPreview(path)) ? undefined : decodePreviewText(data.subarray(0, MAX_PREVIEW_BYTES));
+    const binary = text === undefined;
     const inside = isWithin(root, target);
     // What `write.ts#FileWrites.save` accepts: the whole file, UTF-8, inside the project, outside `.git` and writable under state/secret policy.
     const editable = inside && !binary && data.byteLength <= MAX_PREVIEW_BYTES && !path.split('/').includes('.git') && editableText(data) !== undefined
-      && !(await isSecretPath(await realpath(target).catch(() => target), [this.stateDir], false, [], undefined, [], await worktreeProjectRoot(root, [this.stateDir])));
+      && !(await isSecretPath(await canonicalPath(target), [this.stateDir], false, [], undefined, [], await worktreeProjectRoot(root, [this.stateDir])));
     return {
       // Outside files keep their absolute path: there is no project-relative form for them,
       // and the UI echoes this value back when referencing a line or opening the editor.
@@ -580,12 +704,13 @@ export class WorkspaceService {
    * attachment object may be read from a configured harness home. Riffet's own registered
    * attachments use the attachment reader; all other state and credential files remain denied.
    */
-  async readPreviewImage(project: ProjectRef, filePath: string, options: { allowOutside?: boolean; harnessImageHomes?: readonly string[]; generatedImageHomes?: readonly string[] } = {}): Promise<{ mimeType: string; data: Buffer }> {
+  /** `storedAttachments: false`: the attachment store is not read here (it holds every conversation's uploads). */
+  async readPreviewImage(project: ProjectRef, filePath: string, options: { allowOutside?: boolean; harnessImageHomes?: readonly string[]; generatedImageHomes?: readonly string[]; storedAttachments?: boolean } = {}): Promise<{ mimeType: string; data: Buffer }> {
     const root = await projectRoot(project);
     const requested = path.resolve(root, expandHomePath(filePath));
     const attachmentId = path.basename(requested, '.bin');
     let data: Buffer;
-    if (validId(attachmentId) && requested === path.join(this.stateDir, 'attachments', `${attachmentId}.bin`)) {
+    if (options.storedAttachments !== false && validId(attachmentId) && await samePath(requested, path.join(this.stateDir, 'attachments', `${attachmentId}.bin`))) {
       // Tools can return an uploaded attachment's local path rather than its id. Resolve only
       // registered objects through the same metadata, size and symlink checks as /attachments/:id.
       ({ data } = await this.readAttachment(attachmentId));
@@ -594,7 +719,7 @@ export class WorkspaceService {
       let info;
       try { info = await stat(target); } catch { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); }
       if (!info.isFile()) throw new AppError('NOT_A_FILE', 'Path is not a regular file');
-      data = await readFileBounded(target, MAX_ATTACHMENT_BYTES);
+      data = await readFileBounded(target, MAX_INLINE_ATTACHMENT_BYTES);
     }
     return previewImageData(data);
   }
@@ -746,8 +871,7 @@ export class WorkspaceService {
     if (!input || typeof input.name !== 'string' || typeof input.mimeType !== 'string' || typeof input.dataBase64 !== 'string') {
       throw new AppError('INVALID_ATTACHMENT', 'Attachment name, MIME type, and base64 data are required');
     }
-    const name = path.basename(input.name.replace(/\\/g, '/')).replace(/[\0\r\n]/g, '').slice(0, 240);
-    const mimeType = input.mimeType.trim().slice(0, 255);
+    const info = attachmentInfo(input.name, input.mimeType);
     // A client that measured the decoded image may declare its pixel size; anything else is dropped
     // rather than rejected, so an older or sloppier client can still upload its bytes.
     const dimensions = imageDimensions(input.width, input.height);
@@ -755,31 +879,13 @@ export class WorkspaceService {
     const invalid = () => new AppError('INVALID_ATTACHMENT', 'Attachment metadata or base64 data is invalid');
     // A per-quad pattern over megabytes of base64 overflows the regexp stack; the round trip below
     // checks padding and canonical form instead.
-    if (!name || name === '.' || name === '..' || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(mimeType) || encoded.length > Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3) + 8 || encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) {
+    if (encoded.length > Math.ceil(MAX_INLINE_ATTACHMENT_BYTES * 4 / 3) + 8 || encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) {
       throw invalid();
     }
     const data = Buffer.from(encoded, 'base64');
-    if (data.length > MAX_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', `Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes`, 413);
+    if (data.length > MAX_INLINE_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', `Attachment exceeds ${MAX_INLINE_ATTACHMENT_BYTES} bytes`, 413);
     if (data.toString('base64') !== encoded) throw invalid();
-    const id = randomUUID();
-    const folder = path.join(this.stateDir, 'attachments');
-    await mkdir(folder, { recursive: true, mode: 0o700 });
-    const [realStateDir, realFolder] = await Promise.all([realpath(this.stateDir), realpath(folder)]);
-    if (realFolder !== path.join(realStateDir, 'attachments')) throw new AppError('ATTACHMENT_STORAGE_UNSAFE', 'Attachment storage path must stay inside stateDir', 500);
-    const bytesPath = path.join(folder, `${id}.bin`);
-    const metadataPath = path.join(folder, `${id}.json`);
-    const temporaryPath = `${bytesPath}.${randomUUID()}.tmp`;
-    const attachment: Attachment = { id, name, mimeType, size: data.length, path: bytesPath, ...dimensions };
-    try {
-      const handle = await open(temporaryPath, 'wx', 0o600);
-      try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); }
-      await rename(temporaryPath, bytesPath);
-      await writeFile(metadataPath, JSON.stringify(attachment), { mode: 0o600, flag: 'wx' });
-    } catch (error) {
-      await Promise.all([rm(temporaryPath, { force: true }), rm(bytesPath, { force: true }), rm(metadataPath, { force: true })]);
-      throw error;
-    }
-    return attachment;
+    return this.uploads.save({ ...info, ...dimensions }, data);
   }
 
   async readAttachmentMetadata(id: string): Promise<Attachment> {
@@ -790,14 +896,15 @@ export class WorkspaceService {
     try {
       const [metadataInfo, bytesInfo, realFolder, realBytes] = await Promise.all([lstat(metadataPath), lstat(bytesPath), realpath(folder), realpath(bytesPath)]);
       const realStateDir = await realpath(this.stateDir);
-      if (metadataInfo.isSymbolicLink() || !metadataInfo.isFile() || metadataInfo.size > 16 * 1024 || bytesInfo.isSymbolicLink() || !bytesInfo.isFile() || bytesInfo.size > MAX_ATTACHMENT_BYTES || realFolder !== path.join(realStateDir, 'attachments') || realBytes !== path.join(realFolder, path.basename(bytesPath))) throw new Error('invalid attachment');
+      if (metadataInfo.isSymbolicLink() || !metadataInfo.isFile() || metadataInfo.size > 16 * 1024 || bytesInfo.isSymbolicLink() || !bytesInfo.isFile() || bytesInfo.size > FILE_BUDGET.attachmentBytes || realFolder !== path.join(realStateDir, 'attachments') || realBytes !== path.join(realFolder, path.basename(bytesPath))) throw new Error('invalid attachment');
       const metadataText = (await readFileBounded(metadataPath, 16 * 1024)).toString('utf8');
       const metadata = JSON.parse(metadataText) as Attachment;
-      if (!metadata || metadata.id !== id || metadata.path !== bytesPath || typeof metadata.name !== 'string' || metadata.name.length > 240 || typeof metadata.mimeType !== 'string' || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(metadata.mimeType) || !Number.isSafeInteger(metadata.size) || metadata.size < 0 || metadata.size !== bytesInfo.size) throw new Error('invalid attachment');
+      if (!metadata || metadata.id !== id || typeof metadata.path !== 'string' || !await samePath(metadata.path, bytesPath) || typeof metadata.name !== 'string' || metadata.name.length > 240 || typeof metadata.mimeType !== 'string' || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(metadata.mimeType) || !Number.isSafeInteger(metadata.size) || metadata.size < 0 || metadata.size !== bytesInfo.size) throw new Error('invalid attachment');
+      if (metadata.name === '.' || metadata.name === '..' || path.basename(metadata.name) !== metadata.name || (/^image\//i.test(metadata.mimeType) && metadata.size > MAX_INLINE_ATTACHMENT_BYTES)) throw new Error('invalid attachment');
       // A declared size is optional, but a tampered one must not survive: strip whatever is on disk
       // and re-add only what the normalizer accepts.
       const { width, height, ...rest } = metadata;
-      return { ...rest, ...imageDimensions(width, height) };
+      return { ...rest, path: bytesPath, ...imageDimensions(width, height) };
     } catch { throw new AppError('ATTACHMENT_NOT_FOUND', 'Attachment does not exist', 404); }
   }
 
@@ -832,8 +939,9 @@ export class WorkspaceService {
 
   async readAttachment(id: string): Promise<{ attachment: Attachment; data: Buffer }> {
     const attachment = await this.readAttachmentMetadata(id);
+    if (attachment.size > MAX_INLINE_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', 'This operation requires an attachment of 24 MiB or less', 413);
     try {
-      const data = await readFileBounded(attachment.path, MAX_ATTACHMENT_BYTES);
+      const data = await readFileBounded(attachment.path, MAX_INLINE_ATTACHMENT_BYTES);
       if (data.length !== attachment.size) throw new Error('invalid attachment');
       return { attachment, data };
     } catch { throw new AppError('ATTACHMENT_NOT_FOUND', 'Attachment does not exist', 404); }

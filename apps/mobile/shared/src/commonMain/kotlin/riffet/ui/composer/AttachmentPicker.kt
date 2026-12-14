@@ -8,8 +8,8 @@ import androidx.compose.ui.graphics.ImageBitmap
  * Multiplatform cannot express in `commonMain` without a platform API, so they are one `expect`
  * `@Composable` factory with three actuals, exactly like `createQrScanner()`/`RiffetSystemBars`.
  *
- * **Downscaling happens inside the picker, on purpose.** The server caps an attachment at 24 MiB
- * (`MAX_ATTACHMENT_BYTES` in `apps/server/src/workspace/index.ts`) and takes it as base64, which is
+ * **Downscaling happens inside the picker, on purpose.** The server caps an inline image at 24 MiB
+ * and takes it as base64, which is
  * another third on top. A modern phone photo is 8–15 MiB and 4000–8000 px on its long edge, so the
  * unmodified bytes are both near that cap and far more pixels than the transcript will ever show —
  * decoding one to scale it can exhaust a low-end device's heap. The Android actual therefore
@@ -43,6 +43,9 @@ interface AttachmentPicker {
     val available: Boolean
 
     fun launch()
+
+    /** The host's photo picker where it has one; otherwise the same picker as [launch]. */
+    fun launchMedia() = launch()
 }
 
 /**
@@ -57,21 +60,18 @@ expect fun rememberAttachmentPicker(
 
 const val MAX_ATTACHMENTS_PER_MESSAGE = 20
 
-/**
- * Why a whole picked batch was refused. The message is resolved by the caller, which owns the
- * Compose resource catalog; carrying a string here would freeze the source locale into this
- * platform seam.
- */
-internal sealed interface AttachmentIntakeError {
-    data class TooMany(val limit: Int) : AttachmentIntakeError
-    data class TooLarge(val name: String) : AttachmentIntakeError
+/** Chat keeps a reopening source until completion or cancellation. Terminal paste stays inline. */
+internal sealed class ChatPick(val name: String) {
+    class Image(name: String, val prepare: () -> PickedAttachment) : ChatPick(name)
+    class File(name: String, val size: Long, val open: () -> Reader) : ChatPick(name)
+    interface Reader : UploadableFile, AutoCloseable
 }
 
-/** Same whole-batch admission as the web: generic files share the image count and byte limits. */
-internal fun attachmentIntakeError(files: List<PickedAttachment>, existing: Int): AttachmentIntakeError? {
-    if (existing + files.size > MAX_ATTACHMENTS_PER_MESSAGE) return AttachmentIntakeError.TooMany(MAX_ATTACHMENTS_PER_MESSAGE)
-    return files.firstOrNull { it.bytes.size > MAX_ATTACHMENT_BYTES }?.let { AttachmentIntakeError.TooLarge(it.name) }
-}
+@Composable
+internal expect fun rememberChatPicker(
+    onError: (String) -> Unit,
+    onPicked: (List<ChatPick>) -> Unit,
+): AttachmentPicker
 
 /** Shared no-picker used by hosts that cannot launch one. */
 internal class UnavailableAttachmentPicker : AttachmentPicker {

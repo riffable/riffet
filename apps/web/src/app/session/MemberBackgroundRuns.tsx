@@ -157,7 +157,7 @@ export function useMemberBackgroundRuns(memberId: string | undefined, enabled: b
   return runs;
 }
 
-const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-md px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
+const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-control px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 /** Member background runs shown in the wide session aside, including silent runs so none stay opaque. */
 export const AsideMemberRuns = memo(function AsideMemberRuns({ runs, onOpenSession, onInspectRun }: {
@@ -198,22 +198,13 @@ export const AsideMemberRuns = memo(function AsideMemberRuns({ runs, onOpenSessi
           const summary = detail ? `${run.title}\n${detail}` : run.title;
           const body = (
             <>
-              <span className="flex h-5 shrink-0 items-center">
-                <span className="grid size-3.5 place-items-center">
-                  {isRunning ? <Spinner className="size-3.5 text-fg-3" /> : <StatusDot tone={runStatusTone(run)} />}
-                </span>
+              <span className="grid size-3.5 shrink-0 place-items-center">
+                {isRunning ? <Spinner className="size-3.5 text-fg-3" /> : <StatusDot tone={runStatusTone(run)} />}
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline gap-2">
-                  <span className={cn('min-w-0 flex-1 truncate text-sm', isRunning ? 'text-fg' : 'text-fg-2')}>{run.title}</span>
-                  <span className="shrink-0 text-2xs tabular-nums text-fg-4">{time}</span>
-                </span>
-                <span className="flex items-center gap-1.5 text-2xs text-fg-4">
-                  <span className={cn('shrink-0', run.state === 'failed' && 'text-danger', run.outcome === 'ask' && 'text-warning')}>
-                    {stateLabel(run)}
-                  </span>
-                  {detail && <span className="min-w-0 truncate">· {detail}</span>}
-                </span>
+              <span className={cn('min-w-0 flex-1 truncate', isRunning ? 'text-fg' : 'text-fg-2')}>{run.title}</span>
+              <span className="shrink-0 text-2xs tabular-nums text-fg-4">
+                <span className={cn(run.state === 'failed' && 'text-danger', run.outcome === 'ask' && 'text-warning')}>{stateLabel(run)}</span>
+                {' · '}{time}
               </span>
             </>
           );
@@ -227,14 +218,14 @@ export const AsideMemberRuns = memo(function AsideMemberRuns({ runs, onOpenSessi
                       if (canOpen && run.sessionId) onOpenSession?.(run.sessionId);
                       else if (canInspect) inspect(run);
                     }}
-                    className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    className="flex h-7 w-full min-w-0 items-center gap-2.5 rounded-control px-2 text-left text-sm transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   >
                     {body}
                   </button>
                 </Tip>
               ) : (
                 <Tip label={summary}>
-                  <div className="flex w-full min-w-0 items-start gap-2.5 px-2 py-1">
+                  <div className="flex h-7 w-full min-w-0 items-center gap-2.5 px-2 text-sm">
                     {body}
                   </div>
                 </Tip>
@@ -291,7 +282,7 @@ export const MemberRunReportsDock = memo(function MemberRunReportsDock({ runs, o
   });
 
   return (
-    <ul className="flex flex-col divide-y divide-line rounded-2xl bg-elevated px-3 py-1.5 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`后台任务汇报`}>
+    <ul className="flex flex-col divide-y divide-line rounded-floating bg-elevated px-3 py-1.5 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`后台任务汇报`}>
       {reports.map((run) => (
         <li key={run.id} className="flex flex-col gap-1.5 py-1.5">
           <div className="flex min-w-0 items-center gap-2">

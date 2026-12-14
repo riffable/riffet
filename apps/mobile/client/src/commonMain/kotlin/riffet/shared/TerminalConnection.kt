@@ -25,6 +25,9 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import riffet.contracts.CLIENT_WORK_BUDGET_TERMINAL_INPUT_BYTES
+import riffet.contracts.CLIENT_WORK_BUDGET_TERMINAL_INPUT_CHARS
+import riffet.contracts.CLIENT_WORK_BUDGET_TERMINAL_INPUT_ENTRIES
 import riffet.contracts.TERMINAL_ACK_CHARS
 import riffet.contracts.TerminalAppearance
 import riffet.contracts.TerminalClientMessage
@@ -62,9 +65,10 @@ sealed interface TerminalLink {
  *   [takeOver] is the explicit takeover.
  * - `resize` is only sent while this client holds the lease; the server rejects anything else.
  * - [sendInput] is the user's: without control it claims with takeover and sends what was typed
- *   once the lease arrives (the web's `pendingInputRef`). [sendReply] is the engine's answer to a
- *   query: it goes out only while this client already holds control and never claims, so a cursor
- *   position report can never take a terminal away from the Mac.
+ *   once the lease arrives (the web's `pendingInputRef`). [sendReply] receives engine-generated
+ *   responses: under protocol 5 the host answers terminal queries itself, so parser query replies
+ *   are dropped and only DECSET `?1004` focus reports (`ESC[I` / `ESC[O`) are forwarded while this
+ *   client already holds control (never claiming control).
  * - Reconnection is the same endless backoff as the native stream ([RetryPolicy]); an `exit`
  *   frame, a rejected token or [close] stops it. The WebSocket handshake hides its HTTP status, so a
  *   failed dial asks the REST endpoint whether the token still works.
@@ -77,6 +81,15 @@ sealed interface TerminalLink {
  */
 /** The colours this process last asked each conversation's pane for. */
 private val requestedAppearances = MutableStateFlow<Map<String, TerminalAppearance>>(emptyMap())
+
+/**
+ * DECSET ?1004 focus-in (`ESC[I`) and focus-out (`ESC[O`) reports arrive through the terminal
+ * engine's reply callback on SwiftTerm and Termux. Under protocol 5 the host answers all terminal
+ * queries itself, so [TerminalConnection.sendReply] drops parser replies and forwards only these
+ * focus reports while this client holds control.
+ */
+internal fun isTerminalFocusReport(data: String): Boolean =
+    data == "\u001b[I" || data == "\u001b[O"
 
 class TerminalConnection(
     private val api: RiffetApi,
@@ -93,20 +106,21 @@ class TerminalConnection(
     private val _info = MutableStateFlow<TerminalInfo?>(null)
     val info: StateFlow<TerminalInfo?> = _info.asStateFlow()
 
-    /** The last `error` frame the server sent, for the page to show. */
+    /** The most recent server error or local refusal of user input. */
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
     val hasControl: Boolean get() = _info.value?.ownerId == clientId
 
-    private val commands = Channel<Command>(Channel.UNLIMITED)
+    // Only the wake-up is conflated. Inputs awaiting a claim stay at the head and stay charged.
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val commands = MutableStateFlow(Backlog())
     private var job: Job? = null
     /** The size this client last asked for, re-sent when it gains control. */
     @Volatile private var wantedSize: Pair<Int, Int>? = null
 
     // Owned by the socket loop.
     private var sentSize: Pair<Int, Int>? = null
-    private val pending = ArrayList<Command>()
     private var claiming = false
     /** The claim on the wire was asked for by the user (typing, pasting, take over), not by connecting. */
     private var userClaim = false
@@ -125,51 +139,99 @@ class TerminalConnection(
 
     fun close() {
         generation += 1
+        disconnect()
         job?.cancel()
         job = null
+    }
+
+    /** A command belongs to one live socket. A stale producer must not enqueue on the next dial. */
+    private fun offer(command: Command, dial: Int = generation): Boolean {
+        val manual = command is Command.Input || command == Command.TakeOver || command == Command.Release
+        fun refuse(reason: String): Boolean {
+            if (manual) _notice.value = L10n.uiText(reason)
+            return false
+        }
+        while (true) {
+            val before = commands.value
+            if (before.dial != dial || _link.value != TerminalLink.Live) return refuse("terminal.paste.disconnected")
+            val after = before.enqueue(command) ?: return refuse("terminal.input.full")
+            if (commands.compareAndSet(before, after)) {
+                if (manual) _notice.value = null
+                wake.trySend(Unit)
+                return true
+            }
+        }
+    }
+
+    private fun disconnect(dial: Int? = null) {
+        val abandoned = commands.getAndUpdate { if (dial == null || it.dial == dial) Backlog() else it }
+        if (dial != null && abandoned.dial != dial) return
+        if (abandoned.items.any { it is Command.Input }) _notice.value = L10n.uiText("terminal.input.interrupted")
+        _info.value = null
     }
 
     /** Takes control from whoever holds it (the web's 接管). */
     fun takeOver() {
         inputRevision += 1
-        commands.trySend(Command.TakeOver)
+        offer(Command.TakeOver)
     }
 
-    /** Gives control back (the web's 释放控制权). */
     fun release() {
         inputRevision += 1
-        commands.trySend(Command.Release)
+        offer(Command.Release)
     }
 
-    /** Keys and text from the user. Claims control first when this client does not hold it. */
-    fun sendInput(data: String) {
+    /** Preserve the Swift methods. A caller retaining a draft needs the admission result as well. */
+    fun sendInput(data: String) { trySendInput(data) }
+    fun paste(text: String) { tryPaste(text, false) }
+
+    fun trySendInput(data: String): Boolean = input(data, paste = false, submit = false)
+    fun tryPaste(text: String, submit: Boolean): Boolean = input(text, paste = true, submit = submit)
+
+    fun pasteClipboardText(text: String, expected: TerminalPasteLease) {
+        input(text, paste = true, submit = false, expected = expected)
+    }
+
+    private fun input(text: String, paste: Boolean, submit: Boolean, expected: TerminalPasteLease? = null): Boolean {
+        if (text.isEmpty() && !submit) return true
+        val dial = generation
+        val lease = _info.value?.takeIf { it.ownerId == clientId }?.epoch
+        if (expected != null) {
+            if (expected.generation != dial || expected.epoch != lease) {
+                _notice.value = L10n.uiText("terminal.paste.controlChanged")
+                return false
+            }
+            if (expected.inputRevision != inputRevision || expected.pasteRevision != pasteRevision) {
+                _notice.value = L10n.uiText("terminal.paste.inputChanged")
+                return false
+            }
+        }
+        // Paste and Return travel in separate frames. Never admit Return when the service
+        // would reject the preceding text by its per-request UTF-16 length limit.
+        if (text.length > CLIENT_WORK_BUDGET_TERMINAL_INPUT_CHARS) {
+            _notice.value = L10n.uiText("terminal.input.tooLarge")
+            return false
+        }
         inputRevision += 1
-        if (data.isEmpty() || _link.value is TerminalLink.Exited || _link.value == TerminalLink.Unauthenticated) return
-        commands.trySend(Command.Input(data))
+        val bytes = text.encodeToByteArray().size.toLong() + if (submit) 1 else 0
+        if (bytes > CLIENT_WORK_BUDGET_TERMINAL_INPUT_BYTES) {
+            _notice.value = L10n.uiText("terminal.input.tooLarge")
+            return false
+        }
+        return offer(Command.Input(text, paste, submit, bytes, lease), dial)
     }
 
-    /** Pasted text; the server applies bracketed paste. Claims control first like [sendInput]. */
-    fun paste(text: String) {
-        inputRevision += 1
-        if (text.isEmpty() || _link.value is TerminalLink.Exited || _link.value == TerminalLink.Unauthenticated) return
-        commands.trySend(Command.Paste(text))
-    }
-
-    /** The engine's reply to the program's query; dropped unless this client holds control. */
     fun sendReply(data: String) {
-        commands.trySend(Command.Reply(data))
+        if (isTerminalFocusReport(data) && hasControl) offer(Command.Reply(data))
     }
 
-    /** The grid this page can show; applied to the pane only while this client holds control. */
     fun requestSize(cols: Int, rows: Int) {
-        wantedSize = cols to rows
-        commands.trySend(Command.Size)
+        val size = cols to rows
+        wantedSize = size
+        offer(Command.Size(size))
     }
 
-    /** Recheck after the app changes theme, without waiting for another terminal state frame. */
-    fun followAppearance() {
-        commands.trySend(Command.Appearance)
-    }
+    fun followAppearance() { offer(Command.Appearance) }
 
     /** Acquire once at the user action, before asynchronous clipboard/file preparation. */
     @Throws(Exception::class)
@@ -180,7 +242,7 @@ class TerminalConnection(
         check(_link.value == TerminalLink.Live) { L10n.uiText("terminal.paste.disconnected") }
         val started = generation
         if (!hasControl) {
-            commands.trySend(Command.TakeOver)
+            check(offer(Command.TakeOver, started)) { notice.value.orEmpty() }
             withTimeout(5_000) { info.first { it?.ownerId == clientId } }
         }
         val lease = checkNotNull(_info.value)
@@ -193,7 +255,7 @@ class TerminalConnection(
     @Throws(Exception::class)
     suspend fun pasteAttachments(files: List<UploadableAttachment>, requestId: String, expectedLease: TerminalPasteLease, text: String? = null): TerminalPasteReceipt {
         require(files.isNotEmpty() && files.size <= 20) { L10n.uiText("terminal.paste.invalidCount") }
-        require(files.all { it.bytes.size <= 24 * 1024 * 1024 }) { L10n.uiText("terminal.paste.tooLarge") }
+        require(files.all { it.bytes.size <= riffet.contracts.FILE_BUDGET_INLINE_ATTACHMENT_BYTES }) { L10n.uiText("terminal.paste.tooLarge") }
         val started = expectedLease.generation
         val lease = checkNotNull(_info.value)
         check(started == generation && expectedLease.inputRevision == inputRevision && expectedLease.pasteRevision == pasteRevision && _link.value == TerminalLink.Live && lease.ownerId == clientId && lease.epoch == expectedLease.epoch) { L10n.uiText("terminal.paste.controlChanged") }
@@ -208,52 +270,9 @@ class TerminalConnection(
         return api.pasteTerminalAttachments(terminalId, clientId, lease.epoch, requestId, attachments.map { it.id }, text)
     }
 
-    /** What [command] puts on the wire now, if anything. Socket loop only. */
-    private fun messageFor(command: Command): TerminalClientMessage? {
-        val info = _info.value
-        val mine = info != null && info.ownerId == clientId
-        return when (command) {
-            Command.TakeOver -> {
-                userClaim = true
-                TerminalClientMessage.Claim(clientId = clientId, takeover = true)
-            }
-            Command.Release -> if (mine) TerminalClientMessage.Release(clientId = clientId, epoch = info.epoch) else null
-            Command.Size -> sizeIfOwner()
-            Command.Appearance -> { info?.let(::followAppearance); null }
-            is Command.Reply -> if (mine) TerminalClientMessage.Input(clientId = clientId, epoch = info.epoch, data = command.data) else null
-            is Command.Input, is Command.Paste -> when {
-                mine -> userMessage(command, info.epoch)
-                else -> {
-                    // Sent once the lease arrives (the web's `pendingInputRef`).
-                    pending += command
-                    if (claiming) null else {
-                        claiming = true
-                        userClaim = true
-                        TerminalClientMessage.Claim(clientId = clientId, takeover = true)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun userMessage(command: Command, epoch: Long): TerminalClientMessage? = when (command) {
-        is Command.Input -> TerminalClientMessage.Input(clientId = clientId, epoch = epoch, data = command.data)
-        is Command.Paste -> TerminalClientMessage.Paste(clientId = clientId, epoch = epoch, data = command.data)
-        else -> null
-    }
-
-    /** What waited for the lease, in the order the user produced it. */
-    private fun pendingFor(info: TerminalInfo): List<TerminalClientMessage> {
-        claiming = false
-        userClaim = false
-        val queued = pending.mapNotNull { userMessage(it, info.epoch) }
-        pending.clear()
-        return queued
-    }
-
-    private fun sizeIfOwner(): TerminalClientMessage? {
+    private fun sizeIfOwner(requested: Pair<Int, Int>? = wantedSize): TerminalClientMessage? {
         val info = _info.value ?: return null
-        val size = wantedSize ?: return null
+        val size = requested ?: return null
         if (info.ownerId != clientId || size == sentSize) return null
         sentSize = size
         if (info.cols.toInt() == size.first && info.rows.toInt() == size.second) return null
@@ -265,11 +284,11 @@ class TerminalConnection(
         while (true) {
             _link.value = if (attempt == 0) TerminalLink.Connecting else TerminalLink.Reconnecting(attempt)
             var exited = false
+            var activeDial: Int? = null
             try {
                 AppLog.log(TAG, "dial attempt=$attempt terminal=$terminalId")
                 api.terminalSocket(terminalId) {
-                    _notice.value = null
-                    // Flips to true once the server sends a protocol 4 binary frame; older servers stay on JSON.
+                    // Flips to true once the server sends a protocol 4+ binary frame; older servers stay on JSON.
                     var binaryProtocol = false
                     suspend fun emit(message: TerminalClientMessage?) {
                         if (message == null) return
@@ -279,14 +298,47 @@ class TerminalConnection(
                             send(Frame.Text(encode(message)))
                         }
                     }
-                    // Drop anything queued for the previous connection: its epoch is stale.
-                    while (commands.tryReceive().isSuccess) { }
                     sentSize = null
                     claiming = false
                     userClaim = false
-                    pending.clear()
                     emit(TerminalClientMessage.Claim(clientId = clientId))
-                    generation += 1
+                    val dial = ++generation
+                    activeDial = dial
+                    commands.value = Backlog(dial)
+
+                    suspend fun dispatch(command: Command) {
+                        val owner = _info.value?.takeIf { it.ownerId == clientId }
+                        when (command) {
+                            Command.TakeOver -> {
+                                userClaim = true
+                                emit(TerminalClientMessage.Claim(clientId = clientId, takeover = true))
+                            }
+                            Command.Release -> if (owner != null) emit(TerminalClientMessage.Release(clientId = clientId, epoch = owner.epoch))
+                            is Command.Size -> emit(sizeIfOwner(command.size))
+                            Command.Appearance -> _info.value?.let(::followAppearance)
+                            is Command.Reply -> if (owner != null) emit(TerminalClientMessage.Input(clientId = clientId, epoch = owner.epoch, data = command.data))
+                            is Command.Input -> when {
+                                command.lease != null && command.lease != owner?.epoch -> _notice.value = L10n.uiText("terminal.input.interrupted")
+                                owner == null -> {
+                                    claiming = true
+                                    userClaim = true
+                                    emit(TerminalClientMessage.Claim(clientId = clientId, takeover = true))
+                                    // Stop consuming until the claim is settled. No second pending queue.
+                                    return
+                                }
+                                else -> {
+                                    if (command.data.isNotEmpty()) {
+                                        if (command.paste) emit(TerminalClientMessage.Paste(clientId = clientId, epoch = owner.epoch, data = command.data))
+                                        else emit(TerminalClientMessage.Input(clientId = clientId, epoch = owner.epoch, data = command.data))
+                                    }
+                                    if (command.submit) emit(TerminalClientMessage.Input(clientId = clientId, epoch = owner.epoch, data = "\r"))
+                                }
+                            }
+                        }
+                        commands.update { it.consumed(command) }
+                        if (commands.value.items.isNotEmpty()) wake.trySend(Unit)
+                        else emit(sizeIfOwner())
+                    }
                     var fresh = true
                     var streamId: String? = null
                     var sequence = -1L
@@ -329,15 +381,10 @@ class TerminalConnection(
                     while (true) {
                         val next: Event = select<Event?> {
                             incoming.onReceiveCatching { result -> result.getOrNull()?.let { Incoming(it) } }
-                            commands.onReceive { Outgoing(it) }
+                            if (!claiming) wake.onReceive { Outgoing }
                         } ?: break
                         when (next) {
-                            is Outgoing -> {
-                                // A fresh user operation replaces the previous failure. Automatic
-                                // terminal replies/output must not immediately hide a new error.
-                                if (next.command is Command.TakeOver || next.command is Command.Release || next.command is Command.Input || next.command is Command.Paste) _notice.value = null
-                                emit(messageFor(next.command))
-                            }
+                            Outgoing -> commands.value.items.firstOrNull()?.let { dispatch(it) }
                             is Incoming -> {
                                 when (val frame = next.frame) {
                                     is Frame.Binary -> {
@@ -363,12 +410,16 @@ class TerminalConnection(
                                                     AppLog.log(TAG, "lease owner=${message.terminal.ownerId ?: "-"} mine=${message.terminal.ownerId == clientId} epoch=${message.terminal.epoch}")
                                                     sentSize = null
                                                 }
-                                                if (message.terminal.ownerId == clientId) pendingFor(message.terminal).forEach { emit(it) }
+                                                if (message.terminal.ownerId == clientId) {
+                                                    userClaim = false
+                                                    claiming = false
+                                                    if (commands.value.items.isNotEmpty()) wake.trySend(Unit)
+                                                }
                                                 if (message.terminal.state == TerminalState.EXITED) {
                                                     exited = true
                                                     _link.value = TerminalLink.Exited(message.terminal.exitCode)
                                                 }
-                                                emit(sizeIfOwner())
+                                                if (commands.value.items.isEmpty()) emit(sizeIfOwner())
                                             }
                                             is TerminalServerMessage.Error -> {
                                                 AppLog.log(TAG, "error ${message.code} request=${message.request ?: "-"}: ${message.message}")
@@ -383,7 +434,10 @@ class TerminalConnection(
                                                     // A refused claim drops what was waiting for it, as the web does.
                                                     if (claiming) {
                                                         claiming = false
-                                                        pending.clear()
+                                                        commands.update { current ->
+                                                            if (current.dial == dial) Backlog(dial) else current
+                                                        }
+                                                        _notice.value = L10n.uiText("terminal.input.interrupted")
                                                     }
                                                 }
                                                 if (ownAction) _notice.value = L10n.errorText(message.code, message = message.message) ?: message.message
@@ -411,6 +465,8 @@ class TerminalConnection(
                 throw cancellation
             } catch (error: Throwable) {
                 AppLog.log(TAG, "failed ${error::class.simpleName}: ${error.message}")
+            } finally {
+                activeDial?.let { disconnect(it) }
             }
             if (exited) return
             if (tokenRejected()) {
@@ -462,16 +518,34 @@ class TerminalConnection(
 
     private sealed interface Event
     private class Incoming(val frame: Frame) : Event
-    private class Outgoing(val command: Command) : Event
+    private data object Outgoing : Event
 
     private sealed interface Command {
-        class Input(val data: String) : Command
-        class Paste(val data: String) : Command
-        class Reply(val data: String) : Command
+        val bytes: Long get() = 0L
+        class Input(val data: String, val paste: Boolean, val submit: Boolean, override val bytes: Long, val lease: Long?) : Command
+        class Reply(val data: String) : Command { override val bytes get() = data.length.toLong() }
         data object TakeOver : Command
         data object Release : Command
-        data object Size : Command
+        class Size(val size: Pair<Int, Int>) : Command
         data object Appearance : Command
+    }
+
+    /** Immutable snapshots keep admission atomic for concurrent platform callbacks. */
+    private class Backlog(val dial: Int? = null, val items: List<Command> = emptyList(), val bytes: Long = 0L) {
+        fun enqueue(command: Command): Backlog? {
+            val last = items.lastOrNull()
+            if (last == command) return this
+            if (last is Command.Size && command is Command.Size) return Backlog(dial, items.dropLast(1) + command, bytes)
+            // Leave a slot for each explicit control action even when text fills its allowance.
+            val reserve = if (command == Command.TakeOver || command == Command.Release) 0 else 2
+            if (items.size >= CLIENT_WORK_BUDGET_TERMINAL_INPUT_ENTRIES - reserve ||
+                bytes + command.bytes > CLIENT_WORK_BUDGET_TERMINAL_INPUT_BYTES) return null
+            return Backlog(dial, items + command, bytes + command.bytes)
+        }
+
+        // A concurrent resize may have replaced the very item we were sending.
+        fun consumed(command: Command): Backlog =
+            if (items.firstOrNull() !== command) this else Backlog(dial, items.drop(1), bytes - command.bytes)
     }
 
     private fun encode(message: TerminalClientMessage): String =

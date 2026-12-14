@@ -75,7 +75,8 @@ struct NativeExtensionsView: View {
     let workbench: Workbench
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var backend: NativeBackendId = .cursor
+    /// The Agent's wire id, built in or a plugin's.
+    @State private var agent = "cursor"
     @State private var profiles: [NativeBackendProfileSettings] = []
     @State private var profileID = ""
     @State private var projectID = ""
@@ -83,8 +84,8 @@ struct NativeExtensionsView: View {
     @State private var capabilities: ExtensionManagementCapabilities?
     @State private var runtime: ExtensionRuntimeReport?
     @State private var error: String?
-    @State private var profilesBackend: NativeBackendId?
-    @State private var profilesRequest: (id: UUID, backend: NativeBackendId)?
+    @State private var profilesBackend: String?
+    @State private var profilesRequest: (id: UUID, backend: String)?
     @State private var inventoryRequest: (id: UUID, contextKey: String)?
     @State private var filter = ""
     @State private var creating = false
@@ -97,12 +98,18 @@ struct NativeExtensionsView: View {
     init(workbench: Workbench, assistantProjectID: String? = nil) {
         self.workbench = workbench
         self.assistantProjectID = assistantProjectID
-        let preferred = workbench.settings?.defaultBackendId
-        _backend = State(initialValue: assistantProjectID != nil ? .claude : preferred.flatMap { managementBackends.contains($0) ? $0 : nil } ?? .cursor)
+        let preferred = workbench.settings?.defaultAgent
+        _agent = State(initialValue: assistantProjectID != nil ? "claude" : preferred.flatMap { Self.agents(workbench).contains($0) ? $0 : nil } ?? "cursor")
         _projectID = State(initialValue: assistantProjectID ?? "")
     }
-    private var context: ExtensionContext { ExtensionContext(backendId: backend, profileId: profileID, projectId: projectID.isEmpty ? nil : projectID) }
-    private var contextKey: String { "\(backend.name)|\(profileID)|\(projectID)" }
+    /// The built-in Agents this page manages, then the plugin Agents the server lists.
+    private static func agents(_ workbench: Workbench) -> [String] {
+        availableManagementBackends(workbench).map(AgentID.wire) + workbench.backends.map(\.agent).filter(AgentID.isPlugin)
+    }
+    private var context: ExtensionContext {
+        ExtensionContext.companion.of(agentId: agent, profileId: profileID, projectId: projectID.isEmpty ? nil : projectID)
+    }
+    private var contextKey: String { "\(agent)|\(profileID)|\(projectID)" }
     private var loading: Bool { profilesRequest != nil || inventoryRequest != nil }
     private var canCreate: Bool { inventory?.createTargets.isEmpty == false }
     private var canInstall: Bool { capabilities?.actions.contains("install") == true }
@@ -192,7 +199,7 @@ struct NativeExtensionsView: View {
                 }
             }
         }
-        .task(id: backend) { await loadProfiles() }
+        .task(id: agent) { await loadProfiles() }
         .task(id: contextKey) { await load() }
         .refreshable { await reload() }
         .onDisappear { profilesRequest = nil; inventoryRequest = nil }
@@ -205,11 +212,11 @@ struct NativeExtensionsView: View {
     }
 
     @ViewBuilder private var chips: some View {
-        RiffetMenuChip(title: managementBackendName(backend, workbench), leading: {
-            AgentMarkView(backend: backend.name, size: 14, color: agentMarkColor(backend.name, palette))
+        RiffetMenuChip(title: workbench.agentLabel(agent), leading: {
+            AgentGlyph(agent: agent, size: 14, color: agentMarkColor(agent, palette))
         }, items: {
-            ForEach(managementBackends, id: \.self) { item in
-                choice(managementBackendName(item, workbench), selected: item == backend) { backend = item }
+            ForEach(Self.agents(workbench), id: \.self) { item in
+                choice(workbench.agentLabel(item), selected: item == agent) { agent = item }
             }
         }).disabled(loading)
         RiffetMenuChip(title: workbench.projects.first(where: { $0.id == projectID })?.name ?? String(localized: "用户级", bundle: .riffet), highlighted: !projectID.isEmpty, items: {
@@ -242,25 +249,25 @@ struct NativeExtensionsView: View {
     }
 
     private func reload() async {
-        if profilesBackend != backend || profileID.isEmpty { await loadProfiles() }
+        if profilesBackend != agent || profileID.isEmpty { await loadProfiles() }
         else { await load() }
     }
     private func loadProfiles() async {
-        guard let api = workbench.api, !Task.isCancelled, profilesRequest?.backend != backend else { return }
-        let selected = backend, requestID = UUID()
+        guard let api = workbench.api, !Task.isCancelled, profilesRequest?.backend != agent else { return }
+        let selected = agent, requestID = UUID()
         profilesRequest = (requestID, selected); inventoryRequest = nil
         profilesBackend = nil; profiles = []; profileID = ""
         error = nil; inventory = nil; capabilities = nil; runtime = nil
         defer { if profilesRequest?.id == requestID { profilesRequest = nil } }
         do {
-            let response = try await api.backendProfiles(backendId: selected)
-            guard profilesRequest?.id == requestID, selected == backend, !Task.isCancelled else { return }
+            let response = try await api.agentProfiles(agentId: selected)
+            guard profilesRequest?.id == requestID, selected == agent, !Task.isCancelled else { return }
             profilesBackend = selected
             profiles = response.profiles; profileID = response.defaultProfileId ?? profiles.first?.id ?? ""
-        } catch { if profilesRequest?.id == requestID, selected == backend, !Task.isCancelled { self.error = error.riffetMessage } }
+        } catch { if profilesRequest?.id == requestID, selected == agent, !Task.isCancelled { self.error = error.riffetMessage } }
     }
     private func load() async {
-        guard profilesBackend == backend, !profileID.isEmpty, let api = workbench.api, !Task.isCancelled,
+        guard profilesBackend == agent, !profileID.isEmpty, let api = workbench.api, !Task.isCancelled,
               inventoryRequest?.contextKey != contextKey else { return }
         let requested = contextKey, requestID = UUID(); let scope = context
         inventoryRequest = (requestID, requested)
@@ -380,7 +387,7 @@ private struct NativeExtensionDetail: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if let reason = current.readOnlyReason { Text(reason).riffetFont(.caption) }
                     if let note = current.managementNote { Text(note).riffetFont(.caption) }
-                    if let path = current.sourcePath { Text(path).riffetFont(.monoSmall).textSelection(.enabled) }
+                    if let path = current.sourcePath { Text(path).riffetFont(.caption).textSelection(.enabled) }
                 }.foregroundStyle(palette.fg3)
             }
             if let detail {
@@ -393,7 +400,7 @@ private struct NativeExtensionDetail: View {
                                     SettingsIcon(symbol: "doc.text")
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text((file.path as NSString).lastPathComponent).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                                        Text(file.path).riffetFont(.monoSmall).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.middle)
+                                        Text(file.path).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.middle)
                                         if let reason = file.reason { Text(reason).riffetFont(.caption).foregroundStyle(palette.fg3) }
                                     }
                                     Spacer(minLength: 8)
@@ -505,7 +512,7 @@ private struct NativeExtensionDocumentEditor: View {
     var body: some View {
         let notes = [current.reason, current.validationNote, current.applyEffect].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         VStack(alignment: .leading, spacing: 8) {
-            Text(current.path).riffetFont(.monoSmall).foregroundStyle(palette.fg3).textSelection(.enabled)
+            Text(current.path).riffetFont(.caption).foregroundStyle(palette.fg3).textSelection(.enabled)
                 .padding(.horizontal, RiffetMetrics.pageInset).padding(.top, 8)
             TextEditor(text: $text).riffetFont(.mono).foregroundStyle(palette.fg).tint(palette.accent)
                 .scrollContentBackground(.hidden).disabled(!current.editable || busy)
@@ -581,11 +588,11 @@ private struct NativeExtensionCreate: View {
                 }
             } footer: {
                 if let target = targets.first(where: { $0.id == targetID }) {
-                    Text(target.directory).riffetFont(.monoSmall).foregroundStyle(palette.fg3).textSelection(.enabled)
+                    Text(target.directory).riffetFont(.caption).foregroundStyle(palette.fg3).textSelection(.enabled)
                 }
             }
             Section {
-                RiffetField(prompt: String(localized: "文件路径", bundle: .riffet), text: $path, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled()
+                RiffetField(prompt: String(localized: "文件路径", bundle: .riffet), text: $path).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             Section {
                 TextEditor(text: $content).riffetFont(.mono).foregroundStyle(palette.fg).tint(palette.accent)

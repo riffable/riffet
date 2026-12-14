@@ -8,6 +8,17 @@ import { POS_STEP, type RowPlace } from '../../../../packages/timeline/src/rows.
 import { UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import { turnMetaId, type TurnEndStatus } from '../journal/ingest.js';
 import { TOMBSTONE_KIND, type JournalRow } from '../journal/journal.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+
+const TERMINAL_STATES = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
+
+/** `run.state` is neither `queued` nor `running`, read from the lifecycle. */
+export function endedRun(run: Run, label: string): boolean {
+  const legacy = TERMINAL_STATES.has(run.state);
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+}
 
 const PREVIEW_CHARS = 120;
 
@@ -73,7 +84,32 @@ export const runSignature = (run: Run): string => JSON.stringify(run, (key, valu
  * The runs a timeline is built with: all but a cancellation that never reached the CLI, as the web did
  * (`NativeTimelineModel.syncPending`).
  */
-export const timelineRuns = (runs: Run[]): Run[] => runs.filter(run => !(run.state === 'cancelled' && run.native && !run.native.nativeMessageId));
+export const timelineRuns = (runs: Run[]): Run[] => runs.filter(run => {
+  const legacy = run.state === 'cancelled' && Boolean(run.native) && !run.native!.nativeMessageId;
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  // A cancellation that never reached the CLI: withdrawn or replaced, or an older server's dismissal of an unconfirmed input.
+  return !agree('timeline/fold-helpers.timelineRuns', legacy, life ? life.ingress.kind === 'aborted' && (life.ingress.cause === 'withdrawn' || life.ingress.cause === 'replaced_by_steer')
+    || life.ingress.kind === 'unconfirmed_released' && execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'user_ack' : legacy);
+});
+
+/** `stage === 'turn_outcome_unknown'`, read from the lifecycle: the turn ended with no word of how. */
+function outcomeUnknown(run: Run): boolean {
+  const legacy = run.native?.stage === 'turn_outcome_unknown';
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree('timeline/fold-helpers.turnOutlines.unknown', legacy, life ? execution?.kind === 'settled' && execution.finality === 'inferred'
+    && (execution.by === 'idle' || execution.by === 'superseded' || execution.by === 'continued') : legacy);
+}
+
+/** `run.state === 'failed'`, read from the lifecycle. */
+function failedState(run: Run): boolean {
+  const legacy = run.state === 'failed';
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree('timeline/fold-helpers.boundRunMessages.failed', legacy, !life ? legacy : life.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected')
+    || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed');
+}
 
 /** A tool card's run and call id, read back from its row key (`tool:[<run>:]<id>`, both percent-encoded). */
 export function toolKeyParts(key: string): { run?: string; id: string } | undefined {
@@ -121,16 +157,17 @@ export function rowFrames(generation: string, from: number, to: number, entries:
   return frames;
 }
 
-/** Run errors are a fallback only for a confirmed failure of the same native chat and turn. */
-export function boundRunFailures(runs: readonly Run[], chatId: string | undefined): Map<string, string> {
+/** Run messages belong to a unique turn of the same native chat; forced-stop scope supplements its native end. */
+export function boundRunMessages(runs: readonly Run[], chatId: string | undefined, kind: 'failure' | 'forced-stop' = 'failure'): Map<string, string> {
   const seen = new Set<string>();
   const failures = new Map<string, string>();
   for (const run of runs) {
     const native = run.native;
     const turnId = native?.nativeTurnId;
-    if (!turnId || native.intent === 'steer' || !chatId || (native.nativeSessionId ?? native.cursorSessionId) !== chatId) continue;
+    if (!turnId || agree('timeline/fold-helpers.boundRunMessages.steer', native.intent === 'steer', lifecycleOf(run) ? lifecycleOf(run)!.role === 'steer' : native.intent === 'steer') || !chatId || (native.nativeSessionId ?? native.cursorSessionId) !== chatId) continue;
     if (seen.has(turnId)) failures.delete(turnId);
-    else if (run.state === 'failed' && nativeTaskOutcome(run) === 'failed' && run.error && run.error !== UNSPECIFIED_NATIVE_RUN_FAILURE) failures.set(turnId, run.error);
+    else if (kind === 'forced-stop' && native.diagnostic?.code === 'NATIVE_STOP_FORCED') failures.set(turnId, native.diagnostic.message);
+    else if (kind === 'failure' && failedState(run) && nativeTaskOutcome(run) === 'failed' && run.error && run.error !== UNSPECIFIED_NATIVE_RUN_FAILURE) failures.set(turnId, run.error);
     seen.add(turnId);
   }
   return failures;
@@ -143,6 +180,7 @@ export function eventsWithTurnFailures(
   sourceEvents: WorkbenchEvent[],
   turnMetas: ReadonlyMap<string, TurnMeta>,
   runFailures: ReadonlyMap<string, string>,
+  forcedStops: ReadonlyMap<string, string> = new Map(),
 ): WorkbenchEvent[] {
   const legacy = new Map<string, string>();
   const contentEnds = new Map<string, number>();
@@ -154,21 +192,26 @@ export function eventsWithTurnFailures(
   }
   const events = sourceEvents.filter(event => {
     if (event.type !== 'run_failed' && event.type !== 'run_cancelled' && event.type !== 'run_interrupted') return true;
-    const meta = turnMetas.get((event as Partial<NativeWorkbenchEvent>).nativeTurnId ?? '');
+    const turnId = (event as Partial<NativeWorkbenchEvent>).nativeTurnId ?? '';
+    const meta = turnMetas.get(turnId);
     if (meta?.reopened) return false;
     // A reopened/corrected result also retires a former cancellation, without changing the
     // command outcome retained by the journal for settlement.
-    return !meta?.status || (event.type !== 'run_failed' && meta.status === 'interrupted');
+    return !meta?.status || (event.type !== 'run_failed' && meta.status === 'interrupted' && !meta.error && !forcedStops.has(turnId));
   });
   for (const [turnId, meta] of turnMetas) {
-    if (meta.status !== 'failed' || meta.endIdentity === undefined || meta.endIdentity < windowStart) continue;
-    const error = meta.error ?? legacy.get(turnId) ?? runFailures.get(turnId);
+    if (meta.reopened || !meta.status) continue;
+    const forced = forcedStops.get(turnId);
+    const interrupted = meta.status !== 'failed' && (Boolean(forced) || meta.status === 'interrupted' && Boolean(meta.error));
+    if (meta.status !== 'failed' && !interrupted || meta.endIdentity === undefined || meta.endIdentity < windowStart) continue;
+    const original = meta.error ?? legacy.get(turnId) ?? runFailures.get(turnId);
+    const error = forced && !original?.includes(forced) ? [original, forced].filter(Boolean).join('\n') : original;
     events.push({
       // Reopening retains the first end identity. Put the failure after any newer content of
       // its own turn, beyond that event's run-row slots and before the next journal entity.
-      sessionId, sequence: Math.max(meta.endIdentity, (contentEnds.get(turnId) ?? 0) + 0.5), type: 'run_failed',
-      nativeId: `${turnMetaId(turnId, 'ended')}:failure`, nativeTurnId: turnId,
-      createdAt: meta.endedAt!, data: error ? { error } : {},
+      sessionId, sequence: Math.max(meta.endIdentity, (contentEnds.get(turnId) ?? 0) + 0.5), type: interrupted ? 'run_interrupted' : 'run_failed',
+      nativeId: `${turnMetaId(turnId, 'ended')}:${interrupted ? 'interruption' : 'failure'}`, nativeTurnId: turnId,
+      createdAt: meta.endedAt!, data: error ? interrupted ? { reason: error } : { error } : {},
       ...(meta.runId ? { runId: meta.runId } : {}),
     } as NativeWorkbenchEvent);
   }
@@ -209,8 +252,8 @@ export function buildTurnOutlines(
     const run = tally.runId ? runsById(tally.runId) : undefined;
     const status: TurnOutlineV3['status'] = meta?.status ? meta.status
       : meta?.reopened ? 'running'
-        : run ? (run.state === 'queued' || run.state === 'running' ? 'running'
-          : run.native?.stage === 'turn_outcome_unknown' ? 'outcome_unknown' : run.state)
+        : run ? (!endedRun(run, 'timeline/fold-helpers.turnOutlines.live') ? 'running'
+          : outcomeUnknown(run) ? 'outcome_unknown' : run.state as Exclude<Run['state'], 'queued'>)
           : meta?.started ? 'running' : 'completed';
     outlines.set(turn, {
       turn, turnId, startPos: tally.startPos, ...(status !== 'running' ? { endPos: tally.endPos } : {}), status, at: tally.at,

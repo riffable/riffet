@@ -4,10 +4,12 @@ import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { referencedSkills, slashTokens } from '../shared/slash-tokens.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
+import type { CodexFlavor } from './flavors.js';
 import { standingSkill, useStandingSkillRoots, type CodexStanding } from './standing.js';
 import { asArray, asRecord, str } from './util.js';
 
 interface SkillsContext {
+  nativeCommands?: CodexFlavor['nativeCommands'];
   /** Looked up on each call: the adapter's reader of a live or short-lived app-server. */
   withTransport<T>(project: Project | undefined, profile: NativeBackendProfileConfig, session: undefined, read: (transport: CodexAppServerClient) => Promise<T>): Promise<T>;
   standingOf(host: NativeBackendHost, project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): CodexStanding | undefined;
@@ -15,7 +17,7 @@ interface SkillsContext {
 
 /**
  * The skills the app-server reports, as slash items and as the structured inputs a message needs to
- * invoke them. It owns the names last confirmed per directory and profile; it does not own the
+ * invoke them. It owns the names last confirmed per directory, profile and member skill roots; it does not own the
  * transport that reads them.
  */
 export class CodexSkills {
@@ -27,16 +29,18 @@ export class CodexSkills {
   async slashItems(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<NativeSlashItem[]> {
     const cwd = await queryDirectory(project, profile);
     const standing = project && this.ctx.standingOf(host, project, session);
-    const items = await this.ctx.withTransport(project, profile, undefined, async transport => {
+    const [items, commands] = await this.ctx.withTransport(project, profile, undefined, async transport => {
       if (standing) await useStandingSkillRoots(transport, standing);
-      return await listSkills(transport, cwd, standing);
+      return await Promise.all([
+        listSkills(transport, cwd, standing),
+        this.ctx.nativeCommands?.discover(transport).catch(() => []) ?? [],
+      ]);
     });
-    this.remember(cwd, profile, items);
-    return items;
+    this.remember(JSON.stringify([cwd, profile.id, profile.config, standing?.skillRoots]), items);
+    return [...commands, ...items.filter(skill => !this.ctx.nativeCommands?.reserves(skill.name))];
   }
 
-  private remember(cwd: string, profile: NativeBackendProfileConfig, skills: NativeSlashItem[]): void {
-    const key = JSON.stringify([cwd, profile.id, profile.config]);
+  private remember(key: string, skills: NativeSlashItem[]): void {
     const names = this.known.get(key) ?? new Set<string>();
     for (const skill of skills) names.add(skill.name);
     this.known.delete(key);
@@ -55,7 +59,9 @@ export class CodexSkills {
     const rejectCommand = () => new AppError('STEER_REJECTED', 'Steering accepts only messages or enabled skills; use the matching conversation action for CLI commands.', 409);
     const unavailable = () => strictSteer ? rejectCommand() : new AppError('NATIVE_SKILL_CATALOG_UNAVAILABLE', 'Could not verify skills; refresh the skill list and try again.', 503);
     if (!tokens.length) return [];
-    const known = this.known.get(JSON.stringify([cwd, profile.id, profile.config]));
+    if (strictSteer && leading && this.ctx.nativeCommands?.reserves(leading.name)) throw rejectCommand();
+    const key = JSON.stringify([cwd, profile.id, profile.config, standing?.skillRoots]);
+    const known = this.known.get(key);
     const onUnavailable = (): unknown[] => {
       if (leading || tokens.some(token => known?.has(token.name))) throw unavailable();
       return []; // An unrecognized inline API path is prose, not an asserted skill invocation.
@@ -68,7 +74,7 @@ export class CodexSkills {
     catch {
       return onUnavailable();
     }
-    this.remember(cwd, profile, skills);
+    this.remember(key, skills);
     // The app-server has a skills directory, but no TUI command catalog. Both send paths
     // admit a remaining leading /name only when that native directory identifies an enabled
     // skill. This rejects /model, /clear and unknown commands without maintaining a parallel list;

@@ -1,18 +1,23 @@
 import { recordTerminalAppearance } from '../terminal/appearance.js';
+import { NATIVE_ALLOWED_KEY_SET } from '../terminal/key-names.js';
 import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError, parseInput, requireString } from '../errors.js';
-import { NativeStopRequestSchema } from '../../../../packages/contracts/src/schema/run.js';
+import { NativeRunStopRequestSchema, NativeStopRequestSchema } from '../../../../packages/contracts/src/schema/run.js';
 import { NativeRuntimeActionRequestSchema } from '../../../../packages/contracts/src/schema/sync.js';
+import { DISCARD_PENDING_CONFIG_ACTION } from '../../../../packages/contracts/src/native.js';
 import { isNativeBackendId } from '../backends/registry.js';
-import type { NativeStopRequest, NativeTurnTarget, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
-import { defaultBackendForClient, requireBackendVisibleToClient } from '../native/client-features.js';
-import { configureNative as configureNativeSession, type NativeConfigurePatch } from '../native/configure.js';
+import type { NativeRunStopRequest, NativeStopRequest, NativeTurnTarget, Run, Session, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import type { StopAccepted } from '../native/actor-interrupt.js';
+import { readStopReceipt } from '../native/stop-receipt.js';
+import { defaultBackendForClient, requireBackendVisibleToClient, requireSessionVisibleToClient } from '../native/client-features.js';
+import { configureNative as configureNativeSession, discardPendingNativeConfig, type NativeConfigurePatch } from '../native/configure.js';
 import type { RouteDeps, NativeMessageBody } from './deps.js';
 import { memoryPressure, type MemoryPressure } from '../native/agent-processes.js';
 import { NATIVE_MODEL_LIMIT } from '../session-identity.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 import { requireSessionModel, resolveNativeSessionInput } from '../native/session-input.js';
 
 /** The memory pressure a prewarm is admitted under, read at most every few seconds: every open page asks every 30 s. */
@@ -46,16 +51,46 @@ function interactionCaller(auth: RouteDeps['auth'] | undefined, request: Fastify
   }
 }
 
+type StopDeliveryQuery = { delivery?: 'stream' };
+
+async function stopResponse(streamed: boolean, start: (accepted?: StopAccepted) => Promise<Run | undefined>): Promise<Run | undefined> {
+  if (!streamed) return start();
+  let admission: { run?: Run } | undefined;
+  const completion = start(run => { admission = { run }; });
+  if (!admission) return completion;
+  // The actor publishes the result and owns recovery after HTTP has returned.
+  void completion.catch(() => undefined);
+  return admission.run;
+}
+
 export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const {store,settings,terminal,sessionLock,nativeBackends,dispatch,sessionCommands,readNativeInput,contextReferences}=deps;
-  app.post<{Params:{id:string};Body:NativeStopRequest}>('/api/sessions/:id/cancel',async(request)=>{
+  const requireStopSupport=async(session:Session,stop:NativeStopRequest|NativeRunStopRequest,targeted:boolean)=>{
+    if(readStopReceipt(store,session.id,stop))return;
+    const capabilities=await nativeBackends.capabilities(session);
+    if(!capabilities.supportsInterrupt)throw new AppError('NATIVE_STOP_UNSUPPORTED',`${capabilities.label} cannot stop a running turn from here`,409);
+    if(targeted&&capabilities.supportsTargetedStop===false)throw new AppError('TARGETED_STOP_UNSUPPORTED','This backend cannot atomically stop a specified execution',409);
+  };
+  app.post<{Params:{id:string};Querystring:StopDeliveryQuery;Body:NativeStopRequest|NativeRunStopRequest}>('/api/sessions/:id/cancel',async(request,reply)=>{
     const session=store.getSession(request.params.id);
-    const stop=parseInput(NativeStopRequestSchema,request.body,'NATIVE_STOP_TARGET_REQUIRED');
+    const stop=request.body && typeof request.body==='object' && !('nativeSessionId' in request.body) && 'commandId' in request.body
+      ? parseInput(NativeRunStopRequestSchema,request.body,'NATIVE_STOP_TARGET_REQUIRED')
+      : parseInput(NativeStopRequestSchema,request.body,'NATIVE_STOP_TARGET_REQUIRED');
+    if(request.query.delivery==='stream'){
+      await requireStopSupport(session,stop,false);
+      await stopResponse(true,accepted=>dispatch.interrupt(session.id,stop,accepted));
+      reply.code(202);return {accepted:true,requestId:stop.requestId};
+    }
     const run=await dispatch.interrupt(session.id,stop);
     return {interrupted:true,...(run?{run}:{})};
   });
   app.post<{Params:{id:string};Body:unknown}>('/api/sessions/:id/native/runtime-control',async(request)=>{
-    await nativeBackends.runtimeAction(request.params.id,parseInput(NativeRuntimeActionRequestSchema,request.body,'INVALID_RUNTIME_CONTROL'));
+    const control=parseInput(NativeRuntimeActionRequestSchema,request.body,'INVALID_RUNTIME_CONTROL');
+    if(control.action===DISCARD_PENDING_CONFIG_ACTION.id){
+      const session=await discardPendingNativeConfig({store,dispatch,sessionLock,sessionCommands,nativeBackends},request.params.id,control.revision);
+      return {ok:true,session};
+    }
+    await nativeBackends.runtimeAction(request.params.id,control);
     return {ok:true};
   });
   app.post<{Params:{id:string};Body:NativeMessageBody}>('/api/sessions/:id/native/send',async(request,reply)=>{
@@ -102,7 +137,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     if(!await nativeBackends.supportsSteer(session))throw new AppError('STEER_UNSUPPORTED','This backend does not support steering',409);
     const active=nativeBackends.status(session.id).activeTurn;
     if(!active||active.nativeSessionId!==target.nativeSessionId||active.turnId!==target.turnId)throw new AppError('STEER_TARGET_CHANGED','The target turn ended or changed; the steer message was not sent',409);
-    const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&run.native?.intent!=='steer'):undefined;
+    const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!agree('routes/native.steerOwner',run.native?.intent==='steer',lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
     if(input.references?.length)await nativeBackends.assertSessionReferences(session);
     const prepared=await contextReferences.prepare(session.id,input,request.headers);
     const current=store.getSession(session.id);
@@ -114,7 +149,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     reply.code(202);return result;
     });
   });
-  app.post<{Params:{id:string};Body:NativeMessageBody & {stop?:NativeStopRequest}}>('/api/sessions/:id/native/interrupt-and-send',async(request,reply)=>{
+  app.post<{Params:{id:string};Querystring:StopDeliveryQuery;Body:NativeMessageBody & {stop?:NativeStopRequest}}>('/api/sessions/:id/native/interrupt-and-send',async(request,reply)=>{
     reply.code(202);
     return sessionCommands.submit(store,request.params.id,requireString(request.body?.commandId,'commandId',100),{operation:'interrupt-and-send',params:request.params,body:request.body},async()=>{
     const session=store.getSession(request.params.id);
@@ -124,26 +159,41 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const input=await readNativeInput(request.body,{validateAttachments:!existing});
     contextReferences.requireFeature(request.headers,input);
     // A lost HTTP receipt must never interrupt the replacement turn on retry.
-    if(existing){reply.code(202);return store.acceptNativeRun(session.id,commandId,input,existing.native!.config,request.body.expectedConfigRevision);}
+    const streamed=request.query.delivery==='stream';
+    if(existing){
+      const run=store.acceptNativeRun(session.id,commandId,input,existing.native!.config,request.body.expectedConfigRevision);
+      if(!streamed)return run;
+      const stop=parseInput(NativeStopRequestSchema,request.body.stop,'NATIVE_STOP_TARGET_REQUIRED');
+      const receipt=readStopReceipt(store,session.id,stop);
+      if(receipt?.replacementRunId!==run.id)throw new AppError('NATIVE_STOP_CONFLICT','This stop request belongs to a different operation',409);
+      return stopResponse(true,accepted=>dispatch.interruptAndSend(session.id,commandId,()=>run,stop,receipt.replacementFingerprint,accepted));
+    }
     const stop=parseInput(NativeStopRequestSchema,request.body.stop,'NATIVE_STOP_TARGET_REQUIRED');
     await assertTaskWorkspaceAvailable(store.getProject(session.projectId));
     sessionCommands.admit(session);nativeBackends.assertAvailable(session);
+    if(streamed)await requireStopSupport(session,stop,true);
     const current=store.getSession(session.id);
     if(request.body.expectedConfigRevision!==undefined&&request.body.expectedConfigRevision!==(current.configRevision??0))throw new AppError('NATIVE_CONFIG_CHANGED','The conversation settings changed; submit again',409);
     const prepared=input.references?.length?(await nativeBackends.assertSessionReferences(session),await contextReferences.prepareInterrupt(session.id,commandId,input,request.headers)):[];
     const replacementFingerprint=createHash('sha256').update(JSON.stringify({input:{text:input.text,attachmentIds:input.attachmentIds,context:input.context.map(({path,line})=>({path,...(line!==undefined?{line}:{})})),...(input.references?.length?{references:input.references}:{}),...(input.agents?.length?{agents:input.agents}:{})},expectedConfigRevision:request.body.expectedConfigRevision??current.configRevision??0})).digest('hex');
-    const result=await dispatch.interruptAndSend(session.id,commandId,()=>{
+    const result=await stopResponse(streamed,accepted=>dispatch.interruptAndSend(session.id,commandId,()=>{
       if(sessionCommands.isArchiving(session.id))throw new AppError('ARCHIVED_SESSION','This conversation is archived',409);
       const latest=store.getSession(session.id);
       return contextReferences.commit(session.id,prepared,snapshots=>store.acceptNativeRun(session.id,commandId,input,{model:latest.model,mode:latest.mode,approval:latest.approval},request.body.expectedConfigRevision,undefined,snapshots));
-    },stop,replacementFingerprint);
+    },stop,replacementFingerprint,accepted));
     contextReferences.finishInterrupt(session.id,commandId);
     // Concurrent retries can share the stop operation; still validate each caller's payload.
-    const receipt=store.acceptNativeRun(session.id,commandId,input,result.native!.config,request.body.expectedConfigRevision);
+    const receipt=store.acceptNativeRun(session.id,commandId,input,result!.native!.config,request.body.expectedConfigRevision);
     reply.code(202);return receipt;
     });
   });
-  app.post<{Params:{id:string;runId:string}}>('/api/sessions/:id/native/runs/:runId/cancel',async(request)=>dispatch.cancel(request.params.id,request.params.runId));
+  app.post<{Params:{id:string;runId:string};Querystring:StopDeliveryQuery;Body:{requestId?:unknown}}>('/api/sessions/:id/native/runs/:runId/cancel',async(request,reply)=>{
+    const {id,runId}=request.params;
+    if(request.query.delivery!=='stream')return dispatch.cancel(id,runId);
+    const requestId=requireString(request.body?.requestId,'requestId',200);
+    const run=await stopResponse(true,accepted=>dispatch.acceptCancel(id,runId,requestId,accepted!));
+    reply.code(202);return run;
+  });
   app.post<{Params:{id:string;runId:string};Body:{commandId?:string;target?:unknown}}>('/api/sessions/:id/native/runs/:runId/steer',async(request,reply)=>{
     reply.code(202);
     return sessionCommands.submit(store,request.params.id,requireString(request.body?.commandId,'commandId',100),{operation:'runs/:runId/steer',params:request.params,body:request.body},async()=>{
@@ -160,7 +210,8 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     sessionCommands.admit(session,'steer');nativeBackends.assertAvailable(session);
     const source=store.getRun(request.params.runId);
     if(source.sessionId!==session.id||!source.native)throw new AppError('RUN_NOT_FOUND','The queued message does not exist',404);
-    if(source.native.intent||source.state!=='queued'||source.native.delivery!=='queued')throw new AppError('RUN_NOT_QUEUED','This message is no longer queued; refresh and try again',409);
+    const sourceLife=lifecycleOf(source);
+    if(agree('routes/native.steerQueued',Boolean(source.native.intent)||source.state!=='queued'||source.native.delivery!=='queued',sourceLife?sourceLife.role==='steer'||sourceLife.ingress.kind!=='queued':Boolean(source.native.intent)||source.state!=='queued'||source.native.delivery!=='queued'))throw new AppError('RUN_NOT_QUEUED','This message is no longer queued; refresh and try again',409);
     if(!await nativeBackends.supportsSteer(session))throw new AppError('STEER_UNSUPPORTED','This backend does not support steering',409);
     const status=nativeBackends.status(session.id),active=status.activeTurn;
     if(status.interaction)throw new AppError('CLI_INTERACTION_REQUIRED','Handle the pending confirmation first',409);
@@ -169,26 +220,36 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     // still queued after any asynchronous attachment work; a failed acceptance leaves it intact.
     await readNativeInput({text:source.native.input.text,attachments:source.native.input.attachmentIds.map(id=>({id})),context:source.native.input.context,references:source.native.input.references});
     if(source.native.input.references?.length){contextReferences.requireFeature(request.headers,source.native.input);await nativeBackends.assertSessionReferences(session);}
-    const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&run.native?.intent!=='steer'):undefined;
+    const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!agree('routes/native.steerOwner',run.native?.intent==='steer',lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
     const current=store.getSession(session.id);
     const run=store.steerQueuedNativeRun(session.id,source.id,commandId,target,owner?.native?.resolvedConfig??owner?.native?.config??{model:current.model,mode:current.mode,approval:current.approval},owner?.id);
     const result=await dispatch.steer(session.id,run.id);
     reply.code(202);return result;
     });
   });
-  app.post<{Params:{id:string;runId:string};Body:{stop?:NativeStopRequest}}>('/api/sessions/:id/native/runs/:runId/send-now',async(request,reply)=>{
+  app.post<{Params:{id:string;runId:string};Querystring:StopDeliveryQuery;Body:{stop?:NativeStopRequest}}>('/api/sessions/:id/native/runs/:runId/send-now',async(request,reply)=>{
     const session=recordTerminalAppearance(store,request.params.id,request.headers);
     if(session.kind!=='native')throw new AppError('NOT_NATIVE','Only Native conversations support this operation',409);
-    await assertTaskWorkspaceAvailable(store.getProject(session.projectId));
-    sessionCommands.admit(session);nativeBackends.assertAvailable(session);
     const stop=parseInput(NativeStopRequestSchema,request.body?.stop,'NATIVE_STOP_TARGET_REQUIRED');
-    const run=await dispatch.sendQueuedNow(session.id,request.params.runId,stop);
+    const streamed=request.query.delivery==='stream';
+    const receipt=streamed ? readStopReceipt(store,session.id,stop) : undefined;
+    if(!receipt?.streamed || !receipt.result){
+      await assertTaskWorkspaceAvailable(store.getProject(session.projectId));
+      sessionCommands.admit(session);nativeBackends.assertAvailable(session);
+      if(streamed)await requireStopSupport(session,stop,true);
+    }
+    const run=await stopResponse(streamed,accepted=>dispatch.sendQueuedNow(session.id,request.params.runId,stop,accepted));
     reply.code(202);return run;
   });
   app.post<{Params:{id:string;runId:string}}>('/api/sessions/:id/native/runs/:runId/check',async(request)=>{
     return dispatch.check(request.params.id,request.params.runId);
   });
-  app.post<{Params:{id:string;runId:string};Body:{outcome?:string;queuedRunIds?:unknown}}>('/api/sessions/:id/native/runs/:runId/resolve',async(request)=>{
+  app.post<{Params:{id:string;runId:string};Body:{outcome?:string;queuedRunIds?:unknown;token?:unknown}}>('/api/sessions/:id/native/runs/:runId/resolve',async(request)=>{
+    if(request.body?.outcome==='end-runtime'){
+      const session=store.getSession(request.params.id);
+      requireSessionVisibleToClient(request.headers,session,id=>store.getProject(id));
+      return dispatch.endRuntimeForRelease(session.id,request.params.runId,requireString(request.body.token,'token',200));
+    }
     if(request.body?.outcome!=='continue')throw new AppError('NATIVE_RECOVERY_REQUIRED','Check the message status before continuing',409);
     const ids=request.body.queuedRunIds;
     if(!Array.isArray(ids)||ids.length>1000||ids.some(id=>typeof id!=='string'||!id||id.length>200)||new Set(ids).size!==ids.length)throw new AppError('INVALID_INPUT','queuedRunIds must identify the reviewed queue');
@@ -232,7 +293,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     await nativeBackends.catalog.releasePrewarm(backendId,claimId);
     reply.code(204);
   });
-  const nativeKeys=new Set(['Escape','Enter','Up','Down','Left','Right','Tab','BTab','Space','C-c']);
+  const nativeKeys=NATIVE_ALLOWED_KEY_SET;
   app.get<{Params:{id:string}}>('/api/sessions/:id/native/interaction',async(request)=>{
     const session=store.getSession(request.params.id);
     if(session.kind!=='native')throw new AppError('NOT_NATIVE','Only native conversations have terminal interactions',409);

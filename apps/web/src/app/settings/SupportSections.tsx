@@ -42,7 +42,28 @@ export function DiagnosticsSection({ settings }: { settings: AppSettings }) {
     </Group>
     <Group title={t`本机环境`} action={<Button size="xs" variant="ghost" onClick={() => void check(true)} busy={checking}><IconRefreshCw /><Trans>重新检测</Trans></Button>}>
       {machine ? <>
-        <Row title="tmux"><span className="text-sm text-fg-2">{machine.tmux ? t`可用` : t`未安装`}</span></Row>
+        {machine.node && (
+          <Row title="Node.js">
+            <span className="text-sm tabular-nums text-fg-2">
+              {machine.node.bundled ? t`${machine.node.version} · 内置` : machine.node.version}
+            </span>
+          </Row>
+        )}
+        <Row title="riffet-mux">
+          {machine.muxInfo ? (
+            machine.muxInfo.status === 'ok' ? (
+              <span className="text-sm tabular-nums text-fg-2">
+                {machine.muxInfo.bundled
+                  ? (machine.muxInfo.version ? t`${machine.muxInfo.version} · 内置` : t`可用 · 内置`)
+                  : (machine.muxInfo.version ?? t`可用`)}
+              </span>
+            ) : (
+              <span className="text-sm text-warning">{machine.muxInfo.reason || t`不可用`}</span>
+            )
+          ) : (
+            <span className="text-sm text-fg-2">{machine.mux ? t`可用` : t`不可用`}</span>
+          )}
+        </Row>
         <Row title="Tailscale"><span className="text-sm text-fg-2">{machine.tailscale.present ? machine.tailscale.message : t`未检测到`}</span></Row>
         <Row title={t`检测时间`}><span className="text-xs text-fg-3">{formatDateTime(machine.checkedAt)}</span></Row>
       </> : !checking && <p className="py-4 text-xs text-fg-3"><Trans>尚未检测到运行环境。</Trans></p>}

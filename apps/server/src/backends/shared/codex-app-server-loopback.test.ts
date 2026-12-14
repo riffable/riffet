@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChildProcess } from 'node:child_process';
+import { canTerminateInstance } from '../../process/index.js';
+import { stopWorkbenchAppServerAt } from './app-server-daemons.js';
 import { CodexAppServer, loopbackPort, verifiedLoopbackCredential, waitForOwnListener, type LoopbackLookup } from './codex-app-server.js';
 
 const wsModule = createRequire(import.meta.url).resolve('ws');
@@ -78,6 +80,20 @@ describe.skipIf(!supported)('loopback app-server transport', () => {
       .rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
 
+  it.skipIf(!canTerminateInstance)('rechecks the live token owner when retiring an endpoint by stored address', async () => {
+    const { executable, credentialDir, root } = await fixture();
+    const owner = await CodexAppServer.start({ ...noop, executable, cwd: root, listen: 'ws', credentialDir });
+    cleanups.push(() => owner.dispose());
+    const tokenFile = join(credentialDir, (await readdir(credentialDir))[0]!);
+    await chmod(tokenFile, 0o644);
+    await expect(stopWorkbenchAppServerAt(owner.remoteAddress, [credentialDir])).resolves.toBeUndefined();
+    await expect(owner.request('ping')).resolves.toEqual({ method: 'ping' });
+    await chmod(tokenFile, 0o600);
+    await owner.detach();
+    await expect(stopWorkbenchAppServerAt(owner.remoteAddress, [credentialDir])).resolves.toBe(true);
+    expect(await readdir(credentialDir)).toEqual([]);
+  });
+
   it('refuses a listener that answers without its token and leaves nothing behind', async () => {
     const { executable, credentialDir, root } = await fixture();
     process.env.FAKE_NO_AUTH = '1';
@@ -133,8 +149,9 @@ describe('loopback listener ownership', () => {
   });
 
   it('reports a host where the listener cannot be checked at all', async () => {
-    await expect(waitForOwnListener(9, child, lookup(async () => Promise.reject(Object.assign(new Error('no lsof'), { code: 'ENOENT' }))), 2_000))
-      .rejects.toMatchObject({ code: 'WS_UNVERIFIED' });
+    const unreadable = lookup(async () => { throw new Error('lookup unavailable'); });
+    await expect(waitForOwnListener(9, child, unreadable, 2_000)).rejects.toMatchObject({ code: 'WS_UNVERIFIED' });
+    await expect(verifiedLoopbackCredential(9, tmpdir(), unreadable)).rejects.toMatchObject({ code: 'WS_UNVERIFIED' });
   });
 });
 

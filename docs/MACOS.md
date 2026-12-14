@@ -247,6 +247,9 @@ App 内置的服务端版本是确定的；接管的外部服务可能更旧或�
   窗口一旦不是不透明，系统会给工具栏单独垫一层标题栏底色，和主区之间出现一条色带；非不透明时隐藏 `.windowToolbar` 背景，
   让画布一直铺到顶部。
   玻璃的 `.clear` 风格铺满整窗时几乎不模糊，背后窗口的文字会透进正文，所以只用 `.regular`。
+  自绘的窗口没有系统安全区：空工具栏只为留住红绿灯，`DrawnTitleBand`（`Features/Window/WindowScope.swift`）把它的
+  顶部安全区抵掉。否则 SwiftUI `ScrollView` 的上沿正好落在工具栏下沿（8 的外边距加 44 的栏）时会伸进标题带，macOS 26
+  在那里放一层滚动边缘背板，盖在栏上：检查器新标签页上的页签、位置、全屏、关闭都点不动。
 - 快捷键：键位的唯一来源是 `packages/contracts/src/shortcuts.ts`（`scripts/gen-shortcuts.ts` 生成 `Services/Shortcuts.generated.swift`），菜单、设置页、插件占用表都读它；下面是默认值，用户可在设置「快捷键」里录制改键（见「快捷键」一节）。⌘N 新会话，⌘Enter 发送（Enter 行为跟随服务端的「Enter 键」账号设置），⌃\` 切换终端（与 web 相同），
   ⌘1…⌘9 按侧栏当前显示的顺序打开会话（收起的项目和未展开的历史不计），⌘. 打断，⇧⌘F 聚焦侧栏搜索（会话与全部消息；
   侧栏隐藏时先显示，会话窗口里回到主窗口搜索）。
@@ -301,7 +304,7 @@ App 内置的服务端版本是确定的；接管的外部服务可能更旧或�
   若宿主离开原窗口则丢弃选择。首页目录菜单同样使用独立原生菜单。展开期间不由 SwiftUI 重建带副标题的菜单项，
   避免菜单跟踪异常后输入区失去响应。
 - 会话输入框不提供模式选择（与 web 一致），模式只在新会话页与任务里选。会话内的审批和模型切换显式携带会话 ID，执行前核对当前会话；审批控件随会话身份重建，避免旧菜单选择误改新会话。
-- 规则与 web 一致：附件单个 24 MiB、单条 20 个、超限整批拒绝并指出是哪一个；同一文件重复拖入只算一个；
+- 规则与 web 一致：Agent 会话普通文件和视频每个 1 GiB、图片每个 24 MiB、单条 20 个、超限整批拒绝并指出是哪一个；同一文件重复拖入只算一个；
 - 普通文件选择器不设格式限制，包含压缩包、Office 文档和未知格式。转录里的普通附件可点击保存；只有 id 的旧回显会先读取元数据，恢复原文件名并按真实 MIME 区分文件与图片。
   输入法组合期间的 Enter 只用于选词。
 - 拖放：文件、图片、Finder 里的目录（作为引用路径）；粘贴同时收图和文字。图片按长边 2048px 降采样后上传，
@@ -388,7 +391,7 @@ String Catalog，源语言 `zh-Hans`，键就是中文原文。每个 target 一
   等于删掉它，回到跟随系统。
 - 切换在 App 重启后生效：bundle 只在启动时选一次语言。「重启 Riffet」在 `applicationWillTerminate` 里留一个等待进程，App
   退出后重新打开同一个 bundle；服务端是独立的 LaunchAgent，不受影响。小组件与共享扩展是独立进程，跟随系统语言。
-- 写法：`Text`、`Button`、`Label`、`Toggle`、`.help` 等 SwiftUI API 收到的字面量自动提取；`String` 类型的 API 用
+- 写法：`Text`、`Button`、`Label`、`Toggle` 等 SwiftUI API 和 `.tip` 收到的字面量自动提取；`String` 类型的 API 用
   `String(localized:)`；自己组件的文字参数用 `LocalizedStringResource`，另留一个 `@_disfavoredOverload` 的 `String` 重载原样显示
   变量（见 `SettingsComponents.swift`）。`Text(变量)` 不查表，变量要在产生处本地化。整句成文，插值不拼片段。同一句中文只有一种
   译法，需要不同英文时换中文说法。
@@ -410,7 +413,7 @@ String Catalog，源语言 `zh-Hans`，键就是中文原文。每个 target 一
 | 菜单栏常驻 | `MenuBarExtra(.window)` | 图标为单色标识（有会话等待确认时换成气泡），显示运行中 / 等待确认的数量；可选在图标旁显示进度（「N 待确认」，或唯一运行会话的标题与计时，多个时「N 个运行中」）；面板列出运行中的会话（当前步骤与计时，对应 Android 的常驻通知）、待确认项（内联按钮，开启 Touch ID 时同样先验证）、服务状态与告警 |
 | 只留菜单栏 | `NSApp.setActivationPolicy(.accessory)` | 设置项：关闭最后一个主窗口后才隐藏 Dock 图标，主窗口再次出现时恢复 |
 | Dock 角标 | `NSDockTile.badgeLabel` | 等待确认的会话数 |
-| 应用图标颜色 | `NSApp.applicationIconImage` | 设置 → 外观里 6 选 1，只在运行时生效；退出后 Dock、Finder 与启动台显示 bundle 自带的蓝色图标 |
+| 应用图标颜色 | `NSApp.applicationIconImage` | 设置 → 图标里可选白底黑马、黑底白马各 12 款，只在运行时生效；退出后 Dock、Finder 与启动台显示 应用包自带的白底黑马蓝鬃毛图标 |
 | 可操作通知 | `UNNotificationCategory`、`UNNotificationAction`、`UNTextInputNotificationAction` | 完成 / 失败 / 中断 / 等待确认，规则与 Android 相同；确认通知带审批按钮或单选项（权限类在开启 Touch ID 时先验证，失败另发一条说明），完成通知带回复框，回复走同一条 outbox；会话离开 `waiting` 时撤回并移除它的 category；正在看的会话不发通知 |
 | 专注模式 | `SetFocusFilterIntent` | 专注过滤器「提醒范围」：全部提醒 / 只提醒等待确认 / 静音完成通知；Dock 角标不受影响 |
 | 全局快捷提问 | `KeyboardShortcuts` 3.1.0 | 任意应用里打开主 App 的快速对话页（默认 ⌥Space，避开输入法切换的 ⌃Space、⌃⌥Space 和 Finder 的 ⌥⌘Space）；旧版默认的 ⌃⌥Space 会迁成 ⌥Space（`QuickPromptShortcutMigration`，只跑一次），其他自定义键保持不变 |
@@ -675,6 +678,8 @@ open -a apps/macos/build/Release/Riffet.app "riffet://perf/bench?session=<会话
 - `scripts/perf-lint.sh`：上面能用文本匹配的规则（P1–P10），`build.sh test` 每次都会跑。确实需要例外的行加
   `perf-lint: allow <原因>`。
 - 同一脚本的 C1：`.glassEffect(`、`.sharedBackgroundVisibility(` 只在 `Theme/Controls.swift` 的回退 helper 里出现。
+- 同一脚本的 B1：表示 SwiftUI 控件背后 AppKit 视图的对象（菜单锚点、预览起点、可见性探针）用 `ViewSlot` 登记，不写
+  `x.view = view`。
 - `scripts/perf-bench.sh <会话 id> [--sidebar] [--settings]`（或 `build.sh perf <会话 id>`）：在运行中的 dev 包上跑基准，超出预算时
   自动重跑一次，仍超出就失败（机器上的其他负载会让个别帧迟到）。改动转录、工具栏、侧栏、`Workbench` 观察或页面切换之后都要跑一次，用一个有几十轮对话、工具调用和图片的会话。
 
@@ -861,11 +866,11 @@ cd ../macos
 | --- | --- | --- | --- |
 | 新会话的 Agent 菜单隐藏未安装的 CLI，重开时重新检测 | `ProjectHome.tsx` | 待对齐 | P1 |
 | 发送、排队、立即发送（打断）、停止 | `Composer.tsx:755` | ✅ | — |
-| 附件：拖放、图文混合粘贴、24 MiB / 20 个上限、整批拒绝、去重 | `composerAttachmentIntake.ts` | ✅ | — |
+| 附件：拖放、图文混合粘贴、分块上传、进度、取消与重试、整批拒绝、去重 | `composerAttachmentIntake.ts` | ✅ | — |
 | 草稿按会话保存 | `Composer.tsx:272` | ✅ 会话按会话保存；新会话页按后端 + 配置分开（`home.<backend>.<profile>`） | — |
 | 排队消息移回草稿（含附件） | `Composer.tsx:234` | ✅ | — |
 | 待办、目标、排队、未确认 dock | `ComposerDock.tsx` | ✅ | — |
-| **斜杠命令菜单**（命令与 Skills、句中 Skills、未知命令透传、60 秒缓存） | `slashMenu.ts`、`useSlashCatalog.ts` | ✅ `ComposerMenu.swift`：命令与 Skills 分组、句中 Skills、未知命令「发送给 …」、打开时刷新目录；规则是 `SlashRules.kt` | — |
+| **斜杠命令菜单**（命令与 Skills、句中 Skills、未知命令策略） | `slashMenu.ts`、`useSlashCatalog.ts` | ✅ `ComposerView.swift` 只在命令目录允许透传时提供「发送给 …」，`SlashRules.kt` 按策略识别命令或 Skill | Web 的工作台快捷操作待接入 |
 | **@ 引用文件**（搜索项目文件，生成上下文引用） | `Composer.tsx:620` | ✅ `@` 搜索项目文件（140ms 防抖、前 10 个），选中生成引用标签，随消息或新会话首条消息发出 | — |
 | **Enter 键行为设置**（Enter 发送 / ⌘↩ 发送，按钮提示跟随） | `composerKeyboard.ts:107` | ✅ 读服务端 `composerEnterBehavior`；`send` 时 ↩ 发送、⇧↩ / ⌥↩ 换行，按钮提示跟随 | — |
 | **上下文用量环**（颜色分档、分项明细、费用） | `Composer.tsx:46` | ✅ `ContextMeter`：90% / 75% 分档着色，点开看分项 token（原生会话不传费用，Web 在原生会话里同样不显示） | — |
@@ -920,7 +925,7 @@ cd ../macos
 | Worktree 徽标 | `Header.tsx:265` | ✅ 标题与侧栏项目头显示分支与「Worktree」 | — |
 | **子 Agent 与后台任务计数和弹层** | `SessionWorkActions.tsx` | ✅ 工具栏计数（运行中带点），弹层列出并可打开子 Agent | — |
 | **对话 ⇄ 终端整页切换**、对话下方半屏终端抽屉 | `NativeSession.tsx:414,562` | ✅ ⇧⌘T 整页切换；对话下方终端抽屉 | — |
-| 发送 `/summarize` 这类只在 TUI 输出的命令后自动打开终端 | `NativeSession.tsx` | ✅ `ConversationView` 沿用 `commandNeedsTerminal`。Claude Code 的 `/compact` 和常驻主会话里的无参 `/new` 留在对话视图 | — |
+| 只在 TUI 输出的命令发送成功后打开终端 | `slashRouting.ts` | ✅ `ConversationView` 使用 `SlashRules.kt` 的判定。命令的 `result` 优先，其次取 `slashPolicy`，旧服务端按交互方式处理。压缩、Skill 和常驻主会话换话题留在对话中 | — |
 | **重新打开 / 恢复 CLI**（进程退出或参数陈旧时） | `NativeSession.tsx:338` | ✅ 离线横幅「恢复会话」与终端页「重新打开」（`POST /api/sessions/:id/start`） | — |
 | 运行中防止休眠（Wake Lock） | `NativeSession.tsx:206` | ✅ `ProcessInfo.beginActivity` | — |
 
@@ -954,7 +959,7 @@ cd ../macos
 | 全部暂存 / 全部取消 | `GitPanel.tsx:174` | ✅ | — |
 | **检查点**（创建、查看改动、带指纹校验的恢复） | `GitPanel.tsx:213-128` | ✅ `GitCheckpoints.swift`：创建、查看改动；恢复前列出改动与指纹，确认后以 `expectedChanges` 提交，409 时重新拉取再确认 | — |
 | **Worktree 管理**（列表、新建、在此开始会话、删除） | `GitPanel.tsx:251-262` | ✅ `GitWorktrees.swift`：列表（分支、短 hash、`~` 路径、当前）、新建（分支 + 基准）、在此开始会话、移除确认 | — |
-| 终端：多终端切换、新建 Shell、接管 | `TerminalDock.tsx`、`TerminalView.tsx` | ✅ | — |
+| 终端：多终端切换、新建 Shell、接管 | `TerminalPane.tsx`、`TerminalView.tsx` | ✅ | — |
 | **终端历史回看**（向上滚动拉取 `/history`、回到实时） | `TerminalView.tsx:448` | ✅ 「历史输出」读 `/history` 全文，可选择复制，再点回到实时 | — |
 | 中断进程（SIGINT）、关闭终端、释放控制权、手动重连 | `TerminalView.tsx:327-400` | ✅ 中断（确认）、关闭 Shell、释放控制权、重新连接 | — |
 | 浅色主题下改写 TUI 深色背景 | （原 `lib/terminal-palette.ts`） | ✅ 移植为 `TerminalRetint.kt`（含 Web 的全部测试用例）；ANSI 色板按主题与明暗取 Web 同一套 | — |

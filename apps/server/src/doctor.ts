@@ -1,27 +1,35 @@
-import { constants as fsConstants, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { listRiffetTaskHosts, probe, probeTaskHostVersion, processBinaryInfo, snapshot, type ProcessBinaryInfo, type ProcessSnapshot } from './process/index.js';
+import { constants as fsConstants, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { dirname, join, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SERVER_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET, TERMINAL_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
 export type { MachineReport };
 import { type DoctorCheck, type DoctorStatus } from '@riffet/plugin-api';
-import { detectTailscale, tmuxTooOld } from '@riffet/plugin-api/kit';
+import { detectTailscale, resolveCliExecutable } from '@riffet/plugin-api/kit';
 import { CLAUDE_CLI_VERSIONS } from './backends/claude/index.js';
 import { codexFlavor, traexFlavor } from './backends/codex/flavors.js';
-import { DROID_CLI_VERSIONS } from './backends/droid/index.js';
 import { DSH_CLI_VERSIONS } from './backends/dsh/settings.js';
 import { PI_CLI_VERSIONS } from './backends/pi/index.js';
 import { cliCheck } from './backends/shared/cli-check.js';
 import { parseVersion, versionAtLeast, type CliVersionRange } from './backends/shared/cli-version.js';
 import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
-import { TMUX_MIN_VERSION } from './terminal/control.js';
+import { isMuxSourceCheckout, muxOriginLabel, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
+import { isIndexSourceCheckout, probeIndex, type MachineIndexInfo } from './workspace/index-bin.js';
+import { muxRequestOnce } from './terminal/mux-client.js';
+import type { MuxStatus } from './terminal/mux-host.js';
+import { listRiffetMuxDaemons } from './terminal/orphans.js';
+import { inWsl, onWindowsDrive } from './wsl.js';
+import { BUNDLED_NODE } from './version.js';
 import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
-import { officeConverter } from './previews/office-convert.js';
 import { formatCrashSummary, readCrashGuard, readRecentCrashes } from './crash-diagnostics.js';
 import { readCompatSignals, type CompatSignalKind } from './compat-signals.js';
+import { readSurfaceDriftSamples, summarizeSurfaceDriftSamples } from './surface-drift.js';
 
 export type { DoctorCheck, DoctorStatus };
 
@@ -30,7 +38,6 @@ const BACKENDS: Record<string, { label: string; env?: string; command: string; i
   codex: { label: 'Codex CLI', env: 'CODEX_CLI', command: 'codex', install: 'Install it with `npm i -g @openai/codex`, or set CODEX_CLI / the profile executable.', versions: codexFlavor.cliVersions },
   claude: { label: 'Claude Code', env: 'CLAUDE_CLI', command: 'claude', install: 'Install it with `npm i -g @anthropic-ai/claude-code`, or set CLAUDE_CLI / the profile executable.', versions: CLAUDE_CLI_VERSIONS },
   dsh: { label: 'DeepSeek Harness', command: 'dsh', install: `Install it with \`npm i -g @deepseek-ai/dsh@${DSH_CLI_VERSIONS.minimum}\`, or set the profile executable.`, versions: DSH_CLI_VERSIONS },
-  droid: { label: 'Factory Droid', command: 'droid', install: 'Install the Factory Droid CLI (`droid`), or set the profile executable.', versions: DROID_CLI_VERSIONS },
   traex: { label: 'TRAE CLI', env: 'TRAEX_CLI', command: 'traex', install: 'Install the TRAE CLI (`traex`), or set TRAEX_CLI / the profile executable.', versions: traexFlavor.cliVersions },
   pi: { label: 'pi', env: 'PI_CLI', command: 'pi', install: 'Install it with `npm i -g @earendil-works/pi-coding-agent`, or set PI_CLI / the profile executable.', versions: PI_CLI_VERSIONS },
 };
@@ -71,7 +78,7 @@ export function satisfiesMinimum(version: string, range: string): boolean | unde
 }
 
 export function nodeUpgradeHint(minimum: string, executable = process.execPath, needsNpmReinstall = false): string {
-  const major = /^(\d+)/.exec(minimum)?.[1] ?? '24';
+  const major = /^(\d+)/.exec(minimum)?.[1] ?? '22';
   const reinstall = needsNpmReinstall ? ' && npm install -g riffet' : '';
   let resolved = executable;
   try { resolved = realpathSync(executable); } catch { /* keep the invoked path */ }
@@ -88,15 +95,52 @@ export function nodeUpgradeHint(minimum: string, executable = process.execPath, 
   return `Install Node.js ${minimum} or newer (\`nvm install ${major}\` / \`brew install node\`), or check \`which -a node\``;
 }
 
-export function unsupportedNodeMessage(version = process.version, executable = process.execPath): { message: string; hint: string } | undefined {
+/** Scans common version-manager locations for an already-installed Node that satisfies `range`. */
+export function findCompatibleNode(range: string, currentExecutable = process.execPath): { path: string; version: string } | undefined {
+  const home = homedir();
+  const listVersionBins = (dir: string, suffix: string[]) => {
+    try { return readdirSync(dir).sort().reverse().map(name => join(dir, name, ...suffix)); }
+    catch { return []; }
+  };
+  const candidates = [
+    ...listVersionBins(join(home, '.nvm', 'versions', 'node'), ['bin', 'node']),
+    ...listVersionBins(join(home, '.fnm', 'node-versions'), ['installation', 'bin', 'node']),
+    ...listVersionBins(join(home, '.local', 'share', 'fnm', 'node-versions'), ['installation', 'bin', 'node']),
+    ...listVersionBins(join(home, '.local', 'share', 'mise', 'installs', 'node'), ['bin', 'node']),
+    ...listVersionBins(join(home, '.volta', 'tools', 'image', 'node'), ['bin', 'node']),
+    ...listVersionBins(join(home, '.asdf', 'installs', 'nodejs'), ['bin', 'node']),
+    join(home, '.local', 'bin', 'node', 'bin', 'node'),
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+  ];
+  let currentReal = currentExecutable;
+  try { currentReal = realpathSync(currentExecutable); } catch { /* ignore */ }
+  const seen = new Set<string>([currentReal]);
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    let real = candidate;
+    try { real = realpathSync(candidate); } catch { /* ignore */ }
+    if (seen.has(real)) continue;
+    seen.add(real);
+    try {
+      const version = execFileSync(candidate, ['-v'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (satisfiesMinimum(version, range) === true) return { path: candidate, version };
+    } catch { /* ignore broken binary */ }
+  }
+  return undefined;
+}
+
+export function unsupportedNodeMessage(version = process.version, executable = process.execPath, rangeOverride?: string): { message: string; hint: string } | undefined {
   const manifest = packageManifest();
-  const range = manifest?.engines?.node ?? '>=24.19.0';
+  const range = rangeOverride ?? manifest?.engines?.node ?? '>=22.21.0';
   if (satisfiesMinimum(version, range) !== false) return undefined;
   const minimum = range.replace(/^>=\s*/, '').trim();
   const needsNpmReinstall = Boolean(manifest && manifest.private !== true && globalManager(manifest.dir) === 'npm');
+  const found = findCompatibleNode(range, executable);
+  const foundNote = found ? `Found ${found.version} at ${found.path}. ` : '';
   return {
     message: `Riffet requires Node.js ${range.trim()}, but this is ${version} (${executable})`,
-    hint: nodeUpgradeHint(minimum, executable, needsNpmReinstall),
+    hint: `${foundNote}${nodeUpgradeHint(minimum, executable, needsNpmReinstall)}`,
   };
 }
 
@@ -127,7 +171,12 @@ async function backendChecks(settings: SettingsService): Promise<Array<DoctorChe
     try {
       for (const profile of settings.getNativeBackendProfiles(id as NativeBackendId).profiles) if (profile.executable?.trim()) commands.push(profile.executable.trim());
     } catch { note = '; saved profiles could not be read'; }
-    return cliCheck({ id, name: backend.label, commands, note, install: backend.install, versions: backend.versions, readVersion });
+    return cliCheck({
+      id, name: backend.label, commands, note, install: backend.install, versions: backend.versions, readVersion,
+      blocked: where => inWsl() && onWindowsDrive(where)
+        ? { detail: `${where} · on a Windows drive`, fix: 'Install and sign in to the Linux CLI inside this distribution, or set the profile executable.' }
+        : undefined,
+    });
   }));
 }
 
@@ -189,13 +238,308 @@ async function storageChecks(stateDir: string): Promise<DoctorCheck[]> {
   });
 }
 
-export async function machineReport(): Promise<MachineReport> {
+/** MachineReport extended with riffet-mux host diagnostics while keeping legacy fields intact. */
+export type DoctorMachineReport = MachineReport & {
+  mux?: boolean;
+  muxInfo?: MachineMuxInfo;
+};
+
+export async function machineReport(): Promise<DoctorMachineReport> {
   const cwd = process.cwd();
-  const [tmux, tailscale] = await Promise.all([runProcess('tmux', ['-V'], { cwd, timeoutMs: 3000, maxOutputBytes: 16 * 1024 }), detectTailscale(cwd)]);
-  const old = tmux.code === 0 && tmuxTooOld(tmux.stdout);
-  const warnings = tmux.code !== 0 ? ['tmux was not found or could not be started.']
-    : old ? [`${tmux.stdout.trim().replace(/[\r\n]+/g, ' ').slice(0, 1000)} is too old: terminals need tmux ${TMUX_MIN_VERSION} or newer.`] : [];
-  return { tmux: tmux.code === 0 && !old, tailscale, warnings, checkedAt: new Date().toISOString() };
+  const [muxInfo, tailscale] = await Promise.all([
+    probeMux({ fresh: true, cwd }),
+    detectTailscale(cwd),
+  ]);
+  const minVersion = packageManifest()?.engines?.node?.replace(/^>=\s*/, '').trim();
+  const muxOk = muxInfo.status === 'ok';
+  const warnings: string[] = [];
+  if (!muxOk) {
+    warnings.push(muxInfo.reason ?? (muxInfo.status === 'unsupported' ? 'riffet-mux is not supported on this platform.' : 'riffet-mux was not found or could not be started.'));
+  }
+  return {
+    mux: muxOk,
+    muxInfo,
+    tmux: false,
+    node: { version: process.version, ...(minVersion ? { minVersion } : {}), ...(BUNDLED_NODE ? { bundled: true } : {}) },
+    tailscale,
+    warnings,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+/** Terminal-host check for the Runtime section (`riffet-mux`). */
+export function runtimeTerminalChecks(input: {
+  machine: DoctorMachineReport;
+  sourceCheckout?: boolean;
+}): DoctorCheck[] {
+  const muxInfo = input.machine.muxInfo;
+  const muxOk = muxInfo ? muxInfo.status === 'ok' : Boolean(input.machine.mux);
+  const sourceCheckout = input.sourceCheckout ?? isMuxSourceCheckout();
+  const missingMuxFix = sourceCheckout
+    ? 'Run `pnpm build:mux` to build or download riffet-mux, or set RIFFET_MUX.'
+    : 'Reinstall Riffet with bundled riffet-mux binaries, or set RIFFET_MUX.';
+
+  if (muxOk) {
+    const origin = muxOriginLabel(muxInfo);
+    const muxDetail = [muxInfo?.version ?? 'available', origin].filter(Boolean).join(' · ');
+    if (muxInfo?.stale) {
+      return [{
+        id: 'mux',
+        label: 'riffet-mux',
+        status: 'warn',
+        detail: `${muxDetail} (stale: crates/riffet-mux/ changed since this binary was built)`,
+        fix: 'Run `pnpm build:mux` to rebuild riffet-mux from the updated source.',
+      }];
+    }
+    return [{ id: 'mux', label: 'riffet-mux', status: 'ok', detail: muxDetail }];
+  }
+
+  const reason = muxInfo?.reason ?? (muxInfo?.status === 'unsupported' ? 'not supported on this platform' : 'not found');
+  return [{ id: 'mux', label: 'riffet-mux', status: 'fail', detail: reason, fix: missingMuxFix }];
+}
+
+/** Workspace index binary check for the Runtime section (`riffet-index`). */
+export function runtimeIndexCheck(input: { info: MachineIndexInfo; sourceCheckout?: boolean }): DoctorCheck {
+  const { info } = input;
+  const sourceCheckout = input.sourceCheckout ?? isIndexSourceCheckout();
+  if (info.status === 'ok') {
+    const detail = [info.version ?? 'available', info.origin].filter(Boolean).join(' · ');
+    if (info.stale) {
+      return {
+        id: 'riffet-index',
+        label: 'riffet-index',
+        status: 'warn',
+        detail: `${detail} (stale: crates/riffet-index/ changed since this binary was built)`,
+        fix: 'Run `pnpm build:index` to rebuild riffet-index from the updated source.',
+      };
+    }
+    return { id: 'riffet-index', label: 'riffet-index', status: 'ok', detail };
+  }
+  const detail = info.status === 'unsupported'
+    ? 'not supported on this platform (legacy fallback active)'
+    : info.path
+      ? `${info.reason ?? `failed to run ${info.path}`} (legacy fallback active)`
+      : 'not installed (legacy fallback active)';
+  return {
+    id: 'riffet-index',
+    label: 'riffet-index',
+    status: 'warn',
+    detail,
+    fix: sourceCheckout
+      ? 'Run `pnpm build:index` to build riffet-index, or set RIFFET_INDEX.'
+      : 'Reinstall Riffet with bundled riffet-index binaries, or set RIFFET_INDEX.',
+  };
+}
+
+export interface InspectedMuxDaemon {
+  pid: number;
+  terminalId?: string;
+  rssBytes: number;
+  buildHash?: string;
+  vtMemoryUsageBytes?: number;
+  statusAnswered: boolean;
+}
+
+function formatRssMiB(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 10 || mib === 0 || Number.isInteger(mib)) return `${Math.round(mib)} MiB`;
+  return `${mib.toFixed(1)} MiB`;
+}
+
+function canonicalPath(path: string): string {
+  try { return realpathSync(path); } catch { return resolve(path); }
+}
+
+/** Classifies running `riffet-mux` daemons for one state directory by RSS ceilings and build hash drift. */
+export function evaluateMuxDaemonsCheck(
+  daemons: readonly InspectedMuxDaemon[],
+  expectedBuildHash?: string,
+): DoctorCheck | undefined {
+  if (!daemons.length) return undefined;
+  const expected = expectedBuildHash?.trim().toLowerCase() || undefined;
+  const totalRssBytes = daemons.reduce((sum, daemon) => sum + daemon.rssBytes, 0);
+  const critical = daemons.filter(daemon => daemon.rssBytes >= TERMINAL_BUDGET.muxRssCriticalBytes);
+  const warning = daemons.filter(
+    daemon => daemon.rssBytes >= TERMINAL_BUDGET.muxRssWarnBytes && daemon.rssBytes < TERMINAL_BUDGET.muxRssCriticalBytes,
+  );
+  const stale = expected
+    ? daemons.filter(daemon => daemon.statusAnswered && daemon.buildHash?.toLowerCase() !== expected)
+    : [];
+
+  const status: DoctorStatus = critical.length > 0 ? 'fail' : (warning.length > 0 || stale.length > 0) ? 'warn' : 'ok';
+  const parts = [`${daemons.length} running`, `total ${formatRssMiB(totalRssBytes)} RSS`];
+  if (critical.length > 0) {
+    parts.push(`${critical.length} critical (${critical.map(d => `pid ${d.pid} ${formatRssMiB(d.rssBytes)}`).join(', ')})`);
+  }
+  if (warning.length > 0) {
+    parts.push(`${warning.length} high RSS (${warning.map(d => `pid ${d.pid} ${formatRssMiB(d.rssBytes)}`).join(', ')})`);
+  }
+  if (stale.length > 0) {
+    parts.push(`${stale.length} on an older binary (${stale.map(d => `pid ${d.pid}`).join(', ')})`);
+  }
+
+  let fix: string | undefined;
+  if (critical.length > 0 || warning.length > 0) {
+    fix = stale.length > 0
+      ? 'Close or recreate high-RSS/older-binary terminals, or stop idle sessions so they restart on a fresh current riffet-mux binary.'
+      : 'Close or recreate the high-RSS terminal(s), or stop idle sessions so they restart on a fresh riffet-mux daemon.';
+  } else if (stale.length > 0) {
+    fix = 'Persistent terminals keep their existing riffet-mux binary across server restarts; close or recreate those terminals to switch to the current binary.';
+  }
+
+  return {
+    id: 'mux:daemons',
+    label: 'riffet-mux daemons',
+    status,
+    detail: parts.join(' · '),
+    ...(fix ? { fix } : {}),
+  };
+}
+
+/** Inspects live `riffet-mux` daemons belonging to `stateDir` for RSS anomalies and binary build-hash drift. */
+export async function muxDaemonsCheck(
+  stateDir: string,
+  machine: DoctorMachineReport,
+  sample?: ProcessSnapshot,
+): Promise<DoctorCheck[]> {
+  const table = sample ?? await snapshot();
+  if (!table) return [];
+  const daemons = await listRiffetMuxDaemons(table);
+  const targetStateDir = canonicalPath(stateDir);
+  const matching = daemons.filter(daemon => canonicalPath(daemon.stateDir ?? dirname(daemon.socket)) === targetStateDir);
+  if (!matching.length) return [];
+
+  const inspected = await Promise.all(matching.map(async (daemon): Promise<InspectedMuxDaemon> => {
+    const rssBytes = table.rows.get(daemon.pid)?.rssBytes ?? 0;
+    const status = await muxRequestOnce<MuxStatus>(daemon.socket, 'status', {}, 1_000).catch(() => undefined);
+    const buildHash = typeof status?.buildHash === 'string' && status.buildHash.trim()
+      ? status.buildHash.trim().toLowerCase()
+      : undefined;
+    const vtMemoryUsageBytes = typeof status?.memoryUsageBytes === 'number' && Number.isFinite(status.memoryUsageBytes)
+      ? status.memoryUsageBytes
+      : undefined;
+    return {
+      pid: daemon.pid,
+      ...(daemon.terminalId ? { terminalId: daemon.terminalId } : {}),
+      rssBytes,
+      ...(buildHash ? { buildHash } : {}),
+      ...(vtMemoryUsageBytes !== undefined ? { vtMemoryUsageBytes } : {}),
+      statusAnswered: status !== undefined,
+    };
+  }));
+
+  const expectedBuildHash = machine.muxInfo?.status === 'ok' ? machine.muxInfo.buildHash : undefined;
+  const check = evaluateMuxDaemonsCheck(inspected, expectedBuildHash);
+  return check ? [check] : [];
+}
+
+export interface InspectedTaskHost {
+  pid: number;
+  taskId?: string;
+  rssBytes: number;
+  treeMode: boolean;
+}
+
+/** Summarizes running `riffet-task` hosts for one state directory. */
+export function evaluateTaskHostsCheck(hosts: readonly InspectedTaskHost[]): DoctorCheck | undefined {
+  if (!hosts.length) return undefined;
+  const totalRssBytes = hosts.reduce((sum, host) => sum + host.rssBytes, 0);
+  const treeScoped = hosts.filter(host => host.treeMode).length;
+  const parts = [`${hosts.length} running`, `total ${formatRssMiB(totalRssBytes)} RSS`];
+  if (treeScoped > 0) parts.push(`${treeScoped} tree-scoped`);
+  return {
+    id: 'process:task-hosts',
+    label: 'riffet-task hosts',
+    status: 'ok',
+    detail: parts.join(' · '),
+  };
+}
+
+/** Inspects live `riffet-task` hosts belonging to `stateDir`. */
+export async function taskHostsCheck(stateDir: string, sample?: ProcessSnapshot): Promise<DoctorCheck[]> {
+  const table = sample ?? await snapshot();
+  if (!table) return [];
+  const hosts = await listRiffetTaskHosts(table);
+  const targetStateDir = canonicalPath(stateDir);
+  const matching = hosts.filter(host => canonicalPath(host.stateDir) === targetStateDir);
+  if (!matching.length) return [];
+  const check = evaluateTaskHostsCheck(matching.map(host => ({
+    pid: host.pid,
+    taskId: host.taskId,
+    rssBytes: host.rssBytes,
+    treeMode: host.treeMode,
+  })));
+  return check ? [check] : [];
+}
+
+/** Process observation and task-host check for the Runtime section, including source-checkout staleness. */
+export function runtimeProcessCheck(input: {
+  processReady: boolean;
+  info?: ProcessBinaryInfo;
+  taskHostBuildHash?: string;
+  platform?: NodeJS.Platform;
+}): DoctorCheck {
+  const info = input.info ?? processBinaryInfo();
+  const platform = input.platform ?? process.platform;
+  const parts = [
+    input.processReady ? 'native queries available' : 'native queries unavailable',
+    info.taskHostInstalled ? 'task host installed' : 'task host missing',
+    info.canTerminate
+      ? (platform === 'darwin' ? 'audit token control' : 'pidfd control')
+      : 'host control only',
+  ];
+  if (info.origin) parts.push(info.origin);
+  if (!input.processReady || !info.taskHostInstalled) {
+    return {
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      detail: parts.join(', '),
+      fix: 'Reinstall Riffet or run pnpm build:process in a source checkout.',
+    };
+  }
+  if (info.stale) {
+    return {
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      detail: `${parts.join(', ')} (stale: crates/riffet-process/ changed since this binary was built)`,
+      fix: 'Run pnpm build:process to rebuild riffet-process from the updated source.',
+    };
+  }
+  const addonHash = info.buildHash?.trim().toLowerCase() || undefined;
+  const hostHash = input.taskHostBuildHash?.trim().toLowerCase() || undefined;
+  if (addonHash && hostHash && addonHash !== hostHash) {
+    return {
+      id: 'riffet-process',
+      label: 'riffet-process',
+      status: 'warn',
+      detail: `${parts.join(', ')} (addon and task host build hash mismatch: ${addonHash.slice(0, 12)} vs ${hostHash.slice(0, 12)})`,
+      fix: 'Reinstall Riffet or run pnpm build:process so the native addon and riffet-task are built from the same source.',
+    };
+  }
+  return {
+    id: 'riffet-process',
+    label: 'riffet-process',
+    status: 'ok',
+    detail: parts.join(', '),
+  };
+}
+
+function wslChecks(): DoctorCheck[] {
+  if (!inWsl()) return [];
+  const distro = process.env.WSL_DISTRO_NAME || 'Linux';
+  // The browser launcher and npm update run bare commands, without Agent install-directory fallbacks.
+  const checks: DoctorCheck[] = [resolveCliExecutable({ command: 'rundll32.exe' }).source === 'path'
+    ? { id: 'wsl', label: 'WSL', status: 'ok', detail: distro }
+    : { id: 'wsl', label: 'WSL', status: 'warn', detail: `${distro} · Windows browser launcher not found`,
+        fix: 'Run `riffet start` and open the address printed by `riffet url` in Windows.' }];
+  const npm = resolveCliExecutable({ command: 'npm' });
+  if (npm.source === 'path' && onWindowsDrive(npm.executable)) {
+    checks.push({ id: 'wsl:npm', label: 'npm', status: 'warn', detail: `${npm.executable} · on a Windows drive`,
+      fix: 'Use Linux Node.js and npm in this distribution before running `riffet update`.' });
+  }
+  return checks;
 }
 
 export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Storage' | 'Plugins'; checks: DoctorCheck[] }
@@ -204,21 +548,37 @@ export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Stora
  * The rows of every enabled integration, grouped. An Agent that a plugin provides (Cursor) reports with the
  * Agents, where the core's own CLIs are listed; any other plugin's rows come last.
  */
-export async function doctorChecks(input: { stateDir: string; host: string; port: string; settings: SettingsService; machine: MachineReport; daemon?: { host: string; port: number } }): Promise<DoctorSection[]> {
-  const tmux: DoctorCheck = input.machine.tmux
-    ? { id: 'tmux', label: 'tmux', status: 'ok', detail: 'available' }
-    : { id: 'tmux', label: 'tmux', status: 'fail', detail: input.machine.warnings.find(warning => warning.includes('too old')) ?? `not found or could not be started; agent sessions and terminals need tmux ${TMUX_MIN_VERSION} or newer`, fix: 'Install or upgrade it with `brew install tmux` (macOS) or `sudo apt install tmux` (Debian/Ubuntu; 22.04 and newer have 3.2a or later).' };
+export async function doctorChecks(input: { stateDir: string; host: string; port: string; settings: SettingsService; machine: DoctorMachineReport; daemon?: { host: string; port: number } }): Promise<DoctorSection[]> {
   const { agents, others } = await pluginChecks(input.stateDir, input.settings);
   const core = await backendChecks(input.settings);
+  const processInfo = processBinaryInfo();
+  const processReady = processInfo.nativeAvailable && (await probe(process.pid)).kind === 'found';
+  const taskHostVersion = processInfo.taskHostInstalled ? probeTaskHostVersion() : undefined;
+  const processCheck = runtimeProcessCheck({
+    processReady,
+    info: processInfo,
+    ...(taskHostVersion?.buildHash ? { taskHostBuildHash: taskHostVersion.buildHash } : {}),
+  });
+  const terminalChecks = runtimeTerminalChecks({
+    machine: input.machine,
+  });
+  const indexCheck = runtimeIndexCheck({ info: await probeIndex({ fresh: true }) });
+  const processTable = await snapshot();
+  const [daemonChecks, taskHostChecks] = processTable
+    ? await Promise.all([
+        muxDaemonsCheck(input.stateDir, input.machine, processTable),
+        taskHostsCheck(input.stateDir, processTable),
+      ])
+    : [[], []];
   const installed = [...agents, ...core, ...others].some(check => check.installed);
-  const strip = (checks: Array<DoctorCheck & { installed?: boolean }>) => checks.map(({ installed: _installed, ...check }) => check);
+  const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), tmux] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, indexCheck, ...terminalChecks, ...daemonChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
-      ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: 'Install and sign in to at least one of the CLIs above.' }],
+      ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: inWsl() ? 'Install and sign in to an Agent CLI inside this WSL distribution.' : 'Install and sign in to at least one of the CLIs above.' }],
     ]) },
-    { title: 'Server' as const, checks: [await portCheck(input.host, input.port, input.daemon), await stateDirCheck(input.stateDir), crashHistoryCheck(input.stateDir), officeCheck()] },
+    { title: 'Server' as const, checks: [await portCheck(input.host, input.port, input.daemon), await stateDirCheck(input.stateDir), crashHistoryCheck(input.stateDir)] },
     { title: 'Storage' as const, checks: await storageChecks(input.stateDir) },
     { title: 'Plugins' as const, checks: strip(others) },
   ].filter(section => section.checks.length);
@@ -238,29 +598,49 @@ const SIGNAL_NOUNS: Partial<Record<CompatSignalKind, [string, string]>> = {
   'screen-drift': ['screen read that disagreed with the transcript', 'screen reads that disagreed with the transcript'],
   'conservative-hold': ['action left to the terminal', 'actions left to the terminal'],
   'delivery-uncertain': ['message whose delivery could not be confirmed', 'messages whose delivery could not be confirmed'],
+  'surface-unknown': ['operation blocked by an unknown terminal surface', 'operations blocked by an unknown terminal surface'],
+  'reconfigure-blocked': ['blocked settings change', 'blocked settings changes'],
+  'receipt-orphan': ['unmatched input receipt', 'unmatched input receipts'],
 };
 
 /** Signs, counted by the server (`compat-signals.ts`), that a CLI version behaves differently from the one Riffet was verified on. */
-function compatSignalChecks(stateDir: string): DoctorCheck[] {
-  const byBackend = new Map<string, { counts: Map<CompatSignalKind, number>; versions: Set<string> }>();
+export function compatSignalChecks(stateDir: string): DoctorCheck[] {
+  const byBackend = new Map<string, Map<string | undefined, Map<CompatSignalKind, number>>>();
   for (const row of readCompatSignals(stateDir)) {
     if (!SIGNAL_NOUNS[row.kind]) continue;
-    const entry = byBackend.get(row.backendId) ?? { counts: new Map(), versions: new Set() };
-    entry.counts.set(row.kind, (entry.counts.get(row.kind) ?? 0) + row.count);
-    if (row.cliVersion) entry.versions.add(row.cliVersion);
-    byBackend.set(row.backendId, entry);
+    const versions = byBackend.get(row.backendId) ?? new Map();
+    const counts = versions.get(row.cliVersion) ?? new Map();
+    counts.set(row.kind, (counts.get(row.kind) ?? 0) + row.count);
+    versions.set(row.cliVersion, counts);
+    byBackend.set(row.backendId, versions);
   }
-  return [...byBackend].map(([backendId, { counts, versions }]) => {
-    const parts = [...counts].map(([kind, count]) => `${count} ${SIGNAL_NOUNS[kind]![count === 1 ? 0 : 1]}`);
-    const on = versions.size ? ` on ${[...versions].join(', ')}` : '';
+  const checks: DoctorCheck[] = [...byBackend].map(([backendId, versions]) => {
+    const parts = [...versions].map(([version, counts]) => {
+      const summary = [...counts].map(([kind, count]) => `${count} ${SIGNAL_NOUNS[kind]![count === 1 ? 0 : 1]}`).join(', ');
+      return `${summary} on ${version ?? 'an unknown CLI version'}`;
+    });
     return {
       id: `compat:${backendId}`,
       label: `${BACKENDS[backendId]?.label ?? backendId} compatibility`,
       status: 'warn' as const,
-      detail: `${parts.join('; ')} in the last ${SERVER_BUDGET.compatSignalDays} days${on}`,
+      detail: `Last ${SERVER_BUDGET.compatSignalDays} days. ${parts.join('. ')}`,
       fix: 'Update Riffet, or install the CLI version it was verified on (shown in the row above).',
     };
   });
+  const ids = readSurfaceDriftSamples(stateDir).map(({ sample }) => sample.id.slice(0, 12));
+  const groups = summarizeSurfaceDriftSamples(stateDir);
+  const noun = ids.length === 1 ? 'sample' : 'samples';
+  const summary = groups.map(group => {
+    const tag = [group.reason, group.stage].filter(Boolean).join('/') || 'unknown';
+    return `${group.backendId}${group.cliVersion ? ` ${group.cliVersion}` : ''} ${tag} ×${group.count}`;
+  }).join(', ');
+  checks.push({
+    id: 'surface-drift',
+    label: 'Terminal surface drift',
+    status: ids.length ? 'warn' : 'ok',
+    detail: `${ids.length} local structural ${noun} in the last ${SERVER_BUDGET.compatSignalDays} days${ids.length ? ` (${ids.join(', ')}) — ${summary}` : ''}`,
+  });
+  return checks;
 }
 
 /** Recent uncaught server crashes (`diagnostics/crash-*.json`) so silent exits show up in `riffet doctor`. */
@@ -281,13 +661,5 @@ function crashHistoryCheck(stateDir: string): DoctorCheck {
     detail: `${crashes.length} server crash${crashes.length === 1 ? '' : 'es'} in the last 24h; latest ${formatCrashSummary(latest)} (${latest.at})${guardNote}`,
     fix: latest.file ? `Inspect ${latest.file} and \`riffet logs\`.` : 'Run `riffet logs` to inspect the crash stack.',
   };
-}
-
-/** Optional: office documents keep their layout in previews only with LibreOffice (`previews/office-convert.ts`). */
-function officeCheck(): DoctorCheck {
-  const executable = officeConverter();
-  return executable
-    ? { id: 'libreoffice', label: 'LibreOffice', status: 'ok', detail: `office previews keep their layout (${executable})` }
-    : { id: 'libreoffice', label: 'LibreOffice', status: 'ok', detail: 'not installed (optional); office previews show their text, and .doc and .ppt files are downloads', fix: 'Install LibreOffice and restart Riffet for laid-out office previews, or set RIFFET_SOFFICE to its soffice.' };
 }
 

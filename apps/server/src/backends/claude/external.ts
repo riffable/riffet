@@ -1,9 +1,19 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { snapshot } from '../../process/index.js';
 import type { ExternalSessionEntry, ExternalHolder, ExternalSessionScan } from '../types.js';
-import { processAlive, processStarts, sameStart } from '../shared/process-identity.js';
+import { formatStart, processAlive, processStarts, sameStart } from '../shared/process-identity.js';
 import { captureTranscriptFile, transcriptChunks, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { stripPastedContent, stripPastedSpans } from './rows.js';
+
+export type ClaudePaneProcessProvider = () => Promise<{ panes: Array<{ terminalId: string; pid: number }> }>;
+
+export interface ClaudeHolderOptions {
+  /** Lists root PIDs of live `riffet-mux` terminals managed by this service. */
+  paneProcesses?: ClaudePaneProcessProvider;
+  /** Bypass the 1 s holder cache (primarily for tests). */
+  fresh?: boolean;
+}
 
 /** Bytes read from each end of a transcript: the first prompt lives in the head, renames and the branch in the tail. */
 const EDGE_BYTES = 256 * 1024;
@@ -15,8 +25,6 @@ const DATE_START = /^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4
 const HOLDER_TTL_MS = 1000;
 const MAX_CACHED_FILES = 5000;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** Riffet's private tmux names its sessions `cw-<20 hex>` (terminal/service.ts `terminalName`). */
-const RIFFET_TMUX_SESSION = /^cw-[0-9a-f]{20}:/;
 
 type Source = ExternalSessionEntry['source'];
 type Parsed = Omit<ExternalSessionEntry, 'updatedAt' | 'live'>;
@@ -134,11 +142,15 @@ async function listFiles(configDir: string, signal: AbortSignal): Promise<string
   return files;
 }
 
-export async function scanClaudeSessions(configDir: string, options: ExternalSessionScan): Promise<ExternalSessionEntry[]> {
+export async function scanClaudeSessions(
+  configDir: string,
+  options: ExternalSessionScan,
+  holderOptions?: ClaudeHolderOptions,
+): Promise<ExternalSessionEntry[]> {
   const { signal } = options;
   signal.throwIfAborted();
   const files = await listFiles(configDir, signal);
-  const holders = await claudeHolders(configDir);
+  const holders = await claudeHolders(configDir, holderOptions);
   const found: ExternalSessionEntry[] = [];
   let handled = 0;
   for (const file of files) {
@@ -166,7 +178,7 @@ export async function scanClaudeSessions(configDir: string, options: ExternalSes
   return found.slice(0, Math.max(0, options.limit));
 }
 
-async function readHolders(configDir: string): Promise<Map<string, ExternalHolder>> {
+async function readHolders(configDir: string, options?: ClaudeHolderOptions): Promise<Map<string, ExternalHolder>> {
   const holders = new Map<string, ExternalHolder>();
   const directory = join(configDir, 'sessions');
   let names: string[];
@@ -180,15 +192,41 @@ async function readHolders(configDir: string): Promise<Map<string, ExternalHolde
       return { pid, sessionId, record };
     } catch { return undefined; /* a half-written or foreign file */ }
   }))).filter(row => row !== undefined);
+  if (!rows.length) return holders;
+
+  const paneRoots = options?.paneProcesses
+    ? (await options.paneProcesses().catch(() => ({ panes: [] }))).panes
+        .map(pane => pane.pid)
+        .filter(pid => Number.isSafeInteger(pid) && pid > 0)
+    : [];
+
+  const needsTreeLookup = paneRoots.length > 0 && rows.length > 0;
+
   // A file left by a CLI that crashed names a pid a later process may have taken; its start time tells them apart.
-  const starts = await processStarts(rows.map(row => row.pid));
+  const table = needsTreeLookup ? await snapshot() : undefined;
+  const ownedPids = new Set<number>();
+  if (table?.complete) {
+    for (const root of paneRoots) if (table.rows.has(root)) ownedPids.add(root);
+    for (const pid of ownedPids) {
+      for (const child of table.children.get(pid) ?? []) ownedPids.add(child);
+    }
+  }
+  const starts = table ? undefined : await processStarts(rows.map(row => row.pid));
+
   for (const { pid, sessionId, record } of rows) {
     const recorded = text(record.procStart);
-    // Without `ps` the file is believed: a live holder missed would let a second writer launch.
-    if (starts && recorded && DATE_START.test(recorded) && !sameStart(starts.get(pid), recorded)) continue;
+    // Only a confirmed mismatch can invalidate a live holder's claim to single-writer ownership.
+    const current = table?.rows.get(pid);
+    const start = current ? formatStart(current.startSec) : starts?.get(pid);
+    if (start && recorded && DATE_START.test(recorded) && !sameStart(start, recorded)) continue;
     const status = record.status === 'idle' || record.status === 'busy' ? record.status : undefined;
-    const tmux = text(record.tmux);
-    const holder: ExternalHolder = { pid, ...(status ? { status } : {}), ...(tmux && RIFFET_TMUX_SESSION.test(tmux) ? { ours: true } : {}) };
+    // Owned by this service if the PID belongs to any managed `riffet-mux` terminal process tree verified against `procStart`.
+    const ownedByTree = ownedPids.has(pid);
+    const holder: ExternalHolder = {
+      pid,
+      ...(status ? { status } : {}),
+      ...(ownedByTree ? { ours: true } : {}),
+    };
     // A stale file of a recycled session id loses to the one that is busy.
     const existing = holders.get(sessionId);
     if (!existing || (holder.status === 'busy' && existing.status !== 'busy')) holders.set(sessionId, holder);
@@ -197,10 +235,11 @@ async function readHolders(configDir: string): Promise<Map<string, ExternalHolde
 }
 
 /** Live Claude processes of a config directory by conversation, read at most once a second. */
-export function claudeHolders(configDir: string): Promise<Map<string, ExternalHolder>> {
+export function claudeHolders(configDir: string, options?: ClaudeHolderOptions): Promise<Map<string, ExternalHolder>> {
+  if (options?.fresh) return readHolders(configDir, options);
   const cached = holderReads.get(configDir);
   if (cached && Date.now() - cached.at < HOLDER_TTL_MS) return cached.read;
-  const read = readHolders(configDir);
+  const read = readHolders(configDir, options);
   holderReads.set(configDir, { at: Date.now(), read });
   return read;
 }

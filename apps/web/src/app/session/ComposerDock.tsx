@@ -11,6 +11,7 @@ import { attachmentPath } from '@/lib/api';
 import { formatTokens } from '@/lib/stats-format';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { Collapse } from '@/components/ui/collapse';
+import { steerFellBack } from './delivery';
 import { useHeld } from './sessionLayout';
 
 /**
@@ -104,7 +105,7 @@ export function GoalDock({ goal }: { goal: SessionGoal }) {
   const { t } = useLingui();
   const blocked = goal.status === 'blocked';
   return (
-    <div className={cn('flex flex-col gap-0.5 rounded-2xl px-3 py-2', dockSurface)}>
+    <div className={cn('flex flex-col gap-0.5 rounded-floating px-3 py-2', dockSurface)}>
       <div className="flex items-center gap-2">
         <IconTarget aria-hidden className={cn('size-4 shrink-0', blocked ? 'text-warning' : 'text-fg-3')} />
         <span className="text-xs font-medium text-fg">{t`目标`}</span>
@@ -139,7 +140,7 @@ export function TodoDock({ entries, running }: { entries: Record<string, unknown
 
   if (!todos.length) return null;
   return (
-    <section className={cn(dockSurface, 'rounded-2xl px-3 py-1.5 max-md:rounded-3xl max-md:shadow-soft')} aria-label={t`待办`}>
+    <section className={cn(dockSurface, 'rounded-floating px-3 py-1.5 max-md:shadow-soft')} aria-label={t`待办`}>
       <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className="flex h-11 w-full items-center gap-2 text-left md:h-8">
         <IconListTodo className="size-4 shrink-0 text-fg-3" />
         <span className="shrink-0 text-sm font-medium text-fg">{t`待办`}</span>
@@ -184,10 +185,13 @@ function useLeavingRows(runs: Run[]): { run: Run; leaving: boolean }[] {
   return rows;
 }
 
-export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfirmed, pending, onSendNow, onSteer, steerDisabled, onEdit, onRemove, inboxActions, steerUnlisted, sendUnlisted }: {
+export function QueueDock({ runs, running, offline, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendNow, onSteer, steerDisabled, onEdit, onRemove, inboxActions, steerUnlisted, sendUnlisted }: {
   runs: Run[];
   running: boolean;
   offline?: boolean;
+  waitingForConfig?: boolean;
+  /** The run named by the blockage; null means no queued run is held by it. */
+  configWaitRunId?: string | null;
   /** An earlier message whose delivery is unconfirmed holds the queue; it is settled on that message. */
   unconfirmed?: boolean;
   /** Scroll to that message, where it is checked. */
@@ -226,8 +230,8 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
     const attachments = run.native?.input.attachmentIds.slice(0, 3) ?? [];
     const listed = inboxActions?.get(run.id);
     // A listed action is the server's decision, so the local phase guess does not disable it.
-    const steerOn = offersQueueAction(listed, 'steer', steerUnlisted ?? Boolean(onSteer));
-    const sendOn = offersQueueAction(listed, 'send_now', sendUnlisted ?? Boolean(onSendNow));
+    const steerOn = !waitingForConfig && offersQueueAction(listed, 'steer', steerUnlisted ?? Boolean(onSteer));
+    const sendOn = !waitingForConfig && offersQueueAction(listed, 'send_now', sendUnlisted ?? Boolean(onSendNow));
     const serverSteer = Boolean(listed?.includes('steer'));
     const serverSend = Boolean(listed?.includes('send_now'));
     const steerLocked = blocked || Boolean(steerDisabled) || (serverSteer ? false : !running);
@@ -235,15 +239,19 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
     const steerPrimary = steerOn && !steerDisabled;
     const hasMore = Boolean(onEdit || onRemove || (steerPrimary ? sendOn : steerOn));
     return (
-      <div className="flex min-h-11 min-w-0 shrink-0 items-center gap-1 rounded-md px-1.5 py-1 md:min-h-9 md:gap-2">
+      <div className="flex min-h-11 min-w-0 shrink-0 items-center gap-1 rounded-control px-1.5 py-1 md:min-h-9 md:gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {showLead && <IconMessagesSquare className="size-3.5 shrink-0 text-fg-4" />}
           {attachments.length > 0 && <span className="flex min-w-0 max-w-[35%] items-center gap-1 overflow-hidden md:max-w-none md:gap-2">
             {attachments.map((id) => (
-              <img key={id} src={attachmentPath(id, run.sessionId)} alt="" className="size-6 min-w-0 rounded-sm border border-line object-cover" />
+              <img key={id} src={attachmentPath(id, run.sessionId)} alt="" className="size-6 min-w-0 rounded-small border border-line object-cover" />
             ))}
           </span>}
-          <span className="min-w-0 flex-1 text-sm text-fg-2 max-md:line-clamp-2 max-md:break-words md:truncate">{run.prompt}</span>
+          <div className="min-w-0 flex-1">
+            <span className="block text-sm text-fg-2 max-md:line-clamp-2 max-md:break-words md:truncate">{run.prompt}</span>
+            {waitingForConfig && (configWaitRunId === undefined || configWaitRunId === run.id) && <span className="block text-xs text-fg-3"><Trans>新设置生效后发送</Trans></span>}
+            {steerFellBack(run) && <span role="status" className="block text-2xs text-fg-3"><Trans>已排队，本轮后发送</Trans></span>}
+          </div>
         </div>
         {(steerOn || sendOn || onEdit || onRemove) && <span className="flex shrink-0 items-center justify-end">
           {mobile ? <>
@@ -269,11 +277,13 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
     );
   };
   return (
-    <section ref={section} className={cn(dockSurface, 'rounded-t-2xl px-2 py-1.5 max-md:rounded-t-3xl max-md:border-b-0')} aria-label={t`排队消息`}>
+    <section ref={section} className={cn(dockSurface, 'rounded-t-floating px-2 py-1.5 max-md:border-b-0')} aria-label={t`排队消息`}>
       <Collapse open={expandable}>
         <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className={cn('flex h-11 w-full items-center gap-2 px-1 text-left md:h-8', !expandable && queueExit)}>
           <IconMessagesSquare className="size-3.5 shrink-0 text-fg-4" />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg"><Trans>{count ?? runs.length} 条排队消息</Trans></span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg"><Trans>{count ?? runs.length} 条排队消息</Trans>
+            {waitingForConfig && configWaitRunId !== null && expandable && !open && <span className="block text-xs font-normal text-fg-3"><Trans>新设置生效后发送</Trans></span>}
+          </span>
           <IconChevronDown className={cn('size-3.5 shrink-0 text-fg-4 transition-transform duration-[var(--duration-base)] ease-[var(--ease-standard)]', open && 'rotate-180')} />
         </button>
       </Collapse>
@@ -288,7 +298,7 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
 }
 
 /** Everything rendered above the composer card, in dock order: the goal, the todos, then the queue. */
-export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
+export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, blockageNotice, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
   /** The session's side column lists the goal and todos whenever it is on screen, so these stand down then. */
   planInAside?: boolean;
   goal?: SessionGoal;
@@ -296,6 +306,10 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
   runs?: Run[];
   running: boolean;
   offline?: boolean;
+  blockageNotice?: ReactNode;
+  waitingForConfig?: boolean;
+  /** The run named by the blockage; null means no queued run is held by it. */
+  configWaitRunId?: string | null;
   unconfirmed?: boolean;
   onRevealUnconfirmed?: () => void;
   pending?: (runId: string) => boolean;
@@ -329,12 +343,15 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
   const queueRef = useCallback((element: HTMLDivElement | null) => onQueueShown?.(Boolean(element)), [onQueueShown]);
   // Each card carries the space below it, so the space leaves with the card instead of after it.
   return (
+    <>
+    {blockageNotice && <div className="pb-1.5">{blockageNotice}</div>}
     <div className="flex max-h-[min(calc(var(--app-height,100dvh)*0.22),180px)] flex-col overflow-y-auto md:max-h-none md:overflow-visible">
       {plans && <div className="empty:hidden [&>*]:mb-1.5">{plans}</div>}
       <Collapse open={Boolean(showGoal)}>{heldGoal && <div className="pb-1.5"><GoalDock goal={heldGoal} /></div>}</Collapse>
       <Collapse open={Boolean(showTodos)}>{heldTodos && <div className="pb-1.5"><TodoDock entries={heldTodos} running={running} /></div>}</Collapse>
       <Collapse open={Boolean(followUps)}>{heldFollowUps && <div className="pb-1.5">{heldFollowUps}</div>}</Collapse>
-      <Collapse open={queue.length > 0}>{heldQueue && <div ref={queueRef} className={cn(!queue.length && queueExit)} inert={!queue.length}><QueueDock runs={queue.length ? queue : heldQueue} running={running} offline={offline} unconfirmed={unconfirmed} onRevealUnconfirmed={onRevealUnconfirmed} pending={pending} onSendNow={onSendQueuedNow} onSteer={onSteerQueued} steerDisabled={steerDisabled} onEdit={onEditQueued} onRemove={onRemoveQueued} inboxActions={inboxActions} steerUnlisted={steerUnlisted} sendUnlisted={sendUnlisted} /></div>}</Collapse>
+      <Collapse open={queue.length > 0}>{heldQueue && <div ref={queueRef} className={cn(!queue.length && queueExit)} inert={!queue.length}><QueueDock runs={queue.length ? queue : heldQueue} running={running} offline={offline} waitingForConfig={waitingForConfig} configWaitRunId={configWaitRunId} unconfirmed={unconfirmed} onRevealUnconfirmed={onRevealUnconfirmed} pending={pending} onSendNow={waitingForConfig ? undefined : onSendQueuedNow} onSteer={waitingForConfig ? undefined : onSteerQueued} steerDisabled={steerDisabled} onEdit={onEditQueued} onRemove={onRemoveQueued} inboxActions={inboxActions} steerUnlisted={steerUnlisted} sendUnlisted={sendUnlisted} /></div>}</Collapse>
     </div>
+    </>
   );
 });

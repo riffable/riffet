@@ -73,8 +73,8 @@ export function EditorTabs({ tabs, active, preview, dirty, messages: m, onSelect
             className={cn(
               'group/tab relative flex max-w-60 shrink-0 cursor-default select-none items-center gap-1.5 pl-3 pr-1.5 text-sm outline-none transition-colors',
               'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus',
-              'after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:transition-colors',
-              selected ? 'text-fg after:bg-fg' : 'text-fg-3 after:bg-transparent hover:bg-hover hover:text-fg',
+              'ui-underline-tab after:bg-fg',
+              selected ? 'text-fg' : 'text-fg-3 hover:bg-hover hover:text-fg',
             )}
           >
             {diff ? <Compare className="size-4 shrink-0 text-fg-3" /> : ui.FileIcon && <ui.FileIcon name={name} className="size-4 shrink-0" />}

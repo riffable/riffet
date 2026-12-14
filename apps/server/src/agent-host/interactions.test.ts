@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { surfaceFrameFromString } from '@riffet/plugin-api/kit';
 import type { NativeInteraction, NativeInteractionResponse, Session } from '../../../../packages/contracts/src/index.js';
 import type { TerminalInteractionControl, TerminalService } from '../terminal/service.js';
 import { NativeInteractions } from './interactions.js';
@@ -435,5 +436,36 @@ describe('NativeInteractions Cursor question execution', () => {
       .rejects.toMatchObject({ code: 'NATIVE_INTERACTION_STALE' });
     expect(h.calls).toEqual([]);
     expect(h.interactions.isResponding('terminal-1')).toBe(false);
+  });
+
+  it('prefers atomic surfaceFrame and fails closed when tmux copy mode owns the pane', async () => {
+    const raw = question(1);
+    const keys = vi.fn(async () => undefined);
+    let paneInMode = false;
+    const frameOf = () => surfaceFrameFromString(raw, {
+      styleAvailable: false, terminalId: 'terminal-1', epoch: 1, paneInMode,
+    });
+    const control: TerminalInteractionControl = {
+      screen: vi.fn(async () => raw),
+      surfaceFrame: vi.fn(async () => frameOf()),
+      keys,
+      paste: vi.fn(async () => undefined),
+    };
+    const terminal = {
+      get: async () => ({ id: 'terminal-1', epoch: 1, state: 'running' }),
+      screen: vi.fn(async () => raw),
+      surfaceFrame: vi.fn(async () => frameOf()),
+      withInteraction: async <T>(_id: string, task: (c: TerminalInteractionControl) => Promise<T>) => task(control),
+    } as unknown as TerminalService;
+    const interactions = new NativeInteractions(terminal);
+    const shown = await interactions.current(session);
+    expect(shown).not.toBeNull();
+    expect(terminal.surfaceFrame).toHaveBeenCalled();
+    expect(terminal.screen).not.toHaveBeenCalled();
+
+    paneInMode = true;
+    await expect(interactions.respond(session, response(shown!, 'copy-mode-blocked', { selectedIds: ['option-0'] })))
+      .rejects.toMatchObject({ code: 'NATIVE_INTERACTION_STALE' });
+    expect(keys).not.toHaveBeenCalled();
   });
 });

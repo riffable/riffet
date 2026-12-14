@@ -5,8 +5,9 @@ import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { Spinner, StatusDot, spinnerRef } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { cn } from '@/lib/utils';
+import { MemberAvatar } from '../team/MemberAvatar';
 import { useLists } from '../state/stores';
 import type { WorkItemLive } from './model';
 
@@ -15,16 +16,16 @@ export function useStatusLabel(): (status: WorkItemStatus) => string {
   return (status) => ({
     todo: t({ message: '待办', context: 'work-item-status' }),
     doing: t({ message: '进行中', context: 'work-item-status' }),
-    watching: t({ message: '观测中', context: 'work-item-status' }),
+    watching: t({ message: '暂缓', context: 'work-item-status' }),
     review: t({ message: '待验收', context: 'work-item-status' }),
     done: t({ message: '完成', context: 'work-item-status' }),
-    cancelled: t({ message: '无需关注', context: 'work-item-status' }),
+    cancelled: t({ message: '已取消', context: 'work-item-status' }),
   })[status];
 }
 
 /**
  * A ring that fills as the work advances, each status in its own colour: blue while an agent works,
- * neutral ink while watching, amber while the owner is to review, green once done, grey slash once dismissed.
+ * neutral ink while on hold, amber while the owner is to review, green once done, grey slash once cancelled.
  */
 export const STATUS_TONE: Record<WorkItemStatus, string> = {
   todo: 'var(--fg-4)',
@@ -105,14 +106,17 @@ export function LiveMark({ live, words = true, className }: { live: WorkItemLive
   );
 }
 
-/** Who works on it: the agent's mark, or the owner's avatar. */
+/** Who works on it: the agent's mark, a member's avatar, or the owner's. */
 export function AssigneeMark({ assignee, size = 14 }: { assignee: WorkItemAssignee; size?: number }) {
   const label = useAssigneeLabel()(assignee);
   const owner = useLists((state) => state.owner);
+  const member = useLists((state) => assignee.kind === 'member' ? state.teamMembers.find((entry) => entry.id === assignee.memberId) : undefined);
   return (
     <Tip label={label}>
       <span role="img" aria-label={label} className="inline-flex shrink-0">
-        {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} /> : <AgentLogo backend={assignee.backendId} size={size} style={agentMarkStyle(assignee.backendId)} />}
+        {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} />
+          : assignee.kind === 'member' ? <MemberAvatar member={member ?? { id: assignee.memberId, name: label }} size={size} />
+          : <AgentLogo backend={assignee.backendId} size={size} />}
       </span>
     </Tip>
   );
@@ -121,7 +125,11 @@ export function AssigneeMark({ assignee, size = 14 }: { assignee: WorkItemAssign
 export function useAssigneeLabel(): (assignee: WorkItemAssignee) => string {
   const { t } = useLingui();
   const label = useBackendLabel();
-  return (assignee) => assignee.kind === 'owner' ? t({ message: '我', context: 'work-item-assignee' }) : label(assignee.backendId);
+  const members = useLists((state) => state.teamMembers);
+  return (assignee) => assignee.kind === 'owner' ? t({ message: '我', context: 'work-item-assignee' })
+    // An archived member is not in the list; its id means nothing to the reader.
+    : assignee.kind === 'member' ? members.find((member) => member.id === assignee.memberId)?.name ?? t({ message: '成员', context: 'work-item-assignee' })
+    : label(assignee.backendId);
 }
 
 export const WorkItemNumber = ({ number, className }: { number: number; className?: string }) =>

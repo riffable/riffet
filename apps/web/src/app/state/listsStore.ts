@@ -1,6 +1,6 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { SYNC_BUDGET, type AgentMember, type ClientAccess, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkItemSummary } from '@contracts';
+import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkItemSummary } from '@contracts';
 import { apiFor, etagRevision, isUnreachable, listsStreamUrl, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
 import { entryListCache, type ListCache } from '@/lib/list-cache';
 import { emitPluginData } from '@/lib/plugin-data-events';
@@ -40,6 +40,7 @@ export interface ListsState {
   sessionDelete: boolean;
   /** The server saves, creates, moves and deletes project files (`file-write-v1`). */
   fileWrites: boolean;
+  diagrams?: DiagramAvailability;
   projects: ProjectRecord[];
   sessions: Session[];
   terminals: TerminalInfo[];
@@ -110,6 +111,14 @@ export function createListsStore(deps: ListsDeps) {
   let revision = 0;
   /** An in-flight delta only belongs to the list revision it started from. */
   let bootstrapGeneration = 0;
+  let diagramUpdates = 0;
+  const acceptDiagrams = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    const next = (value as { diagrams?: DiagramAvailability }).diagrams;
+    if (typeof next?.revision !== 'string' || !Array.isArray(next.languages)) return;
+    diagramUpdates += 1;
+    if (next.revision !== store.get().diagrams?.revision) store.set({ diagrams: next });
+  };
   /** Timestamp of the latest confirmed server response; captured into `savedAt` when transitioning offline. */
   let lastConfirmedAt = cached?.savedAt ?? 0;
   let negotiatedProtocol = cached?.bootstrap.protocol;
@@ -117,6 +126,12 @@ export function createListsStore(deps: ListsDeps) {
   let projectsGeneration = 0;
   /** Terminals' own write generation: a terminal read is stale only across a terminal write, not any write. */
   let terminalsGeneration = 0;
+  /**
+   * Shells being closed: gone from the lists at once, while the server is still stopping them. A list
+   * read or a late update in that window would otherwise bring them back. Each leaves when its close settles.
+   */
+  const closingTerminals = new Set<string>();
+  const notClosing = (item: TerminalInfo) => item.state !== 'exited' && !closingTerminals.has(item.id);
   /** The project revision the held projects were read at, when known. */
   let projectsVersion: number | undefined;
   let pendingBootstrap: { result: Promise<Bootstrap>; supersededBy?: Promise<Bootstrap> } | undefined;
@@ -222,6 +237,7 @@ export function createListsStore(deps: ListsDeps) {
       const requestedRevision = deps.settings.bootstrapRevision();
       const requestedWorkItemsTicket = deps.workItems?.ticket() ?? 0;
       const requestedProjectsGeneration = ++projectsGeneration;
+      const requestedDiagramUpdate = diagramUpdates;
       const sessionsAtRequest = store.get().sessions;
       revision += 1;
       const pending: NonNullable<typeof pendingBootstrap> = { result: api.bootstrap().then((data) => {
@@ -241,7 +257,7 @@ export function createListsStore(deps: ListsDeps) {
         const receivedSessions = data.sessions.filter((item) => !isSessionDeleted(item.id)).map(withShownTitle);
         const sessions = reconcileById(current.sessions, mergeBootstrapSessions(sessionsAtRequest, current.sessions, receivedSessions));
         if (applyProjects) { projectsGeneration += 1; projectsVersion = data.revisions?.projects; }
-        const terminals = reconcileById(current.terminals, data.terminals.filter(item => item.state !== 'exited'));
+        const terminals = reconcileById(current.terminals, data.terminals.filter(notClosing));
         const next = { ...data, sessions, terminals, settings, ...(linked ? { owner: undefined, workItemSummaries: undefined, teamMembers: undefined } : {}) };
         listCache.save(next);
         // The baseline a later delta's state changes are told against.
@@ -252,6 +268,7 @@ export function createListsStore(deps: ListsDeps) {
           projectlessTasks: data.protocol?.features.includes('projectless-tasks') ?? false,
           sessionReferences: data.protocol?.features.includes('session-references-v1') ?? false,
           sessionDelete: data.protocol?.features.includes('session-delete-v1') ?? false,
+          ...(requestedDiagramUpdate === diagramUpdates ? { diagrams: data.diagrams } : {}),
           fileWrites: data.protocol?.features.includes('file-write-v1') ?? false,
           projects: applyProjects ? reconcileById(current.projects, data.projects) : current.projects,
           sessions,
@@ -398,6 +415,7 @@ export function createListsStore(deps: ListsDeps) {
       });
     },
     upsertTerminal(updated: TerminalInfo) {
+      if (closingTerminals.has(updated.id)) return;
       terminalsGeneration += 1;
       mutate((current) => {
         const previous = current.terminals.find((item) => item.id === updated.id);
@@ -405,6 +423,20 @@ export function createListsStore(deps: ListsDeps) {
         if (previous && sameRecord(previous, updated)) return current;
         return { terminals: previous ? current.terminals.map((item) => item.id === updated.id ? updated : item) : [...current.terminals, updated] };
       });
+    },
+    /**
+     * Takes [id] out of the lists while the server stops it; false when it is already being closed.
+     * `settleTerminalClose` ends the wait, putting [restore] back when stopping failed.
+     */
+    beginTerminalClose(id: string): boolean {
+      if (closingTerminals.has(id)) return false;
+      closingTerminals.add(id);
+      actions.removeTerminal(id);
+      return true;
+    },
+    settleTerminalClose(id: string, restore?: TerminalInfo) {
+      closingTerminals.delete(id);
+      if (restore) actions.upsertTerminal(restore);
     },
     removeTerminal(id: string) {
       terminalsGeneration += 1;
@@ -419,7 +451,7 @@ export function createListsStore(deps: ListsDeps) {
     },
     /** A native session's terminal, once the session reports it, unless the lists already hold it or a newer one. */
     adoptTerminal(found: TerminalInfo, sessionId: string) {
-      if (found.state === 'exited') return;
+      if (!notClosing(found)) return;
       terminalsGeneration += 1;
       mutate((current) => {
         if (current.sessions.find((item) => item.id === sessionId)?.terminalId !== found.id) return current;
@@ -579,7 +611,7 @@ export function createListsStore(deps: ListsDeps) {
             if (startedAt !== terminalsGeneration) { terminalsAgain = true; return; }
             etags.terminals = answer.etag;
             const current = store.get();
-            const terminals = reconcileById(current.terminals, answer.data.filter(item => item.state !== 'exited'));
+            const terminals = reconcileById(current.terminals, answer.data.filter(notClosing));
             if (terminals !== current.terminals) { store.set({ terminals }); saveSoon(); }
           })
           .catch(onReadError)
@@ -625,6 +657,7 @@ export function createListsStore(deps: ListsDeps) {
         let terminalsRevision: number | undefined;
         try {
           const parsed: unknown = data ? JSON.parse(data) : undefined;
+          acceptDiagrams(parsed);
           if (parsed && typeof (parsed as { revision?: unknown }).revision === 'number') pushedRevision = (parsed as { revision: number }).revision;
           if (parsed && typeof (parsed as { marks?: unknown }).marks === 'number') marksRevision = (parsed as { marks: number }).marks;
           if (parsed && typeof (parsed as { favorites?: unknown }).favorites === 'number') favoritesRevision = (parsed as { favorites: number }).favorites;
@@ -716,9 +749,13 @@ export function createListsStore(deps: ListsDeps) {
           }
         } catch { /* ignore malformed push */ }
       };
-      // A linked server's stream says only that its lists moved; everything else on it belongs to that server's own workbench.
-      const events: Record<string, (event: Event) => void> = linked ? { changed } : {
-        changed, task, owner, team: refreshTeam, integrations: announcePlugins, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, servers: announceServers, security: announceSecurity,
+      const integrations = (event: Event) => {
+        try { acceptDiagrams(JSON.parse((event as MessageEvent<string>).data)); } catch { /* legacy payload */ }
+        if (!linked) announcePlugins();
+      };
+      // Linked objects use that server's lists and diagram engines.
+      const events: Record<string, (event: Event) => void> = linked ? { changed, integrations } : {
+        changed, task, owner, team: refreshTeam, integrations, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, servers: announceServers, security: announceSecurity,
       };
       const retry = (probeNow: boolean, expectedGeneration: number) => {
         if (expectedGeneration !== streamGeneration) return;

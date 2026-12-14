@@ -1,26 +1,28 @@
-import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, NativeTurnTarget } from '@contracts';
 import {
+  canonicalPathSync,
   isCliMissing,
   parseVersion,
   redactSensitiveText,
   resolveCliExecutable,
   runProcess,
+  samePath,
   scanSkillRoots,
   stripTerminalSequences,
+  verifyTerminalInputRelease,
   versionAtLeast,
 } from '@riffet/plugin-api/kit';
 import {
-  AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentModelQuery,
-  type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
+  AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentDispatchHold, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost,
+  type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
-import { emptyComposer, sameInput } from './composer.js';
-import { agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
+import { readyComposer, sameInput } from './composer.js';
+import { agyAppearanceTone, agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
 import { streamAgyDiscussion } from './discussion.js';
 import { AntigravityExternalSessions } from './external.js';
-import { queueConfiguration } from './config-queue.js';
+import { applyPendingRestart, queueConfiguration } from './config-queue.js';
 import { interrupt, runtimeAction } from './control.js';
 import { interactionOf } from './interactions.js';
 import { attach } from './lifecycle.js';
@@ -29,7 +31,7 @@ import { capabilities, extensionLayout } from './metadata.js';
 import { listModels } from './models.js';
 import { AGY_PROTOCOL_VERSION, AGY_STEER_MIN_VERSION, AGY_TESTED_VERSION, agyConversationId, agyRecord, composerInput, type AgyRecord } from './protocol.js';
 import { interaction, respond } from './respond.js';
-import { detach, idle, loadContext, nativeStatus, sessionRoot, waiting, type Hub } from './runtime.js';
+import { detach, idle, loadContext, nativeStatus, owned, sessionRoot, waiting, type Hub } from './runtime.js';
 import { send } from './send.js';
 import { claimAgySteer, steer, steerReceipts } from './steer.js';
 import { AgySteerHookServer } from './steer-hooks.js';
@@ -70,6 +72,7 @@ export class AntigravityBackend implements AgentBackend {
     cachesModels: true,
     terminalName: 'Antigravity',
     consumesProtocols: ['google-generative-ai'] as const,
+    profileSettings: { apiProtocols: ['google-generative-ai'] as const, managedConfigDir: true },
   };
   readonly launchEnv = {
     managed: ['GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL', 'AGY_CLI_DISABLE_AUTO_UPDATE'],
@@ -104,7 +107,7 @@ export class AntigravityBackend implements AgentBackend {
 
   constructor(options: { stateDir: string }) {
     this.hub = {
-      stateDir: options.stateDir,
+      stateDir: canonicalPathSync(options.stateDir),
       closed: false,
       runtimes: new Map(),
       attaching: new Map(),
@@ -150,7 +153,7 @@ export class AntigravityBackend implements AgentBackend {
   }
 
   continuationKey(profile: AgentProfile): string {
-    return resolve(parseAgyProfile(profile.config).sourceDir);
+    return canonicalPathSync(parseAgyProfile(profile.config).sourceDir);
   }
 
   async available(_host: AgentHost, profile: AgentProfile) {
@@ -211,6 +214,41 @@ export class AntigravityBackend implements AgentBackend {
     return this.runtimes.get(id)?.status ?? { phase: pending ? 'starting' : 'offline', connection: { state: 'disconnected' } };
   }
 
+  dispatchHold(_host: AgentHost, context: AgentContext): AgentDispatchHold {
+    const session = context.session;
+    const runtime = this.runtimes.get(session.id);
+    if (!runtime || runtime.stopped || runtime.status.phase === 'offline') return undefined;
+    const { phase, interaction, requiredAction, connection } = runtime.status;
+    const configPending = session.configPending && session.configRevision !== runtime.launch.configRevision;
+    if (phase === 'attention' || interaction || requiredAction || (configPending && runtime.configBlocked === 'draft')) {
+      return 'attention';
+    }
+    if (phase === 'busy' || phase === 'starting' || runtime.cancelling || configPending || runtime.appearancePending || runtime.applying) {
+      return 'turn_running';
+    }
+    return phase === 'idle' && connection?.state === 'connected' ? null : undefined;
+  }
+
+  configWait(_host: AgentHost, context: AgentContext) {
+    const session = context.session;
+    if (!session.configPending) return undefined;
+    const runtime = this.runtimes.get(session.id);
+    if (runtime?.applying) return { cause: 'applying', needsTerminal: false };
+    if (!runtime || runtime.stopped || runtime.status.phase === 'offline') {
+      return session.terminalId ? { cause: 'next_launch', needsTerminal: false } : undefined;
+    }
+    const { phase, interaction, requiredAction, activity } = runtime.status;
+    if (phase === 'starting') return { cause: 'starting', needsTerminal: false };
+    if (runtime.configBlocked === 'draft') return { cause: 'composer_draft', needsTerminal: true };
+    if (interaction || requiredAction?.reason === 'setup') {
+      return { cause: 'interaction', needsTerminal: requiredAction?.target === 'terminal' };
+    }
+    if (runtime.terminalBlocked || requiredAction?.reason === 'terminal') return { cause: 'surface_unknown', needsTerminal: true };
+    if (phase === 'busy' || runtime.cancelling) return { cause: 'foreground_busy', needsTerminal: false };
+    if (activity?.background) return { cause: 'live_background_work', needsTerminal: false };
+    return { cause: 'applying', needsTerminal: false };
+  }
+
   async start(host: AgentHost): Promise<void> {
     const targets = host.view.sessions().filter(session => session.terminalId && !session.archivedAt);
     const BATCH_SIZE = 4;
@@ -248,6 +286,18 @@ export class AntigravityBackend implements AgentBackend {
     return patch;
   }
 
+  async relaunchForAppearance(host: AgentHost, context: AgentContext): Promise<void> {
+    const runtime = await attach(this.hub, host, context);
+    if (!runtime || runtime.stopped) return;
+    const wantedTone = agyAppearanceTone(context.session.terminalAppearance);
+    if (!wantedTone || wantedTone === runtime.launch.appearanceTone) {
+      runtime.appearancePending = false;
+      return;
+    }
+    runtime.appearancePending = true;
+    await applyPendingRestart(this.hub, runtime);
+  }
+
   runtimeAction(host: AgentHost, context: AgentContext, request: { action: string; revision: string }): Promise<void> {
     return runtimeAction(this.hub, host, context, request);
   }
@@ -256,7 +306,7 @@ export class AntigravityBackend implements AgentBackend {
     this.runtimes.get(id)?.steerInputs?.reject('当前任务正在停止，引导尚未发送');
   }
 
-  interrupt(host: AgentHost, context: AgentContext, options: AgentStopOptions = {}) {
+  interrupt(host: AgentHost, context: AgentContext, options: AgentStopOptions = {}): Promise<AgentInterruptOutcome> {
     return interrupt(this.hub, host, context, options);
   }
 
@@ -318,14 +368,14 @@ export class AntigravityBackend implements AgentBackend {
   }
 
   canReleaseInput(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean> {
-    return this.checkInputRelease(host, context, run, false);
+    return this.verifyRelease(host, context, run, false);
   }
 
   canReleaseAfterLaterTurn(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean> {
-    return this.checkInputRelease(host, context, run, true);
+    return this.verifyRelease(host, context, run, true);
   }
 
-  private async checkInputRelease(
+  private async verifyRelease(
     host: AgentHost,
     context: AgentContext,
     run: AgentRunRef,
@@ -359,13 +409,10 @@ export class AntigravityBackend implements AgentBackend {
       const session = host.view.session(sessionId);
       if (!session || session.archivedAt || !session.terminalId || session.terminalId !== runtime.launch.terminalId) return false;
 
-      const [boundRoot, launchRoot] = await Promise.all([
-        realpath(boundary.root).catch(() => boundary.root),
-        realpath(runtime.launch.geminiDir).catch(() => runtime.launch.geminiDir),
-      ]);
-      if (boundRoot !== launchRoot) return false;
+      if (!(await samePath(boundary.root, runtime.launch.geminiDir))) return false;
       if (boundary.id && boundary.id !== session.nativeSessionId) return false;
       if (run.nativeSessionId && run.nativeSessionId !== session.nativeSessionId) return false;
+      if (!session.nativeSessionId && typeof boundary.nonce === 'string' && boundary.nonce !== runtime.launch.nonce) return false;
 
       if (
         runtime.status.phase !== 'idle' ||
@@ -416,39 +463,44 @@ export class AntigravityBackend implements AgentBackend {
         if (requireLaterTurn || snap) return false;
       }
 
-      const terminal = await host.terminals.get(session.terminalId);
-      if (!terminal || terminal.state === 'exited' || terminal.epoch !== runtime.launch.epoch || (requireLaterTurn && terminal.ownerId)) {
-        return false;
-      }
-      const screen = await host.terminals.screen(session.terminalId, { fresh: true });
-      if (!screen || !emptyComposer(screen)) return false;
-      if (host.dialogs.isResponding?.(session.terminalId)) return false;
-      if (await host.dialogs.current?.(sessionId)) return false;
-
-      // Re-verify terminal epoch, session binding, and idle state after screen capture.
-      const latestTerminal = await host.terminals.get(session.terminalId);
-      if (
-        !latestTerminal ||
-        latestTerminal.state === 'exited' ||
-        latestTerminal.epoch !== terminal.epoch ||
-        (requireLaterTurn && latestTerminal.ownerId)
-      ) {
-        return false;
-      }
-      const latestSession = host.view.session(sessionId);
-      const latestStatus = await nativeStatus(runtime);
-      return Boolean(
-        latestSession &&
-          !latestSession.archivedAt &&
-          latestSession.terminalId === session.terminalId &&
-          latestSession.nativeSessionId === session.nativeSessionId &&
-          !runtime.stopped &&
-          !runtime.conflict &&
-          runtime.status.phase === 'idle' &&
-          !runtime.status.activeTurn &&
-          !runtime.status.interaction &&
-          idle(runtime, latestStatus),
-      );
+      // Opening and closing the terminal drawer bumps epoch, so verify current binding and live process ownership instead.
+      const terminalId = session.terminalId;
+      return await verifyTerminalInputRelease({
+        terminals: host.terminals,
+        terminalId,
+        requireUnowned: requireLaterTurn,
+        matchesTerminal: () => {
+          const view = host.view.terminal?.(terminalId);
+          return (!view?.sessionId || view.sessionId === session.id)
+            && (!view?.projectId || view.projectId === session.projectId);
+        },
+        verify: async terminal => {
+          await owned(runtime);
+          const { reading } = await runtime.surface.read({ expectedEpoch: terminal.epoch });
+          if (!readyComposer(reading)) return false;
+          if (host.dialogs.isResponding?.(terminalId)) return false;
+          if (await host.dialogs.current?.(sessionId)) return false;
+          // Re-verify live process ownership before confirming terminal epoch and session binding.
+          await owned(runtime);
+          return true;
+        },
+        postVerify: async () => {
+          const latestSession = host.view.session(sessionId);
+          const latestStatus = await nativeStatus(runtime);
+          return Boolean(
+            latestSession &&
+              !latestSession.archivedAt &&
+              latestSession.terminalId === terminalId &&
+              latestSession.nativeSessionId === session.nativeSessionId &&
+              !runtime.stopped &&
+              !runtime.conflict &&
+              runtime.status.phase === 'idle' &&
+              !runtime.status.activeTurn &&
+              !runtime.status.interaction &&
+              idle(runtime, latestStatus),
+          );
+        },
+      });
     } catch {
       return false;
     }

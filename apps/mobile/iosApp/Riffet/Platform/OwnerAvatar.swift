@@ -1,5 +1,6 @@
 import ImageIO
 import SwiftUI
+import OSLog
 import UniformTypeIdentifiers
 import RiffetKit
 
@@ -62,6 +63,8 @@ enum OwnerAvatarError: LocalizedError {
 }
 
 /// The owner's avatar: the picture, else the name's first character, else a person glyph, on a neutral disc.
+private let ownerAvatarLog = Logger(subsystem: "io.github.riffable.iphone", category: "avatar")
+
 struct OwnerAvatarView: View {
     let workbench: Workbench
     let owner: OwnerInfo?
@@ -73,13 +76,17 @@ struct OwnerAvatarView: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(palette.bgMuted)
-            if let monogram = owner?.monogram {
-                Text(monogram).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(palette.fg2)
+            // The fallback only while there is no picture: a picture with a clear ground would show the letter through it.
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
             } else {
-                Image(systemName: "person.fill").font(.system(size: size * 0.46)).foregroundStyle(palette.fg2)
+                Circle().fill(palette.bgMuted)
+                if let monogram = owner?.monogram {
+                    Text(monogram).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(palette.fg2)
+                } else {
+                    Image(systemName: "person.fill").font(.system(size: size * 0.46)).foregroundStyle(palette.fg2)
+                }
             }
-            if let image { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
@@ -87,9 +94,16 @@ struct OwnerAvatarView: View {
         .task(id: url ?? workbench.ownerAvatarURL) {
             guard let url = url ?? workbench.ownerAvatarURL else { image = nil; return }
             if let cached = OwnerAvatarCache.shared.object(forKey: url.absoluteString as NSString) { image = cached; return }
-            guard let data = try? await workbench.resources.data(for: url),
-                  // Decoded here, at display size: `UIImage(data:)` defers the full-size decode to the first draw on the main thread.
-                  let decoded = await Task.detached(priority: .userInitiated, operation: { ConversationImageDecoder.decode(data, maximumPixelSize: 300) }).value else { return }
+            let data: Data
+            do { data = try await workbench.resources.data(for: url) } catch {
+                if !Task.isCancelled { ownerAvatarLog.error("avatar load failed: \(error.localizedDescription, privacy: .public)") }
+                return
+            }
+            // Decoded here, at display size: `UIImage(data:)` defers the full-size decode to the first draw on the main thread.
+            guard let decoded = await Task.detached(priority: .userInitiated, operation: { ConversationImageDecoder.decode(data, maximumPixelSize: 300) }).value else {
+                ownerAvatarLog.error("avatar decode failed: \(data.count) bytes")
+                return
+            }
             OwnerAvatarCache.shared.setObject(decoded, forKey: url.absoluteString as NSString)
             withAnimation(RiffetMotion.release) { image = decoded }
         }

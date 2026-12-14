@@ -12,7 +12,7 @@ import { readDraft, writeDraft } from './session/composerDraft';
 import { joinQuotes, splitQuotes } from './session/quotes';
 import { NO_PAGE } from './state/navStore';
 import { useStores } from './state/stores';
-import type { CustomPanelChrome } from './WorkbenchPanels';
+import type { PanelChrome } from './panels/PanelChrome';
 
 const NEW_SESSION_DRAFT = 'riffet.draft.new:home';
 
@@ -121,7 +121,7 @@ export function useModelChatHome({ recentModel, auxiliaryChat, taskTarget, creat
 export type ModelChatHome = ReturnType<typeof useModelChatHome>;
 
 /** The quick-chat composer's parameters and context, in the side panel's slot. */
-export function ModelChatHomeInspector({ home, slot, chrome, models }: { home: ModelChatHome; slot: HTMLDivElement; chrome: CustomPanelChrome | undefined; models: ModelInfo[] }) {
+export function ModelChatHomeInspector({ home, slot, chrome, models }: { home: ModelChatHome; slot: HTMLDivElement; chrome: PanelChrome | undefined; models: ModelInfo[] }) {
   return createPortal(
     <ModelChatInspector
       hideWire

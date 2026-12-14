@@ -1,0 +1,30 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Sonnet 4.6 · API Usage Billing
+ ▝▝   ▝▝   /tmp/workspace
+
+
+❯ MOCK_BACKGROUND
+
+  Ran 1 shell command
+
+⏺ The background shell is ready.
+
+✻ Sautéed for 2s · done 2:30 AM · 1 shell still running
+
+
+
+
+
+
+
+
+
+
+
+
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tra…
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage

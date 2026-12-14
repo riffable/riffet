@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { memo, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconChevronDown, IconMaximize, IconMic, IconMinimize, IconPaperclip } from '@/components/icons';
 import { REMOTE_SPEECH_RECOGNIZER } from '@contracts';
@@ -8,6 +8,7 @@ import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import type { PromptContextReference } from '@/lib/api';
+import { serverOfObject } from '@/lib/server-routing';
 import { usePlugins } from '@/lib/plugins';
 import { isTextField, keepsComposerFocus, pressTarget } from '@/lib/tap-focus';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
@@ -77,10 +78,18 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const [scheduledAt, setScheduledAt] = useState<Date | null>(null);
   const [dragging, setDragging] = useState(false);
   const [attachmentsExpanded, setAttachmentsExpanded] = useState(false);
+  const isMobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   useEffect(() => {
     setMobileSettingsOpen(false);
   }, [projectId, fileMentions, sessionMentions]);
+  useEffect(() => {
+    if (props.pickerRequest && isMobile) setMobileSettingsOpen(true);
+  }, [props.pickerRequest, isMobile]);
+  const settingsDismissRevision = props.settingsDismissRevision;
+  useEffect(() => {
+    if (settingsDismissRevision !== undefined) setMobileSettingsOpen(false);
+  }, [settingsDismissRevision]);
   const [viewportHeight, setViewportHeight] = useState(() => typeof window === 'undefined' ? 0 : window.visualViewport?.height ?? window.innerHeight);
   /**
    * Fullscreen editing (§4). The state only decides layout and the draft's cap — the card, the draft
@@ -95,6 +104,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const fullscreenOffered = props.onFullscreenChange !== undefined;
   const fullscreenRequested = props.fullscreen ?? fullscreenOpen;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** The textarea as state too, for the mention layer, which measures it only once it is attached (`ComposerMentionLayer`). */
+  const [textareaElement, setTextareaElement] = useState<HTMLTextAreaElement | null>(null);
+  const attachTextarea = useCallback((element: HTMLTextAreaElement | null) => { textareaRef.current = element; setTextareaElement(element); }, []);
   const transcriptWheelRef = useRef(props.onTranscriptWheel);
   transcriptWheelRef.current = props.onTranscriptWheel;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -103,7 +115,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const draftGenerationRef = useRef(0);
   const referencesRef = useRef(references);
   const referencesRevisionRef = useRef(0);
-  const isMobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const coarsePointer = useMediaQuery('(pointer: coarse)');
   /*
    * Fullscreen is a desktop affordance: the card already spans a phone's screen, and lifting it out
@@ -139,6 +150,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     attachments,
     attachmentsRef,
     pendingUploads,
+    progressForUpload,
     pendingUploadsRef,
     attachmentKeysRef,
     reselectUploadKeyRef,
@@ -152,6 +164,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     resetForDraft,
   } = useComposerUploads({
     projectId,
+    serverId: props.serverId ?? serverOfObject(props.serverObjectId ?? projectId),
+    inlineOnly: props.inlineAttachmentsOnly,
     initialAttachments: () => readDraft(storageKey).attachments,
     initialPendingUploads: () => readDraft(storageKey).pendingUploads ?? [],
     disabled: serverActionDisabled,
@@ -197,11 +211,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     browsingName,
     searching,
     showSearching,
-    files,
     agentCandidates,
-    agentRows,
-    sessionFiles,
-    projectRows,
+    mentionGroups,
+    mentionRows,
     slashGroups,
     slashItems,
     invokedSlashRanges,
@@ -235,6 +247,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     referenceProjects: props.referenceProjects,
     recipientSessionId: props.recipientSessionId,
     referencesRef,
+    allowUnknownCommand: props.allowUnknownCommand,
     onSlashMenuOpen: props.onSlashMenuOpen,
     updateText,
     updateReferences,
@@ -278,7 +291,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     setScheduledAt,
     textareaRef,
     restoreDraft: props.restoreDraft,
+    onRestoreDraftConsumed: props.onRestoreDraftConsumed,
     quote: props.quote,
+    onQuoteConsumed: props.onQuoteConsumed,
     onDraftChange: props.onDraftChange,
     onOpenReferenceSession: props.onOpenReferenceSession,
     onError,
@@ -514,10 +529,12 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     attachmentsAllowed: props.attachmentsAllowed,
     projectId,
     storageKey,
-    ingestFiles,
+    ingestFiles: railHandlers.onDropFiles,
   });
 
   const { submitting, submit } = useComposerSubmit({
+    inlineAttachmentsOnly: props.inlineAttachmentsOnly,
+    commands: props.commands,
     storageKey,
     serverActionDisabled,
     submitDisabled: props.submitDisabled,
@@ -573,9 +590,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const toolsInMenu = !isMobile && Boolean(props.toolsPicker);
   // Hidden parts leave the row; on a phone the permission stays in the settings sheet, its only home there.
   const usage = shows('composerContext') ? props.usage : undefined;
-  const toolbar = isMobile || shows('composerPermission') ? props.toolbar : undefined;
+  const toolbar = isMobile || props.pickerRequest?.picker === 'permissions' || shows('composerPermission') ? props.toolbar : undefined;
   const hasMobileSettings = Boolean(toolbar || props.toolsPicker || props.onModelChange || props.startPickers || props.endPickers || usage);
-  const showStop = Boolean(props.onStop && (props.stopping || (running || props.backgroundCount) && !text.trim()));
+  const showStop = Boolean(props.onStop && (props.stopping || props.stopWhileSubmitting || (running || props.backgroundCount) && !text.trim()));
   // Inline mentions (`@member`, `@Agent`, `@file`, `@session`) live inside the text, not as top chips.
   const inlineReferenceMask = visibleReferences.map((item) => (isInlineReference(text, item, visibleReferences) ? '1' : '0')).join('');
   const chipReferenceCount = visibleReferences.filter((_item, index) => inlineReferenceMask[index] !== '1').length;
@@ -583,7 +600,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const attachedSummary = [
     referenceCount ? t`${referenceCount} 个引用` : '',
     attachments.length ? t`${attachments.length} 个附件` : '',
-    uploading ? t`上传中` : '',
+    pendingUploads.some(item => item.error) ? t`上传失败` : uploading ? t`上传中` : '',
   ].filter(Boolean).join(' · ');
   /*
    * A button that also picks the agent (a new session) opens the row: the agent is the first choice,
@@ -596,7 +613,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const effectiveStopDisabled = Boolean(props.stopDisabled || serverOffline);
   const modelLeadsRow = !isMobile && Boolean(props.modelLeading);
   const renderModelPicker = () => (!isMobile && props.modelTrigger) ? props.modelTrigger : props.onModelChange ? (
-    <ModelPicker paramsInTrigger align={isMobile || modelLeadsRow ? 'start' : 'end'} models={props.models ?? []} value={props.model} params={props.modelParams} onChange={props.onModelChange} onParamChange={props.onModelParamChange} disabled={disabled || effectivePickersDisabled} loading={props.modelsLoading} error={props.modelsError} onRetry={props.onRetryModels} side={hero && !fullscreen ? 'bottom' : 'top'} inlineParams={isMobile} loadUsage={props.loadModelUsage} refreshCatalog={props.refreshCatalog} usageScopeKey={props.usageScopeKey} providers={props.providers} activeProviderId={props.activeProviderId} onPreviewProvider={props.onPreviewModelProvider} onSelectProvider={props.onSelectModelProvider} onOpenChange={props.onModelPickerOpenChange} leading={props.modelLeading} sourceLabel={props.modelSourceLabel} />
+    <ModelPicker paramsInTrigger align={isMobile || modelLeadsRow ? 'start' : 'end'} models={props.models ?? []} value={props.model} params={props.modelParams} onChange={props.onModelChange} onParamChange={props.onModelParamChange} disabled={disabled || effectivePickersDisabled} loading={props.modelsLoading} error={props.modelsError} onRetry={props.onRetryModels} side={hero && !fullscreen ? 'bottom' : 'top'} inlineParams={isMobile} usageTarget={props.modelUsageTarget} refreshCatalog={props.refreshCatalog} providers={props.providers} activeProviderId={props.activeProviderId} onPreviewProvider={props.onPreviewModelProvider} onSelectProvider={props.onSelectModelProvider} onOpenChange={props.onModelPickerOpenChange} leading={props.modelLeading} sourceLabel={props.modelSourceLabel} />
   ) : null;
   const hasDesktopModelPicker = Boolean(props.modelTrigger || props.onModelChange);
   const fullscreenToggle = !isMobile && fullscreenOffered && shows('composerFullscreen') && (text.trim() || fullscreen) ? (
@@ -608,7 +625,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         aria-pressed={fullscreen}
         disabled={disabled}
         onClick={() => setFullscreen(!fullscreen)}
-        className="grid size-7 shrink-0 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
+        className="grid size-7 shrink-0 place-items-center rounded-control text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
       >
         {fullscreen ? <IconMinimize className="size-4" /> : <IconMaximize className="size-4" />}
       </button>
@@ -628,6 +645,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       quotes={quotes}
       onOpenReferenceSession={props.onOpenReferenceSession ? openReferenceSession : undefined}
       pending={pendingUploads}
+      progressForUpload={progressForUpload}
       onRetryUpload={retryUpload}
       onRemoveUpload={removeUpload}
       disabled={disabled}
@@ -665,10 +683,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       setHighlight={setHighlight}
       choose={choose}
       browseInto={browseInto}
-      files={files}
-      agentRows={agentRows}
-      sessionFiles={sessionFiles}
-      projectRows={projectRows}
+      mentionGroups={mentionGroups}
       references={references}
       referenceSessions={props.referenceSessions}
     />
@@ -712,10 +727,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             // soft shadow lands *inside* the card as a dark band under the seam — worst on the phone's
             // bordered cards and in dark, where that shadow is black at 70%. Raised, only the card's
             // hairline and the dock's top half of the shadow survive: one stack, one shadow.
-            'relative flex bg-elevated transition-[border-color,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)]',
-            'max-md:rounded-3xl max-md:border max-md:border-line-strong max-md:shadow-soft max-md:focus-within:border-fg-4/55 max-md:focus-within:shadow-focus',
-            'md:rounded-2xl md:shadow-composer md:focus-within:shadow-composer-focus',
-            props.embedded && 'rounded-xl! border border-line bg-subtle shadow-none! focus-within:border-fg-4/55 focus-within:shadow-none!',
+            'relative flex rounded-floating bg-elevated transition-[border-color,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)]',
+            'max-md:border max-md:border-line-strong max-md:shadow-soft max-md:focus-within:border-fg-4/55 max-md:focus-within:shadow-focus',
+            'md:shadow-composer md:focus-within:shadow-composer-focus',
+            props.embedded && 'rounded-card! border border-line bg-subtle shadow-none! focus-within:border-fg-4/55 focus-within:shadow-none!',
             compact ? 'flex-row items-center' : 'flex-col',
             fullscreen && 'min-h-0 flex-1 rounded-none! border-0! bg-transparent shadow-none!',
             props.dockAttached && 'rounded-t-none! border-t-0!',
@@ -733,14 +748,15 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               moves the inline mention highlight layer in lockstep instead of stranding it at top: 0. */}
           <div className={cn('relative flex flex-col', compact && 'min-w-0 flex-1', fullscreen && 'min-h-0 flex-1', voice && draftEmpty && 'hidden')}>
             {fullscreen && triggerMenu}
-            <ComposerMentionLayer textareaRef={textareaRef} text={text} references={visibleReferences} slashRanges={invokedSlashRanges} source={props.agentMentions} openIndex={mentionMenu} onOpenIndex={setMentionMenu} onChangeReference={changeReference} />
+            <ComposerMentionLayer textarea={textareaElement} text={text} references={visibleReferences} slashRanges={invokedSlashRanges} source={props.agentMentions} openIndex={mentionMenu} onOpenIndex={setMentionMenu} onChangeReference={changeReference} />
             <textarea
-              ref={textareaRef}
+              ref={attachTextarea}
               rows={1}
               value={text}
               disabled={disabled}
               readOnly={dictating}
               data-composer-input
+              data-composer-variant={variant}
               aria-label={t`输入消息`}
               aria-describedby={draftAtRisk ? draftWarningId : undefined}
               role="combobox"
@@ -776,12 +792,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 browsing,
                 trigger,
                 browseInto,
-                projectRowsCount: projectRows.length,
+                projectHighlighted: trigger?.type === 'mention' && mentionRows[highlight]?.kind === 'project',
                 highlight,
                 setHighlight,
-                filesCount: files.length,
-                agentRowsCount: agentRows.length,
-                sessionFilesCount: sessionFiles.length,
                 menuLength,
                 choose,
                 agentMentions: props.agentMentions,
@@ -844,7 +857,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             {voiceInput && !touchVoice && !compact && <OfflineActionTip offline={server.entryOffline} reason={server.actionDisabledReason} side="top">
               <Tip label={t`语音输入`} disabled={server.entryOffline}>
                 <button type="button" aria-label={t`语音输入`} disabled={disabled || server.entryOffline} onClick={() => void dictation.start()}
-                  className={cn('grid size-11 shrink-0 place-items-center rounded-md text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', toggleEntrance)}>
+                  className={cn('grid size-11 shrink-0 place-items-center rounded-control text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', toggleEntrance)}>
                   <IconMic className="size-[18px]" />
                 </button>
               </Tip>
@@ -874,6 +887,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               pickersDisabled={effectivePickersDisabled}
               pickersBlockedReason={effectivePickersBlockedReason}
               modelsIssue={modelsIssue}
+              modelsWarning={props.modelsWarning}
               modelsLoading={props.modelsLoading}
               settingsSummary={settingsSummary}
               mobileSettingsPrefix={props.mobileSettingsPrefix}
@@ -911,6 +925,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 <ComposerActionButton
                   showStop={showStop}
                   stopping={props.stopping}
+                  stopStatusInDock={props.stopStatusInDock}
                   running={running}
                   effectiveStopDisabled={effectiveStopDisabled}
                   submitting={submitting}

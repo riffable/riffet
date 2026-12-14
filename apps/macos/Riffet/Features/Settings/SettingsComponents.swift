@@ -66,7 +66,7 @@ struct SettingsScopeFooter: View {
             Section {} footer: {
                 Text(text)
                     .font(RiffetFont.caption)
-                    .foregroundStyle(palette.fg4)
+                    .foregroundStyle(palette.fg3)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -94,15 +94,15 @@ struct SettingsSectionHeader: View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             HStack(spacing: Space.xs) {
                 Text(title)
-                    .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
-                    .foregroundStyle(palette.fg3)
+                    .font(RiffetFont.text(RiffetTextSize.sm, weight: .medium))
+                    .foregroundStyle(palette.fg)
                 Spacer(minLength: Space.sm)
                 if let scope, scope != paneScope { SettingsScopeBadge(scope: scope) }
             }
             if let detail {
                 Text(detail)
                     .font(RiffetFont.caption)
-                    .foregroundStyle(palette.fg4)
+                    .foregroundStyle(palette.fg3)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.trailing, Space.xs)
             }

@@ -1,6 +1,7 @@
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
-import { isAbsolute, resolve } from 'node:path'
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
@@ -53,17 +54,66 @@ function requiredString(value, label) {
   return value
 }
 
+const MAX_SYMLINK_HOPS = 40
+
+function isMissingPathError(error) {
+  const code = error && typeof error === 'object' ? error.code : undefined
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
 function canonicalCwd(value) {
   const cwd = requiredString(value, 'cwd')
   if (!isAbsolute(cwd)) throw new TypeError('cwd must be an absolute workspace path')
-  return resolve(cwd)
+  let current = resolve(cwd)
+  const tail = []
+  let hops = 0
+
+  while (true) {
+    try {
+      const resolved = realpathSync(current)
+      return tail.length ? join(resolved, ...tail.reverse()) : resolved
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        return tail.length ? join(current, ...tail.reverse()) : current
+      }
+    }
+
+    let linkTarget
+    try {
+      const info = lstatSync(current)
+      if (info.isSymbolicLink()) linkTarget = readlinkSync(current)
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        return tail.length ? join(current, ...tail.reverse()) : current
+      }
+    }
+
+    if (linkTarget !== undefined) {
+      hops += 1
+      if (hops > MAX_SYMLINK_HOPS) {
+        return tail.length ? join(current, ...tail.reverse()) : current
+      }
+      const parent = dirname(current)
+      let linkDir = parent
+      try { linkDir = realpathSync(parent) } catch { /* fall back to lexical parent */ }
+      current = resolve(linkDir, linkTarget)
+      continue
+    }
+
+    const parent = dirname(current)
+    if (parent === current) {
+      return tail.length ? join(current, ...tail.reverse()) : current
+    }
+    tail.push(basename(current))
+    current = parent
+  }
 }
 
 function assertEntryScope(entry, sessionId, cwd) {
   if (entry.workbenchSessionId !== requiredString(sessionId, 'sessionId')) {
     throw new Error('DeepSeek Harness session belongs to another workbench conversation')
   }
-  if (entry.cwd !== canonicalCwd(cwd)) {
+  if (canonicalCwd(entry.cwd) !== canonicalCwd(cwd)) {
     throw new Error('DeepSeek Harness session belongs to another workspace')
   }
 }
@@ -72,7 +122,7 @@ function assertPersistedScope(snapshot, nativeSessionId, cwd) {
   if (String(snapshot.session?.id ?? '') !== nativeSessionId) {
     throw new Error('DeepSeek Harness history id does not match the requested native session')
   }
-  if (typeof snapshot.session?.cwd !== 'string' || resolve(snapshot.session.cwd) !== canonicalCwd(cwd)) {
+  if (typeof snapshot.session?.cwd !== 'string' || !isAbsolute(snapshot.session.cwd) || canonicalCwd(snapshot.session.cwd) !== canonicalCwd(cwd)) {
     throw new Error('DeepSeek Harness session belongs to another or unknown workspace')
   }
 }
@@ -313,8 +363,19 @@ async function openSession(params) {
       const selected = durableSelection(persisted, fallback)
       const sessionId = SessionId(nativeSessionId)
       const agentOptions = selected
+      const stoppedCommands = new Set(Array.isArray(params.stoppedCommands) ? params.stoppedCommands : [])
       const handle = persisted
-        ? await runtimeContext.agents.resume({ resumeSessionId: sessionId, agentOptions })
+        ? await runtimeContext.agents.resume({
+          resumeSessionId: sessionId,
+          agentOptions,
+          ...(stoppedCommands.size ? { setup: (_ctx, agent) => {
+            // Resume starts driving the durable inbox as soon as the agent is published.
+            // Remove only workbench inputs whose own CLI was forcibly stopped.
+            for (const message of [...agent.inbox.nextTurn, ...agent.inbox.nextStep]) {
+              if (stoppedCommands.has(message.source?.rpcId)) agent.inbox.remove(message.id)
+            }
+          } } : {}),
+        })
         : await runtimeContext.agents.create({ sessionId, meta: { cwd: requiredString(params.cwd, 'cwd') }, agentOptions })
       const selection = { current: selected, assembled: undefined }
       installModelSelection(handle.agent.ctx, selection)

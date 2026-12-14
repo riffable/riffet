@@ -1,28 +1,28 @@
 import { AppError } from '../../errors.js';
-import type { NativeStopRequest, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
-import { claudeAgentRows, claudeBackgroundScreen, claudeComposer, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeDialogClosable, claudeFooterFocused, claudeTasksEntryFocused, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
+import { matchScrolledTailOffset, navigateSurface, readSurfaceNode, wipeOwnedComposer, type CellGrid, type SurfaceComposer,
+  type SurfaceNavigationOptions, type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import type { NativeStopRequest, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import {
+  CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, CLAUDE_SURFACE_PROFILE, claudeComposerClipped, claudeComposerHiddenRows, claudeStringFrame,
+} from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { waitFor } from '../shared/wait-for.js';
 import type { NativeBackendHost } from '../types.js';
 import { pause } from './launch.js';
-import { parseClaudeScreenDialog, parseClaudeScreenQuestion } from './screen-dialog.js';
+import type { ClaudeSurfaceReader } from './surface.js';
+import { CLAUDE_FORM_NAVIGATION_GRAPH, CLAUDE_FREE_TEXT_LABEL, CLAUDE_NAVIGATION_GRAPH, readClaudeQuestion, type ClaudeNavigationNode } from './surface-navigation.js';
 
 const MAX_WIPE_ROUNDS = 12;
 const INTERACTION_RETRY_MS = 4_000;
 
 /**
- * How long the composer is polled for the paste before Enter is pressed regardless. A multi-line
- * paste shows up as a placeholder within a few hundred milliseconds; single lines are immediate.
+ * A paste can take time to appear in the composer. Further checks run outside this initial lease.
  */
 const SUBMIT_VISIBLE_TIMEOUT_MS = 2_000;
 /** Poll spacing while waiting for the paste to appear. */
 const SUBMIT_POLL_MS = 60;
 /** How many tasks one stop works through the CLI's "Background" list. */
 const MAX_BACKGROUND_STOPS = 12;
-/** Footer key presses allowed beyond one per agent row: the background tasks entry, entering and leaving the list. */
-const MAX_FOOTER_STEPS = 4;
-/** How long the TUI is given to redraw after one footer key. */
-export const FOOTER_KEY_MS = 350;
 
 export interface PendingSend {
   commandId: string;
@@ -35,8 +35,6 @@ export interface PendingSend {
   command: boolean;
   promptId?: string;
   promptSeen: boolean;
-  /** The transcript row matched to this send; a second row never is. */
-  claimedRow?: string;
   /** The write fence is committed: any prompt the CLI submits from here on may be this one. */
   fenced: boolean;
   /** When Enter was last about to be pressed for it: from here the CLI may start the prompt at any moment. */
@@ -45,22 +43,111 @@ export interface PendingSend {
   stopRequested?: boolean;
   /** The CLI queued it (a `queue-operation` enqueue): it holds the text, and a prompt row follows when it takes it. */
   queued?: boolean;
-  /** A `/compact`: since 2.1.322 it writes no row until its boundary, so its manual PreCompact hook is the receipt. */
-  compact?: boolean;
-  /** That hook was heard after the fence: the CLI took the command, and the boundary rows confirm the run later. */
-  compactionStarted?: boolean;
-  /** Ends the receipt wait early; set while `awaitReceipt` is waiting. */
-  receiptWake?: () => void;
-  /** A stop preempts waiting for delivery; it does not assert that the CLI stopped. */
   interruptRequested?: boolean;
-  baselineUserIds: Set<string>;
-  resolveReceipt: (event: NativeWorkbenchEvent) => void;
-  rejectReceipt: (error: Error) => void;
-  receipt: Promise<NativeWorkbenchEvent>;
-  receiptSettled: boolean;
+  received?: boolean;
+}
+
+const PASTE_CHIP = new RegExp(`^${CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.source}$`);
+const IMAGE_CHIP = /\[Image #\d+\]/g;
+const ATTACHMENT_LINE = /^\s*\/[^\s/]+\/\S+\s*$/;
+
+const claudePasteText = (text: string) => text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
+
+/** Normalize a sent prompt to what Claude renders inside the composer (tabs expanded, trailing newlines stripped, leading `!` consumed by bash mode). */
+export function claudeExpectedDraft(text: string, frame?: TerminalSurfaceFrame, composer?: SurfaceComposer): string {
+  const normalized = claudePasteText(text);
+  if (!normalized.startsWith('!') || !frame) return normalized;
+  const box = composer ?? CLAUDE_SURFACE_PROFILE.locateComposer(frame.grid);
+  if (!box) return normalized;
+  const topLine = frame.grid.rowText(box.input.top) ?? '';
+  const scrolled = claudeComposerClipped(box) || claudeComposerHiddenRows(frame.grid.rowText(box.top) ?? '') > 0;
+  const bashMode = /^\s*!/.test(topLine) || (scrolled && !/^\s*[❯>]/.test(topLine));
+  return bashMode ? normalized.slice(1) : normalized;
+}
+
+export type PasteBlock = 'composer_missing' | 'composer_keyboard' | 'draft_empty' | 'draft_unchanged'
+  | 'draft_unreadable' | 'paste_chip_mismatch' | 'wrapped_draft_mismatch' | 'image_draft_mismatch';
+
+function inputEndColumn(grid: CellGrid, composer: SurfaceComposer, y: number): number {
+  const left = y === composer.input.top ? composer.input.left : (composer.continuationLeft ?? composer.input.left);
+  let end = composer.input.right;
+  while (end > left) {
+    const cell = grid.cell(end - 1, y);
+    if (cell?.continuation || cell?.char.trim()) break;
+    end--;
+  }
+  return end;
+}
+
+function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: string, expected: string): string | undefined {
+  const lines = shown.split('\n');
+  const { input, continuationLeft = input.left } = composer;
+  let offset = 0;
+  for (const [index, line] of lines.entries()) {
+    if (!expected.startsWith(line, offset)) return undefined;
+    offset += line.length;
+    if (index === lines.length - 1) break;
+    let afterSpaces = offset;
+    while (expected[afterSpaces] === ' ') afterSpaces++;
+    if (expected[afterSpaces] === '\n') {
+      offset = afterSpaces + 1;
+      continue;
+    }
+    const y = input.top + index;
+    const row = grid.row(y);
+    const nextLine = lines[index + 1]!;
+    if (row?.softWrapped === true && input.right === grid.cols && line.length > 0 && nextLine.length > 0) {
+      if (expected[offset] === ' ' && !expected.startsWith(nextLine, offset) && expected.startsWith(nextLine, offset + 1)) {
+        offset++;
+      }
+      continue;
+    }
+    const left = index === 0 ? input.left : continuationLeft;
+    const end = inputEndColumn(grid, composer, y);
+    // Ink leaves two columns beside editable text on 2.1.332. Retain the full-width
+    // layout when the row actually extends into that margin.
+    const wrapRight = end <= input.right - 2 ? input.right - 2 : input.right;
+    const room = wrapRight - end;
+    // A word can wrap before the edge only when a space separates it and it cannot fit in the room left.
+    if (expected[offset] === ' ') {
+      let wordEnd = continuationLeft;
+      while (wordEnd < input.right) {
+        const cell = grid.cell(wordEnd, y + 1);
+        if (!cell?.continuation && !cell?.char.trim()) break;
+        wordEnd++;
+      }
+      if (wordEnd === continuationLeft || wordEnd - continuationLeft + 1 <= room) return undefined;
+      offset++;
+    } else {
+      const next = grid.cell(continuationLeft, y + 1);
+      // A wide character moves to the next row when only one column remains.
+      if (end === left || !next?.char.trim() || next.width <= room) return undefined;
+    }
+  }
+  return expected.slice(0, offset);
+}
+
+function imageDraftMatches(shown: string, text: string): boolean {
+  const lines = text.split('\n');
+  if (!lines.some(line => ATTACHMENT_LINE.test(line))) return false;
+  // Ink can reflow the whitespace around an image chip. Keep the rest of the draft exact.
+  const rendered = lines.map(line => ATTACHMENT_LINE.test(line) ? '\0' : line).join('\n');
+  const collapseChipSpacing = (value: string) => value.replace(/[ \t\n]*\0[ \t\n]*/g, '\0');
+  return collapseChipSpacing(shown.replace(IMAGE_CHIP, '\0')) === collapseChipSpacing(rendered);
 }
 
 export interface ScreenAnswer { text: string; choice: number }
+
+type ClaudeWalkOptions = Omit<SurfaceNavigationOptions<ClaudeNavigationNode>, 'graph' | 'capture' | 'press' | 'version'>;
+type ClaudeWalkResult = SurfaceNavigationResult<ClaudeNavigationNode>;
+
+interface QuestionControl {
+  screen(): Promise<string | undefined>;
+  surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
+  keys(keys: string[]): Promise<void>;
+  paste(text: string, submit: boolean): Promise<void>;
+}
+
 
 export function checkSendInterrupt(pending: PendingSend): void {
   if (!pending.interruptRequested) return;
@@ -70,45 +157,39 @@ export function checkSendInterrupt(pending: PendingSend): void {
 export class ComposerDriver {
   constructor(private readonly deps: {
     terminal: NativeBackendHost['terminal'];
+    surfaceReader: ClaudeSurfaceReader;
     sessionId(): string;
     assertExpectedStop(stop: NativeStopRequest, terminalId: string, allowEnded?: boolean): Promise<void>;
+    /** The version of this bound CLI process, supplied by the runtime. */
+    cliVersion?(terminalId?: string): Promise<string | undefined>;
+    /** Recheck the stop target before sending the key for the focused task. */
+    fenceBackgroundStop?(terminal: TerminalInfo, label: string, expectedStop?: NativeStopRequest): Promise<void>;
   }) {}
 
-  /**
-   * Point the composer back at the main agent and give it the keyboard.
-   *
-   * Only the footer list's own navigation is used: Down walks from the composer
-   * over the background tasks entry into the list, whose first row is `main`; Enter there leaves the
-   * agent view; Up hands the keyboard back to the composer, since the footer would otherwise take the
-   * Enter that submits the paste. Esc in an agent view stops that agent while it runs, and Ctrl-C also
-   * interrupts the main turn, so neither is pressed. A screen that does not end up there is refused
-   * before anything is written.
-   */
-  async focusMainComposer(control: TerminalInteractionControl, screen: string): Promise<string> {
-    const refuse = () => new AppError('CLI_BUSY', 'Claude Code is showing a background agent and could not be switched back to the main agent', 409);
-    const press = async (key: string) => {
-      await control.keys([key]);
-      await pause(FOOTER_KEY_MS);
-      const next = await control.screen();
-      if (next === undefined) throw refuse();
-      return next;
-    };
-    const limit = claudeAgentRows(screen).length + MAX_FOOTER_STEPS;
-    if (claudeViewsSubagent(screen)) {
-      for (let step = 0; !claudeAgentRows(screen).some(row => row.name === 'main' && row.selected); step += 1) {
-        if (step >= limit) throw refuse();
-        // A list cursor below `main` climbs to it; from the composer or the tasks entry the list is further down.
-        screen = await press(claudeAgentRows(screen).some(row => row.selected) ? 'Up' : 'Down');
-      }
-      screen = await press('Enter');
-      if (claudeViewsSubagent(screen)) throw refuse();
-    }
-    for (let step = 0; claudeFooterFocused(screen); step += 1) {
-      if (step >= limit) throw refuse();
-      screen = await press('Up');
-    }
-    if (!claudeComposerVisible(screen)) throw refuse();
-    return screen;
+  private surfaceWatch(terminalId: string | undefined): ((listener: (frame: TerminalSurfaceFrame) => void) => () => void) | undefined {
+    if (!terminalId || !this.deps.terminal.watchSurface) return undefined;
+    if (this.deps.terminal.supportsSurfaceWatch && !this.deps.terminal.supportsSurfaceWatch(terminalId)) return undefined;
+    return listener => this.deps.surfaceReader.watch(terminalId, frame => listener(frame), {
+      mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true,
+    });
+  }
+
+  private async walk(terminal: TerminalInfo, control: TerminalInteractionControl, options: ClaudeWalkOptions): Promise<ClaudeWalkResult> {
+    return navigateSurface({ watch: this.surfaceWatch(terminal.id), ...options, graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(terminal.id),
+      capture: () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control), press: key => control.keys([key]) });
+  }
+
+  /** Give the main composer the keyboard before a send. */
+  async focusMainComposer(control: TerminalInteractionControl, terminal: TerminalInfo, frame: TerminalSurfaceFrame): Promise<TerminalSurfaceFrame> {
+    const result = await this.walk(terminal, control, {
+      target: { node: 'main' },
+      validate: (_state, current) => {
+        if (current.terminalId !== frame.terminalId || current.paneId !== frame.paneId || current.epoch !== frame.epoch
+          || current.streamId !== frame.streamId || current.frameId <= frame.frameId) throw new Error('Terminal binding changed');
+      },
+    });
+    if (result.status === 'reached') return result.frame;
+    throw new AppError('CLI_BUSY', 'Claude Code is showing a background agent and could not be switched back to the main agent. Check the terminal.', 409);
   }
 
   /**
@@ -122,110 +203,126 @@ export class ComposerDriver {
    * lines of their own; the text-only messages that did arrive were all single-line.
    *
    * So the paste is written without submitting, the screen is polled until the box holds it, and the
-   * Enter is pressed here. If the box never shows it, a version whose box was captured (`boxVerified`) had
-   * the paste taken by some other surface, where Enter would act instead, so none is pressed; on any other
-   * version the box may just be drawn differently, so Enter is pressed on the bound and `awaitReceipt`
-   * judges what happened.
+   * Enter is pressed here after the lease confirms the paste and the composer keyboard owner.
    */
-  async submitPaste(control: TerminalInteractionControl, text: string, before: string | undefined, boxVerified: boolean, pending: PendingSend, canSubmit: (screen: string) => boolean): Promise<boolean> {
-    let changed = false;
-    let stopped: unknown;
-    const shown = !text || await waitFor(async () => {
-      try { checkSendInterrupt(pending); } catch (error) { stopped = error; return true; }
-      const screen = await control.screen().catch(() => undefined);
-      if (screen === undefined) return undefined;
-      // "Changed *and* holds it": a composer that still shows what it showed before the paste — an
-      // earlier failed send's placeholder, a draft the reader left there — is not evidence that
-      // this write has been read yet, and pressing Enter mid-paste is what loses the press.
-      const box = claudeComposer(screen);
-      changed = box !== undefined && box !== before && claudeComposerText(screen) !== '';
-      return changed && claudeComposerHoldsPrompt(screen, text) ? true : undefined;
-    }, { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS });
-    if (stopped) throw stopped;
-    // A box that took something but does not read as the message (an image path the CLI turned into `[Image #1]`,
-    // the start of a message taller than the pane) has it all the same; only an unchanged box was passed by. On a
-    // verified version that is either a paste some other surface took, where Enter would act instead, or one the CLI
-    // is slow to draw (several image paths): no Enter yet, and `awaitReceipt` keeps reading the box.
-    if (!shown && !changed && boxVerified) {
-      console.warn('[claude] paste not shown within the window; handing over to the receipt wait', { sessionId: this.deps.sessionId(), windowMs: SUBMIT_VISIBLE_TIMEOUT_MS });
-      return false;
-    }
-    // A modal can take the keyboard after paste, even when it leaves the filled composer on screen.
-    const screen = await control.screen();
-    if (!screen?.trim() || !canSubmit(screen)) return false;
+  async submitPaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend,
+    canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean): Promise<boolean> {
+    const wake = this.deps.surfaceReader.createWake(terminal.id, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true });
+    return (await waitFor(async () => await this.submitVisiblePaste(control, terminal, pending, canSubmit)
+      || pending.received || pending.promptSeen || undefined,
+      { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS, wake, maxStallAllowanceMs: 0 })) === true;
+  }
+
+  /** Each Enter requires a fresh, changed main composer containing the complete prompt. */
+  async submitVisiblePaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend,
+    canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean): Promise<boolean> {
     checkSendInterrupt(pending);
+    if (pending.submittedAt !== undefined || pending.received || pending.promptSeen) return false;
+    const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+    if (!canSubmit(frame)) return false;
+    checkSendInterrupt(pending);
+    if (pending.submittedAt !== undefined || pending.received || pending.promptSeen) return false;
     pending.submittedAt = Date.now();
     await control.keys(['Enter']);
     return true;
   }
 
-  /**
-   * Works the "Background" list: opens each task's details and stops it, until the list is empty. A key is pressed
-   * only on a screen read as the box, the list or a task's page (`claudeBackgroundScreen`); anything else is left alone.
-   */
-  async stopBackgroundTasks(terminalId: string, expectedStop?: NativeStopRequest): Promise<void> {
-    await this.interact(terminalId, async control => {
-      const keys = async (value: string[]) => {
-        if (expectedStop) await this.deps.assertExpectedStop(expectedStop, terminalId);
-        await control.keys(value);
-      };
-      const refuse = (message: string) => new AppError('NATIVE_INTERRUPT_UNCONFIRMED', message, 409);
-      let screen = await control.screen();
-      const box = claudeComposerText(screen);
-      if (box === undefined) throw refuse('Claude Code input box is not visible, so its background tasks cannot be stopped from here');
-      // A panel stacked over the box has the keyboard: Down and Enter would work it instead.
-      if (parseClaudeScreenDialog(screen ?? '')) throw refuse('Claude Code has a panel open over its input box; close it in the terminal first');
-      if (!claudeTasksEntryShown(screen ?? '')) throw refuse('Claude Code does not show its background tasks entry');
-      // Down and Enter would walk the agent list instead.
-      if (claudeFooterFocused(screen ?? '') || claudeViewsSubagent(screen ?? '')) throw refuse('Claude Code is showing its agent list; switch its terminal back to the main agent');
-      // Enter would submit whatever the box holds if the list did not take the key. The box may show the CLI's greyed
-      // suggestion, which looks like text: a typed character replaces a suggestion and joins a draft, and is taken back either way.
-      if (box !== '') {
-        await keys(['x']);
-        await pause(250);
-        const typed = claudeComposerText(await control.screen());
-        await keys(['BSpace']);
-        await pause(250);
-        if (typed !== 'x') throw refuse('The Claude Code input box is not empty; clear it in the terminal before stopping background tasks');
-      }
-      // Down reaches the tasks entry, unless a reader left the keyboard there already (where Down would open it);
-      // with a single task, Enter there opens that task's page instead of the list.
-      if (!claudeTasksEntryFocused(await control.screen({ styled: true }) ?? '')) {
-        await keys(['Down']);
-        await pause(350);
-      }
-      await keys(['Enter']);
-      await pause(700);
-      let view = claudeBackgroundScreen(screen = await control.screen());
-      if (!view) throw refuse('Claude Code did not open its background task list');
-      for (let round = 0, unread = 0; round < MAX_BACKGROUND_STOPS * 3 && view?.kind !== 'empty'; round += 1) {
-        if (view?.kind === 'list') {
-          // The list stops the task it has selected; when that does not shrink it, the task's own page does.
-          const count = view.active;
-          await keys(['x']);
-          await pause(1000);
-          const after = claudeBackgroundScreen(await control.screen());
-          if (after?.kind === 'list' && after.active === count) {
-            await keys(['Enter']);
-            await pause(600);
-          }
-        } else if (view?.kind === 'task') {
-          await keys(['x']);
-          await pause(900);
-        } else {
-          // Back at the box: the last task's page closed with it. Anything else is given a moment to redraw, then left.
-          if (claudeComposerText(screen) !== undefined) return;
-          if ((unread += 1) >= 3) {
-            // Left open, the dialog would keep every later message out of the box.
-            if (claudeDialogClosable(screen)) await keys(['Escape']);
-            throw refuse('Claude Code showed a screen other than its background task list');
-          }
-          await pause(300);
+  /** The first reason the frame cannot prove that this paste holds the complete prompt. */
+  pasteBlock(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string, before?: string): PasteBlock | undefined {
+    const { reading } = this.deps.surfaceReader.resolve(frame, terminal, false, text);
+    const shown = reading.draftText;
+    const composer = reading.zones.composer;
+    if (!composer) return 'composer_missing';
+    if (reading.keyboard !== 'main_composer') return 'composer_keyboard';
+    const clipped = claudeComposerClipped(composer);
+    const hidden = claudeComposerHiddenRows(frame.grid.rowText(composer.top) ?? '');
+    if (!hidden && !clipped && reading.draft === 'ownedDraft' && shown !== before) return;
+    if (reading.draft === 'unknown') return 'draft_unreadable';
+    if (!shown) return 'draft_empty';
+    if (shown === before) return 'draft_unchanged';
+    if (reading.draft !== 'foreignDraft') return 'draft_unreadable';
+    const expected = claudeExpectedDraft(text, frame, composer);
+    if (PASTE_CHIP.test(shown)) {
+      const breaks = expected.split('\n').length - 1;
+      const chipLines = / \+(\d+) lines?/.exec(shown);
+      const matches = chipLines ? breaks > 0 && Number(chipLines[1]) === breaks : breaks === 0 && expected.length > 800;
+      return matches ? undefined : 'paste_chip_mismatch';
+    }
+    if (hidden || clipped) {
+      const lines = shown.split('\n');
+      // Match the visible suffix backward from the end of `expected` at the end caret,
+      // with enough preceding text to account for the hidden rows.
+      const endY = composer.input.bottom - 1;
+      const endX = inputEndColumn(frame.grid, composer, endY);
+      const endCursor = frame.cursorVisible
+        ? frame.cursorY === endY && frame.cursorX >= endX
+        : Boolean(frame.grid.cell(endX, endY)?.style.inverse);
+      if (endCursor && lines.join('').trim().length >= 16) {
+        const offset = matchScrolledTailOffset(lines, expected);
+        if (offset !== undefined && offset >= Math.max(1, hidden)) {
+          const remaining = expected.slice(offset);
+          if (wrappedDraftPrefix(frame.grid, composer, shown, remaining) === remaining) return;
         }
-        view = claudeBackgroundScreen(screen = await control.screen());
-        if (view) unread = 0;
       }
-      if (view?.closable) { await keys(['Escape']); await pause(300); }
+      return 'wrapped_draft_mismatch';
+    }
+    if (wrappedDraftPrefix(frame.grid, composer, shown, expected) === expected) return;
+    if (shown.search(IMAGE_CHIP) === -1) return 'wrapped_draft_mismatch';
+    return imageDraftMatches(shown, expected) ? undefined : 'image_draft_mismatch';
+  }
+
+  ownsDraft(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string): boolean {
+    const expected = claudeExpectedDraft(text, frame);
+    return this.draftPrefix(frame, terminal, text, expected) === expected;
+  }
+
+  private draftPrefix(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, rawText: string, expected = rawText): string | undefined {
+    const { reading } = this.deps.surfaceReader.resolve(frame, terminal, false, rawText);
+    const { draft, draftText, keyboard, zones: { composer } } = reading;
+    if (keyboard !== 'main_composer') return undefined;
+    if (composer && (claudeComposerClipped(composer) || claudeComposerHiddenRows(frame.grid.rowText(composer.top) ?? ''))) return undefined;
+    if (draft === 'ownedDraft') return expected;
+    if (draft === 'foreignDraft' && draftText && composer && !PASTE_CHIP.test(draftText) && draftText.search(IMAGE_CHIP) === -1) {
+      return wrappedDraftPrefix(frame.grid, composer, draftText, expected);
+    }
+    return undefined;
+  }
+
+  /** Stop each uniquely focused running task and leave the empty Background panel. */
+  async stopBackgroundTasks(terminalId: string, expectedStop?: NativeStopRequest): Promise<void> {
+    const refuse = (message: string) => new AppError('NATIVE_INTERRUPT_UNCONFIRMED', message, 409);
+    const fence = this.deps.fenceBackgroundStop;
+    if (!fence) throw refuse('Claude Code background tasks have to be stopped in its terminal');
+    await this.interact(terminalId, async control => {
+      const terminal = await this.deps.terminal.get(terminalId);
+      const initial = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+      const start = initial && readSurfaceNode(CLAUDE_NAVIGATION_GRAPH, initial);
+      if (!initial || !start || (start.node !== 'main' && start.node !== 'tasks-entry')) {
+        throw refuse('Claude Code must show its main input box and background tasks entry before stopping background tasks');
+      }
+      const validate = async () => { if (expectedStop) await this.deps.assertExpectedStop(expectedStop, terminalId); };
+      const checked = async (options: ClaudeWalkOptions) => {
+        const result = await this.walk(terminal, control, { ...options, validate });
+        if (result.status === 'reached') return result.state;
+        if (result.status === 'stopped' && result.reason === 'validation_failed' && result.error instanceof AppError
+          && !result.error.code.startsWith('TERMINAL_')) throw result.error;
+        throw refuse(result.status === 'unconfirmed' ? 'Claude Code did not confirm that the background task stopped. Check the terminal.'
+          : 'Claude Code background tasks have to be stopped in its terminal');
+      };
+      let view = await checked({ target: { node: 'background-list' }, rollback: true });
+      for (let stopped = 0; view.node === 'background-list' && stopped < MAX_BACKGROUND_STOPS; stopped++) {
+        const label = view.focus;
+        if (!label) throw refuse('Claude Code did not show a focused running background task. Check the terminal.');
+        view = await checked({ target: { node: 'background-list', focus: label }, commit: 'stop-focused-task',
+          beforeCommit: async () => { await fence(terminal, label, expectedStop); } });
+        // On 2.1.332 the list can show a new marker after a stop while its stop key still acts on the old row.
+        if (view.node === 'background-list' && stopped + 1 < MAX_BACKGROUND_STOPS) {
+          await checked({ target: { node: 'main' } });
+          view = await checked({ target: { node: 'background-list' } });
+        }
+      }
+      if (view.node !== 'background-empty') throw refuse('Claude Code did not confirm that all background tasks stopped. Check the terminal.');
+      await checked({ target: { node: 'main' } });
     });
   }
 
@@ -243,64 +340,144 @@ export class ComposerDriver {
   }
 
   /**
-   * Empty the input box of text for which `stillHolds` is true. Ctrl+U erases the visual line before the
-   * cursor and Backspace joins the line above onto it, so a multi-line message takes a few rounds; each is
-   * a separate write, as the TUI may consume only the first control character of a coalesced one.
+   * Clear a verified earlier message. Ctrl+U and Ctrl+K erase the text on either side of the
+   * cursor. Backspace joins the preceding line. Every key rechecks that the main composer owns it.
    */
-  async wipeComposer(control: TerminalInteractionControl, stillHolds: (screen: string) => boolean, beforeWrite?: () => Promise<void>): Promise<string | undefined> {
-    for (let round = 0; round < MAX_WIPE_ROUNDS; round += 1) {
-      const screen = await control.screen();
-      if (screen === undefined || !stillHolds(screen)) return screen;
-      await beforeWrite?.();
-      await control.keys(['C-u']);
-      await pause(50);
-      await beforeWrite?.();
-      await control.keys(['C-k']);
-      await pause(50);
-      await beforeWrite?.();
-      await control.keys(['BSpace']);
-      await pause(80);
-    }
-    return await control.screen();
+  async wipeComposer(control: TerminalInteractionControl, terminal: TerminalInfo, text: string,
+    beforeWrite?: () => Promise<void>): Promise<TerminalSurfaceFrame | undefined> {
+    const bash = text.startsWith('!');
+    let latest: TerminalSurfaceFrame | undefined;
+    let owned: string | undefined;
+    let verifiedInitial = false;
+    const read = async () => {
+      const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+      latest = frame;
+      if (!frame) return { frame: undefined, reading: undefined };
+      const raw = verifiedInitial && owned !== undefined ? (bash ? `!${owned}` : owned) : text;
+      return this.deps.surfaceReader.resolve(frame, terminal, false, raw);
+    };
+    await wipeOwnedComposer({
+      control: beforeWrite ? { keys: async keys => { await beforeWrite(); await control.keys(keys); } } : control,
+      read,
+      isEmpty: sample => Boolean(sample.frame && sample.reading?.keyboard === 'main_composer'
+        && (sample.reading.draft === 'empty' || sample.reading.draft === 'placeholder')),
+      mayErase: sample => {
+        if (!sample.frame) return false;
+        if (!verifiedInitial) {
+          const expected = claudeExpectedDraft(text, sample.frame);
+          if (!expected || this.draftPrefix(sample.frame, terminal, text, expected) !== expected) return false;
+          owned = expected;
+          verifiedInitial = true;
+          return true;
+        }
+        // Claude clears a wrapped draft one screen line at a time. Continue only while the fresh
+        // frame shows an exact, possibly reflowed prefix of what this same lease just edited.
+        if (!owned) return false;
+        const remaining = this.draftPrefix(sample.frame, terminal, bash ? `!${owned}` : owned, owned);
+        if (!remaining) return false;
+        owned = remaining;
+        return true;
+      },
+      draftText: sample => sample.reading?.draftText,
+      wake: this.deps.surfaceReader.createWake(terminal.id, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true }),
+      keys: ['C-u', 'C-k', 'BSpace'],
+      keyPauseMs: 50,
+      afterKeyWaitMs: 60,
+      forbidCtrlC: true,
+      maxRounds: MAX_WIPE_ROUNDS,
+    });
+    return latest;
   }
 
-  /**
-   * Drives the cursor of Claude Code's own question dialog and presses Enter. Every step is read back
-   * from the screen: Enter is only sent once the cursor (and any typed text) is where the answer says,
-   * so a dialog that moved on or a key that was lost never submits a different answer. Returns why
-   * nothing was submitted, or nothing once Enter went out.
-   */
-  async answerScreenQuestion(control: { screen(): Promise<string | undefined>; keys(keys: string[]): Promise<void>; paste(text: string, submit: boolean): Promise<void> }, { text, choice }: ScreenAnswer, stillCurrent: (frame: string) => boolean): Promise<string | undefined> {
-    const read = async () => {
-      const frame = await control.screen() ?? '';
-      return stillCurrent(frame) ? parseClaudeScreenQuestion(frame) : undefined;
+  /** Move a form's focus to its Continue row via closed-loop frame navigation before confirming. */
+  async focusConfirmRow(
+    control: TerminalInteractionControl,
+    terminal: TerminalInfo,
+    stillCurrent: (frame: string) => boolean,
+    maxSteps = 12,
+  ): Promise<void> {
+    const capture = async () => {
+      const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+      if (!frame) return undefined;
+      const { reading } = this.deps.surfaceReader.resolve(frame, terminal);
+      if (frame.paneInMode || frame.paneDead || frame.truncated || frame.grid.truncated
+        || reading.reason === 'alt_screen' || reading.reason === 'stale_frame' || reading.reason === 'geometry_unknown') return undefined;
+      return frame;
     };
-    const question = await read();
-    if (!question) return 'Claude Code’s question is no longer on screen. Nothing was submitted; sync the state.';
-    const target = text ? question.options.length : choice;
-    const move = async (from: number): Promise<number | undefined> => {
-      if (from === target) return from;
-      await control.keys(Array.from({ length: Math.abs(target - from) }, () => target > from ? 'Down' : 'Up'));
-      for (let attempt = 0; attempt < 20; attempt++) {
-        await new Promise(resolvePause => setTimeout(resolvePause, 60));
-        const next = await read();
-        if (next?.focus === target) return target;
-      }
-      return undefined;
+    const result = await navigateSurface({
+      graph: CLAUDE_FORM_NAVIGATION_GRAPH,
+      version: await this.deps.cliVersion?.(terminal.id),
+      target: { node: 'confirm-focused' },
+      capture,
+      press: key => control.keys([key]),
+      watch: this.surfaceWatch(terminal.id),
+      maxSteps,
+      validate: (_state, frame) => {
+        if (!stillCurrent(frame.grid.plainText())) {
+          throw new AppError('NATIVE_INTERACTION_STALE', 'The Claude Code form changed while moving to Continue.', 409);
+        }
+      },
+    });
+    if (result.status === 'reached') return;
+    if (result.status === 'stopped' && result.reason === 'validation_failed' && result.error instanceof AppError) throw result.error;
+    throw new AppError('NATIVE_INTERACTION_STALE', 'Claude Code’s Continue row could not be focused.', 409);
+  }
+
+  /** Move to the answer label, recheck the dialog and send Enter once. */
+  async answerScreenQuestion(control: QuestionControl, { text, choice }: ScreenAnswer, stillCurrent: (frame: string) => boolean): Promise<string | undefined> {
+    const stale = 'Claude Code’s question is no longer on screen. Nothing was submitted; sync the state.';
+    const needTerminal = 'Claude Code’s answer could not be sent from this view. Open the terminal to answer.';
+    let frameId = 0;
+    const capture = async () => {
+      if (control.surfaceFrame) return control.surfaceFrame();
+      const raw = await control.screen();
+      return raw === undefined ? undefined : claudeStringFrame(raw, { frameId: ++frameId });
     };
-    if (await move(question.focus) === undefined) return 'Claude Code’s question cursor did not move as expected. Nothing was submitted; open the terminal or try again.';
-    if (text) {
-      if (question.typed !== text) await control.paste(text, false);
-      let typed = false;
-      for (let attempt = 0; attempt < 20 && !typed; attempt++) {
-        await new Promise(resolvePause => setTimeout(resolvePause, 60));
-        const shown = (await read())?.typed;
-        typed = shown !== undefined && text.startsWith(shown);
-      }
-      if (!typed) return 'Claude Code did not show the typed answer. Nothing was submitted; open the terminal or try again.';
-    }
-    if ((await read())?.focus !== target) return 'The Claude Code question changed before submission. Open the terminal to continue.';
-    await control.keys(['Enter']);
-    return undefined;
+    const initial = await capture();
+    if (!initial || !stillCurrent(initial.grid.plainText())) return stale;
+    const question = readClaudeQuestion(initial);
+    if (!question) return stale;
+    const label = text ? CLAUDE_FREE_TEXT_LABEL : question.question.options[choice]?.label;
+    if (label === undefined) return needTerminal;
+    const terminalId = initial.terminalId || undefined;
+    const watch = this.surfaceWatch(terminalId);
+    const wake = terminalId
+      ? this.deps.surfaceReader.createWake(terminalId, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 40, deltaOnly: true })
+      : undefined;
+    const verifyQuestion = (frame: TerminalSurfaceFrame) => {
+      const current = readClaudeQuestion(frame);
+      return current && current.identity === question.identity && stillCurrent(frame.grid.plainText()) ? current : undefined;
+    };
+    const result = await navigateSurface({ graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(terminalId),
+      target: { node: 'question', focus: label }, commit: 'submit-answer', capture, press: key => control.keys([key]), watch,
+      validate: (_state, frame) => {
+        if (!verifyQuestion(frame)) throw new Error(stale);
+      },
+      beforeCommit: async (_state, frame) => {
+        // respondScreenDialog already persisted the request receipt before entering this method.
+        if (!text) return;
+        const current = verifyQuestion(frame);
+        if (!current || current.focus !== label) throw new Error(stale);
+        if (current.question.typed !== text) {
+          if (current.question.typed !== undefined) throw new Error(needTerminal);
+          await control.paste(text, false);
+          const shown = await waitFor(async () => {
+            const next = await capture();
+            const value = next && verifyQuestion(next);
+            return value?.focus === label && value.question.typed === text;
+          }, { timeoutMs: 1800, intervalMs: 40, wake, maxStallAllowanceMs: 0 });
+          if (!shown) throw new Error('Claude Code did not show the typed answer. Open the terminal to answer.');
+        }
+      },
+      verifyCommit: (_state, frame) => {
+        const current = verifyQuestion(frame);
+        if (!current || text && current.question.typed !== text) throw new Error(stale);
+        return true;
+      },
+    });
+    if (result.status === 'reached') return undefined;
+    if (result.status === 'unconfirmed') return 'Claude Code did not confirm the answer. Sync the state or open the terminal.';
+    if (result.status === 'stopped' && result.reason === 'validation_failed' && result.error instanceof Error) return result.error.message;
+    return needTerminal;
   }
 }

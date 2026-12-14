@@ -10,10 +10,10 @@
 
 | 状态 | 含义 |
 | --- | --- |
-| `running` | 进程在运行 |
+| `running` | 任务尚未满足完成条件 |
 | `cancelling` | 已请求取消，尚未看到进程退出 |
 | `succeeded` / `failed` | 退出码为 0 / 不为 0 |
-| `cancelled` | 已请求取消，且进程已退出（退出码为 0 的仍记为 `succeeded`：以真实退出为准） |
+| `cancelled` | 已取消，且任务范围已结束。主命令成功、剩余后代被整组强停时仍保留主命令的退出码 0 |
 | `unknown` | 重启后无法确认进程的结局，原因在 `unknownReason`；永不自动重跑，日志仍可读 |
 
 开始时执行计划就固定下来（命令、参数、工作目录、锁、产物规则），连同插件版本一起保存；之后升级或停用插件都不改变这个任务。
@@ -28,21 +28,42 @@
 
 ## 进程与日志
 
-进程用 `sh -c` 包装启动，独立进程组，标准输出与错误直接写到 `<stateDir>/tasks/<id>/log`，不经过服务端的管道，所以服务重启后输出不丢。包装脚本在命令退出后把退出码原子写入同目录的 `exit`，并在进程组收到 SIGTERM 时继续等命令退出，因此 `exit` 存在就表示命令已经退出。记录里保存 pid、pgid 和进程启动时间。
+每个任务的 id 对应一次启动和专属的私有目录。服务先登记请求和项目锁，再由 Rust 宿主 `riffet-task` 在独立会话中创建命令进程组。命令在执行前把实际 PID 交给服务，等服务保存命令和宿主的身份再放行。此前服务中断，命令收不到放行信号就退出。重启后能确认未放行的任务记为失败。
+
+命令的标准输出和错误直接追加到 `<stateDir>/tasks/<id>/log`。宿主在命令组外等待主命令，退出时把退出码原子写入同目录的 `exit`。收到信号的命令记录 128 加信号编号。默认以主命令退出为准。
+
+启动服务从自己的子进程接收宿主退出事件。重启后，服务订阅该任务 `lifetime` 管道的关闭事件，再核对宿主身份和退出文件。宿主退出只触发核验，主命令仍在或暂时无法核实时继续保留项目锁。
+
+### 选择完成条件
+
+提供方的 `TaskPlan.completion` 可选，默认 `command`。共享构建服务等会在命令结束后继续工作的任务沿用默认值。要求本次启动的整个进程范围结束后才放锁、收集产物时，提供方指定 `tree`。切换完成条件会改变已安装插件的计划指纹。
+
+`tree` 要求 Linux 原生任务宿主和已委派的独占 cgroup v2 目录。管理员给 Riffet 服务的环境设置 `RIFFET_TASK_CGROUP_ROOT`，值为该目录在 /sys/fs/cgroup 下的规范绝对路径。只授权供 Riffet 独占的空 domain 目录，归服务用户所有，其他组和用户无写权限。服务用户需有权创建子组、把自己启动的命令迁入子组、读 cgroup.events 和写子组的 cgroup.kill。遵守 [systemd 的委派规则](https://systemd.io/CGROUP_DELEGATION/)，保留同一账号只由受信程序管理该子树的前提。该能力不隔离同一系统账号下主动迁入或迁出任务组的恶意程序。提供方不能指定委派路径，业务命令也不继承该环境变量。
+
+未配置委派、平台不支持或缺原生产物时，在启动前返回 409 `TASK_SCOPE_UNAVAILABLE`。宿主在创建和验证任务组时失败则记录失败，业务命令不会放行。仅能在确认所用服务端已支持 `completion` 的环境启用此选项，旧版本会忽略新字段。
+
+- 宿主仅创建全新的一次性子组。命令在执行前自行进入子组，宿主留在组外。服务从放行握手获取该子组的 cgroup.events 设备号与 inode，验证原文件且 `populated=1` 后才放行。
+- 宿主记录主命令的真实退出码，作为 Linux subreaper 收取转交的孤儿进程。所有子进程均已回收且原任务组 `populated=0` 才写退出记录。主命令先退出、后代另起会话或继续写产物，均保留任务锁。
+- 主命令已退出时不再向原 PGID 发信号。宽限期过后仍有进程时只用启动时打开的本组 cgroup.kill，成功发出强停后记录 `tree-stopped`。此时即使主命令退出码为 0，任务也按取消收尾，跳过产物登记。
+- 宿主意外退出时，服务只核对原实例和相同设备号、inode 的事件文件。确认原组清空后，缺退出码的任务按下文规则结算。宿主成功写入退出记录才清理空组。服务接管时先持久化终态再尝试删除原空组，诊断或写盘中断仍可重新核实。路径被替换、委派配置改变或证据不可读时保留锁，系统重启另按启动标识核对。服务不凭路径重建整组发信号的权限。
+
+完成委派后，可用 [宿主验证脚本](../crates/riffet-process/src/bin/task/test-tree.sh) 检查原生能力。参数依次是任务宿主二进制和测试专用委派目录。用同一专用目录设置 `RIFFET_TEST_TASK_CGROUP_ROOT`，运行 `pnpm exec vitest run apps/server/src/tasks` 还会验证服务重启、宿主消失和延迟产物。
 
 ## 取消
 
-`POST /api/tasks/:id/cancel`：向进程组发 SIGTERM，10 秒后仍未退出则发 SIGKILL；状态为 `cancelling`，直到看到进程退出才变为 `cancelled`。已结束的任务取消是空操作，返回该任务。发信号前先核对 pid 与启动时间，对不上的进程不会被发信号。
+`POST /api/tasks/:id/cancel` 先持久化取消意图，再把本次启动的随机凭据写到任务私有的 `cancel` 管道。服务重启后先核对原宿主实例。写入时校验打开的文件仍为原管道，宿主核实凭据后向自己持有的命令组发送 SIGTERM。凭据保存在服务的任务记录中，不进入任务接口、业务命令参数或环境。成功发送后开始计时，10 秒后主命令仍未退出再发 SIGKILL。宿主用同一线程发送信号和回收组长，重复请求不会重置宽限期。服务重启期间宿主继续执行取消。任务保持 `cancelling`，直到有退出证据。已结束的任务直接返回。
+
+源码环境没有构建宿主时使用 sh 包装进程，沿用日志和退出文件。只有当次启动它的服务能在持有子进程时取消该组。服务重启后，旧版和 sh 包装任务只读跟踪，取消返回 409 `TASK_CONTROL_UNAVAILABLE`。
 
 ## 重启恢复
 
-服务启动时（插件激活之后）对每个 `running` 或 `cancelling` 的任务：
+服务启动时（插件激活之后）对每个 `running` 或 `cancelling` 的任务核对以下证据。
 
-1. `exit` 文件存在：按退出码收尾。
-2. 否则 pid 存活且启动时间与记录一致：继续观察，轮询 `exit`；`cancelling` 的按剩余时间补上 SIGKILL。
-3. 否则标为 `unknown` 并写明原因（进程已不在且没有退出码、pid 被别的进程占用、进程从未记录）；`cancelling` 且进程已不在的记为 `cancelled`。
+1. 有退出记录时按真实退出码收尾。处于放行前登记阶段的任务按启动失败收尾。
+2. 宿主仍在时继续跟踪，已请求取消的任务向原宿主重新投递请求。观察通道不可用、进程身份无法确认或历史记录缺少可靠启动标识时，保留原状态与锁，继续检查原退出文件。
+3. 宿主已退出时核对主命令。系统启动标识变化可确认旧进程已结束，单独变更 PID 命名空间时保留待核实状态。确认原进程消失或 PID 已复用后再读一次退出文件，仍无结果才结算为 `unknown`。已请求取消且确认进程消失时记为 `cancelled`。历史记录中的 PID 或 PGID 单独不能授予停止权限。
 
-任何情况都不重跑。服务关闭只停止观察，不终止任务。
+任何情况都不自动重跑。服务关闭只停止观察，不终止任务。
 
 ## 产物与诊断
 
@@ -75,7 +96,7 @@ interface TaskProvider {
   plan(actionId: string, params: TaskParams, project: ProjectContext): Promise<TaskPlan>;
   diagnostics?(logTail: string, context: DiagnosticsContext): TaskDiagnostic[];
 }
-interface TaskPlan { file: string; args: string[]; cwd?: string; env?: Record<string, string>; lock?: string; artifacts?: string[] }
+interface TaskPlan { file: string; args: string[]; cwd?: string; env?: Record<string, string>; lock?: string; completion?: 'command' | 'tree'; artifacts?: string[] }
 ```
 
 `TaskActionSpec` 的呈现字段都可选，宿主不认识的字段会忽略：`group`（分区）、`primary`（主操作）、`icon`（固定的一组图标名）、`confirm`（每次开始前客户端询问的话；只是提示，服务端不据此拦截，执行前的把关仍是上一节的计划确认）和 `log`。`log.rules` 按第一条匹配的正则给日志行着色或折叠；`log.records` 声明日志行是记录（如 logcat）：`pattern` 的命名分组是字段，`levels` 从轻到重列出级别，`columns` 是显示在级别和消息前的字段。客户端按列显示，并用 Android Studio Logcat 的查询筛选：`tag:Foo` 包含、`tag=:Foo` 相等、`tag~:正则`、前缀 `-` 排除、`level:W` 为 W 及更重，裸词搜 `message`。服务端校验这些字段，编译不过或超出上限的部分丢弃，操作本身照常可用。
@@ -89,7 +110,7 @@ interface TaskPlan { file: string; args: string[]; cwd?: string; env?: Record<st
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /api/projects/:id/task-actions` | `{ actions, projectTypes }`：已启用且 `detect` 通过的提供方的操作，按项目缓存数秒 |
-| `POST /api/tasks` | `{ requestId, projectId, providerId, actionId, params?, confirm? }`，返回 `Task`；409 `TASK_REQUEST_CONFLICT`、`TASK_BUSY`、`TASK_PROVIDER_UNAVAILABLE`、`TASK_PROVIDER_STOPPING`、`TASK_CONFIRM_REQUIRED` |
+| `POST /api/tasks` | `{ requestId, projectId, providerId, actionId, params?, confirm? }`，返回 `Task`；409 `TASK_REQUEST_CONFLICT`、`TASK_BUSY`、`TASK_PROVIDER_UNAVAILABLE`、`TASK_PROVIDER_STOPPING`、`TASK_CONFIRM_REQUIRED`、`TASK_SCOPE_UNAVAILABLE` |
 | `GET /api/tasks?projectId=&limit=` | 该项目最近的任务，新的在前，`limit` 至多 100 |
 | `GET /api/tasks/:id` | `Task` |
 | `POST /api/tasks/:id/cancel` | 返回 `Task` |

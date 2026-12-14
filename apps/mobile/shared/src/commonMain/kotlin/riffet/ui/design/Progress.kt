@@ -1,11 +1,6 @@
 package riffet.ui.design
 
 import riffet.ui.theme.LocalRiffetMotion
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -13,16 +8,36 @@ import androidx.compose.foundation.progressSemantics
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.rememberVisualWorkVisibility
 import riffet.ui.theme.visualWorkActive
 import riffet.ui.theme.visualWorkVisibility
+import kotlinx.coroutines.delay
+import riffet.contracts.ANDROID_INDICATOR_STEP_MS
+
+/** Compact accent indicator shared by pages, previews, and the transcript. */
+@Composable
+internal fun Spinner(size: Dp = 14.dp) {
+    RiffetProgressIndicator(
+        modifier = Modifier.size(size),
+        color = LocalRiffetColors.current.accent,
+        strokeWidth = 1.5.dp,
+    )
+}
 
 /** Indeterminate progress rendered by the resolved progress backend. */
 @Composable
@@ -37,31 +52,31 @@ internal fun RiffetProgressIndicator(
     val visibleModifier = modifier.visualWorkVisibility(visibility)
     val animated = visualWorkActive(visibility.visible, decorative = true) && motion.LONG > 0
     if (LocalInterfaceStyle.current.components.progress == ComponentBackend.MATERIAL) {
-        if (animated) CircularProgressIndicator(modifier = visibleModifier, color = color, strokeWidth = strokeWidth)
-        else Box(visibleModifier.progressSemantics()) {
-            // Keep Material's geometry without reporting a completed operation or running a loop. A spinner at rest is
-            // an open arc: a closed ring read as finished, or as a frozen screen, while the page was not yet active.
-            CircularProgressIndicator(progress = { 0.75f }, modifier = Modifier.clearAndSetSemantics {}, color = color, strokeWidth = strokeWidth,
-                trackColor = Color.Transparent, strokeCap = StrokeCap.Round)
+        // An open arc that turns in steps (rememberSteppedTurn) on its own layer, the same arc at rest. Material's own
+        // indeterminate spinner grows and shrinks every frame, which kept the window redrawing at the display's rate
+        // for as long as a conversation ran.
+        // motion-loop: activity spinner; animated is false under reduced motion
+        val turn = rememberSteppedTurn(animated)
+        Box(visibleModifier.progressSemantics()) {
+            // A closed ring read as finished, or as a frozen screen, while the page was not yet active.
+            CircularProgressIndicator(progress = { 0.75f },
+                modifier = Modifier.clearAndSetSemantics {}.graphicsLayer { rotationZ = (turn?.floatValue ?: 0f) * 360f },
+                color = color, strokeWidth = strokeWidth, trackColor = Color.Transparent, strokeCap = StrokeCap.Round)
         }
         return
     }
 
-    // Cupertino advances the opacity trail by whole spokes instead of sweeping an arc.
+    // Cupertino advances the opacity trail by whole spokes instead of sweeping an arc: twelve redraws a turn, on the
+    // spinner's own layer, and no frame at all between spokes.
     // motion-loop: activity spinner; animated is false under reduced motion
-    val step = if (animated) rememberInfiniteTransition(label = "activity").animateFloat(
-        initialValue = 0f,
-        targetValue = 12f,
-        animationSpec = infiniteRepeatable(tween(motion.LONG * 3, easing = LinearEasing)),
-        label = "activityStep",
-    ) else null
-    Canvas(visibleModifier.progressSemantics().size(metrics.iconSize)) {
+    val turn = rememberSteppedTurn(animated, stepMillis = motion.LONG * 3 / 12L)
+    Canvas(visibleModifier.progressSemantics().size(metrics.iconSize).graphicsLayer()) {
+        val phase = ((turn?.floatValue ?: 0f) * 12f).toInt() % 12
         val radius = size.minDimension / 2f
         // Keep twelve spokes distinct even when a caller supplies Material's thick default.
         val width = strokeWidth.toPx().coerceIn(0f, radius / 5f)
         val start = Offset(center.x, center.y - radius * 0.45f)
         val end = Offset(center.x, center.y - radius + width / 2f)
-        val phase = (step?.value?.toInt() ?: 0) % 12
         repeat(12) { index ->
             val age = (phase - index + 12) % 12
             rotate(index * 30f) {
@@ -77,6 +92,35 @@ internal fun RiffetProgressIndicator(
     }
 }
 
+/**
+ * A running session's ring round its agent mark: an open arc that turns and, within each turn, grows from its middle and
+ * shrinks back, so it never reads as a fixed ring. Same steps as [RiffetProgressIndicator] (one redraw per step, every
+ * ring on screen in phase); the same arc at rest under reduced motion or off screen. iPhone: `TurningArc(breathing:)`.
+ */
+@Composable
+internal fun RiffetBreathingRing(modifier: Modifier, color: Color, strokeWidth: Dp) {
+    val visibility = rememberVisualWorkVisibility()
+    val animated = visualWorkActive(visibility.visible, decorative = true) && LocalRiffetMotion.current.LONG > 0
+    // motion-loop: running session ring; animated is false under reduced motion and off screen
+    val turn = rememberSteppedTurn(animated)
+    Canvas(modifier.visualWorkVisibility(visibility).progressSemantics().graphicsLayer()) {
+        // At rest: the longest arc, centred at the bottom, as on iPhone.
+        val t = turn?.floatValue ?: 0.5f
+        // 0 → 1 → 0 over the turn, eased at both ends.
+        val wave = (1f - kotlin.math.cos(t * 2f * kotlin.math.PI.toFloat())) / 2f
+        val sweep = (BREATH_MIN + (BREATH_MAX - BREATH_MIN) * wave) * 360f
+        val width = strokeWidth.toPx()
+        val inset = width / 2f
+        drawArc(color = color, startAngle = t * 360f - 90f - sweep / 2f, sweepAngle = sweep, useCenter = false,
+            topLeft = Offset(inset, inset), size = androidx.compose.ui.geometry.Size(size.width - width, size.height - width),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = width, cap = StrokeCap.Round))
+    }
+}
+
+/** The ring's arc at its shortest and longest, as shares of the circle (iPhone `TurningArc.breath`). */
+private const val BREATH_MIN = 0.12f
+private const val BREATH_MAX = 0.72f
+
 @Composable
 private fun progressStrokeWidth(): Dp {
     val style = LocalInterfaceStyle.current
@@ -85,4 +129,29 @@ private fun progressStrokeWidth(): Dp {
             style.metrics.hairlineWidth * 8 else ProgressIndicatorDefaults.CircularStrokeWidth
         ComponentBackend.SHARED -> style.metrics.hairlineWidth * 4
     }
+}
+
+/**
+ * How far a looping indicator is through its turn, 0 to 1, advanced in steps of at least [stepMillis] rather than every
+ * frame. Each step redraws the window, so a turn that followed the display's refresh kept a 120 Hz screen redrawing for
+ * as long as anything ran. The steps fall on shared boundaries of the frame clock: every running indicator on screen
+ * moves in the same frame and stays in phase with the others. Null when not [animated].
+ */
+@Composable
+internal fun rememberSteppedTurn(
+    animated: Boolean,
+    stepMillis: Long = ANDROID_INDICATOR_STEP_MS.toLong(),
+    periodMillis: Long = LocalRiffetMotion.current.LONG * 3L,
+): FloatState? {
+    val turn = remember { mutableFloatStateOf(0f) }
+    val step = stepMillis.coerceAtLeast(ANDROID_INDICATOR_STEP_MS.toLong())
+    LaunchedEffect(animated, periodMillis, step) {
+        if (!animated || periodMillis <= 0L) return@LaunchedEffect
+        while (true) {
+            val now = withFrameMillis { it } // compose-pitfalls: allow stepped turn clock throttled by ANDROID_INDICATOR_STEP_MS
+            turn.floatValue = (now / step * step % periodMillis).toFloat() / periodMillis
+            delay(step - now % step)
+        }
+    }
+    return if (animated) turn else null
 }

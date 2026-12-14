@@ -43,6 +43,8 @@ export class CursorUsageIngest {
     private readonly live: Pick<CursorLive, 'readUsage' | 'ackUsage' | 'watchUsage'>,
     private readonly configDir: string,
     private readonly configDirFor?: (project: AgentProjectView, session?: AgentSessionView) => string,
+    /** The main agent's provider count for a run, handed to whoever owns that run's metrics. */
+    private readonly onMainTurn?: (sessionId: string, runId: string, usage: { outputTokens: number }) => void,
   ) {
     this.unwatch = live.watchUsage(() => { void this.drain(); });
     this.timer = setInterval(() => { void this.drain(); }, 2_000);
@@ -83,7 +85,12 @@ export class CursorUsageIngest {
         }
         if (this.closed) return;
         if (this.host.stats.recordObservation(session.id, runId, cursorUsageObservation(capture, owner.parentNativeSessionId
-          ? { parentNativeSessionId: owner.parentNativeSessionId, ...(owner.subagentType ? { subagentType: owner.subagentType } : {}) } : {}))) this.live.ackUsage(file);
+          ? { parentNativeSessionId: owner.parentNativeSessionId, ...(owner.subagentType ? { subagentType: owner.subagentType } : {}) } : {}))) {
+          this.live.ackUsage(file);
+          if (runId && !owner.parentNativeSessionId && capture.rawUsage.outputTokens !== undefined) {
+            try { this.onMainTurn?.(session.id, runId, { outputTokens: capture.rawUsage.outputTokens }); } catch { /* the indicator is secondary to the ledger */ }
+          }
+        }
       } catch { /* Retry this record; one unreadable store does not block the rest. */ }
     }
   }

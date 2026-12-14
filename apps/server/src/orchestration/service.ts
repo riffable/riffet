@@ -37,8 +37,9 @@ import { AttemptManager } from './attempts.js';
 import { AutomationEngine } from './automations-engine.js';
 import { continuationSection, sourceLanguage, summaryHeading, writeBrief, writeMaterial, type BriefSource } from './brief.js';
 import { requestHandoffSummary } from './handoff-summary.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 import {
-  launchTarget, reviewComments, reviewMessage, sameLaunchExtensions, textInput, wakeupMessage,
+  failedRun, launchTarget, reviewComments, reviewMessage, sameLaunchExtensions, steerRun, textInput, wakeupMessage,
   type FireOptions, type FrozenInput, type Ids, type OrchestrationDeps, type OrchestrationHost,
 } from './shared.js';
 
@@ -51,6 +52,12 @@ export { launchTarget, reviewComments, reviewMessage, wakeupMessage };
  * writes the composer uses — `createNativeSubmission` or `acceptNativeRun` — so the dispatcher,
  * recovery and idempotency treat these turns exactly like typed ones.
  */
+export type SteerAttempt =
+  | { status: 'steered'; run: Run }
+  | { status: 'queued'; run: Run }
+  | { status: 'failed'; run: Run }
+  | { status: 'unavailable'; reason: 'unsupported' | 'waiting' | 'no_active_turn' };
+
 export class OrchestrationService {
   private readonly operations = new Map<string, Promise<void>>();
   private closed = false;
@@ -100,7 +107,7 @@ export class OrchestrationService {
 
   private busy(sessionId: string): boolean {
     const session = this.deps.store.getSession(sessionId);
-    return this.deps.store.listUnfinishedNativeRuns(sessionId).some(run => !run.native?.queueReleasedAt)
+    return this.deps.store.listActiveRuns(sessionId).length > 0
       || ['starting', 'running', 'waiting', 'cancelling'].includes(session.state)
       || ['starting', 'busy', 'attention'].includes(this.deps.nativeBackends.status(sessionId).phase);
   }
@@ -110,9 +117,12 @@ export class OrchestrationService {
     const session = this.deps.store.getSession(sessionId);
     if (['starting', 'running', 'waiting', 'cancelling'].includes(session.state)) return true;
     if (['starting', 'busy', 'attention'].includes(this.deps.nativeBackends.status(sessionId).phase)) return true;
-    return this.deps.store.listUnfinishedNativeRuns(sessionId).some(run =>
-      !run.native?.queueReleasedAt && ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''),
-    );
+    return this.deps.store.listActiveRuns(sessionId).some(run => {
+      const life = lifecycleOf(run);
+      return agree('orchestration/service.activelyRunning', ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''),
+        life ? life.ingress.kind === 'preparing' || life.ingress.kind === 'fenced' || life.ingress.kind === 'delivered'
+          : ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''));
+    });
   }
 
   /**
@@ -232,28 +242,58 @@ export class OrchestrationService {
   }
 
   /**
+   * Attempts to steer the turn currently running in [sessionId] with [text]. Returns `unavailable` without creating a
+   * run when the backend does not support steering, the conversation is waiting on user input, or no native turn is
+   * active yet. If the target turn ends right before write, the dispatcher requeues it as `steer_fallback` (`queued`).
+   */
+  async steer(sessionId: string, text: string, commandId: string): Promise<SteerAttempt> {
+    const session = this.deps.store.getSession(sessionId);
+    if (session.kind !== 'native') throw new AppError('NOT_NATIVE', 'Only native conversations accept text input', 409);
+    const existing = this.deps.store.findRunByCommand(session.id, commandId);
+    if (existing) {
+      if (failedRun(existing, 'orchestration/service.steerExistingFailed')) return { status: 'failed', run: existing };
+      return steerRun(existing, 'orchestration/service.steerExisting') ? { status: 'steered', run: existing } : { status: 'queued', run: existing };
+    }
+    if (!(await this.deps.nativeBackends.supportsSteer(session))) return { status: 'unavailable', reason: 'unsupported' };
+    const current = this.deps.store.getSession(session.id);
+    const status = this.deps.nativeBackends.status(session.id);
+    if (status.interaction || status.phase === 'attention' || current.state === 'waiting') {
+      return { status: 'unavailable', reason: 'waiting' };
+    }
+    const active = status.activeTurn;
+    if (!active) return { status: 'unavailable', reason: 'no_active_turn' };
+    this.deps.sessionCommands.admit(current, 'steer');
+    this.deps.nativeBackends.assertAvailable(current);
+    const runs = this.deps.store.listRuns(session.id);
+    const owner = (active.ownerRunId
+      ? runs.find(run => run.id === active.ownerRunId && !steerRun(run, 'orchestration/service.steerOwner'))
+      : undefined)
+      ?? runs.findLast(run => !steerRun(run, 'orchestration/service.steerOwnerByTurn') && run.native?.nativeTurnId === active.turnId);
+    const config = owner?.native?.resolvedConfig ?? owner?.native?.config ?? { model: current.model, mode: current.mode, approval: current.approval };
+    let accepted: Run;
+    try {
+      accepted = this.deps.store.acceptNativeRun(session.id, commandId, textInput(text), config, undefined,
+        { target: { nativeSessionId: active.nativeSessionId, turnId: active.turnId }, ownerRunId: owner?.id });
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'STEER_TARGET_CHANGED') {
+        return { status: 'unavailable', reason: 'no_active_turn' };
+      }
+      throw error;
+    }
+    const run = await this.deps.dispatch.steer(session.id, accepted.id);
+    if (failedRun(run, 'orchestration/service.steerFailed')) return { status: 'failed', run };
+    return steerRun(run, 'orchestration/service.steerResult') ? { status: 'steered', run } : { status: 'queued', run };
+  }
+
+  /**
    * A message from another conversation's Agent (docs/SESSION-MESSAGES.md §4.1): into the turn running now when its
    * backend takes guidance and nothing waits on the owner, else queued like a typed message. A steer the turn ends
    * before is sent on as the next message by the dispatcher, as the owner's own steer is.
    */
   async deliver(sessionId: string, text: string, commandId: string): Promise<{ run: Run; steered: boolean }> {
-    const session = this.deps.store.getSession(sessionId);
-    if (session.kind !== 'native') throw new AppError('NOT_NATIVE', 'Only native conversations accept text input', 409);
-    const existing = this.deps.store.findRunByCommand(session.id, commandId);
-    if (existing) return { run: existing, steered: existing.native?.intent === 'steer' };
-    const status = this.deps.nativeBackends.status(session.id);
-    const active = status.activeTurn;
-    if (active && !status.interaction && await this.deps.nativeBackends.supportsSteer(session)) {
-      this.deps.sessionCommands.admit(session, 'steer');
-      this.deps.nativeBackends.assertAvailable(session);
-      const owner = active.ownerRunId ? this.deps.store.listRuns(session.id).find(run => run.id === active.ownerRunId && run.native?.intent !== 'steer') : undefined;
-      const current = this.deps.store.getSession(session.id);
-      const config = owner?.native?.resolvedConfig ?? owner?.native?.config ?? { model: current.model, mode: current.mode, approval: current.approval };
-      const run = this.deps.store.acceptNativeRun(session.id, commandId, textInput(text), config, undefined,
-        { target: { nativeSessionId: active.nativeSessionId, turnId: active.turnId }, ownerRunId: owner?.id });
-      return { run: await this.deps.dispatch.steer(session.id, run.id), steered: true };
-    }
-    return { run: this.send(sessionId, text, commandId), steered: false };
+    const attempt = await this.steer(sessionId, text, commandId);
+    if (attempt.status === 'unavailable') return { run: this.send(sessionId, text, commandId), steered: false };
+    return { run: attempt.run, steered: attempt.status === 'steered' };
   }
 
   /**
@@ -261,9 +301,9 @@ export class OrchestrationService {
    * defaults, opened with [text], as the composer would. [attach] runs in the same write, before the
    * conversation's CLI can start, so whatever it records is there from its first turn.
    */
-  async open(target: { projectId: string; backendId?: string; backendProfileId?: string; model?: string; title?: string }, text: string, attach: (sessionId: string) => void): Promise<Session> {
+  async open(target: { projectId: string; backendId?: string; backendProfileId?: string; model?: string; agentMemberId?: string; title?: string }, text: string, attach: (sessionId: string) => void): Promise<Session> {
     if (this.closed) throw new AppError('SERVICE_CLOSED', 'The workbench is shutting down', 503);
-    const input = await resolveNativeSessionInput(this.deps, { projectId: target.projectId, ...(target.backendId ? { backendId: target.backendId } : {}), ...(target.backendProfileId ? { backendProfileId: target.backendProfileId } : {}), ...(target.model ? { model: target.model } : {}), ...(target.title ? { title: target.title } : {}) });
+    const input = await resolveNativeSessionInput(this.deps, { projectId: target.projectId, ...(target.backendId ? { backendId: target.backendId } : {}), ...(target.backendProfileId ? { backendProfileId: target.backendProfileId } : {}), ...(target.model ? { model: target.model } : {}), ...(target.agentMemberId ? { agentMemberId: target.agentMemberId } : {}), ...(target.title ? { title: target.title } : {}) });
     const result = this.deps.store.transaction(() => {
       const created = this.deps.store.createNativeSubmission(randomUUID(), input, randomUUID(), textInput(text));
       attach(created.session.id);
@@ -331,8 +371,9 @@ export class OrchestrationService {
     const { store, nativeBackends, git } = this.deps;
     let messages: BriefSource['messages'] = [];
     try {
-      const events = await nativeBackends.indexableTranscript(session.id);
-      store.indexMessages(extractIndexable(session.id, events));
+      // A native fork's brief carries the history it inherited; its search index never does.
+      const events = await nativeBackends.indexableTranscript(session.id, { inherited: true });
+      if (!session.inheritedHistory) store.indexMessages(extractIndexable(session.id, events));
       messages = this.briefMessagesFromEvents(session.id, events);
     } catch { /* the transcript and the index are best-effort sources */ }
     if (!messages.length) {
@@ -391,6 +432,8 @@ export class OrchestrationService {
           ...input,
           projectId: project.id,
           ...(nativeFork ? { nativeSessionId: nativeFork.nativeSessionId } : {}),
+          // The copy is the source's to show: this conversation is read from after it.
+          ...(nativeFork?.inheritedBytes ? { inheritedHistory: { nativeSessionId: nativeFork.nativeSessionId, bytes: nativeFork.inheritedBytes } } : {}),
           ...(source.toolGroups?.length ? { toolGroups: source.toolGroups } : {}),
           ...sameLaunchExtensions(source, input),
         };

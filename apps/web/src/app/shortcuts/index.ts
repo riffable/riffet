@@ -61,7 +61,7 @@ const editable = (target: EventTarget | null) => target instanceof HTMLElement &
 /**
  * Whether the press is the workbench's to answer here: not during IME composition or recording, and not
  * where the focused thing owns the key. The terminal keeps ⌥ (Meta in the shell) and, for chords with Ctrl
- * (kill-line, the tmux prefix), Ctrl, except the key that opens it. On a Mac a text field that types with ⌥
+ * (kill-line, the riffet-mux prefix), Ctrl, except the key that opens it. On a Mac a text field that types with ⌥
  * keeps its characters (⌥5–9 are [ ] | { } on German and Nordic layouts) and its dead keys (⌥I is ˆ).
  */
 function claimable(event: KeyboardEvent, id: ShortcutId): boolean {

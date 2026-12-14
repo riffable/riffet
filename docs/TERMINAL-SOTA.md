@@ -2,6 +2,8 @@
 
 日期：2026-11-23。状态：M1–M5 核心能力已落地（服务端 `protocol=4` / 现代 tmux / Shell Integration / Profiles、Web + Kotlin/Android + macOS 渲染与保活池、全端搜索/智能链接/OSC 133 导航、Web 分屏与 macOS 独立终端窗口）。承接 `docs/TERMINAL.md`（tmux control mode 与 `protocol=3` 原始 pane 流）与 `docs/MOBILE-TERMINAL.md`，面向服务端、Web、macOS、iOS 与 Android，从性能、稳定性、生产力与自定义四个方向全量对齐开源 SOTA（Ghostty、WezTerm、VS Code Terminal、iTerm2、Blink）。
 
+> **现状更新（P4 已完成）**：本文 §3 的 M1「现代 tmux 能力」与 tmux control-mode 采集路径已被 `riffet-mux` 原生单元格网格与 `surface_frame` 取代——`riffet-mux`（内嵌 `libghostty-vt`）是唯一终端宿主，系统不再依赖 tmux；全端连接层已到 `protocol=5`，服务端只保留 `protocol=3/4/5`，P4 已删除 `protocol=1/2` 分支、`GET /api/terminals/:id/history` 与 `cells-v1`。§3 及后文涉及 tmux 的具体命令、配置与对拍记录作为 M1 历史方案保留，现行实现以 [RIFFET-MUX.md](RIFFET-MUX.md) 与 [TUI-SURFACE.md](TUI-SURFACE.md) 为准。
+
 ## 0. 结论与执行顺序
 
 目标不是挑几个点做局部修补，而是把四端终端推向 SOTA 状态；排期的唯一依据是**工程依赖与零返工**：
@@ -55,10 +57,10 @@ Riffet macOS 客户端目标为纯 `arm64` + `macOS 15.0`（见 `apps/macos/proj
   - `set-option -s extended-keys on` 与 `set-option -s extended-keys-format csi-u`（tmux ≥ 3.2 支持时启用）：透传 `Shift+Enter` 等现代组合键。
   - `set-option -g focus-events on`：透传焦点进出事件（`?1004`）。
   - `set-option -as terminal-features 'xterm*:RGB:strikethrough:usstyle:overline:sync:extkeys:hyperlinks'`（按 tmux 版本探测可用特性集）。
-- **`ControlClient` 优化**（`apps/server/src/terminal/control.ts`）：
+- **`ControlClient` 优化**（原 tmux control mode 解析器，P4 已删除）：
   - 行前缀匹配改为字节比较，减少高频 `%output` 下的临时字符串与数组分配。
   - 监听 `%window-renamed` 并在 seed 与状态推送中同步 `pane_title`、`pane_current_path`、`pane_current_command`。
-- **`OuterTerminalState` 防呆**（`apps/server/src/terminal/protocol-state.ts`）：
+- **`OuterTerminalState` 防呆**（原 pane 协议状态跟踪，P4 已删除）：
   - `pending` 未闭合序列缓冲设置 4 KiB 硬上限，超出即清空未闭合片段，避免畸形输出卡死模式跟踪。
 - **空闲普通 Shell 自动 detach**（`apps/server/src/terminal/service.ts`）：
   - 无 viewer 且无 server-side observer 的普通 `shell` 终端，在空闲超过 `TERMINAL_IDLE_DETACH_MS`（收口在 `packages/contracts/src/budgets.ts`，默认 60 s）后主动关闭 `ControlClient` 释放子进程与内存；下次 `subscribe` / `input` / `get` 时按需 `attach`（tmux 会话本身持续运行）。Agent CLI 终端因需要 observer 维持实时状态，不触发空闲 detach。
@@ -95,7 +97,7 @@ Riffet macOS 客户端目标为纯 `arm64` + `macOS 15.0`（见 `apps/macos/proj
 
 ## 5. M3 · 零闪烁稳态基建与全量自定义体系
 
-- **Keep-Alive 保活池**：Web `apps/web/src/app/terminal/TerminalDock.tsx` 与 macOS `apps/macos/Riffet/Features/Inspector/TerminalPanel.swift` 切换终端时保活实例（上限收口进 `budgets.ts`，默认 6 个），0 ms 瞬切不重连。
+- **Keep-Alive 保活池**：Web `apps/web/src/app/terminal/TerminalPane.tsx` 与 macOS `apps/macos/Riffet/Features/Inspector/TerminalPanel.swift` 切换终端时保活实例（上限收口进 `budgets.ts`，默认 6 个），0 ms 瞬切不重连。
 - **iOS 后台宽限期**：`apps/mobile/iosApp/Riffet/Features/Inspector/TerminalPage.swift` 退后台延迟 20 s 再断连，与 Web `SOCKET_AWAY_MS` 对齐。
 - **Resize 保留回看位置**：非贴底状态下 resize 触发 reseed 时，按行指纹/距底偏移恢复可见区位置。
 - **统一 OSC 52 安全策略**：四端统一「询问 / 总是允许 / 总是拒绝」三态设置。
@@ -113,6 +115,6 @@ Riffet macOS 客户端目标为纯 `arm64` + `macOS 15.0`（见 `apps/macos/proj
 
 ## 7. M5 · 多窗格工作区与封板验收
 
-- **分屏（Split Panes）**：Web 与 macOS 支持水平/垂直分屏、拖拽比例、焦点切换、单窗格 Zoom；每个窗格绑定独立 `terminalId`，复用既有单 pane 租约与多服务器路由模型。
+- **分屏（Split Panes）**：macOS 支持水平/垂直分屏、拖拽比例、焦点切换、单窗格 Zoom（Web 自 2026-12-12 起 shell 是侧边面板的页签，不再分屏，见 DECISIONS）；每个窗格绑定独立 `terminalId`，复用既有单 pane 租约与多服务器路由模型。
 - **快捷交互与独立窗口**：`Cmd+K` 清屏、已退出 Shell 一键重新运行、`Option+Click` 命令行移光标；macOS 支持拆出独立终端窗口。
-- **封板清理**：全端迁完 `protocol>=3/4` 后移除 `protocol=1/2` 与 `/history` 轮询路径；扩展 `scripts/record-terminal-fixtures.ts` 覆盖真彩色/CSI-u/Unicode 15/OSC 133；跑通四端生产性能验收并更新 `docs/TERMINAL.md`、`docs/MOBILE-TERMINAL.md` 与 `CHANGELOG`。
+- **封板清理**：`protocol=1/2` 与 `/history` 轮询路径已在 P4 随 tmux 一并移除，现仅保留 `protocol=3/4/5`；扩展 `scripts/record-terminal-fixtures.ts` 覆盖真彩色/CSI-u/Unicode 15/OSC 133；跑通四端生产性能验收并更新 `docs/TERMINAL.md`、`docs/MOBILE-TERMINAL.md` 与 `CHANGELOG`。

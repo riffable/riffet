@@ -10,7 +10,7 @@ import { DRAFT_KIND, META_PREFIX, TOMBSTONE_KIND, type Journal, type JournalRow 
 import { fitRow, type BlobWriter } from './budget.js';
 import {
   accumulateTurn,
-  boundRunFailures,
+  boundRunMessages,
   buildTurnOutlines,
   eventsWithTurnFailures,
   identityOfPos,
@@ -30,6 +30,7 @@ import {
   type TimelineChange,
   type TurnMeta,
   type TurnTally,
+  endedRun,
 } from './fold-helpers.js';
 import { extractDirectRowOutputs } from './outputs.js';
 import type { RowState, TimelineTables } from './tables.js';
@@ -50,9 +51,8 @@ export { rowFrames, timelineRuns, type ResetReason, type RowEntry, type Timeline
  */
 
 /** Bumped when a change to the fold rules must refold every lane: it changes every lane's generation. */
-export const FOLD_VERSION = 21;
+export const FOLD_VERSION = 27;
 const READ_BATCH = 2000;
-const TERMINAL_RUN = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const TOOL_TYPES = new Set(['tool_call', 'tool_call_update']);
 
 /** `epoch` counts the times a lane's rows were dropped for being cold: it changes the generation, so a client holding the old rows is sent a snapshot. */
@@ -79,7 +79,7 @@ export interface FoldContext {
 
 interface Entity { event: WorkbenchEvent; draft: boolean }
 interface Emitted { item?: TimelineItem; deco: string; state: RowState }
-interface Seed { seenRunIds: Set<string>; echoedRuns: Set<string>; echoedPrompts: Set<string> }
+interface Seed { seenRunIds: Set<string>; claimedHumanRuns: Set<string>; echoedRuns: Set<string>; echoedPrompts: Set<string> }
 
 export class LaneFold {
   generation = '';
@@ -107,7 +107,7 @@ export class LaneFold {
   private toolActivities = new Map<string, NativeActivity>();
   private emitted = new Map<string, Emitted>();
   private outlines = new Map<string, TurnOutlineV3>();
-  private seed: Seed = { seenRunIds: new Set(), echoedRuns: new Set(), echoedPrompts: new Set() };
+  private seed: Seed = { seenRunIds: new Set(), claimedHumanRuns: new Set(), echoedRuns: new Set(), echoedPrompts: new Set() };
   private frozenTurns = new Map<string, number>();
   private frozenTurnIds = new Map<string, number>();
   private frozenTools: Map<string, Array<{ key: string; run?: string; pos: number }>> | undefined;
@@ -168,12 +168,14 @@ export class LaneFold {
     const previous = this.runs;
     this.runs = runs;
     const previousFailures = this.runFailures;
-    this.runFailures = boundRunFailures(this.runs, this.chat?.nativeSessionId);
+    this.runFailures = boundRunMessages(this.runs, this.chat?.nativeSessionId);
     const failureChanges = [...new Set([...previousFailures.keys(), ...this.runFailures.keys()])]
       .filter(turnId => previousFailures.get(turnId) !== this.runFailures.get(turnId));
     if (failureChanges.length) this.reproject = true;
     let target = opening ? Number.POSITIVE_INFINITY : this.earliestFrozenFailure(failureChanges);
     for (const id of changed) {
+      if (this.runsById(id)?.native?.diagnostic?.code === 'NATIVE_STOP_FORCED'
+        || previous.find(run => run.id === id)?.native?.diagnostic?.code === 'NATIVE_STOP_FORCED') this.reproject = true;
       if (!this.seed.echoedRuns.has(id) && !this.seed.seenRunIds.has(id)) continue;
       const run = this.runsById(id) ?? previous.find(candidate => candidate.id === id);
       const state = run ? this.ctx.tables.rowState(this.sessionId, this.lane, `user:${run.commandId || run.id}`) : undefined;
@@ -412,7 +414,7 @@ export class LaneFold {
       }
     }
     const boundary = start * POS_STEP;
-    this.seed = { seenRunIds: new Set(), echoedRuns: new Set(), echoedPrompts: new Set() };
+    this.seed = { seenRunIds: new Set(), claimedHumanRuns: new Set(), echoedRuns: new Set(), echoedPrompts: new Set() };
     for (const user of tables.usersBefore(this.sessionId, this.lane, boundary)) this.seedFromRow(JSON.parse(user.payload) as RowContent);
     this.frozenTurns = new Map();
     this.frozenTurnIds = new Map();
@@ -590,6 +592,7 @@ export class LaneFold {
     // A run row (an unechoed prompt) is made with empty data; a row folded from an event never is (see `rows.ts`).
     if (!Object.keys(row.event.data).length) { this.seed.echoedRuns.add(row.runId); return; }
     this.seed.seenRunIds.add(row.runId);
+    if (row.event.type === 'user_message_chunk') this.seed.claimedHumanRuns.add(row.runId);
     this.seed.echoedRuns.add(row.runId);
     if (!this.runsById(row.runId)?.native) this.seed.echoedPrompts.add(row.text);
   }
@@ -691,7 +694,8 @@ export class LaneFold {
 
   private project(): void {
     const events = this.reproject || this.fresh.length
-      ? eventsWithTurnFailures(this.sessionId, this.windowStart, this.events, this.turnMetas, this.runFailures)
+      ? eventsWithTurnFailures(this.sessionId, this.windowStart, this.events, this.turnMetas, this.runFailures,
+        boundRunMessages(this.runs, this.chat?.nativeSessionId, 'forced-stop'))
       : this.events;
     if (this.reproject || events !== this.events) {
       const old = new Map(this.projected.map(event => [event.projectionKey, event]));
@@ -829,7 +833,7 @@ export class LaneFold {
     if (this.places.slice(start).some(place => before.has(place.turn))) return false;
     if ([...before].some(key => this.outlines.get(key)?.status === 'running')) return false;
     for (const item of this.items.slice(0, start)) {
-      if (item.kind === 'user' && (pendingOf(item) || (item.run ? !TERMINAL_RUN.has(item.run.state) : isRunRow(item)))) return false;
+      if (item.kind === 'user' && (pendingOf(item) || (item.run ? !endedRun(item.run, 'timeline/fold.hasLiveUserRun') : isRunRow(item)))) return false;
       if (item.kind === 'activity' && isLiveActivity(item.activity)) return false;
       if (item.kind === 'tool' && item.job?.status === 'running') return false;
     }

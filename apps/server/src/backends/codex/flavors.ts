@@ -1,8 +1,9 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeBackendOption } from '../../../../../packages/contracts/src/index.js';
-import { launchSource, modelSourceOf, sourceEndpoint } from '../shared/model-source.js';
+import { launchSource, modelSourceOf, modelSourceSupportsProtocols, sourceEndpoint } from '../shared/model-source.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
+import { codexCommands } from './commands.js';
 
 /** What `--help` says a CLI build can do; each flavor decides what it needs out of it. */
 export interface AppServerProbe {
@@ -47,6 +48,14 @@ export interface CodexFlavor {
    */
   readonly messageTag: { request: 'clientUserMessageId' | 'userMessageId'; echo: 'clientId' | 'id' };
   readonly modes: NativeBackendOption[];
+  readonly permissions: NativeBackendOption[];
+  readonly defaults: { defaultMode?: string; defaultPermission: string };
+  /** Whether a live TUI's settings are authoritative even during a turn. */
+  readonly liveThreadSettings: boolean;
+  /** These protocol commands have a native execution path in Riffet. Other names are skills only. */
+  readonly nativeCommands?: typeof codexCommands;
+  /** Optional floor for activating collaboration modes on both the CLI and a live connection. */
+  readonly minModeVersion?: string;
   /** Whether `thread/contextUsage` splits the context window into categories. */
   readonly contextUsage: boolean;
   /**
@@ -73,9 +82,20 @@ export const codexFlavor: CodexFlavor = {
   executableEnv: 'CODEX_CLI',
   command: 'codex',
   // The help probe gates the capabilities. Newest recording: fixtures/app-server/0.172.0.
-  cliVersions: { testedThrough: '0.173.0' },
+  cliVersions: { testedThrough: '0.177.4' },
   messageTag: { request: 'clientUserMessageId', echo: 'clientId' },
-  modes: [],
+  defaults: { defaultPermission: 'on-request' },
+  permissions: [
+    { id: 'on-request', label: 'Default', description: 'Edits the workspace freely; asks before going outside it or onto the network' },
+    { id: 'dontAsk', label: 'Deny tools that need permission', shortLabel: 'Deny', description: 'Edits the workspace freely; refuses anything more instead of asking' },
+    { id: 'read-only', label: 'Read only', description: 'Reads anything; asks before every edit or command that needs more' },
+    { id: 'danger-full-access', label: 'Full access', description: 'No sandbox and never asks: edits and network anywhere' },
+  ],
+  liveThreadSettings: false,
+  nativeCommands: codexCommands,
+  minModeVersion: '0.167.2',
+  // Keep the existing workbench id for ordinary Codex conversations, including saved defaults.
+  modes: [{ id: 'agent', label: 'Agent' }, { id: 'plan', label: 'Plan' }],
   contextUsage: false,
   backgroundTerminalStop: 'thread/backgroundTerminals/terminate',
   stateHome: config => str(config.configDir) ?? (process.env.CODEX_HOME?.trim() || join(homedir(), '.codex')),
@@ -146,6 +166,14 @@ export const traexFlavor: CodexFlavor = {
   // The help probe gates the capabilities. Newest recording: fixtures/traex/app-server/0.217.0.
   cliVersions: { testedThrough: '0.218.0' },
   messageTag: { request: 'userMessageId', echo: 'id' },
+  defaults: { defaultMode: 'default', defaultPermission: 'auto-review' },
+  permissions: [
+    { id: 'on-request', label: 'Workspace Edit' },
+    { id: 'auto-review', label: 'Auto Mode' },
+    { id: 'danger-full-access', label: 'Full Access' },
+    { id: 'read-only', label: 'Read Only' },
+  ],
+  liveThreadSettings: true,
   contextUsage: true,
   backgroundTerminalStop: 'thread/backgroundTerminals/stop',
   modes: [
@@ -157,12 +185,28 @@ export const traexFlavor: CodexFlavor = {
   stateHome: config => process.env.TRAECLI_HOME?.trim()
     || join(str(config.configDir) ?? (process.env.TRAE_HOME?.trim() || join(homedir(), '.trae')), 'cli'),
   env(config): Record<string, string> {
+    const result: Record<string, string> = {};
     const configDir = str(config.configDir);
-    return configDir ? { TRAE_HOME: configDir } : {};
+    if (configDir) result.TRAE_HOME = configDir;
+    const { resolved } = launchSource(config);
+    const gateway = sourceEndpoint(resolved, 'trae-gateway');
+    if (gateway?.baseUrl) {
+      result.TRAE_API_BASE_URL = gateway.baseUrl;
+      const ideFunction = headerValue(gateway.headers, 'x-ide-function');
+      if (ideFunction) {
+        result.TRAE_SURFACE_FUNCTION = ideFunction;
+        result.TRAE_MODEL_CONFIG_FUNCTION = ideFunction;
+        result.TRAE_RAW_CHAT_FUNCTION = ideFunction;
+      }
+    }
+    return result;
   },
   args: () => [],
   unsupportedProfileSetting(config) {
-    if (str(config.apiEndpoint) || str(config.apiKey) || str(config.agentEndpoint) || modelSourceOf(config)) return 'TRAE CLI signs in with its own TRAE account; a service address or API key is not supported.';
+    if (str(config.apiKey) || str(config.agentEndpoint)) return 'TRAE CLI signs in with its own TRAE account; an API key or agent endpoint is not supported.';
+    const source = modelSourceOf(config);
+    if (source && !modelSourceSupportsProtocols(source, ['trae-gateway'])) return 'This model source does not support TRAE CLI gateway routing.';
+    if (str(config.apiEndpoint) && !source) return 'TRAE CLI signs in with its own TRAE account; select a model source before setting a gateway address.';
     if (str(config.sourceDir)) return 'TRAE CLI sessions always run in the selected project workspace; a profile source directory is not supported.';
     if (config.disableAutoUpdate === true) return 'This TRAE CLI adapter cannot disable CLI auto-updates for a profile.';
     return undefined;
@@ -175,6 +219,13 @@ export const traexFlavor: CodexFlavor = {
   // private as the Unix socket Codex uses.
   terminalTransport: probe => probe.wsAuth && probe.remoteWs ? 'ws' : 'none',
 };
+
+/** The native app-server configuration and command for a registered Codex-family backend. */
+export function codexFlavorOf(backendId: string): CodexFlavor | undefined {
+  if (backendId === codexFlavor.id) return codexFlavor;
+  if (backendId === traexFlavor.id) return traexFlavor;
+  return undefined;
+}
 
 /**
  * Whether a Codex profile talks to a provider of its own (a named source, or a typed endpoint with a
@@ -210,6 +261,15 @@ export function tomlArray(values: readonly string[]): string {
 }
 
 function str(value: unknown): string | undefined { return typeof value === 'string' && value.length ? value : undefined; }
+
+function headerValue(headers: Record<string, string> | undefined, target: string): string | undefined {
+  if (!headers) return undefined;
+  const lower = target.toLowerCase();
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === lower && value.trim()) return value.trim();
+  }
+  return undefined;
+}
 
 /**
  * The variable a source header's value is exported under: `RIFFET_SOURCE_HEADER_` and the header's name in capitals

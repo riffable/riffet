@@ -17,3 +17,7 @@ actual suspend fun readClipboardAttachments(): List<PickedAttachment> {
     require(bytes.size <= MAX_ATTACHMENT_BYTES) { riffet.i18n.L10n.uiText("terminal.paste.tooLarge") }
     return listOf(PickedAttachment("paste.png", "image/png", bytes))
 }
+
+@Composable
+internal actual fun rememberChatPicker(onError: (String) -> Unit, onPicked: (List<ChatPick>) -> Unit): AttachmentPicker =
+    UnavailableAttachmentPicker()

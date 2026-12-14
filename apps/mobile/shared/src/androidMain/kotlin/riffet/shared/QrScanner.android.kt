@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -15,6 +16,9 @@ import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
@@ -169,6 +173,7 @@ private class AndroidQrScanner(private val context: Context) : QrScanner {
                     // A live preview at ~30 fps must not queue up behind a slow decode.
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                    .setResolutionSelector(ANALYSIS_RESOLUTION)
                     .build()
                 imageAnalysis.setAnalyzer(analysisExecutor) { proxy ->
                     analyzeFrame(proxy, throttle, onDecoded)
@@ -246,9 +251,25 @@ private class MainThreadExecutor : Executor {
     }
 }
 
-/** zxing is told QR only: this is a pairing-code reader, not a general barcode scanner. */
+/**
+ * CameraX analyses at 640x480 unless asked otherwise. A pairing QR that lists several addresses and the
+ * TLS fingerprint is version 12 (65 modules a side); at 640x480 that is about two pixels a module and
+ * zxing never finds it. 1600x1200 gives it five at the same distance.
+ */
+private val ANALYSIS_RESOLUTION: ResolutionSelector = ResolutionSelector.Builder()
+    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+    .setResolutionStrategy(
+        ResolutionStrategy(Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+    )
+    .build()
+
+/**
+ * zxing is told QR only: this is a pairing-code reader, not a general barcode scanner. TRY_HARDER
+ * costs time per frame, which [ScanThrottle] already bounds, and recovers dense codes shot off a screen.
+ */
 private val QR_HINTS: Map<DecodeHintType, Any> = mapOf(
     DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+    DecodeHintType.TRY_HARDER to true,
 )
 
 /**

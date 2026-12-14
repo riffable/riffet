@@ -238,10 +238,22 @@ data class NativeBackendModelProbeResponse(
 )
 
 @Serializable
+data class NativeSlashPolicy(
+    val unknown: String? = null,
+    val result: String? = null,
+    val planMode: String? = null,
+)
+
+@Serializable
+data class NativeSlashGoal(val maxLength: Int)
+
+@Serializable
 data class NativeBackendSlashCommand(
     val name: String,
     val description: String? = null,
     val hint: String? = null,
+    val result: String? = null,
+    val goal: NativeSlashGoal? = null,
 )
 
 @Serializable
@@ -303,6 +315,8 @@ data class NativeBackendCapabilities(
     val supportsStandingMember: Boolean? = null,
     /** Advanced launch fields offered by this backend's profile editor; null from an older server -> legacy defaults. */
     val profileFields: NativeBackendProfileFields? = null,
+    val supportsDiscussion: Boolean? = null,
+    val slashPolicy: NativeSlashPolicy? = null,
 ) {
     val agent: String get() = agentId ?: AgentIds.wire(backendId)
 }
@@ -316,6 +330,8 @@ data class NativeSlashItem(
     /** `command` only works as the message's first token; `skill` may also be named mid-message. */
     val kind: String = "command",
     val path: String? = null,
+    val result: String? = null,
+    val goal: NativeSlashGoal? = null,
 ) {
     val isSkill: Boolean get() = kind == "skill"
 }
@@ -326,6 +342,24 @@ data class NativeSlashCatalog(
     val items: List<NativeSlashItem> = emptyList(),
     val inlineSkills: Boolean = false,
     val reason: String? = null,
+    val slashPolicy: NativeSlashPolicy? = null,
+)
+
+@Serializable
+data class MachineNodeInfo(
+    val version: String,
+    val minVersion: String? = null,
+    val bundled: Boolean? = null,
+)
+
+/** Probe result for the bundled or external `riffet-mux` terminal host. */
+@Serializable
+data class MachineMuxInfo(
+    val status: String,
+    val version: String? = null,
+    val buildHash: String? = null,
+    val bundled: Boolean? = null,
+    val reason: String? = null,
 )
 
 @Serializable
@@ -333,6 +367,7 @@ data class NativeBackendCatalogEntry(
     val backendId: NativeBackendId,
     val label: String,
     val available: Boolean,
+    val cliMissing: Boolean? = null,
     val reason: String? = null,
     val profiles: List<NativeBackendProfile> = emptyList(),
     val capabilities: NativeBackendCapabilities,
@@ -369,7 +404,11 @@ data class TailscaleCapability(
 /** `GET /api/system/machine`: what the machine offers every Agent; there while any Agent plugin is off. */
 @Serializable
 data class MachineReport(
-    val tmux: Boolean,
+    val mux: Boolean? = null,
+    val muxInfo: MachineMuxInfo? = null,
+    /** Legacy field from the tmux era; a server that predates `mux` still sends it. */
+    val tmux: Boolean = false,
+    val node: MachineNodeInfo? = null,
     val tailscale: TailscaleCapability,
     val warnings: List<String> = emptyList(),
     val checkedAt: String,
@@ -381,7 +420,9 @@ data class CapabilityReport(
     val cliVersion: String? = null,
     val authenticated: Boolean,
     val authMessage: String? = null,
-    val tmux: Boolean,
+    val mux: Boolean? = null,
+    /** Legacy field from the tmux era; defaults false so old and new servers both decode. */
+    val tmux: Boolean = false,
     val nativePersistence: String,
     val models: List<String> = emptyList(),
     val tailscale: TailscaleCapability,
@@ -395,7 +436,7 @@ data class CapabilityReport(
  * `kind` stays a string so a process kind added later does not fail the whole snapshot.
  */
 
-/** A process in the service's tree. `kind` is `server`, `tmux`, `agent` or `child`. */
+/** A process in the service's tree. `kind` is `server`, `mux`, `agent` or `child`. */
 @Serializable
 data class ServiceProcess(
     val pid: Int,
@@ -404,7 +445,7 @@ data class ServiceProcess(
     val name: String,
     /** Truncated, with arguments that look like secrets masked. */
     val command: String,
-    /** Share of one core, as `ps` reports it. */
+    /** Share of one core, from the native process snapshot. */
     val cpuPercent: Double,
     val rssBytes: Long,
     val elapsedSec: Double,
@@ -414,6 +455,7 @@ data class ServiceProcess(
     val backendId: NativeBackendId? = null,
     /** Only processes in the service's own tree other than the server itself. */
     val canTerminate: Boolean = false,
+    val instance: String? = null,
 )
 
 /** A 10-second bucket of the service's own load. `errors` are the 5xx part of `requests`. */

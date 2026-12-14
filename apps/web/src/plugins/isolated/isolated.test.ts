@@ -329,8 +329,9 @@ describe('isolated page', () => {
   });
 
   it('uses the palette roles and rejects values that break out of the style rule', () => {
-    const style = bootstrapStyle({ scheme: 'dark', vars: { '--bg': '#000', '--evil': '#fff;}body{color:red' } });
-    expect(style).toContain(':root{color-scheme:dark;--bg:#000}');
+    const style = bootstrapStyle({ scheme: 'dark', vars: { '--bg': '#000', '--riffet-radius-control': '6px', '--evil': '#fff;}body{color:red' } });
+    expect(style).toContain(':root{color-scheme:dark;--bg:#000;--riffet-radius-control:6px}');
+    expect(style.lastIndexOf(':root{color-scheme:dark;')).toBeGreaterThan(style.indexOf('--riffet-radius-control:8px'));
     expect(style).not.toContain('--evil');
   });
 });

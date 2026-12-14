@@ -1,7 +1,9 @@
 import type { Run } from '../../../../packages/contracts/src/index.js';
+import { isDeliveringRun, observedRun, unconfirmedRun } from '../store/runs.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 
 /**
- * Where a conversation stands. Derived from its unfinished runs and the operations in flight, never
+ * Where a conversation stands. Derived from its active runs and the operations in flight, never
  * stored: the runs table is the authority across restarts, and a second copy could only drift from it.
  * The first that applies wins, in this order.
  */
@@ -27,11 +29,11 @@ export interface InFlight { stopping: boolean; recovering: boolean; sending: boo
 export function phaseOf(runs: readonly Run[], inFlight: InFlight): SessionPhase {
   if (inFlight.stopping) return 'stopping';
   if (inFlight.recovering) return 'recovering';
-  const deliveries = new Set(runs.filter(run => !run.native?.queueReleasedAt).map(run => run.native?.delivery));
-  if (inFlight.sending || deliveries.has('preparing') || deliveries.has('dispatching') || deliveries.has('input_sent')) return 'sending';
-  if (deliveries.has('observed')) return 'running';
-  if (deliveries.has('uncertain')) return 'unconfirmed';
-  return deliveries.has('queued') ? 'queued' : 'idle';
+  const deliveries = new Set(runs.map(run => run.native?.delivery));
+  if (inFlight.sending || runs.some(isDeliveringRun)) return 'sending';
+  if (runs.some(run => observedRun(run, 'native/trace.phaseOf.running'))) return 'running';
+  if (runs.some(run => unconfirmedRun(run, 'native/trace.phaseOf.unconfirmed'))) return 'unconfirmed';
+  return agree('native/trace.phaseOf.queued', deliveries.has('queued'), runs.some(run => lifecycleOf(run)?.ingress.kind === 'queued')) ? 'queued' : 'idle';
 }
 
 /**

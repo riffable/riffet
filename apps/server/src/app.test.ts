@@ -19,9 +19,12 @@ import type { Plugin, PluginAgentHost, PluginAgentRunProgress } from '@riffet/pl
 import type { NativeStatus, NativeWorkbenchEvent } from '../../../packages/contracts/src/index.js';
 import { Store } from './store.js';
 import { NativeEventLog } from './journal/native-log.js';
+import { JournalLaneWriter } from './journal/ingest.js';
 import { JournalSessionDeleted, laneKey } from './journal/journal.js';
 import { SessionReferenceService } from './context-references/service.js';
 import * as imageOcr from './previews/image-ocr.js';
+import * as networkDial from './backends/shared/network-dial.js';
+import { seedNativeRun, seedRun } from './store/testing.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -39,8 +42,10 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
   if (previousClaudeDir === undefined) process.env.CLAUDE_CONFIG_DIR = join(stateDir, 'claude-config');
   if (previousCodexHome === undefined) process.env.CODEX_HOME = join(stateDir, 'codex-home');
   if (savedSettings) await writeFile(join(stateDir, 'settings.json'), JSON.stringify(savedSettings), { mode: 0o600 });
+  // Tests pass a nonexistent CLI path to isolate from the host; keep the plugin agent backends enabled unless overridden.
+  if (!plugins) await writeFile(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' }, 'riffet.antigravity': { enablement: 'on' } } }), { mode: 0o600 });
   if (webHtml !== undefined) await writeFile(join(projectDir, 'index.html'), webHtml);
-  const { app, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
+  const { app, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
   cleanups.push(async () => {
     if (previousClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = previousClaudeDir;
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome;
@@ -57,8 +62,43 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
     method, url, headers: { host: '127.0.0.1:4317', cookie, 'x-csrf-token': csrf },
     ...(payload === undefined ? {} : { payload: payload as object }),
   });
-  return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
+  return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
 }
+
+describe('the official Droid plugin', () => {
+  it('preserves stored sessions and profiles while the backend is off by default', async () => {
+    const { call, nativeBackends, projectDir, stateDir, store } = await boot();
+    await writeFile(join(stateDir, 'native-backend-profiles.json'), JSON.stringify({
+      droid: [{ id: 'local', backendId: 'droid', name: 'Droid', executable: '/nonexistent/fixture-droid' }],
+    }), { mode: 0o600 });
+    const project = store.createProject(projectDir, 'Droid project');
+    const session = store.createSession({
+      projectId: project.id, kind: 'native', backendId: 'droid', backendProfileId: 'local', nativeSessionId: 'legacy-droid',
+    });
+    JournalLaneWriter.open(store.journal, session.id).commit({
+      events: [{ sequence: 0, sessionId: session.id, type: 'agent_message_chunk', nativeId: 'old-answer',
+        createdAt: session.createdAt, data: { content: { type: 'text', text: 'Saved Droid answer' } } }],
+      cursor: null,
+    });
+
+    expect((await call('GET', '/api/backends')).json()).not.toContainEqual(expect.objectContaining({ backendId: 'droid' }));
+    expect((await call('GET', '/api/integrations')).json().integrations).toContainEqual(expect.objectContaining({ id: 'riffet.droid', enabled: false }));
+    expect((await call('GET', '/api/sessions')).json()).toContainEqual(expect.objectContaining({ id: session.id, backendId: 'droid', nativeSessionId: 'legacy-droid' }));
+    const page = await call('GET', `/api/v3/sessions/${session.id}/timeline?lane=main&before=999999999`);
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('Saved Droid answer');
+
+    const refused = await call('POST', `/api/sessions/${session.id}/native/send`, { commandId: 'off', text: 'hello' });
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json().error).toMatchObject({ code: 'NATIVE_BACKEND_UNAVAILABLE', details: { backendId: 'droid' } });
+    expect(store.findRunByCommand(session.id, 'off')).toBeUndefined();
+
+    expect((await call('PATCH', '/api/integrations/riffet.droid', { enablement: 'on' })).statusCode).toBe(200);
+    expect(nativeBackends.catalog.validateProfile('droid')).toMatchObject({ id: 'local', config: { executable: '/nonexistent/fixture-droid' } });
+    expect((await call('PATCH', '/api/integrations/riffet.droid', { enablement: 'off' })).statusCode).toBe(200);
+    expect((await call('POST', `/api/sessions/${session.id}/start`)).statusCode).toBe(503);
+  });
+});
 
 describe('plugin agent run progress', () => {
   async function setup(previousTurnNamed = true) {
@@ -109,7 +149,7 @@ describe('plugin agent run progress', () => {
     });
     expect(progress).toMatchObject([{ status: 'queued', answer: '' }]);
     const run = store.findRunByCommand(session.id, 'progress')!;
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed', nativeTurnId: 'turn', nativeMessageId: 'user' }, { state: 'running' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', nativeTurnId: 'turn', nativeMessageId: 'user' }, { state: 'running' });
     const event = (nativeId: string, type: string, data: Record<string, unknown>): NativeWorkbenchEvent =>
       ({ nativeId, type, data, nativeTurnId: 'turn', runId: run.id, sessionId: session.id, sequence: 0, createdAt: new Date().toISOString() });
     const chunk = (text: string) => ({ content: { type: 'text', text } });
@@ -134,12 +174,30 @@ describe('plugin agent run progress', () => {
       event('later', 'agent_message_chunk', { ...chunk('Narration'), phase: 'commentary' }),
     ] });
     writer.turnEnded('turn', outcome, new Date().toISOString());
-    store.transitionNativeRun(run.id, ['observed'], {}, { state: outcome });
+    seedNativeRun(store, run.id, ['observed'], {}, { state: outcome });
     await expect(result).resolves.toMatchObject({ status: outcome, answer: 'Partial answer' });
     expect(progress.at(-1)).toEqual({ sessionId: session.id, runId: run.id, status: outcome, answer: 'Partial answer', stepCount: 2 });
     expect(offTimeline).toHaveBeenCalledTimes(1);
     expect(offRun).toHaveBeenCalledTimes(1);
     expect(closeControl).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops only the opted-in new command when a plugin cancels its wait', async () => {
+    const { agents, session, store } = await setup();
+    const abort = new AbortController();
+    const commandId = 'cancel-one-command';
+    const request = { prompt: 'work', commandId, stopOnAbort: true, signal: abort.signal };
+    await expect(agents.run({ ...request, target: { sessionId: session.id } })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(store.findRunByCommand(session.id, commandId)).toBeUndefined();
+    let submitted: string | undefined;
+    const result = agents.run({
+      ...request, listed: false, target: { backendId: 'codex', projectId: session.projectId },
+      onProgress: progress => { submitted = progress.runId; abort.abort(); },
+    });
+    await expect(result).rejects.toMatchObject({ code: 'PLUGIN_AGENT_ABORTED' });
+    const cancelled = store.getRun(submitted!);
+    expect(cancelled.state).toBe('cancelled');
+    expect(store.getSession(cancelled.sessionId)).toMatchObject({ listed: false, origin: { kind: 'plugin', pluginId: 'test.progress' } });
   });
 
   it.each(['abort', 'timeout'] as const)('releases all observers on %s while leaving the run queued', async (exit) => {
@@ -158,7 +216,7 @@ describe('plugin agent run progress', () => {
       expect(offTimeline).toHaveBeenCalledTimes(1);
       expect(offRun).toHaveBeenCalledTimes(1);
       expect(closeControl).toHaveBeenCalledTimes(1);
-      store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed' }, { state: 'running' });
+      seedNativeRun(store, run.id, ['queued'], { delivery: 'observed' }, { state: 'running' });
       await timeline.ready(session.id, 'main');
       expect(onProgress).toHaveBeenCalledTimes(1);
     } finally {
@@ -212,8 +270,8 @@ describe('app route surface after ACP removal', () => {
       const oversized = await send('oversized-native-text');
       expect(oversized.json().error.code).toBe('SESSION_REFERENCE_TOO_LARGE');
       const sourceRun = store.acceptNativeRun(source.id, 'large-confirmed-run', { text: 'Original saved prompt', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.updateRun(sourceRun.id, { native: { ...sourceRun.native!, delivery: 'observed', timings: { observedAt: Date.now() - 1000 },
-        renderedText: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) } });
+      seedRun(store, sourceRun.id, { native: { ...sourceRun.native!, delivery: 'observed', timings: { observedAt: Date.now() - 1000 },
+        renderedText: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) }, state: 'running' });
       const log = new NativeEventLog(store.journal, source.id);
       log.assign({ sessionId: source.id, nativeId: 'journal-message', sequence: 1, type: 'agent_message_chunk', createdAt: new Date().toISOString(),
         data: { content: { text: 'Saved journal answer' }, attachments: [{ name: 'preview.png', type: 'image', data: 'A'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) }] } });
@@ -264,14 +322,14 @@ describe('app route surface after ACP removal', () => {
       expect(snapshot.messages.map(message => message.text)).toEqual(['Choose a database', 'Use SQLite because this is a local workbench.']);
       expect(store.journal.sessionBlob(source.id, ref.snapshotRef)).toBeUndefined();
       expect(() => contextReferences.readForAgent(recipient.id, ref.snapshotRef)).toThrow();
-      store.updateRun(run.id,{native:{...run.native!,delivery:'observed',renderedText:'delivered reference'}});
+      seedRun(store, run.id,{state:'running',native:{...run.native!,delivery:'observed',renderedText:'delivered reference'}});
       expect(contextReferences.readForAgent(recipient.id, ref.snapshotRef,0,1)).toMatchObject({messages:[{role:'user'}],next:1});
-      store.updateRun(run.id,{native:{...run.native!,delivery:'cancelled',renderedText:'delivered reference',nativeMessageId:'confirmed-input'}});
+      seedRun(store, run.id,{state:'interrupted',native:{...run.native!,delivery:'cancelled',renderedText:'delivered reference',nativeMessageId:'confirmed-input'}});
       expect(contextReferences.readForAgent(recipient.id, ref.snapshotRef,0,1)).toMatchObject({messages:[{role:'user'}],next:1});
-      store.updateRun(run.id,{native:{...run.native!,delivery:'failed',renderedText:'prepared but not delivered'}});
+      seedRun(store, run.id,{state:'failed',native:{...run.native!,delivery:'failed',renderedText:'prepared but not delivered'}});
       expect(() => contextReferences.readForAgent(recipient.id, ref.snapshotRef)).toThrow();
       expect(() => contextReferences.readForAgent(source.id, ref.snapshotRef)).toThrow();
-      store.updateRun(run.id,{native:run.native});
+      seedRun(store, run.id,{state:'queued',native:run.native});
       const rendered = await contextReferences.render(run);
       expect(rendered.text).toContain(contextReferences.path(recipient.id, ref.snapshotRef));
       expect(await readFile(contextReferences.path(recipient.id, ref.snapshotRef), 'utf8')).toContain('Use SQLite');
@@ -302,13 +360,13 @@ describe('app route surface after ACP removal', () => {
       log.assign({ ...event('hidden-prompt', 'user_message_chunk', 'Private internal input'), data: { hidden: true, content: { type: 'text', text: 'Private internal input' } } });
       const originalPrompt = 'Follow up with the exact wording';
       const exact = store.acceptNativeRun(source.id, 'source-exact', { text: originalPrompt, attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(exact.id, ['queued'], { delivery: 'observed', nativeMessageId: 'exact-original-id' });
+      seedNativeRun(store, exact.id, ['queued'], { delivery: 'observed', nativeMessageId: 'exact-original-id' }, { state: 'running' });
       log.assign({ ...event('exact-new-id', 'user_message_chunk', `${originalPrompt}\n\nInjected references`), nativeAliases: ['exact-original-id'] });
       log.assign({ ...event('queue-receipt', 'native_input_receipt', 'Unrelated queue input'), runId: exact.id });
       const compacted = store.acceptNativeRun(source.id, 'source-compacted', { text: 'Persisted request before compaction', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(compacted.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-input', nativeTurnId: 'compacted-turn' });
+      seedNativeRun(store, compacted.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-input', nativeTurnId: 'compacted-turn' }, { state: 'running' });
       const compactedSteer = store.acceptNativeRun(source.id, 'source-compacted-steer', { text: 'Later correction before compaction', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(compactedSteer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-steer', nativeTurnId: 'compacted-turn', intent: 'steer' });
+      seedNativeRun(store, compactedSteer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-steer', nativeTurnId: 'compacted-turn', intent: 'steer' }, { state: 'running' });
       log.assign(event('compacted-answer', 'agent_message_chunk', 'The compacted turn answer', 'compacted-turn'));
       store.acceptNativeRun(source.id, 'source-not-delivered', { text: 'This request is still queued', attachmentIds: [], context: [] }, { mode: 'agent' });
       const later = await post(`/api/sessions/${recipient.id}/native/send`, { ...request, commandId: 'reference-later' });
@@ -338,7 +396,7 @@ describe('app route surface after ACP removal', () => {
       const longText = '长段😀'.repeat(35_000);
       log.assign(event('large-readable', 'agent_message_chunk', longText));
       const longRun = (await post(`/api/sessions/${recipient.id}/native/send`, { ...request, commandId: 'reference-paged' })).json();
-      store.updateRun(longRun.id, { native: { ...longRun.native, delivery: 'observed', renderedText: 'delivered reference' } });
+      seedRun(store, longRun.id, { state: 'running', native: { ...longRun.native, delivery: 'observed', renderedText: 'delivered reference' } });
       let start = 0, offset = 0, recovered = '';
       do {
         const page = contextReferences.readForAgent(recipient.id, longRun.native.contextSnapshots[0].snapshotRef, start, 20, '长段', offset) as { messages: Array<{ text: string }>; next?: number; nextOffset?: number };
@@ -391,7 +449,7 @@ describe('app route surface after ACP removal', () => {
     const profile = nativeBackends.catalog.validateProfile('pi');
     const parent = store.createSession({ projectId: project.id, kind: 'native', backendId: 'pi', backendProfileId: profile.id, model: shortName });
     const original = store.acceptNativeRun(parent.id, 'original', { text: 'Question', attachmentIds: [], context: [] }, { mode: 'agent', model: shortName });
-    store.updateRun(original.id, { state: 'completed', native: { ...original.native!, delivery: 'observed', resolvedConfig: { mode: 'agent', model } } });
+    seedRun(store, original.id, { state: 'completed', native: { ...original.native!, delivery: 'observed', resolvedConfig: { mode: 'agent', model } } });
     store.updateSession(parent.id, { nativeRuntime: { address: 'local', fingerprint: 'parent', attachment } });
     const log = new NativeEventLog(store.journal, parent.id);
     log.assign({ sessionId: parent.id, nativeId: 'answer', sequence: 1, type: 'agent_message_chunk', createdAt: new Date().toISOString(),
@@ -450,6 +508,8 @@ describe('app route surface after ACP removal', () => {
       store.updateSession(child, { model: `pi:${profile.id}:` });
       const old = await app.inject({ method: 'GET', url: `/api/sessions/${child}/discussions/models`, headers });
       expect(old.json().error.code).toBe('DISCUSSION_PROVIDER_UNAVAILABLE');
+      const enabled = await app.inject({ method: 'PATCH', url: '/api/integrations/riffet.droid', headers, payload: { enablement: 'on' } });
+      expect(enabled.statusCode).toBe(200);
       const otherProfile = nativeBackends.catalog.validateProfile('droid');
       await expect(nativeBackends.catalog.validateDiscussionModel(otherProfile, '', '')).rejects.toMatchObject({ code: 'DISCUSSION_PROVIDER_UNAVAILABLE' });
     } finally { stream.mockRestore(); catalog.mockRestore(); }
@@ -554,7 +614,7 @@ describe('app route surface after ACP removal', () => {
         expect((await call('PATCH', '/api/settings', { nativeBackendDefaults: { dsh: { profileId: 'discussion-gw', model: 'new-default' } } })).statusCode).toBe(200);
         const inheritedParent = store.createSession({ projectId: project.id, kind: 'native', backendId: 'dsh', backendProfileId: 'discussion-gw', title: 'Imported task' });
         const previousRun = store.acceptNativeRun(inheritedParent.id, 'imported-run', { text: 'Main question', attachmentIds: [], context: [] }, { mode: 'agent', model: 'queued-model' });
-        store.updateRun(previousRun.id, { state: 'completed', native: { ...previousRun.native!, delivery: 'observed', resolvedConfig: { mode: 'agent', model: 'actual-model[effort=high]' } } });
+        seedRun(store, previousRun.id, { state: 'completed', native: { ...previousRun.native!, delivery: 'observed', resolvedConfig: { mode: 'agent', model: 'actual-model[effort=high]' } } });
         const inheritedChoices = (await asks('GET', `/api/sessions/${inheritedParent.id}/discussions/models`)).json();
         expect(inheritedChoices.model).toBe('dsh:discussion-gw:actual-model[effort=high]');
         expect(inheritedChoices.models[0]).toMatchObject({ value: 'dsh:discussion-gw:actual-model', configOptions: [{ currentValue: 'high', options: expect.arrayContaining([{ value: 'high', name: 'high' }]) }] });
@@ -687,7 +747,7 @@ describe('app route surface after ACP removal', () => {
       expect((await call('GET','/api/marks')).json().marks.map(({id}:{id:string})=>id)).toEqual(['managed-mark']);
       expect((await oldCall('GET','/api/marks/managed-mark/prompt')).statusCode).toBe(404);
       expect((await oldCall('POST','/api/marks/delete',{ids:['managed-mark']})).statusCode).toBe(404);
-      store.transitionNativeRun(accepted.run.id,['queued'],{delivery:'observed'},{state:'completed'});
+      seedNativeRun(store, accepted.run.id,['queued'],{delivery:'observed'},{state:'completed'});
       expect((await oldCall('GET','/api/stats/runs')).json().rows).toEqual([]);
       expect((await call('GET','/api/stats/runs')).json().rows.map(({runId}:{runId:string})=>runId)).toEqual([accepted.run.id]);
       expect((await call('POST', '/api/sessions', { ...request, initialMessage: { ...request.initialMessage, text: 'changed' } })).json().error.code).toBe('SESSION_ID_CONFLICT');
@@ -930,10 +990,35 @@ describe('app route surface after ACP removal', () => {
     expect(expired.body).toContain('status:401');
   });
 
+  it('offers original PDF and unsupported file bytes through the project download route', async () => {
+    const { projectDir, call } = await boot();
+    const project = (await call('POST', '/api/projects', { cwd: projectDir })).json();
+    const pdf = Buffer.from('%PDF-1.7\n%%EOF');
+    const gltf = Buffer.from('{"asset":{"version":"2.0"}}');
+    await writeFile(join(projectDir, 'report.pdf'), pdf);
+    await writeFile(join(projectDir, 'model.gltf'), gltf);
+    const base = `/api/projects/${project.id}/file`;
+
+    const pdfMeta = await call('GET', `${base}?path=report.pdf`);
+    expect(pdfMeta.json()).toMatchObject({ binary: true, render: { kind: 'pdf' } });
+    const raw = await call('GET', `${base}/raw?path=report.pdf`);
+    expect(raw.headers['content-type']).toBe('application/pdf');
+    expect(raw.rawPayload).toEqual(pdf);
+    expect((await call('GET', `${base}/raw?path=report.pdf&render=preview`)).statusCode).toBe(415);
+
+    const modelMeta = await call('GET', `${base}?path=model.gltf`);
+    expect(modelMeta.json()).toMatchObject({ binary: true, content: '' });
+    expect(modelMeta.json().render).toBeUndefined();
+    expect((await call('GET', `${base}/raw?path=model.gltf&render=preview`)).statusCode).toBe(415);
+    const download = await call('GET', `${base}/raw?path=model.gltf`);
+    expect(download.headers['content-disposition']).toMatch(/^attachment/);
+    expect(download.rawPayload).toEqual(gltf);
+  });
+
   it('keeps generated previews scoped and isolated while original downloads retain their bytes', async () => {
     const { projectDir, stateDir, call } = await boot();
     const project = (await call('POST', '/api/projects', { cwd: projectDir })).json();
-    const data = Buffer.from('name,value\n"<script>parent.fetch(1)</script>",42\n');
+    const data = Buffer.from('name,value\r\n"<script>parent.fetch(1)</script>",42\r\n"with, comma","two\r\nlines with ""quotes"""\r\n');
     await writeFile(join(projectDir, 'data.csv'), data);
     await writeFile(join(projectDir, 'utf16.md'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# 中文', 'utf16le')]));
     const metadata = await call('GET', `/api/projects/${project.id}/file?path=utf16.md`);
@@ -956,6 +1041,10 @@ describe('app route surface after ACP removal', () => {
     expect(csp).not.toContain('allow-same-origin');
     expect(rendered.body).toContain('&lt;script&gt;parent.fetch(1)&lt;/script&gt;');
     expect(rendered.body).not.toContain('<script>parent.fetch(1)</script>');
+    expect(rendered.body).toContain('<td>with, comma</td><td>two\r\nlines with &quot;quotes&quot;</td>');
+    await writeFile(join(projectDir, 'data.tsv'), 'first\t"second\tfield"\t\n');
+    const tsv = await call('GET', `/api/projects/${project.id}/file/raw?path=data.tsv&render=preview`);
+    expect(tsv.body).toContain('<td>first</td><td>second\tfield</td><td></td>');
     expect((await call('GET', `/api/projects/${project.id}/file/raw?path=data.csv&download=1&render=preview`)).rawPayload).toEqual(data);
     const denied = await call('GET', `/api/projects/${project.id}/file/raw?path=${encodeURIComponent(join(stateDir, 'access-token'))}&render=preview`);
     expect(denied.statusCode).toBe(403);
@@ -1301,6 +1390,7 @@ describe('app route surface after ACP removal', () => {
       // `/clear` starts the context over without asking the model anything.
       expect((await asks('POST', `/api/sessions/${sessionId}/native/send`, { commandId: 'c3', text: '/clear' })).statusCode).toBe(202);
       await settled('c3');
+      expect(store.getSession(sessionId).state).toBe('idle');
       expect(request).toHaveBeenCalledTimes(2);
 
       expect((await call('PATCH', '/api/settings', { quickChat: { retentionDays: 7 } })).statusCode).toBe(200);
@@ -1377,6 +1467,18 @@ describe('app route surface after ACP removal', () => {
 
     expect((await pin(a, false)).pinRank).toBeUndefined();
     expect(store.getSession(a).pinnedAt).toBeUndefined();
+
+    const listed = await call('PATCH', `/api/sessions/${a}`, { listed: true });
+    expect(listed.statusCode).toBe(200);
+    expect((listed.json() as { listed?: boolean }).listed).toBe(true);
+    expect(store.getSession(a).listed).toBe(true);
+    const unlisted = await call('PATCH', `/api/sessions/${a}`, { listed: false });
+    expect(unlisted.statusCode).toBe(200);
+    expect('listed' in (unlisted.json() as Record<string, unknown>)).toBe(false);
+    expect(store.getSession(a).listed).toBeUndefined();
+    const badListed = await call('PATCH', `/api/sessions/${a}`, { listed: 'yes' });
+    expect(badListed.statusCode).toBe(400);
+    expect((badListed.json() as { error: { code: string } }).error.code).toBe('INVALID_LISTED');
   });
 
   it('advertises protocol v3 and answers an unchanged session or terminal list with 304', async () => {
@@ -1403,6 +1505,27 @@ describe('app route surface after ACP removal', () => {
     const compressed = await app.inject({ method: 'GET', url: '/api/sessions', headers: { host: '127.0.0.1:4317', cookie, 'accept-encoding': 'gzip' } });
     expect(compressed.headers['content-encoding']).toBe('gzip');
     expect(String(compressed.headers.vary).toLowerCase().split(',').map(value=>value.trim())).toEqual(expect.arrayContaining(['x-riffet-features','accept-encoding']));
+  });
+
+  it('keeps background plugin submissions out of session lists and preserves direct access and re-listing', async () => {
+    const { projectDir, call, store, dispatch } = await boot();
+    vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
+    const projectId = store.createProject(projectDir, 'Background').id;
+    const origin = { kind: 'plugin', pluginId: 'test.batch' } as const;
+    const normal = store.createSession({ projectId, kind: 'native', origin });
+    const { session } = store.createNativeSubmission('background', { projectId, backendId: 'codex', origin, listed: false },
+      'batch-turn', { text: 'Test', attachmentIds: [], context: [] });
+    const visible = expect.objectContaining({ id: normal.id });
+    expect((await call('GET', '/api/bootstrap')).json().sessions).toEqual([visible]);
+    expect((await call('GET', '/api/sessions')).json()).toEqual([visible]);
+    expect((await call('GET', '/api/sessions/background/runs?commandId=batch-turn')).json()).toHaveLength(1);
+    const revision = store.listRevision;
+    await call('PATCH', '/api/sessions/background', { listed: true });
+    await call('PATCH', `/api/sessions/${normal.id}`, { listed: false });
+    expect((await call('GET', `/api/sessions?since=${revision}`)).json()).toMatchObject({
+      sessions: [{ id: session.id, listed: true }], removed: [normal.id],
+    });
+    expect(store.getSession(normal.id).archivedAt).toBeUndefined();
   });
 
   it('answers a session list read since a revision with only what changed after it', async () => {
@@ -1579,27 +1702,38 @@ describe('app route surface after ACP removal', () => {
     expect((await call('GET', '/api/backends/codex/profiles')).statusCode).toBe(200);
   });
 
-  it('reads an explicitly configured loopback catalog from the form and saved profile without calling the adapter', async () => {
+  it('reads the configured gateway catalog from the form and saved profile using the matching key', async () => {
     const requests: Array<[string | undefined, string | undefined, string | undefined]> = [];
     const gateway = createServer((request, response) => {
       requests.push([request.method, request.url, request.headers.authorization]);
+      if (request.url === '/same-root/v1/models') return response.writeHead(302, { location: 'models/' }).end();
       if (request.url === '/redirect/v1/models') return response.writeHead(302, { location: '/other' }).end();
-      if (request.url === '/private/v1/models') return response.writeHead(403).end('private server details');
+      if (request.url === '/private/v1/models' && request.headers.authorization !== 'Bearer fixture-default-key') {
+        return response.writeHead(403).end('private server details');
+      }
+      if (request.url === '/other-private/v1/models') return response.writeHead(401).end('private server details');
       response.end(JSON.stringify({ data: [{ id: 'fixture-model', context_length: 4096, supported_reasoning_levels: ['low', 'high'] }] }));
     });
     await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
     cleanups.push(() => new Promise<void>(resolve => gateway.close(() => resolve())));
     const address = gateway.address();
     if (!address || typeof address === 'string') throw new Error('Missing fixture port');
-    const root = `http://127.0.0.1:${address.port}`;
+    const root = `http://gateway.test:${address.port}`;
+    const lookup = vi.spyOn(networkDial, 'lookupHost').mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
+    cleanups.push(async () => { lookup.mockRestore(); });
     const modelSource = 'fixture.gateway.models';
-    const pluginCall = vi.fn(() => { throw new Error('Unexpected adapter call'); });
+    const prepare = vi.fn();
+    const resolve = vi.fn(() => ({
+      endpoints: { 'openai-responses': { baseUrl: root + '/private/v1' } },
+      credential: { kind: 'static' as const, key: 'fixture-default-key' },
+    }));
+    const catalog = vi.fn(() => { throw new Error('Unexpected adapter catalog call'); });
     const plugin: Plugin = {
       manifest: { id: 'fixture.gateway', vendor: 'Fixture', name: 'Gateway', apiVersion: 1, defaultEnabled: true,
         contributes: { modelSources: [{ id: modelSource, title: { en: 'Gateway' }, role: 'adapter',
           protocols: ['openai-responses'], standardCatalog: { reasoningLevels: true } }] } },
       activate: () => ({ modelSources: [{ id: modelSource, role: 'adapter', label: 'Gateway', protocols: ['openai-responses'],
-        prepare: pluginCall, resolve: pluginCall, catalog: pluginCall }] }),
+        prepare, resolve, catalog }] }),
     };
     const { app, call, nativeBackends, projectDir, store } = await boot(undefined, undefined, [plugin]);
     const project = store.createProject(projectDir, 'Local catalog');
@@ -1615,25 +1749,51 @@ describe('app route surface after ACP removal', () => {
     expect(await listAuxiliaryModels(id => id === 'codex' ? [saved] : [])).toMatchObject([{ model: 'fixture-model' }]);
     await expect(nativeBackends.catalog.listModels(driver, project, { ...saved, id: 'driver-default' })).rejects.toThrow(/address rejected/i);
     expect((await probe({ profileId: 'fixture', apiEndpoint: root + '/changed' })).json().models).toMatchObject(models);
-    expect((await probe({ ...profile, apiEndpoint: root + '/redirect' })).json().error.message).toMatch(/redirect/i);
-    expect((await probe({ ...profile, apiEndpoint: root + '/private' })).json().error.message).toBe('Local model catalog authentication failed. Check the API key.');
+    expect((await probe({ ...profile, apiEndpoint: root + '/same-root' })).json().models).toMatchObject(models);
+    expect((await probe({ ...profile, apiEndpoint: root + '/redirect' })).json().error.message).toMatch(/outside the configured provider address/i);
+    expect((await probe({ ...profile, apiEndpoint: root + '/private' })).json().error.message).toBe('Model catalog authentication failed. Check the API key.');
     expect((await probe({ profileId: 'fixture', apiEndpoint: profile.apiEndpoint, apiKey: null })).json().models).toMatchObject(models);
     const ownAddress = await app.listen({ host: '127.0.0.1', port: 0 });
     expect((await probe({ ...profile, apiEndpoint: ownAddress })).json().error.message).toMatch(/port belongs to Riffet/);
-    expect(pluginCall).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
     expect(requests).toEqual([
       ...Array(3).fill(['GET', '/prefix/v1/models', 'Bearer fixture-key']),
-      ['GET', '/changed/v1/models', undefined], ['GET', '/redirect/v1/models', 'Bearer fixture-key'],
+      ['GET', '/changed/v1/models', undefined],
+      ['GET', '/same-root/v1/models', 'Bearer fixture-key'], ['GET', '/same-root/v1/models/', 'Bearer fixture-key'],
+      ['GET', '/redirect/v1/models', 'Bearer fixture-key'],
       ['GET', '/private/v1/models', 'Bearer fixture-key'], ['GET', '/prefix/v1/models', undefined],
+    ]);
+
+    requests.length = 0;
+    const privateEndpoint = root + '/private';
+    const authFailure = 'Model catalog authentication failed. Check the API key.';
+    expect((await probe({ apiEndpoint: privateEndpoint, apiKey: null })).json().error.message).toBe(authFailure);
+    expect(resolve).not.toHaveBeenCalled();
+    expect((await probe({ apiEndpoint: root + '/other-private' })).json().error.message).toBe(authFailure);
+    expect((await probe({ apiEndpoint: privateEndpoint })).json().models).toMatchObject(models);
+    expect((await call('POST', '/api/backends/codex/profiles', {
+      modelSource, apiEndpoint: privateEndpoint, executable: '/nonexistent/fixture-codex', id: 'default-key', name: 'Default key',
+    })).statusCode).toBe(200);
+    expect((await call('GET', `/api/backends/codex/catalog?projectId=${project.id}&profileId=default-key&allModels=1`)).json().models).toMatchObject(models);
+    expect(prepare.mock.calls).toEqual([[{}], [{}], [{}]]);
+    expect(resolve.mock.calls).toEqual([[{}], [{}], [{}]]);
+    expect(catalog).not.toHaveBeenCalled();
+    expect(requests).toEqual([
+      ['GET', '/private/v1/models', undefined],
+      ['GET', '/other-private/v1/models', undefined],
+      ['GET', '/private/v1/models', undefined], ['GET', '/private/v1/models', 'Bearer fixture-default-key'],
+      ['GET', '/private/v1/models', undefined], ['GET', '/private/v1/models', 'Bearer fixture-default-key'],
     ]);
   });
 
   it('reads loopback model-source usage for a saved profile and surfaces redacted usage failures', async () => {
     let failMode: string | undefined;
+    let plan = 'Max';
     const gateway = createServer((request, response) => {
       if (request.url === '/prefix/me/usage') {
         if (failMode === '401') return response.writeHead(401).end('unauthorized');
-        return response.end(JSON.stringify({ plan: 'Max', authorization: request.headers.authorization }));
+        return response.end(JSON.stringify({ plan, authorization: request.headers.authorization }));
       }
       return response.writeHead(404).end();
     });
@@ -1645,8 +1805,10 @@ describe('app route surface after ACP removal', () => {
     const modelSource = 'fixture.usage.models';
     const plugin: Plugin = {
       manifest: { id: 'fixture.usage', vendor: 'Fixture', name: 'Usage', apiVersion: 1, defaultEnabled: true,
-        contributes: { modelSources: [{ id: modelSource, title: { en: 'Usage' }, role: 'adapter', protocols: ['openai-responses'], usage: true }] } },
-      activate: host => ({ modelSources: [{ id: modelSource, role: 'adapter', label: 'Usage', protocols: ['openai-responses'],
+        contributes: { page: {}, modelSources: [{ id: modelSource, title: { en: 'Usage' }, role: 'adapter', protocols: ['openai-responses'], usage: true }] } },
+      activate: host => ({
+        page: { read: () => ({ sections: [] }), run: async () => { plan = 'Updated'; } },
+        modelSources: [{ id: modelSource, role: 'adapter', label: 'Usage', protocols: ['openai-responses'],
         resolve: () => ({}),
         catalog: async () => [],
         usage: async overrides => {
@@ -1663,6 +1825,11 @@ describe('app route surface after ACP removal', () => {
     const ok = await call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=fixture`);
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({ account: { plan: 'Max:Bearer usage-secret-key' } });
+
+    const changed = await call('POST', '/api/integrations/fixture.usage/page', { run: { action: 'change-plan' } });
+    expect(changed.statusCode).toBe(200);
+    const updated = await call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=fixture&wait=1`);
+    expect(updated.json()).toMatchObject({ account: { plan: 'Updated:Bearer usage-secret-key' } });
 
     failMode = '401';
     const failed = await call('GET', `/api/backends/codex/usage?projectId=${project.id}&profileId=fixture&refresh=1`);
@@ -1774,7 +1941,7 @@ describe('app route surface after ACP removal', () => {
     expect(preview).toMatchObject({ sessionIds: [root.id, chat.id], effects: { discussions: 1, schedules: 0 }, blocker: { code: 'SESSION_DELETE_BLOCKED' } });
     // The first message is still queued: nothing is stopped or cancelled on the user's behalf.
     expect((await call('DELETE', `/api/sessions/${root.id}`, { sessionIds: preview.sessionIds })).json().error.code).toBe('SESSION_DELETE_BLOCKED');
-    store.updateRun(run.id, { state: 'completed', native: { ...run.native!, delivery: 'observed' } });
+    seedRun(store, run.id, { state: 'completed', native: { ...run.native!, delivery: 'observed' } });
     // A side chat opened after the confirmation is confirmed again rather than deleted unseen.
     expect((await call('DELETE', `/api/sessions/${root.id}`, { sessionIds: [root.id] })).json().error.code).toBe('SESSION_DELETE_SCOPE_CHANGED');
 
@@ -1842,6 +2009,14 @@ describe('app route surface after ACP removal', () => {
     expect((await call('PATCH', '/api/settings', { defaultMode: 'plan' })).statusCode).toBe(503);
   });
 
+  it('merges Agent defaults per Agent: saving one keeps the others', async () => {
+    const codex = { profileId: 'local', model: 'codex-model' };
+    const plugin = { model: 'plugin-model' };
+    const { call, settings } = await boot({ nativeBackendDefaults: { codex, 'acme.agent': plugin } as never });
+    expect((await call('PATCH', '/api/settings', { nativeBackendDefaults: { codex: { ...codex, model: 'next' } } })).statusCode).toBe(200);
+    expect(settings.getSettings().nativeBackendDefaults).toMatchObject({ codex: { model: 'next' }, 'acme.agent': plugin });
+  });
+
   it('applies approval defaults to new sessions, permits overrides and restores the backend default when cleared', async () => {
     const codex = { profileId: 'local', model: 'codex-model', mode: 'agent' };
     const cursor = { profileId: 'default', approval: 'allowlist' };
@@ -1862,6 +2037,8 @@ describe('app route surface after ACP removal', () => {
     expect((await call('GET', '/api/sessions')).json().find((item: { id: string }) => item.id === existing.json().id).approval).toBe('on-request');
     expect((await call('POST', '/api/sessions', { ...input, approval: 'on-request' })).json().approval).toBe('on-request');
     expect((await call('POST', '/api/sessions', { ...input, backendId: 'cursor' })).json().approval).toBe('allowlist');
+    expect((await call('POST', '/api/backends/codex/profiles', { id: 'team', name: 'Team', defaultModel: 'team-model' })).statusCode).toBe(200);
+    expect((await call('POST', '/api/sessions', { ...input, backendProfileId: 'team' })).json()).toMatchObject({ backendId: 'codex', backendProfileId: 'team', approval: 'read-only' });
 
     const invalid = await call('PATCH', '/api/settings', { nativeBackendDefaults: { codex: { ...codex, approval: 'allowlist' }, cursor } });
     expect(invalid.statusCode).toBe(400);
@@ -1925,7 +2102,7 @@ describe('app route surface after ACP removal', () => {
     expect(emptyModelSession.statusCode).toBe(200);
     expect(emptyModelSession.json()).toMatchObject({ backendId: 'codex', backendProfileId: 'team', model: 'team-model' });
 
-    const unsupportedMode = await call('POST', '/api/sessions', { projectId, kind: 'native', backendId: 'codex', backendProfileId: 'team', mode: 'plan' });
+    const unsupportedMode = await call('POST', '/api/sessions', { projectId, kind: 'native', backendId: 'claude', mode: 'plan' });
     expect(unsupportedMode.statusCode).toBe(400);
     expect((unsupportedMode.json() as { error: { code: string } }).error.code).toBe('NATIVE_MODE_UNSUPPORTED');
     const traex = await call('POST', '/api/sessions', { projectId, kind: 'native', backendId: 'traex' });
@@ -2214,10 +2391,11 @@ describe('worktree projects', () => {
     // The launched runs never ran (the dispatcher is closed); settle one so it can be discarded.
     const victim = group.attempts[0]!;
     for (const run of store.listRuns(victim.sessionId)) {
-      store.transitionNativeRun(run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain'], { delivery: 'failed' }, { state: 'failed' });
+      seedNativeRun(store, run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain'], { delivery: 'failed' }, { state: 'failed' });
     }
     const discarded = await call('POST', `/api/attempts/${group.id}/discard`, { sessionId: victim.sessionId, removeWorktree: true });
     expect(discarded.statusCode).toBe(200);
+    expect(discarded.json().warnings).toEqual([]);
     expect(discarded.json().group.attempts[0].discardedAt).toBeTruthy();
     expect(store.getSession(victim.sessionId).archivedAt).toBeTruthy();
     expect(store.getProject(victim.projectId).archivedAt).toBeTruthy();
@@ -2247,7 +2425,7 @@ describe('worktree projects', () => {
     expect(compared.attempts.find(item => item.sessionId === chosen.sessionId)?.comparison?.files.map(file => file.path)).toEqual(['added.txt', 'notes.txt']);
     for (const attempt of group.attempts) {
       for (const run of store.listRuns(attempt.sessionId)) {
-        store.transitionNativeRun(run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain'], { delivery: 'failed' }, { state: 'failed' });
+        seedNativeRun(store, run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain'], { delivery: 'failed' }, { state: 'failed' });
       }
     }
     // The dispatcher is closed so the attempts never run; the merge only needs their workspaces held.
@@ -2431,7 +2609,7 @@ describe('orchestration submissions', () => {
     const earlier = `${'以下是更早的交接内容。'.repeat(400)}\nEARLIER-STATE-MARKER`;
     const source = store.createSession({ projectId: project.id, kind: 'native', title: 'Continued conversation', origin: { kind: 'handoff', sessionId: 'older' } });
     const opening = store.acceptNativeRun(source.id, 'opening', { text: earlier, attachmentIds: [], context: [] }, { mode: 'agent' });
-    store.transitionNativeRun(opening.id, ['queued'], { delivery: 'observed' }, { state: 'completed' });
+    seedNativeRun(store, opening.id, ['queued'], { delivery: 'observed' }, { state: 'completed' });
     store.indexMessages([
       { sessionId: source.id, messageId: 'reply-start', kind: 'assistant', text: 'Looking at the reader first', at: new Date(Date.parse(opening.createdAt) + 1_000).toISOString() },
       { sessionId: source.id, messageId: 'edit', kind: 'tool', text: 'Edit src/reader.ts', at: new Date(Date.parse(opening.createdAt) + 2_000).toISOString() },
@@ -2468,14 +2646,14 @@ describe('orchestration submissions', () => {
     const first = store.acceptNativeRun(session.id, 'first', { text: 'first question', attachmentIds: [], context: [] }, { mode: 'agent' });
     const queued = store.acceptNativeRun(session.id, 'queued', { text: 'queued question', attachmentIds: [], context: [] }, { mode: 'agent' });
     const at = Date.parse(first.createdAt);
-    store.transitionNativeRun(first.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: at, completedAt: at + 3_000 } }, { state: 'completed' });
+    seedNativeRun(store, first.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: at, completedAt: at + 3_000 } }, { state: 'completed' });
     store.indexMessages([{ sessionId: session.id, messageId: 'answer-first', kind: 'assistant', text: 'answer to first question', at: new Date(at + 2_000).toISOString() }]);
     vi.spyOn(nativeBackends, 'indexableTranscript').mockResolvedValue([]);
     const fork = await call('POST', `/api/sessions/${session.id}/fork`, { clientSessionId: 'queued-fork', commandId: 'fork-command', runId: first.id, note: 'follow up' });
     expect(fork.statusCode).toBe(202);
     expect(fork.json().run.prompt).toContain('answer to first question');
     expect(fork.json().run.prompt).not.toContain('queued question');
-    store.transitionNativeRun(queued.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: at + 4_000, completedAt: at + 6_000 } }, { state: 'completed' });
+    seedNativeRun(store, queued.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: at + 4_000, completedAt: at + 6_000 } }, { state: 'completed' });
     store.indexMessages([{ sessionId: session.id, messageId: 'answer-queued', kind: 'assistant', text: 'answer to queued question', at: new Date(at + 5_000).toISOString() }]);
     const laterFork = await call('POST', `/api/sessions/${session.id}/fork`, { clientSessionId: 'later-queued-fork', commandId: 'fork-command', runId: first.id, note: 'follow up' });
     expect(laterFork.statusCode).toBe(202);
@@ -2485,8 +2663,8 @@ describe('orchestration submissions', () => {
     const rounded = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
     const turnOne = store.acceptNativeRun(rounded.id, 'turn-1', { text: 'inspect spaces', attachmentIds: [], context: [] }, { mode: 'agent' });
     const turnTwo = store.acceptNativeRun(rounded.id, 'turn-2', { text: 'explain messages', attachmentIds: [], context: [] }, { mode: 'agent' });
-    store.transitionNativeRun(turnOne.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: Date.parse('2026-01-01T00:00:01.483Z') } }, { state: 'completed' });
-    store.transitionNativeRun(turnTwo.id, ['queued'], { delivery: 'failed', timings: { dispatchAt: Date.parse('2026-01-01T00:01:02.777Z') } }, { state: 'failed' });
+    seedNativeRun(store, turnOne.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: Date.parse('2026-01-01T00:00:01.483Z') } }, { state: 'completed' });
+    seedNativeRun(store, turnTwo.id, ['queued'], { delivery: 'failed', timings: { dispatchAt: Date.parse('2026-01-01T00:01:02.777Z') } }, { state: 'failed' });
     store.journal.append(rounded.id, [
       { kind: 'user_message_chunk', nativeId: 'u1', at: '2026-01-01T00:00:05.000Z', payload: { type: 'user_message_chunk', nativeId: 'u1', createdAt: '2026-01-01T00:00:05.000Z', data: { content: { type: 'text', text: 'inspect spaces' } } } },
       { kind: 'agent_message_chunk', nativeId: 'a1', at: '2026-01-01T00:00:01.000Z', payload: { type: 'agent_message_chunk', nativeId: 'a1', createdAt: '2026-01-01T00:00:01.000Z', data: { content: { type: 'text', text: 'P0 P1 P2 proposal' } } } },
@@ -2514,8 +2692,8 @@ describe('orchestration submissions', () => {
     const dup = store.createSession({ projectId: project.id, kind: 'native', title: 'Repeated prompt' });
     const r1 = store.acceptNativeRun(dup.id, 'dup-1', { text: 'continue', attachmentIds: [], context: [] }, { mode: 'agent' });
     const r2 = store.acceptNativeRun(dup.id, 'dup-2', { text: 'continue', attachmentIds: [], context: [] }, { mode: 'agent' });
-    store.transitionNativeRun(r1.id, ['queued'], { delivery: 'observed', nativeMessageId: 'u-dup-1', nativeTurnId: 't-dup-1' }, { state: 'completed' });
-    store.transitionNativeRun(r2.id, ['queued'], { delivery: 'observed', nativeMessageId: 'u-dup-2', nativeTurnId: 't-dup-2' }, { state: 'completed' });
+    seedNativeRun(store, r1.id, ['queued'], { delivery: 'observed', nativeMessageId: 'u-dup-1', nativeTurnId: 't-dup-1' }, { state: 'completed' });
+    seedNativeRun(store, r2.id, ['queued'], { delivery: 'observed', nativeMessageId: 'u-dup-2', nativeTurnId: 't-dup-2' }, { state: 'completed' });
     store.journal.append(dup.id, [
       { kind: 'user_message_chunk', nativeId: 'u-dup-1', turnId: 't-dup-1', at: '2026-01-01T00:00:01.000Z', payload: { type: 'user_message_chunk', nativeId: 'u-dup-1', nativeTurnId: 't-dup-1', runId: r1.id, createdAt: '2026-01-01T00:00:01.000Z', data: { content: { type: 'text', text: 'continue' } } } },
       { kind: 'agent_message_chunk', nativeId: 'a-dup-1', turnId: 't-dup-1', at: '2026-01-01T00:00:02.000Z', payload: { type: 'agent_message_chunk', nativeId: 'a-dup-1', nativeTurnId: 't-dup-1', runId: r1.id, createdAt: '2026-01-01T00:00:02.000Z', data: { content: { type: 'text', text: 'FIRST-TURN-ONLY' } } } },
@@ -2531,11 +2709,11 @@ describe('orchestration submissions', () => {
     expect(midFork.json().run.prompt).toContain('Try approach B');
 
     // 2b) Native fork without a note stays idle with cloned nativeSessionId and no auto-sent run.
-    const nativeForkSpy = vi.spyOn(nativeBackends, 'forkNativeSession').mockResolvedValue({ nativeSessionId: 'native-fork-idle' });
+    const nativeForkSpy = vi.spyOn(nativeBackends, 'forkNativeSession').mockResolvedValue({ nativeSessionId: 'native-fork-idle', inheritedBytes: 4096 });
     const nativeIdle = await call('POST', `/api/sessions/${dup.id}/fork`, { clientSessionId: 'native-idle-fork', commandId: 'native-idle-cmd', runId: r1.id });
     expect(nativeIdle.statusCode).toBe(202);
     expect(nativeIdle.json().run).toBeUndefined();
-    expect(nativeIdle.json().session).toMatchObject({ id: 'native-idle-fork', state: 'idle', nativeSessionId: 'native-fork-idle' });
+    expect(nativeIdle.json().session).toMatchObject({ id: 'native-idle-fork', state: 'idle', nativeSessionId: 'native-fork-idle', inheritedHistory: { nativeSessionId: 'native-fork-idle', bytes: 4096 } });
     expect(store.listRuns('native-idle-fork')).toHaveLength(0);
     // Sending a message on a natively forked session sends only the user's text (no deferred brief).
     const nativeMsg = await call('POST', '/api/sessions/native-idle-fork/native/send', { commandId: 'native-user-msg', text: 'Switch to approach B' });
@@ -2753,7 +2931,7 @@ describe('Riffet MCP tools', () => {
     const rpc = (bearer: string, method: string, params?: unknown) => app.inject({ method: 'POST', url: '/api/riffet-mcp', headers: { host: '127.0.0.1:4317', authorization: `Bearer ${bearer}` }, payload: { method, params } });
     // A conversation opened from the composer belongs to no task, so it has no task tools. The Agent-call and
     // session-message tools are listed for every conversation but a called one; whether one is allowed is checked when it is made.
-    expect(((await rpc(token, 'tools/list')).json() as { result: { tools: Array<{ name: string }> } }).result.tools.map(tool => tool.name)).toEqual(['read_context', 'schedule_wakeup', 'cancel_wakeup', 'list_wakeups', 'schedule_task', 'notify_user', 'ask_user', 'list_devices', 'agent_member', 'agent_list', 'agent_call', 'agent_wait', 'agent_stop', 'session_list', 'session_send']);
+    expect(((await rpc(token, 'tools/list')).json() as { result: { tools: Array<{ name: string }> } }).result.tools.map(tool => tool.name)).toEqual(['read_context', 'schedule_wakeup', 'cancel_wakeup', 'list_wakeups', 'schedule_task', 'notify_user', 'ask_user', 'list_devices', 'agent_member', 'agent_list', 'agent_call', 'agent_wait', 'agent_stop', 'agent_read', 'session_list', 'session_send']);
     // No device was given, so none is listed.
     expect(((await rpc(token, 'tools/call', { name: 'list_devices', arguments: {} })).json() as { result: { structuredContent: { devices: unknown[] } } }).result.structuredContent.devices).toEqual([]);
     // The credential is not a device token, and a forged one is refused.
@@ -3042,11 +3220,12 @@ describe('API authentication boundary', () => {
     const { request: httpsRequest } = await import('node:https');
     const { createIdentity, verificationCode } = await import('./links/identity.js');
     const phone = createIdentity('phone', 'p256');
-    const call = (path: string, options: { method?: string; body?: unknown; bearer?: string; cert?: boolean }) => new Promise<{ status: number; json: Record<string, any>; server: string }>((resolve, reject) => {
-      const request = httpsRequest({ host: '127.0.0.1', port, path, method: options.method ?? 'GET', rejectUnauthorized: false, ...(options.cert ? { key: phone.key, cert: phone.cert } : {}),
+    const call = (path: string, options: { method?: string; body?: unknown; bearer?: string; cert?: boolean; agent?: import('node:https').Agent }) => new Promise<{ status: number; json: Record<string, any>; server: string; resumed: boolean }>((resolve, reject) => {
+      const request = httpsRequest({ host: '127.0.0.1', port, path, method: options.method ?? 'GET', rejectUnauthorized: false, ...(options.cert ? { key: phone.key, cert: phone.cert } : {}), ...(options.agent ? { agent: options.agent } : {}),
         headers: { host: `127.0.0.1:${port}`, ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.bearer ? { authorization: `Bearer ${options.bearer}` } : {}) } }, response => {
-        const server = (response.socket as import('node:tls').TLSSocket).getPeerCertificate().fingerprint256;
-        let text = ''; response.on('data', chunk => { text += chunk; }); response.on('end', () => resolve({ status: response.statusCode!, json: JSON.parse(text || '{}'), server }));
+        const socket = response.socket as import('node:tls').TLSSocket;
+        const server = socket.getPeerCertificate().fingerprint256, resumed = socket.isSessionReused();
+        let text = ''; response.on('data', chunk => { text += chunk; }); response.on('end', () => resolve({ status: response.statusCode!, json: JSON.parse(text || '{}'), server, resumed }));
       });
       request.on('error', reject);
       request.end(options.body ? JSON.stringify(options.body) : undefined);
@@ -3063,6 +3242,11 @@ describe('API authentication boundary', () => {
     // Its token works over TLS with its certificate, and nowhere else.
     expect((await call('/api/sessions', { bearer: token, cert: true })).status).toBe(200);
     expect((await call('/api/sessions', { bearer: token })).json.error.code).toBe('DEVICE_CERTIFICATE_REQUIRED');
+    // A new connection resumes the TLS session, as phones do, and still carries the device's certificate.
+    const { Agent } = await import('node:https');
+    const fresh = new Agent({ keepAlive: false });
+    expect((await call('/api/sessions', { bearer: token, cert: true, agent: fresh })).status).toBe(200);
+    expect(await call('/api/sessions', { bearer: token, cert: true, agent: fresh })).toMatchObject({ status: 200, resumed: true });
     const plain = await app.inject({ method: 'GET', url: '/api/sessions', headers: { host: '127.0.0.1', authorization: `Bearer ${token}` } });
     expect(plain.json().error.code).toBe('DEVICE_CERTIFICATE_REQUIRED');
     // Both ends show the same comparison code.
@@ -3287,6 +3471,7 @@ describe('session list push', () => {
     response.on('data', (chunk: string) => { body += chunk; });
     const frames = () => [...body.matchAll(/event: changed\ndata: (.*)\n/g)].map(match => JSON.parse(match[1]!) as Record<string, number>);
     const current = () => ({ revision: store.listRevision, terminals: store.terminalsRevision, projects: store.projectRevision, marks: store.marksRevision, workItems: store.workItemsRevision, favorites: store.favoritesRevision });
+    const { diagrams } = (await call('GET', '/api/bootstrap')).json();
     const stream = '/api/lists/stream';
     const host = '127.0.0.1:4317';
     await expect(app.injectWS(stream, { headers: { host } })).rejects.toThrow('401');
@@ -3299,8 +3484,9 @@ describe('session list push', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(body).toContain(': connected');
     // Where every list stands on connect, so a reconnect reads only what moved meanwhile.
-    expect(frames()).toEqual([current()]);
-    expect(socketFrames).toEqual([{ event: 'changed', data: current() }]);
+    const initial = { ...current(), diagrams };
+    expect(frames()).toEqual([initial]);
+    expect(socketFrames).toEqual([{ event: 'changed', data: initial }]);
     const sessions = store.listRevision;
     const created = await call('POST', '/api/projects', { cwd: projectDir });
     expect(created.statusCode).toBe(200);
@@ -3327,6 +3513,10 @@ describe('native startup workspace reservations', () => {
       return { promise, resolve };
     };
     const entered = [deferred(), deferred()], gates = [deferred(), deferred()];
+    const waitForEntry = (entry: Promise<void>, response: ReturnType<typeof call>) => Promise.race([
+      entry,
+      response.then(result => { throw new Error(`Request finished before reaching its gate: ${result.statusCode} ${result.body}`); }),
+    ]);
     let count = 0;
     const configure = vi.spyOn(nativeBackends, 'configure').mockImplementation(async current => {
       const index = count++;
@@ -3334,16 +3524,20 @@ describe('native startup workspace reservations', () => {
       await gates[index]!.promise;
       return current;
     });
-    const first = call('POST', `/api/sessions/${session.id}/native/configure`, { model: 'first' }).then(response => response);
-    await entered[0]!.promise;
-    const second = call('POST', `/api/sessions/${session.id}/native/configure`, { model: 'second' }).then(response => response);
-    expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
-    gates[0]!.resolve();
-    await entered[1]!.promise;
-    expect((await first).statusCode).toBe(200);
-    expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
-    gates[1]!.resolve();
-    expect((await second).statusCode).toBe(200);
+    try {
+      const first = call('POST', `/api/sessions/${session.id}/native/configure`, { model: 'first' });
+      await waitForEntry(entered[0]!.promise, first);
+      const second = call('POST', `/api/sessions/${session.id}/native/configure`, { model: 'second' });
+      expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
+      gates[0]!.resolve();
+      await waitForEntry(entered[1]!.promise, second);
+      expect((await first).statusCode).toBe(200);
+      expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
+      gates[1]!.resolve();
+      expect((await second).statusCode).toBe(200);
+    } finally {
+      for (const gate of gates) gate.resolve();
+    }
     expect(configure).toHaveBeenCalledTimes(2);
     const release = dispatch.reserveWorkspace([project.id]);
     try {
@@ -3358,11 +3552,17 @@ describe('native startup workspace reservations', () => {
       await prewarmGate.promise;
       return { state: 'skipped', reason: 'test' };
     });
-    const prewarming = call('POST', '/api/native/prewarm', { projectId: project.id }).then(response => response);
-    await prewarmEntered.promise;
-    expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
-    prewarmGate.resolve();
-    expect((await prewarming).statusCode).toBe(200);
+    // A claim reaches the driver even under memory pressure, when it can only renew.
+    const prewarming = call('POST', '/api/native/prewarm', { projectId: project.id, claimId: 'reservation-test' });
+    try {
+      await waitForEntry(prewarmEntered.promise, prewarming);
+      expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
+    } finally {
+      prewarmGate.resolve();
+    }
+    const prewarmed = await prewarming;
+    expect(prewarmed.statusCode).toBe(200);
+    expect(prewarmed.json()).toEqual({ state: 'skipped', reason: 'test' });
     dispatch.reserveWorkspace([project.id])();
   });
 });
@@ -3375,12 +3575,21 @@ describe('service monitor', () => {
     cleanups.push(async () => { child.kill('SIGKILL'); });
     const snapshot = (await call('GET', '/api/system/monitor')).json();
     expect(snapshot.processes[0]).toMatchObject({ pid: process.pid, kind: 'server', canTerminate: false });
-    expect(snapshot.processes.find((item: { pid: number }) => item.pid === child.pid)).toMatchObject({ kind: 'child', canTerminate: true });
+    const target = snapshot.processes.find((item: { pid: number }) => item.pid === child.pid);
+    expect(target).toMatchObject({ kind: 'child' });
     expect(snapshot.requests.total).toBeGreaterThan(0);
     expect((await call('POST', `/api/system/processes/${process.pid}/terminate`)).statusCode).toBe(403);
     for (const pid of [process.ppid, 1]) expect((await call('POST', `/api/system/processes/${pid}/terminate`)).statusCode).toBe(404);
     expect((await call('POST', '/api/system/processes/-1/terminate')).statusCode).toBe(400);
-    expect((await call('POST', `/api/system/processes/${child.pid}/terminate`)).json()).toEqual({ ok: true });
+    const url = `/api/system/processes/${child.pid}/terminate`;
+    if (!target.canTerminate) {
+      expect(target.instance).toBeUndefined();
+      expect((await call('POST', url)).statusCode).toBe(403);
+      return;
+    }
+    expect((await call('POST', url)).statusCode).toBe(409);
+    expect((await call('POST', url, { instance: 'stale' })).statusCode).toBe(409);
+    expect((await call('POST', url, { instance: target.instance })).json()).toEqual({ ok: true });
     expect(await exited).toBe('SIGTERM');
     expect((await call('GET', '/api/system/monitor')).json().requests.inFlight).toBe(1);
   });
@@ -3436,6 +3645,23 @@ describe('folder favorites', () => {
     expect(store.listFolderFavorites(project.id)).toEqual([]);
     expect((await call('PATCH', `/api/folder-favorites/${created.id}`, { used: true })).statusCode).toBe(404);
     expect((await call('GET', `/api/folder-favorites?projectId=${project.id}`)).statusCode).toBe(404);
+  });
+
+  it('marks session message notices read in bulk while leaving active waiting notices intact', async () => {
+    const { call, notices, projectDir } = await boot();
+    const project = (await call('POST', '/api/projects', { cwd: projectDir })).json() as { id: string };
+    const session = (await call('POST', '/api/sessions', { projectId: project.id, kind: 'native', backendId: 'claude' })).json() as { id: string };
+    notices.add({ sessionId: session.id, body: 'First note', source: 'agent' });
+    notices.add({ sessionId: session.id, body: 'Second note', source: 'wakeup' });
+    notices.upsert(`call-waiting:${session.id}`, { sessionId: session.id, body: 'Codex 在等你确认', source: 'agent', kind: 'waiting' });
+
+    const res = await call('POST', '/api/inbox/notices/read-session', { sessionId: session.id });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ count: 2 });
+
+    const listed = (await call('GET', '/api/inbox/notices')).json() as { notices: Array<{ body: string; kind?: string; readAt?: string }> };
+    expect(listed.notices.filter(n => n.kind !== 'waiting').every(n => Boolean(n.readAt))).toBe(true);
+    expect(listed.notices.find(n => n.kind === 'waiting')?.readAt).toBeUndefined();
   });
 });
 

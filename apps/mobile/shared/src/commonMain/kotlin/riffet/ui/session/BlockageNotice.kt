@@ -1,0 +1,83 @@
+package riffet.ui.session
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import riffet.contracts.SessionBlockage
+import riffet.contracts.SessionBlockageAction
+import riffet.i18n.L10n
+import riffet.ui.design.ConfirmDialog
+import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.Notice
+import riffet.ui.design.NoticeKind
+import riffet.ui.design.RiffetTextButton
+import org.jetbrains.compose.resources.rememberResourceEnvironment
+
+/** One server-owned wait and its available exits, docked above the input. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BlockageNotice(
+    blockage: SessionBlockage,
+    pending: Boolean,
+    enabled: Boolean,
+    onAction: (SessionBlockageAction) -> Unit,
+    modifier: Modifier = Modifier,
+    terminalToken: String? = null,
+    onOpenTerminal: (() -> Unit)? = null,
+) {
+    rememberResourceEnvironment()
+    val metrics = LocalInterfaceStyle.current.metrics
+    var confirmation by remember(blockage.id) { mutableStateOf<SessionBlockageAction?>(null) }
+    val offered = if (blockage.deadline != null) emptyList() else blockage.actions.filter { action ->
+        action.token.isNotBlank() && L10n.blockageActionTitle(action.kind) != null && when (action.kind) {
+            "end-runtime", "check-status" -> !blockage.target?.runId.isNullOrBlank()
+            "open-terminal" -> onOpenTerminal != null && action.token == terminalToken
+            else -> true
+        }
+    }.distinctBy { it.kind }
+    val end = offered.firstOrNull { it.kind == "end-runtime" }
+    val actions = if (end != null && offered.none { it.kind == "check-status" })
+        listOf(SessionBlockageAction(kind = "check-status", token = end.token)) + offered else offered
+    Notice(
+        message = L10n.blockageTitle(blockage),
+        kind = NoticeKind.INFO,
+        modifier = modifier,
+        actions = if (actions.isEmpty()) null else {
+            {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+                    actions.forEach { action ->
+                        RiffetTextButton(
+                            enabled = enabled && !pending,
+                            contentPadding = PaddingValues(0.dp),
+                            onClick = {
+                                if (L10n.blockageConfirmation(action.kind) != null) confirmation = action
+                                else if (action.kind == "open-terminal") onOpenTerminal?.invoke()
+                                else onAction(action)
+                            },
+                        ) { Text(L10n.blockageActionTitle(action.kind).orEmpty()) }
+                    }
+                }
+            }
+        },
+    )
+    confirmation?.let { action ->
+        ConfirmDialog(
+            title = L10n.blockageConfirmationTitle(action.kind).orEmpty(),
+            message = L10n.blockageConfirmation(action.kind),
+            confirmLabel = L10n.blockageActionTitle(action.kind).orEmpty(),
+            danger = true,
+            enabled = enabled && !pending,
+            onDismiss = { confirmation = null },
+            onConfirm = { confirmation = null; onAction(action) },
+        )
+    }
+}

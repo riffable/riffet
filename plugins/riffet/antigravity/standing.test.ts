@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -156,5 +156,31 @@ describe('Antigravity standing team member isolation', () => {
     expect(evaluateStandingToolUse('Bash', { command: 'echo hi' }, bgPolicy)).toMatchObject({ decision: 'deny' });
     expect(evaluateStandingToolUse('view_file', { AbsolutePath: f.agentsFile }, bgPolicy)).toEqual({ decision: 'allow' });
     expect(evaluateStandingToolUse('mcp__riffet__read_context', { snapshot: 'abc' }, bgPolicy)).toEqual({ decision: 'allow' });
+  });
+
+  it('derives identical standingMemberKey and enforces leaf symlink guards across symlinked home spellings', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'riffet-agy-standing-link-'));
+    roots.push(base);
+    const realHome = join(base, 'data00-home');
+    const linkedHome = join(base, 'home-link');
+    const realMember = join(realHome, 'members', 'researcher');
+    const linkedMember = join(linkedHome, 'members', 'researcher');
+    await mkdir(join(realMember, 'memory'), { recursive: true });
+    await writeFile(join(realMember, 'AGENTS.md'), 'PROTECTED');
+    await symlink(realHome, linkedHome);
+
+    expect(standingMemberKey({ memoryDir: join(linkedMember, 'memory') }))
+      .toBe(standingMemberKey({ memoryDir: join(realMember, 'memory') }));
+
+    const linkToAgents = join(realMember, 'memory', 'alias.md');
+    await symlink(join(realMember, 'AGENTS.md'), linkToAgents);
+    const policy: StandingGuardPolicy = {
+      memberDir: linkedMember,
+      cwd: linkedMember,
+      protectedFiles: [join(linkedMember, 'AGENTS.md'), join(linkedMember, 'config', '**')],
+      isBackgroundRun: false,
+    };
+    expect(standingProtectsPath(linkToAgents, policy)).toBe(true);
+    expect(standingProtectsPath(join(realMember, 'config', 'nested', 'x.json'), policy)).toBe(true);
   });
 });

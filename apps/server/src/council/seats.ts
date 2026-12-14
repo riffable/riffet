@@ -7,6 +7,7 @@ import {
 import { AppError } from '../errors.js';
 import type { NativeSessionRequest } from '../native/session-input.js';
 import type { Store } from '../store.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import type { TimelineService } from '../timeline/service.js';
 
 /** How a speech's turn ended: its answer, or why there is none. */
@@ -42,6 +43,23 @@ export interface SeatDriver {
 }
 
 const ENDED = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
+
+/** `ended`: the older state is not `queued` or `running`, read from the lifecycle. */
+const endedRun = (run: Run, label: string): boolean => {
+  const legacy = ENDED.has(run.state);
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+};
+
+/** `run.state === 'completed'`, read from the lifecycle. */
+const completedRun = (run: Run, label: string): boolean => {
+  const legacy = run.state === 'completed';
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree(label, legacy, !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered' && !life.target.open
+    : execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed');
+};
 
 /** Where the seats of discussions without a project of the owner's run: an empty directory, never listed. */
 export function councilProject(store: Store, stateDir: string): Project {
@@ -95,7 +113,7 @@ export class AgentSeats implements SeatDriver {
     const { store, orchestration } = this.deps;
     if (seat.sessionId && this.alive(seat.sessionId)) {
       // A turn left running by a stop the server did not see through is cut now, so this one is not queued behind it.
-      for (const run of store.listUnfinishedNativeRuns(seat.sessionId)) this.stop(seat.sessionId, run.id);
+      for (const run of store.listActiveRuns(seat.sessionId)) this.stop(seat.sessionId, run.id);
       return { sessionId: seat.sessionId, runId: orchestration.message(seat.sessionId, text, randomUUID()).id };
     }
     const launch = await this.deps.launch(seat.model.backendId, seat.model.profileId);
@@ -140,7 +158,7 @@ export class AgentSeats implements SeatDriver {
         if (done) return;
         let run: Run;
         try { run = store.getRun(runId); } catch { finish(() => reject(new Error('The seat\'s conversation is gone'))); return; }
-        if (ENDED.has(run.state)) { finish(() => resolve(run)); return; }
+        if (endedRun(run, 'council/seats.wait')) { finish(() => resolve(run)); return; }
         if (!this.alive(sessionId)) { finish(() => reject(new Error('The seat\'s conversation is gone'))); return; }
         // Nobody answers a seat's question or approval: the turn is cut and the speech fails.
         if (store.getSession(sessionId).state === 'waiting') {
@@ -157,7 +175,7 @@ export class AgentSeats implements SeatDriver {
     }).then(async run => {
       const text = await this.answer(sessionId, runId);
       const metrics = run.native?.metrics ? { metrics: run.native.metrics } : {};
-      if (run.state !== 'completed') return { status: 'failed', text, error: run.error ?? `The turn ended ${run.state}`, ...metrics };
+      if (!completedRun(run, 'council/seats.speak')) return { status: 'failed', text, error: run.error ?? `The turn ended ${run.state}`, ...metrics };
       return text ? { status: 'done', text, ...metrics } : { status: 'failed', text, error: 'The Agent gave no answer', ...metrics };
     });
   }
@@ -168,7 +186,7 @@ export class AgentSeats implements SeatDriver {
 
   stopAll(sessionId: string): void {
     if (!this.alive(sessionId)) return;
-    for (const run of this.deps.store.listUnfinishedNativeRuns(sessionId)) this.stop(sessionId, run.id);
+    for (const run of this.deps.store.listActiveRuns(sessionId)) this.stop(sessionId, run.id);
   }
 
   watch(sessionId: string, runId: string, onRows: (upserts: TimelineRow[], deletes: string[]) => void): () => void {
@@ -201,7 +219,7 @@ export class AgentSeats implements SeatDriver {
   async remove(sessionId: string): Promise<void> {
     const { store } = this.deps;
     if (!this.alive(sessionId)) return;
-    for (const run of store.listUnfinishedNativeRuns(sessionId)) this.stop(sessionId, run.id);
+    for (const run of store.listActiveRuns(sessionId)) this.stop(sessionId, run.id);
     const until = Date.now() + COUNCIL_BUDGET.removeWaitMs;
     for (;;) {
       try { await this.deps.delete(sessionId); return; } catch (error) {

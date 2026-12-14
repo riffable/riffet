@@ -5,7 +5,8 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { TUI_TOKEN_ENV } from '../../../apps/server/src/backends/codex/config.js';
 import { listWorkbenchAppServers } from '../../../apps/server/src/backends/shared/app-server-daemons.js';
-import { stopProcessGroup } from '../../../apps/server/src/backends/shared/codex-app-server.js';
+import { stopVerifiedGroup } from '../../../apps/server/src/backends/shared/child-process.js';
+import { snapshot } from '../../../apps/server/src/process/index.js';
 import { SANDBOX_EXEC } from '../../../apps/server/src/plugins-host/sandbox.js';
 import { shellQuote } from '../../../apps/server/src/cli/source-update.js';
 import { resolveCliExecutable } from '../../../packages/plugin-api/src/kit/cli-resolve.js';
@@ -46,6 +47,8 @@ export function traexMockEnv(sandbox: CompatSandbox) {
 /** Writes a native provider config and wrappers before TCK boots a server or probes the executable. */
 export async function prepareTraexMock(input: {
   sandbox: CompatSandbox; mockHub: MockLlmHub; model: string; executable?: string; prevExecutable?: string;
+  /** Exercise TRAE’s own macOS file sandbox. macOS refuses to apply it inside the TCK network sandbox. */
+  nativeFileSandbox?: boolean;
 }): Promise<void> {
   if (process.platform !== 'darwin') {
     throw new Error('TRAE CLI mock runs require macOS sandbox-exec for loopback-only network access.');
@@ -107,19 +110,29 @@ export async function prepareTraexMock(input: {
     }
     const binary = await realpath(resolved.executable);
     const args = [
-      SANDBOX_EXEC, ...policyArgs,
+      ...(input.nativeFileSandbox ? [] : [SANDBOX_EXEC, ...policyArgs]),
       '/usr/bin/env', '-i',
-      `HOME=${suiteHome}`, `TMPDIR=${tmp}`, `TRAE_HOME=${configDir}`, `TRAECLI_HOME=${cliState}`,
+      `HOME=${suiteHome}`, `TMPDIR=${tmp}`,
       'PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
       'SHELL=/bin/bash', 'LANG=en_US.UTF-8', 'GIT_CONFIG_NOSYSTEM=1',
       'TRAECLI_AUTO_UPDATE_ON_STARTUP=0', 'TRAEX_AUTO_UPDATE_ON_STARTUP=0',
       'TRAECLI_SKIP_MIN_VERSION_CHECK=1', 'TRAEX_SKIP_MIN_VERSION_CHECK=1',
       'RIFFET_TCK_TRAEX_API_KEY=tck-mock-traex-key',
+      ...(input.nativeFileSandbox ? [
+        `TRAE_API_BASE_URL=${mockHub.url}`, `HTTP_PROXY=${mockHub.url}`, `HTTPS_PROXY=${mockHub.url}`,
+        'NO_PROXY=127.0.0.1,localhost,::1',
+      ] : []),
     ];
     await writeFile(wrapper, [
       '#!/bin/sh',
+      // Production may select a private TRAE_HOME for a member. Accept only real directories inside this run.
+      `root=${shellQuote(sandbox.root)}`,
+      'home_within_suite() { (cd -P "$1" && case "$PWD/" in "$root/"*) pwd -P ;; *) exit 1 ;; esac); }',
+      `default_config=${shellQuote(configDir)}`, `default_state=${shellQuote(cliState)}`,
+      'config=$(home_within_suite "${TRAE_HOME:-$default_config}") || exit 2',
+      'state=$(home_within_suite "${TRAECLI_HOME:-$default_state}") || exit 2',
       // The TUI auth token is only present when Riffet starts its isolated terminal.
-      `exec ${args.map(shellQuote).join(' ')} "TERM=\${TERM:-xterm-256color}" "${TUI_TOKEN_ENV}=\${${TUI_TOKEN_ENV}:-}" ${shellQuote(binary)} "$@"`,
+      `exec ${args.map(shellQuote).join(' ')} "TRAE_HOME=$config" "TRAECLI_HOME=$state" "TERM=\${TERM:-xterm-256color}" "${TUI_TOKEN_ENV}=\${${TUI_TOKEN_ENV}:-}" ${shellQuote(binary)} "$@"`,
       '',
     ].join('\n'), { mode: 0o700 });
   };
@@ -133,9 +146,13 @@ export async function prepareTraexMock(input: {
   // Fastify shuts down before this hook and can leave its native app-servers running for takeover.
   // Only daemons with the token file or socket in this sandbox belong to this run.
   sandbox.registerCleanup(async () => {
-    const servers = await listWorkbenchAppServers([credentialDir]);
+    const table = await snapshot();
+    if (!table?.complete) throw new Error('Could not verify the TRAE CLI sandbox processes');
+    const servers = await listWorkbenchAppServers([credentialDir], table);
     await Promise.all(servers
       .filter(server => server.tokenFile?.startsWith(`${credentialDir}/`) || server.directory?.startsWith(`${tmp}/`))
-      .map(server => stopProcessGroup(server.pgid)));
+      .map(async server => {
+        if (!await stopVerifiedGroup(table.rows.get(server.pid)!, table)) throw new Error('TRAE CLI sandbox shutdown unconfirmed');
+      }));
   });
 }

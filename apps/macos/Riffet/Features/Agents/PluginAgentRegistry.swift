@@ -18,8 +18,6 @@ struct PluginAgentRenderer {
     /// The Agent has no provider list the host edits; startup defaults use its own model catalog.
     var choosesDefaultModelHere = false
     var diagnostics: (@MainActor (Workbench) async -> PluginDiagnostics)?
-    /// Whether a slash command the Agent's TUI alone can answer should open its terminal after it is sent.
-    var commandNeedsTerminal: ((String) -> Bool)?
 
     func merged(with other: PluginAgentRenderer) -> PluginAgentRenderer {
         let links: (@MainActor (Workbench) -> AnyView)?
@@ -32,8 +30,7 @@ struct PluginAgentRenderer {
             providers: providers ?? other.providers,
             links: links,
             choosesDefaultModelHere: choosesDefaultModelHere || other.choosesDefaultModelHere,
-            diagnostics: diagnostics ?? other.diagnostics,
-            commandNeedsTerminal: commandNeedsTerminal ?? other.commandNeedsTerminal
+            diagnostics: diagnostics ?? other.diagnostics
         )
     }
 }

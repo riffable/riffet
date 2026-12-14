@@ -3,7 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import { catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, parseSelection, type AgentMemberTarget, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconMessageSquareText } from '@/components/icons';
-import { agentMarkStyle, backendSelection, useBackendLabel } from '@/lib/backends';
+import { backendSelection, useBackendLabel } from '@/lib/backends';
 import { cleanLabel } from '@/lib/utils';
 import { useAgentModels } from './agentModels';
 import { sourceTitle, type ModelProviderChoices } from './ModelPicker';
@@ -18,7 +18,7 @@ export interface AgentModelMember { id: string; label: string; icon: ReactNode; 
 /** An agent's mark in the menu; quick chat has none of its own and is drawn as the tab bar draws it. */
 const agentIcon = (backendId: NativeBackendId, className?: string) => backendId === 'chat'
   ? <IconMessageSquareText className={['size-3.5 text-fg-3', className].filter(Boolean).join(' ')} aria-hidden />
-  : <AgentLogo backend={backendId} size={14} {...(className ? { className } : {})} style={agentMarkStyle(backendId)} />;
+  : <AgentLogo backend={backendId} size={14} {...(className ? { className } : {})} />;
 
 /** A choice names its provider too, as in the composer: two providers may offer the same model id. */
 const SEPARATOR = '\u0000';
@@ -54,8 +54,9 @@ function splitAgent(id: string): { backendId: NativeBackendId; profileId?: strin
  * model); without, it lists the providers of the choice's own agent. `quickChat` lists quick chat among the agents.
  * `members` (with `agents`) lists team members after the agents, each opening on the Agents that can run a member.
  */
-export function useAgentModelChoice({ projectId, backends, choice, agents = false, quickChat = false, allowDefault = false, members, memberId }: {
+export function useAgentModelChoice({ projectId, serverId, backends, choice, agents = false, quickChat = false, allowDefault = false, members, memberId }: {
   projectId: string;
+  serverId?: string;
   backends: readonly NativeBackendCatalogEntry[];
   choice: AgentModelValue | undefined;
   agents?: boolean;
@@ -68,7 +69,7 @@ export function useAgentModelChoice({ projectId, backends, choice, agents = fals
 }) {
   const { t } = useLingui();
   const label = useBackendLabel();
-  const agentModels = useAgentModels(projectId);
+  const agentModels = useAgentModels(projectId, serverId);
   const backendId = choice?.backendId;
   const backend = backends.find((entry) => entry.backendId === backendId);
   const profiles = backend?.profiles ?? [];

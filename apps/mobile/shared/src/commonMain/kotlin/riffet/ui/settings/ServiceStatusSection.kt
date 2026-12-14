@@ -45,9 +45,9 @@ import riffet.contracts.AgentProcessUsage
 import riffet.contracts.ServiceMonitorSnapshot
 import riffet.contracts.ServiceProcess
 import riffet.shared.RiffetApi
-import riffet.ui.app.LocalPageActive
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageStack
+import riffet.ui.theme.LocalPageActive
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageStack
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
@@ -56,7 +56,7 @@ import riffet.ui.pickers.parseIsoMillis
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.timeline.platformNowMillis
 import kotlin.math.round
 import riffet.shared.serviceMonitor
@@ -155,7 +155,7 @@ internal fun ServiceStatusPage(
             onConfirm = {
                 confirming = null
                 scope.launch {
-                    try { api.terminateServiceProcess(process.pid); read() } catch (cancellation: CancellationException) { throw cancellation } catch (failure: Throwable) {
+                    try { api.terminateServiceProcess(process.pid, requireNotNull(process.instance)); read() } catch (cancellation: CancellationException) { throw cancellation } catch (failure: Throwable) {
                         error = failure.message?.takeIf { it.isNotBlank() } ?: endFailed
                     }
                 }
@@ -247,14 +247,14 @@ private fun ColumnScope.ServiceOverview(
 @Composable
 private fun processTint(process: ServiceProcess): Color {
     val colors = LocalRiffetColors.current
-    return when (process.kind) { "server" -> colors.accent; "tmux" -> colors.success; "agent" -> colors.warning; else -> colors.fg3 }
+    return when (process.kind) { "server" -> colors.accent; "mux" -> colors.success; "agent" -> colors.warning; else -> colors.fg3 }
 }
 
 @Composable
 private fun processKind(process: ServiceProcess): String =
     when (process.kind) {
         "server" -> stringResource(Res.string.settings_service_server_process)
-        "tmux" -> "tmux"
+        "mux" -> "mux"
         "agent" -> "Agent"
         else -> stringResource(Res.string.settings_service_child_process)
     }
@@ -297,7 +297,7 @@ private fun ProcessRow(process: ServiceProcess, usage: AgentProcessUsage?, onOpe
             subtitle = listOfNotNull("CPU ${percent(process.cpuPercent)} · ${bytes(process.rssBytes)} · ${duration(process.elapsedSec)}", status).joinToString(" · "),
             leading = { Box(Modifier.size(8.dp).clip(CircleShape).background(processTint(process))) },
             trailing = { Text(process.pid.toString(), style = typography.caption.copy(fontFeatureSettings = "tnum"), color = colors.fg4) },
-            modifier = Modifier.combinedClickable(onLongClick = { if (process.canTerminate) menu = true }, onClick = onOpen),
+            modifier = Modifier.combinedClickable(onLongClick = { if (process.canTerminate && process.instance != null) menu = true }, onClick = onOpen),
         )
         Box(Modifier.align(Alignment.TopEnd)) {
             RiffetDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -321,7 +321,7 @@ private fun ColumnScope.ProcessDetail(process: ServiceProcess, onEnd: () -> Unit
         process.sessionTitle?.let { SettingsValueRow(stringResource(Res.string.settings_service_sessions), it) }
         SettingsValueRow(stringResource(Res.string.setm_process_command), process.command, mono = true)
     }
-    if (process.canTerminate) SettingsGroup("") {
+    if (process.canTerminate && process.instance != null) SettingsGroup("") {
         SettingsActionRow(stringResource(Res.string.settings_service_end_process), onClick = onEnd, danger = true)
     }
 }

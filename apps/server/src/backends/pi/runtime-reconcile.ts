@@ -1,8 +1,10 @@
 import type { NativeActivity, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
+import { agree, lifecycleOf } from '../../store/run-lifecycle.js';
 import { activityEvent, activityId } from '../../journal/activity.js';
 import { firstMessageTitlePatch, PROVIDER_TITLE_LIMIT } from '../../session-title.js';
 import { piRuntimeModelValue } from './models.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
+import { inheritedBytes } from '../shared/transcript-file.js';
 import { findPiTranscript, type PiEntry } from './history.js';
 import { PiTranscriptSource } from './transcript.js';
 import { isPiPrompt, piTurnEndId, projectPiTurnEnd, type PiTurnOutcome } from './projection.js';
@@ -29,7 +31,8 @@ export function restorePiDeliveries(host: NativeBackendHost, state: PiConversati
       state.turns.set(native.nativeMessageId.slice(4), { runId: run.id, commandId: run.commandId });
       continue;
     }
-    if (!['dispatching', 'input_sent', 'uncertain'].includes(native.delivery) || !native.nativeInputBoundary || state.deliveries.has(run.commandId)) continue;
+    if (!agree('pi/runtime-reconcile.restorePiDeliveries', ['dispatching', 'input_sent', 'uncertain'].includes(native.delivery),
+      ['fenced', 'unconfirmed_blocking', 'unconfirmed_released'].includes(lifecycleOf(run)?.ingress.kind ?? '')) || !native.nativeInputBoundary || state.deliveries.has(run.commandId)) continue;
     try {
       const boundary = record(JSON.parse(native.nativeInputBoundary));
       if (boundary?.v !== 2 || !(boundary.lastEntryId === null || typeof boundary.lastEntryId === 'string')) continue;
@@ -238,6 +241,7 @@ export function piRuntimeTranscript(
       const latest = current();
       return latest ? await findPiTranscript(nativeSessionId, host.getProject(latest.projectId).cwd, str(profile.config.configDir)) : undefined;
     },
+    inheritedBytes: nativeSessionId => { const latest = current(); return latest ? inheritedBytes(latest, nativeSessionId) : 0; },
     live: {
       watch,
       streaming: () => [...getState()?.drafts.values() ?? []],

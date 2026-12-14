@@ -7,6 +7,8 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -18,6 +20,7 @@ import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeInteractionResponse
 import riffet.contracts.NativeInteractionResult
 import riffet.contracts.NativeModelOption
+import riffet.contracts.NativeRunStopRequest
 import riffet.contracts.RiffetJson
 import riffet.contracts.Run
 import riffet.contracts.Session
@@ -58,12 +61,17 @@ class SessionDeltaAnswer(val delta: SessionListDelta, val etag: String)
 
 @Throws(Exception::class)
 suspend fun RiffetApi.createSession(body: NativeSessionCreateInput): NativeSessionCreateResult {
-    requireReferenceProtocol(body.initialMessage?.references?.isNotEmpty() == true)
     val target = targetServerId ?: body.projectId?.let(locator::serverOf)
-    return forServer(target).post("/api/sessions", wireBody(body)).decode<NativeSessionCreateResult>().also { result ->
+    return forServer(target).createSessionReceipt(body).also { result ->
         locator.locateOne(result.session.id, target)
         result.project?.let { locator.locateOne(it.id, target) }
     }
+}
+
+/** SessionLists publishes ownership only after verifying the original peer is still installed. */
+internal suspend fun RiffetApi.createSessionReceipt(body: NativeSessionCreateInput): NativeSessionCreateResult {
+    requireReferenceProtocol(body.initialMessage?.references?.isNotEmpty() == true)
+    return post("/api/sessions", wireBody(body)).decode()
 }
 
 @Throws(Exception::class)
@@ -113,11 +121,26 @@ suspend fun RiffetApi.nativeInterruptAndSend(id: String, body: NativeMessageInpu
     return post("/api/sessions/${id.enc()}/native/interrupt-and-send", wireBody(body)).decode()
 }
 
-/** Interrupts whatever the session's CLI is doing, as the web's stop button does. */
-@Throws(Exception::class)
-suspend fun RiffetApi.interruptSession(id: String, stop: NativeStopRequest) {
-    post("/api/sessions/${id.enc()}/cancel", wireBody(stop))
-}
+@Serializable
+internal data class StopResponse(
+    val accepted: Boolean = false,
+    val requestId: String? = null,
+    val interrupted: Boolean = false,
+    val run: Run? = null,
+)
+
+internal suspend fun RiffetApi.interruptSession(
+    id: String,
+    stop: NativeStopRequest,
+    streamed: Boolean,
+): StopResponse = interruptSession(id, wireBody(stop), streamed)
+
+internal suspend fun RiffetApi.interruptSession(id: String, stop: NativeRunStopRequest): StopResponse =
+    interruptSession(id, wireBody(stop), streamed = true)
+
+private suspend fun RiffetApi.interruptSession(id: String, body: JsonElement, streamed: Boolean): StopResponse =
+    request(HttpMethod.Post, "/api/sessions/${id.enc()}/cancel",
+        query = if (streamed) listOf("delivery" to "stream") else emptyList(), body = body).decode()
 
 /**
  * Asks the server to stop a system activity (a background task). The server answers with the new
@@ -144,6 +167,15 @@ suspend fun RiffetApi.resolveNativeRun(id: String, runId: String, queuedRunIds: 
 @Throws(Exception::class)
 suspend fun RiffetApi.checkNativeRun(id: String, runId: String): NativeRunRecovery =
     post("/api/sessions/${id.enc()}/native/runs/${runId.enc()}/check").decode()
+
+/** Retires only the run and runtime named by the actor's versioned release action. */
+@Throws(Exception::class)
+suspend fun RiffetApi.endNativeRuntimeForRelease(id: String, runId: String, token: String) {
+    post("/api/sessions/${id.enc()}/native/runs/${runId.enc()}/resolve", buildJsonObject {
+        put("outcome", "end-runtime")
+        put("token", token)
+    }).discard()
+}
 
 @Throws(Exception::class)
 suspend fun RiffetApi.runByCommand(id: String, commandId: String): Run? =

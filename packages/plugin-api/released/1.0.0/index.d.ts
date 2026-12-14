@@ -319,6 +319,17 @@ export interface GatewayModelsRequest {
     /** Read the standard model directory of this protocol at `baseUrl` (its path, key header and entry shape); absent means `GET /v1/models`. */
     protocol?: GatewayProtocol;
 }
+export interface GatewayTextRequest {
+    url: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    maxBytes?: number;
+    signal?: AbortSignal;
+}
+export interface GatewayTextResponse {
+    status: number;
+    text: string;
+}
 export interface PluginHost {
     readonly id: PluginManifest['id'];
     /** Bounded, attributed host logs; implementations redact configured secrets before persisting. */
@@ -344,6 +355,8 @@ export interface PluginHost {
     gateway: {
         /** Throws on an unreachable or rejecting gateway; an empty directory is an empty list. */
         fetchModels(request: GatewayModelsRequest): Promise<ModelInfo[]>;
+        /** Read-only HTTP GET to an authorized gateway endpoint (no redirects, bounded size). */
+        fetchText?(request: GatewayTextRequest): Promise<GatewayTextResponse>;
         /** `baseUrl` with a version segment, unless it already ends in one. */
         baseUrl(url: string, segment?: string): string;
         /** `url` without a trailing version segment. */
@@ -797,6 +810,8 @@ export interface DoctorCheck {
     fix?: string;
     /** An Agent's check sets it when its CLI is on this machine; `riffet doctor` reports "no agent CLI" only when no check did. */
     installed?: boolean;
+    /** Set to false for an Agent whose CLI does not need tmux. */
+    requiresTmux?: false;
 }
 /**
  * One project as a task provider sees it: read-only, confined to the project root by the host's
@@ -837,6 +852,8 @@ export interface TaskPlan {
     env?: Record<string, string>;
     /** A task of the same project with the same lock may not start while one runs; none means the task never waits on another. */
     lock?: string;
+    /** Defaults to the main command. `tree` requires an exclusive task scope and waits for all its processes to exit. */
+    completion?: 'command' | 'tree';
     /** Project-relative globs (`*`, `?`, `**`) of files to register as artifacts after a successful run. */
     artifacts?: string[];
 }

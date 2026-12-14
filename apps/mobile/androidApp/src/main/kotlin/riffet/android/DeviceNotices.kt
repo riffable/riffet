@@ -43,6 +43,7 @@ internal object DeviceNotices {
         val context = AppLanguages.localize(rawContext)
         val manager = manager(context) ?: return
         if (manager.getNotificationChannel(CHANNEL_CONTROL) != null) refreshChannel(context)
+        if (posted.isEmpty()) return
         val visible = manager.activeNotifications.filter { it.tag == null }.associateBy { it.id }
         val now = SystemClock.elapsedRealtime()
         posted.entries.removeAll { (id, entry) -> id !in visible && now - entry.recordedAt >= 1_000L }

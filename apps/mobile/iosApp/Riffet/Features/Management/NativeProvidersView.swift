@@ -16,11 +16,13 @@ private enum ProfileEditTarget: Identifiable {
     var profile: NativeBackendProfileSettings? { if case .edit(let profile) = self { profile } else { nil } }
 }
 
+/// One Agent's page (mobile.md §2.4, one thing a page), opened from the Agent directory (`NativeAgentDirectory`) and
+/// titled with the Agent: under 「Agent」 its launch settings, under 「模型提供商」 its providers.
 struct NativeProvidersView: View {
     let workbench: Workbench
+    let backend: NativeBackendId
     let agentSettings: Bool
     @Environment(\.palette) private var palette
-    @State private var backend: NativeBackendId = .cursor
     @State private var profiles: [NativeBackendProfileSettings] = []
     @State private var loading = false
     @State private var error: String?
@@ -28,12 +30,16 @@ struct NativeProvidersView: View {
     @State private var editing: ProfileEditTarget?
     @State private var gateway = false
     @State private var capabilities: NativeBackendCapabilities?
-    init(workbench: Workbench, agentSettings: Bool = false, initialBackend: NativeBackendId? = nil) {
+    init(workbench: Workbench, backend: NativeBackendId, agentSettings: Bool = false) {
         self.workbench = workbench
+        self.backend = backend
         self.agentSettings = agentSettings
-        // Opens on the agent new tasks use: the one the reader most likely came to adjust.
+    }
+    /// Straight to an Agent's page from outside the directory (a conversation that needs its settings); an Agent with
+    /// no page of its own falls back to the default Agent's.
+    init(workbench: Workbench, agentSettings: Bool = false, initialBackend: NativeBackendId?) {
         let preferred = initialBackend ?? workbench.settings?.defaultBackendId
-        _backend = State(initialValue: preferred.flatMap { managementBackends.contains($0) ? $0 : nil } ?? .cursor)
+        self.init(workbench: workbench, backend: preferred.flatMap { availableManagementBackends(workbench).contains($0) ? $0 : nil } ?? .cursor, agentSettings: agentSettings)
     }
     private var currentCapabilities: NativeBackendCapabilities? { capabilities?.backendId == backend ? capabilities : nil }
     private var currentProfiles: [NativeBackendProfileSettings] { profiles.filter { $0.backendId == backend } }
@@ -46,13 +52,6 @@ struct NativeProvidersView: View {
         let displayedBackend = backend
         RiffetList {
             if agentSettings {
-                Section {
-                    RiffetPickerRow(title: String(localized: "默认 Agent", bundle: .riffet), options: managementBackends.map { .init(id: $0, title: managementBackendName($0, workbench)) }, selection: Binding(get: { workbench.settings?.defaultBackendId ?? managementBackends[0] }, set: { next in Task { await saveDefaultAgent(next) } }))
-                }
-            }
-            RiffetViewTabs(items: managementBackends.map { .init(value: $0, title: managementBackendName($0, workbench)) }, selection: $backend)
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
-            if agentSettings {
                 AgentLaunchDefaults(workbench: workbench, backend: backend, profiles: currentProfiles, saveProvider: { id in await saveDefaultProfile(id, backend: displayedBackend) }).id(backend)
             }
             if agentSettings, let capabilities = currentCapabilities,
@@ -61,7 +60,7 @@ struct NativeProvidersView: View {
                     if capabilities.supportsModeSelection && capabilities.modes.count > 1 {
                         RiffetPickerRow(
                             title: String(localized: "默认工作模式", bundle: .riffet),
-                            options: capabilities.modes.map { .init(id: $0.id, title: $0.label) },
+                            options: capabilities.modes.map { .init(id: $0.id, title: NativeConfigurationSummary.modeTitle($0.id, label: $0.label)) },
                             selection: Binding(
                                 get: { resolvedDefaultMode(capabilities: capabilities) },
                                 set: { next in Task { await saveMode(next, backend: capabilities.backendId) } }
@@ -71,7 +70,8 @@ struct NativeProvidersView: View {
                     if capabilities.supportsPermissionSelection {
                         RiffetPickerRow(
                             title: String(localized: "默认权限模式", bundle: .riffet),
-                            options: [.init(id: "", title: defaultApprovalTitle(capabilities))] + capabilities.permissions.map { .init(id: $0.id, title: $0.label) },
+                            options: [.init(id: "", title: defaultApprovalTitle(capabilities))]
+                                + capabilities.permissions.map { .init(id: $0.id, title: NativeConfigurationSummary.permissionTitle($0.id, agent: capabilities.agent, label: $0.label)) },
                             selection: Binding(
                                 get: { workbench.settings?.nativeBackendDefaults?[capabilities.backendId]?.approval ?? "" },
                                 set: { next in Task { await saveApproval(next, backend: capabilities.backendId) } }
@@ -96,7 +96,7 @@ struct NativeProvidersView: View {
                     }.buttonStyle(.plain)
                 }
             } else if !agentSettings && error == nil {
-                Section { providerRows } header: { RiffetSectionTitle(String(localized: "提供商", bundle: .riffet)) }
+                Section { providerRows }
             }
             if let error { RiffetNotice.section(.error, error, actionTitle: String(localized: "重试", bundle: .riffet)) { Task { await load() } } }
             else { RiffetNotice.section(.error, actionError) }
@@ -108,13 +108,13 @@ struct NativeProvidersView: View {
                     ContentUnavailableView {
                         Label("还没有提供商", systemImage: "key")
                     } actions: {
-                        if agentSettings { NavigationLink("模型提供商") { NativeProvidersView(workbench: workbench) } }
+                        if agentSettings { NavigationLink(String(localized: "模型提供商", bundle: .riffet)) { NativeProvidersView(workbench: workbench, backend: backend) } }
                         else { Button("添加提供商") { editing = .new } }
                     }
                 }
             }
         }
-        .navigationTitle(agentSettings ? String(localized: "Agent", bundle: .riffet) : String(localized: "模型提供商", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(managementBackendName(backend, workbench)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if backend != .cursor && !agentSettings {
@@ -190,7 +190,8 @@ struct NativeProvidersView: View {
     private func defaultApprovalTitle(_ capabilities: NativeBackendCapabilities) -> String {
         if let id = capabilities.defaultPermission,
            let option = capabilities.permissions.first(where: { $0.id == id }) {
-            return String(localized: "默认（\(option.label)）", bundle: .riffet)
+            let title = NativeConfigurationSummary.permissionTitle(id, agent: capabilities.agent, label: option.label)
+            return String(localized: "默认（\(title)）", bundle: .riffet)
         }
         return String(localized: "沿用 CLI 默认", bundle: .riffet)
     }
@@ -217,13 +218,6 @@ struct NativeProvidersView: View {
             workbench.store.applySavedSettings(settings: saved)
             if backend == requested { actionError = nil }
         } catch { if backend == requested { actionError = error.riffetMessage } }
-    }
-    private func saveDefaultAgent(_ next: NativeBackendId) async {
-        do {
-            guard let api = workbench.api else { return }
-            let saved = try await api.updateSettings(body: managementSettingsPatch(defaultBackend: next))
-            workbench.store.applySavedSettings(settings: saved); actionError = nil
-        } catch { actionError = error.riffetMessage }
     }
 }
 
@@ -346,8 +340,12 @@ private struct NativeProfileEditor: View {
     @State private var confirmClearKey = false
     @State private var initialized = false
     private var allowsEndpoint: Bool { backend != .droid && backend != .traex }
+    private var connectableSources: [ModelSourceDescriptor] {
+        sources.filter { $0.role != "adapter" && availableSources.contains($0.id) }
+    }
+    private var canConfigureSource: Bool { allowsEndpoint || !connectableSources.isEmpty || modelSource != nil }
     private var profileFields: NativeBackendProfileFields? {
-        (capabilities ?? workbench.backends.first { $0.backendId == backend }?.capabilities)?.profileFields
+        (capabilities ?? managementBackendEntry(backend, workbench)?.capabilities)?.profileFields
     }
     private var executablePlaceholder: String {
         profileFields?.executablePlaceholder ?? (backend == .antigravity ? "agy" : backend.name.lowercased())
@@ -431,7 +429,7 @@ private struct NativeProfileEditor: View {
                     let plugins = try await api.plugins()
                     let offered = plugins.flatMap { $0.contributes.modelSources }
                     availableSources = Set(plugins.filter { $0.enabled }.flatMap { $0.contributes.modelSources }.map { $0.id })
-                    let consumes = workbench.backends.first { $0.backendId == backend }?.capabilities.consumesProtocols
+                    let consumes = managementBackendEntry(backend, workbench)?.capabilities.consumesProtocols
                     sources = offered.filter { item in
                         if let consumes, let protocols = item.protocols { return consumes.contains { protocols.contains($0) } }
                         return item.backends.contains(backend.name.lowercased())
@@ -445,9 +443,9 @@ private struct NativeProfileEditor: View {
 
     @ViewBuilder private var fields: some View {
         Section { RiffetField(label: String(localized: "名称", bundle: .riffet), prompt: "", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled() }
-        if allowsEndpoint {
+        if canConfigureSource {
             Section {
-                RiffetPickerRow(title: String(localized: "接入方式", bundle: .riffet), options: [.init(id: "login", title: String(localized: "CLI 登录", bundle: .riffet)), .init(id: "api", title: "API")] + sources.filter { $0.role != "adapter" && availableSources.contains($0.id) }.map { .init(id: $0.id, title: $0.label) } + (modelSource != nil && !availableSources.contains(source) && !adapter ? [.init(id: source, title: source + " · " + String(localized: "不可用", bundle: .riffet))] : []), selection: connectionSelection).disabled(!sourcesLoaded)
+                RiffetPickerRow(title: String(localized: "接入方式", bundle: .riffet), options: [.init(id: "login", title: String(localized: "CLI 登录", bundle: .riffet))] + (allowsEndpoint ? [.init(id: "api", title: "API")] : []) + connectableSources.map { .init(id: $0.id, title: $0.label) } + (modelSource != nil && !availableSources.contains(source) && !adapter ? [.init(id: source, title: source + " · " + String(localized: "不可用", bundle: .riffet))] : []), selection: connectionSelection).disabled(!sourcesLoaded)
                 if apiConnection {
                     RiffetPickerRow(title: String(localized: "网关类型", bundle: .riffet), options: [.init(id: "api", title: String(localized: "通用", bundle: .riffet))] + sources.filter { $0.role == "adapter" && availableSources.contains($0.id) }.map { .init(id: $0.id, title: $0.label) } + (adapter && !availableSources.contains(source) ? [.init(id: source, title: (sourceEntry?.label ?? source) + " · " + String(localized: "不可用", bundle: .riffet))] : []), selection: $source).disabled(!sourcesLoaded)
                 }
@@ -484,7 +482,7 @@ private struct NativeProfileEditor: View {
         } header: { RiffetSectionTitle(String(localized: "模型", bundle: .riffet)) }
         let usageSummary = usage?.account.map { account in accountSummary(account: account, now: platformNowMillis(), offsetOf: { KotlinLong(longLong: platformUtcOffsetMillis(epochMillis: $0.int64Value)) }) }
         let hasUsageSummary = usageSummary?.isEmpty == false
-        if sourceEntry?.usage?.boolValue == true || (source == "login" && (hasUsageSummary || quotaError != nil)) {
+        if sourceEntry?.usage?.boolValue == true || ((source == "login" || backend == .traex) && (hasUsageSummary || quotaError != nil)) {
             Section {
                 HStack {
                     Text(verbatim: hasUsageSummary ? usageSummary! : "—").riffetFont(.body).foregroundStyle(palette.fg3)
@@ -500,10 +498,10 @@ private struct NativeProfileEditor: View {
 
     @ViewBuilder private var launchFields: some View {
         Section {
-            RiffetField(label: String(localized: "CLI 路径", bundle: .riffet), prompt: executablePlaceholder, text: $executable, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if showsConfigDir { RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $configDir, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled() }
-            if sourceDirKind == "source" { RiffetField(label: String(localized: "DSH 源码目录", bundle: .riffet), prompt: "", text: $sourceDir, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled() }
-            if sourceDirKind == "config" { RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $sourceDir, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled() }
+            RiffetField(label: String(localized: "CLI 路径", bundle: .riffet), prompt: executablePlaceholder, text: $executable).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if showsConfigDir { RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $configDir).textInputAutocapitalization(.never).autocorrectionDisabled() }
+            if sourceDirKind == "source" { RiffetField(label: String(localized: "DSH 源码目录", bundle: .riffet), prompt: "", text: $sourceDir).textInputAutocapitalization(.never).autocorrectionDisabled() }
+            if sourceDirKind == "config" { RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $sourceDir).textInputAutocapitalization(.never).autocorrectionDisabled() }
             if showsAutoUpdate { Toggle("关闭自动更新", isOn: $autoUpdateOff).tint(palette.primary) }
         } footer: { Text("更换配置目录会切换账号与原生历史范围") }
     }
@@ -566,7 +564,7 @@ private struct NativeProfileEditor: View {
         } catch { if token == catalogToken { self.error = error.riffetMessage } }
     }
     private func readUsage() async {
-        let canRead = source == "login" || (sourceEntry?.usage?.boolValue == true && availableSources.contains(source))
+        let canRead = source == "login" || backend == .traex || (sourceEntry?.usage?.boolValue == true && availableSources.contains(source))
         guard !launchOnly, !dirty, canRead, let profile, let api = workbench.api else { return }
         let token = catalogToken
         quotaLoading = true; defer { quotaLoading = false }
@@ -586,7 +584,7 @@ private struct NativeProfileEditor: View {
             sourceDir: sourceDirKind != nil ? sourceDir : nil, apiEndpoint: nil, agentEndpoint: nil, disableAutoUpdate: showsAutoUpdate ? KotlinBoolean(bool: autoUpdateOff) : nil,
             defaultModel: nil, enabledModels: nil, modelInputModalities: nil, modelContextWindows: nil, apiKey: nil, modelSource: nil, apiProtocol: nil
         ) : NativeBackendProfileSettingsUpdate(name: name.trimmingCharacters(in: .whitespaces), description: nil, executable: executable, configDir: showsConfigDir ? configDir : nil,
-            sourceDir: sourceDirKind != nil ? sourceDir : nil, apiEndpoint: allowsEndpoint ? endpoint.trimmingCharacters(in: .whitespaces) : nil, agentEndpoint: nil,
+            sourceDir: sourceDirKind != nil ? sourceDir : nil, apiEndpoint: canConfigureSource ? endpoint.trimmingCharacters(in: .whitespaces) : nil, agentEndpoint: nil,
             disableAutoUpdate: showsAutoUpdate ? KotlinBoolean(bool: autoUpdateOff) : nil, defaultModel: defaultModel,
             enabledModels: PatchValue.shared.list(value: allModels ? nil : enabled.sorted()), modelInputModalities: sourceReplaced ? PatchValue.shared.modalities(value: nil) : nil, modelContextWindows: sourceReplaced ? PatchValue.shared.contextWindows(value: nil) : nil,
             apiKey: key.isEmpty ? (keyCleared ? PatchValue.shared.key(value: nil) : nil) : PatchValue.shared.key(value: key), modelSource: modelSource == profile?.modelSource ? nil : PatchValue.shared.key(value: modelSource),
@@ -669,8 +667,8 @@ private struct NativeCursorGateway: View {
                     } footer: { Text("重启服务器上的 Riffet 后生效") } }
                     if launchOnly { Section {
                         DisclosureGroup("CLI 启动参数") {
-                            RiffetField(label: String(localized: "CLI 路径", bundle: .riffet), prompt: "", text: $executable, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $configDir, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            RiffetField(label: String(localized: "CLI 路径", bundle: .riffet), prompt: "", text: $executable).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $configDir).textInputAutocapitalization(.never).autocorrectionDisabled()
                             Toggle("关闭自动更新", isOn: $autoUpdateOff).tint(palette.primary)
                         }
                     } header: { RiffetSectionTitle(String(localized: "高级启动配置", bundle: .riffet)) } }

@@ -1,13 +1,13 @@
-import { constants as osConstants } from 'node:os';
 import type {
-  NativeBackendId, TerminalAppearance, TerminalInfo, TerminalServerMessage, TerminalServerSettings,
+  NativeBackendId, TerminalAppearance, TerminalHostKind, TerminalInfo, TerminalProgress,
+  TerminalServerMessage, TerminalServerSettings,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
+import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { normalizeWarmup } from '../session-identity.js';
 import { AppError } from '../errors.js';
-import { exec, ExecError } from '../exec.js';
-import type { ControlClient } from './control.js';
-import type { OuterTerminalState } from './protocol-state.js';
+import type { MuxSessionClient } from './mux-client.js';
+import type { QueryStripper } from './query-stripper.js';
 
 /**
  * How the terminal service reads the panes of an Agent: pure functions of the pane's recent text
@@ -40,8 +40,8 @@ export interface TerminalServiceOptions {
   stateDir: string;
   behaviour?: TerminalBehaviourSource;
   /**
-   * A temp instance (a test, a probe, a demo): `closeAll` also ends the tmux server and the CLIs in it,
-   * since nothing comes back for them (docs/guide/performance.md §3.10).
+   * A temp instance (a test, a probe, a demo): `closeAll` also ends its `riffet-mux` daemons and
+   * the CLIs in them, since nothing comes back for them (docs/guide/performance.md §3.10).
    */
   ephemeral?: boolean;
   /** Override idle-detach delay for ordinary shells (defaults to `TERMINAL_BUDGET.idleDetachMs`). */
@@ -112,30 +112,62 @@ export type TerminalObservation =
 
 export type TerminalObserver = (observation: TerminalObservation) => void;
 
+export type TerminalSurfaceListener = (frame: TerminalSurfaceFrame, reason?: string) => void;
+
+export interface TerminalSeed {
+  data: string;
+  cols: number;
+  rows: number;
+  cwd?: string;
+  foregroundCommand?: string;
+  paneTitle?: string;
+}
+
+export interface TerminalSubscribeOptions {
+  protocol?: number;
+  sendBinaryOutput?: (sequence: number, streamId: string, bytes: Uint8Array) => void;
+  sendBinarySnapshot?: (sequence: number, cols: number, rows: number, streamId: string, bytes: Uint8Array) => void;
+  streamMode?: 'raw' | 'sync_paced';
+  paceMs?: number;
+  maxScrollbackRows?: number;
+}
+
 export interface TerminalInteractionControl {
-  /** `styled` keeps the SGR sequences (`capture-pane -e`): for a focus a TUI draws only as styling. */
+  /** `styled` keeps the SGR sequences: for a focus a TUI draws only as styling. */
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
-  keys(keys: string[]): Promise<void>;
-  paste(text: string, submit: boolean): Promise<void>;
+  surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
+  keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
+  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
 }
 
 export interface TerminalRuntime {
   terminalId: string;
-  control: ControlClient;
-  /** tmux's id of the session's pane (`%3`): the target of keys and the filter of control output. */
+  host: TerminalHostKind;
+  mux: MuxSessionClient;
+  /** Stable `riffet-mux` pane id (`mux:cw-...`). */
   pane: string;
   kind: TerminalInfo['kind'];
   sequence: number;
   streamId: string;
-  /** Modes the pane's own output set that tmux has no format for. */
-  modes: OuterTerminalState;
-  /** Last meaningful title observed on this control client. Only a shell persists it. */
+  /** Last meaningful title observed on this client. Only a shell persists it. */
   paneTitle?: string;
   shellTitleTimer?: NodeJS.Timeout;
   output: OutputTail;
-  /** Output decoded in one read of the control stream, delivered together (see `flushOutput`). */
-  pending: string[];
+  /** Raw UTF-8 byte chunks received from `riffet-mux` with their sequence numbers, batched per microtask. */
+  pendingRaw: Array<{ seq: number; data: Buffer }>;
+  /** Trailing incomplete multi-byte UTF-8 prefix (at most 3 bytes) carried over to the next binary flush. */
+  muxUtf8Carry?: Buffer;
   lastOutputAt: number;
+  /** Raw byte accounting precedes UTF-8 decoding and viewer batching. */
+  outputRevision: number;
+  lastReceivedByteMono?: number;
+  lastReceivedByteAt?: number;
+  /** Undefined while the stream has a known gap. */
+  continuousSinceMono?: number;
+  /** An aged output notification interrupted timing. The next ordered capture can start a new window. */
+  outputBacklogged: boolean;
+  /** Invalidates timing evidence on a coverage transition, even without new bytes. */
+  coverageRevision: number;
   attachedAt: number;
   snapshotGeneration: number;
   /** When a pending resize reseed stops waiting for quiet. */
@@ -144,6 +176,69 @@ export interface TerminalRuntime {
   behaviour?: TerminalBehaviour;
   /** Once ready, transcript text must never be reinterpreted as a startup failure. */
   agentReady?: boolean;
+  /** Latest `EVT_OUTPUT` sequence observed from `riffet-mux`. */
+  muxLastSeq?: number;
+  /** Streaming UTF-8 decoder for `riffet-mux` `EVT_OUTPUT` chunks. */
+  muxDecoder?: TextDecoder;
+  /** True while `riffet-mux` raw output streaming (`subscribe`) is active. */
+  muxSubscribed?: boolean;
+  /** Active `riffet-mux` stream pacing mode negotiated from current viewers. */
+  muxStreamMode?: 'raw' | 'sync_paced';
+  /** Active `riffet-mux` pacing interval in milliseconds (when `muxStreamMode === 'sync_paced'`). */
+  muxPaceMs?: number;
+  /** Active reference count of `watchSurface` listeners attached to this `mux` runtime. */
+  muxSurfaceWatchers?: number;
+  /** Active OSC 9;4 progress indicator reported by `riffet-mux` (ephemeral, never persisted). */
+  progress?: TerminalProgress;
+  /** True while the PTY is in non-echo canonical mode (ephemeral, never persisted). */
+  passwordInput?: boolean;
+  /** Exit code of the most recently finished OSC 133 command block (ephemeral, never persisted). */
+  lastExitCode?: number;
+}
+
+/** Overlays ephemeral runtime-only terminal fields onto a stored `TerminalInfo` snapshot without mutating storage. */
+export function overlayRuntimeTerminalState(terminal: TerminalInfo, runtime?: TerminalRuntime): TerminalInfo {
+  if (!runtime || terminal.state !== 'running') return terminal;
+  const progress = runtime.progress;
+  const passwordInput = runtime.passwordInput ? true : undefined;
+  const lastExitCode = runtime.lastExitCode;
+  if (progress === undefined && passwordInput === undefined && lastExitCode === undefined) {
+    return terminal;
+  }
+  return {
+    ...terminal,
+    ...(progress !== undefined ? { progress } : {}),
+    ...(passwordInput ? { passwordInput: true } : {}),
+    ...(lastExitCode !== undefined ? { lastExitCode } : {}),
+  };
+}
+
+export function closeRuntimeTransport(runtime: TerminalRuntime): void {
+  runtime.mux.close();
+}
+
+type SurfaceFrameTiming = Pick<TerminalSurfaceFrame, 'capturedAt' | 'outputRevision' | 'lastOutputAt' | 'coverage' | 'quietMs'>;
+
+export function setContinuousCoverage(runtime: TerminalRuntime, continuous: boolean): void {
+  if (continuous === (runtime.continuousSinceMono !== undefined)) return;
+  runtime.continuousSinceMono = continuous ? performance.now() : undefined;
+  runtime.coverageRevision += 1;
+}
+
+/** Stamp the capture reply before the next event is processed. */
+export function surfaceFrameTiming(runtime?: TerminalRuntime): SurfaceFrameTiming {
+  const capturedAt = Date.now();
+  if (!runtime) return { capturedAt, coverage: 'detached' };
+  const { outputRevision, lastReceivedByteAt: lastOutputAt, continuousSinceMono, lastReceivedByteMono } = runtime;
+  if (continuousSinceMono === undefined) {
+    if (runtime.outputBacklogged) {
+      runtime.outputBacklogged = false;
+      setContinuousCoverage(runtime, true);
+    }
+    return { capturedAt, outputRevision, lastOutputAt, coverage: 'gap' };
+  }
+  const quietFrom = Math.max(continuousSinceMono, lastReceivedByteMono ?? continuousSinceMono);
+  return { capturedAt, outputRevision, lastOutputAt, coverage: 'continuous', quietMs: Math.max(0, performance.now() - quietFrom) };
 }
 
 export interface InteractionTransaction {
@@ -157,8 +252,17 @@ export interface InteractionTransaction {
 /** One websocket watching a terminal. Its output is gated while a seed is in flight, and metered by the client's acks. */
 export interface Viewer {
   send: (message: TerminalServerMessage) => void;
+  sendBinaryOutput?: (sequence: number, streamId: string, bytes: Uint8Array) => void;
+  sendBinarySnapshot?: (sequence: number, cols: number, rows: number, streamId: string, bytes: Uint8Array) => void;
   protocol: number;
-  /** Characters sent (protocol 3) that the client has not yet confirmed writing. */
+  streamMode?: 'raw' | 'sync_paced';
+  paceMs?: number;
+  maxScrollbackRows?: number;
+  /** Outbound allowlist query stripper enabled for clients on protocol 3/4 (`protocol < 5`). */
+  stripper?: QueryStripper;
+  /** Drops `EVT_OUTPUT` frames at or before the viewer's seed sequence. */
+  minMuxSeq?: number;
+  /** Characters sent that the client has not yet confirmed writing. */
   unacked: number;
   /** Length of the last snapshot sent: the client acks it too, and it is not a sign of falling behind. */
   seedChars: number;
@@ -174,17 +278,11 @@ export type TerminalSubscription = (() => void) & { ack(chars: number): void };
 /** A process found in a native terminal's pane, running in the terminal's own project directory. */
 export interface PaneProcess {
   pid: number;
+  /** Identity sampled with argv and cwd. */
+  start?: string;
   argv: string[];
-  /** The pane's own process, the one tmux started, rather than one of its descendants. */
+  /** The pane's own process, the one `riffet-mux` started, rather than one of its descendants. */
   root?: boolean;
-}
-
-/** A pane as tmux reports it, with the launch record written beside it. */
-export interface PaneLaunchRecord {
-  panePid: number;
-  dead: boolean;
-  marker?: string;
-  launchPid?: number;
 }
 
 export interface ScreenRead {
@@ -202,10 +300,8 @@ export const KIB = 1024;
 export const MIB = KIB * KIB;
 export const MAX_OUTPUT_CHARS = 512 * KIB;
 /**
- * How long one plain capture of a pane answers every reader. Several pollers watch the same CLI
- * (status, dialogs, stop verification, submission checks); within this window they share a single
- * `tmux capture-pane` instead of each forking one. Any write to the pane, and any output from it,
- * ends the window early.
+ * How long one plain capture of a pane answers every reader. Any write to the pane, and any output
+ * from it, ends the window early.
  */
 export const SCREEN_CACHE_MS = 120;
 export const MAX_INPUT_CHARS = 128 * KIB;
@@ -218,38 +314,22 @@ export const REATTACH_DELAY_MS = 250;
 /** How far back a dead pane is read for a startup error the stream did not carry. */
 export const STARTUP_SCAN_LINES = 500;
 export const HISTORY_LIMIT = TERMINAL_SCROLLBACK_ROWS;
-/** A protocol 3 viewer this far behind its client's acks (beyond its own snapshot) is dropped to a fresh seed instead of queueing further. */
+/** A viewer this far behind its client's acks (beyond its own snapshot) is dropped to a fresh seed instead of queueing further. */
 export const MAX_UNACKED_CHARS = 2_000_000;
 export const SEED_RETRY_MS = 250;
 export const SEED_RETRY_MAX_MS = 5000;
 /** A resize reseed waits for the pane to go quiet, but not longer than this: a spinner never does. */
 export const RESEED_MAX_WAIT_MS = 1000;
-/** Full ANSI scrollback routinely exceeds the 1 MiB budget used for small tmux commands. */
-// perf-rules: allow tmux capture-pane buffer ceiling moved from service.ts
-export const HISTORY_CAPTURE_BYTES = 32 * MIB;
-/** Rows a history tail may grow by between the version check and its capture and still append. */
-export const HISTORY_TAIL_SLACK = 512;
 export const REATTACH_MAX_DELAY_MS = 30_000;
-/** A tmux client that exits sooner than this counts as a failed attach and backs off the next one. */
+/** A host connection that closes sooner than this counts as a failed attach and backs off the next one. */
 export const ATTACH_STABLE_MS = 5000;
-/** How long a stopped pane's CLI gets to exit on the hang-up before it is signalled outright. */
+/** How long a stopped pane's CLI gets to exit on SIGTERM before escalating to SIGKILL. */
 export const PANE_HANGUP_GRACE_MS = 1000;
-/** tmux option holding a native launch's marker; the name predates other drivers and live panes still carry it. */
-export const LAUNCH_MARKER_OPTION = '@riffet-codex-launch';
-/** tmux option holding the pane process the marker was written for; a pane whose process is another one has no record. */
-export const LAUNCH_PID_OPTION = '@riffet-launch-pid';
 export const LAUNCH_MARKER = /^[a-f0-9]{64}$/;
-/** How long one read of every pane's launch record answers later readers; tmux is asked once for all of them. */
-export const LAUNCH_RECORDS_FRESH_MS = 750;
 export const MAX_PANE_PROCESSES = 32;
-/**
- * Per-command cap inside a pane lookup's budget. A cold `lsof` or a tmux server busy with a
- * restart's reconnects can take a few hundred milliseconds; a tighter cap reads as "unverified"
- * and blocks writes to a terminal that was never wrong.
- */
+/** Per-step cap inside a pane lookup's budget. */
 export const LOOKUP_STEP_MS = 1000;
 export const IDLE_DETACH_DEFAULT_MS = TERMINAL_BUDGET.idleDetachMs;
-export const TMUX_TARGET_MISSING = /can't find (?:session|window|pane)|no server running|error connecting to/;
 
 export function lookupStepTimeout(deadline: number): number {
   return Math.max(1, Math.min(LOOKUP_STEP_MS, deadline - Date.now()));
@@ -261,22 +341,8 @@ export function validDimension(value: number | undefined, fallback: number): num
   return value;
 }
 
-/** `env` absent is the server's current environment. */
-export async function run(command: string, args: string[], timeout = 5000, env?: NodeJS.ProcessEnv, maxBuffer = MIB): Promise<string> {
-  try { return (await exec(command, args, { timeout, maxBuffer, ...(env ? { env } : {}) })).stdout; }
-  catch (error) {
-    // Only tmux's own answer that the target is gone means gone; a timeout or any other failure says nothing.
-    const missing = error instanceof ExecError && !error.killed && TMUX_TARGET_MISSING.test(error.stderr);
-    throw new AppError('TMUX_COMMAND_FAILED', 'tmux could not complete the terminal operation', 503, missing ? { missing } : undefined);
-  }
-}
-
 export function defaultShell(): string {
   return process.env.SHELL || '/bin/sh';
-}
-
-export function tmuxTargetMissing(error: unknown): boolean {
-  return error instanceof AppError && error.code === 'TMUX_COMMAND_FAILED' && (error.details as { missing?: boolean } | undefined)?.missing === true;
 }
 
 export function terminalName(id: string): string {
@@ -291,22 +357,8 @@ export function trimTrailingBlankLines(text: string): string {
   return text.replace(/\r?\n\s*$/, '');
 }
 
-/** No appearance leaves the pane on tmux's defaults, which each viewer paints with its own theme. */
-export function appearanceCommands(id: string, appearance: TerminalAppearance | undefined): string[] {
-  const style = appearance ? `fg=${appearance.foreground},bg=${appearance.background}` : 'default';
-  return [';', 'set-option', '-p', '-t', `${terminalName(id)}:0.0`, 'window-style', style, ';', 'set-option', '-p', '-t', `${terminalName(id)}:0.0`, 'window-active-style', style];
-}
-
-export function parsePaneExitCode(result: string): number | null | undefined {
-  const [dead, status, signal] = result.trim().split(';');
-  if (dead !== '1') return undefined;
-  if (status && /^\d+$/.test(status)) return Number(status);
-  if (signal && /^\d+$/.test(signal)) return 128 + Number(signal);
-  const signalName = signal?.toUpperCase().replace(/^SIG/, '');
-  const signalNumber = signalName ? osConstants.signals[`SIG${signalName}` as keyof typeof osConstants.signals] : undefined;
-  if (signalNumber) return 128 + signalNumber;
-  return null;
-}
+/** Caller terminal emulator variables that must never leak into managed child CLIs. */
+export const HOST_TERMINAL_ENV = ['COLORFGBG', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'TERM_SESSION_ID'] as const;
 
 export function observationFor(id: string, message: TerminalServerMessage): TerminalObservation | undefined {
   if (message.type === 'output') return { type: 'output', terminalId: id, data: message.data, sequence: message.sequence };

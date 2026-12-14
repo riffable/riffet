@@ -12,18 +12,31 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import riffet.shared.PageAnimation
 import riffet.ui.gesture.horizontalSwipeChild
 import riffet.ui.theme.LocalRiffetPageMotion
-import riffet.ui.timeline.rememberReducedMotion
+import riffet.ui.theme.rememberReducedMotion
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /*
  * The swipe container behind the app's single-page tab surfaces (today: the Git panel's
@@ -75,6 +88,8 @@ internal fun RiffetTabPager(
     userScrollEnabled: Boolean = true,
     pagerState: PagerState? = null,
     followFinger: Boolean = false,
+    /** When provided, horizontal sliding is used only while finger-swiping; tab taps crossfade in place. */
+    isSwiping: (() -> Boolean)? = null,
     beyondViewportPageCount: Int = 0,
     content: @Composable (Int) -> Unit,
 ) {
@@ -98,8 +113,10 @@ internal fun RiffetTabPager(
 
     LaunchedEffect(state, selected, pageMotion, reduced) {
         if (state.currentPage != selected || state.currentPageOffsetFraction != 0f) {
-            // A far tap switches at once: sliding past the pages between would compose (and load) them.
-            if (!pageMotion.enabled || reduced || abs(selected - state.currentPage - state.currentPageOffsetFraction) > 1f) {
+            // Bottom-bar taps snap immediately: animateScrollToPage + alpha crossfade triggers
+            // per-frame LazyLayout remeasures, semantics rebuilds, and dual full-screen VkImage layers.
+            val tapSnap = isSwiping != null && !isSwiping()
+            if (tapSnap || !pageMotion.enabled || reduced || abs(selected - state.currentPage - state.currentPageOffsetFraction) > 1f) {
                 state.scrollToPage(selected)
             } else {
                 state.animateScrollToPage(
@@ -127,13 +144,25 @@ internal fun RiffetTabPager(
         // trailing lambda would silently bind to the last parameter if that ever changes.
         pageContent = { page ->
             Box(Modifier.fillMaxSize().graphicsLayer {
-                if (!followFinger && (pageMotion.animation == PageAnimation.FADE || pageMotion.animation == PageAnimation.SCALE)) {
-                    val signedOffset = page - state.currentPage - state.currentPageOffsetFraction
-                    val progress = abs(signedOffset)
-                    translationX = -signedOffset * size.width * pageDirection
-                    alpha = pageMotion.alpha(progress)
-                    scaleX = pageMotion.scale(progress)
-                    scaleY = scaleX
+                val signedOffset = page - state.currentPage - state.currentPageOffsetFraction
+                val progress = abs(signedOffset)
+                if (isSwiping != null && !isSwiping()) {
+                    translationX = 0f
+                    alpha = 1f
+                    scaleX = 1f
+                    scaleY = 1f
+                } else if (!followFinger && (pageMotion.animation == PageAnimation.FADE || pageMotion.animation == PageAnimation.SCALE)) {
+                    if (progress < 1f) {
+                        translationX = -signedOffset * size.width * pageDirection
+                        alpha = pageMotion.alpha(progress)
+                        scaleX = pageMotion.scale(progress)
+                        scaleY = scaleX
+                    } else {
+                        translationX = 0f
+                        alpha = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                    }
                 } else {
                     translationX = 0f
                     alpha = 1f
@@ -143,6 +172,185 @@ internal fun RiffetTabPager(
             }) { content(page) }
         },
     )
+}
+
+/**
+ * State for a fixed-count retained tab host ([RiffetRetainedTabPager]): mounts pages lazily on
+ * demand and never evicts a visited page, while sliding via RenderNode translation with zero
+ * `HorizontalPager` / `LazyLayout` remeasure or offscreen alpha layers.
+ */
+@Stable
+internal class RetainedTabPagerState(initialPage: Int, val pageCount: Int) {
+    private val lastIndex: Int get() = (pageCount - 1).coerceAtLeast(0)
+
+    /** Logical settled page, updated on snap/tap or when a finger swipe settles. */
+    var currentPage by mutableIntStateOf(initialPage.coerceIn(0, lastIndex))
+        internal set
+
+    /** Continuous position in pages `[0f, pageCount - 1]`, driven by finger swipes or snapped on tap. */
+    var position by mutableFloatStateOf(currentPage.toFloat())
+        internal set
+
+    /** True while an external swipe driver is dragging or settling [position]. */
+    var isScrollInProgress by mutableStateOf(false)
+        internal set
+
+    /** Measured viewport width in pixels; written in layout without triggering recomposition. */
+    internal var pageWidthPx: Int = 0
+
+    /** Optional hook installed by an external swipe driver to cancel an in-flight drag or settle before programmatic snaps. */
+    internal var onCancelActiveScroll: (() -> Unit)? = null
+
+    internal fun cancelActiveScroll() {
+        onCancelActiveScroll?.invoke()
+    }
+
+    private val mounted = Array(pageCount) { mutableStateOf(it == currentPage) }
+
+    /** Nearest page to the current continuous [position]. */
+    val targetPage: Int
+        get() = position.roundToInt().coerceIn(0, lastIndex)
+
+    internal fun mountedState(page: Int): State<Boolean> = mounted[page]
+
+    /** Lazily mounts [page] if not yet mounted; mounted pages are never evicted. */
+    fun ensureMounted(page: Int) {
+        if (pageCount <= 0) return
+        val clamped = page.coerceIn(0, lastIndex)
+        if (!mounted[clamped].value) mounted[clamped].value = true
+    }
+
+    /** Ensures both pages intersecting continuous position [at] are mounted for finger-following swipes. */
+    fun ensureVisibleMounted(at: Float) {
+        if (pageCount <= 0) return
+        val clamped = at.coerceIn(0f, lastIndex.toFloat())
+        ensureMounted(floor(clamped).toInt())
+        ensureMounted(ceil(clamped).toInt())
+    }
+
+    /** Immediately snaps to [page] with zero animation or offscreen layer. */
+    fun snapTo(page: Int) {
+        if (pageCount <= 0) return
+        val clamped = page.coerceIn(0, lastIndex)
+        ensureMounted(clamped)
+        currentPage = clamped
+        position = clamped.toFloat()
+    }
+
+    fun hasUnmountedPages(): Boolean {
+        for (slot in mounted) {
+            if (!slot.value) return true
+        }
+        return false
+    }
+
+    /** Mounts the nearest unmounted page to [currentPage], preferring forward neighbours on ties. */
+    fun mountNextNearest(): Boolean {
+        if (pageCount <= 0) return false
+        val origin = currentPage
+        for (distance in 1..lastIndex) {
+            val forward = origin + distance
+            if (forward < pageCount && !mounted[forward].value) {
+                mounted[forward].value = true
+                return true
+            }
+            val backward = origin - distance
+            if (backward >= 0 && !mounted[backward].value) {
+                mounted[backward].value = true
+                return true
+            }
+        }
+        return false
+    }
+}
+
+@Composable
+internal fun rememberRetainedTabPagerState(initialPage: Int, pageCount: Int): RetainedTabPagerState =
+    remember(pageCount) { RetainedTabPagerState(initialPage, pageCount) }
+
+/**
+ * Retained fixed-slot tab host for the bottom tabs:
+ *  - Bottom-bar taps and programmatic selections snap immediately via [RetainedTabPagerState.snapTo]
+ *    (zero `animateScrollToPage`, zero `LazyLayout` remeasure, zero full-screen alpha offscreen layers).
+ *  - Finger swipes driven externally update [RetainedTabPagerState.position] and slide mounted pages
+ *    purely in the RenderNode layer phase (`graphicsLayer.translationX`).
+ *  - Visited tabs stay mounted asymmetrically (never evicted when visiting another tab, and never
+ *    prematurely composing unvisited neighbours).
+ */
+@Composable
+internal fun RiffetRetainedTabPager(
+    selected: () -> Int,
+    onSelect: (Int) -> Unit,
+    state: RetainedTabPagerState,
+    modifier: Modifier = Modifier,
+    content: @Composable (Int) -> Unit,
+) {
+    val layoutDirection = LocalLayoutDirection.current
+    val pageDirection = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+    val latestSelected by rememberUpdatedState(selected)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+
+    LaunchedEffect(state) {
+        snapshotFlow { state.currentPage }.collect { page ->
+            if (page != latestSelected()) latestOnSelect(page)
+        }
+    }
+
+    LaunchedEffect(state) {
+        snapshotFlow { latestSelected() }.collect { page ->
+            if (state.currentPage != page || (!state.isScrollInProgress && state.position != page.toFloat())) {
+                state.cancelActiveScroll()
+                state.snapTo(page)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .layout { measurable, constraints ->
+                state.pageWidthPx = constraints.maxWidth
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            },
+    ) {
+        for (page in 0 until state.pageCount) {
+            key(page) {
+                RetainedTabSlot(
+                    page = page,
+                    mounted = state.mountedState(page),
+                    state = state,
+                    pageDirection = pageDirection,
+                    content = content,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RetainedTabSlot(
+    page: Int,
+    mounted: State<Boolean>,
+    state: RetainedTabPagerState,
+    pageDirection: Float,
+    content: @Composable (Int) -> Unit,
+) {
+    if (!mounted.value) return
+    Box(
+        Modifier.fillMaxSize().graphicsLayer {
+            val signedOffset = page - state.position
+            val width = size.width
+            translationX = when {
+                signedOffset >= 1f -> width * pageDirection
+                signedOffset <= -1f -> -width * pageDirection
+                else -> signedOffset * width * pageDirection
+            }
+        },
+    ) {
+        content(page)
+    }
 }
 
 /** The settle after a release: null when page motion is off or reduced (the pages jump), else the theme's settle. */

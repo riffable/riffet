@@ -52,7 +52,7 @@ struct SidebarSettings: View {
                 Image(icon: pinned ? "pin.fill" : "pin")
             }
             .buttonStyle(IconButtonStyle(active: pinned))
-            .help(pinned ? "从侧栏移到更多" : "固定到侧栏")
+            .tip(pinned ? "从侧栏移到更多" : "固定到侧栏")
             .accessibilityLabel(pinned ? "把\(page.title)移到更多" : "把\(page.title)固定到侧栏")
             .accessibilityAddTraits(pinned ? .isSelected : [])
         }

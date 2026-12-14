@@ -12,6 +12,7 @@ import { registerGitRoutes } from '../routes/git.js';
 import { Store } from '../store.js';
 import { GitService } from './index.js';
 import type { WorktreeInfo } from '../../../../packages/contracts/src/index.js';
+import { seedNativeRun } from '../store/testing.js';
 
 const exec = promisify(execFile);
 const temporary: string[] = [];
@@ -287,7 +288,7 @@ it.each(['active-session', 'unfinished-run'] as const)('fences checkpoint restor
     if (busy === 'active-session') store.updateSession(session.id, { state: 'running' });
     else {
       const run = store.acceptNativeRun(session.id, 'command', { text: 'change files', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(run.id, ['queued'], { delivery: 'uncertain' });
+      seedNativeRun(store, run.id, ['queued'], { delivery: 'uncertain' });
     }
     registerGitRoutes(app, { store, git: service, dispatch } as unknown as RouteDeps);
     const response = await app.inject({ method: 'POST', url: `/api/projects/${project.id}/checkpoints/not-a-checkpoint/restore`, payload: { expectedChanges: [] } });

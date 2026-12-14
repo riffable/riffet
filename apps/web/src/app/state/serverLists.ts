@@ -3,6 +3,7 @@ import { api, isUnreachable, type Bootstrap, type ProjectRecord } from '@/lib/ap
 import { entryListCache, linkedListCache, type ListCache } from '@/lib/list-cache';
 import { forgetServer, locate, serverOfObject } from '@/lib/server-routing';
 import { createStore, type Store } from '@/lib/store';
+import { invalidateModelUsage } from '@/lib/usage-store';
 import { errorMessage } from '@/lib/utils';
 import { createListsStore, type ListsDeps, type ListsState, type ListsStore } from './listsStore';
 
@@ -11,6 +12,7 @@ export interface ServerListsState extends ListsState {
   servers: ServerInfo[];
   /** Each linked server's lists: read (`fresh`), being read, or not reachable (`offline`). */
   linkedStatus: Readonly<Record<string, ListsState['status']>>;
+  linkedDiagrams: Readonly<Record<string, ListsState['diagrams']>>;
 }
 
 interface Linked { store: ListsStore; cache: ListCache; workOnly: (state: ListsState) => ListsState; unsubscribe: () => void; disconnect?: () => void }
@@ -29,7 +31,7 @@ export function createServerLists(deps: ListsDeps) {
   const linked = new Map<string, Linked>();
   let connected = false;
   const initialServers = entryListCache.load()?.bootstrap.servers ?? [];
-  const store = createStore<ServerListsState>({ ...entry.get(), servers: initialServers, linkedStatus: {} });
+  const store = createStore<ServerListsState>({ ...entry.get(), servers: initialServers, linkedStatus: {}, linkedDiagrams: {} });
   const statuses = (): ServerListsState['linkedStatus'] => {
     const next = Object.fromEntries([...linked].map(([id, item]) => [id, item.store.get().status]));
     const held = store.get().linkedStatus;
@@ -42,8 +44,12 @@ export function createServerLists(deps: ListsDeps) {
   let lastMerged: Pick<ListsState, 'sessions' | 'projects' | 'terminals'> | undefined;
   const merge = () => {
     const base = entry.get();
+    const held = store.get().linkedDiagrams;
+    const known = [...linked].filter(([, item]) => item.store.get().diagrams);
+    const linkedDiagrams = known.length === Object.keys(held).length && known.every(([id, item]) => held[id] === item.store.get().diagrams)
+      ? held : Object.fromEntries(known.map(([id, item]) => [id, item.store.get().diagrams]));
     const others = [...linked.values()].filter((item) => item.store.get().loaded).map((item) => item.workOnly(item.store.get()));
-    if (!others.length) { store.set({ ...base, linkedStatus: statuses() }); return; }
+    if (!others.length) { store.set({ ...base, linkedStatus: statuses(), linkedDiagrams }); return; }
     const inputs = [base.sessions, base.projects, base.terminals, ...others.flatMap((state) => [state.sessions, state.projects, state.terminals])];
     if (!lastMerged || inputs.length !== lastInputs.length || inputs.some((value, index) => value !== lastInputs[index])) {
       lastInputs = inputs;
@@ -54,7 +60,7 @@ export function createServerLists(deps: ListsDeps) {
         terminals: [base.terminals, ...others.map((state) => state.terminals)].flat(),
       };
     }
-    store.set({ ...base, ...lastMerged, linkedStatus: statuses() });
+    store.set({ ...base, ...lastMerged, linkedStatus: statuses(), linkedDiagrams });
   };
 
   /** Records where a linked server's objects are, so requests about them reach it (`server-routing.ts`). */
@@ -111,6 +117,9 @@ export function createServerLists(deps: ListsDeps) {
   const adopt = (servers: ServerInfo[]) => {
     const wanted = new Set(servers.filter((item) => !item.self && item.outbound && item.compatible).map((item) => item.id));
     const listed = new Set(servers.map((item) => item.id));
+    for (const item of store.get().servers) {
+      if (!item.self && !listed.has(item.id)) invalidateModelUsage({ serverId: item.id }, { revalidate: false });
+    }
     for (const id of [...linked.keys()]) if (!wanted.has(id)) close(id, !listed.has(id));
     for (const id of wanted) if (!linked.has(id)) open(id);
     store.set({ servers });
@@ -176,6 +185,8 @@ export function createServerLists(deps: ListsDeps) {
     upsertSession(session: Session, serverId?: string) { holder(serverId, session.id, session.projectId)?.upsertSession(session); },
     upsertTerminal(terminal: TerminalInfo, serverId?: string) { holder(serverId, terminal.id, terminal.projectId)?.upsertTerminal(terminal); },
     removeTerminal(id: string) { holder(undefined, id)?.removeTerminal(id); },
+    beginTerminalClose(id: string) { return holder(undefined, id)?.beginTerminalClose(id) ?? false; },
+    settleTerminalClose(id: string, restore?: TerminalInfo) { holder(undefined, id, restore?.projectId)?.settleTerminalClose(id, restore); },
     markHandedOff(sessionId: string, to: string) { holder(undefined, sessionId)?.markHandedOff(sessionId, to); },
     adoptTerminal(found: TerminalInfo, sessionId: string) { holder(undefined, sessionId)?.adoptTerminal(found, sessionId); },
     removeSessions(ids: readonly string[]) { for (const target of every()) target.removeSessions(ids); },

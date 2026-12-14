@@ -260,6 +260,8 @@ data class Session(
     /** A pinned conversation sorts before other conversations in its project. */
     val pinnedAt: String? = null,
     val pinRank: Int? = null,
+    /** Explicitly kept in the main session list even while its calling conversation is still active. */
+    val listed: Boolean? = null,
     /** Set when the workbench opened this conversation on someone's behalf rather than from the composer. */
     val origin: SessionOrigin? = null,
     /** The conversation this one was handed off to; this one stays readable but is no longer the live thread. */
@@ -436,8 +438,81 @@ data class NativeRunDetails(
     val sourceRunId: String? = null,
     val nativeTurnId: String? = null,
     val ownerRunId: String? = null,
+    val inputReleaseProofRequired: Boolean? = null,
     val queueReleasedAt: String? = null,
     val diagnostic: NativeRunDiagnostic? = null,
+    /** What the client shows for this run, computed by the server (`run-standing.ts`); null on a run this client made up. */
+    val standing: RunStanding? = null,
+)
+
+/** Where a native run stands (`RunStatus`). A status a newer server adds decodes to [UNKNOWN]. */
+@Serializable(with = RunStatusSerializer::class)
+enum class RunStatus(val wire: String) {
+    /** Client-local only: this client's own copy before the server answered. */
+    SUBMITTING("submitting"),
+    QUEUED("queued"),
+    SENDING("sending"),
+    RESUMING("resuming"),
+    WAITING_BOUNDARY("waiting_boundary"),
+    AWAITING_RECEIPT("awaiting_receipt"),
+    RECEIVED("received"),
+    RUNNING("running"),
+    COMPLETED("completed"),
+    UNCONFIRMED("unconfirmed"),
+    OUTCOME_UNKNOWN("outcome_unknown"),
+    TASK_FAILED("task_failed"),
+    SEND_FAILED("send_failed"),
+    STOPPED("stopped"),
+    CANCELLED("cancelled"),
+    UNKNOWN(""),
+}
+
+/** `RunAction`: what the user may do with a run that depends on the run alone. `RETRY` is client-local only. */
+@Serializable(with = RunActionSerializer::class)
+enum class RunAction(val wire: String) {
+    CHECK("check"),
+    RESTORE("restore"),
+    CANCEL("cancel"),
+    RETRY("retry"),
+    UNKNOWN(""),
+}
+
+/**
+ * `RunInput`: how far the input got. A value a newer server adds decodes to [UNKNOWN], which readers treat as
+ * [UNWRITTEN] (no receipt, not written): the one reading that never claims the CLI has the input.
+ */
+@Serializable(with = RunInputSerializer::class)
+enum class RunInput(val wire: String) {
+    UNWRITTEN("unwritten"),
+    WRITTEN("written"),
+    RECEIVED("received"),
+    UNKNOWN(""),
+}
+
+/** `RunStanding`, as the server computed it from the run's lifecycle. Clients read it; they do not infer it. */
+@Serializable
+data class RunStanding(
+    val status: RunStatus,
+    /** `message` or `steer`. */
+    val kind: String = "message",
+    val input: RunInput = RunInput.UNKNOWN,
+    /** It was a steer first and goes on as a message. */
+    val sentOn: Boolean? = null,
+    /** It still holds the conversation. */
+    val occupying: Boolean,
+    val actions: List<RunAction> = emptyList(),
+)
+
+internal object RunStatusSerializer : LenientEnumSerializer<RunStatus>(
+    "RunStatus", RunStatus.entries, RunStatus.UNKNOWN, { it.wire },
+)
+
+internal object RunInputSerializer : LenientEnumSerializer<RunInput>(
+    "RunInput", RunInput.entries, RunInput.UNKNOWN, { it.wire },
+)
+
+internal object RunActionSerializer : LenientEnumSerializer<RunAction>(
+    "RunAction", RunAction.entries, RunAction.UNKNOWN, { it.wire },
 )
 
 @Serializable
@@ -482,6 +557,10 @@ enum class RunMetricsTokenSource(val wire: String) {
     UNKNOWN(""),
 }
 
+/** A localisable text the server sends next to its plain string: a code into the error catalogs plus the values it quotes. */
+@Serializable
+data class TextRef(val code: String, val params: Map<String, JsonPrimitive>? = null)
+
 @Serializable
 data class Run(
     val id: String,
@@ -493,6 +572,7 @@ data class Run(
     val createdAt: String,
     val updatedAt: String,
     val error: String? = null,
+    val errorRef: TextRef? = null,
 )
 
 /**
@@ -554,20 +634,9 @@ data class TerminalInfo(
     val cwd: String? = null,
     val foregroundCommand: String? = null,
     val paneTitle: String? = null,
-)
-
-/**
- * `GET /api/terminals/:id/history`: the pane's ANSI scrollback. `cells-v1` versions preserve
- * physical rows and trailing cells at [cols]; older versions contain joined lines. [text] is
- * absent when [version] equals the `known` version the request named. With `mode=tail` and [append]
- * true, [text] holds only the lines added after `known`.
- */
-@Serializable
-data class TerminalHistory(
-    val version: String,
-    val text: String? = null,
-    val append: Boolean? = null,
-    val cols: Long? = null,
+    val host: String? = null,
+    /** A shell's integration reports a command started at the prompt that has not finished; absent while unknown. */
+    val commandRunning: Boolean? = null,
 )
 
 /** A provider-reported context meter; compaction budgets are distinct from model input windows. */
@@ -645,17 +714,20 @@ enum class OutputRateState(val wire: String) {
 data class NativeTurnTarget(val nativeSessionId: String, val turnId: String)
 
 @Serializable
+data class NativeRunStopRequest(val requestId: String, val commandId: String)
+
+@Serializable
 data class NativeActiveTurn(val nativeSessionId: String, val turnId: String, val ownerRunId: String? = null) {
     fun target(): NativeTurnTarget = NativeTurnTarget(nativeSessionId, turnId)
 }
 
 /** Provider transport state, independent of the app's live SSE connection. Unknown states are not writable. */
 @Serializable
-data class NativeProviderConnection(val state: String, val message: String? = null)
+data class NativeProviderConnection(val state: String, val message: String? = null, val messageRef: TextRef? = null)
 
 /** Provider history loading state, independent of whether its event stream is connected. */
 @Serializable
-data class NativeHistoryStatus(val state: String, val message: String? = null)
+data class NativeHistoryStatus(val state: String, val message: String? = null, val messageRef: TextRef? = null)
 
 /** An action a runtime hook's control offers; labels are keyed by locale tag. */
 @Serializable
@@ -688,10 +760,26 @@ data class NativeRuntimeControl(
 )
 
 @Serializable
+data class NativeModeFallback(
+    val requestedMode: String,
+    val actualMode: String,
+)
+
+@Serializable
+data class NativeModelFallback(
+    val model: String,
+    val originalModel: String? = null,
+    val trigger: String? = null,
+    val scope: String? = null,
+    val reason: String? = null,
+)
+
+@Serializable
 data class NativeStatus(
     val phase: NativeStatusPhase,
     val profilePending: Boolean? = null,
     val model: String? = null,
+    val modelFallback: NativeModelFallback? = null,
     val permission: String? = null,
     /** The provider's own permission setting, when it reports one we recognise. */
     val approval: String? = null,
@@ -718,6 +806,8 @@ data class NativeStatus(
     val queue: NativeQueue? = null,
     val requiredAction: NativeRequiredAction? = null,
     val turnProgress: NativeTurnProgress? = null,
+    val modeFallback: NativeModeFallback? = null,
+    val approvalWarning: Map<String, String>? = null,
 )
 
 /** The adapter's observation. Clients render the verified [ActiveTurnState.progress]. */
@@ -942,6 +1032,7 @@ enum class NativeActivityKind(val wire: String) {
     COMPACTION("compaction"),
     BACKGROUND_TASK("background_task"),
     LOCAL_COMMAND("local_command"),
+    MODEL_FALLBACK("model_fallback"),
     UNKNOWN(""),
 }
 
@@ -1055,4 +1146,5 @@ data class NativeActivity(
     val compaction: NativeActivityCompaction? = null,
     val task: NativeActivityTask? = null,
     val command: NativeActivityCommand? = null,
+    val modelFallback: NativeModelFallback? = null,
 )

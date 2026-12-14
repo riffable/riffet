@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import riffet.contracts.AgentIds
 import riffet.contracts.AppSettings
 import riffet.contracts.AppSettingsUpdate
 import riffet.contracts.AuxiliaryModelRef
@@ -23,6 +24,9 @@ import riffet.contracts.PatchValue
 import riffet.shared.ProbeBackendModelsBody
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetUnauthenticatedException
+import riffet.shared.agentCatalog
+import riffet.shared.agentProfiles
+import riffet.shared.agentUsage
 import riffet.shared.backendCatalog
 import riffet.shared.backendProfiles
 import riffet.shared.backends
@@ -178,6 +182,10 @@ data class SettingsState(
     val profileLists: Map<NativeBackendId, List<NativeBackendProfileSettings>> = emptyMap(),
     val profilesLoading: Map<NativeBackendId, Boolean> = emptyMap(),
     val profilesErrors: Map<NativeBackendId, String> = emptyMap(),
+    /** [profileLists], [profilesLoading] and [profilesErrors] for a plugin's Agent, keyed by its raw id. */
+    val agentProfileLists: Map<String, List<NativeBackendProfileSettings>> = emptyMap(),
+    val agentProfilesLoading: Map<String, Boolean> = emptyMap(),
+    val agentProfilesErrors: Map<String, String> = emptyMap(),
     val saving: Boolean = false,
     val error: String? = null,
     val notice: String? = null,
@@ -188,6 +196,16 @@ fun defaultProfileId(state: SettingsState, backendId: NativeBackendId): String? 
     state.settings?.nativeBackendDefaults?.get(backendId)?.profileId
         ?: state.profileLists[backendId]?.firstOrNull { it.isDefault == true }?.id
         ?: if (backendId == NativeBackendId.CURSOR) "default" else null
+
+/** The provider new sessions of [agent] use, for any Agent id; a built-in one reads like the [NativeBackendId] form. */
+fun defaultProfileId(state: SettingsState, agent: String): String? {
+    AgentIds.builtin(agent)?.let { return defaultProfileId(state, it) }
+    return state.settings?.defaultsFor(agent)?.profileId ?: state.agentProfileLists[agent]?.firstOrNull { it.isDefault == true }?.id
+}
+
+/** The saved providers of [agent], for any Agent id. */
+fun profilesOf(state: SettingsState, agent: String): List<NativeBackendProfileSettings> =
+    AgentIds.builtin(agent)?.let { state.profileLists[it] } ?: state.agentProfileLists[agent].orEmpty()
 
 /**
  * Loads and saves the settings surface and holds the small amount of shared state its sections read.
@@ -205,6 +223,7 @@ class SettingsController(
     val state: StateFlow<SettingsState> = _state.asStateFlow()
 
     private val profileReads = mutableMapOf<NativeBackendId, Long>()
+    private val agentProfileReads = mutableMapOf<String, Long>()
 
     fun clearMessages() {
         _state.update { it.copy(error = null, notice = null) }
@@ -269,6 +288,29 @@ class SettingsController(
                 }
             } finally {
                 if (profileReads[backendId] == read) _state.update { it.copy(profilesLoading = it.profilesLoading + (backendId to false)) }
+            }
+        }
+    }
+
+    /** [loadProfiles] for any Agent id; a plugin's providers land in [SettingsState.agentProfileLists]. */
+    fun loadAgentProfiles(agentId: String) {
+        AgentIds.builtin(agentId)?.let { return loadProfiles(it) }
+        if (_state.value.agentProfilesLoading[agentId] == true) return
+        val read = (agentProfileReads[agentId] ?: 0L) + 1
+        agentProfileReads[agentId] = read
+        _state.update { it.copy(agentProfilesLoading = it.agentProfilesLoading + (agentId to true), agentProfilesErrors = it.agentProfilesErrors - agentId) }
+        scope.launch {
+            try {
+                val profiles = api.agentProfiles(agentId).profiles
+                if (agentProfileReads[agentId] == read) _state.update { it.copy(agentProfileLists = it.agentProfileLists + (agentId to profiles)) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Throwable) {
+                if (agentProfileReads[agentId] == read) {
+                    _state.update { it.copy(agentProfilesErrors = it.agentProfilesErrors + (agentId to failure.settingsMessage(L10n.uiText("settings.providersLoadFailed")))) }
+                }
+            } finally {
+                if (agentProfileReads[agentId] == read) _state.update { it.copy(agentProfilesLoading = it.agentProfilesLoading + (agentId to false)) }
             }
         }
     }
@@ -494,6 +536,27 @@ class SettingsController(
     /** Launch defaults use the selected provider's enabled catalog without requiring a project. */
     suspend fun launchCatalog(backendId: NativeBackendId, profileId: String): Result<NativeBackendCatalogEntry> = settingsResult {
         api.backendCatalog(backendId, profileId = profileId, allModels = false, global = true)
+    }
+
+    /** [catalog] for any Agent id. */
+    suspend fun catalog(agentId: String, profileId: String): Result<NativeBackendCatalogEntry> = settingsResult {
+        api.agentCatalog(agentId, profileId = profileId, projectId = projectId, allModels = true)
+    }
+
+    /** [launchCatalog] for any Agent id. */
+    suspend fun launchCatalog(agentId: String, profileId: String): Result<NativeBackendCatalogEntry> = settingsResult {
+        api.agentCatalog(agentId, profileId = profileId, allModels = false, global = true)
+    }
+
+    /** [usage] for any Agent id. */
+    suspend fun usage(agentId: String, profileId: String): Result<riffet.contracts.NativeBackendUsage> = settingsResult {
+        api.agentUsage(agentId, profileId = profileId, global = true)
+    }
+
+    /** [backendCapabilities] for any Agent id. */
+    suspend fun agentCapabilities(agentId: String): Result<NativeBackendCapabilities> = settingsResult {
+        api.backends().firstOrNull { it.agent == agentId }?.capabilities
+            ?: error(L10n.uiText("settings.providerMissing"))
     }
 
     suspend fun providerPlugins(): Result<List<riffet.shared.PluginDescriptor>> = settingsResult {

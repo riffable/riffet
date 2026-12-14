@@ -9,6 +9,8 @@ extension NSAttributedString.Key {
     static let riffetPlain = NSAttributedString.Key("riffet.plain")
     /// A top-level answer heading's rank, retained while its paragraphs share one text layout.
     static let riffetHeading = NSAttributedString.Key("riffet.heading")
+    /// Inline code's chip fill (a colour); drawn on the Mac by `CodeChipLayoutManager`.
+    static let riffetCodeChip = NSAttributedString.Key("riffet.code-chip")
 }
 
 /// Text laid out once with TextKit 1, on whichever thread builds it, and afterwards only drawn.
@@ -25,7 +27,11 @@ final class TextLayout: @unchecked Sendable {
 
     init(_ text: NSAttributedString, width: CGFloat, wraps: Bool = true, maximumLines: Int = 0) {
         storage = NSTextStorage(attributedString: text)
+        #if os(macOS)
+        let manager: NSLayoutManager = CodeChipLayoutManager()
+        #else
         let manager = NSLayoutManager()
+        #endif
         #if os(macOS)
         manager.backgroundLayoutEnabled = false
         #endif
@@ -127,6 +133,45 @@ final class TextLayout: @unchecked Sendable {
 }
 
 #if os(macOS)
+/// Draws inline code's chip (`.riffetCodeChip`, DECISIONS 2026-12-12): a rounded fill behind each
+/// line's part of the run, `MarkdownStyle.inlineCodePad` out from its glyphs and centred on the
+/// code's cap height. The room around it is kern the prose builder put on the character before the
+/// code and on its last character (`TranscriptText.spaceCode`), which the fill leaves out.
+final class CodeChipLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        guard let storage = textStorage, let container = textContainers.first else { return }
+        let shown = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        let all = NSRange(location: 0, length: storage.length)
+        var done = NSRange(location: 0, length: 0)
+        storage.enumerateAttribute(.riffetCodeChip, in: shown) { value, range, _ in
+            guard let fill = value as? NSColor, range.length > 0, !NSLocationInRange(range.location, done) else { return }
+            var run = NSRange()
+            _ = storage.attribute(.riffetCodeChip, at: range.location, longestEffectiveRange: &run, in: all)
+            done = run
+            guard let font = storage.attribute(.font, at: run.location, effectiveRange: nil) as? NSFont else { return }
+            let glyphs = glyphRange(forCharacterRange: run, actualCharacterRange: nil)
+            let last = glyphIndexForCharacter(at: NSMaxRange(run) - 1)
+            let trailing = storage.attribute(.kern, at: NSMaxRange(run) - 1, effectiveRange: nil) as? CGFloat ?? 0
+            let pad = MarkdownStyle.inlineCodePad
+            let height = (font.pointSize * 1.5).rounded()
+            fill.setFill()
+            enumerateLineFragments(forGlyphRange: glyphs) { line, used, _, lineGlyphs, _ in
+                let part = NSIntersectionRange(glyphs, lineGlyphs)
+                guard part.length > 0 else { return }
+                var box = self.boundingRect(forGlyphRange: part, in: container)
+                if NSLocationInRange(last, part) { box.size.width -= trailing }
+                let right = min(box.maxX, used.maxX) + pad
+                let left = max(line.minX, box.minX - pad)
+                let middle = line.minY + self.location(forGlyphAt: part.location).y - font.capHeight / 2
+                guard right > left else { return }
+                let rect = NSRect(x: origin.x + left, y: origin.y + middle - height / 2, width: right - left, height: height)
+                NSBezierPath(roundedRect: rect, xRadius: Space.xs, yRadius: Space.xs).fill()
+            }
+        }
+    }
+}
+
 /// Outside a text view TextKit still paints every `.link` run in the system link blue with an
 /// underline, over the run's own colour. Links here style themselves (the accent, a file mention in body
 /// colour), so the drawing-time attributes are dropped.

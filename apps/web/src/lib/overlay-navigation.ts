@@ -356,6 +356,9 @@ export class OverlayBackNavigation {
   }
 }
 
+/** Whether a descendant sits inside a mounted modal `DialogContent`, whose `RemoveScroll` blocks scrolling in portalled non-modal popovers. */
+export const ModalDialogContext = createContext(false);
+
 export const OverlayScopeContext = createContext<readonly symbol[]>([]);
 /** Whether the nearest overlay root is open. A surface outside one never freezes. */
 export const OverlayOpenContext = createContext(true);

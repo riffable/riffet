@@ -18,6 +18,15 @@ export function booleanArg(args: Record<string, unknown>, key: string): boolean 
   return value;
 }
 
+export function intArg(args: Record<string, unknown>, key: string, min: number, max: number): number | undefined {
+  const value = args[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new AppError('INVALID_ARGUMENT', `${key} must be an integer from ${min} to ${max}`);
+  }
+  return value;
+}
+
 /** `params`: a model's parameters by id (`{effort: "high", fast: "true"}`); scalars are read as their text. */
 export function paramsArg(args: Record<string, unknown>): Record<string, string> {
   const value = args.params;

@@ -74,6 +74,7 @@ export class DshProfileRuntime {
   private readonly byNativeId = new Map<string, DshConversation>();
   /** Conversations a configuration change is being applied to right now; see {@link configAdoption}. */
   private readonly configuring = new Set<string>();
+  private readonly interruptEpochs = new Map<string, number>();
   /** Who follows a DSH session's changes without being a stream subscriber (sync v3 transcript sources); see {@link observe}. */
   private readonly observers = new Map<string, Set<DshObserver>>();
   private logStore?: DshLogStore;
@@ -205,6 +206,9 @@ export class DshProfileRuntime {
     }
     const current = toDshSelection(currentSession.model, DEFAULT_PROVIDER, this.settings.defaultModel);
     const permission = dshPermission(currentSession.approval);
+    const stoppedCommands = this.host.listRuns?.(session.id)
+      .filter(run => run.native?.nativeSessionId === state.nativeSessionId && run.native.diagnostic?.code === 'NATIVE_STOP_FORCED')
+      .map(run => run.commandId) ?? [];
     const response = await this.request<{ status?: 'busy' | 'idle'; model?: string; approval?: string; permission?: string }>('session/open', {
       sessionId: currentSession.id,
       nativeSessionId: state.nativeSessionId,
@@ -212,6 +216,7 @@ export class DshProfileRuntime {
       selection: current,
       permission,
       approval: DSH_PERMISSIONS[permission],
+      ...(stoppedCommands.length ? { stoppedCommands } : {}),
     }, 30_000).catch(error => {
       if (!state.active) this.markOffline(state, error);
       throw error;
@@ -252,7 +257,11 @@ export class DshProfileRuntime {
 
   /** The status DSH reported; its background jobs are summarized from the journal (`NativeBackendService`). */
   status(session: Session): NativeStatus {
-    return this.byWorkbenchId.get(session.id)?.status ?? { phase: 'offline' };
+    const state = this.byWorkbenchId.get(session.id);
+    if (!state) return { phase: 'offline' };
+    return { ...state.status, ...(state.activeTurn !== undefined ? { activeTurn: {
+      nativeSessionId: state.nativeSessionId, turnId: `turn-${state.activeTurn}`,
+    } } : {}) };
   }
 
   /**
@@ -341,7 +350,10 @@ export class DshProfileRuntime {
       mode: 'agent',
       approval: permission,
     };
+    const stopEpoch = this.interruptEpochs.get(input.session.id) ?? 0;
+    const stopRequested = () => (this.interruptEpochs.get(input.session.id) ?? 0) !== stopEpoch;
     await this.request('session/validate-content', { content: input.content }, 30_000);
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to DeepSeek Harness.', 409);
     const statusBeforeBaseline = state.status;
     const baseline = await this.readPage(state, undefined, 1);
     // The snapshot carries DSH's live phase as well as the transcript. Prefer it when no newer
@@ -355,6 +367,7 @@ export class DshProfileRuntime {
       state.historyTotal = baseline.total;
     }
     if (input.isCancelled()) return undefined;
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to DeepSeek Harness.', 409);
     if (state.status.phase === 'busy' || state.status.phase === 'attention') {
       throw new AppError('CLI_BUSY', 'DeepSeek Harness is still processing the previous message.', 409);
     }
@@ -383,6 +396,26 @@ export class DshProfileRuntime {
     }
     state.status = { ...statusFor(state, 'busy'), model: resolvedConfig.model, approval: permission, permission };
     this.emitStatus(state);
+  }
+
+  requestInterrupt(sessionId: string): void {
+    this.interruptEpochs.set(sessionId, (this.interruptEpochs.get(sessionId) ?? 0) + 1);
+  }
+
+  configWait(session: Session) {
+    const state = this.byWorkbenchId.get(session.id);
+    if (!state || !state.active || !this.peer) return undefined;
+    if (state.interaction || state.status.phase === 'attention') return { cause: 'interaction', needsTerminal: false };
+    if (state.status.phase === 'starting') return { cause: 'starting', needsTerminal: false };
+    if (state.status.phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
+    return undefined;
+  }
+
+  canReleaseInput(session: Session, run: { native?: { nativeSessionId?: string } }): boolean {
+    const state = this.byWorkbenchId.get(session.id);
+    if (!state || !state.active || !this.peer) return false;
+    if (state.status.phase !== 'idle' || state.interaction || state.status.activeTurn) return false;
+    return !run.native?.nativeSessionId || state.nativeSessionId === run.native.nativeSessionId;
   }
 
   async interrupt(session: Session, beforeWrite?: () => void): Promise<void> {
@@ -522,13 +555,13 @@ export class DshProfileRuntime {
     this.scheduleIdleStop();
   }
 
-  async disposeProfile(): Promise<void> {
+  async disposeProfile(forced = false): Promise<void> {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
     if (this.startup) await this.startup.catch(() => undefined);
     const logs = this.logStore;
     this.logStore = undefined;
-    try { await this.stop(); } finally { await logs?.close(); }
+    try { await this.stop(forced); } finally { await logs?.close(); }
   }
 
   private conversation(session: Session, project: Project, profile: NativeBackendProfileConfig, nativeSessionId = nativeDshSessionId(session)): DshConversation {
@@ -729,7 +762,8 @@ export class DshProfileRuntime {
   private async start(): Promise<void> {
     return withProfileStart(this.host, this.settings.profileDir, async () => {
       for (const other of profileRuntimes.get(this.host)?.values() ?? []) {
-        if (other === this || other.settings.profileDir !== this.settings.profileDir || (!other.peer && !other.child)) continue;
+        if (other === this || other.settings.profileDir !== this.settings.profileDir || other.settings.key === this.settings.key
+          || (!other.peer && !other.child)) continue;
         if (other.startup || other.stoppingTask || [...other.states].some(state => state.status.phase === 'busy' || state.interaction || state.interactionRequests.size > 0)) {
           throw new AppError('DSH_PROFILE_BUSY', 'Conversations are still running or waiting for input on this DSH profile; apply the new connection settings after they finish.', 409);
         }
@@ -855,9 +889,9 @@ export class DshProfileRuntime {
     this.idleTimer = setTimeout(() => { void this.stop().catch(() => undefined); }, IDLE_STOP_MS);
   }
 
-  private stop(): Promise<void> {
+  private stop(forced = false): Promise<void> {
     if (this.stoppingTask) return this.stoppingTask;
-    const task = this.stopCurrent();
+    const task = this.stopCurrent(forced);
     this.stoppingTask = task;
     void task.then(
       () => { if (this.stoppingTask === task) this.stoppingTask = undefined; },
@@ -866,7 +900,7 @@ export class DshProfileRuntime {
     return task;
   }
 
-  private async stopCurrent(): Promise<void> {
+  private async stopCurrent(forced: boolean): Promise<void> {
     this.stopping = true;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
@@ -904,15 +938,15 @@ export class DshProfileRuntime {
           this.emitStatus(state);
         }
       }
-      if (terminated) this.endCrashedTurns(open, new Date().toISOString());
+      if (terminated && !forced) this.endCrashedTurns(open, new Date().toISOString());
     }
     if (cleanupError) throw cleanupError;
   }
 }
 
-export function getDshProfileRuntime(profile: NativeBackendProfileConfig, host: NativeBackendHost): DshProfileRuntime {
+export function getDshProfileRuntime(profile: NativeBackendProfileConfig, host: NativeBackendHost, sessionId?: string): DshProfileRuntime {
   const settings = runtimeSettings(profile);
-  const key = settings.key;
+  const key = sessionId ? `${sessionId}:${settings.key}` : settings.key;
   let runtimes = profileRuntimes.get(host);
   if (!runtimes) {
     runtimes = new Map<string, DshProfileRuntime>();
@@ -926,10 +960,20 @@ export function getDshProfileRuntime(profile: NativeBackendProfileConfig, host: 
   return runtime;
 }
 
-export async function disposeDshSession(host: NativeBackendHost, sessionId: string): Promise<void> {
+export function findDshSessionRuntime(profile: NativeBackendProfileConfig, host: NativeBackendHost, sessionId: string): DshProfileRuntime | undefined {
+  return profileRuntimes.get(host)?.get(`${sessionId}:${runtimeSettings(profile).key}`);
+}
+
+export async function disposeDshSession(host: NativeBackendHost, sessionId: string, forced = false): Promise<void> {
   const runtimes = profileRuntimes.get(host);
   if (!runtimes) return;
-  for (const runtime of runtimes.values()) await runtime.dispose(sessionId);
+  for (const [key, runtime] of runtimes) {
+    if (!key.startsWith(`${sessionId}:`)) continue;
+    if (forced) await runtime.disposeProfile(true);
+    await runtime.dispose(sessionId);
+    if (!forced) await runtime.disposeProfile();
+    runtimes.delete(key);
+  }
 }
 
 export async function closeDshProfileRuntimes(host: NativeBackendHost): Promise<void> {

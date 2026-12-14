@@ -7,7 +7,7 @@ import { PLUGIN_API_VERSION, type Plugin } from '@riffet/plugin-api';
 
 export const browser: Plugin = {
   manifest: {
-    id: 'riffet.browser', vendor: 'riffet', name: 'browser', apiVersion: PLUGIN_API_VERSION, defaultEnabled: true, version: '1.0.0',
+    id: 'riffet.browser', vendor: 'riffet', name: 'browser', apiVersion: PLUGIN_API_VERSION, defaultEnabled: false, version: '1.0.0',
     title: { 'zh-Hans': '浏览器', en: 'Browser' },
     description: { 'zh-Hans': '让 Agent 操作一个由 Riffet 托管的浏览器，你也可以随时一起操作。', en: 'Lets the Agent use a browser Riffet hosts; you can use it too at any time.' },
     // Edited on the plugin's page (page.ts), not as a form.

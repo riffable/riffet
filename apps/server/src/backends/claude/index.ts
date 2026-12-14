@@ -1,11 +1,11 @@
-import { captureTranscriptFile } from '../shared/transcript-file.js';
+import { captureTranscriptFile, inheritedBytes } from '../shared/transcript-file.js';
 import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
 import { randomUUID } from 'node:crypto';
-import { rm, stat } from 'node:fs/promises';
+import { rm, stat, utimes } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import type { ModelInfo, NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AGENT_CALL_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import { AppError, sessionInTerminal } from '../../errors.js';
 import { activityId } from '../../journal/activity.js';
@@ -14,33 +14,36 @@ import { claudeContextProjection } from './context-transcript.js';
 import { leadsWithCommand, leadWithInlineSkill, probeClaudeSlashItems } from './slash.js';
 import { slashTokens } from '../shared/slash-tokens.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
-import { readClaudeShare } from '../shared/share-read.js';
+import { readClaudeShare } from './share-read.js';
 import { launchSource, modelSourceOf } from '../shared/model-source.js';
-import { materializeNativeInput } from '../attachments.js';
-import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
+import { inputAttachment, materializeNativeInput } from '../attachments.js';
+import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeFork, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
-import { WarmPool } from '@riffet/plugin-api/kit';
+import { WarmPool, canonicalPathSync } from '@riffet/plugin-api/kit';
 import { warmTerminals } from '../shared/warm-terminals.js';
 import { claudeWarmKey, sessionClaudeWarmKey, startClaudeWarm, stopClaudeWarm, type ClaudeWarm } from './warm.js';
 import type { UsageTranscript } from '../../stats/types.js';
-import { claudeHistoryMetrics, claudeUsageRecord, runForClaudeStep } from './metering.js';
-import { findClaudeTranscript, forkClaudeTranscript } from './history.js';
+import { ClaudeStepMetering, claudeHistoryMetrics, claudeUsageRecord, runForClaudeStep } from './metering.js';
+import { findClaudeTranscript, forkClaudeTranscript } from './transcript-files.js';
 import { readClaudeImage } from './image-snapshots.js';
-import { readClaudeMeasurements } from './step-meter.js';
+import { claudeSubagentFingerprint, listClaudeSubagentFiles, readClaudeMeasurements } from './step-meter.js';
 import { mapRow, type MapperState } from './row-mapper.js';
 import { claudeSamePrompt, type ClaudeRow } from './rows.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource, hasClaudeConversation } from './transcript-source.js';
+import { servingClaudeCursor } from './transcript-reads.js';
+import { cursorTurn, decode, sameFile } from './lane-read.js';
 import { ClaudeScreenFeed } from './live/feed.js';
-import { claudeHolders, scanClaudeSessions } from './external.js';
+import { claudeHolders, scanClaudeSessions, type ClaudePaneProcessProvider } from './external.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 import { readClaudeRequests } from './request-records.js';
 import { ClaudeAutoModeChecks } from './auto-mode.js';
 import { string, executableOf, runHelp, backendId, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, asRecord, configDirOf, profileEnv, providerEnv, pause, screenDialogEndorsed, claudeAvailability, readClaudeOwnerGateway, STANDING_ISOLATION } from './launch.js';
 import { normalizeClaudeModel, selectedModel, validateModelSelection, gatewayCatalogs, claudeGatewayModels, claudeModels } from './models.js';
 import { QUICK_EXIT_MS, QUICK_EXIT_LIMIT, ClaudeSessionRuntime } from './runtime.js';
-import { rewriteKey } from './sends.js';
 import { recordCompatSignal } from '../../compat-signals.js';
+import { agree, lifecycleOf } from '../../store/run-lifecycle.js';
+import { releasedWithoutReceipt } from '../input-release.js';
 import { workspaceObserver, type WorkspaceObserver } from '../shared/workspace-observer.js';
 export { CLAUDE_CLI_VERSIONS } from './launch.js';
 export { CLAUDE_CONFIG_SETTLE_MS } from './binding.js';
@@ -53,7 +56,7 @@ const PROFILE_ID = 'local';
 const TRANSCRIPT_QUIET_MS = 60_000;
 
 /** Queue rows are native receipt evidence only beyond the exact input fence in this same file. */
-function queuedInputEvents(host: NativeBackendHost, session: Session, row: ClaudeRow, position: { offset: number; inode?: number; receipt?: { nativeId: string; runId: string; commandId: string } }): NativeWorkbenchEvent[] {
+function queuedInputEvents(runs: readonly Run[], session: Session, row: ClaudeRow, position: { offset: number; inode?: number; receipt?: { nativeId: string; runId: string; commandId: string }; turnId?: string }): NativeWorkbenchEvent[] {
   const nativeSessionId = session.nativeSessionId;
   const text = string(row.content);
   const at = string(row.timestamp);
@@ -63,18 +66,25 @@ function queuedInputEvents(host: NativeBackendHost, session: Session, row: Claud
   const created = Date.parse(at);
   if (!Number.isFinite(created)) return [];
   if (row.operation === 'remove') {
-    // The queue cursor remembers which exact enqueue was removed, even if the process restarted,
-    // or a later input repeats its text. This ends only that input, never the active execution.
+    // The queue cursor identifies the exact enqueue even across restart and repeated text.
     const receipt = position.receipt;
     if (!receipt?.nativeId.startsWith(`claude:${nativeSessionId}:queue:`)) return [];
-    const consumed = row.reason === 'absorbed_mid_turn' || row.reason === 'delivered_to_agent';
+    if (row.reason === 'absorbed_mid_turn') {
+      // Update the same receipt with its execution identity. DispatchFeed will deliver that
+      // turn's actual outcome to every Run that joined it.
+      if (!position.turnId) return [];
+      return [{ sequence: 0, sessionId: session.id, runId: receipt.runId, nativeId: receipt.nativeId,
+        nativeTurnId: position.turnId, createdAt: at, type: 'native_input_receipt',
+        data: { commandId: receipt.commandId, nativeSessionId, content: { type: 'text', text } } }];
+    }
+    const consumed = row.reason === 'delivered_to_agent';
     return [{ sequence: 0, sessionId: session.id, runId: receipt.runId,
       nativeId: `claude:${nativeSessionId}:queue:${position.offset}:remove`, createdAt: at,
       type: consumed ? 'run_completed' : 'run_cancelled',
       data: { commandId: receipt.commandId, nativeMessageId: receipt.nativeId,
         ...(!consumed ? { reason: 'Claude Code removed the message from its input queue.' } : {}) } }];
   }
-  const candidates = (host.listRuns?.(session.id) ?? []).flatMap(run => {
+  const candidates = runs.flatMap(run => {
     const native = run.native;
     if (!native?.nativeInputBoundary || native.backendId !== backendId || native.nativeSessionId !== nativeSessionId) return [];
     let fence: Record<string, unknown> | undefined;
@@ -91,7 +101,7 @@ function queuedInputEvents(host: NativeBackendHost, session: Session, row: Claud
   // A released uncertain run still fences earlier runs, but must not claim future inputs by text.
   const sent = selected?.run.native!.renderedText;
   if (!selected || candidates[1]?.offset === selected.offset
-    || (selected.run.native!.queueReleasedAt && !selected.run.native!.nativeMessageId)
+    || agree('claude/index.queueReceipt.released', Boolean(selected.run.native!.queueReleasedAt && !selected.run.native!.nativeMessageId), releasedWithoutReceipt(selected.run))
     || sent === undefined || !claudeSamePrompt(sent, text)) return [];
   const { run } = selected;
   const prefix = `claude:${nativeSessionId}:queue:`;
@@ -144,6 +154,7 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   settlesSlashOnSubmit: true,
   startsNewTopic: true,
   survivesRestart: true,
+  statusFromJournalTurns: true,
   offlineMayBeRunning: true,
   stopKeepsPendingInput: true,
   // Escape ends a running or approval-waiting turn and does nothing at an idle prompt (stops.ts#STOP_KEY).
@@ -157,6 +168,9 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   extensionToggles: { mcp: true, skills: true },
   relaunchesForPendingConfig: true,
   consumesProtocols: ['anthropic-messages'],
+  profileSettings: { modelContextWindows: true },
+  // Claude Code writes its transcript with the first message; resuming an unused id fails outright.
+  resumeNeedsActivity: true,
 };
 
 export class ClaudeBackendAdapter implements NativeBackendDriver {
@@ -176,6 +190,14 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
     image: (host, session, profile, snapshot, maxBytes) => readClaudeImage(host.journal, session, configDirOf(profile), snapshot, maxBytes, host.getProject(session.projectId).cwd),
     requests: (_host, session, profile, options) => readClaudeRequests(session, configDirOf(profile), options.lane, options.agentId, options.signal),
+    touch: async (_host, session, profile) => {
+      const configDir = configDirOf(profile);
+      const at = new Date();
+      for (const id of new Set([session.nativeSessionId, ...session.previousNativeSessionIds ?? []].filter((value): value is string => Boolean(value)))) {
+        const path = await findClaudeTranscript(configDir, id);
+        if (path) await utimes(path, at, at);
+      }
+    },
   };
   readonly id = backendId;
   readonly label = 'Claude';
@@ -201,10 +223,12 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   /** What a shell command changed, seen around it; only a served state directory keeps snapshots. */
   private readonly observer?: WorkspaceObserver;
   private readonly autoMode: ClaudeAutoModeChecks;
+  private readonly paneProcesses?: ClaudePaneProcessProvider;
 
-  constructor(options: { stateDir?: string } = {}) {
+  constructor(options: { stateDir?: string; paneProcesses?: ClaudePaneProcessProvider } = {}) {
     this.bridge = new ClaudeHookBridge(options);
     this.autoMode = new ClaudeAutoModeChecks(options.stateDir);
+    this.paneProcesses = options.paneProcesses;
     if (options.stateDir) this.observer = workspaceObserver(options.stateDir);
     // The descriptor is how a CLI that outlived the previous server finds this one, so it is published as soon as
     // the server is up, not when the first conversation happens to open. Never blocks start-up.
@@ -240,14 +264,22 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   normalizeModel(model: string): string { return normalizeClaudeModel(model); }
 
   /** Profiles sharing a config directory resume each other's conversations: `--resume` reads the same transcript. */
-  continuationKey(profile: NativeBackendProfileConfig): string { return configDirOf(profile); }
+  continuationKey(profile: NativeBackendProfileConfig): string { return canonicalPathSync(configDirOf(profile)); }
 
-  private listExternalSessions(_host: NativeBackendHost, profile: NativeBackendProfileConfig, options: ExternalSessionScan): Promise<ExternalSessionEntry[]> {
-    return scanClaudeSessions(configDirOf(profile), options);
+  private paneProcessProvider(host: NativeBackendHost): ClaudePaneProcessProvider | undefined {
+    if (this.paneProcesses) return this.paneProcesses;
+    const candidate = (host.terminal as { paneProcesses?: ClaudePaneProcessProvider }).paneProcesses;
+    return typeof candidate === 'function' ? () => candidate.call(host.terminal) : undefined;
   }
 
-  private async externalHolder(_host: NativeBackendHost, profile: NativeBackendProfileConfig, nativeSessionId: string): Promise<ExternalHolder | undefined> {
-    return (await claudeHolders(configDirOf(profile))).get(nativeSessionId);
+  private listExternalSessions(host: NativeBackendHost, profile: NativeBackendProfileConfig, options: ExternalSessionScan): Promise<ExternalSessionEntry[]> {
+    const paneProcesses = this.paneProcessProvider(host);
+    return scanClaudeSessions(configDirOf(profile), options, paneProcesses ? { paneProcesses } : undefined);
+  }
+
+  private async externalHolder(host: NativeBackendHost, profile: NativeBackendProfileConfig, nativeSessionId: string): Promise<ExternalHolder | undefined> {
+    const paneProcesses = this.paneProcessProvider(host);
+    return (await claudeHolders(configDirOf(profile), paneProcesses ? { paneProcesses } : undefined)).get(nativeSessionId);
   }
 
   private async terminalLaunch(_host: NativeBackendHost, session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<{ spec: NativePtyLaunchSpec }> {
@@ -327,7 +359,11 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       interactionTransport: 'both', supportsResume: true, supportsInterrupt: true,
       supportsSteer: true, supportsHistory: true, supportsModelSelection: true, supportsModeSelection: false,
       supportsPermissionSelection: true, supportsTerminal: true, supportsPrewarm: true,
+      profileFields: { executablePlaceholder: 'claude', configDir: true, disableAutoUpdate: true },
+      slashPolicy: { unknown: 'forward', result: 'terminal' },
       slashCommands: [
+        // /plan is an interactive TUI command omitted from the stream-json listing.
+        { name: 'plan', description: 'Enable Plan mode or view the current plan' },
         { name: 'model', description: 'Change the Claude model' },
         { name: 'permissions', description: 'View native permission rules' },
       ],
@@ -356,7 +392,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       if (current.nativeSessionId && (current.quickExitCount ?? 0) >= QUICK_EXIT_LIMIT) {
         // `--resume` keeps failing at once, so the saved conversation is what the CLI chokes on. Start
         // under a new id instead, and keep the old ones on the session: their transcripts still lead
-        // the conversation the reader sees (see `ClaudeTranscript`).
+        // the conversation the reader sees (see `ClaudeTranscriptSource`).
         const previousId = current.nativeSessionId;
         // A watch can still be attaching to the exited CLI. Drain before retiring its input fences.
         await this.creating.get(session.id)?.catch(() => undefined);
@@ -401,9 +437,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     if (nativeSessionId) {
       // A Riffet send is fenced before its observed prompt is written. A terminal send may be
       // known only from its prompt hook while Claude is still writing the transcript.
-      if (hasLiveConversation() || host.listRuns?.(session.id).some(({ native }) => native?.nativeSessionId === nativeSessionId
-        && !(native.slashCommand ?? native.input.text.trimStart().startsWith('/'))
-        && ['dispatching', 'input_sent', 'observed', 'uncertain'].includes(native.delivery))) return;
+      if (hasLiveConversation() || host.listRuns?.(session.id).some(run => run.native?.nativeSessionId === nativeSessionId
+        && !(run.native.slashCommand ?? run.native.input.text.trimStart().startsWith('/'))
+        && agree('claude/index.hasConversation', ['dispatching', 'input_sent', 'observed', 'uncertain'].includes(run.native.delivery),
+          ['fenced', 'delivered', 'unconfirmed_blocking', 'unconfirmed_released'].includes(lifecycleOf(run)?.ingress.kind ?? '')))) return;
       const file = await findClaudeTranscript(configDirOf(request.profile), nativeSessionId, request.project.cwd);
       const hasTranscriptConversation = file && await hasClaudeConversation(file, session).catch(() => true);
       assertCurrent();
@@ -414,36 +451,36 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   }
 
   async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }> {
-    return await host.withSessionLock(request.session.id, async () => {
-      const session = host.getSession(request.session.id);
-      if (this.clearing.has(session.id)) throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
-      const sourceText = request.sourceText ?? request.input.text;
-      const newTopic = host.standing?.newTopic?.(request.session.id, sourceText);
-      if (newTopic) {
-        const settled = await this.settleEmptyTopic(host, request);
-        if (settled) return settled;
+    const session = host.getSession(request.session.id);
+    if (this.clearing.has(session.id)) throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
+    const sourceText = request.sourceText ?? request.input.text;
+    const newTopic = host.standing?.newTopic?.(request.session.id, sourceText);
+    if (newTopic) {
+      const settled = await this.settleEmptyTopic(host, request);
+      if (settled) return settled;
+    }
+    const runtime = await this.ensureRuntime(host, session, request.project, request.profile, true);
+    const guardedRequest: NativeBackendSendRequest = { ...request, commitDispatchFence: binding => {
+      if (this.clearing.has(session.id) || host.getSession(session.id).nativeSessionId !== runtime.nativeSessionId) {
+        throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
       }
-      const runtime = await this.ensureRuntime(host, session, request.project, request.profile, true);
-      const guardedRequest: NativeBackendSendRequest = { ...request, commitDispatchFence: binding => {
-        if (this.clearing.has(session.id) || host.getSession(session.id).nativeSessionId !== runtime.nativeSessionId) {
-          throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
-        }
-        return request.commitDispatchFence(binding);
-      } };
-      await runtime.start();
-      // A new topic is the CLI's `/clear`: the same CLI goes on under a new session id.
-      if (newTopic) { await runtime.send(guardedRequest, { deliverText: '/clear', command: true }); return; }
-      // Only a message naming a `/token` needs the catalog; one that cannot be listed is sent as
-      // typed and judged by its text alone.
-      const items = slashTokens(sourceText).length
-        ? await claudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, standingArgs(host, request.project, session)).catch(() => undefined)
-        : undefined;
-      const leading = items ? leadWithInlineSkill(sourceText, items) : sourceText;
-      const text = leading === sourceText ? request.input.text : `${leading}${request.input.text.slice(sourceText.length)}`;
-      await runtime.send(guardedRequest, {
-        ...(text === request.input.text ? {} : { deliverText: text }),
-        ...(items ? { command: leadsWithCommand(sourceText, items) } : {}),
-      });
+      const run = request.commitDispatchFence(binding);
+      this.changes.emit(session.id, true);
+      return run;
+    } };
+    await runtime.start();
+    // A new topic is the CLI's `/clear`: the same CLI goes on under a new session id.
+    if (newTopic) { await runtime.send(guardedRequest, { deliverText: '/clear', command: true }); return; }
+    // Only a message naming a `/token` needs the catalog; one that cannot be listed is sent as
+    // typed and judged by its text alone.
+    const items = slashTokens(sourceText).length
+      ? await claudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, standingArgs(host, request.project, session)).catch(() => undefined)
+      : undefined;
+    const leading = items ? leadWithInlineSkill(sourceText, items) : sourceText;
+    const text = leading === sourceText ? request.input.text : `${leading}${request.input.text.slice(sourceText.length)}`;
+    await runtime.send(guardedRequest, {
+      ...(text === request.input.text ? {} : { deliverText: text }),
+      ...(items ? { command: leadsWithCommand(sourceText, items) } : {}),
     });
   }
 
@@ -454,7 +491,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     // when enqueuing and when the matching native tool returns.
     if (slashTokens(request.sourceText ?? request.input.text).length) throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Claude guidance cannot invoke commands or skills.', 400);
     for (const id of request.input.attachmentIds) {
-      const { attachment } = await host.readAttachment(id);
+      const { attachment } = await inputAttachment(host, id);
       if (attachment.mimeType.startsWith('image/')) throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Claude hook guidance cannot carry images.', 400);
     }
     const rendered = await materializeNativeInput(host, request.input);
@@ -462,11 +499,11 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     return await host.withSessionLock(request.session.id, () => runtime.steer(request, rendered.text));
   }
 
-  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest }): Promise<void> {
-    await host.withSessionLock(session.id, async () => {
+  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Omit<NativeInterruptOptions, 'checkTarget'>): Promise<NativeInterruptOutcome> {
+    return host.withSessionLock(session.id, async () => {
       const runtime = this.runtimes.get(session.id)
         ?? await this.ensureRuntime(host, session, host.getProject(session.projectId), profile, false);
-      await runtime.interrupt(options);
+      return runtime.interrupt(options);
     });
   }
 
@@ -539,23 +576,24 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       // terminal, carries it (see `prepareExistingTerminal`).
       if (!runtime?.isLive()) {
         runtime?.useProfile(profile);
-        if (session.terminalId && (switching || Object.entries(patch).some(([key, value]) => session[key as keyof typeof patch] !== value))) {
-          host.updateSession(session.id, { configPending: true });
-        }
-        return { ...patch };
+        const pending = session.terminalId && (switching || Object.entries(patch).some(([key, value]) => session[key as keyof typeof patch] !== value));
+        return pending ? { ...patch, configPending: true } : { ...patch };
       }
       // The running CLI changes only by a relaunch. Doing it here held the picker for a whole stop and
       // `--resume`, once per click; the change is recorded instead and applied once the picks stop
       // (`deferConfig`), or by the next send, whichever comes first.
       runtime.useProfile(profile);
-      if (runtime.launchedMatches({ ...session, ...patch })) {
-        if (session.configPending) host.updateSession(session.id, { configPending: false });
-      } else {
-        host.updateSession(session.id, { configPending: true });
-        runtime.deferConfig();
-      }
-      return { ...patch };
+      const pending = !runtime.launchedMatches({ ...session, ...patch });
+      if (pending) await runtime.refreshScreenState();
+      return pending || session.configPending ? { ...patch, configPending: pending } : { ...patch };
     });
+  }
+
+  afterConfigure(_host: NativeBackendHost, session: Session, profile?: NativeBackendProfileConfig): void {
+    const runtime = this.runtimes.get(session.id);
+    if (profile) runtime?.useProfile(profile);
+    if (session.configPending) runtime?.deferConfig();
+    else runtime?.refreshStatus();
   }
 
   invalidateModels(): void { gatewayCatalogs.clear(); }
@@ -597,7 +635,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
         return row.type === 'user' && (row.isMeta !== true || peer || row.turnOrigin === 'scheduled');
       };
       for await (const { row, line } of contextTranscriptRows(file, claudeContextProjection, { ...options, allowAppend: true, overflowProjection }, budget, eligible)) {
-        for (const event of mapRow(row, line, { ...session, nativeSessionId: id }, state, { unbounded: true, skipSubagents: true })) {
+        for (const event of mapRow(row, line, { ...session, nativeSessionId: id }, state, { unbounded: true })) {
           if (event.type !== 'user_message_chunk' && event.type !== 'agent_message_chunk') continue;
           if (events.length >= SESSION_REFERENCE_BUDGET.scanRows) throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'The native transcript projection exceeds the scan budget', 409);
           events.push({ ...event, sequence: ++sequence });
@@ -626,6 +664,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     const runtime = () => this.runtimes.get(session.id);
     const steering = new DeferredSteerInputs(host, { backendId, sessionId: session.id, currentTarget: () => undefined });
     const tail = host.terminal.tail?.bind(host.terminal);
+    const metering = new ClaudeStepMetering(host, session.id, message => runtime()?.emitMetrics(message));
     const source: ClaudeTranscriptSource = new ClaudeTranscriptSource({
       sessionId: session.id,
       ...(tail ? {
@@ -640,20 +679,28 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       nativeSessionId: () => current().nativeSessionId,
       previousNativeSessionIds: () => current().previousNativeSessionIds ?? [],
       locate: nativeSessionId => findClaudeTranscript(configDir, nativeSessionId),
+      reportedPath: id => runtime()?.nativeSessionId === id ? runtime()?.transcriptPath : undefined,
+      inheritedBytes: nativeSessionId => inheritedBytes(current(), nativeSessionId),
       watch: wake => this.changes.on(session.id, wake),
+      active: () => {
+        const state = current().state;
+        return state === 'starting' || state === 'running' || state === 'waiting' || state === 'cancelling'
+          || runtime()?.pendingSend !== undefined;
+      },
       exited: () => runtime()?.exitedAt,
       hooks: {
-        inputRuns: host.listRuns ? () => host.listRuns!(session.id) : undefined,
-        inputReceipt: event => host.emitEvent(session.id, event),
-        queuedInput: (row, position) => {
-          const events = queuedInputEvents(host, current(), row, position);
-          if (position.receipt && (row.operation === 'remove' && events.length
-            || row.operation === 'dequeue' && position.receipt.nativeId.startsWith(`claude:${current().nativeSessionId}:queue:`))) runtime()?.releaseQueuedInput(position.receipt.commandId);
-          return events;
+        inputRuns: () => host.listRuns?.(session.id) ?? [],
+        inputRun: host.getRun ? id => { try { return host.getRun?.(id); } catch { return undefined; } } : undefined,
+        inputPromptId: commandId => runtime()?.deliveredPromptId(commandId),
+        mainChanged: events => runtime()?.journalChanged(events),
+        measurements: (steps, ended, serving) => metering.publish(steps, ended, serving),
+        inputReceipt: event => {
+          host.emitEvent(session.id, event);
+          runtime()?.settleQueueReceipt(event);
         },
+        queueReceipt: event => runtime()?.settleQueueReceipt(event),
+        queuedInput: (row, position, runs) => queuedInputEvents(runs, current(), row, position),
         additionalContext: (text, nativeId, createdAt) => steering.receiptEvents(text, nativeId, createdAt),
-        commandForUserMessage: message => runtime()?.commandForUserMessage(message),
-        promptText: prompt => runtime()?.rewrites.get(rewriteKey(prompt)),
         putBlob: text => host.journal?.putSessionBlob(session.id, Buffer.from(text)),
         observedChanges: toolUseId => this.observer?.changes(session.id, toolUseId),
         fileSnapshots: toolUseId => this.observer?.snapshots(session.id, toolUseId),
@@ -664,29 +711,38 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
 
   /**
    * A private parse of the JSONL, never the running watcher's instance, so the read cannot advance
-   * the stream's emission state. The trailing response counts only once the file has gone quiet:
-   * until a later row supersedes it, it may still be streaming.
+   * the stream's emission state. Honor the serving cursor's end for the same file and tail.
+   * The quiet period also recovers old histories with no end record after the terminal is gone.
    */
   private async usageTranscript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined> {
     signal?.throwIfAborted();
     // A watched conversation hands every settled response to the ledger as it reads the file; a second
-    // full parse here (hundreds of ms for a long one) would only find the same rows. Reported as
-    // unchanged, it is read once the runtime is gone and the generation has moved on.
-    if (this.runtimes.get(session.id)?.recordsUsage) return undefined;
+    // full parse here (hundreds of ms for a long one) would only find the same rows. Allow one v6 pass
+    // for conversations whose cursor predates subagent JSONL metering.
+    if (known?.startsWith('metrics-v6:') && this.runtimes.get(session.id)?.recordsUsage) return undefined;
     const nativeSessionId = session.nativeSessionId;
     const file = nativeSessionId ? await findClaudeTranscript(configDirOf(profile), nativeSessionId, undefined, signal) : undefined;
     signal?.throwIfAborted();
     if (!nativeSessionId || !file) return known === 'none' ? undefined : { generation: 'none', entries: [] };
     const info = await captureTranscriptFile(file);
-    const quiet = Date.now() - info.mtimeMs >= TRANSCRIPT_QUIET_MS;
-    const generation = `metrics-v4:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${quiet ? 'quiet' : 'busy'}`;
+    const subagentFiles = await listClaudeSubagentFiles(file, signal);
+    signal?.throwIfAborted();
+    const cursor = decode(servingClaudeCursor(host, session) ?? null);
+    const journalEnded = cursor?.f === (session.previousNativeSessionIds?.length ?? 0) && cursor.i === info.ino && cursor.o === info.size
+      && cursorTurn(cursor.s)?.open === false && await sameFile(file, cursor);
+    const terminal = session.terminalId ? host.findTerminal?.(session.terminalId) : undefined;
+    const terminalMayWrite = terminal ? terminal.state !== 'exited' : Boolean(session.terminalId && !host.findTerminal);
+    const quiet = !terminalMayWrite && Date.now() - info.mtimeMs >= TRANSCRIPT_QUIET_MS;
+    const settled = journalEnded || quiet;
+    const subagents = claudeSubagentFingerprint(subagentFiles);
+    const generation = `metrics-v6:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${settled ? 'settled' : 'pending'}:${subagents}`;
     if (generation === known) return undefined;
     const steering = new DeferredSteerInputs(host, { backendId, sessionId: session.id, currentTarget: () => undefined });
     // Streamed: a transcript runs to hundreds of megabytes, and only the meter's state is kept (docs/guide/performance.md §3.8).
     const measured = await readClaudeMeasurements(file, session, {
       additionalContext: (text, nativeId, createdAt) => steering.receiptEvents(text, nativeId, createdAt),
-    }, info, signal);
-    const steps = measured.filter(step => step.agentKind === 'subagent' || !step.live || quiet);
+    }, info, signal, { subagentFiles, terminalMayWrite, quietMs: TRANSCRIPT_QUIET_MS });
+    const steps = measured.filter(step => !step.live || (step.agentKind !== 'subagent' && settled));
     claudeHistoryMetrics(host, session, steps);
     const entries = steps
       .map(step => {
@@ -698,6 +754,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
 
   interaction(_host: NativeBackendHost, session: Session): NativeInteraction | undefined { return this.runtimes.get(session.id)?.status.interaction; }
 
+  screenDialogHandoff(session: Session, request: NativeInteraction, dialog: NativeInteraction): (() => boolean) | undefined {
+    return this.runtimes.get(session.id)?.screenDialogHandoff(request, dialog);
+  }
+
   afterScreenAnswer(session: Session, screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined {
     return this.runtimes.get(session.id)?.afterScreenAnswer(screen, terminal);
   }
@@ -706,6 +766,14 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   endorsesScreenDialog(_host: NativeBackendHost, session: Session, dialog: NativeInteraction): boolean {
     return this.runtimes.get(session.id)?.endorsesDialog(dialog) ?? screenDialogEndorsed(dialog, { held: false, turnOpen: false, open: [] });
   }
+
+  dispatchHold(session: Session): 'attention' | 'turn_running' | null | undefined {
+    const runtime = this.runtimes.get(session.id);
+    if (runtime) return runtime.dispatchHold(Boolean(session.configPending));
+    if (session.configPending && session.terminalId && session.nativeSessionId) return 'attention';
+  }
+
+  configWait(session: Session) { return this.runtimes.get(session.id)?.configWait(session); }
 
   status(_host: NativeBackendHost, session: Session): NativeStatus {
     if (this.clearing.has(session.id)) return { phase: 'starting' };
@@ -797,7 +865,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     targetProject: Project,
     profile: NativeBackendProfileConfig,
     options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string },
-  ): Promise<{ nativeSessionId: string; cleanup?: () => Promise<void> } | undefined> {
+  ): Promise<NativeFork | undefined> {
     if (!source.nativeSessionId) return undefined;
     if (options.upToRunId && !options.upToNativeTurnId && !options.upToNativeMessageId) return undefined;
     const sourceProject = host.getProject(source.projectId);
@@ -805,7 +873,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       ...(options.upToNativeTurnId ? { upToNativeTurnId: options.upToNativeTurnId } : {}),
       ...(options.upToNativeMessageId ? { upToNativeMessageId: options.upToNativeMessageId } : {}),
     });
-    return forked ? { nativeSessionId: forked.nativeSessionId, cleanup: () => rm(forked.path, { force: true }).catch(() => undefined) } : undefined;
+    return forked ? { nativeSessionId: forked.nativeSessionId, inheritedBytes: forked.bytes, cleanup: () => rm(forked.path, { force: true }).catch(() => undefined) } : undefined;
   }
 
   async close(): Promise<void> {
@@ -833,12 +901,21 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       // An input already fenced may still be waiting for its receipt. Stop its key retries while
       // the old transcript still names its native session, so the final read can recognize it.
       if (runtime.pendingSend?.text.trim() !== '/clear') runtime.requestInterrupt();
-      await host.transcript?.drain(sessionId, { deliver: true });
+      const transcript = host.transcript;
+      if (transcript?.pullMainTail) await transcript.pullMainTail(sessionId, { deliver: true });
+      else await transcript?.drain(sessionId, { deliver: true });
       const current = host.getSession(sessionId);
       if (this.closing || this.runtimes.get(sessionId) !== runtime || current.nativeSessionId !== runtime.nativeSessionId) return;
+      // Only count Runs the handoff actually releases, after the old transcript had its last chance to claim them.
+      const unreceipted = new Set(host.listRuns?.(sessionId).filter(run => run.native?.backendId === backendId
+        && run.native.nativeSessionId === runtime.nativeSessionId && !run.native.slashCommand
+        && agree('claude/index.unreceipted', run.native.delivery === 'uncertain' && !run.native.nativeMessageId && !run.native.queueReleasedAt, lifecycleOf(run)?.ingress.kind === 'unconfirmed_blocking')).map(run => run.id));
       this.creating.delete(sessionId);
       const retiring = this.dispose(host, sessionId);
       const next = host.setNativeSessionId(sessionId, nextId, [...current.previousNativeSessionIds ?? [], runtime.nativeSessionId].slice(-MAX_PREVIOUS_NATIVE_SESSIONS));
+      if (unreceipted.size) for (const run of host.listRuns?.(sessionId) ?? []) {
+        if (unreceipted.has(run.id) && agree('claude/index.receiptOrphan', Boolean(run.native?.queueReleasedAt && !run.native.nativeMessageId), releasedWithoutReceipt(run))) runtime.recordReceiptOrphan(run.id);
+      }
       // A terminal-only conversation can have no watcher. Register its next hook route before answering Claude.
       const [, replacement] = await Promise.all([retiring, this.ensureRuntime(host, next, project, profile, false)]);
       return replacement;

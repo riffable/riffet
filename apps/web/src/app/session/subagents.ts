@@ -19,6 +19,16 @@ export interface SubagentLanes {
 }
 export interface StoredSubagent { toolCallId: string; transcript: SubagentTranscript; }
 
+/** Keep the latest activations in view, along with any older children still running. */
+export function subagentList(entries: readonly StoredSubagent[], limit: number) {
+  const ordered = entries.map(entry => ({
+    entry, started: Date.parse(entry.transcript.startedAt ?? '') || 0,
+  })).sort((a, b) => b.started - a.started);
+  const running = entries.filter(entry => entry.transcript.running === true).length;
+  const shown = ordered.filter(({ entry }, index) => index < limit || entry.transcript.running === true).map(({ entry }) => entry);
+  return { shown, running, hidden: entries.length - shown.length };
+}
+
 /** TRAE's activity announces the same spawn under this prefix; the spawn's own call id is canonical. */
 const ACTIVITY_PREFIX = 'subagent-activity:';
 
@@ -267,7 +277,11 @@ export class NativeJobStore {
 export interface SubagentTarget { toolCallId: string; running?: boolean; event?: WorkbenchEvent; }
 
 /** Opens a subagent's own transcript in a dialog when the conversation can provide one. */
-export interface SubagentRenderer { open: (target: SubagentTarget) => void; }
+export interface SubagentRenderer {
+  open: (target: SubagentTarget) => void;
+  /** The subagent shown beside the conversation, whose row there is marked as the one on screen. */
+  current?: string | undefined;
+}
 
 export const SubagentContext = createContext<SubagentRenderer | null>(null);
 export const SubagentStoreContext = createContext<SubagentStore | null>(null);

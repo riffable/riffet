@@ -35,7 +35,7 @@ import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.CodeBlock
 import riffet.ui.timeline.DiffBlock
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet_mobile.shared.generated.resources.*
 
 /** A file's diff as a page: the file's own Stage / Unstage, the Unstaged / Staged switch, and the changed runs with their actions. */
@@ -87,7 +87,7 @@ internal fun GitDiffPage(
         when {
             diff == null && state.diffLoading -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
             diff == null -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.git_diff_failed), style = typography.body, color = colors.fg3)
+                Text(stringResource(Res.string.git_diff_failed), style = typography.row, color = colors.fg3)
             }
             else -> DiffBody(
                 diff = diff,

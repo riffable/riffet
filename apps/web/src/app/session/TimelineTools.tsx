@@ -18,13 +18,14 @@ import { releaseRowExpansionOf } from '@/sync/window';
 import { ActivityContext, ActivityDetails, BackgroundTaskMetadata, BackgroundTaskOutcome, BackgroundTaskStatus, finishedMs, RowOutcome, StopButton, TaskLaunchContext } from './Activities';
 import { useImageSource } from './imageSource';
 import { alignmentCached } from './lineDiff';
+import { fileDiffs, type FileDiff } from '../../../../../packages/timeline/src/lineDiff';
 import { Markdown } from './Markdown';
 import { MarkSourceContext } from './marks';
 import type { TimelineItem } from './model';
 import { RememberedScope, useRemembered } from './rememberedState';
 import { promptFromTranscript, specificSubagentLabel, SubagentContext, useNativeJob, useSubagentRunning, useSubagentTranscript } from './subagents';
 import {
-  CodeBlock, compactDuration, compactTokens, DiffView, Disclosure, FileDownloadButton,
+  CodeBlock, compactDuration, compactTokens, Disclosure, FileDiffView, FileDownloadButton,
   pathActionClass, PathRevealButton, PathLink, ToolPathText,
 } from './TimelineBlocks';
 import { activeToolStates, currentToolActivity, describeJobRow, isCommandTitle, stripRoot, taskLabel, toolDiffStats, toolRowPresentation, toolView, type ToolRowPresentation, type ToolView } from './toolView';
@@ -56,7 +57,7 @@ function LocationChip({ path, line, outside, onOpenPath, onRevealPath }: {
   const resources = useTranscriptResources();
   const canOpen = !resources || Boolean(resources.resources[path]);
   return (
-    <span className="group/loc inline-flex min-h-6 max-w-full items-center gap-0.5 rounded-sm bg-muted pl-2 pr-1 font-mono text-2xs text-fg-2 max-md:flex-wrap no-hover:min-h-11">
+    <span className="group/loc inline-flex min-h-6 max-w-full items-center gap-0.5 rounded-small bg-muted pl-2 pr-1 font-mono text-2xs text-fg-2 max-md:flex-wrap no-hover:min-h-11">
       <PathLink path={path} line={line} canOpen={canOpen} onOpenPath={onOpenPath} className="inline-flex min-h-6 min-w-0 items-center gap-1 max-md:w-full no-hover:min-h-11" title={canOpen ? outside ? t`项目目录之外，只读预览 ${path}` : t`在右侧预览 ${path}` : path}>
         <IconFileText className="size-3 shrink-0" /><span className="truncate">{label}</span>
       </PathLink>
@@ -95,6 +96,24 @@ function ToolImage({ content, root, maxHeight }: { content: Record<string, unkno
   );
 }
 
+/**
+ * A tool call's diffs as one card per file, each at the index of the file's first diff, paths written as the project
+ * shows them. Kept per contents list so a row that renders again hands its cards the same files.
+ */
+const fileDiffCache = new WeakMap<readonly unknown[], { root: string | undefined; files: Array<{ first: number; diff: FileDiff }> }>();
+function fileDiffsOf(contents: ToolView['contents'], root: string | undefined): Array<{ first: number; diff: FileDiff }> {
+  const cached = fileDiffCache.get(contents);
+  if (cached && cached.root === root) return cached.files;
+  const firsts = new Map<string, number>();
+  contents.forEach((item, index) => { if (item.type === 'diff') { const key = str(item.path) ?? `\0${index}`; if (!firsts.has(key)) firsts.set(key, index); } });
+  const files = fileDiffs(contents).map((diff, order) => ({
+    first: [...firsts.values()][order]!,
+    diff: diff.path ? { ...diff, path: stripRoot(diff.path, root) } : diff,
+  }));
+  fileDiffCache.set(contents, { root, files });
+  return files;
+}
+
 export function ToolContents({ view, onOpenPath, onRevealPath, root }: { view: ToolView; onOpenPath?: (path: string, line?: number) => void; onRevealPath?: (path: string) => void; root?: string }) {
   const { t } = useLingui();
   return toolContents(view, t`、`, root, onOpenPath, onRevealPath);
@@ -102,7 +121,8 @@ export function ToolContents({ view, onOpenPath, onRevealPath, root }: { view: T
 
 /** Build the body once; a null body means there is nothing for the row to disclose. */
 function toolContents(view: ToolView, listSeparator: string, root?: string, onOpenPath?: (path: string, line?: number) => void, onRevealPath?: (path: string) => void) {
-  const soleDiff = view.contents.filter(item => item.type === 'diff').length === 1;
+  const files = fileDiffsOf(view.contents, root);
+  const soleDiff = files.length === 1;
   const blocks = view.contents.map((item, index) => {
     if (item.type === 'question_answer' && typeof item.question === 'string' && Array.isArray(item.answers)) {
       const answers = item.answers.filter((answer): answer is string => typeof answer === 'string');
@@ -110,7 +130,12 @@ function toolContents(view: ToolView, listSeparator: string, root?: string, onOp
       return <div key={index} className="space-y-1 text-sm"><div className="text-fg-3">{item.question}</div>{options.length > 0 && <div className="text-xs text-fg-3"><Trans>选项：{options.join(listSeparator)}</Trans></div>}<div className="whitespace-pre-wrap text-fg">{answers.join(listSeparator) || <Trans>已跳过</Trans>}</div></div>;
     }
     const diffPath = str(item.path) ? stripRoot(str(item.path)!, root) : undefined;
-    if (item.type === 'diff') return <DiffView key={index} remember={`diff:${index}`} path={diffPath} nameOnly={soleDiff} outside={diffPath ? isOutsideProject(diffPath, root) : false} before={typeof item.oldText === 'string' ? item.oldText : ''} after={String(item.newText ?? '')} {...(typeof item.lineOffset === 'number' ? { lineOffset: item.lineOffset } : {})} {...(typeof item.newLineOffset === 'number' ? { newLineOffset: item.newLineOffset } : {})} {...(typeof item.trailingLines === 'number' ? { trailingLines: item.trailingLines } : {})} onOpenPath={(path) => onOpenPath?.(path)} {...(onRevealPath ? { onRevealPath: (path: string) => onRevealPath(path) } : {})} />;
+    if (item.type === 'diff') {
+      // A file's card stands where its first diff was; the file's later diffs are in it.
+      const file = files.find(candidate => candidate.first === index);
+      // Named by path, not position: expanding a preview moves the indexes but not the files.
+      return file && <FileDiffView key={index} remember={`diff:${file.diff.path ?? index}`} file={file.diff} nameOnly={soleDiff} outside={diffPath ? isOutsideProject(diffPath, root) : false} onOpenPath={(path) => onOpenPath?.(path)} {...(onRevealPath ? { onRevealPath: (path: string) => onRevealPath(path) } : {})} />;
+    }
     if (item.type === 'terminal') return <div key={index} className="text-xs text-fg-3"><Trans>终端输出 · {String(item.terminalId ?? '')}</Trans></div>;
     // Prose a tool wrote for the reader (a plan body, for one) is Markdown, not output to
     // read as a code block — at a few thousand characters the difference decides whether it is read.
@@ -248,9 +273,9 @@ export function ToolMetaSlot({ presentation, stats, mergedCount, failed, danglin
     <span className="flex max-w-[50%] shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
       {lineRange && <span className="shrink-0 text-2xs text-fg-4">{lineRange}</span>}
       {lineCount !== undefined && <span className="shrink-0 text-2xs text-fg-4"><Trans>{lineCount} 行</Trans></span>}
-      {presentation.extraFiles !== undefined && <span className="shrink-0 rounded-sm bg-subtle px-1.5 text-2xs text-fg-3">+{presentation.extraFiles}</span>}
-      {presentation.extraCommands !== undefined && <span className="shrink-0 rounded-sm bg-subtle px-1.5 text-2xs text-fg-3">+{presentation.extraCommands}</span>}
-      {isMerged && <span className="shrink-0 rounded-sm bg-subtle px-1.5 text-2xs text-fg-3">×{mergedCount}</span>}
+      {presentation.extraFiles !== undefined && <span className="shrink-0 rounded-piece bg-subtle px-1.5 text-2xs text-fg-3">+{presentation.extraFiles}</span>}
+      {presentation.extraCommands !== undefined && <span className="shrink-0 rounded-piece bg-subtle px-1.5 text-2xs text-fg-3">+{presentation.extraCommands}</span>}
+      {isMerged && <span className="shrink-0 rounded-piece bg-subtle px-1.5 text-2xs text-fg-3">×{mergedCount}</span>}
       {hasStats && stats && (
         <span className="flex shrink-0 items-center gap-1.5">
           {showFileCount && <span className="font-sans text-xs text-fg-4"><Trans>{stats.files} 个文件</Trans></span>}
@@ -397,6 +422,7 @@ const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onReveal
     <Disclosure
       touchCompact
       opensPage={opensPage}
+      current={opensPage && subagents?.current === view.id}
       expandable={expandable}
       failed={failed}
       icon={running ? <Spinner className="size-3.5" /> : <Icon className={cn(failed && 'text-danger')} />}
@@ -447,7 +473,7 @@ function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }
     <div className="flex min-w-0 flex-col gap-3">
       {items.map((subItem, idx) => {
         const subView = views[idx]!;
-        const subFailed = !activeToolStates.has(subView.status) && subView.status === 'failed';
+        const running = activeToolStates.has(subView.status);
         const body = toolContents(subView, t`、`, root, onOpenPath, onRevealPath);
         const subMore = moreOf?.(subItem);
         return (
@@ -456,7 +482,8 @@ function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }
               <div data-item-key={subItem.key} className="flex min-w-0 flex-col gap-1.5">
                 <div className="flex items-center gap-2 font-mono text-2xs tabular-nums text-fg-4">
                   <span>#{idx + 1}</span>
-                  {subFailed && <RowOutcome failed />}
+                  {running && <Spinner />}
+                  {subView.status === 'failed' && <RowOutcome failed />}
                 </div>
                 {body}
                 {subMore}
@@ -470,7 +497,7 @@ function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }
 }
 
 /**
- * Adjacent completed tool calls that targeted the same resource or polling endpoint, collapsed to
+ * Adjacent tool calls that target the same resource or polling endpoint, collapsed to
  * one scannable row with `×N`. Expanding reveals every individual call's command, diffs, and output.
  */
 export const MergedToolRow = memo(function MergedToolRow({ items, presentation, onOpenPath, onRevealPath, root, moreOf, reveal }: {
@@ -484,7 +511,8 @@ export const MergedToolRow = memo(function MergedToolRow({ items, presentation, 
 }) {
   const views = useMemo(() => items.map(item => toolView(item.event, root)), [items, root]);
   const stats = useViewsDiffStats(views);
-  const failed = views.some(view => !activeToolStates.has(view.status) && view.status === 'failed');
+  const running = views.some(view => activeToolStates.has(view.status));
+  const failed = views.some(view => view.status === 'failed');
   const [open, setOpen] = useRemembered('tool', false);
   useLayoutEffect(() => { if (reveal !== undefined) setOpen(true); }, [reveal, setOpen]);
   const Icon = toolIcons[presentation.icon] ?? IconWrench;
@@ -493,7 +521,7 @@ export const MergedToolRow = memo(function MergedToolRow({ items, presentation, 
       touchCompact
       expandable
       failed={failed}
-      icon={<Icon className={cn(failed && 'text-danger')} />}
+      icon={running ? <Spinner className={cn(failed && 'text-danger')} /> : <Icon className={cn(failed && 'text-danger')} />}
       title={<ToolVerbLabel verb={presentation.verb} />}
       detail={<ToolTargetSlot presentation={presentation} merged />}
       inline={<ToolMetaSlot presentation={presentation} stats={stats} mergedCount={items.length} failed={failed} />}
@@ -572,7 +600,7 @@ export const TaskNotificationRow = memo(function TaskNotificationRow({ item, mor
       detail={name && !(open && name.primaryKind === 'prose') ? <ToolTargetSlot presentation={name} /> : undefined}
       inline={(name?.extraCommands !== undefined || figures || item.status === 'unknown') && (
         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-fg-4">
-          {name?.extraCommands !== undefined && <span className="rounded-sm bg-subtle px-1.5 font-mono text-2xs text-fg-3">+{name.extraCommands}</span>}
+          {name?.extraCommands !== undefined && <span className="rounded-piece bg-subtle px-1.5 font-mono text-2xs text-fg-3">+{name.extraCommands}</span>}
           {figures && <span>{figures}</span>}
           {item.status === 'unknown' && <RowOutcome />}
         </span>

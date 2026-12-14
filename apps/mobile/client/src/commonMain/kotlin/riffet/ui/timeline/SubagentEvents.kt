@@ -3,6 +3,7 @@ package riffet.ui.timeline
 import kotlinx.serialization.json.JsonObject
 import riffet.core.SubagentTranscript
 import riffet.core.TimelineItem
+import riffet.core.subagentLaneId
 import riffet.core.toolView
 import riffet.core.toolCallId
 import riffet.i18n.L10n
@@ -25,7 +26,7 @@ fun subagentTaskInfoWithTranscript(
     toolCallId: String,
     transcript: SubagentTranscript?,
 ): SubagentTaskInfo? {
-    val item = items.firstOrNull { it.toolCallId() == toolCallId }
+    val item = items.firstOrNull { it.subagentLaneId() == toolCallId || it.toolCallId() == toolCallId }
     if (item == null && transcript == null) return null
     val projected = item?.event
     val event = projected?.base

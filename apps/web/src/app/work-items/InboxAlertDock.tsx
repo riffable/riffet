@@ -239,7 +239,7 @@ function InboxAlertCard({
         <div
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-x-4 h-6 rounded-2xl bg-elevated opacity-55 shadow-soft ring-1 ring-line',
+            'pointer-events-none absolute inset-x-4 h-6 rounded-floating bg-elevated opacity-55 shadow-soft ring-1 ring-line',
             desktop ? '-top-2.5' : '-bottom-2.5',
           )}
         />
@@ -248,7 +248,7 @@ function InboxAlertCard({
         <div
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-x-2 h-6 rounded-2xl bg-elevated opacity-80 shadow-soft ring-1 ring-line',
+            'pointer-events-none absolute inset-x-2 h-6 rounded-floating bg-elevated opacity-80 shadow-soft ring-1 ring-line',
             desktop ? '-top-1.5' : '-bottom-1.5',
           )}
         />
@@ -263,7 +263,7 @@ function InboxAlertCard({
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resume('focus');
         }}
         className={cn(
-          'pointer-events-auto relative rounded-2xl bg-elevated px-3.5 pt-3 pb-3 text-fg shadow-peek ring-1 ring-line-strong',
+          'pointer-events-auto relative rounded-floating bg-elevated px-3.5 pt-3 pb-3 text-fg shadow-peek ring-1 ring-line-strong',
           desktop ? 'origin-bottom-left' : 'origin-top',
           leaving
             ? cn(
@@ -319,7 +319,7 @@ function InboxAlertCard({
         <button
           type="button"
           onClick={onOpen}
-          className="mt-2 block w-full rounded-xl bg-subtle/75 px-3 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="mt-2 block w-full rounded-container bg-subtle/75 px-3 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {title ? (
             <>

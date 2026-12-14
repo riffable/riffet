@@ -8,10 +8,10 @@ import { errorMessage } from '@/lib/utils';
  * The permission, mode and model switches a native conversation applies by relaunching its CLI, and
  * the quiet window around that relaunch: while it lasts, the CLI's restart is not a turn starting.
  */
-export function useNativeConfigSwitch({ session, fallbackApproval, nativeRunInProgress, sending, interaction, phase, onSessionChanged, onError }: {
+export function useNativeConfigSwitch({ session, reportedApproval, defaultApproval, nativeRunInProgress, sending, interaction, phase, onSessionChanged, onError }: {
   session: Session;
-  /** What the pane reports, then the backend's first permission, for a conversation that never picked one. */
-  fallbackApproval: string | undefined;
+  reportedApproval: string | undefined;
+  defaultApproval: string | undefined;
   nativeRunInProgress: boolean;
   sending: boolean;
   interaction: NativeStatus['interaction'];
@@ -26,22 +26,26 @@ export function useNativeConfigSwitch({ session, fallbackApproval, nativeRunInPr
   const [switchingModel, setSwitchingModel] = useState(false);
   const [configRelaunching, setConfigRelaunching] = useState(false);
   const [configSwitchSeq, setConfigSwitchSeq] = useState(0);
-  const prevConfigPending = useRef(Boolean(session.configPending));
+  const prevConfig = useRef({ id: session.id, pending: session.configPending, revision: session.configRevision });
   // The session record holds both user picks and modes adopted from the CLI's own footer/hooks;
   // during a restart or deferred switch `native.status.approval` still carries the pre-switch pane.
-  const approval = pickedApproval ?? session.approval ?? fallbackApproval ?? '';
+  const savedApproval = pickedApproval ?? session.approval;
+  const settled = !switchingConfig && !configRelaunching && !session.configPending && phase !== 'starting' && phase !== 'offline';
+  const approval = (settled ? reportedApproval : undefined) ?? savedApproval ?? defaultApproval ?? '';
+  const requestedApproval = settled && reportedApproval && reportedApproval !== savedApproval ? savedApproval : undefined;
   useEffect(() => { setPickedApproval(undefined); }, [session.id, session.approval]);
   const mode = pickedMode ?? session.mode;
   useEffect(() => { setPickedMode(undefined); }, [session.id, session.mode]);
-  useEffect(() => { prevConfigPending.current = Boolean(session.configPending); setConfigRelaunching(false); }, [session.id]);
   useEffect(() => {
-    const pending = Boolean(session.configPending);
-    if (prevConfigPending.current && !pending && !nativeRunInProgress && !sending) {
+    const previous = prevConfig.current;
+    prevConfig.current = { id: session.id, pending: session.configPending, revision: session.configRevision };
+    if (previous.id !== session.id || previous.pending && !session.configPending && previous.revision !== session.configRevision) {
+      setConfigRelaunching(false);
+    } else if (previous.pending && !session.configPending && !nativeRunInProgress && !sending) {
       setConfigRelaunching(true);
       setConfigSwitchSeq((seq) => seq + 1);
     }
-    prevConfigPending.current = pending;
-  }, [session.configPending, nativeRunInProgress, sending]);
+  }, [session.id, session.configPending, session.configRevision, nativeRunInProgress, sending]);
   useEffect(() => {
     if (!configRelaunching) return;
     if (nativeRunInProgress || sending || Boolean(interaction)) {
@@ -71,8 +75,8 @@ export function useNativeConfigSwitch({ session, fallbackApproval, nativeRunInPr
     setSwitchingConfig(true);
     setConfigRelaunching(true);
     setConfigSwitchSeq((seq) => seq + 1);
-    void api.nativeSetMode(session.id, next)
-      .then(onSessionChanged)
+    return api.nativeSetMode(session.id, next)
+      .then((updated) => { onSessionChanged(updated); return updated; })
       .catch((error) => { setPickedMode(undefined); setConfigRelaunching(false); onError(errorMessage(error, t`无法切换工作模式`)); })
       .finally(() => { setSwitchingConfig(false); });
   }, [session.id, onSessionChanged, onError, t]);
@@ -83,5 +87,5 @@ export function useNativeConfigSwitch({ session, fallbackApproval, nativeRunInPr
       setConfigSwitchSeq((seq) => seq + 1);
     }
   }, []);
-  return { approval, mode, switchingConfig, switchingModel, configRelaunching, changeApproval, changeMode, handleSwitchingModel };
+  return { approval, requestedApproval, mode, switchingConfig, switchingModel, configRelaunching, changeApproval, changeMode, handleSwitchingModel };
 }

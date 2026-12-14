@@ -1,0 +1,385 @@
+name: Build riffet-mux
+
+# Builds static single-binary `riffet-mux` artifacts for all 4 release platforms (docs/RIFFET-MUX.md §7):
+#   darwin-arm64, darwin-x64, linux-x64 (musl), linux-arm64 (musl)
+# Pins Zig 0.17.1 and offline libghostty-vt 1.0.2 tarballs with cryptographic signature & SHA256
+# verification, checks runtime portability in clean containers/Mach-O tools, and emits SHA256SUMS.
+on:
+  push:
+    branches: ['**']
+    paths: &mux-paths
+      - 'crates/riffet-mux/**'
+      - 'crates/riffet-proc-core/**'
+      - 'crates/riffet-process/**'
+      - 'scripts/native-build-lib.mjs'
+      - 'scripts/build-process.mjs'
+      - 'scripts/build-mux.mjs'
+      - '.github/workflows/build-mux.yml'
+  pull_request:
+    paths: *mux-paths
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit or tag to build; triggering ref when empty
+        required: false
+        type: string
+        default: ''
+  workflow_dispatch:
+
+concurrency:
+  group: build-mux-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  ZIG_VERSION: '0.17.1'
+  ZIG_MINISIGN_PUBKEY: 'RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U'
+  LIBGHOSTTY_VT_VERSION: '1.0.2'
+  LIBGHOSTTY_VT_SRC_SHA256: '1dcafa8a3357f3a6bbf4f2696e61de611400c5469518716793dfffd35f008b3e'
+  GHOSTTY_MINISIGN_PUBKEY: 'RWQlAjJC23149WL2sEpT/l0QKy7hMIFhYdQOFy0Z7z7PbneUgvlsnYcV'
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            os: macos-15
+            rust_target: aarch64-apple-darwin
+            zig_target: aarch64-macos
+            zig_host_key: aarch64-macos
+            expected_arch: arm64
+          - platform: darwin-x64
+            os: macos-15
+            rust_target: x86_64-apple-darwin
+            zig_target: x86_64-macos
+            zig_host_key: aarch64-macos
+            expected_arch: x86_64
+          - platform: linux-x64
+            os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-musl
+            zig_target: x86_64-linux-musl
+            zig_host_key: x86_64-linux
+            expected_arch: x86_64
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            zig_target: aarch64-linux-musl
+            zig_host_key: aarch64-linux
+            expected_arch: aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install build prerequisites (macOS)
+        if: startsWith(matrix.platform, 'darwin-')
+        run: brew install minisign jq
+
+      - name: Install build prerequisites (Linux)
+        if: startsWith(matrix.platform, 'linux-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign musl-tools curl xz-utils jq binutils
+
+      - name: Install and verify Zig ${{ env.ZIG_VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/zig-download"
+          mkdir -p "$work"
+          curl -fsSL --retry 3 "https://ziglang.org/download/index.json" -o "$work/index.json"
+          url="$(jq -er --arg ver "$ZIG_VERSION" --arg key "${{ matrix.zig_host_key }}" '.[$ver][$key].tarball' "$work/index.json")"
+          sha="$(jq -er --arg ver "$ZIG_VERSION" --arg key "${{ matrix.zig_host_key }}" '.[$ver][$key].shasum' "$work/index.json")"
+          archive="$work/$(basename "$url")"
+          curl -fsSL --retry 3 "$url" -o "$archive"
+          curl -fsSL --retry 3 "${url}.minisig" -o "${archive}.minisig"
+          minisign -V -P "$ZIG_MINISIGN_PUBKEY" -m "$archive"
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "$sha  $archive" | sha256sum -c -
+          else
+            echo "$sha  $archive" | shasum -a 256 -c -
+          fi
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+          actual="$("$RUNNER_TEMP/zig/zig" version)"
+          if [ "$actual" != "$ZIG_VERSION" ]; then
+            echo "::error::Expected Zig $ZIG_VERSION, got $actual"
+            exit 1
+          fi
+
+      - name: Fetch and verify offline libghostty-vt ${{ env.LIBGHOSTTY_VT_VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://release.files.ghostty.org/libghostty-vt/${LIBGHOSTTY_VT_VERSION}"
+          dl="$GITHUB_WORKSPACE/crates/riffet-mux/.cache/downloads"
+          mkdir -p "$dl"
+          src_tar="libghostty-vt-${LIBGHOSTTY_VT_VERSION}.tar.gz"
+          deps_tar="libghostty-vt-${LIBGHOSTTY_VT_VERSION}-deps.tar.gz"
+          for file in SHA256SUMS SHA256SUMS.minisig "$src_tar" "$deps_tar"; do
+            curl -fsSL --retry 3 "${base}/${file}" -o "${dl}/${file}"
+          done
+          (
+            cd "$dl"
+            minisign -V -P "$GHOSTTY_MINISIGN_PUBKEY" -m SHA256SUMS
+            if command -v sha256sum >/dev/null 2>&1; then
+              echo "${LIBGHOSTTY_VT_SRC_SHA256}  ${src_tar}" | sha256sum -c -
+              grep -E "  (${src_tar}|${deps_tar})\$" SHA256SUMS | sha256sum -c -
+            else
+              echo "${LIBGHOSTTY_VT_SRC_SHA256}  ${src_tar}" | shasum -a 256 -c -
+              grep -E "  (${src_tar}|${deps_tar})\$" SHA256SUMS | shasum -a 256 -c -
+            fi
+          )
+
+      - name: Configure Rust target ${{ matrix.rust_target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add "${{ matrix.rust_target }}"
+          rustc --version
+          cargo --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+      - name: Build and probe native process binaries
+        shell: bash
+        env:
+          RIFFET_PROCESS_ARCH: ${{ matrix.expected_arch == 'x86_64' && 'x64' || 'arm64' }}
+          RIFFET_PROCESS_DIST: ${{ runner.temp }}/out
+          RIFFET_TASK_STATIC: ${{ startsWith(matrix.platform, 'linux-') && '1' || '' }}
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          node scripts/build-process.mjs
+          if [[ "${{ matrix.platform }}" != darwin-x64 ]]; then
+            node crates/riffet-process/smoke.cjs "$RUNNER_TEMP/out"
+          fi
+          if [[ "${{ matrix.platform }}" == linux-* ]]; then
+            docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/out:/out" rust:1-alpine3.21 sh -ec '
+              apk add --no-cache nodejs-dev nodejs musl-dev gcc
+              mkdir /build
+              cd /build
+              mkdir -p scripts crates/riffet-process crates/riffet-proc-core
+              cp /src/scripts/native-build-lib.mjs /src/scripts/build-process.mjs scripts/
+              cp -r /src/crates/riffet-proc-core/Cargo.toml /src/crates/riffet-proc-core/src /build/crates/riffet-proc-core/
+              cd /src/crates/riffet-process
+              cp -r Cargo.* src build.rs binding.c port.c smoke.cjs /build/crates/riffet-process/
+              cd /build
+              RIFFET_PROCESS_DIST=/out node scripts/build-process.mjs --force
+              node crates/riffet-process/smoke.cjs /out'
+          fi
+          rm -f "$RUNNER_TEMP/out"/*.meta.json
+
+      - name: Build riffet-mux (${{ matrix.platform }})
+        shell: bash
+        working-directory: crates/riffet-mux
+        env:
+          LIBGHOSTTY_VT_TARGET: ${{ matrix.zig_target }}
+          RIFFET_VT_ZIG_TARGET: ${{ matrix.zig_target }}
+          ZIG_GLOBAL_CACHE_DIR: ${{ runner.temp }}/zig-global-cache
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          extra_flags="--remap-path-prefix=${GITHUB_WORKSPACE}=/riffet"
+          if [[ "${{ matrix.platform }}" == linux-* ]]; then
+            extra_flags="${extra_flags} -C target-feature=+crt-static"
+          fi
+          export RUSTFLAGS="${extra_flags}"
+          cargo build --release --locked --target "${{ matrix.rust_target }}"
+          mkdir -p "$RUNNER_TEMP/out"
+          out="$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}"
+          cp "target/${{ matrix.rust_target }}/release/riffet-mux" "$out"
+          chmod 755 "$out"
+
+      - name: Run riffet-mux Rust tests on native runner targets
+        # darwin-x64 is a cross build from the arm64 macOS runner; the other three jobs run on
+        # native runners and reuse the exact target's libghostty-vt static archive built above.
+        if: matrix.platform != 'darwin-x64'
+        shell: bash
+        working-directory: crates/riffet-mux
+        env:
+          LIBGHOSTTY_VT_TARGET: ${{ matrix.zig_target }}
+          RIFFET_VT_ZIG_TARGET: ${{ matrix.zig_target }}
+          ZIG_GLOBAL_CACHE_DIR: ${{ runner.temp }}/zig-global-cache
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.platform }}" == linux-* ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
+          cargo test --locked --target "${{ matrix.rust_target }}"
+
+      - name: Verify macOS binaries (slice, zero non-system dylibs, ad-hoc codesign)
+        if: startsWith(matrix.platform, 'darwin-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in \
+            "riffet-mux-${{ matrix.platform }}" \
+            "riffet-task-${{ matrix.platform }}" \
+            "riffet-process-${{ matrix.platform }}.node"; do
+            bin="$RUNNER_TEMP/out/$name"
+            test -s "$bin" || { echo "::error::Missing artifact $bin"; exit 1; }
+            chmod 755 "$bin"
+            lipo -archs "$bin" | grep -qw "${{ matrix.expected_arch }}"
+            leftover="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/)' || true)"
+            if [ -n "$leftover" ]; then
+              echo "::error::Unexpected non-system dylib dependencies in $bin: $leftover"
+              exit 1
+            fi
+            codesign --force --sign - "$bin"
+            codesign --verify --strict --verbose=2 "$bin"
+          done
+          if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+            "$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}" version || "$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}" --version
+            "$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}" version --json | jq -e '.buildHash | test("^[0-9a-f]{64}$")' >/dev/null
+            "$RUNNER_TEMP/out/riffet-task-${{ matrix.platform }}" version --json | jq -e '.buildHash | test("^[0-9a-f]{64}$")' >/dev/null
+          fi
+
+      - name: Verify Linux static musl binaries (zero missing dylibs + glibc & alpine containers)
+        if: startsWith(matrix.platform, 'linux-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/out/riffet-mux-${{ matrix.platform }}"
+          task_bin="$RUNNER_TEMP/out/riffet-task-${{ matrix.platform }}"
+          node_addon="$RUNNER_TEMP/out/riffet-process-${{ matrix.platform }}.node"
+          for static_bin in "$bin" "$task_bin"; do
+            file "$static_bin"
+            if readelf -d "$static_bin" 2>/dev/null | grep -q '(NEEDED)'; then
+              echo "::error::$static_bin has dynamic NEEDED entries; expected static musl binary:"
+              readelf -d "$static_bin"
+              exit 1
+            fi
+            if ldd "$static_bin" 2>&1 | grep -qi 'not found'; then
+              echo "::error::$static_bin has missing shared libraries:"
+              ldd "$static_bin" || true
+              exit 1
+            fi
+          done
+          glibc_max="$({ readelf --version-info "$node_addon" 2>/dev/null | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' || true; } | sort -Vu | tail -n 1)"
+          echo "GLIBC max version for $(basename "$node_addon"): ${glibc_max:-none}"
+          "$bin" version || "$bin" --version
+          "$bin" version --json | jq -e '.buildHash | test("^[0-9a-f]{64}$")' >/dev/null
+          "$task_bin" version --json | jq -e '.buildHash | test("^[0-9a-f]{64}$")' >/dev/null
+          python3 - "$bin" <<'PY'
+          import json, os, shutil, socket, struct, subprocess, sys, tempfile, time
+          bin_path = sys.argv[1]
+          tmp = tempfile.mkdtemp(prefix="mux-rss-ci-")
+          sock_path = os.path.join(tmp, "t.sock")
+          p = subprocess.Popen(
+              [bin_path, "serve", "--socket", sock_path, "--state-dir", tmp, "--terminal-id", "ci-rss", "--no-detach"],
+              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+          )
+          try:
+              ready = p.stdout.readline().strip()
+              assert ready.startswith("READY "), f"bad handshake: {ready}"
+              s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+              s.connect(sock_path)
+              def rpc(rid, body):
+                  pl = json.dumps(body).encode()
+                  s.sendall(struct.pack("<IBI", len(pl), 1, rid) + pl)
+                  while True:
+                      hdr = b""
+                      while len(hdr) < 9: hdr += s.recv(9 - len(hdr))
+                      plen, kind, got = struct.unpack("<IBI", hdr)
+                      data = b""
+                      while len(data) < plen: data += s.recv(plen - len(data))
+                      if got == rid: return kind, data
+              rpc(1, {"op": "hello"})
+              rpc(2, {
+                  "op": "create", "command": "/bin/sh",
+                  "args": ["-c", 'i=0; while [ $i -lt 1500 ]; do printf "\\033[38;2;120;200;80mline %05d abcdefghijklmnopqrstuvwxyz\\033[0m\\r\\n" $i; i=$((i+1)); done; sleep 30'],
+                  "cols": 100, "rows": 40,
+                  "env": {"PATH": "/usr/bin:/bin", "TERM": "xterm-256color"},
+              })
+              time.sleep(0.5)
+              rid = 10
+              for _ in range(50):
+                  rpc(rid, {"op": "read_text", "mode": "styled", "scrollbackRows": 1200}); rid += 1
+                  rpc(rid, {"op": "subscribe", "wantSeed": True, "maxScrollbackRows": 1200}); rid += 1
+              _, m0 = rpc(rid, {"op": "metrics"}); rid += 1
+              j0 = json.loads(m0)
+              for _ in range(600):
+                  rpc(rid, {"op": "read_text", "mode": "styled", "scrollbackRows": 1200}); rid += 1
+                  rpc(rid, {"op": "read_text", "mode": "tail", "scrollbackRows": 200}); rid += 1
+                  rpc(rid, {"op": "surface_frame", "deltaOnly": True}); rid += 1
+              for _ in range(100):
+                  rpc(rid, {"op": "subscribe", "wantSeed": True, "maxScrollbackRows": 1200}); rid += 1
+              _, m1 = rpc(rid, {"op": "metrics"}); rid += 1
+              j1 = json.loads(m1)
+              rss0, rss1 = j0["processRssBytes"], j1["processRssBytes"]
+              heap0, heap1 = j0["vtHeapBytes"], j1["vtHeapBytes"]
+              print(f"CI steady-state check: rss {rss0} -> {rss1} (+{rss1-rss0} B), vtHeap {heap0} -> {heap1}")
+              assert rss1 - rss0 < 8 * 1024 * 1024, f"RSS leak detected: {rss0} -> {rss1}"
+              assert abs(heap1 - heap0) < 256 * 1024, f"vtHeap leak detected: {heap0} -> {heap1}"
+              rpc(rid, {"op": "kill", "signal": "SIGKILL", "graceMs": 0}); rid += 1
+              rpc(rid, {"op": "ack_destroy"})
+              s.close()
+          finally:
+              p.terminate()
+              try: p.wait(timeout=5)
+              except Exception: p.kill()
+              shutil.rmtree(tmp, ignore_errors=True)
+          PY
+          docker run --rm -v "$RUNNER_TEMP/out:/mux:ro" debian:bookworm-slim sh -c "/mux/riffet-mux-${{ matrix.platform }} version || /mux/riffet-mux-${{ matrix.platform }} --version"
+          docker run --rm -v "$RUNNER_TEMP/out:/mux:ro" alpine:3.21 sh -c "/mux/riffet-mux-${{ matrix.platform }} version || /mux/riffet-mux-${{ matrix.platform }} --version"
+          for image in debian:bookworm-slim alpine:3.21; do
+            set +e
+            task_out="$(docker run --rm -v "$RUNNER_TEMP/out:/mux:ro" "$image" sh -c "/mux/riffet-task-${{ matrix.platform }} 2>&1")"
+            task_rc=$?
+            set -e
+            echo "[$image] riffet-task-${{ matrix.platform }} exit=$task_rc: $task_out"
+            if [ "$task_rc" -ne 0 ] && [ "$task_rc" -ne 1 ] && [ "$task_rc" -ne 2 ]; then
+              echo "::error::riffet-task-${{ matrix.platform }} failed to execute in $image (exit $task_rc): $task_out"
+              exit 1
+            fi
+            if printf '%s\n' "$task_out" | grep -qiE 'not found|no such file|error while loading shared libraries|exec format error'; then
+              echo "::error::riffet-task-${{ matrix.platform }} loader error in $image: $task_out"
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: riffet-mux-${{ matrix.platform }}
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+
+  checksums:
+    name: SHA256SUMS
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist
+          pattern: riffet-mux-*
+          merge-multiple: true
+      - name: Verify all 16 platform artifacts and generate SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          rm -f *.meta.json
+          for target in \
+            riffet-mux-darwin-arm64 riffet-mux-darwin-x64 riffet-mux-linux-x64 riffet-mux-linux-arm64 \
+            riffet-task-darwin-arm64 riffet-task-darwin-x64 riffet-task-linux-x64 riffet-task-linux-arm64 riffet-task-linux-x64-musl riffet-task-linux-arm64-musl \
+            riffet-process-darwin-arm64.node riffet-process-darwin-x64.node riffet-process-linux-x64.node riffet-process-linux-arm64.node riffet-process-linux-x64-musl.node riffet-process-linux-arm64-musl.node; do
+            test -s "$target" || { echo "::error::Missing artifact $target"; exit 1; }
+            chmod 755 "$target"
+          done
+          sha256sum riffet-* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: riffet-mux-dist
+          path: dist/*
+          if-no-files-found: error

@@ -18,27 +18,20 @@ struct StatsView: View {
     @State private var width: CGFloat = 1100
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.lg) {
-                    StatsScopeRow(model: model)
-                    if let exportError = model.exportError {
-                        Text(exportError).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(2)
-                    }
-                    StatsBody(model: model, width: width)
+        PageScaffold(page: .stats, workbench: workbench, column: .board) {
+            VStack(alignment: .leading, spacing: Space.lg) {
+                StatsScopeRow(model: model)
+                if let exportError = model.exportError {
+                    Text(exportError).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(2)
                 }
-                .padding(.horizontal, Space.lg)
-                .padding(.top, Space.md)
-                .padding(.bottom, Space.xxl)
-                .frame(maxWidth: 1180)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width - Space.lg * 2 } action: { if abs(width - $0) > 0.5 { width = $0 } }
-                .frame(maxWidth: .infinity)
+                StatsBody(model: model, width: width)
             }
-            .onScrollPhaseChange { _, phase in scroll.scrolling = phase.isScrolling }
-            .environment(\.statsScroll, scroll)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs(width - $0) > 0.5 { width = $0 } }
+        } actions: {
+            StatsToolbarActions(model: model)
         }
-        .navigationTitle(WorkbenchPage.stats.title)
-        .pageChrome(.stats, workbench: workbench) { StatsToolbarActions(model: model) }
+        .onScrollPhaseChange { _, phase in scroll.scrolling = phase.isScrolling }
+        .environment(\.statsScroll, scroll)
         .onAppear { model.start() }
         .onDisappear { model.stop() }
     }
@@ -119,7 +112,7 @@ private struct StatsScopeRow: View {
                 })
             }
             .fixedSize()
-            .help("时间范围")
+            .tip("时间范围")
             if model.preset == .custom {
                 HStack(spacing: Space.xs) {
                     dateField(String(localized: "开始日期"), date: model.customFrom) { model.setCustom(from: $0, to: nil) }
@@ -141,10 +134,10 @@ private struct StatsScopeRow: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("移除筛选")
+                .tip("移除筛选")
                 .padding(.vertical, 2)
             }
-            if model.refreshing { Spinner(size: .mini).help("更新中").frame(height: 26) }
+            if model.refreshing { Spinner(size: .mini).tip("更新中").frame(height: 26) }
         }
         .padding(.leading, -6)
     }
@@ -165,12 +158,8 @@ private struct StatsScopeRow: View {
     }
 
     private func dateField(_ label: String, date: String?, set: @escaping (Date) -> Void) -> some View {
-        DatePicker(label, selection: Binding(get: { StatsTime.day(statsDateInput(date)) ?? Date() }, set: set), displayedComponents: .date)
-            .datePickerStyle(.field)
-            .labelsHidden()
-            .font(.riffet(size: S(12)))
-            .frame(width: 118)
-            .help(label)
+        RiffetDateField(selection: Binding(get: { StatsTime.day(statsDateInput(date)) ?? Date() }, set: set))
+            .tip(label)
     }
 }
 
@@ -274,12 +263,12 @@ private struct KpiCard: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .help(card.value == nil ? String(localized: "该数据源不提供") : card.label)
+                    .tip(card.value == nil ? String(localized: "该数据源不提供") : card.label)
                 if card.estimated {
                     Text("*")
                         .font(.riffet(size: S(12), weight: .medium))
                         .foregroundStyle(palette.warning)
-                        .help("部分数字由文本长度估算，不是提供商上报")
+                        .tip("部分数字由文本长度估算，不是提供商上报")
                 }
             }
             if card.previous != nil {
@@ -314,7 +303,7 @@ private struct DeltaLabel: View {
                 .foregroundStyle(delta.improved == true ? palette.success : palette.danger)
                 .monospacedDigit()
                 .lineLimit(1)
-                .help(compare.isEmpty ? "对比上一等长周期" : "对比 \(compare)")
+                .tip(compare.isEmpty ? "对比上一等长周期" : "对比 \(compare)")
         }
     }
 }
@@ -415,7 +404,7 @@ private struct StatsRunsSection: View {
                     .font(.riffet(size: S(12)))
                     .foregroundStyle(palette.fg3)
                     .monospacedDigit()
-                    .help("一行一个会话；展开可以看到这一会话加载到的每一轮")
+                    .tip("一行一个会话；展开可以看到这一会话加载到的每一轮")
             }
             .padding(.horizontal, Space.lg)
             .padding(.top, Space.md)
@@ -486,10 +475,10 @@ private struct StatsRunsSection: View {
             header("Agent", width: Column.agent)
             header(String(localized: "模型"), width: Column.model)
             header(String(localized: "状态"), width: Column.state)
-            header(String(localized: "轮次"), width: Column.turns, trailing: true).help("这一会话加载到的轮次数")
+            header(String(localized: "轮次"), width: Column.turns, trailing: true).tip("这一会话加载到的轮次数")
             header("Token", width: Column.tokens, trailing: true)
-            header(String(localized: "耗时"), width: Column.duration, trailing: true).help("每一轮整轮耗时的合计，只计测量到的轮次")
-            header(String(localized: "首字延迟"), width: Column.ttft, trailing: true).help("每一轮首字延迟的中位数，只计测量到的轮次")
+            header(String(localized: "耗时"), width: Column.duration, trailing: true).tip("每一轮整轮耗时的合计，只计测量到的轮次")
+            header(String(localized: "首字延迟"), width: Column.ttft, trailing: true).tip("每一轮首字延迟的中位数，只计测量到的轮次")
         }
         .padding(.horizontal, Space.md)
         .padding(.vertical, Space.sm)
@@ -501,7 +490,7 @@ private struct StatsRunsSection: View {
         let now = Date()
         return HStack(spacing: 0) {
             cell(formatRowTime(session.createdAt, now: now), width: Column.time, color: palette.fg3)
-                .help("最近一轮：\(formatExactTimestamp(session.createdAt))")
+                .tip("最近一轮：\(formatExactTimestamp(session.createdAt))")
             HStack(spacing: 5) {
                 Text(session.title.isEmpty ? String(localized: "未命名会话") : session.title).lineLimit(1)
                 if session.turnCount > 1 { turnToggle(session) }
@@ -513,9 +502,9 @@ private struct StatsRunsSection: View {
             cell(session.projectName, width: Column.project, color: palette.fg2)
             backendCell(session)
             cell(session.models.first ?? statsUnavailable, width: Column.model, color: session.models.isEmpty ? palette.fg4 : palette.fg2)
-                .help(session.models.isEmpty ? String(localized: "这一轮没有记录模型") : session.models.joined(separator: " · "))
+                .tip(session.models.isEmpty ? String(localized: "这一轮没有记录模型") : session.models.joined(separator: " · "))
             cell(runStateLabel(session.state), width: Column.state, color: palette.fg2)
-                .help("最近一轮 \(runStateLabel(session.state))；已加载的轮次：\(session.states.summary)")
+                .tip("最近一轮 \(runStateLabel(session.state))；已加载的轮次：\(session.states.summary)")
             cell(formatCount(Double(session.turnCount)), width: Column.turns, trailing: true, color: palette.fg2)
             tokensCell(session.tokens, help: session.unmeasured > 0 ? String(localized: "有 \(session.unmeasured) 轮没有测量，合计只含测量到的轮次") : String(localized: "已加载轮次的 token 合计"))
                 .frame(width: Column.tokens, alignment: .trailing)
@@ -538,7 +527,7 @@ private struct StatsRunsSection: View {
         }
         .font(.riffet(size: S(12)))
         .foregroundStyle(tokens.unavailable ? palette.fg4 : palette.fg)
-        .help(help)
+        .tip(help)
     }
 
     private func turnToggle(_ session: StatsSessionRow) -> some View {
@@ -552,7 +541,7 @@ private struct StatsRunsSection: View {
                 .foregroundStyle(palette.fg4)
         }
         .buttonStyle(IconButtonStyle(size: 18))
-        .help(open ? "收起这一会话的轮次" : "展开这一会话的 \(session.turnCount) 轮")
+        .tip(open ? "收起这一会话的轮次" : "展开这一会话的 \(session.turnCount) 轮")
     }
 
     private func backendCell(_ session: StatsSessionRow) -> some View {
@@ -570,7 +559,7 @@ private struct StatsRunsSection: View {
         .font(.riffet(size: S(12)))
         .foregroundStyle(palette.fg)
         .frame(width: 104, alignment: .leading)
-        .help(session.agents.map(backendLabel).joined(separator: " · "))
+        .tip(session.agents.map(backendLabel).joined(separator: " · "))
     }
 
     /// One turn of an expanded session, laid out as a row of the same table: its time, state, tokens,
@@ -580,7 +569,7 @@ private struct StatsRunsSection: View {
     private func turnCells(_ run: StatsRunRow) -> some View {
         return HStack(spacing: 0) {
             cell(formatRowTime(run.createdAt, now: Date()), width: Column.time, color: palette.fg3)
-                .help(formatExactTimestamp(run.createdAt))
+                .tip(formatExactTimestamp(run.createdAt))
             HStack(spacing: Space.xs) {
                 Image(icon: "arrow.turn.down.right")
                     .font(.riffet(size: S(9), weight: .semibold))
@@ -590,7 +579,7 @@ private struct StatsRunsSection: View {
                     .foregroundStyle(run.model == nil ? palette.fg4 : palette.fg2)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(run.model ?? String(localized: "这一轮没有记录模型"))
+                    .tip(run.model ?? String(localized: "这一轮没有记录模型"))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, Space.sm)

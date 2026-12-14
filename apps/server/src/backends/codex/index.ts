@@ -1,31 +1,32 @@
-import { resolve as resolvePath } from 'node:path';
+import { codexGeneratedImageHomes } from '../../compat.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest,
-  NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Session,
+  NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
+import { hasCompletedLaterRun } from '../input-release.js';
 import type { CodexAppServerClient, CodexAppServerFactory } from '../shared/codex-app-server.js';
 import { str } from './util.js';
-import { listWorkbenchAppServers } from '../shared/app-server-daemons.js';
+import { canonicalAppServerAddress, listWorkbenchAppServers } from '../shared/app-server-daemons.js';
 import { CodexAppServer as CodexAppServerProcess } from '../shared/codex-app-server.js';
 import { codexFlavor, type CodexFlavor } from './flavors.js';
 import { codexTrustArgs } from '../shared/cli-trust.js';
 import { resolveCliExecutable } from '../shared/cli-resolve.js';
 import { AppError, sessionInTerminal } from '../../errors.js';
-import { materializeAttachment } from '../attachments.js';
+import { inputAttachment, materializeAttachment } from '../attachments.js';
 import type {
   NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeDriverCommandObservation, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig,
   NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage,
   NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, NativePrewarmRequest, NativePrewarmResult,
 } from '../types.js';
-import { WarmPool } from '@riffet/plugin-api/kit';
+import { WarmPool, canonicalPathSync, samePathSync } from '@riffet/plugin-api/kit';
 import { sessionWarmKey, startCodexWarm, startShortLivedServer, warmKey, type CodexWarm } from './launch.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
 import {
   normalizePermission, configuredCommand, executableOf, runtimeFingerprintFor, assertSupportedProfile, providerEnv,
-  collaborationModeOf, STEER_MIN_VERSIONS, readCodexOwnerGateway, hasCodexChatgptAuth,
+  STEER_MIN_VERSIONS, readCodexOwnerGateway, hasCodexChatgptAuth,
 } from './config.js';
 import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
 import { streamTraeDiscussion } from './traex-discussion.js';
@@ -41,7 +42,6 @@ import { listModelsOf, usageOf } from './model-list.js';
 import { readContextTranscript, readShareTranscript, usageTranscript } from './stored-reads.js';
 import { readCodexRequests } from './request-records.js';
 import { resumeCommand, terminalLaunch, type TerminalLaunchContext } from './terminal-launch.js';
-import { parseCodexNativeCommand } from './commands.js';
 import { modelSourceOf, prepareSource, resolveSource } from '../shared/model-source.js';
 import { modelFamily } from '../shared/model-selection.js';
 import { safeProviderError } from './errors.js';
@@ -49,13 +49,16 @@ import { isKnownBlockingTitle } from '../../agent-host/interaction-choice.js';
 import { CodexSessionRuntime, type NativeRuntimeHooks } from './runtime.js';
 import { newTopicBoundary } from './transcript-source.js';
 import { codexStanding, type CodexStanding } from './standing.js';
-import { codexObservation, type CodexObservation } from './observation.js';
+import { codexObservation, type CodexObservation, type CodexUntrustedHook } from './observation.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 
 const startNativeAppServer: CodexAppServerFactory = async options => {
   if (!options.remoteAddress || !options.onProcessExit) return CodexAppServerProcess.start(options);
-  const servers = await listWorkbenchAppServers(options.credentialDir ? [options.credentialDir] : []).catch(() => []);
-  const group = servers.find(server => server.address === options.remoteAddress)?.pgid;
+  const [servers, address] = await Promise.all([
+    listWorkbenchAppServers(options.credentialDir ? [options.credentialDir] : []).catch(() => []),
+    canonicalAppServerAddress(options.remoteAddress),
+  ]);
+  const group = servers.find(server => server.address === address)?.pgid;
   return CodexAppServerProcess.start({ ...options, observedProcessGroup: group });
 };
 
@@ -85,11 +88,14 @@ export const CODEX_TRAITS: NativeBackendTraits = {
   mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
   extensionToggles: { mcp: true, skills: false },
   consumesProtocols: ['openai-responses'],
+  liveProfileConfig: true,
+  appliesLaunchBinding: true,
 };
 
 export class CodexBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {
     loaded: (host, project, profile) => this.extensionDriver.loaded(host, project, profile),
+    sessionMcp: (session, project, profile) => this.extensionDriver.sessionMcp(session, project, profile),
     runtime: (host, project, profile) => this.extensionDriver.runtime(host, project, profile),
     skillStates: (host, project, profile) => this.extensionDriver.skillStates(host, project, profile),
     setSkillEnabled: (host, project, profile, path, enabled) => this.extensionDriver.setSkillEnabled(host, project, profile, path, enabled),
@@ -100,13 +106,14 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     list: (host, profile, options) => this.externalSessions.list(host, profile, options),
     holder: (host, profile, id) => this.externalSessions.holder(host, profile, id),
     terminalLaunch: (host, session, project, profile) => terminalLaunch(this.launchContext(), host, session, project, profile),
-    resumeCommand: (session, profile) => resumeCommand(this.launchContext(), session, profile),
+    resumeCommand: (session, profile, project) => resumeCommand(this.launchContext(), session, profile, project),
   };
   readonly stored: NativeDriverStored = {
     usage: (_host, session, profile, known, signal) => usageTranscript(this.flavor, session, profile, known, signal),
     context: (_host, session, profile, options) => readContextTranscript(this.flavor, session, profile, options),
     share: (host, session, profile, options) => readShareTranscript(this.flavor, host, session, profile, options),
     requests: (_host, session, profile, options) => readCodexRequests(this.flavor.id, session, this.flavor.stateHome(profile.config), options.lane, options.agentId, options.signal),
+    imageHomes: profiles => this.flavor.id === 'codex' ? { generated: codexGeneratedImageHomes(profiles) } : {},
   };
   readonly id: CodexFlavor['id'];
   readonly label: string;
@@ -117,6 +124,8 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   private readonly restarting = new Set<string>();
   private readonly profileSwitchTimers = new Map<string, NodeJS.Timeout>();
   private readonly profileSwitchFailures = new Set<string>();
+  /** External hooks the user explicitly chose to leave untrusted for a session (`key\0hash`). */
+  private readonly skippedHooks = new Map<string, Set<string>>();
   private readonly listeners: CodexListeners;
   private readonly journalFeeds: CodexJournalFeeds;
   readonly streamDiscussion?: NativeBackendDriver['streamDiscussion'];
@@ -156,7 +165,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       withManagementTransport: (...args) => this.withManagementTransport(...args),
       ownAddresses: () => [...this.runtimes.values()].flatMap(runtime => runtime.transport?.remoteAddress ?? []),
     });
-    this.skills = new CodexSkills({ withTransport, standingOf: (host, project, session) => this.standingOf(host, project, session) });
+    this.skills = new CodexSkills({ nativeCommands: flavor.nativeCommands, withTransport, standingOf: (host, project, session) => this.standingOf(host, project, session) });
     this.journalFeeds = new CodexJournalFeeds({
       flavor,
       observation: this.observation,
@@ -181,9 +190,11 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     this.warm = new WarmPool<CodexWarm>({ label: flavor.id, stop: async warm => { warm.mcp?.revoke(); await warm.transport.dispose(); } });
     // TRAE background children outlive the foreground turn independently. Keep observing them,
     // but their activity alone must not hold the parent session/sidebar in running.
-    // TRAE CLI signs in with its own account and takes no model source (`traexFlavor.unsupportedProfileSetting`),
-    // and its app-server is not isolated for standing team members (`thread.ts#standing`), so it consumes no protocol and does not start new topics.
-    this.traits = flavor.id === 'traex' ? { ...CODEX_TRAITS, startsNewTopic: false, detachedSubagents: true, consumesProtocols: [] } : CODEX_TRAITS;
+    // TRAE CLI signs in with its own account; model sources only steer its gateway routing
+    // while the CLI itself continues to serve the model catalog and cross-family rollouts.
+    this.traits = flavor.id === 'traex'
+      ? { ...CODEX_TRAITS, detachedSubagents: true, consumesProtocols: ['trae-gateway'], modelSourceCatalogFromCli: true, crossFamilyProfileContinuation: true }
+      : CODEX_TRAITS;
     this.cliVersions = flavor.cliVersions;
   }
 
@@ -239,15 +250,16 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   continuationKey(profile: NativeBackendProfileConfig): string {
-    return this.id === 'codex' ? resolvePath(this.flavor.stateHome(profile.config)) : profile.id;
+    return canonicalPathSync(this.flavor.stateHome(profile.config));
   }
 
   canContinueProfile(from: NativeBackendProfileConfig, to: NativeBackendProfileConfig): boolean {
+    const sameExecutable = samePathSync(executableOf(from, this.flavor), executableOf(to, this.flavor));
+    if (this.id === 'traex') return sameExecutable;
     // Keep the native provider identity as well as the thread. Cross-authentication histories
     // need a separately verified protocol route; merely sharing CODEX_HOME is insufficient.
     const customProvider = (profile: NativeBackendProfileConfig) => this.flavor.args(profile.config).includes('model_provider="riffet"');
-    return this.id === 'codex' && customProvider(from) === customProvider(to)
-      && executableOf(from, this.flavor) === executableOf(to, this.flavor);
+    return customProvider(from) === customProvider(to) && sameExecutable;
   }
 
   afterConfigure(host: NativeBackendHost, session: Session): void {
@@ -257,7 +269,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
 
   /** Settings describe the next provider; controls and readers still belong to the live writer. */
   private activeProfile(host: NativeBackendHost, session: Session, desired: NativeBackendProfileConfig): NativeBackendProfileConfig {
-    const actualId = session.configPending && this.id === 'codex' ? session.nativeRuntime?.profileId : undefined;
+    const actualId = session.configPending ? session.nativeRuntime?.profileId : undefined;
     if (!actualId || actualId === desired.id) return desired;
     const live = this.runtimes.get(session.id);
     if (live?.launchProfile.id === actualId) return live.launchProfile;
@@ -266,7 +278,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   private profileSwitchPending(session: Session): boolean {
-    return this.id === 'codex' && session.configPending === true
+    return session.configPending === true
       && Boolean(session.nativeRuntime?.profileId && session.backendProfileId
         && session.nativeRuntime.profileId !== session.backendProfileId);
   }
@@ -295,6 +307,18 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     this.profileSwitchTimers.set(sessionId, timer);
   }
 
+  private hookSkipFor(sessionId: string) {
+    const token = (hook: Pick<CodexUntrustedHook, 'key' | 'currentHash'>) => `${hook.key}\0${hook.currentHash}`;
+    return {
+      isSkipped: (hook: Pick<CodexUntrustedHook, 'key' | 'currentHash'>) => this.skippedHooks.get(sessionId)?.has(token(hook)) ?? false,
+      markSkipped: (hooks: readonly Pick<CodexUntrustedHook, 'key' | 'currentHash'>[]) => {
+        let skipped = this.skippedHooks.get(sessionId);
+        if (!skipped) this.skippedHooks.set(sessionId, skipped = new Set());
+        for (const hook of hooks) skipped.add(token(hook));
+      },
+    };
+  }
+
   /** Called only for a saved user selection, under the same lock as sends and configuration. */
   private async applyProfileSwitch(host: NativeBackendHost, sessionId: string): Promise<boolean> {
     const session = host.getSession(sessionId);
@@ -317,21 +341,21 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     if (!previous.canSwitchProfile) return false;
     const previousModel = previous.currentModel;
     const selectedModel = session.model ?? str(target.config.defaultModel);
-    if (!previousModel || !selectedModel || modelFamily(previousModel) !== modelFamily(selectedModel)) {
+    if (!this.traits.crossFamilyProfileContinuation && (!previousModel || !selectedModel || modelFamily(previousModel) !== modelFamily(selectedModel))) {
       throw new AppError('NATIVE_PROFILE_SWITCH_MODEL', 'A conversation moves to another provider within its model line; hand it off instead', 409);
     }
     try { await prepareSource(target.config); }
     catch (error) { throw new AppError('NATIVE_PROFILE_SWITCH_FAILED', safeProviderError(error, target.config), 502); }
     // A fresh, unloaded process validates the target launch before the old writer is released.
     // Its snapshot deliberately has no old socket/TUI binding to accidentally reattach.
-    const replacement = new CodexSessionRuntime(host, { ...session, nativeRuntime: undefined, terminalId: undefined }, project, target, this.startAppServer, this.flavor, this.runtimeHooks, this.observation);
+    const replacement = new CodexSessionRuntime(host, { ...session, nativeRuntime: undefined, terminalId: undefined }, project, target, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(sessionId));
     this.restarting.add(sessionId);
     const task = Promise.resolve().then(() => previous.switchProfile(replacement, {
       feed: () => this.journalFeeds.feedOf(sessionId),
       publish: runtime => { this.runtimes.set(sessionId, runtime); },
       bind: runtime => this.listeners.bind(sessionId, runtime),
       restore: () => {
-        const restored = new CodexSessionRuntime(host, { ...host.getSession(sessionId), nativeRuntime: undefined, terminalId: undefined }, project, source, this.startAppServer, this.flavor, this.runtimeHooks, this.observation);
+        const restored = new CodexSessionRuntime(host, { ...host.getSession(sessionId), nativeRuntime: undefined, terminalId: undefined }, project, source, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(sessionId));
         restored.attachFeed(this.journalFeeds.feedOf(sessionId));
         this.runtimes.set(sessionId, restored);
         return restored;
@@ -373,7 +397,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         const promise = Promise.resolve().then(async () => {
           if (!await previous.connection.restartBackend(options.restartFingerprint!, options.restartAddress!)) return previous;
           this.runtimes.delete(session.id);
-          const replacement = new CodexSessionRuntime(host, host.getSession(session.id), project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation);
+          const replacement = new CodexSessionRuntime(host, host.getSession(session.id), project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(session.id));
           replacement.attachFeed(this.journalFeeds.feedOf(session.id));
           await replacement.start();
           this.runtimes.set(session.id, replacement);
@@ -390,7 +414,9 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         return { ...(runtime.nativeSessionId ? { nativeSessionId: runtime.nativeSessionId } : {}), ...(runtime.terminalId ? { terminalId: runtime.terminalId } : {}), status: runtime.status };
       }
       const nativeSessionId = await runtime.openOrResume();
-      await runtime.terminal.ensureTui();
+      // The companion TUI is started on demand (when the reader opens the terminal view) so protocol
+      // conversations stay isolated from TUI-only startup screens.
+      if (options.attachTerminal) await runtime.terminal.ensureTui();
       // A colour change recorded while no runtime was loaded (or a TUI from before it) applies now.
       await runtime.terminal.relaunchTuiForAppearance();
       const terminalId = runtime.terminalId;
@@ -401,11 +427,11 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }> {
     const sourceText = request.sourceText ?? request.input.text;
     if (host.standing?.newTopic?.(request.session.id, sourceText)) return await this.newTopic(host, request);
-    const command = this.flavor.id === 'codex' ? parseCodexNativeCommand(sourceText) : undefined;
-    if (command && (request.input.attachmentIds.length || request.input.context.length || request.input.references?.length)) {
+    const command = this.flavor.nativeCommands?.parse(sourceText);
+    if (command && (request.input.attachmentIds.length || request.input.context.length || request.input.references?.length || request.input.agents?.length)) {
       throw new AppError('NATIVE_COMMAND_ARGUMENTS', 'Remove attachments and context references before running this command.', 400);
     }
-    await host.withSessionLock(request.session.id, async () => {
+    return await host.withSessionLock(request.session.id, async () => {
       if (!await this.applyProfileSwitch(host, request.session.id)) {
         throw new AppError('CLI_BUSY', 'The current task is still running; the provider change will apply when it finishes.', 409);
       }
@@ -415,7 +441,6 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         throw new AppError(blocked.code, blocked.message, 409);
       }
       const nativeSessionId = await runtime.openOrResume();
-      await runtime.terminal.ensureTui();
       const { input, images, renderedText } = await renderInput(host, request.input);
       const standing = this.standingOf(host, request.project, request.session);
       const skills = command ? [] : await this.skills.inputs(runtime.transport, request.project.cwd, request.profile, sourceText, false, standing);
@@ -431,6 +456,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         ...(command ? { command } : {}),
         commitDispatchFence: request.commitDispatchFence,
       });
+      if ('settled' in result) return result;
       runtime.recordSubmittedTurn(result.turnId, request.runId, request.commandId);
     });
   }
@@ -439,9 +465,9 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     return { flavor: this.flavor, label: this.label, ensureRuntime: (...args) => this.ensureRuntime(...args) };
   }
 
-  /** The 助理's isolation when [project]/[session] belongs to a team member (docs/TEAM.md §3.3); TRAE CLI's app-server is not isolated. */
+  /** The 助理's isolation when [project]/[session] belongs to a team member (docs/TEAM.md §3.3). */
   private standingOf(host: NativeBackendHost, project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): CodexStanding | undefined {
-    return this.flavor.id === 'codex' ? codexStanding(host.standing?.launch(project, session)) : undefined;
+    return codexStanding(host.standing?.launch(project, session), this.flavor.id);
   }
 
   /**
@@ -479,6 +505,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       // The journal's reader must not bring up a runtime of its own while the thread changes hands.
       this.restarting.add(sessionId);
       try {
+        const hadTerminal = await runtime.terminal.isRunning();
         const left = await runtime.leaveThread();
         const stored = host.getSession(sessionId);
         host.updateSession(sessionId, { previousNativeSessionIds: [...(stored.previousNativeSessionIds ?? []), left].slice(-MAX_PREVIOUS_NATIVE_SESSIONS), terminalId: undefined });
@@ -487,7 +514,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         await runtime.dispose(host, { keepRunning: true });
         const next = await this.ensureRuntime(host, host.getSession(sessionId), request.project, request.profile, true);
         await next.openOrResume();
-        await next.terminal.ensureTui();
+        if (hadTerminal) await next.terminal.ensureTui();
       } finally {
         this.restarting.delete(sessionId);
       }
@@ -523,7 +550,18 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     this.runtimes.get(session.id)?.requestInterrupt();
   }
 
-  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest }): Promise<void> {
+  async canReleaseInput(_host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    const runtime = this.runtimes.get(session.id);
+    if (!runtime || !runtime.transport?.isOnline) return false;
+    if (runtime.status.phase !== 'idle' || runtime.activeTurnId || runtime.interaction) return false;
+    return !run.native?.nativeSessionId || runtime.nativeSessionId === run.native.nativeSessionId;
+  }
+
+  async canReleaseAfterLaterTurn(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return await this.canReleaseInput(host, session, profile, run) && hasCompletedLaterRun(host, session, run);
+  }
+
+  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest; beforeWrite?: () => void; onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void }): Promise<void> {
     if (!session.nativeSessionId) return;
     await host.withSessionLock(session.id, async () => {
       profile = this.activeProfile(host, host.getSession(session.id), profile);
@@ -537,11 +575,24 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       if (expected && (runtime.nativeSessionId !== expected.nativeSessionId || runtime.activeTurnId !== expected.turnId)) {
         throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed before stopping', 409);
       }
-      await runtime.interrupt(expected?.turnId, expected?.nativeSessionId);
+      await runtime.interrupt(expected?.turnId, expected?.nativeSessionId, options?.beforeWrite, options?.onAccepted);
     });
   }
 
   async runtimeAction(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, request: NativeRuntimeActionRequest): Promise<void> {
+    if (request.action === 'restart-backend') {
+      await host.withSessionLock(session.id, async () => {
+        const current = host.getSession(session.id);
+        const binding = current.nativeRuntime;
+        const runtime = this.runtimes.get(session.id);
+        if (!binding || !runtime?.status.profilePending || request.revision !== `${binding.fingerprint}:${binding.address}`) {
+          throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The backend settings changed; review and try again', 409);
+        }
+        const restarted = await runtime.connection.restartBackend(binding.fingerprint, binding.address);
+        if (!restarted) throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The backend could not be restarted right now', 409);
+      });
+      return;
+    }
     if (!this.runtimeHooks?.runtimeHooks(this.id).length) throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'This backend has no runtime control', 409);
     return await host.withSessionLock(session.id, async () => {
       profile = this.activeProfile(host, host.getSession(session.id), profile);
@@ -573,16 +624,17 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   async respond(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
-    if (!session.nativeSessionId) return { status: 'uncertain', message: `This ${this.label} session has no native thread yet.` };
     return await host.withSessionLock(session.id, async () => {
-      profile = this.activeProfile(host, host.getSession(session.id), profile);
+      const current = host.getSession(session.id);
+      profile = this.activeProfile(host, current, profile);
       // A request that arrived on this runtime's own socket proves it owns the waiting turn, so its
       // answer goes back the same way. Re-verifying the TUI endpoint guards new writes; for a reply it
       // only lets a slow or failed process scan turn a valid answer into a conflict.
       const live = this.runtimes.get(session.id);
       if (live?.holdsInteraction(response.interactionId)) return await live.respond(response);
-      const project = host.getProject(session.projectId);
-      const runtime = await this.ensureRuntime(host, session, project, profile, true);
+      if (!current.nativeSessionId) return { status: 'uncertain', message: `This ${this.label} session has no native thread yet.` };
+      const project = host.getProject(current.projectId);
+      const runtime = await this.ensureRuntime(host, current, project, profile, true);
       if (!runtime.connection.canRunWith(project, profile)) {
         const blocked = runtime.connection.deferWriteBlocked(project, profile);
         return { status: 'uncertain', message: blocked.message };
@@ -597,12 +649,13 @@ export class CodexBackendAdapter implements NativeBackendDriver {
 
   async configure(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, patch: NativeBackendConfigurePatch): Promise<NativeBackendConfigureResult> {
     return await host.withSessionLock(session.id, async () => {
-      if (patch.mode !== undefined && !this.flavor.modes.length) throw new Error(`This ${this.label} app-server version does not expose a mode setter.`);
+      if (patch.mode !== undefined && !this.flavor.modes.some(option => option.id === patch.mode)) throw new AppError('INVALID_MODE', 'Choose a mode supported by this backend');
       const runtime = this.runtimes.get(session.id);
       const resolved: NativeBackendConfigureResult = {};
       if (patch.model !== undefined) resolved.model = patch.model;
-      if (patch.mode !== undefined) resolved.mode = collaborationModeOf(patch.mode) ?? 'default';
+      if (patch.mode !== undefined) resolved.mode = patch.mode;
       if (patch.approval !== undefined) resolved.approval = normalizePermission(patch.approval, this.flavor.id);
+      let returningToActiveProfile = false;
       if (this.id === 'codex') {
         const current = host.getSession(session.id);
         const actualId = runtime?.launchProfile.id ?? current.nativeRuntime?.profileId ?? current.backendProfileId;
@@ -616,7 +669,8 @@ export class CodexBackendAdapter implements NativeBackendDriver {
           host.updateSession(session.id, { configPending: true, nativeRuntime: { ...current.nativeRuntime, profileId: actualId } });
           return resolved;
         }
-        if (current.configPending && actualId === profile.id) {
+        if (current.configPending && actualId === profile.id && current.backendProfileId !== profile.id) {
+          returningToActiveProfile = true;
           host.updateSession(session.id, { configPending: false });
           this.profileSwitchFailures.delete(session.id);
         }
@@ -630,22 +684,24 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       // caller records it, and the next open/send rebuilds the runtime from that record.
       // Codex defers changes during a turn because it configures through resume. TRAE's dedicated
       // settings setter safely updates subsequent turns and the attached TUI while a turn runs.
-      if (runtime?.connection.canRunWith(host.getProject(session.projectId), profile) && runtime.transport?.isOnline && (this.flavor.id === 'traex' || runtime.status.phase !== 'busy')) {
+      const turnInProgress = Boolean(runtime?.activeTurnId || runtime?.status.phase === 'busy');
+      if (runtime?.connection.canRunWith(host.getProject(session.projectId), profile) && runtime.transport?.isOnline && (this.flavor.liveThreadSettings || !turnInProgress)) {
         const current = host.getSession(session.id);
         const effective = await runtime.applyThreadConfig({
           model: patch.model ?? current.model,
           approval: normalizePermission(patch.approval ?? current.approval, this.flavor.id),
-          ...(this.flavor.modes.length ? { mode: resolved.mode ?? current.mode } : {}),
+          mode: resolved.mode ?? current.mode,
         }, patch.approval !== undefined || current.configPending === true);
-        if (this.flavor.id === 'traex') {
+        if (this.flavor.liveThreadSettings) {
           if (effective.approval !== undefined) resolved.approval = effective.approval;
           if (effective.mode !== undefined) resolved.mode = effective.mode;
         }
-        if (this.flavor.id === 'traex' && host.getSession(session.id).configPending) host.updateSession(session.id, { configPending: false });
+        if (current.configPending) host.updateSession(session.id, { configPending: false });
         resolved.nativeSessionId = runtime.nativeSessionId;
         if (runtime.terminalId) resolved.terminalId = runtime.terminalId;
-      } else if (this.flavor.id === 'traex' && patch.approval !== undefined) {
-        // Remember an offline permission switch so reconnecting cannot adopt the old native mode.
+      } else if ((!this.flavor.liveThreadSettings && turnInProgress && !returningToActiveProfile && Object.entries(resolved).some(([key, value]) => session[key as keyof Session] !== value))
+        || (this.flavor.liveThreadSettings && patch.approval !== undefined)) {
+        // Codex will apply this at the next turn, while an offline TRAE permission must survive reconnect.
         host.updateSession(session.id, { configPending: true });
       }
       return resolved;
@@ -658,7 +714,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   listModels(_host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<ModelInfo[]> {
-    return listModelsOf({ flavor: this.flavor, consumesProtocols: this.traits.consumesProtocols ?? [], withTransport: (project, profile, session, read) => this.withTransport(project, profile, session, read) }, project, profile, session);
+    return listModelsOf({ flavor: this.flavor, consumesProtocols: this.traits.consumesProtocols ?? [], modelSourceCatalogFromCli: this.traits.modelSourceCatalogFromCli, withTransport: (project, profile, session, read) => this.withTransport(project, profile, session, read) }, project, profile, session);
   }
 
   usage(_host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<NativeBackendUsage> {
@@ -689,6 +745,10 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     assertSupportedProfile(profile, this.flavor);
     const existing = session ? this.runtimes.get(session.id)?.transport : undefined;
     if (existing?.isOnline) return await read(existing);
+    await prepareSource(profile.config);
+    const source = modelSourceOf(profile.config);
+    const reason = source && resolveSource(source, profile.config).reason;
+    if (reason) throw new Error(reason);
     const transport = await startShortLivedServer(this.startAppServer, this.flavor, {
       executable: executableOf(profile, this.flavor),
       args: [...this.flavor.args(profile.config), ...(project ? codexTrustArgs(project.cwd) : []), ...extraArgs],
@@ -739,6 +799,26 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     return runtime?.status ?? { phase: 'offline' };
   }
 
+  configWait(session: Session) {
+    const runtime = this.runtimes.get(session.id);
+    if (!session.configPending && !runtime?.status.profilePending) return undefined;
+    if (this.restarting.has(session.id) || this.profileSwitchTimers.has(session.id)) {
+      return { cause: 'applying', needsTerminal: false };
+    }
+    if (!runtime) return { cause: 'next_launch', needsTerminal: false };
+    const { phase, interaction, profilePending } = runtime.status;
+    if (phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
+    if (interaction) return { cause: 'interaction', needsTerminal: false };
+    if (profilePending && session.nativeRuntime) {
+      return {
+        cause: 'profile_pending',
+        restart: { token: `${session.nativeRuntime.fingerprint}:${session.nativeRuntime.address}` },
+        needsTerminal: false,
+      };
+    }
+    return { cause: 'next_turn', needsTerminal: false };
+  }
+
   appServerRuntime(sessionId: string) {
     const runtime = this.runtimes.get(sessionId);
     const starting = this.creating.has(sessionId) || this.restarting.has(sessionId);
@@ -754,6 +834,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     clearTimeout(this.profileSwitchTimers.get(sessionId));
     this.profileSwitchTimers.delete(sessionId);
     this.profileSwitchFailures.delete(sessionId);
+    this.skippedHooks.delete(sessionId);
     const pending = this.creating.get(sessionId);
     if (pending) await pending.promise.catch(() => undefined);
     this.listeners.clear(sessionId);
@@ -768,7 +849,10 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     if (this.runtimeHooks?.runtimeHooks(this.flavor.id).length) return { state: 'skipped', reason: 'runtime_hooks' };
     if (this.flavor.unsupportedProfileSetting(profile.config)) return { state: 'skipped', reason: 'profile_unsupported' };
     const source = modelSourceOf(profile.config);
-    if (source && resolveSource(source, profile.config).reason) return { state: 'skipped', reason: 'model_source_unavailable' };
+    if (source) {
+      try { await prepareSource(profile.config); } catch { return { state: 'skipped', reason: 'model_source_unavailable' }; }
+      if (resolveSource(source, profile.config).reason) return { state: 'skipped', reason: 'model_source_unavailable' };
+    }
     // The tools are known once the thread has its server; until then the key matches no conversation.
     const key = warmKey(project, profile, this.flavor, request.model, request.approval, '?');
     return await this.warm.request({ key, ...(request.claimId ? { claimId: request.claimId } : {}), ...(request.renewOnly ? { renewOnly: true } : {}) }, ({ signal, alias, lost }) => startCodexWarm({
@@ -798,6 +882,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     this.sideChats.abort();
     for (const timer of this.profileSwitchTimers.values()) clearTimeout(timer);
     this.profileSwitchTimers.clear();
+    this.skippedHooks.clear();
     this.closeTask = (async () => {
       await this.warm.close();
       await Promise.allSettled([...this.creating.values()].map(entry => entry.promise));
@@ -821,6 +906,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     if (session.projectId !== project.id) {
       throw new AppError('NATIVE_PROJECT_CHANGED', `This session moved to a different project while ${this.label} was reconnecting. Reload the session and retry.`, 409);
     }
+    await prepareSource(profile.config).catch(() => undefined);
     const pending = this.creating.get(session.id);
     if (pending) {
       const matches = pending.projectId === project.id && pending.fingerprint === runtimeFingerprintFor(project, profile, this.flavor);
@@ -846,7 +932,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         // socket and let the verified terminal endpoint select the existing owner below.
         await current.dispose(host, { keepRunning: true });
       }
-      const runtime = new CodexSessionRuntime(host, session, project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation);
+      const runtime = new CodexSessionRuntime(host, session, project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(session.id));
       runtime.attachFeed(this.journalFeeds.feedOf(session.id));
       await runtime.start({ reconnectOnly, warm: () => this.takeWarm(host, session, project, profile) });
       this.runtimes.set(session.id, runtime);
@@ -869,7 +955,7 @@ async function renderInput(host: NativeBackendHost, input: NativeBackendSendRequ
   for (const context of input.context) lines.push(`@${context.path}${context.line ? `:${context.line}` : ''}`);
   const images: unknown[] = [];
   for (const id of input.attachmentIds) {
-    const { attachment, data } = await host.readAttachment(id);
+    const { attachment, data } = await inputAttachment(host, id);
     if (/^image\//i.test(attachment.mimeType)) images.push({ type: 'localImage', path: attachment.path });
     else lines.push(`@${await materializeAttachment(attachment, data, { durable: true })}`);
   }

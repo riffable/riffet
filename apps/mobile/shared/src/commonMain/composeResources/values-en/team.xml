@@ -3,8 +3,6 @@
     <string name="team_tab">Team</string>
     <string name="team_new_member">New member</string>
     <string name="team_waiting">Needs you</string>
-    <string name="team_pin">Pin</string>
-    <string name="team_unpin">Unpin</string>
     <string name="team_archive">Archive</string>
     <string name="team_delete">Delete</string>
     <string name="team_delete_title">Delete “%1$s”?</string>
@@ -35,4 +33,11 @@
     <string name="team_footer_web">Capabilities and the daily run limit are changed on the web</string>
     <string name="team_mention_members">Members</string>
     <string name="team_mention_agents">Agents</string>
+    <string name="team_switch_member">Switch member</string>
+    <string name="team_members">Members</string>
+    <string name="team_topics">Topics</string>
+    <string name="team_new_topic">New topic</string>
+    <string name="team_no_sessions">No conversations yet</string>
+    <string name="team_approve">Approve</string>
+    <string name="team_reject">Reject</string>
 </resources>

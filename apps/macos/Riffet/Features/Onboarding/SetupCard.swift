@@ -181,9 +181,9 @@ struct SetupCard: View {
                     HStack(spacing: Space.md) {
                         Text(reason).font(RiffetFont.caption).foregroundStyle(palette.danger).lineLimit(3).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Button("打开 server.log") { model.server.openLog() }.buttonStyle(.link)
+                        Button("打开 server.log") { model.server.openLog() }.buttonStyle(.riffetLink)
                         if model.server.appAgentStatus == .requiresApproval {
-                            Button("打开登录项设置") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(.link)
+                            Button("打开登录项设置") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(.riffetLink)
                         }
                     }
                 }

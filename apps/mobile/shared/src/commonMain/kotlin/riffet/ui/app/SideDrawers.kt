@@ -1,14 +1,28 @@
 package riffet.ui.app
 
+import riffet.ui.page.LocalPaneTopInset
+import riffet.ui.page.LocalTabletPanes
+import riffet.ui.page.coverSystemBars
+import riffet.ui.page.systemBarsPadding
+
+import riffet.ui.design.LocalRiffetWindowInfo
+import riffet.ui.design.largestSegment
+import riffet.ui.design.separatingFold
+import riffet.ui.design.trackForFolds
+import riffet.ui.theme.LocalPageActive
 import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
+import riffet.ui.design.AdaptiveDetailsWidth
+import riffet.ui.design.AdaptiveDockedSidebarMinWidth
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.riffetMaterial
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,10 +36,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -43,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -84,7 +99,7 @@ private val DrawerEaseOut = CubicBezierEasing(0.18f, 0.72f, 0.32f, 1f)
 /**
  * The workbench's two side panels: navigation on the left and session details on the right. The
  * phone page moves beside the panel; expanded and physically split windows keep their panes still.
- * Each style supplies its own sheet surface; the right sheet mirrors the left sheet's corners.
+ * Each style supplies its own sheet surface; both sheets are square and meet the page without a drawn edge.
  *
  * The drawers are the outermost of the workbench's swipe surfaces (`riffet.ui.gesture`): they get a
  * swipe only when nothing inside took it. So a rightward swipe opens the left drawer where no tab lies
@@ -169,13 +184,13 @@ internal fun SideDrawers(
         } else availableWidth
         val minContentWidth = minOf(metrics.controlHeight, availableWidth)
         val gap = metrics.drawerMinGap.coerceAtMost((edgeWidth - minContentWidth).coerceAtLeast(0.dp))
-        val desiredWidth = if (availableWidth >= TwoPaneMinWidth) maxOf(metrics.drawerWidth, (availableWidth * 0.3f).coerceAtMost(420.dp))
+        val desiredWidth = if (availableWidth >= AdaptiveDockedSidebarMinWidth) maxOf(metrics.drawerWidth, AdaptiveDetailsWidth)
             else metrics.drawerWidth
         val sheetWidth = minOf(desiredWidth, edgeWidth - gap).coerceAtLeast(0.dp)
         val safe = if (fold != null && !fold.vertical) largestSegment(fold, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
             else Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val sheetPx = with(density) { sheetWidth.toPx() }
-        val pageShift = if (availableWidth >= TwoPaneMinWidth || fold != null) 0f else sheetPx
+        val pageShift = if (availableWidth >= AdaptiveDockedSidebarMinWidth || fold != null) 0f else sheetPx
         val settlePx = with(density) { SettleVelocity.toPx() }
         val fullPx = constraints.maxWidth.toFloat()
         // Outermost of the workbench's swipe surfaces: an open drawer follows any sideways drag;
@@ -208,16 +223,22 @@ internal fun SideDrawers(
                 .swipeSurface(drawerSwipes),
         ) {
             // Page and panel share one horizontal edge at every animation frame.
+            val pageScrim = LocalRiffetSurfaces.current.scrim
             Box(Modifier.fillMaxSize().offset { IntOffset(((start.value - end.value) * pageShift).roundToInt(), 0) }
                 .then(if (panelVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
                 content()
                 if (panelVisible) {
-                    Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                        detectTapGestures {
-                            if (start.value > 0f) latestStartChange(false)
-                            if (end.value > 0f) latestEndChange(false)
+                    Box(Modifier.fillMaxSize().coverSystemBars()
+                        .drawBehind {
+                            val progress = maxOf(start.value, end.value)
+                            if (progress > 0f) drawRect(pageScrim.copy(alpha = pageScrim.alpha * 0.45f * progress))
                         }
-                    })
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                if (start.value > 0f) latestStartChange(false)
+                                if (end.value > 0f) latestEndChange(false)
+                            }
+                        })
                 }
             }
 
@@ -231,6 +252,7 @@ internal fun SideDrawers(
                             width = sheetWidth,
                             navigation = true,
                             modifier = Modifier.offset { IntOffset(((start.value - 1f) * sheetPx).roundToInt(), 0) },
+                            onDismiss = { latestStartChange(false) },
                             content = startDrawer,
                         )
                     }
@@ -240,6 +262,7 @@ internal fun SideDrawers(
                         DrawerSheet(
                             width = sheetWidth,
                             modifier = Modifier.offset { IntOffset((fullPx - end.value * sheetPx).roundToInt(), 0) },
+                            onDismiss = { latestEndChange(false) },
                             content = endDrawer,
                         )
                     }
@@ -329,56 +352,70 @@ private fun FollowFlag(progress: DrawerProgress, open: Boolean, motion: riffet.u
 }
 
 @Composable
-private fun DrawerSheet(width: Dp, modifier: Modifier, navigation: Boolean = false, content: @Composable () -> Unit) {
+internal fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: (() -> Unit)?, navigation: Boolean = false, content: @Composable () -> Unit) {
     val colors = LocalRiffetColors.current
-    val style = LocalInterfaceStyle.current
     val surface = LocalRiffetSurfaces.current
     // The navigation drawer sits at the left edge, the details at the right: each keeps clear of
     // a landscape navigation bar or cutout on its own side only.
     val safe = systemBarsPadding()
+    // Both panels print their head's paper behind the status bar, so each pads its own content from it.
+    val topInset = safe.calculateTopPadding()
     val padding = PaddingValues.Absolute(
         left = if (navigation) safe.calculateLeftPadding(LayoutDirection.Ltr) else 0.dp,
-        top = safe.calculateTopPadding(),
+        top = 0.dp,
         right = if (navigation) 0.dp else safe.calculateRightPadding(LayoutDirection.Ltr),
         bottom = safe.calculateBottomPadding(),
     )
+    val tablet = LocalTabletPanes.current != null
+    val raised = surface.dark
+    val base = if (raised) surface.groupedCard else surface.groupedPage
+    val card = if (raised) colors.bgMuted else surface.groupedCard
+    val inset: @Composable () -> Unit = {
+        riffet.ui.design.GroupedSurfaces(page = base, card = card) {
+            CompositionLocalProvider(LocalPaneTopInset provides topInset, content = content)
+        }
+    }
+    val title = if (navigation) "Riffet" else stringResource(Res.string.session_details)
+    // No close button: TalkBack closes the panel with its dismiss action, as the system back does (the page behind is hidden from it).
+    val described = Modifier.semantics {
+        paneTitle = title
+        if (onDismiss != null) dismiss { onDismiss(); true }
+    }
+    // Square, and no edge drawn between panel and page: the two meet where their colours change.
+    val shape = RectangleShape
+    // Sampling the covered transcript would bring the shapes of its rows into the floating navigation panel.
+    val paper = if (tablet && navigation && onDismiss != null) Modifier.background(base)
+        else Modifier.riffetMaterial(MaterialRole.SIDEBAR, shape, base)
     if (LocalInterfaceStyle.current.components.lists.grouped) {
-        val radius = style.groupRadius
-        val shape = if (navigation) RoundedCornerShape(topEnd = radius, bottomEnd = radius)
-            else RoundedCornerShape(topStart = radius, bottomStart = radius)
-        val title = if (navigation) "Riffet" else stringResource(Res.string.session_details)
         Box(
-            modifier.width(width).fillMaxHeight().semantics { paneTitle = title }
+            modifier.width(width).fillMaxHeight().then(described)
                 .clip(shape)
                 // Keep blank header and safe-area taps on the sheet, above the scrim.
                 // Do not consume: child actions and the ancestor's drawer drag still receive input.
                 .pointerInput(Unit) {},
         ) {
-            Box(Modifier.matchParentSize().riffetMaterial(MaterialRole.SIDEBAR, shape, surface.groupedPage))
+            Box(Modifier.matchParentSize().then(paper))
             Column(Modifier.fillMaxSize().padding(padding)) {
-                RiffetMaterialContent(baseBackground = surface.groupedPage) {
-                    Box(Modifier.fillMaxWidth().weight(1f)) { riffet.ui.design.GroupedSurfaces(content) }
+                RiffetMaterialContent(baseBackground = base) {
+                    Box(Modifier.fillMaxWidth().weight(1f)) { inset() }
                 }
             }
         }
         return
     }
     ModalDrawerSheet(
-        drawerShape = if (navigation) RoundedCornerShape(topEnd = style.metrics.groupRadius, bottomEnd = style.metrics.groupRadius)
-            else RoundedCornerShape(topStart = style.metrics.groupRadius, bottomStart = style.metrics.groupRadius),
+        drawerShape = shape,
         drawerContainerColor = Color.Transparent,
         drawerTonalElevation = 0.dp,
         drawerContentColor = colors.fg,
         windowInsets = WindowInsets(0, 0, 0, 0),
-        modifier = modifier.width(width).fillMaxHeight(),
+        modifier = modifier.width(width).fillMaxHeight().then(described),
     ) {
         Box(Modifier.fillMaxSize()) {
             // Keep the effect on an empty sibling: cards and controls draw above its output.
-            Box(Modifier.matchParentSize().riffetMaterial(MaterialRole.SIDEBAR,
-                if (navigation) RoundedCornerShape(topEnd = style.metrics.groupRadius, bottomEnd = style.metrics.groupRadius)
-                else RoundedCornerShape(topStart = style.metrics.groupRadius, bottomStart = style.metrics.groupRadius), surface.groupedPage))
-            RiffetMaterialContent(baseBackground = surface.groupedPage) {
-                Box(Modifier.fillMaxSize().padding(padding)) { riffet.ui.design.GroupedSurfaces(content) }
+            Box(Modifier.matchParentSize().then(paper))
+            RiffetMaterialContent(baseBackground = base) {
+                Box(Modifier.fillMaxSize().padding(padding)) { inset() }
             }
         }
     }

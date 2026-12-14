@@ -33,14 +33,11 @@ private struct BrowserContent: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            PanelRule()
             if let tabs = state?.tabs, tabs.count > 1 {
                 tabStrip(tabs)
-                PanelRule()
             }
             if let pending = state?.pending {
                 pendingBar(pending)
-                PanelRule()
             }
             content
         }
@@ -74,14 +71,14 @@ private struct BrowserContent: View {
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
         }
         .padding(.horizontal, Space.sm)
-        .padding(.vertical, Space.xs + 2)
+        .frame(height: InspectorMetrics.headerHeight)
     }
 
     private func navButton(_ icon: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(icon: icon).font(.riffet(size: S(12))) }
-            .buttonStyle(IconButtonStyle(size: 24))
+            .buttonStyle(IconButtonStyle())
             .disabled(!running)
-            .help(Text(label))
+            .tip(Text(label))
             .accessibilityLabel(Text(label))
     }
 
@@ -166,12 +163,12 @@ private struct BrowserTabChip: View {
             Button(action: close) { Image(icon: "xmark").font(.riffet(size: S(8), weight: .bold)) }
                 .buttonStyle(IconButtonStyle(size: 16))
                 .opacity(tab.active || hovering ? 1 : 0)
-                .help(Text("关闭标签页"))
+                .tip(Text("关闭标签页"))
                 .accessibilityLabel(Text("关闭标签页"))
                 .padding(.horizontal, Space.xxs)
         }
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(tab.active || hovering ? palette.bgHover : .clear))
         .onHover { hovering = $0 }
-        .help(Text(verbatim: tab.url))
+        .tip(Text(verbatim: tab.url))
     }
 }

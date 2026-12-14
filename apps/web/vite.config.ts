@@ -185,6 +185,25 @@ function bundledPackages(name: string): Plugin {
   };
 }
 
+/** A lazy string, never evaluated by the workbench. The sandbox cannot import application chunks. */
+function frameControls(): Plugin {
+  const entry = join(repoRoot, 'apps/web/src/plugins/isolated/controls.ts');
+  return {
+    name: 'riffet-frame-controls',
+    enforce: 'pre',
+    async load(id) {
+      if (id !== entry + '?raw') return;
+      const result = await esbuild({
+        entryPoints: [entry], absWorkingDir: repoRoot, tsconfig: join(repoRoot, 'tsconfig.json'),
+        bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2023',
+        define: { 'process.env.NODE_ENV': '"production"' }, minify: true, metafile: true,
+      });
+      for (const file of Object.keys(result.metafile.inputs)) this.addWatchFile(resolve(repoRoot, file));
+      return 'export default ' + JSON.stringify(result.outputFiles[0]!.text);
+    },
+  };
+}
+
 export default defineConfig(({ command, mode }): UserConfig => {
   const share = mode === 'share';
   return ({
@@ -193,7 +212,7 @@ export default defineConfig(({ command, mode }): UserConfig => {
   base: share ? './' : '/',
   publicDir: share ? false : publicDir,
   // Lingui compiles `.po` imports and, natively, only the modules that import its macros.
-  plugins: [react(), lingui({ macroTransform: true, configPath: fileURLToPath(new URL('./lingui.config.ts', import.meta.url)) }), tailwindcss(), bundledPackages(share ? 'share' : 'public'), ...(!share ? [serviceWorkerPrecache(), workbenchDocument()] : [])],
+  plugins: [react(), lingui({ macroTransform: true, configPath: fileURLToPath(new URL('./lingui.config.ts', import.meta.url)) }), tailwindcss(), bundledPackages(share ? 'share' : 'public'), ...(!share ? [frameControls(), serviceWorkerPrecache(), workbenchDocument()] : [])],
   // The code view's highlighting worker loads its grammars on demand, which needs module workers.
   worker: { format: 'es' },
   resolve: {

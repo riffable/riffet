@@ -1,6 +1,9 @@
 package riffet.shared
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
 
 /*
  * The Android side of [AppPreferences].
@@ -12,6 +15,11 @@ import android.content.Context
 
 private const val PREFERENCES_FILE = "riffet.preferences"
 private const val THEME_KEY = "theme-mode"
+
+/** Start Android's own file load without asking for any keys on this thread. */
+fun preloadAppPreferences(context: Context) {
+    context.getSharedPreferences(PREFERENCES_FILE, Context.MODE_PRIVATE)
+}
 
 private class AndroidAppPreferences(private val context: Context) : AppPreferences {
     private val preferences get() = context.getSharedPreferences(PREFERENCES_FILE, Context.MODE_PRIVATE)
@@ -25,6 +33,9 @@ private class AndroidAppPreferences(private val context: Context) : AppPreferenc
     override fun setThemeMode(mode: ThemeMode) {
         preferences.edit().putString(THEME_KEY, mode.name).apply()
     }
+
+    // commit waits for earlier apply calls to the same preference file.
+    override suspend fun flush(): Boolean = withContext(Dispatchers.IO) { preferences.edit().commit() }
 
     override fun string(key: String): String? = preferences.getString(key, null)
 

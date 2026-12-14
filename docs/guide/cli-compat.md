@@ -39,7 +39,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 ┌─────────────────────────────────────────────────────────────┐
 │  1. 隔离沙盒 (scripts/cli-compat/sandbox.ts)                 │
 │     独立临时二进制 + 独立 CLI Home + 独立 Riffet stateDir    │
-│     独立 tmux socket + 临时 Git 项目（绝不碰生产数据与配置）  │
+│     独立 riffet-mux socket + 临时 Git 项目（绝不碰生产数据与配置）  │
 └──────────────┬───────────────────────────┬──────────────────┘
                │ HTTP + Sync v3            │ 5 线协议 (HTTP SSE / WS)
                ▼                           ▼
@@ -88,7 +88,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 - `not-applicable`：该后端未声明依赖能力（如不支持 `supportsSteer` 或无交互式审批）；
 - `not-exercised`：该后端具备能力，但当前运行模式未覆盖（如封闭协议后端跳过离线模式、缺少旧版二进制跳过跨版本续聊）。
 
-预热返回 `preparing` 或 `ready` 都算受理，命中与冷启动的回合仍须完成。两个工具场景逐项检查 CLI 回传给 mock 的文件内容和命令输出。并发场景在首回合同步后开始计数，避免把首次绑定原生会话的 reset 算到工具执行上。运行中重启从已确认送达的回合开始，接管后须正常完成，并在时间线读到末段回答。含重启场景的套件把 stateDir 建在操作系统账号的 `~/.cache/riffet-cli-compat/` 下，即使测试把 HOME 指到临时目录，停服也会保留 tmux。默认在套件结束时删除沙箱。
+预热返回 `preparing` 或 `ready` 都算受理，命中与冷启动的回合仍须完成。两个工具场景逐项检查 CLI 回传给 mock 的文件内容和命令输出。并发场景在首回合同步后开始计数，避免把首次绑定原生会话的 reset 算到工具执行上。运行中重启从已确认送达的回合开始，接管后须正常完成，并在时间线读到末段回答。含重启场景的套件把 stateDir 建在操作系统账号的 `~/.cache/riffet-cli-compat/` 下，即使测试把 HOME 指到临时目录，停服也会保留 `riffet-mux` 宿主（终端跨服务重启存活，重启后重新接管）。默认在套件结束时删除沙箱。
 
 排队与崩溃恢复按时间线中已投递、正文精确匹配的用户行计数。Codex 的 SIGKILL 发给会话绑定的 app-server 进程组，确认退出后才放开模型流。清除上下文后，新问题只带场景标记，断言检查该问题的模型请求是否还包含旧话题。Codex 和 Antigravity 在常驻成员的主会话测试 `/new`。
 
@@ -96,23 +96,33 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 `cli-sigkill-recovery` 在流式回答期间杀掉 CLI。若投递已确认，检查后继回合只执行一次。若投递仍是 `uncertain`，检查原消息没有重发、后继消息留在队列。状态检查允许继续时，按已核对的队列确认并等待完成。仍无法安全继续时，检查服务拒绝放行，且用户可撤回排队消息。
 
+`turn-error-settles` 注入模型错误，核对同一 Run 的结算、错误文本和后续输入。Cursor 同时发送图片并记录 101×40 的报错画面。`stop-always-releases` 在已失败的回合核对停止回执，再挂起另一会话所属的 CLI，检查强制停止、队列顺序、恢复后的原生会话 ID，以及模型没有再次执行旧回合。
+
+`healthy-stop` 保持真实 CLI 可运行，分别停止流式文字、已写就绪标记的长工具调用、活动子 Agent 或后台任务期间的前台回合。结束证据取驱动具名确认或 Journal 回合结束，取消 RPC 受理单独记录。任何 `NATIVE_STOP_FORCED` 都使场景失败。默认每种状态一次；`RIFFET_TCK_STOP_SAMPLES=5` 做五次采样，逐次耗时写入报告。原生工具表提供 Task 时也验证子调用，Grok 使用录制帧中的 `generalPurpose` 类型。未提供子调用工具的状态单列。此场景和冻结 CLI 场景一起进入 `DELIVERY_SCENARIOS`。
+
+`long-paste` 在 80 和 101 列验证折行、折叠、约 32 KB 和 100 KB 的多行输入、Tab 缩进、混合字符及长文带图片。预期文本先按 HTTP 入口裁掉首尾空白，再应用后端 spec 中的 `pasteNormalization`。假 LLM 请求的 UTF-8 字节逐一比对。报告记录长度、哈希、首尾匹配、第一处差异、时间线用户行、终端草稿和受理到 `input_sent` 的耗时。
+
+`paste-boundaries` 在 Claude、Cursor 和 Antigravity 上扫描 80/101 列、24/40 行的折行、折叠和可视区边界。改投递、停止、读屏代码后，`pnpm verify` 会在本机已安装的真实 CLI 上重跑这组场景。Cursor 的 `restart-idle` 会新开同一会话的 `--resume` 进程，通过延迟 PTY 写入验证空框轮询期间没有按 Enter。
+
+`bg-send-after-prose` 在 Claude Code 的默认和全屏渲染下分别验证 173×42、80×42。沙盒关闭 `showTurnDuration`，让普通正文直接留在空输入框上方。两个后台 Agent 和两个后台命令保持运行，检查主回合已结束且任务行仍在重画。下一条消息须在受理后 10 秒内写入，期间不能提示打开终端，完成后时间线须只有一条对应用户行。全屏 173×42 还验证两种顺序。一是已有前台回合时，门控释放前不粘贴。二是在投递栅栏和粘贴之间启动终端回合，保留草稿等旧回合结束再提交。两种顺序最后各有一条模型请求和一条用户行。
+
 **场景矩阵（8 大类 + 4 条全局不变量）**：
 
 | 类别 | 场景 ID | 验证内容与关键断言 |
 |---|---|---|
 | 1. 探测与生命周期 | `probe-basic`、`probe-timeout-recovery`、`prewarm-hit-miss` | `--version` 与目录可用；忽略 `SIGTERM` 的假启动器在时限内回收子进程组并重试一次；预热命中与参数变更冷启动 |
-| 2. 基础与富对话 | `basic-turn`、`multi-turn`、`multiline-boundary`、`image-attachment`、`rich-stream` | `commandId` 认领、用户消息精确一次、含 `───` 横线多行粘贴不误判边界、假 LLM 审计图片以真实 image block 发出、草稿转正不重复、宽表格与 thinking/narration 分流 |
+| 2. 基础与富对话 | `basic-turn`、`multi-turn`、`multiline-boundary`、`long-paste`、`paste-boundaries`、`image-attachment`、`rich-stream` | `commandId` 认领、用户消息精确一次、含 `───` 横线多行粘贴不误判边界、长输入完整送达、假 LLM 审计图片以真实 image block 发出、草稿转正不重复、宽表格与 thinking/narration 分流 |
 | 3. 工具与审批闭环 | `tool-read-bash`、`tool-parallel-ooo`、`tool-malformed-recovery`、`approval-deny`、`approval-allow`、`approval-cancel`、`question-answer`、`mode-switch` | 实时输出与 `runId` 一致；后发先至多工具不误触发 lane rebuild；畸形工具参数可恢复；**磁盘真实校验**（拒绝与审批中取消均不创建文件，允许后文件落盘）；提问选项与自由文本回传模型 |
-| 4. Steer、排队与打断 | `steer-valid`、`steer-stale`、`busy-queue`、`interrupt-before-first-token`、`interrupt-mid-stream`、`interrupt-during-tool`、`interrupt-and-send` | Barrier 精确卡点；排队消息准确派发一次；首字前打断不留孤立占位回复；停止实际发出控制键/RPC 且后续可续聊；区分 `supportsTargetedStop` 真/假契约 |
-| 5. Subagent 与后台任务 | `subagent-sync`、`subagent-bg-unblocked`、`bg-stop-single-and-multi`、`bg-shell-stop` | 子车道独立可读且测速不串算；后台运行期间主会话回 `idle` 且前台发送立即派发；同时覆盖 **1 个 vs 2 个并行后台任务** 的停止路径 |
-| 6. 斜杠、压缩与动态配置 | `slash-compact`、`slash-clear`、`configure-idle`、`configure-while-bg` | `/compact` 保留指令、`/clear` 后请求审计无旧话题；后台运行时切配置触发 `configPending` 与 `runtimeControl` 并可应用 |
+| 4. Steer、排队与打断 | `steer-valid`、`steer-stale`、`busy-queue`、`shared-root-no-takeover`、`interrupt-before-first-token`、`interrupt-mid-stream`、`interrupt-during-tool`、`interrupt-and-send` | Barrier 精确卡点；排队消息准确派发一次；Antigravity 一个会话回合进行中时，同一数据根上启动的第二个会话不接管它（不出现 `Resuming N conversation(s) interrupted by server restart`，原回合正常结束）；首字前打断不留孤立占位回复；停止实际发出控制键/RPC 且后续可续聊；区分 `supportsTargetedStop` 真/假契约 |
+| 5. Subagent 与后台任务 | `subagent-sync`、`subagent-bg-unblocked`、`bg-send-after-prose`、`bg-stop-single-and-multi`、`bg-shell-stop` | 子车道独立可读且测速不串算；后台运行期间主会话回 `idle` 且前台发送立即派发；同时覆盖 **1 个 vs 2 个并行后台任务** 的停止路径 |
+| 6. 斜杠、压缩与动态配置 | `slash-compact`、`slash-clear`、`configure-idle`、`configure-while-bg` | `/compact` 保留指令。普通会话的 `/clear` 或常驻成员主会话的 `/new` 隔离旧话题。后台运行时切配置触发 `configPending` 与 `runtimeControl` 并可应用。 |
 | 7. 重启、故障与跨版本 | `restart-idle`、`restart-mid-turn`、`cli-sigkill-recovery`、`stream-disconnect`、`http-error-recovery`、`cross-version-resume` | 持久目录停服保留终端并接管；运行中重启不丢结局且 Sync v3 `seq`/`generation` 不变；真 TCP 断流后草稿保留/转正；**旧版建会话 → 新版续聊** 保留 `nativeSessionId` 与历史条目 ID |
 | 8. 扩展、MCP 与辅助对话 | `skills-discovery`、`mcp-tools-audit`、`side-chat` | 项目技能同时出现在扩展页与斜杠菜单。Claude 项目夹具放在 `.claude/skills`，Pi 菜单项为 command 类型的 `skill:compat-skill`；假 LLM 审计 MCP 工具挂载与裁剪；`streamDiscussion` 流式问答与取消 |
 
 **全局自动不变量（每个执行到的场景自动校验）**：
 
 1. Sync v3 主车道与子车道 `seq` 严格连续唯一、每轮最终答案到达实时流；
-2. 结束后无孤儿 CLI 进程、无残留隔离 `tmux` socket。Codex app-server 以独立进程组运行（为了在服务重启后存活），tmux 结束不到它，清理时结束命令行里出现沙盒路径的所有进程组，再删除沙盒目录；
+2. 结束后无孤儿 CLI 进程、无残留隔离 `riffet-mux` socket 或宿主。Codex app-server 以独立进程组运行（为了在服务重启后存活），`riffet-mux` 的终止只覆盖终端进程组、结束不到它，清理时结束命令行里出现沙盒路径的所有进程组，再删除沙盒目录；
 3. 沙盒守卫拒绝任何指向 `~/.local/share/riffet` 的读写；
 4. 记录当次运行观察到的协议/事件词汇表，供漂移检查使用。
 
@@ -122,7 +132,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 |---|---|---|
 | **A 档（全量假 LLM）** | Claude Code、Codex、TRAE CLI（macOS）、Pi、DSH、Antigravity、Droid（BYOK）、标准协议仓外插件 | 100% 离线假 LLM 跑全套适用场景与跨版本续聊；不做真实网关抽检（§6 2026-12-03） |
 | **B 档（混合模式）** | 当前无内置后端 | 本地验证探测与握手，真实回合需账号抽检 |
-| **C 档（存储 + 预加载 + 最小抽检）** | Cursor Agent（迁往 A 档，见 §5.5） | 离线校验启动参数、预加载与 SQLite 读写，升级时配合 `--live` 跑最小真实账号抽检 |
+| **C 档（私有协议）** | Cursor Agent（假后端已可跑全部场景，A 档待失败项清零，见 §5.5） | `pnpm cli:compat run cursor` 默认连 MockLlmHub 的 Cursor 协议模块离线运行；`--live` 仍跑真实账号 |
 
 仓外插件无需在主仓注册任何代码：运行 `pnpm cli:compat run <plugin.agentId> --plugin-dir <插件目录>` 即可复用同一套 `MockLlmHub` 与 TCK 场景集。
 
@@ -135,7 +145,7 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 ### 3.5 兼容凭据与运行时安全降级
 
-1. **兼容清单（`apps/server/src/backends/compat-manifest.json`）**：`--write-manifest` 只更新本次实际执行的场景，失败写入 `fail` 和简短原因。跳过或未选中的场景保留上次证据，可能来自旧版 CLI。至少执行一项、本次执行项全部通过且无残留 tmux 时，才前移 `testedThrough`。`pnpm cli:compat check-manifest` 校验源码中的 `cliVersions.testedThrough` 与清单版本严格一致且不含 `fail` 项。
+1. **兼容清单（`apps/server/src/backends/compat-manifest.json`）**：`--write-manifest` 只更新本次实际执行的场景，失败写入 `fail` 和简短原因。跳过或未选中的场景保留上次证据，可能来自旧版 CLI。至少执行一项、本次执行项全部通过且无残留 `riffet-mux` 宿主时，才前移 `testedThrough`。`pnpm cli:compat check-manifest` 校验源码中的 `cliVersions.testedThrough` 与清单版本严格一致且不含 `fail` 项。
 2. **能力分级门控（`packages/plugin-api/src/kit/cli-version.ts#cliCapabilityMode`）**：
    - `blocked`：低于 `minimum`，按适配器规则拒绝启动；
    - `full`：处于 `[minimum, testedThrough]` 区间，启用全部能力；
@@ -173,7 +183,7 @@ pnpm cli:compat run claude --bin /tmp/claude-new --prev-bin /usr/local/bin/claud
 pnpm cli:compat run <backend> --write-manifest              # 将本次实测结果写回 compat-manifest.json
 ```
 
-在 macOS 上运行 `pnpm cli:compat run traex`。TCK 在临时 `$TRAE_HOME/traecli.toml` 配置 Responses provider，服务地址指向本次运行的 `127.0.0.1` 端口。CLI 的配置、会话、WS 令牌和 tmux socket 都存放在本次运行目录。TCK 关闭服务器的全机 tmux 扫描，结束时按本次运行的 socket 和令牌目录回收进程。探测、主进程、TUI 和工具子进程受同一份 Seatbelt 策略约束，出站 IP 仅限本机。当前其他系统缺少对应的进程隔离实现，启动时会报错。生产 profile 仍由 TRAE 自己管理认证和模型源。
+在 macOS 上运行 `pnpm cli:compat run traex`。TCK 在临时 `$TRAE_HOME/traecli.toml` 配置 Responses provider，服务地址指向本次运行的 `127.0.0.1` 端口。CLI 的配置、会话、WS 令牌和 `riffet-mux` socket 都存放在本次运行目录。TCK 关闭服务器的全机终端宿主扫描，结束时按本次运行的 socket 和令牌目录回收进程。探测、主进程、TUI 和工具子进程受同一份 Seatbelt 策略约束，出站 IP 仅限本机。当前其他系统缺少对应的进程隔离实现，启动时会报错。生产 profile 仍由 TRAE 自己管理认证和模型源。
 
 0.217.0 在这份自定义 provider 配置下的原生 `model/list` 返回空列表。测试按配置中的模型 ID 发起回合，配置切换用原生权限档位。模型请求声明 `parallel_tool_calls: false` 时，`tool-parallel-ooo` 记为 `not-applicable`，其他工具场景按次发出 `Read`、`Bash` 或 `Agent` 调用。审批覆盖 `read-only` 下的 Bash 提权与允许、拒绝、取消；普通工具回合使用 `danger-full-access`，CLI 外层的 Seatbelt 始终生效。跨版本续聊另需传入 `--prev-bin <旧版 traex>`，两个版本各有独立启动器，共用同一份沙盒会话数据。
 
@@ -194,7 +204,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | P1 | 发现与定时验证 | `upstream`、`fetch`、`record`、`weekly` 与 CI 工作流已落地；定时触发等 Linux 首跑 |
 | P2 | 统一的版本档位与 L2 降级 | Claude、Antigravity 已落地；Cursor 推迟到 P4 |
 | P3 | 运行时兼容信号 | 已落地（`riffet doctor`） |
-| P4 | Cursor 离线假后端 | 待做 |
+| P4 | Cursor 离线假后端 | C1–C3 已落地；两种钩子变体各跑 40 个场景，失败项见 §5.5 |
 
 ### 5.1 P0：版本声明与清单一致
 
@@ -208,7 +218,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 - `.github/workflows/cli-compat.yml` 先只手动触发（可指定一个后端与版本，不指定时取全部上游领先的后端）；在 Linux runner 上跑通一次并量出耗时后，再加每天的定时触发。
   - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端（npm 与公开清单渠道；Droid、Cursor 没有可安装的发布）。
   - `verify`（矩阵）：`cli:compat fetch <后端> <版本> --into <目录>` 装候选版本（npm 不跑安装脚本；TRAE CLI 与 Antigravity 只发布最新版，按清单里的摘要校验），再运行 `cli:compat run <后端> --bin <候选> --out <报告> --export-drift <目录>`，上传报告。这个 job 执行第三方二进制，只有 `contents: read`，不读取任何 secret。TRAE CLI 依赖 Seatbelt，在 macOS runner 上运行，其余在 Linux 上运行。
-  - `report`：不执行候选版本，只读报告。`cli:compat record <报告> --summary <文件>` 把通过的运行合入清单并前移版本声明；有失败场景或泄漏 tmux 的运行不合入，按「后端 + 版本」打开或追加一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定、脱敏后的说明与词表差异。有合入时推一个分支并开 PR，正文列出各版本的判定与词表差异，由人审核合入；词表有新增但场景全部通过的，也走 PR，在审核时判断。这个 job 要推分支，所以有 `contents: write`，另有 `issues: write` 与 `pull-requests: write`。用 `GITHUB_TOKEN` 开的 PR 不会触发其他工作流，合入前要手动跑一次 CI；仓库设置里要允许 Actions 创建 PR。
+  - `report`：不执行候选版本，只读报告。`cli:compat record <报告> --summary <文件>` 把通过的运行合入清单并前移版本声明；有失败场景或泄漏 `riffet-mux` 宿主的运行不合入，按「后端 + 版本」打开或追加一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定、脱敏后的说明与词表差异。有合入时推一个分支并开 PR，正文列出各版本的判定与词表差异，由人审核合入；词表有新增但场景全部通过的，也走 PR，在审核时判断。这个 job 要推分支，所以有 `contents: write`，另有 `issues: write` 与 `pull-requests: write`。用 `GITHUB_TOKEN` 开的 PR 不会触发其他工作流，合入前要手动跑一次 CI；仓库设置里要允许 Actions 创建 PR。
 - 发版前（[RELEASE.md](../RELEASE.md)），`upstream` 领先且未验证的后端给出警告，不阻断。
 - `pnpm cli:compat weekly [--run] [--state-dir <目录>]` 覆盖 CI 做不到的部分：列出本机已安装且高于 `testedThrough` 的版本，`--run` 时对 A 档后端跑 TCK（每个后端要几分钟）；汇总本机兼容信号（§5.4）。只保留最新一份报告，写在数据目录下 diagnostics 目录的 cli-compat-weekly 子目录，不进仓库，也不改清单：通过的版本在仓库里用 `record <报告>` 记录。退出码同 `upstream`，另在有 TCK 失败时返回 `1`。Cursor 的录制刷新等 P4（§5.5）。
 
@@ -223,7 +233,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | Claude Code | 读屏流式草稿 | 本进程第一次报告漂移后不再读屏起草，回答按块从转录到达（`transcript-source.ts#stopLive`） | 已落地 |
 | Antigravity | 给成员独立配置目录复制引导完成记录 | 不复制，agy 显示自己的引导页，队列报告待操作（`config.ts#ONBOARDING_CACHE_RANGE`） | 已落地 |
 | Antigravity | 读屏判断输入框为空 | 发送前置条件（[DELIVERY.md](../DELIVERY.md) S2），不降级 | — |
-| Cursor | 输入框写坏后清空重写（`input-delivery.ts`）、读屏答复对话框（`turnControls`） | 不清空重写，交给回执阶段；对话框报告 `attention` | 推迟到 P4：没有离线 TCK 验证，不改 |
+| Cursor | 输入框写坏后清空重写（`input-delivery.ts`）、读屏答复对话框（`turnControls`） | 不清空重写，交给回执阶段；对话框报告 `attention` | 可用 `pnpm cli:compat run cursor` 验证；是否改动待 §5.5 的失败项清零 |
 | Codex、TRAE CLI、Pi、DSH、Droid | 无，走协议 | 只显示未验证；引导仍按协议握手与 `minimum` 门控 | — |
 
 - 新增的读屏推断或多步按键要按版本档位写明降级去向（`apps/server/src/backends/AGENTS.md`）。
@@ -235,7 +245,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | `untested-version` | 可用性探测读到高于 `testedThrough` 的版本（`backends/catalog.ts`），每个版本每个进程一次 |
 | `screen-drift` | Claude 读屏草稿与转录不一致 |
 | `conservative-hold` | §5.3 的降级把一次操作交给终端 |
-| `delivery-uncertain` | 投递进入 `uncertain`（`store/runs.ts#transitionNativeRun`），每条消息只在进入时记一次 |
+| `delivery-uncertain` | 投递进入 `uncertain`（`store/runs.ts#applyRunEvent`），每条消息只在进入时记一次 |
 
 - 每条信号只记 `(日期, backendId, cliVersion, kind)` 的次数与最后时间，不含正文。实现在 `apps/server/src/compat-signals.ts`：内存计数，延迟写入数据目录下 diagnostics 目录的 compat-signals.json（与崩溃诊断同处），保留天数、条数和写入间隔放在 `SERVER_BUDGET`。数据丢失不影响任何功能。
 - 插件后端不经新接口上报：`untested-version` 与 `delivery-uncertain` 在宿主的探测和投递状态里已经记到；插件自己的读屏漂移暂不计。
@@ -247,14 +257,30 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 
 Cursor 的后端协议是 Connect + protobuf（`/agent.v1.AgentService/Run`；开启 `network.useHttp1ForAgent` 后为 `RunSSE` 加 `/aiserver.v1.BidiService/BidiAppend`），CLI 的 `--endpoint` 与 `--agent-endpoint` 可以指向本地服务，`backend/api-cache.ts`、`native/model-tap.ts` 已是这种前置服务。在 `mock-llm/protocols/` 增加 Cursor 协议模块，共用剧本、栅栏与 TCK；未知 RPC 或字段返回 Connect `unimplemented`，作用同 417。
 
-| 步骤 | 内容 | 完成条件 |
+| 步骤 | 内容 | 状态 |
 |---|---|---|
-| C1 前置验证 | 真实 cursor-agent 指向本地端点并使用假 key，不登录启动，抓取启动阶段的 RPC 清单 | 确认能否离线启动，以及需要应答的 RPC |
-| C2 文本场景 | 启动、对话、多行、思考、打断、重启接管、排队 | 这些场景以 mock 模式通过，Cursor 升到 B 档 |
-| C3 工具场景 | 经本地录制代理录一轮含工具、审批、提问、子代理的真实流，解出字段并写入剧本 | 适用场景全部以 mock 模式通过，Cursor 升到 A 档 |
+| C1 前置验证 | 真实 cursor-agent 指向本地端点并使用假 key，不登录启动 | 已完成 |
+| C2 文本场景 | 启动、对话、多行、思考、打断、重启接管、排队 | 已落地 |
+| C3 工具场景 | 读、写、改、Shell、AskQuestion、Task（子代理）、读图、后台 Shell 与后台子代理（含 CLI 自起的完成回合） | 已落地；MCP、HTTP/2 `Run` 未建模 |
+
+运行方式：
+
+```bash
+pnpm cli:compat run cursor --hooks server    # 默认：像官方服务器那样要求 CLI 执行 beforeSubmitPrompt / afterAgentResponse / stop 钩子
+pnpm cli:compat run cursor --hooks none      # 像网关那样从不请求钩子，回合结束只能靠聊天库与实时抓取
+pnpm cli:compat run cursor --live            # 真实账号，沿用原行为
+```
+
+- Riffet 自己拉起 CLI（`riffet-mux` 宿主、TUI），profile 带 `apiEndpoint`、`agentEndpoint`、`apiKey`，所以 `backend/api-cache.ts` 的前置服务照常插在 CLI 与 hub 之间。CLI 经沙箱内的启动脚本运行：空 HOME、`SHELL=/bin/sh`（否则登录 shell 快照在首次执行前要 7–10 s），并追加一个拒绝非回环连接的预加载，追加在 `NODE_OPTIONS` 末尾，不影响 Riffet 的实时抓取预加载。
+- 钩子请求来自 CLI 随附的 schema：`ExecServerMessage.execute_hook_args`（27）里的 `ExecuteHookRequest`。顺序（提示钩子在首次模型调用前、回复钩子在每段文本后、stop 在回合结束后）是假设，没有官方服务器的录制可对照；用户停止时 mock 不发 stop。
+- 离线模式无法表达的场景在适配器的 `mockNotApplicable` 里写明原因，报告为 `not-applicable`：Cursor 目前没有；`cross-version-resume` 需要 `--prev-bin`。
+- 后台任务：`Shell` 带 `block_until_ms: 0` 时 mock 发 `is_background` 的 `ShellArgs`，CLI 回 `ShellStream.backgrounded`（shell id、pid），日志写在 terminals 目录；`Task` 带 `run_in_background` 时 `SubagentArgs.run_in_background` 置位，CLI 立即回 `SubagentSuccess` 并另起子运行。任务结束后 CLI 自己开一个以 `background_task_completion_action` 为动作的运行，mock 把它存成 `<system_notification>` 消息并按剧本回答（`TCK_BG_TASK_REPORTED`）。后台 Shell 和后台子代理都是带 `stop` 的车道活动，`bg-shell-stop`、`bg-stop-single-and-multi` 在离线下走 CLI 自己的任务列表（空输入框时 ↓、Enter，选中行按 `k`），完成回合报告 `aborted`；`completionStartsTurn: true` 让 `subagent-bg-unblocked` 在放行子代理后检查完成回合被记为任务通知、会话回到 idle、下一条消息照常派发。完成通知的文本是对转录读取器所解析格式的重建，没有官方服务器的录制可对照。
+- `record` 只合入没有失败场景的报告。Cursor 的报告带 `notes: Offline mock hub …, hooks=<变体>`，两个变体都通过后各记一次。
 
 - 仓库公开：夹具只存字段结构与合成值，不存真实响应；账号信息类 RPC（如 GetMe）一律合成。
 - 录制需要真实账号，由账号持有人发起。之后的版本升级只在出现未知字段时补录。
+
+`zero-output-disconnect` 用 137 行合成输入，在 100/80 列各跑首条和热会话，假模型在首个内容块前直接断开 TCP。场景要求请求发出后 15 秒内失败、回到 idle、清空草稿、下一条完成，并核对旧请求未重发。Cursor 的帧观测写在隔离目录，可用 `pnpm record cursor frames <名称> --from <观测.json>` 脱敏录入。2026-12-09 的 Cursor 实测仍在自动重连，恢复草稿分支缺少真实协议复现，场景当前失败，因此没有接入 `pnpm verify` 的投递场景集，只能按名称单独运行；不要据合成核心用例把它记为通过。
 
 ## 6. 决定记录
 
@@ -268,3 +294,4 @@ Cursor 的后端协议是 Connect + protobuf（`/agent.v1.AgentService/Run`；�
 | 2026-12-03 | 推翻上一条中关于 Cursor 的部分：为 Cursor 做离线假 Connect 后端（§5.5） | CLI 端点可配置，仓库里已有本地前置服务与 Run 流的编解码；只靠真实账号抽检时 Cursor 只有 5 个场景有证据，风险高于维护假后端的成本 |
 | 2026-12-03 | A 档后端不做真实网关抽检，以 MockLlmHub 结果为准 | 真实网关需要凭据与额度，且结果不可复现；协议形态的变化已由 417 严格错配与词汇表漂移检测覆盖 |
 | 2026-12-03 | 新版的发现与验证由 CI 定时执行，失败开 issue、通过开 PR；修复由人或团队成员在 issue 出现后处理 | 确定性的部分不需要模型；成员只在有失败时被唤醒，避免定时空转 |
+| 2026-12-05 | Cursor 的 TCK 默认走假后端，两种钩子变体（`server`、`none`）各跑一遍 | 官方服务器会要求 CLI 执行 stop 等钩子，网关不会；Riffet 两种环境都要工作，只测一种会漏掉另一种的回合结束判定 |

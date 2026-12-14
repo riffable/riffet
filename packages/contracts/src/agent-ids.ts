@@ -41,14 +41,19 @@ export function isAgentOfPlugin(pluginId: string, id: unknown): id is PluginAgen
   return isPluginAgentId(id) && (id === pluginId || id.startsWith(`${pluginId}.`));
 }
 
-/** Plugin Agents sort after the built-in ones and keep their registration order among themselves (`Array.sort` is stable). */
+/** Plugin Agents Riffet ships that sit right after a built-in one: Grok Build is what Cursor's CLI became. */
+const PLACED_PLUGIN_AGENTS: ReadonlyMap<string, BuiltinBackendId> = new Map([['riffet.grok', 'cursor']]);
+
+/** Other plugin Agents sort after the built-in ones and keep their registration order among themselves (`Array.sort` is stable). */
 function agentRank(id: string): number {
-  const index = (NATIVE_BACKEND_IDS as readonly string[]).indexOf(id);
   if (id === 'chat') return Number.MAX_SAFE_INTEGER;
-  return index < 0 ? NATIVE_BACKEND_IDS.length : index;
+  const after = PLACED_PLUGIN_AGENTS.get(id);
+  const index = (NATIVE_BACKEND_IDS as readonly string[]).indexOf(after ?? id);
+  if (index < 0) return NATIVE_BACKEND_IDS.length;
+  return after ? index + 0.5 : index;
 }
 
-/** The canonical Agent order: built-in ids as in {@link NATIVE_BACKEND_IDS}, then plugin Agents, then quick chat. */
+/** The canonical Agent order: built-in ids as in {@link NATIVE_BACKEND_IDS} (with the placed plugin Agents), then other plugin Agents, then quick chat. */
 export function compareAgentOrder(a: string, b: string): number {
   return agentRank(a) - agentRank(b);
 }

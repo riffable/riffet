@@ -10,7 +10,9 @@ export interface StoredTask {
   /** Real paths of the project root and of the working directory at start. */
   root: string;
   cwd: string;
-  plan: { file: string; args: string[]; lock?: string; artifacts?: string[] };
+  plan: { file: string; args: string[]; lock?: string; completion?: 'tree'; artifacts?: string[] };
+  /** A gated launch interrupted here has not been authorised to execute. */
+  preparing?: boolean;
   process?: ProcessIdentity;
   /** The mtime of each registered artifact by id: a later build replaces the file, and then the record no longer describes it. */
   stamps?: Record<string, number>;

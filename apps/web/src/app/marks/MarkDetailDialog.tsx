@@ -14,7 +14,7 @@ import { Badge, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { api } from '@/lib/api';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { copyWithToast } from '@/lib/files';
 import { cn, formatDateTime } from '@/lib/utils';
 import { ImageViewer } from '../session/ImageViewer';
@@ -89,7 +89,7 @@ export function MarkDetailDialog({
                 <span>{projectName}</span>
                 {mark.backendId && (
                   <span className="inline-flex items-center gap-1">
-                    <AgentLogo backend={mark.backendId} size={13} style={agentMarkStyle(mark.backendId)} />
+                    <AgentLogo backend={mark.backendId} size={13} />
                     <span>{labelOf(mark.backendId)}</span>
                   </span>
                 )}
@@ -150,7 +150,7 @@ export function MarkDetailDialog({
                     <button
                       type="button"
                       aria-label={t`查看大图`}
-                      className="block w-fit max-w-full cursor-zoom-in overflow-hidden rounded-xl border border-line bg-subtle"
+                      className="block w-fit max-w-full cursor-zoom-in overflow-hidden rounded-container border border-line bg-subtle"
                     >
                       <img
                         src={`${API.marks}/${encodeURIComponent(mark.id)}/asset`}
@@ -168,7 +168,7 @@ export function MarkDetailDialog({
               )}
 
               {mark.kind === 'file' && (
-                <div className="flex min-w-0 items-center gap-3 rounded-xl bg-subtle px-4 py-3">
+                <div className="flex min-w-0 items-center gap-3 rounded-card bg-subtle px-4 py-3">
                   <IconFileText className="size-4 shrink-0 text-fg-3" />
                   <div className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate font-mono text-sm font-medium text-fg">{mark.asset?.name}</span>

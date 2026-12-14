@@ -4,7 +4,6 @@ import { boundedCache } from '@/lib/bounded-cache';
 import { useTheme } from '@/lib/theme';
 import { newId } from '@/lib/utils';
 import { fitWidth, ImageViewer, type PixelSize } from './ImageViewer';
-import { useTranscriptResources } from './transcriptResources';
 import { PrintImage, PrintRenderingContext } from './printRendering';
 import { registerBounded } from '@/lib/cache-registry';
 
@@ -105,18 +104,16 @@ function acquireRenderSlot(onGrant: (release: () => void) => void): () => void {
 }
 
 /** Render in an opaque frame, then keep only an inert SVG image and the existing image viewer. */
-export default function MermaidDiagram({ code, fallback, language = 'mermaid' }: { code: string; fallback: ReactNode; language?: string }) {
+export default function MermaidDiagram({ code, fallback, language, page }: { code: string; fallback: ReactNode; language: string; page: string }) {
   const { t } = useLingui();
   const printing = useContext(PrintRenderingContext);
   const { resolved, themeId, revision } = useTheme();
-  const resources = useTranscriptResources();
-  const page = resources ? resources.diagramPages[language] : language === 'mermaid' ? '/mermaid' : `/diagram?engine=${encodeURIComponent(language)}`;
   const root = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [request, setRequest] = useState<Request>();
   const [result, setResult] = useState<Result>();
-  const key = useMemo(() => JSON.stringify([code, language, resolved, themeId, revision]), [code, language, resolved, themeId, revision]);
-  const sizeKey = useMemo(() => JSON.stringify([code, language]), [code, language]);
+  const key = useMemo(() => JSON.stringify([page, code, language, resolved, themeId, revision]), [page, code, language, resolved, themeId, revision]);
+  const sizeKey = useMemo(() => JSON.stringify([page, code, language]), [page, code, language]);
   const cachedEntry = useMemo(() => imageCache.get(key), [key]);
   const cached = cachedEntry?.blob;
   // A new source may already be cached and never produce another result for this instance.
@@ -163,7 +160,7 @@ export default function MermaidDiagram({ code, fallback, language = 'mermaid' }:
     if (!request) return;
     let settled = false;
     const failed = () => { settled = true; setResult({ key: request.key }); };
-    const timer = window.setTimeout(failed, language === 'mermaid' ? 12_000 : 30_000);
+    const timer = window.setTimeout(failed, page === '/mermaid' ? 12_000 : 30_000);
     const receive = (event: MessageEvent) => {
       if (settled || event.source !== frame.current?.contentWindow) return;
       const value: unknown = event.data;

@@ -6,6 +6,6 @@ const CodeStudio = lazy(() => import('./CodeStudio'));
 
 export default defineWebPlugin({
   views: { 'riffet.code-studio/code-studio': CodeStudio },
-  icons: { 'riffet.code-studio/code-studio': 'file-code' },
+  icons: { 'riffet.code-studio/code-studio': 'compass' },
   access: { requests: ['/api/projects/*/files', '/api/projects/*/file', '/api/projects/*/find', '/api/projects/*/search', '/api/projects/*/code/', '/api/projects/*/git/'] },
 });

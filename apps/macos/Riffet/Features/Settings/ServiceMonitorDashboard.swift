@@ -35,6 +35,7 @@ struct ServiceMonitorDashboard: View {
                     Text(error)
                 } actions: {
                     Button("重试") { Task { await load() } }
+                        .buttonStyle(SolidButtonStyle(kind: .primary))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -49,15 +50,16 @@ struct ServiceMonitorDashboard: View {
                 try? await Task.sleep(for: Self.interval)
             }
         }
-        .confirmationDialog("结束这个进程？", isPresented: Binding(get: { pendingStop != nil }, set: { if !$0 { pendingStop = nil } }), titleVisibility: .visible, presenting: pendingStop) { process in
-            Button("结束进程", role: .destructive) {
-                pendingStop = nil
-                Task { await terminate(process.pid) }
+        .confirmSheet(
+            item: $pendingStop,
+            title: { _ in Text("结束这个进程？") },
+            message: { process in Text("\(process.name)（PID \(String(process.pid))）正在执行的工作会中断。") },
+            action: { process in
+                SheetAction("结束进程", kind: .danger) {
+                    if let instance = process.instance { Task { await terminate(process.pid, instance: instance) } }
+                }
             }
-            Button("取消", role: .cancel) { pendingStop = nil }
-        } message: { process in
-            Text("\(process.name)（PID \(String(process.pid))）正在执行的工作会中断。")
-        }
+        )
     }
 
     private func form(_ snapshot: ServiceMonitorSnapshot) -> some View {
@@ -299,12 +301,12 @@ struct ServiceMonitorDashboard: View {
         }
     }
 
-    private func terminate(_ pid: Int32) async {
+    private func terminate(_ pid: Int32, instance: String) async {
         guard let api = model.workbench?.host.api else { return }
         stopping = pid
         actionError = nil
         do {
-            try await api.terminateServiceProcess(pid: pid)
+            try await api.terminateServiceProcess(pid: pid, instance: instance)
         } catch {
             actionError = error.riffetMessage
         }
@@ -326,11 +328,11 @@ struct ServiceReclaimSection: View {
         let idle = workbench.settings?.idleReclaimMinutes?.intValue ?? Int(BudgetsKt.AGENT_PROCESS_BUDGET_IDLE_MINUTES)
         let memoryMb = workbench.settings?.maxAgentMemoryMb?.intValue ?? Int(BudgetsKt.AGENT_PROCESS_BUDGET_MEMORY_BYTES / (1024 * 1024))
         SettingsBlock("资源回收", scope: .server, detail: "停止后发消息即可恢复；CLI 后台任务会结束。") {
-            Picker("空闲后停止 CLI", selection: binding(current: idle) { SettingsPatch.make(idleReclaimMinutes: $0) }) {
+            FormPicker("空闲后停止 CLI", selection: binding(current: idle) { SettingsPatch.make(idleReclaimMinutes: $0) }) {
                 ForEach(presetsWithCurrent(idleReclaimPresets, idle), id: \.self) { Text(idleReclaimLabel($0)).tag($0) }
             }
             .disabled(busy)
-            Picker("CLI 内存上限", selection: binding(current: memoryMb) { SettingsPatch.make(maxAgentMemoryMb: $0) }) {
+            FormPicker("CLI 内存上限", selection: binding(current: memoryMb) { SettingsPatch.make(maxAgentMemoryMb: $0) }) {
                 ForEach(presetsWithCurrent(agentMemoryPresets, memoryMb), id: \.self) { Text(agentMemoryLabel($0)).tag($0) }
             }
             .disabled(busy)
@@ -358,10 +360,10 @@ struct ServiceReclaimSection: View {
 /// Whether the pane is on screen, read before each poll: the settings window can keep this view,
 /// hidden or in a closed window, after the reader has moved on.
 private final class PaneVisibility {
-    weak var view: NSView?
+    let slot = ViewSlot()
 
     @MainActor var onScreen: Bool {
-        guard let view, let window = view.window else { return false }
+        guard let view = slot.view, let window = view.window else { return false }
         return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible) && !view.isHiddenOrHasHiddenAncestor
     }
 }
@@ -371,11 +373,11 @@ private struct PaneVisibilityProbe: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        visibility.view = view
+        visibility.slot.attach(view)
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { visibility.view = view }
+    func updateNSView(_ view: NSView, context: Context) { visibility.slot.attach(view) }
 }
 
 /// One process in the tree. Compared by what it shows: the raw numbers move on every poll, the
@@ -407,7 +409,7 @@ private struct MonitorProcessRow: View, Equatable {
             && (a.process.cpuPercent >= 80) == (b.process.cpuPercent >= 80)
             && a.process.pid == b.process.pid && a.process.name == b.process.name && a.process.kind == b.process.kind
             && a.process.backendId == b.process.backendId && a.process.sessionTitle == b.process.sessionTitle
-            && a.process.command == b.process.command && a.process.canTerminate == b.process.canTerminate
+            && a.process.command == b.process.command && a.process.canTerminate == b.process.canTerminate && a.process.instance == b.process.instance
     }
 
     var body: some View {
@@ -458,7 +460,7 @@ private struct MonitorProcessRow: View, Equatable {
             .padding(.leading, CGFloat(depth) * 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .help(process.command)
+            .tip(process.command)
             VStack(alignment: .trailing, spacing: 3) {
                 Text(cpu)
                     .font(.riffet(size: S(11)))
@@ -473,8 +475,8 @@ private struct MonitorProcessRow: View, Equatable {
             Text(uptime)
                 .frame(width: 64, alignment: .trailing)
             MonitorStopButton(process: process, stopping: stopping, onStop: onStop)
-                .opacity(process.canTerminate ? 1 : 0)
-                .allowsHitTesting(process.canTerminate)
+                .opacity(process.canTerminate && process.instance != nil ? 1 : 0)
+                .allowsHitTesting(process.canTerminate && process.instance != nil)
         }
         .font(.riffet(size: S(11)))
         .foregroundStyle(palette.fg2)
@@ -484,7 +486,7 @@ private struct MonitorProcessRow: View, Equatable {
     private func kindTint(_ kind: String) -> Color {
         switch kind {
         case "server": palette.success
-        case "tmux": palette.chart2
+        case "mux": palette.chart2
         case "agent": palette.accent
         default: palette.fg3
         }
@@ -498,7 +500,8 @@ private struct MonitorStopButton: View {
 
     var body: some View {
         ZStack {
-            Button("结束进程", role: .destructive) { if let process { onStop(process) } }
+            Button("结束进程") { if let process { onStop(process) } }
+                .buttonStyle(SolidButtonStyle(kind: .danger))
                 .controlSize(.small)
                 .disabled(process == nil || stopping != nil)
                 .opacity(stopping != nil && stopping == process?.pid ? 0 : 1)
@@ -838,7 +841,7 @@ private struct MonitorRoutes: View, Equatable {
                             .foregroundStyle(palette.fg)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .help(route.route)
+                            .tip(route.route)
                         MonitorMeter(ratio: top > 0 ? Double(route.count) / top : 0, tint: route.errors > 0 ? palette.danger.opacity(0.8) : palette.accent)
                     }
                     VStack(alignment: .trailing, spacing: 2) {
@@ -964,7 +967,7 @@ private func monitorClock(_ iso: String) -> String {
 private func monitorKindRank(_ kind: String) -> Int {
     switch kind {
     case "server": 0
-    case "tmux": 1
+    case "mux": 1
     case "agent": 2
     default: 3
     }
@@ -973,7 +976,7 @@ private func monitorKindRank(_ kind: String) -> Int {
 private func monitorKindSymbol(_ kind: String) -> String {
     switch kind {
     case "server": "server.rack"
-    case "tmux": "rectangle.split.3x1"
+    case "mux": "rectangle.split.3x1"
     case "agent": "sparkles"
     default: "gearshape"
     }

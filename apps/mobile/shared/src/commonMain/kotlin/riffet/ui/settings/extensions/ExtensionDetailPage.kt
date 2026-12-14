@@ -25,8 +25,8 @@ import riffet.contracts.ExtensionActionRequest
 import riffet.contracts.ExtensionDetail
 import riffet.contracts.ExtensionItem
 import riffet.shared.extension
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.PageBarProgress
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageBarProgress
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.IconTile

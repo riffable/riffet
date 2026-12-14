@@ -4,6 +4,7 @@ import {
   COMMAND_ICONS, COMMAND_MENUS, COMMAND_SCOPES, MODEL_USE_FALLBACKS, PLUGIN_CLIENTS, PLUGIN_ID, VIEW_INSTANCES, VIEW_LOCATIONS, isContributionOf,
   isAgentOfPlugin, isBuiltinBackendId, PLUGIN_CAPABILITIES, PLUGIN_PAGE_BUDGET,
   APPEARANCE_BACKGROUND_AREAS, APPEARANCE_BACKGROUND_FITS, APPEARANCE_BACKGROUND_PLACEMENTS, APPEARANCE_BACKGROUND_POSITIONS, APPEARANCE_FONT_ROLES, APPEARANCE_FONT_STYLES,
+  svgIconPaths,
   type CommandDeclaration, type PluginDeclarations, type TaskProviderDeclaration, type ViewDeclaration,
 } from '@riffet/contracts';
 import { validRange } from './semver.js';
@@ -352,6 +353,22 @@ export function checkDeclarations(pluginId: string, declarations: unknown): stri
     }
   }
   const seen = new Set<string>();
+  if (declarations.diagrams !== undefined) {
+    const diagrams = list(declarations.diagrams);
+    if (!diagrams || diagrams.length > 16) return 'contributes.diagrams must be a list of at most 16 items';
+    for (const [index, item] of diagrams.entries()) {
+      const path = `contributes.diagrams[${index}]`;
+      if (!isRecord(item) || !isContributionOf(pluginId, item.id)) return `${path}.id must be "${pluginId}/<name>"`;
+      const parsed = diagramSchema.safeParse(item);
+      if (!parsed.success) return `${path}.${parsed.error.issues[0]?.path.join('.')} is invalid`;
+      if (item.title !== undefined) {
+        const problem = localized(item.title, `${path}.title`, 80);
+        if (problem) return problem;
+      }
+      if (seen.has(item.id)) return `contribution id "${item.id}" is declared twice`;
+      seen.add(item.id);
+    }
+  }
   for (const [key, check] of [['views', view], ['commands', command], ['queries', query], ['tasks', taskProvider], ['agentBackends', agentBackend], ['avatarStyles', avatarStyle], ['agentTools', agentTools], ['channels', channel], ['imChannels', imChannel], ['modelUses', modelUse]] as const) {
     const items = declarations[key];
     if (items === undefined) continue;
@@ -380,7 +397,7 @@ export function checkDeclarations(pluginId: string, declarations: unknown): stri
 /** The ids a plugin declares, for the registry's check that no two plugins claim one. */
 export function declaredIds(declarations: PluginDeclarations | undefined): string[] {
   const { palettes, fonts, backgrounds, logos, presets, iconPacks } = declarations?.appearance ?? {};
-  return [...(declarations?.views ?? []), ...(declarations?.commands ?? []), ...(declarations?.queries ?? []), ...(declarations?.tasks ?? []), ...(declarations?.agentBackends ?? []), ...(declarations?.avatarStyles ?? []), ...(declarations?.agentTools ?? []), ...(declarations?.channels ?? []), ...(declarations?.imChannels ?? []), ...(declarations?.modelUses ?? []), ...(palettes ?? []), ...(fonts ?? []), ...(backgrounds ?? []), ...(logos ?? []), ...(presets ?? []), ...(iconPacks ?? [])].map(item => item.id);
+  return [...(declarations?.views ?? []), ...(declarations?.commands ?? []), ...(declarations?.queries ?? []), ...(declarations?.tasks ?? []), ...(declarations?.agentBackends ?? []), ...(declarations?.avatarStyles ?? []), ...(declarations?.agentTools ?? []), ...(declarations?.channels ?? []), ...(declarations?.imChannels ?? []), ...(declarations?.modelUses ?? []), ...(declarations?.diagrams ?? []), ...(palettes ?? []), ...(fonts ?? []), ...(backgrounds ?? []), ...(logos ?? []), ...(presets ?? []), ...(iconPacks ?? [])].map(item => item.id);
 }
 
 /** The members of a validated record that this version knows, in that order: whatever else a package wrote there is dropped. */
@@ -418,7 +435,8 @@ export function knownDeclarations(declarations: PluginDeclarations | undefined):
   const modelUses = declarations.modelUses?.map(item => pick(item, ['id', 'title', 'fallback']));
   const { palettes, fonts, backgrounds, logos, presets, iconPacks } = appearance ?? {};
   const known = { ...(iconPacks?.length ? { iconPacks } : {}), ...(palettes?.length ? { palettes } : {}), ...(fonts?.length ? { fonts } : {}), ...(backgrounds?.length ? { backgrounds } : {}), ...(logos?.length ? { logos } : {}), ...(presets?.length ? { presets } : {}) };
-  const declared = { ...(declarations.actions ? { actions: declarations.actions.map(item => pick(item, ['id', 'label', 'kind'])) } : {}), ...(modelSources ? { modelSources } : {}), ...(declarations.sharePublisher ? { sharePublisher: pick(declarations.sharePublisher, ['title']) } : {}), ...(declarations.speechRecognizer ? { speechRecognizer: pick(declarations.speechRecognizer, ['title']) } : {}), ...(views?.length ? { views } : {}), ...(commands?.length ? { commands } : {}), ...(queries?.length ? { queries } : {}), ...(assistantEvents?.length ? { assistantEvents } : {}), ...(declarations.assistantPack ? { assistantPack: pick(declarations.assistantPack, ['path']) } : {}), ...(tasks?.length ? { tasks } : {}), ...(agentBackends?.length ? { agentBackends } : {}), ...(avatarStyles?.length ? { avatarStyles } : {}), ...(agentToolGroups?.length ? { agentTools: agentToolGroups } : {}), ...(channels?.length ? { channels } : {}), ...(imChannels?.length ? { imChannels } : {}), ...(modelUses?.length ? { modelUses } : {}), ...(declarations.page ? { page: pick(declarations.page, ['title']) } : {}), ...(Object.keys(known).length ? { appearance: known } : {}) };
+  const diagrams = declarations.diagrams?.map(item => pick(item, ['id', 'title', 'languages', 'extensions', 'fileSuffixes', 'script', 'wasm']));
+  const declared = { ...(diagrams?.length ? { diagrams } : {}), ...(declarations.actions ? { actions: declarations.actions.map(item => pick(item, ['id', 'label', 'kind'])) } : {}), ...(modelSources ? { modelSources } : {}), ...(declarations.sharePublisher ? { sharePublisher: pick(declarations.sharePublisher, ['title']) } : {}), ...(declarations.speechRecognizer ? { speechRecognizer: pick(declarations.speechRecognizer, ['title']) } : {}), ...(views?.length ? { views } : {}), ...(commands?.length ? { commands } : {}), ...(queries?.length ? { queries } : {}), ...(assistantEvents?.length ? { assistantEvents } : {}), ...(declarations.assistantPack ? { assistantPack: pick(declarations.assistantPack, ['path']) } : {}), ...(tasks?.length ? { tasks } : {}), ...(agentBackends?.length ? { agentBackends } : {}), ...(avatarStyles?.length ? { avatarStyles } : {}), ...(agentToolGroups?.length ? { agentTools: agentToolGroups } : {}), ...(channels?.length ? { channels } : {}), ...(imChannels?.length ? { imChannels } : {}), ...(modelUses?.length ? { modelUses } : {}), ...(declarations.page ? { page: pick(declarations.page, ['title']) } : {}), ...(Object.keys(known).length ? { appearance: known } : {}) };
   return Object.keys(declared).length ? declared : undefined;
 }
 
@@ -495,6 +513,15 @@ const appearanceSchema = z.object({
   logos: z.array(z.object({ ...contributionSchema, asset: pathSchema, darkAsset: pathSchema.optional(), license: licenseSchema.optional() })).max(64).optional(),
   presets: z.array(z.object({ ...contributionSchema, palette: z.string().optional(), fonts: z.object({ ui: z.string().optional(), mono: z.string().optional() }).strict().optional(), background: z.string().optional(), logo: z.string().optional() })).max(64).optional(),
 }).passthrough();
+const diagramSchema = z.object({
+  id: z.string().regex(CONTRIBUTION_REFERENCE),
+  title: titleSchema.optional(),
+  languages: z.array(z.string().regex(/^(?!(?:mermaid|mmd)$)[a-z0-9][a-z0-9-]{0,31}$/)).min(1).max(16),
+  extensions: z.array(z.string().regex(/^[a-z0-9]{1,16}$/)).max(16).optional(),
+  fileSuffixes: z.array(z.string().regex(/^\.[a-z0-9][a-z0-9.-]{1,31}$/)).max(16).optional(),
+  script: pathSchema.regex(/\.js$/),
+  wasm: z.boolean().optional(),
+}).passthrough();
 const declarationsSchema = z.object({
   modelSources: z.array(modelSourceSchema).max(64).optional(),
   actions: z.array(z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), label: z.string().min(1).max(200), kind: z.enum(['run', 'device-flow']) })).max(64).optional(),
@@ -514,6 +541,7 @@ const declarationsSchema = z.object({
   page: z.object({ title: localizedSchema(40).optional() }).passthrough().optional(),
   modelUses: z.array(z.object({ ...contributionSchema, fallback: z.enum(MODEL_USE_FALLBACKS).optional() }).passthrough()).max(16).optional(),
   appearance: appearanceSchema.optional(),
+  diagrams: z.array(diagramSchema).max(16).optional(),
 }).passthrough();
 
 /** A bare command name: no path, no space. */
@@ -693,6 +721,26 @@ export function checkManifest(manifest: PluginManifest, mode: 'author' | 'load' 
   if (result.success) return undefined;
   const issue = result.error.issues[0]!;
   return `${issue.path.length ? issue.path.join('.') + ': ' : ''}${issue.message}`;
+}
+
+/**
+ * Advice on how a manifest reads on the clients that draw less than the web (docs/design/plugin-clients.md §8.2). Never a reason to refuse a
+ * package: `readIcon` returns the text of a package file when the caller can read it, and icons are judged only then.
+ */
+export function manifestWarnings(manifest: PluginManifest, readIcon?: (path: string) => string | undefined): string[] {
+  const warnings: string[] = [];
+  const contributes = manifest.contributes;
+  for (const view of contributes?.views ?? []) {
+    if (!view.renderer && !contributes?.page) warnings.push(`${view.id} is a code view and the plugin has no contributes.page: clients that cannot run it show nothing; add a page with a summary row`);
+    if (view.renderer && PLUGIN_CLIENTS.some(client => !view.clients.includes(client))) warnings.push(`${view.id} is a declarative view: its clients is ignored, every client that draws renderer.${view.renderer.kind} at one of its locations shows it`);
+  }
+  const icons = [...(contributes?.views ?? []), ...(contributes?.agentBackends ?? [])].flatMap(item => item.icon ? [{ id: item.id, icon: item.icon }] : []);
+  for (const { id, icon: declared } of icons) {
+    if (declared.sfSymbol && !declared.svg) warnings.push(`${id}.icon has only sfSymbol: only Apple clients can draw it; add an svg`);
+    const svg = declared.svg ? readIcon?.(declared.svg) : undefined;
+    if (svg !== undefined && !svgIconPaths(svg)) warnings.push(`${id}.icon.svg cannot be reduced to paths: use only path, circle, rect, line, polyline, polygon and g, with currentColor and no fixed colours, transforms or styles`);
+  }
+  return warnings;
 }
 
 export const manifestJsonSchema = {

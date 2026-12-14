@@ -8,8 +8,9 @@ import type { CodexConnection } from './connection.js';
 import type { CodexFlavor } from './flavors.js';
 import {
   makePendingInteraction, commandApprovalDecision, questionInteraction, answerValues, elicitationContent, interactionFingerprint, asyncQuestionsOf, asyncQuestionInteraction,
-  asyncAnswerText, modeChangeInteraction, asyncQuestionReply, isAsyncQuestionInteraction, type CodexAsyncQuestion,
+  asyncAnswerText, modeChangeInteraction, asyncQuestionReply, isAsyncQuestionInteraction, hookReviewInteraction, isHookReviewInteractionId, type CodexAsyncQuestion,
 } from './interactions.js';
+import { trustCodexHooks, type CodexUntrustedHook } from './observation.js';
 import { CodexQuestionHistory } from './question-history.js';
 import { safeProviderError } from './errors.js';
 import { ANSWER_CONFIRM_MS } from './runtime-limits.js';
@@ -49,6 +50,8 @@ export interface CodexInteractionsContext {
   projectQuestion(item: RpcItem, turnId: string): void;
   requestWaitStarted(turnId: string, requestId: string): void;
   requestWaitEnded(turnId: string, requestId: string): void;
+  isHookSkipped?(hook: Pick<CodexUntrustedHook, 'key' | 'currentHash'>): boolean;
+  markHooksSkipped?(hooks: readonly Pick<CodexUntrustedHook, 'key' | 'currentHash'>[]): void;
 }
 
 /**
@@ -67,6 +70,8 @@ export class CodexInteractions {
   /** The blocking request the card shows; the others wait behind it in `pending`. */
   private interaction: NativeInteraction | undefined;
   private readonly pending = new Map<string, CodexPendingInteraction>();
+  /** Protocol-level hook review raised from `hooks/list` when untrusted external hooks exist. */
+  private hookReview: { hooks: CodexUntrustedHook[]; interaction: NativeInteraction } | undefined;
   /** Questions the running turn asked without waiting; shown after any blocking request. */
   private asyncQuestions: CodexAsyncQuestion[] = [];
   private readonly seenAsyncItems = new Set<string>();
@@ -78,11 +83,25 @@ export class CodexInteractions {
 
   private get label(): string { return this.ctx.flavor.label; }
 
-  /** The blocking request that holds the turn, if any. */
-  get blocking(): NativeInteraction | undefined { return this.interaction; }
+  /** The blocking request that holds the turn (or startup hook review), if any. */
+  get blocking(): NativeInteraction | undefined { return this.interaction ?? this.hookReview?.interaction; }
 
   /** Nothing is waiting on a reader, so a quick read of the thread has no one to serve. */
-  get idle(): boolean { return this.pending.size === 0 && this.asyncQuestions.length === 0; }
+  get idle(): boolean { return this.pending.size === 0 && this.asyncQuestions.length === 0 && !this.hookReview; }
+
+  /** Records external untrusted hooks reported by `hooks/list`, skipping any already deferred for this session. */
+  noteUntrustedHooks(hooks: readonly CodexUntrustedHook[]): void {
+    const remaining = hooks.filter(hook => !this.ctx.isHookSkipped?.(hook));
+    const previousId = this.hookReview?.interaction.id;
+    if (!remaining.length) {
+      this.hookReview = undefined;
+      if (previousId) this.ctx.refreshStatus();
+      return;
+    }
+    const interaction = hookReviewInteraction(remaining, this.ctx.flavor.id);
+    this.hookReview = { hooks: [...remaining], interaction };
+    if (previousId !== interaction.id) this.ctx.refreshStatus();
+  }
 
   /** A blocking request from the app-server, held until a reader answers it or the provider settles it. */
   async raise(request: JsonRpcServerRequest, requestId: string, threadId: string | undefined, main: boolean): Promise<unknown> {
@@ -111,6 +130,7 @@ export class CodexInteractions {
     for (const pending of this.pending.values()) pending.resolve?.(NO_SERVER_RESPONSE);
     this.pending.clear();
     this.interaction = undefined;
+    this.hookReview = undefined;
   }
 
   /** The runtime ends: as `abandon`, and the async questions go too. */
@@ -140,6 +160,12 @@ export class CodexInteractions {
     if (asked) return await this.answerAsyncQuestion(asked, response, fingerprint);
     if (isAsyncQuestionInteraction({ id: response.interactionId } as NativeInteraction)) {
       return { status: 'uncertain', message: `${this.label} no longer has this question pending.` };
+    }
+    if (this.hookReview && this.hookReview.interaction.id === response.interactionId) {
+      return await this.answerHookReview(this.hookReview, response, fingerprint);
+    }
+    if (isHookReviewInteractionId(response.interactionId)) {
+      return { status: 'uncertain', message: `${this.label} no longer has this hook review pending.` };
     }
     const current = this.interaction;
     if (!current || current.id !== response.interactionId || current.revision !== response.revision) {
@@ -305,15 +331,46 @@ export class CodexInteractions {
   /** Whether a blocking request with this interaction id is waiting on this runtime's own live socket. */
   holdsInteraction(interactionId: string): boolean {
     if (!this.connection.transport?.isOnline) return false;
+    if (this.hookReview?.interaction.id === interactionId) return true;
     for (const pending of this.pending.values()) {
       if (pending.interaction.id === interactionId) return true;
     }
     return false;
   }
 
+  private async answerHookReview(
+    review: { hooks: CodexUntrustedHook[]; interaction: NativeInteraction },
+    response: NativeInteractionResponse,
+    fingerprint: string,
+  ): Promise<NativeInteractionResult> {
+    if (review.interaction.revision !== response.revision) {
+      return { status: 'uncertain', message: `The ${this.label} hook review changed before the answer was submitted.` };
+    }
+    if (response.action !== 'trust_all' && response.action !== 'continue_untrusted') {
+      throw new AppError('INVALID_NATIVE_INTERACTION', `The selected action is not available for this ${this.label} request`, 400);
+    }
+    if (response.action === 'trust_all') {
+      try {
+        await trustCodexHooks(this.connection.requireTransport(), review.hooks);
+      } catch (error) {
+        return { status: 'uncertain', message: safeProviderError(error, this.ctx.profile.config) };
+      }
+    } else {
+      this.ctx.markHooksSkipped?.(review.hooks);
+    }
+    if (this.hookReview?.interaction.id === review.interaction.id) {
+      this.hookReview = undefined;
+      this.ctx.refreshStatus();
+    }
+    const next = this.current;
+    const completed: NativeInteractionResult = next ? { status: 'advanced', interaction: next } : { status: 'completed' };
+    this.saveInteractionResponse(response, fingerprint, completed);
+    return completed;
+  }
+
   /** What the card shows: a blocking request first, then the oldest unanswered async question. */
   get current(): NativeInteraction | undefined {
-    return this.interaction ?? this.asyncInteraction();
+    return this.blocking ?? this.asyncInteraction();
   }
 
   private asyncInteraction(): NativeInteraction | undefined {

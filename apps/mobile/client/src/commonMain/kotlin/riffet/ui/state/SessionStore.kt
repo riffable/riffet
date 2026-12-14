@@ -39,7 +39,6 @@ import riffet.contracts.AgentIds
 import riffet.contracts.AgentMember
 import riffet.contracts.AgentMention
 import riffet.contracts.NativeBackendId
-import riffet.contracts.NativeDeliveryState
 import riffet.i18n.L10n
 import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeSlashCatalog
@@ -57,6 +56,12 @@ import riffet.contracts.RunState
 import riffet.contracts.ExternalSessionImport
 import riffet.contracts.Session
 import riffet.contracts.SessionControlSnapshot
+import riffet.contracts.SessionBlockage
+import riffet.contracts.SessionBlockageAction
+import riffet.shared.nativeRuntimeAction
+import riffet.shared.endNativeRuntimeForRelease
+import riffet.shared.releaseTerminalHoldForBlockage
+import riffet.shared.checkNativeRun
 import riffet.contracts.WorkbenchEvent
 import riffet.cache.createLocalFiles
 import riffet.cache.IndexHit
@@ -64,6 +69,7 @@ import riffet.cache.ListCache
 import riffet.cache.TimelineCache
 import riffet.cache.platformSyncWindow
 import riffet.core.StoredSubagent
+import riffet.core.standing
 import riffet.core.TimelineItem
 import riffet.shared.AppLog
 import riffet.shared.SessionUpdate
@@ -78,84 +84,34 @@ import riffet.shared.NativeMessageInput
 import riffet.shared.NativeSessionCreateInput
 import riffet.shared.AttachmentRef
 import riffet.ui.composer.newClientId
+import riffet.ui.composer.outboxIO
 import riffet.ui.composer.NativeSessionCreationOutbox
 import riffet.ui.composer.PendingSessionCreation
 import riffet.ui.composer.NativeSendOutbox
 import riffet.ui.composer.OutboxStore
 import riffet.ui.composer.UploadableAttachment
+import riffet.ui.composer.UploadableFile
+import riffet.ui.composer.UploadProgress
+import riffet.shared.uploadFile
 import riffet.ui.composer.createOutboxStore
 import riffet.ui.timeline.platformNowMillis
+import riffet.shared.StartSessionResult
+import riffet.shared.restartSession
+import riffet.shared.startSession
+import riffet.ui.session.SessionDetailController
 import riffet.shared.sessionBlob
 import riffet.shared.sessionCatalog
 import riffet.shared.agentSlashCatalog
 import riffet.shared.stopNativeActivity
+import riffet.shared.SessionLane
+import riffet.shared.sessionLanes
 
 /**
- * The bridge from `shared`'s network layer and `core`'s projection into observable Compose state.
- *
- * ## What it mirrors
- *
- * The stream handling is a port of `apps/web/src/app/session/useNativeSession.ts`. The part that
- * matters is the `reset` branch: the server replays a full snapshot on **every** connection, so a
- * naive "reset replaces everything" throws away the reader's scroll position and every older page
- * they paged in. Scoped snapshots keep the resident prefix and replace the authoritative tail,
- * repairing gaps before publication. Older servers without `replaceFrom` retain the conservative
- * [NativeTimelineModel.continuedBy] fallback.
- *
- * ## Sending, queueing and answering
- *
- * The write half is also a port of the same file plus `apps/web/src/lib/api.ts`. Its one invariant
- * is the outbox (see `riffet.ui.composer.Outbox`): the request is persisted with its `commandId`
- * **before** the POST, removed only on a definitive answer, and kept when the result is unknown so
- * a retry is byte-identical and the server returns the original receipt.
- * [SessionComposer.withLocalOutbox] turns those kept entries into the `uncertain` runs the composer
- * offers to retry, and prunes them the moment a `runs` frame shows the server already has the
- * command.
- *
- * ## The device copy
- *
- * With a [cache], what the phone has seen outlives the process. Opening a conversation draws its
- * stored transcript first and dials after, naming the newest stored event, so the server's reset
- * carries only what is new and *extends* the stored transcript by the same rule a reconnect uses.
- * When too much happened for one reset the server sends its newest window instead, and the gap
- * between that window and the stored transcript is paged in ([fillGap]) rather than the stored part
- * being thrown away. Every change is written back, appended where it only extends. The lists are
- * stored too, and on each refresh the conversations that moved are brought up to date in the
- * background ([SessionLists]), so the next one opened is usually current before it is opened.
- *
- * ## How it is split
- *
- * This class keeps the stream: the subscription and its frames, history paging and the device copy
- * of the open transcript, which all share one model. Everything observable about the open
- * conversation lives in one [StoreState] behind a single reducer ([StateStore]); the public flows
- * are projections of it. A writer carries the epoch (which conversation) or dial (which
- * subscription) it started in and the reducer drops it once that is gone, which replaces the
- * per-feature staleness tokens. The lists
- * ([SessionLists]), the composer ([SessionComposer]), the CLI dialog ([SessionInteractions]) and the
- * child transcripts ([SessionSubagents]) are helpers it owns and delegates to.
- *
- * ## What it deliberately does not do
- *
- * It keeps exactly one live stream: selecting another session or calling [clear] cancels the
- * previous subscription first.
- *
- * @param stream the message source, defaulting to [RiffetApi.nativeStream] with the open
- *   transcript's newest event as its anchor. It is a function rather than a `NativeStreamSource`
- *   because that class is `internal` to `shared` and cannot be named in a public signature; it also
- *   makes the reset-vs-append decision testable without a socket.
- * @param outboxStore where a send is persisted between the POST and its answer. The default is the
- *   platform store (`SharedPreferences` on Android); tests pass an in-memory one.
- * @param background where frames are decoded and projected into the timeline. A long session's
- *   snapshot is thousands of events; projecting it on the UI thread is a dropped frame per chunk.
- *   Tests pass `EmptyCoroutineContext` to keep everything on their own dispatcher.
- * @param cache the device copy of transcripts and lists; null keeps everything in memory.
- * @param warmSessions how many recently left sessions stay in memory for an instant return (see
- *   [warm]); a desktop holds more than a phone.
- * @param syncProtocol v2 or v3 (docs/SYNC-V3.md), fixed for the store's life: [SyncProtocol.selected]
- *   is the one switch point. A v3 store routes the stream, paging, prefetch and the device copy
- *   through [SessionSync] and never calls the v2 stream, snapshot or history routes.
- * @param timelineCache the v3 device copy; a host whose windows share one [cache] passes one
- *   instance here too. Null with a [cache] creates one.
+ * Native hosts observe the current [StoreState] and issue commands through this store.
+ * [SessionSync] owns the open lanes, v3 cursors, paging and their device copy. [SessionLists]
+ * owns bootstrap, push revisions, fallback polls and list persistence for each server.
+ * [SessionComposer] persists each command before sending and reconciles uncertain deliveries
+ * with the stream. Writers check the opening epoch or subscription dial before applying results.
  */
 class SessionStore(
     private val api: RiffetApi,
@@ -165,6 +121,8 @@ class SessionStore(
     creationOutbox: NativeSessionCreationOutbox? = null,
     timelineCache: TimelineCache? = null,
     listCache: ListCache? = null,
+    backgroundWork: BackgroundWork = BackgroundWork.Direct,
+    deferIndexRepair: ((suspend () -> Unit) -> Unit)? = null,
     /**
      * Whether the server answers, moving its route when it answers elsewhere; the host passes
      * [riffet.shared.RiffetConnection.reach]. Without one, the installed address is asked.
@@ -204,6 +162,7 @@ class SessionStore(
         onRecovered = { scope.launch { wake() } },
     )
 
+    private val _unlinkedSession = MutableSharedFlow<String>(extraBufferCapacity = 1)
     private val lists = SessionLists(
         api = api,
         scope = scope,
@@ -212,8 +171,12 @@ class SessionStore(
         core = core,
         unauthenticated = _unauthenticated,
         signedOut = ::signedOut,
-        syncPrefetch = { sync },
+        prefetcher = timelineCache?.let { SessionPrefetch(api, it, core, background, backgroundWork, _unauthenticated, ::signedOut) },
         onRemoved = { removed(it) },
+        onUnlinked = { id ->
+            closeSelected()
+            _unlinkedSession.tryEmit(id)
+        },
         onReached = { reachability.reached() },
         onUnreachable = { reachability.failed("list") },
     )
@@ -225,6 +188,9 @@ class SessionStore(
         listView(reach, state, reachability.lastReachedAt)
     }
 
+    /** Close the page only. Unlinking does not delete a conversation or its unsent drafts. */
+    val unlinkedSession: SharedFlow<String> = _unlinkedSession.asSharedFlow()
+
     private val _removedSessions = MutableSharedFlow<List<String>>(extraBufferCapacity = 8)
 
     /** Conversations deleted on the server, by this device or another: a page, window or route showing one closes. */
@@ -234,8 +200,11 @@ class SessionStore(
 
     /** The open session, whether it has loaded and its rows, from one snapshot: combining the separate flows can pair a loaded flag with the rows from before it. */
     val openedTimeline: StateFlow<OpenedTimeline> = Projection(core.state) {
-        OpenedTimeline(it.selected?.id, it.loaded, it.timeline, it.transcriptRevision, it.hasNewerHistory)
+        OpenedTimeline(it.selected?.id, it.loaded, it.timeline, it.transcriptRevision, it.hasNewerHistory, it.epoch)
     }
+
+    /** Single atomic snapshot for [riffet.ui.timeline.TimelinePresenter] so `timeline`, `queued`, `working` and `status` never tear. */
+    internal val presenterSnapshot: StateFlow<PresenterSnapshot> = Projection(core.state, project = PresenterSnapshot::from)
     val status: StateFlow<NativeStatus?> = Projection(core.state) { it.status }
 
     /**
@@ -243,6 +212,55 @@ class SessionStore(
      * Queue membership, stop, steer, and per-item actions read this when it is present.
      */
     val control: StateFlow<SessionControlSnapshot?> = Projection(core.state) { it.control }
+    val blockage: StateFlow<SessionBlockage?> = Projection(core.state) { it.control?.blockage }
+    val blockageActionPending: StateFlow<Boolean> = Projection(core.state) { it.blockageActionPending }
+
+    /** The stream owns blockage; a request never publishes a second control snapshot. */
+    @Throws(Exception::class)
+    suspend fun runBlockageAction(blockage: SessionBlockage, action: SessionBlockageAction) {
+        val opened = core.value
+        val sessionId = opened.sessionId ?: return
+        val epoch = opened.epoch
+        val observation = opened.blockageObservation
+        val key = listOf(blockage.id, action.kind, action.token)
+        val requestKey = key + observation.toString()
+        val check = action.kind == "check-status"
+        if (L10n.blockageActionTitle(action.kind) == null || action.kind == "open-terminal") return
+        if (blockage.deadline != null || blockage.id.isBlank() || action.token.isBlank()) return
+        if ((check || action.kind == "end-runtime") && blockage.target?.runId.isNullOrBlank()) return
+        if (!core.tryUpdate { current ->
+            val live = current.control?.blockage
+            val offered = live?.actions?.contains(action) == true || check && live?.actions?.any {
+                it.kind == "end-runtime" && it.token == action.token
+            } == true
+            if (current.epoch != epoch || current.blockageObservation != observation || current.connection !is RiffetConnectionState.Live || live != blockage ||
+                !offered || current.blockageActionPending || !check && current.blockageCompletedAction == key) null
+            else current.copy(blockageActionPending = true, blockageActionKey = requestKey)
+        }) return
+        try {
+            when (action.kind) {
+                "end-runtime" -> api.endNativeRuntimeForRelease(sessionId, blockage.target!!.runId!!, action.token)
+                "return-after-terminal-exit" -> api.releaseTerminalHoldForBlockage(sessionId, action.token)
+                "check-status" -> api.checkNativeRun(sessionId, blockage.target!!.runId!!)
+                else -> api.nativeRuntimeAction(sessionId, action.kind, action.token)
+            }
+            if (!check) core.reduce(epoch) { if (it.blockageActionKey == requestKey) it.copy(blockageCompletedAction = key) else it }
+        } catch (cancellation: CancellationException) {
+            core.reduce(epoch) { if (it.blockageActionKey == requestKey) it.copy(blockageActionKey = null, blockageActionPending = false) else it }
+            throw cancellation
+        } catch (failure: Throwable) {
+            if (failure is RiffetHttpException && failure.status == 409) {
+                // SessionSync applies the fresh hello through its existing revision fence.
+                if (core.value.epoch == epoch && core.value.blockageObservation == observation && core.value.control?.blockage == blockage) retry()
+            } else {
+                core.reduce(epoch) { if (it.blockageActionKey == requestKey) it.copy(blockageActionKey = null, blockageActionPending = false) else it }
+                if (core.value.epoch == epoch && core.value.blockageObservation == observation && core.value.control?.blockage == blockage) throw failure
+            }
+        } finally {
+            core.reduce(epoch) { if (it.blockageActionKey == requestKey) it.copy(blockageActionPending = false,
+                blockageActionKey = null) else it }
+        }
+    }
 
     val runs: StateFlow<List<Run>> = Projection(core.state) { it.runs }
 
@@ -277,9 +295,15 @@ class SessionStore(
         core = core,
         list = lists.list,
         interactions = interactions,
+        captureTarget = { id ->
+            // Pairing can be revoked while a reply is waiting for the outbox write.
+            val current = lists.captureTarget(id)
+            fun() = !unauthenticated.value && current()
+        },
         defaultSteerTarget = ::defaultSteerTarget,
     )
-    val sendState: StateFlow<ComposerSendState> = Projection(core.state) { it.send }
+    val sendState: StateFlow<ComposerSendState> = Projection(core.state) { it.composerState() }
+    val canStopStartingRun: StateFlow<Boolean> = Projection(core.state) { it.startingStopRun() != null }
 
     private val _listsPushed = MutableStateFlow(false)
 
@@ -348,8 +372,14 @@ class SessionStore(
 
     val loadingHistory: StateFlow<Boolean> = Projection(core.state) { it.loadingHistory }
 
+    /** True while a newer-history page (`loadNewer`) is being fetched for the open conversation. */
+    val loadingNewerHistory: StateFlow<Boolean> = Projection(core.state) { it.loadingNewerHistory }
+
     /** Set when an older page failed; reaching the top stops retrying until [retryHistory]. */
     val historyError: StateFlow<String?> = Projection(core.state) { it.historyError }
+
+    /** Set when a newer page failed; reaching the bottom stops retrying until [retryNewerHistory]. */
+    val newerHistoryError: StateFlow<String?> = Projection(core.state) { it.newerHistoryError }
 
     private val timelines: TimelineCache? = timelineCache
 
@@ -364,6 +394,7 @@ class SessionStore(
         hooks = SyncHooks(
             pendingEntries = { composer.pendingEntries(it) },
             upsertEntries = { composer.upsertEntries(it) },
+            observeStops = composer::observeStops,
             applySession = { applySession(it) },
             signedOut = { signedOut() },
             unauthenticated = _unauthenticated,
@@ -383,6 +414,28 @@ class SessionStore(
     val subagents: StateFlow<List<StoredSubagent>> = Projection(core.state) { it.subagents }
     val loadingSubagent: StateFlow<String?> = sync.loadingLane
     val subagentError: StateFlow<String?> = sync.laneError
+
+    private val _subagentLanes = MutableStateFlow<SubagentLanes?>(null)
+
+    /**
+     * The open conversation's subagent lanes, read past the resident window ([refreshSubagentLanes]):
+     * [subagents] and the timeline only see the children whose call lies in the window. One
+     * conversation's list at a time, replaced by the next read; tagged with the conversation it describes.
+     */
+    val subagentLanes: StateFlow<SubagentLanes?> = _subagentLanes.asStateFlow()
+
+    /** Reads [subagentLanes] for the open conversation; a failed read keeps the last list. */
+    suspend fun refreshSubagentLanes() {
+        val sessionId = core.value.sessionId ?: return
+        val lanes = try {
+            api.sessionLanes(sessionId).filter { it.lane.startsWith("sub:") }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            return
+        }
+        _subagentLanes.value = SubagentLanes(sessionId, lanes)
+    }
 
     /** Sync v3: the server does not speak it, so nothing syncs until the server is updated. Always false for v2. */
     val serverTooOld: StateFlow<Boolean> = sync.serverTooOld
@@ -419,6 +472,11 @@ class SessionStore(
         sync.jumpToLatest()
     }
 
+    /** Sync v3: reports which end of the resident window the reader is nearer to, guiding eviction. */
+    fun setReaderAtEnd(atEnd: Boolean) {
+        sync.setReaderAtEnd(atEnd)
+    }
+
     /** [toolCallId]'s subagent lane, streamed while collected. */
     fun lane(toolCallId: String): Flow<LaneView> = sync.lane(toolCallId)
 
@@ -448,10 +506,16 @@ class SessionStore(
         // paused, so a streaming turn or a session being opened never shares a moment with it.
         timelines?.let { stored ->
             scope.launch {
-                indexQuietly { stored.indexMissing() }
-                stored.indexChanges.collectLatest {
+                val repair = suspend { stored.indexMissing() }
+                if (deferIndexRepair == null) indexQuietly(repair) else deferIndexRepair(repair)
+                stored.indexChanges.collectLatest { revision ->
+                    if (revision == 0L) return@collectLatest
                     delay(INDEX_DELAY_MILLIS)
-                    indexQuietly { stored.indexPending() }
+                    indexQuietly {
+                        while (backgroundWork.run(BackgroundWork.Slice.INDEX_WRITE) { stored.indexOne() }) {
+                            // Re-enter admission between documents, outside the index and cache locks.
+                        }
+                    }
                 }
             }
         }
@@ -534,6 +598,10 @@ class SessionStore(
         selectedIds: List<String>? = null,
     ): NativeInteractionResult = interactions.respondFor(sessionId, interactionId, revision, action, selectedIds)
 
+    /** Replies from a list row while preserving the interaction card's retry request id. */
+    suspend fun respondToInteraction(sessionId: String, response: NativeInteractionResponse): NativeInteractionResult =
+        interactions.respondToInteraction(sessionId, response)
+
     /**
      * Sends [text] to [sessionId] from outside its screen, e.g. a notification's reply field. The
      * outbox rule still holds: an unknown result is kept, and opening the conversation offers the
@@ -582,6 +650,39 @@ class SessionStore(
     /** Folds a server-returned [Session] into the list and the open session. */
     fun applySession(session: Session) = lists.applySession(session)
 
+    /** A linked server may disappear and be added again while an edit is in flight. */
+    fun sessionDetails(id: String, pageScope: CoroutineScope): SessionDetailController {
+        val current = lists.captureTarget(id)
+        return SessionDetailController(api.forServer(api.serverOf(id)), pageScope, id) { updated ->
+            if (!current()) throw CancellationException("Server selection changed")
+            if (updated.id == id) lists.applySession(updated, localChange = true)
+        }
+    }
+
+    @Throws(Exception::class)
+    suspend fun resumeSelected(id: String): StartSessionResult = startSelected(id) { startSession(id) }
+
+    @Throws(Exception::class)
+    suspend fun restartSelected(id: String, fingerprint: String, address: String) {
+        startSelected(id) { restartSession(id, fingerprint, address) }
+        retry()
+    }
+
+    private suspend fun startSelected(id: String, start: suspend RiffetApi.() -> StartSessionResult): StartSessionResult {
+        val epoch = core.value.epoch
+        val current = lists.captureTarget(id)
+        fun checkSelection() {
+            if (!current() || core.value.epoch != epoch || core.value.selected?.id != id) {
+                throw CancellationException("Session selection changed")
+            }
+        }
+        checkSelection()
+        val result = api.forServer(api.serverOf(id)).start()
+        checkSelection()
+        result.session?.takeIf { it.id == id }?.let { lists.applySession(it, localChange = true) }
+        return result
+    }
+
     /** The conversation is shown in the foreground; call again when its activity moves while it stays shown. */
     fun markSeen(id: String) = lists.markSeen(id)
 
@@ -611,20 +712,25 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun deleteSession(id: String, sessionIds: List<String>): List<String> = lists.deleteSession(id, sessionIds)
 
+    /** Invalidate the stream before the linked object's route can disappear. */
+    private fun closeSelected() {
+        sync.clear()
+        _liveMetrics.value = emptyMap()
+        core.update { state ->
+            StoreState(
+                epoch = state.epoch + 1,
+                dial = state.dial + 1,
+                inFlight = state.inFlight,
+                createdReceipts = state.createdReceipts,
+                deliveries = state.deliveries,
+            ).withoutOpenDeliveries()
+        }
+    }
+
     private fun removed(ids: List<String>) {
         val gone = ids.toSet()
         log("removed ${ids.joinToString(",") { it.take(8) }}")
-        if (core.value.sessionId in gone) {
-            // No write of the open lane follows: its rows are the server's no longer.
-            sync.clear()
-            core.update { state ->
-                state.copy(
-                    epoch = state.epoch + 1, dial = state.dial + 1, sessionId = null, selected = null,
-                    timeline = emptyList(), loaded = false, connection = RiffetConnectionState.Idle,
-                    status = null, interaction = null, control = null, subagents = emptyList(),
-                ).withoutOpenDeliveries()
-            }
-        }
+        if (core.value.sessionId in gone) closeSelected()
         _removedSessions.tryEmit(ids)
         scope.launch(background) {
             for (pending in runCatching { creations.list() }.getOrDefault(emptyList())) if (pending.id in gone) runCatching { creations.remove(pending.id) }
@@ -773,22 +879,75 @@ class SessionStore(
         agentId: String?,
         toolGroups: List<String>?,
         extensionsOff: List<String>?,
+    ): PendingSessionCreation = creations.persist(
+        creationInput(agentMemberId, projectId, prompt, attachments, backendId, backendProfileId, model, mode, approval, context, agentId, toolGroups, extensionsOff),
+        targetServerId = projectId?.let(api::serverOf),
+    )
+
+    /** The Android draft owns no second copy of the request. Freeze all fields before the first suspension. */
+    @Throws(Exception::class)
+    suspend fun prepareDraftCreation(
+        draftId: String,
+        serverId: String,
+        agentMemberId: String?,
+        projectId: String?,
+        prompt: String,
+        attachments: List<Attachment>,
+        backendId: NativeBackendId?,
+        backendProfileId: String?,
+        model: String?,
+        mode: String?,
+        approval: String?,
+        context: List<PromptContextReference>,
+        agentId: String?,
+        toolGroups: List<String>?,
+        extensionsOff: List<String>?,
     ): PendingSessionCreation {
+        val current = if (projectId != null) lists.captureTarget(projectId) else lists.captureServer(serverId.ifEmpty { null })
+        check(current() && (projectId == null || api.serverOf(projectId).orEmpty() == serverId)) { L10n.uiText("composer.error.sessionMissing") }
+        val body = creationInput(agentMemberId, projectId, prompt, attachments, backendId, backendProfileId, model, mode, approval, context, agentId, toolGroups, extensionsOff)
+        val request = withContext(outboxIO) { creations.persist(body, serverId, draftId) }
+        if (!current()) throw CancellationException("Server selection changed")
+        return request
+    }
+
+    /** A received or explicitly rejected Android creation can retire only its own journal entry. */
+    @Throws(Exception::class)
+    suspend fun finishDraftCreation(request: PendingSessionCreation) = withContext(outboxIO) {
+        creations.requirePending(request)
+        creations.remove(request.id)
+    }
+
+    private fun creationInput(
+        agentMemberId: String?,
+        projectId: String?,
+        prompt: String,
+        attachments: List<Attachment>,
+        backendId: NativeBackendId?,
+        backendProfileId: String?,
+        model: String?,
+        mode: String?,
+        approval: String?,
+        context: List<PromptContextReference>,
+        agentId: String?,
+        toolGroups: List<String>?,
+        extensionsOff: List<String>?,
+    ): NativeSessionCreateInput {
         require(projectId == null || projectId.isNotBlank()) { "请选择项目" }
         require(projectId != null || backendId != NativeBackendId.CHAT) { "快速对话需要专属项目" }
         require(projectId != null || context.fileReferences().isNullOrEmpty()) { "无项目任务不能引用其他项目文件" }
         require(prompt.isNotBlank()) { "请输入任务内容" }
-        return creations.persist(NativeSessionCreateInput(
+        return NativeSessionCreateInput(
             clientSessionId = newClientId(), projectId = projectId, projectless = if (projectId == null) true else null,
             backendId = backendId?.takeIf { agentId == null } ?: agentId?.let(AgentIds::builtin), agentId = agentId?.takeIf { AgentIds.builtin(it) == null },
             backendProfileId = backendProfileId, model = model?.takeIf { it.isNotBlank() },
             mode = mode?.takeIf { it.isNotBlank() }, approval = approval?.takeIf { it.isNotBlank() },
-            toolGroups = toolGroups, extensionsOff = extensionsOff, agentMemberId = agentMemberId,
+            toolGroups = toolGroups?.toList(), extensionsOff = extensionsOff?.toList(), agentMemberId = agentMemberId,
             initialMessage = NativeMessageInput(commandId = newClientId(), text = prompt,
                 attachments = attachments.takeIf { it.isNotEmpty() }?.map { AttachmentRef(it.id) },
                 context = context.fileReferences(),
-                    references = context.sessionReferences()),
-        ), targetServerId = projectId?.let(api::serverOf))
+                references = context.sessionReferences()),
+        )
     }
 
     @Throws(Exception::class)
@@ -803,7 +962,12 @@ class SessionStore(
      */
     @Throws(Exception::class)
     suspend fun createPreparedSession(request: PendingSessionCreation): Session {
-        creations.requirePending(request)
+        val projectId = request.body.projectId
+        val current = projectId?.let(lists::captureTarget)
+        withContext(outboxIO) { creations.requirePending(request) }
+        if (current?.invoke() == false || (projectId != null && api.serverOf(projectId) != request.targetServerId)) {
+            throw CancellationException("Server selection changed")
+        }
         return lists.createPreparedSession(request.body, request.targetServerId)
     }
 
@@ -864,36 +1028,16 @@ class SessionStore(
         val wasPaused = paused
         paused = false
         when (core.value.connection) {
-            RiffetConnectionState.Reconnecting, is RiffetConnectionState.Failed -> retry()
-            RiffetConnectionState.Live -> if (networkChanged) retry()
-            RiffetConnectionState.Connecting -> if (wasPaused) retry()
+            is RiffetConnectionState.Failed -> retry()
+            RiffetConnectionState.Reconnecting, RiffetConnectionState.Live -> if (networkChanged) retry() else sync.wake()
+            RiffetConnectionState.Connecting -> if (wasPaused || networkChanged) retry() else sync.wake()
             RiffetConnectionState.Idle -> Unit
         }
         // Back in front after a while, or currently showing a load error: catch up the lists too.
         if (lists.list.value.error != null || platformNowMillis() - lists.refreshedAt > REFRESH_ON_WAKE_MILLIS) refresh()
     }
 
-    /**
-     * A lists push names separate session and project revisions; each list reads only when it moved.
-     * Older servers omit the project revision, so the first push supplies their project snapshot.
-     */
-    fun listsChanged(data: String?) {
-        val revision = data?.let { Regex("\"revision\"\\s*:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toLongOrNull() }
-        val projects = data?.let { Regex("\"projects\"\\s*:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toLongOrNull() }
-        val workItems = data?.let { Regex("\"workItems\"\\s*:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toLongOrNull() }
-        lists.refreshProjects(projects)
-        if (workItems != null) lists.refreshWorkItems(workItems)
-        if (!lists.listsMoved(revision)) return
-        scope.launch {
-            try {
-                lists.pollSessions()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // The fallback poll retries.
-            }
-        }
-    }
+    fun listsChanged(data: String?) = lists.listsChanged(data)
 
     /** Suspend foreground streaming without discarding the visible transcript or its anchor. */
     fun pause() {
@@ -952,7 +1096,7 @@ class SessionStore(
                 connection = if (state.sessionId != null) RiffetConnectionState.Failed(UNAUTHENTICATED_REASON) else state.connection,
             )
         }
-        sync.pause()
+        sync.signedOut()
         lists.cancelPrefetch()
     }
 
@@ -977,6 +1121,11 @@ class SessionStore(
         if (core.value.connection is RiffetConnectionState.Failed) retry() else loadOlder()
     }
 
+    fun retryNewerHistory() {
+        core.update { it.copy(newerHistoryError = null) }
+        if (core.value.connection is RiffetConnectionState.Failed) retry() else loadNewer()
+    }
+
     /**
      * Fetches the page before the oldest event of [toolCallId]'s transcript and prepends it.
      *
@@ -987,8 +1136,20 @@ class SessionStore(
      */
     fun loadOlderSubagent(toolCallId: String) = sync.loadOlderLane(toolCallId)
 
-    /** Clears the child paging failure so the reader may retry the top of the page. */
-    fun clearSubagentError() = sync.clearLaneError()
+    /** Fetches the page after the newest held event of [toolCallId]'s lane while away from its tail. */
+    fun loadNewerSubagent(toolCallId: String) = sync.loadNewerLane(toolCallId)
+
+    /** Returns [toolCallId]'s lane to its newest rows after bottom eviction. */
+    fun jumpToLatestSubagent(toolCallId: String) = sync.jumpToLatestLane(toolCallId)
+
+    /** Reports which end of [toolCallId]'s window the reader is nearer to, guiding eviction. */
+    fun setSubagentReaderAtEnd(toolCallId: String, atEnd: Boolean) = sync.setLaneReaderAtEnd(toolCallId, atEnd)
+
+    /** Clears the child paging failure so the reader may retry the top or bottom of the page. */
+    fun clearSubagentError() = sync.clearLaneError(null)
+
+    /** Clears paging errors on [toolCallId]'s child lane specifically. */
+    fun clearSubagentError(toolCallId: String) = sync.clearLaneError(toolCallId)
 
     /* --------------------------------------------------------------------------------------- */
     /* Composer: upload, send, queue, retry, answer                                             */
@@ -999,10 +1160,15 @@ class SessionStore(
      *
      * `picked.bytes` has already been downscaled by the platform picker (see
      * `rememberAttachmentPicker`), which is what keeps the base64 body far below the server's
-     * 24 MiB attachment cap; the composer additionally rejects anything that still exceeds it.
+     * 24 MiB inline attachment cap; the composer additionally rejects anything that still exceeds it.
      */
     @Throws(Exception::class)
     suspend fun uploadAttachment(picked: UploadableAttachment): Attachment = composer.uploadAttachment(picked)
+
+    /** The caller captures the destination before picking a file, including on the new session page. */
+    @Throws(Exception::class)
+    suspend fun uploadFile(file: UploadableFile, projectId: String?, progress: UploadProgress): Attachment =
+        api.uploadFile(file, projectId, progress)
 
     /** The `/` menu for [session]'s backend, in the project and profile it runs on. */
     @Throws(Exception::class)
@@ -1109,7 +1275,10 @@ class SessionStore(
 
     /** Stops the CLI's current turn, as the web's stop button does. */
     @Throws(Exception::class)
-    suspend fun interrupt(): Boolean = composer.interrupt()
+    suspend fun interrupt(sessionId: String) {
+        // Every active-conversation failure is reported through the composer state.
+        composer.interrupt(sessionId)
+    }
 
     @Throws(Exception::class)
     suspend fun interruptFor(sessionId: String): Boolean = composer.interruptFor(sessionId)
@@ -1176,6 +1345,11 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun takeBackQueued(run: Run): QueuedDraft? = composer.takeBackQueued(run)
 
+    /** Android persists the merged draft before a locally rejected command is retired. */
+    @Throws(Exception::class)
+    suspend fun restoreQueued(run: Run, save: suspend (QueuedDraft) -> Unit): Boolean =
+        composer.takeBackQueued(run, save) != null
+
     /**
      * Retries an uncertain send with the *original* request. The body comes from the outbox, so the
      * `commandId` — and therefore the server's idempotency receipt — is unchanged. When the original
@@ -1203,6 +1377,10 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun syncInteraction(): NativeInteraction? = interactions.syncInteraction()
 
+    /** Extends the pending protocol interaction's deadline and applies the authoritative revision. */
+    @Throws(Exception::class)
+    suspend fun extendInteraction(interactionId: String): NativeInteraction = interactions.extendInteraction(interactionId)
+
     /** Clears the composer's error/notice lines, e.g. when the user starts a new attempt. */
     fun clearComposerMessages() = composer.clearComposerMessages()
 }
@@ -1227,8 +1405,8 @@ internal fun log(message: String) = AppLog.log("store", message)
 internal fun shortId(id: String?): String = id?.takeLast(8) ?: "-"
 
 internal fun describeRun(run: Run): String {
-    val native = run.native
-    return "${shortId(run.id)}:${run.state}/${native?.delivery}/${native?.stage} msg=${native?.nativeMessageId != null}"
+    val standing = run.standing()
+    return "${shortId(run.id)}:${standing?.status ?: run.state}/${standing?.input}"
 }
 
 /** How long the device copy must sit still before the search index catches up with it. */
@@ -1239,3 +1417,6 @@ private const val REFRESH_ON_WAKE_MILLIS = 30_000L
 
 /** What the connection and the list say once the server has rejected this device's token. */
 internal val UNAUTHENTICATED_REASON: String get() = L10n.uiText("auth.unauthenticated")
+
+/** Every subagent lane of [sessionId] (`sub:<toolCallId>`), as the trace summary lists them. */
+data class SubagentLanes(val sessionId: String, val lanes: List<SessionLane>)

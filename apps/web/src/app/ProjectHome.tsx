@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconHistory, IconLaptop, IconLink, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
-import { AGENT_CALL_TOOL_GROUP, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
+import { AGENT_CALL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -12,16 +12,17 @@ import { OfflineActionTip } from '@/components/ui/server-state';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
-import { api, apiFor, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
+import { api, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { catalogEntry, catalogParams, catalogSelection, parseSelection, pickedSelection } from '@/lib/models';
-import { agentMarkStyle, backendSelection, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { backendSelection, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { isAssistantProject } from '@/lib/project-family';
 import { cleanLabel, cn, relativeTime } from '@/lib/utils';
 import { sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { ApprovalPicker, ApprovalSummary } from './session/ApprovalPicker';
-import { ToolsPicker, lastToolGroups, offersExtensionToggles, offersRiffetTools, phoneGroup, rememberToolGroups, useControllablePhones, useExtensionsOffered, useLinkableServers, usePluginToolGroups } from './session/ToolsPicker';
+import { PROJECTLESS_PICK_SCOPE, ToolsPicker, lastToolGroups, offersExtensionToggles, offersRiffetTools, phoneGroup, rememberToolGroups, useControllablePhones, useExtensionsOffered, useLinkableServers, usePluginToolGroups } from './session/ToolsPicker';
+import { useMatchedConversationRules } from './session/conversationRules';
 import type { AgentMentionSource } from './session/agentMentions';
 import { AgentLogo } from '@/components/AgentLogo';
 import { BackendPicker } from './session/BackendPicker';
@@ -32,6 +33,8 @@ import { Composer, type ComposerProps } from './session/Composer';
 import { useServerAvailability } from './state/serverAvailability';
 import type { ModelProviderChoices } from './session/ModelPicker';
 import { modelUsageAliases, type Choice } from './session/model';
+import { nativeSlashRoutes } from './session/slashRouting';
+import { leadingSlashCommand } from './session/slashMenu';
 import { useSlashCatalog } from './session/useSlashCatalog';
 import { useLingering, WAIT_GRACE_MS } from './session/sessionLayout';
 import { useGitStatus } from './state/gitStatusStore';
@@ -43,6 +46,7 @@ import { AssistantSetup } from './work-items/AssistantSetup';
 import { isDefaultMember } from './work-items/assistant';
 import { MemberAvatar } from './team/MemberAvatar';
 import { MemberSessionsList } from './team/MemberSessionsList';
+import type { MemberConfigTab } from './team/MemberConfigDialog';
 import { formatServerPlatform, type HomeServerOption } from './useServerLabel';
 import { collectNonDefaultChips, inferModelProtocol } from './model-chat/tree';
 
@@ -85,7 +89,7 @@ export interface NewSessionComposerProps {
   project?: ProjectRecord;
   /** Standing team member whose home composer is open (docs/TEAM.md). */
   member?: AgentMember;
-  onOpenMemberConfig?: () => void;
+  onOpenMemberConfig?: (tab?: MemberConfigTab) => void;
   referenceProjectId?: string;
   recentModel?: string;
   /** Every project, so the composer can offer the others as new-session directories. */
@@ -138,6 +142,8 @@ export interface NewSessionComposerProps {
   onError: (message: string) => void;
   /** Called when the user picks a model here, so the choice can be remembered globally. */
   onRememberModel?: (model: string) => void;
+  /** Called when the user picks a permission mode here, so it becomes the Agent's default. */
+  onRememberApproval?: (approval: string) => void;
   /** Fullscreen editing; the host makes the rest of the page inert while it is open. */
   fullscreen?: boolean;
   onFullscreenChange?: (open: boolean) => void;
@@ -164,7 +170,7 @@ interface Props extends NewSessionComposerProps {
 /**
  * The directory, agent, model and first message of a new conversation: the project page's hero.
  */
-export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
+export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, onRememberApproval, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
   const { t } = useLingui();
   const quickChat = backendId === 'chat';
   // A standing member or 助理 has its directory fixed by its scope, and keeps its own model selection.
@@ -194,9 +200,13 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const defaultApproval = capabilities?.permissions.find((option) => option.id === savedDefaults?.approval)?.id ?? defaultBackendPermission(capabilities) ?? '';
   const [approval, setApproval] = useState(defaultApproval);
   const approvalBaseline = useRef(defaultApproval);
-  // Regular conversations start from the last pick on this browser; a team member starts from its own
-  // configured defaults (`member.toolGroups`) so linked servers, devices and plugins carry into every run.
-  const [regularToolGroups, setRegularToolGroups] = useState<ToolGroupId[]>(lastToolGroups);
+  // Regular conversations start from the last pick on this browser (linked servers: the last in this project);
+  // a team member starts from its own configured defaults (`member.toolGroups`) so linked servers, devices and plugins carry into every run.
+  // Conversations without a project share one scope of their own.
+  const pickScope = project?.id ?? PROJECTLESS_PICK_SCOPE;
+  const rememberedToolGroups = useMemo(() => lastToolGroups(pickScope), [pickScope]);
+  const [regularPick, setRegularPick] = useState<{ scope: string; groups: ToolGroupId[] }>();
+  const regularToolGroups = regularPick?.scope === pickScope ? regularPick.groups : rememberedToolGroups;
   const memberToolGroupsKey = member ? `${member.id}\u0000${JSON.stringify(member.toolGroups ?? [])}` : '';
   const [memberToolGroupsPick, setMemberToolGroupsPick] = useState<{ key: string; groups: ToolGroupId[] }>({ key: '', groups: NO_TOOL_GROUPS });
   const memberToolGroupsEdited = Boolean(member && memberToolGroupsPick.key === memberToolGroupsKey);
@@ -208,9 +218,9 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
       setMemberToolGroupsPick({ key: memberToolGroupsKey, groups: next });
       return;
     }
-    setRegularToolGroups(next);
-    rememberToolGroups(next);
-  }, [member, memberToolGroupsKey]);
+    setRegularPick({ scope: pickScope, groups: next });
+    rememberToolGroups(next, pickScope);
+  }, [member, memberToolGroupsKey, pickScope]);
   const activeServerId = serverId ?? (project && !project.system ? (serverOfObject(project.id) ?? '') : '');
   const activeServer = serverOptions?.find((item) => item.id === activeServerId) ?? serverOptions?.[0];
   const { phones } = useControllablePhones(member ? toolGroups : NO_TOOL_GROUPS);
@@ -228,11 +238,12 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const toolsOffered = callsOffered || (!quickChat && offersRiffetTools(capabilities) && (phones.length > 0 || pluginTools.available.length > 0 || linkedServerTools.offered));
   const teamMembers = useLists((state) => state.teamMembers);
   const agentMentions = useMemo<AgentMentionSource | undefined>(
-    () => callsOffered ? { projectId: project?.id ?? '', backends, members: teamMembers, ...(member ? { currentMemberId: member.id } : {}) } : undefined,
-    [callsOffered, project?.id, backends, teamMembers, member],
+    () => callsOffered ? { projectId: project?.id ?? '', serverId: activeServerId, backends, members: teamMembers, ...(member ? { currentMemberId: member.id } : {}) } : undefined,
+    [callsOffered, project?.id, activeServerId, backends, teamMembers, member],
   );
   const [selection, setSelection] = useState(defaultModel);
   const [selectionEdited, setSelectionEdited] = useState(false);
+  const [approvalEdited, setApprovalEdited] = useState(false);
   /*
    * The composer survives tab/provider switches. Each target keeps its own model and approval;
    * returning to it restores explicit picks while untouched controls follow their saved defaults.
@@ -240,14 +251,16 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   // The 助理 or team member keeps a choice of its own, apart from the same agent's elsewhere.
   const choiceScope = `${activeServerId ? `${activeServerId}${CHOICE_SEPARATOR}` : ''}${memberScopePrefix}${backendId}${CHOICE_SEPARATOR}${profileId ?? ''}`;
   const [selectionScope, setSelectionScope] = useState(choiceScope);
-  const choices = useRef(new Map<string, { selection: string; approval: string; mode?: string; edited: boolean }>());
+  const choices = useRef(new Map<string, { selection: string; approval: string; approvalEdited: boolean; mode?: string; edited: boolean }>());
   if (selectionScope !== choiceScope) {
-    choices.current.set(selectionScope, { selection, approval, mode: pickedMode, edited: selectionEdited });
+    choices.current.set(selectionScope, { selection, approval, approvalEdited, mode: pickedMode, edited: selectionEdited });
     const previous = choices.current.get(choiceScope);
+    const scopedApproval = assistant || Boolean(activeServerId);
     setSelectionScope(choiceScope);
     setSelectionEdited(previous?.edited ?? false);
     setSelection(previous?.edited ? previous.selection : defaultModel);
-    setApproval(previous?.approval ?? defaultApproval);
+    setApprovalEdited(scopedApproval ? (previous?.approvalEdited ?? false) : false);
+    setApproval(scopedApproval && previous?.approvalEdited ? previous.approval : defaultApproval);
     approvalBaseline.current = defaultApproval;
     setPickedMode(previous?.mode);
     modeBaseline.current = defaultMode;
@@ -265,6 +278,32 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const extensionsOff = extensionsOffPick.scope === extensionScope ? extensionsOffPick.off : NO_EXTENSIONS_OFF;
   const extensionPick = extensionToggles && project ? { backendId, ...(activeProfileId ? { profileId: activeProfileId } : {}), projectId: project.id, toggles: extensionToggles, off: extensionsOff, onChange: (next: string[]) => setExtensionsOffPick({ scope: extensionScope, off: next }) } : undefined;
   const extensionsOffered = useExtensionsOffered(extensionPick);
+  const { nav } = useStores();
+  const projectList = useLists((state) => state.projects);
+  const ruleContext = useMemo(() => {
+    const originProject = project?.worktree ? projectList.find((item) => item.id === project.worktree?.originProjectId) : undefined;
+    const effectiveModel = defaultModel ? parseSelection(defaultModel).model || defaultModel : undefined;
+    return {
+      ...(project ? { project } : {}),
+      ...(originProject ? { originProject } : {}),
+      ...(effectiveModel ? { effectiveModel } : {}),
+    };
+  }, [project, projectList, defaultModel]);
+  const selectedModelForRules = !quickChat ? parseSelection(selection || defaultModel).model || selection || defaultModel : undefined;
+  const { matched: matchedRules } = useMatchedConversationRules(
+    settings.conversationRules,
+    {
+      backendId,
+      backendProfileId: activeProfileId,
+      model: selectedModelForRules || undefined,
+      agentMemberId: member?.id,
+    },
+    ruleContext,
+    !quickChat && !activeServerId,
+  );
+  const rulesPick = useMemo(() => (matchedRules.length > 0
+    ? { items: matchedRules, off: extensionsOff, onChange: (next: string[]) => setExtensionsOffPick({ scope: extensionScope, off: next }), onManage: () => nav.openSettings('rules') }
+    : undefined), [matchedRules, extensionsOff, extensionScope, nav]);
   // Prefer the grouped copy: right after a provider switch it already holds the new provider's
   // models, while the single-profile catalog is still a request behind.
   const activeCatalog = grouped?.find((entry) => entry.profile.id === activeProfileId)?.models ?? catalog;
@@ -311,9 +350,8 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
       };
     });
   }, [grouped, backend, backendId, settings.nativeBackendDefaults, settings.defaultModel, assistant, label, t]);
-  // Usage is read for the active provider only, stored raw so ModelPicker, settings and plugin pages share one cache.
-  const loadModelUsage = useCallback((signal: AbortSignal) => apiFor(activeServerId || undefined).backendUsage(backendId, { ...(project?.id ? { projectId: project.id } : { scope: 'global' as const }), ...(activeProfileId ? { profileId: activeProfileId } : {}) }, signal), [activeServerId, backendId, project?.id, activeProfileId]);
   const slash = useSlashCatalog(quickChat || backend?.available === false ? undefined : backendId, { ...(project?.id ? { projectId: project.id } : { scope: 'global' as const }), ...(activeProfileId ? { profileId: activeProfileId } : {}), ...(activeServerId ? { serverId: activeServerId } : {}) });
+  const routes = useMemo(() => nativeSlashRoutes(slash.catalog, capabilities), [slash.catalog, capabilities]);
   const selected = backendSelection(backendId, activeCatalog, selection);
   const effectiveSelection = launchSelection(activeCatalog, selected);
   const selectionNeedsCatalog = Boolean(selection) && (catalogLoading || Boolean(catalogError) || activeCatalog.length === 0);
@@ -333,7 +371,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const agentChoices = !quickChat && !mobile;
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const pickerBackends = useMemo(() => backends.filter((entry) => entry.backendId !== 'chat' && entry.cliMissing !== true), [backends]);
-  const agentOf = (id: NativeBackendId) => ({ id, label: label(id), icon: <AgentLogo backend={id} size={14} style={agentMarkStyle(id)} /> });
+  const agentOf = (id: NativeBackendId) => ({ id, label: label(id), icon: <AgentLogo backend={id} size={14} /> });
   const listedBackend = backends.find((entry) => entry.backendId === backendId);
   const activeAgentMissing = listedBackend?.cliMissing === true;
   /** The active agent's row while its providers are not grouped: the same id it has while another agent is active, so the column keeps its place when it becomes the active one. */
@@ -452,6 +490,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   useEffect(() => {
     const previous = approvalBaseline.current;
     approvalBaseline.current = defaultApproval;
+    if (previous !== defaultApproval) setApprovalEdited(false);
     setApproval((current) => previous !== defaultApproval || !capabilities?.permissions.some((option) => option.id === current) ? defaultApproval : current);
   }, [capabilities, defaultApproval]);
   useEffect(() => {
@@ -511,7 +550,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
     [directories, hasServerPill, activeServerId],
   );
   const needsRemoteDirectory = !quickChat && !assistant && Boolean(activeServerId) && !project;
-  const pillClass = 'flex h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-xs text-fg-2 transition-colors outline-none hover:bg-hover hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg focus-visible:ring-2 focus-visible:ring-focus';
+  const pillClass = 'flex h-7 max-w-full items-center gap-1.5 rounded-control px-2 text-xs text-fg-2 transition-colors outline-none hover:bg-hover hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg focus-visible:ring-2 focus-visible:ring-focus';
 
   const creationNotices: FeedbackMessage[] = [];
   if (backendIssue) creationNotices.push({ id: `backend:${backendIssue}`, text: backendIssue, tone: 'danger' });
@@ -587,12 +626,13 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         </DropdownMenu>)}
       </div>}
 
+      {/* Arriving here leaves focus where it was; only ⌘N and the palette's 新建会话 hand it over (`focusNewSessionComposer`). */}
       <Composer
         variant="hero"
-        autoFocus
         projectId={project?.id ?? ''}
         serverId={activeServerId || undefined}
         referenceProjectId={referenceProjectId}
+        inlineAttachmentsOnly={quickChat}
         referencesEnabled={!quickChat}
         // One composer and one draft across task/chat tabs; only task references are project-bound.
         draftKey="new:home"
@@ -600,7 +640,8 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         onFullscreenChange={onFullscreenChange}
         enterBehavior={settings.composerEnterBehavior}
         placeholder={quickChat || assistant ? t`输入消息…` : t`描述任务…`}
-        commands={(!quickChat ? slash.catalog?.items : undefined) ?? capabilities?.slashCommands ?? []}
+        commands={routes.menu}
+        allowUnknownCommand={() => routes.allowUnknown}
         inlineSkills={!quickChat && (slash.catalog?.inlineSkills ?? capabilities?.inlineSkills)}
         onSlashMenuOpen={quickChat ? undefined : slash.refresh}
         fileMentions={!quickChat && Boolean(project) && !isAssistantProject(project)}
@@ -621,13 +662,17 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             side={fullscreen ? 'top' : 'bottom'}
             value={approval}
             options={capabilities.permissions}
-            onChange={setApproval}
+            onChange={(next) => {
+              setApproval(next);
+              setApprovalEdited(true);
+              if (!quickChat) onRememberApproval?.(next);
+            }}
             {...(capabilities.supportsModeSelection ? { modes: capabilities.modes, mode, onModeChange: setPickedMode } : {})}
             compact={!mobile}
             disabled={busy || !capabilities.supportsPermissionSelection}
           />
         ) : undefined}
-        toolsPicker={toolsOffered || extensionsOffered ? <ToolsPicker value={pickedToolGroups} onChange={changeToolGroups} extensions={extensionPick} agents={callsOffered} servers={!activeServerId} disabled={busy} onError={onError} /> : undefined}
+        toolsPicker={toolsOffered || extensionsOffered || matchedRules.length > 0 ? <ToolsPicker value={pickedToolGroups} onChange={changeToolGroups} extensions={extensionPick} rules={rulesPick} agents={callsOffered} servers={!activeServerId} disabled={busy} onError={onError} /> : undefined}
         statusChips={quickChat && modelChatConfig ? (() => {
           const protocol = inferModelProtocol(submitSelection || model);
           const chips = collectNonDefaultChips(modelChatConfig, protocol, {
@@ -652,7 +697,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                 <button
                   type="button"
                   onClick={() => onOpenModelChatPanel?.('params')}
-                  className="inline-flex h-6 items-center rounded-sm bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+                  className="inline-flex h-6 items-center rounded-small bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
                 >
                   System
                 </button>
@@ -661,7 +706,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                 <button
                   type="button"
                   onClick={() => onOpenModelChatPanel?.('context')}
-                  className="inline-flex h-6 items-center rounded-sm bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+                  className="inline-flex h-6 items-center rounded-small bg-subtle px-2 text-2xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
                 >
                   {t`材料 ${activeDocCount}`}
                 </button>
@@ -672,7 +717,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
                   type="button"
                   onClick={() => onOpenModelChatPanel?.(chip.id === 'stateless' || chip.id === 'window' || chip.id === 'full' || chip.id === 'cache' ? 'context' : 'params')}
                   className={cn(
-                    'inline-flex h-6 items-center rounded-sm px-2 text-2xs transition-colors',
+                    'inline-flex h-6 items-center rounded-small px-2 text-2xs transition-colors',
                     chip.tone === 'warning'
                       ? 'bg-warning-soft text-warning hover:opacity-90'
                       : chip.tone === 'accent'
@@ -695,14 +740,13 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         providers={agentSources ?? providerChoices}
         // Named the way the rows are: by profile while the providers come grouped, else by the column's own ids.
         activeProviderId={providerChoices ? activeProfileId : agentSources ? activeSourceId : undefined}
-        modelLeading={agentSources && <><AgentLogo backend={backendId} size={14} className="shrink-0" style={agentMarkStyle(backendId)} /><span className="sr-only">{label(backendId)}</span></>}
+        modelLeading={agentSources && <><AgentLogo backend={backendId} size={14} className="shrink-0" /><span className="sr-only">{label(backendId)}</span></>}
         modelSourceLabel={activeServerId && activeServer ? t`来自 ${activeServer.name}` : undefined}
         onPreviewModelProvider={(id) => { const other = splitOther(`${id}${OTHER_AGENT}`); if (other && id !== activeSourceId) agentModels.load(other.backendId, other.profileId); }}
         onSelectModelProvider={selectModelProvider}
         onModelPickerOpenChange={agentChoices ? (open) => { setAgentPickerOpen(open); if (open) onAgentPickerOpen(); } : undefined}
-        loadModelUsage={activeAgentMissing ? undefined : loadModelUsage}
+        modelUsageTarget={activeAgentMissing ? undefined : { serverId: activeServerId, backendId, profileId: activeProfileId }}
         refreshCatalog={quickChat ? onRetryCatalog : agentChoices && activeAgentMissing ? undefined : onRefreshCatalog}
-        usageScopeKey={`${activeServerId}|${backendId}|${project?.id ?? 'global'}|${activeProfileId ?? ''}`}
         model={model ? modelChoice : undefined}
         onModelChange={(id) => {
           // A model picked again on a provider comes back as last used there; another one keeps the
@@ -754,13 +798,19 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         }}
         references={references}
         onReferencesChange={onReferencesChange}
-        feedback={pendingCreations?.length ? <div className="flex flex-col gap-2 text-xs text-fg-3" role="status">{pendingCreations.map(body => <div key={body.clientSessionId} className="rounded-lg bg-subtle px-3 py-2">
+        feedback={pendingCreations?.length ? <div className="flex flex-col gap-2 text-xs text-fg-3" role="status">{pendingCreations.map(body => <div key={body.clientSessionId} className="rounded-container bg-subtle px-3 py-2">
           <p className="line-clamp-2 break-words text-fg-2">{body.initialMessage.text}</p>
           <div className="mt-1 flex flex-wrap items-center gap-3"><span>{body.rejected ? <Trans>发送失败</Trans> : <Trans>暂时无法确认是否已发送</Trans>}</span>{body.rejected ? <button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body, 'restore')} className="underline underline-offset-2 disabled:opacity-50"><Trans>恢复到输入框</Trans></button> : <><button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body)} className="underline underline-offset-2 disabled:opacity-50"><Trans>检查状态</Trans></button><button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body, true)} className="underline underline-offset-2 disabled:opacity-50"><Trans>重试发送</Trans></button></>}{busy && <Spinner className="size-3" />}</div>
         </div>)}</div> : undefined}
         restoreDraft={creationRestore && creationRestore.projectId === project?.id ? creationRestore.draft : undefined}
         onSubmitPersisted={onCreationPersisted}
         onSubmit={(prompt, attachments, context) => {
+          const command = leadingSlashCommand(prompt);
+          if (command && routes.rejects(command.name)) {
+            const { name } = command;
+            onError(t`当前会话无法使用 /${name}`);
+            return Promise.resolve(false);
+          }
           const chatPatch: ModelChatConfigPatch | undefined = quickChat && modelChatConfig ? (() => {
             const patch: ModelChatConfigPatch = { ...modelChatConfig };
             if (modelChatDocs?.length) patch.pinnedDocs = [...modelChatDocs];
@@ -785,18 +835,13 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             ? parseSelection(submitSelection).model
             : submitSelection;
           const sendToolGroups = toolsOffered && (!member || memberToolGroupsEdited);
-          return submit({ ...(project?.id ? { projectId: project.id } : { projectless: true }), prompt, attachments, context, mode: quickChat ? 'agent' : mode, ...(effectiveModel ? { model: effectiveModel } : {}), ...(quickChat ? { backendId: 'chat', backendProfileId: null, ...(chatPatch ? { chatConfig: chatPatch } : {}) } : { approval }), ...(sendToolGroups ? { toolGroups: pickedToolGroups } : {}), ...(extensionPick && extensionsOff.length ? { extensionsOff } : {}), ...(member ? { agentMemberId: member.id } : {}) })
-            .then((ok) => {
-              if (ok && !member) {
-                setRegularToolGroups((current) => current.some((id) => id.startsWith('server:')) ? current.filter((id) => !id.startsWith('server:')) : current);
-              }
-              return ok;
-            });
+          const sendExtensionsOff = !quickChat ? extensionsOff.filter((item) => Boolean(extensionPick) || item.startsWith(RULE_OFF_PREFIX)) : [];
+          return submit({ ...(project?.id ? { projectId: project.id } : { projectless: true }), prompt, attachments, context, mode: quickChat ? 'agent' : mode, ...(effectiveModel ? { model: effectiveModel } : {}), ...(quickChat ? { backendId: 'chat', backendProfileId: null, ...(chatPatch ? { chatConfig: chatPatch } : {}) } : { approval }), ...(sendToolGroups ? { toolGroups: pickedToolGroups } : {}), ...(sendExtensionsOff.length ? { extensionsOff: sendExtensionsOff } : {}), ...(member ? { agentMemberId: member.id } : {}) });
         }}
         onError={onError}
       />
       <FeedbackNotices scope={`${project?.id ?? 'global'}:${backendId}:${activeProfileId ?? ''}`} messages={creationNotices}
-        className="mt-2" noticeClassName="items-start rounded-lg px-3 py-2 text-xs" icon={null}
+        className="mt-2" noticeClassName="items-start rounded-container px-3 py-2 text-xs" icon={null}
         action={message => message.id.startsWith('backend:')
           ? <Button size="xs" variant="quiet" onClick={onRetryCatalog} disabled={catalogLoading} className="-my-1 shrink-0">{t`重新检测`}</Button>
           : message.id === 'remote-directory' && onChooseDirectory
@@ -864,7 +909,7 @@ export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpe
             ) : <>
               {project && (composer.member || isAssistantProject(project)) && (
                 <>
-                  <AssistantSetup projectId={project.id} backendId={backendId} profileId={composer.profileId} member={composer.member} onOpenConfig={composer.onOpenMemberConfig} />
+                  <AssistantSetup onOpenConfig={composer.member ? composer.onOpenMemberConfig : undefined} />
                   {composer.member && <MemberSessionsList member={composer.member} sessions={sessions} onSelectSession={onSelectSession} />}
                 </>
               )}
@@ -893,7 +938,7 @@ export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpe
                   <h2 className="mb-1 px-2 text-xs font-medium text-fg-3"><Trans>最近会话</Trans></h2>
                   <div className="flex flex-col">
                     {recent.map((session) => (
-                      <button key={session.id} type="button" onClick={() => onSelectSession(session)} className="group/recent flex h-10 items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-hover">
+                      <button key={session.id} type="button" onClick={() => onSelectSession(session)} className="group/recent flex h-10 items-center gap-3 rounded-control px-2 text-left text-sm hover:bg-hover">
                         {session.kind === 'native' ? <IconSquareTerminal className="size-4 shrink-0 text-fg-4" /> : <StatusDot className="mx-[5px]" tone={session.state === 'running' ? 'accent' : session.state === 'waiting' ? 'warning' : 'idle'} />}
                         <span className="min-w-0 flex-1 truncate text-fg">{session.title}</span>
                         <span className="shrink-0 text-xs text-fg-3">{label(sessionBackend(session))}</span>
@@ -921,7 +966,7 @@ export function NoProjects({ onAddProject, header }: { onAddProject: () => void;
     <div className="flex min-h-0 flex-1 flex-col">
       {header}
       <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 pb-24 text-center">
-        <div className="grid size-12 place-items-center rounded-2xl bg-subtle text-fg-2"><IconFolderPlus className="size-5" /></div>
+        <div className="grid size-12 place-items-center rounded-card bg-subtle text-fg-2"><IconFolderPlus className="size-5" /></div>
         <div className="flex max-w-sm flex-col gap-1.5">
           <h1 className="text-xl font-semibold text-fg"><Trans>添加第一个项目</Trans></h1>
           <p className="text-sm text-fg-3"><Trans>选择运行服务器的电脑上的代码目录，所选 Agent 会在其中读写文件、执行命令。</Trans></p>

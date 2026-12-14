@@ -1,8 +1,16 @@
 import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+import { extendTailwindMerge } from 'tailwind-merge';
+
+const merge = extendTailwindMerge({
+  extend: {
+    theme: {
+      radius: ['piece', 'small', 'control', 'container', 'card', 'menu', 'floating', 'bubble', 'menu-item', 'card-row', 'segment-thumb'],
+    },
+  },
+});
 
 export function cn(...inputs: ClassValue[]): string {
-  return twMerge(clsx(inputs));
+  return merge(clsx(inputs));
 }
 
 /** Controls marked `data-closes-overlay` navigate away, so the popover or sheet showing them should close. */

@@ -63,3 +63,20 @@ apps/macos/.swiftpm/
 *.mobileprovision
 .claude/
 .arc/
+
+# Native headless terminal host build cache and artifacts
+crates/riffet-mux/.cache/
+crates/riffet-mux/target/
+crates/riffet-mux/dist/
+/bin/mux/
+
+
+crates/riffet-proc-core/target/
+crates/riffet-process/target/
+crates/riffet-process/dist/
+/bin/process/
+
+# Native workspace search & incremental index engine build artifacts
+crates/riffet-index/target/
+crates/riffet-index/dist/
+/bin/index/

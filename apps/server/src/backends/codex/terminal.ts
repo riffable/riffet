@@ -9,6 +9,7 @@ import { codexInvocation, codexInvocationFingerprint, codexTerminalEndpoint } fr
 import { isMissingTerminalError } from './errors.js';
 import type { CodexFlavor } from './flavors.js';
 import type { CodexObservation } from './observation.js';
+import { prepareTraeStandingHome } from './standing-home.js';
 import type { TerminalEndpointState } from './types.js';
 
 /** What `CodexTerminal` needs from the runtime that owns it. */
@@ -57,6 +58,13 @@ export class CodexTerminal {
   /** The result of the last endpoint check, which the connection's conflict message reads. */
   get endpointStateValue(): TerminalEndpointState { return this.state; }
   get appearancePending(): boolean { return this.pendingAppearance; }
+
+  /** Whether this runtime currently has a live companion TUI attached. */
+  async isRunning(): Promise<boolean> {
+    if (!this.terminalId) return false;
+    try { return (await this.ctx.host.terminal.get(this.terminalId)).state === 'running'; }
+    catch { return false; }
+  }
 
   /** The session names a terminal this runtime did not know: its endpoint is checked again. */
   adoptTerminal(id: string | undefined): void {
@@ -110,10 +118,11 @@ export class CodexTerminal {
       '--cd', project.cwd, 'resume', this.ctx.threadId()!,
     ];
     const invocation = codexInvocation([command, ...args], project.cwd, this.ctx.threadId()!);
+    const standing = flavor.id === 'traex' && this.ctx.host.standing?.launch(project, this.ctx.session());
     return {
       command,
       args,
-      env: flavor.env(profile.config),
+      env: standing ? { ...flavor.env(profile.config), ...await prepareTraeStandingHome(standing, profile) } : flavor.env(profile.config),
       ...(token ? { secretEnv: { [TUI_TOKEN_ENV]: token } } : {}),
       cwd: project.cwd,
       title: this.label,

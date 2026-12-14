@@ -130,7 +130,7 @@ final class SessionOrchestrator {
             let runs = loaded ?? []
             // The reader moved to another conversation meanwhile; its editor is not theirs to see here.
             guard workbench.selected?.id == session.id else { return }
-            let first = runs.first { $0.native?.intent != "steer" && !$0.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            let first = runs.first { !$0.isSteer() && !$0.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             let target = LaunchChoice(agent: session.agent, profileId: session.backendProfileId, model: session.model, mode: session.mode, approval: session.approval)
             let draft = AutomationDraft(name: session.shownTitle, prompt: first?.prompt ?? "", target: target, projectId: session.projectId)
             sheet = .template(TemplatePrefill(draft: draft, notice: failed ? String(localized: "没能读取首条提问，可手动填写") : nil))
@@ -172,6 +172,7 @@ extension View {
 }
 
 private struct SessionOrchestrationModifier: ViewModifier {
+    @Environment(\.palette) private var palette
     @Bindable var orchestrator: SessionOrchestrator
     let workbench: Workbench
     let session: Session
@@ -195,13 +196,10 @@ private struct SessionOrchestrationModifier: ViewModifier {
                     }
                 }
             }
-            .alert(
-                orchestrator.message?.title ?? "",
-                isPresented: Binding(get: { orchestrator.message != nil }, set: { if !$0 { orchestrator.message = nil } })
-            ) {
-                Button("好") {}
-            } message: {
-                Text(orchestrator.message?.detail ?? "")
+            .sheet(item: Binding(get: { orchestrator.message }, set: { orchestrator.message = $0 })) { message in
+                SheetScaffold(Text(verbatim: message.title), width: .confirm, primary: SheetAction("好") { orchestrator.message = nil }, cancelTitle: nil) {
+                    Text(verbatim: message.detail).font(RiffetFont.body).foregroundStyle(palette.fg2).fixedSize(horizontal: false, vertical: true)
+                }
             }
     }
 }
@@ -371,7 +369,7 @@ struct RewindSheet: View {
                             .foregroundStyle(palette.fg)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .help(change.path)
+                            .tip(change.path)
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, 3)

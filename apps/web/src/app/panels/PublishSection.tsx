@@ -191,13 +191,13 @@ export function PublishSection({ project, status, sessionId, active, onError, on
   return (
     <div className="shrink-0">
       <div className="flex h-8 items-center gap-2 px-4 text-xs text-fg-3">
-        <button type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} className="group/pub -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-hover">
+        <button type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} className="group/pub -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-control px-1.5 py-1 hover:bg-hover">
           <IconGitBranch className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate font-mono text-fg-2">{branch.branch}</span>
           {branch.ahead > 0 && <span className="flex shrink-0 items-center tabular-nums text-fg-2"><IconArrowUp className="size-3" />{branch.ahead}</span>}
           {branch.behind > 0 && <span className="flex shrink-0 items-center tabular-nums text-warning"><IconArrowDown className="size-3" />{branch.behind}</span>}
           {pr && (
-            <span className="flex shrink-0 items-center gap-1 rounded-sm bg-muted px-1 text-2xs text-fg-2">
+            <span className="flex shrink-0 items-center gap-1 rounded-piece bg-muted px-1 text-2xs text-fg-2">
               {pr.state === 'MERGED' ? <IconGitMerge className="size-3 text-accent" /> : <StatusDot tone={checkTone(pr.checks.state)} pulse={pr.checks.state === 'pending'} />}
               #{pr.number}
             </span>
@@ -208,7 +208,7 @@ export function PublishSection({ project, status, sessionId, active, onError, on
       </div>
 
       <Collapse open={open}>
-        <div className="mx-2 mb-2 flex flex-col gap-2.5 rounded-xl bg-subtle p-3">
+        <div className="mx-2 mb-2 flex flex-col gap-2.5 rounded-card bg-subtle p-3">
           <div className="flex min-w-0 items-center gap-2 text-xs">
             <span className="min-w-0 truncate font-mono text-fg-3">{branch.upstream ?? (noRemote ? t`No remote` : t`Not pushed yet`)}</span>
             <span className="ml-auto shrink-0 text-fg-3">
@@ -259,7 +259,7 @@ export function PublishSection({ project, status, sessionId, active, onError, on
           {pull.unavailable && <p className="text-xs text-fg-4">{pull.unavailable}</p>}
 
           {pr && (
-            <div className="flex flex-col gap-2 rounded-lg bg-elevated p-2.5 shadow-soft">
+            <div className="flex flex-col gap-2 rounded-container bg-elevated p-2.5 shadow-soft">
               <a href={pr.url} target="_blank" rel="noreferrer noopener" className="line-clamp-2 text-sm font-medium text-fg hover:text-accent">{pr.title}</a>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge tone={pr.state === 'OPEN' ? (pr.isDraft ? 'neutral' : 'success') : pr.state === 'MERGED' ? 'accent' : 'danger'}>
@@ -430,7 +430,7 @@ export function MergeDialog({ open, onOpenChange, branch, into, dirty, directory
           </label>
           {extra}
           {conflicts && (
-            <div className="rounded-xl bg-danger/10 px-3.5 py-2.5 text-sm text-fg-2">
+            <div className="rounded-container bg-danger/10 px-3.5 py-2.5 text-sm text-fg-2">
               <p className="font-medium text-danger"><Trans>Conflicts; merge abandoned</Trans></p>
               {!directory && <p className="mt-1 text-xs text-fg-3"><Trans>Ask the agent to merge {target} into the worktree and resolve the conflicts, then merge again.</Trans></p>}
               {conflicts.length > 0 && <ul className="mt-1.5 flex flex-col gap-0.5 font-mono text-xs text-fg-2">{conflicts.slice(0, 8).map((path) => <li key={path} className="truncate">{path}</li>)}{conflicts.length > 8 && <li className="text-fg-4"><Plural value={conflicts.length - 8} _1="# more file" other="# more files" /></li>}</ul>}

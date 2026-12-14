@@ -44,7 +44,7 @@ extension View {
 
 /// The views of one page (Git's changes, history, checkpoints, worktrees): a row of text tabs under the
 /// bar that scrolls sideways, so a label is never cut. The selected tab is in ink with a bar under it
-/// that slides between tabs; the rest in the second text colour. Two or three short options are a
+/// that grows from its centre; the rest in the second text colour. Two or three short options are a
 /// segmented picker instead (ios.md §5).
 struct RiffetViewTabs<Value: Hashable>: View {
     struct Item: Identifiable {
@@ -54,9 +54,7 @@ struct RiffetViewTabs<Value: Hashable>: View {
     }
     let items: [Item]
     @Binding var selection: Value
-    @Namespace private var indicator
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -64,7 +62,7 @@ struct RiffetViewTabs<Value: Hashable>: View {
                 ForEach(items) { item in
                     let selected = item.value == selection
                     Button {
-                        withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { selection = item.value }
+                        selection = item.value
                     } label: {
                         Text(item.title)
                             .riffetFont(.label)
@@ -72,10 +70,9 @@ struct RiffetViewTabs<Value: Hashable>: View {
                             .fixedSize()
                             .frame(minHeight: RiffetMetrics.hitTarget)
                             .overlay(alignment: .bottom) {
-                                if selected {
-                                    Capsule().fill(palette.primary).frame(height: 2)
-                                        .matchedGeometryEffect(id: "tab", in: indicator)
-                                }
+                                Capsule().fill(palette.primary).frame(height: 2)
+                                    .scaleEffect(x: selected ? 1 : 0, y: 1)
+                                    .riffetAnimation(RiffetMotion.release, value: selected)
                             }
                             .contentShape(Rectangle())
                     }
@@ -217,16 +214,66 @@ private struct DismissAttemptObserver: UIViewControllerRepresentable {
 struct RiffetSearchable: ViewModifier {
     @Binding var text: String
     let prompt: String
+    var isPresented: Binding<Bool>?
+    /// False on a tab root whose title sits in the bar at large size: the field shows under it at rest, as
+    /// under a large title, and the system hides it as the list scrolls.
+    var folded = true
+    @State private var presenting = false
     func body(content: Content) -> some View {
         content
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
-            .background(SearchFold())
+            .searchable(text: $text, isPresented: isPresented ?? $presenting, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
+            .background { if folded { SearchFold() } }
     }
 }
 
 extension View {
-    func riffetSearchable(text: Binding<String>, prompt: String) -> ModifiedContent<Self, RiffetSearchable> {
-        modifier(RiffetSearchable(text: text, prompt: prompt))
+    func riffetSearchable(text: Binding<String>, prompt: String, isPresented: Binding<Bool>? = nil, folded: Bool = true) -> ModifiedContent<Self, RiffetSearchable> {
+        modifier(RiffetSearchable(text: text, prompt: prompt, isPresented: isPresented, folded: folded))
+    }
+}
+
+/// The system search field where there is no navigation bar to hold `.searchable` (the iPad settings column draws
+/// its own bar): `UISearchBar` in its minimal style, so the glyph, fill and corner radius are the system's in
+/// light and dark, the same as `.searchable` on iPhone.
+struct RiffetSearchBar: UIViewRepresentable {
+    let prompt: String
+    @Binding var text: String
+    @Binding var focused: Bool
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar()
+        bar.searchBarStyle = .minimal
+        bar.delegate = context.coordinator
+        bar.searchTextField.autocorrectionType = .no
+        return bar
+    }
+
+    func updateUIView(_ bar: UISearchBar, context: Context) {
+        context.coordinator.parent = self
+        bar.placeholder = prompt
+        if bar.text != text { bar.text = text }
+        if focused, !bar.searchTextField.isFirstResponder {
+            DispatchQueue.main.async { bar.searchTextField.becomeFirstResponder() }
+        } else if !focused, bar.searchTextField.isFirstResponder {
+            DispatchQueue.main.async { bar.searchTextField.resignFirstResponder() }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
+        // Unproposed, it takes the width its field needs for the prompt, plus the bar's own inset on each side.
+        let width = proposal.width ?? uiView.searchTextField.intrinsicContentSize.width + RiffetMetrics.floatingGap * 2
+        return CGSize(width: width, height: uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        var parent: RiffetSearchBar
+        init(_ parent: RiffetSearchBar) { self.parent = parent }
+        func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { parent.text = searchText }
+        func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) { if !parent.focused { parent.focused = true } }
+        func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { if parent.focused { parent.focused = false } }
+        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.searchTextField.resignFirstResponder() }
     }
 }
 

@@ -77,6 +77,7 @@ struct SetupCard<Content: View>: View {
     let steps: [SetupStep]
     @ViewBuilder var content: Content
     @Environment(\.palette) private var palette
+    @Environment(\.riffetDockRoom) private var room
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -92,8 +93,16 @@ struct SetupCard<Content: View>: View {
                 Spacer(minLength: 0)
             }
             .frame(height: RiffetMetrics.settingsRowHeight)
-            VStack(alignment: .leading, spacing: RiffetMetrics.groupGap) { content }
-                .padding(.bottom, RiffetMetrics.groupInset)
+            // Saved and discovered servers have no bound: on a short screen or at a large text size the steps scroll
+            // under the step line rather than run up past the bar.
+            RiffetCappedHeight(cap: room.map { max(RiffetMetrics.settingsRowHeight, $0 - RiffetMetrics.settingsRowHeight) }) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: RiffetMetrics.groupGap) { content }
+                        .padding(.bottom, RiffetMetrics.groupInset)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+            }
         }
         .padding(.horizontal, RiffetMetrics.groupInset)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -144,7 +153,7 @@ struct SetupServerRow: View {
             }
             .frame(minHeight: RiffetMetrics.settingsRowHeight)
         }
-        .buttonStyle(RiffetRowPressStyle())
+        .buttonStyle(RiffetRowPressStyle.rounded)
         .accessibilityElement(children: .combine)
     }
 }
@@ -243,9 +252,9 @@ struct ConnectedSetupCard: View {
     private var serverName: String {
         model.pairedServers.first(where: model.isCurrent)?.displayName ?? workbench.baseURL.host() ?? ""
     }
-    private var agents: [NativeBackendCatalogEntry] { workbench.backends.filter { $0.backendId != .chat && $0.available } }
+    private var agents: [NativeBackendCatalogEntry] { workbench.pickableAgents().filter(\.available) }
     private var agentName: String? {
-        let preferred = workbench.settings?.defaultBackendId.flatMap { id in agents.first { $0.backendId == id } }
+        let preferred = workbench.settings?.defaultAgent.flatMap { id in agents.first { $0.agent == id } }
         return (preferred ?? agents.first)?.label
     }
     private var agentReady: Bool { agentName != nil }
@@ -289,7 +298,7 @@ struct ConnectedSetupCard: View {
     /// Whether the card replaces the composer: no usable Agent once the list is read, or no project at all.
     static func needed(_ workbench: Workbench, skipped: Bool) -> Bool {
         let noAgent = workbench.backendsLoaded && workbench.backendError == nil
-            && !workbench.backends.contains { $0.backendId != .chat && $0.available }
+            && !workbench.backends.contains { $0.agent != AgentID.chat && $0.available }
         let noProject = workbench.list.loaded && workbench.list.error == nil && workbench.projects.isEmpty
         return noAgent || (noProject && !skipped)
     }
@@ -297,37 +306,45 @@ struct ConnectedSetupCard: View {
 
 // MARK: - Unconnected
 
-/// 新会话 with no server: the mark, and the setup card at the server step where the composer will be.
+/// 新会话 with no server (mobile.md §9.13 首次使用): the 雾面 page with 「Riffet」 and 「● 未连接」 in the middle, and the
+/// setup card at the server step where the composer will be.
 struct UnconnectedNewTaskView: View {
     @Bindable var model: AppModel
     @Environment(\.palette) private var palette
+    @Environment(\.padLayout) private var padLayout
     @State private var discovery = BonjourDiscovery()
     @State private var target: PairingPrefill?
+    @State private var travel = KeyboardTravel()
+    @State private var panelOpen = false
 
     var body: some View {
-        GeometryReader { viewport in
-            ScrollView {
-                NewTaskLayout(minHeight: viewport.size.height, markShown: true) {
-                    LiveBrandMark(front: palette.fg, back: palette.accent)
-                    SetupCard(steps: steps) {
-                        notice
-                        ServerStepBody(discovery: discovery,
-                                       scan: { target = PairingPrefill(scan: true) },
-                                       connect: { target = PairingPrefill(address: $0.baseURL, name: $0.name) },
-                                       manual: { target = PairingPrefill(address: model.address) }) {
-                            SavedServerRows(model: model) { target = PairingPrefill(address: $0.baseUrl, name: $0.name) }
-                        }
-                    }
-                    .riffetTypeBoundary()
-                    .padding(.horizontal, RiffetMetrics.pageInset)
-                    Color.clear.frame(height: 0)
+        NewSessionPage(place: NewSessionPlace(title: "Riffet", switchable: false,
+                                              server: String(localized: "未连接", bundle: .riffet), online: false, serverOnTablet: true),
+                       travel: travel, tablet: padLayout.isTablet, covered: panelOpen, onTitle: {}, onServer: {}, dismissKeyboard: {}) {
+            SetupCard(steps: steps) {
+                notice
+                ServerStepBody(discovery: discovery,
+                               scan: { target = PairingPrefill(scan: true) },
+                               connect: { target = PairingPrefill(address: $0.baseURL, name: $0.name) },
+                               manual: { target = PairingPrefill(address: model.address) }) {
+                    SavedServerRows(model: model) { target = PairingPrefill(address: $0.baseUrl, name: $0.name) }
                 }
-                .frame(maxWidth: .infinity)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .riffetTypeBoundary()
         }
-        .background(palette.bg)
         .navigationTitle(String(localized: "新会话", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !padLayout.isTablet {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { panelOpen = true } label: { Image(systemName: "line.3.horizontal") }
+                        .tint(palette.fg)
+                        .accessibilityLabel(String(localized: "打开侧栏", bundle: .riffet))
+                }
+            }
+            // The bar keeps no title here: the page's own centre names it.
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+        }
+        .sheet(isPresented: $panelOpen) { WorkbenchPanel(workbench: nil, startIn: { _ in }, after: { _ in }) }
         .navigationDestination(item: $target) { prefill in
             PairingView(model: model, initialAddress: prefill.address, initialName: prefill.name, initialScan: prefill.scan)
         }

@@ -68,6 +68,16 @@ fun TimelineItem.toolCallId(): String? {
     return value.content.takeIf { it.isNotEmpty() }
 }
 
+/**
+ * Canonical subagent lane id (`sub:` stripped): prefers the server-bound `row.body.subagent.lane`
+ * over raw `toolCallId`, and strips `subagent-activity:` prefixes so Sync v3 child streams dial
+ * the exact lane the server maintains.
+ */
+fun TimelineItem.subagentLaneId(): String? {
+    val bound = (this as? TimelineItem.Tool)?.subagent?.lane?.removePrefix("sub:")?.takeIf { it.isNotEmpty() }
+    return bound ?: toolCallId()?.removePrefix("subagent-activity:")?.takeIf { it.isNotEmpty() }
+}
+
 /** The web's `firstLine`: the label of last resort for a Task call that carries no description. */
 private fun firstLine(text: String): String =
     text.split('\n').firstOrNull { it.isNotBlank() }?.trim().orEmpty()
@@ -132,14 +142,15 @@ private fun callState(data: JsonObject, subagent: JsonObject): SubagentState {
 }
 
 /**
- * The subagents [items] spawned, running first and stable in call order within each group.
+ * The subagents [items] spawned, most recently activated first. Use the parent tool call's
+ * timestamp when the child's latest start is unknown. Equal times keep the original order.
  *
  * [items] must be *projected* items (`TimelineGrouping.items`), not raw events: the server sends a
  * DSH call's arguments with the call and its status with the later update, and only the projection
  * merges the two — reading raw events would leave every subagent looking like it is still running.
  *
  * [stored] are the child transcripts the stream pushed. A child the parent has no call for yet is
- * listed after the calls, named by its first user message; where the stream says whether a child is
+ * named by its first user message; where the stream says whether a child is
  * working, that wins over the call's status, which a Cursor parent only writes once the step ends.
  * Task notifications name the child by agent id; turn timing prevents an earlier failure from
  * overriding a resumed child's current state.
@@ -154,9 +165,11 @@ fun subagentEntries(items: List<TimelineItem>, stored: List<StoredSubagent> = em
         if (previous == null || (parseMillis(timelineItemTime(item)) ?: Long.MIN_VALUE) >= (parseMillis(timelineItemTime(previous)) ?: Long.MIN_VALUE)) finished[agentId] = item
     }
     val entries = LinkedHashMap<String, SubagentEntry>()
+    val activationTimes = HashMap<String, Long>()
     for (item in items) {
-        val id = item.toolCallId() ?: continue
+        val id = item.subagentLaneId() ?: continue
         val subagent = item.event.data["subagent"] as? JsonObject ?: continue
+        parseMillis(item.event.createdAt)?.let { activationTimes[id] = it }
         val type = text(subagent["type"])?.takeIf { it.isNotBlank() }
         val description = specificType(text(subagent["description"])?.trim()).orEmpty()
         val streamedTitle = specificType(storedByCall[id]?.transcript?.title?.trim()).orEmpty()
@@ -174,6 +187,7 @@ fun subagentEntries(items: List<TimelineItem>, stored: List<StoredSubagent> = em
     }
     for (child in stored) {
         val transcript = child.transcript
+        parseMillis(transcript.startedAt)?.let { activationTimes[child.toolCallId] = it }
         val known = entries[child.toolCallId]
         if (known != null) {
             entries[child.toolCallId] = known.copy(state = transcript.state(finished[transcript.agentId]))
@@ -191,5 +205,5 @@ fun subagentEntries(items: List<TimelineItem>, stored: List<StoredSubagent> = em
             state = transcript.state(finished[transcript.agentId]),
         )
     }
-    return entries.values.sortedBy { it.state != SubagentState.RUNNING }
+    return entries.values.sortedByDescending { activationTimes[it.toolCallId] }
 }

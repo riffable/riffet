@@ -108,7 +108,7 @@ export function useClampedLeft(): [React.RefObject<HTMLDivElement | null>, numbe
 
 export function ChartTooltip({ x, y, children }: { x: number; y: number; children: ReactNode }) {
   return (
-    <div className="pointer-events-none absolute z-10 max-w-64 rounded-lg bg-popover px-2.5 py-2 text-xs text-fg shadow-pop" style={{ left: x, top: y }}>
+    <div className="pointer-events-none absolute z-10 max-w-64 rounded-menu bg-popover px-2.5 py-2 text-xs text-fg shadow-pop" style={{ left: x, top: y }}>
       {children}
     </div>
   );

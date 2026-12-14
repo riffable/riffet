@@ -11,7 +11,7 @@ import type {
 } from '@contracts';
 import { isNativeBackendId, MODEL_CHAT_BUDGET, MODEL_CHAT_DEFAULT_CONFIG } from '@contracts';
 import type { HeaderSlots } from '@/app/Header';
-import type { CustomPanelChrome } from '@/app/WorkbenchPanels';
+import type { PanelChrome } from '@/app/panels/PanelChrome';
 import { useServerAvailability } from '@/app/state/serverAvailability';
 import { useStores } from '@/app/state/stores';
 import { ShareSessionContext, shareModelName, type ShareSession } from '@/app/marks/ShareImage';
@@ -67,10 +67,12 @@ export interface ModelChatSessionProps {
   onError: (message: string) => void;
   renderHeader: (slots: HeaderSlots) => ReactNode;
   paneActive?: boolean;
+  /** The conversation currently visible in the adjacent split pane, if any. */
+  siblingSessionId?: string;
   onOpenSession?: (id: string, options?: { recordReturn?: boolean }) => void;
   enterBehavior?: string;
   panelSlot?: HTMLDivElement | null;
-  panelChrome?: CustomPanelChrome;
+  panelChrome?: PanelChrome;
 }
 
 function toModelChoices(models: readonly ModelInfo[] | undefined): Choice[] | undefined {
@@ -92,6 +94,7 @@ export function ModelChatSession({
   onError,
   renderHeader,
   paneActive = true,
+  siblingSessionId,
   onOpenSession,
   enterBehavior,
   panelSlot,
@@ -102,7 +105,7 @@ export function ModelChatSession({
   const controller = useModelChat(session.id, onError);
   const { snapshot, loading, connected, loadError } = controller;
   const archived = Boolean(session.archivedAt);
-  const returnAction = useSessionReturn({ session, paneActive, onOpenSession });
+  const returnAction = useSessionReturn({ session, paneActive, siblingSessionId, onOpenSession });
 
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('params');
   const [selectedWireId, setSelectedWireId] = useState<string>();
@@ -117,6 +120,7 @@ export function ModelChatSession({
     quoteNonceRef.current += 1;
     setQuote({ text, nonce: quoteNonceRef.current });
   }, []);
+  const consumeQuote = useCallback((consumed: { text: string; nonce: number }) => setQuote((current) => current === consumed ? undefined : current), []);
 
   useComposerQuotes(session.id, enqueueQuote);
 
@@ -613,7 +617,7 @@ export function ModelChatSession({
           onStop={handleStopAll}
           onSubmit={handleSubmit}
           onError={onError}
-          attachmentsAllowed
+          inlineAttachmentsOnly
           references={references}
           onReferencesChange={setReferences}
           referencesEnabled={false}
@@ -621,6 +625,7 @@ export function ModelChatSession({
           sessionMentions={false}
           enterBehavior={enterBehavior}
           quote={quote}
+          onQuoteConsumed={consumeQuote}
         />
       </ContentColumn>
 

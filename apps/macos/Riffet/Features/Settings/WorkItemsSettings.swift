@@ -30,12 +30,12 @@ struct WorkItemsSettingsView: View {
                         set: { on in persist(workbench) { try await $0.setWorkItemComposerSessions(on: on) } }
                     ))
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .toggleStyle(.riffetSwitch)
                     .disabled(save.busy)
                 }
 
                 SettingsRow(String(localized: "默认 Agent")) {
-                    Picker("默认 Agent", selection: Binding(
+                    FormPicker("默认 Agent", selection: Binding(
                         get: { entry?.agent ?? "" },
                         set: { id in
                             guard id != (entry?.agent ?? "") else { return }
@@ -49,7 +49,6 @@ struct WorkItemsSettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .pickerStyle(.menu)
                     .fixedSize()
                     .disabled(save.busy)
                 }

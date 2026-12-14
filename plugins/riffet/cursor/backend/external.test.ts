@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import { cursorLaunchProfileOf } from '../cli-driver.js';
 import type { ChatMessage } from '../native/chat-store.js';
@@ -192,7 +192,11 @@ describe('CursorExternalSessions', () => {
     const session = { id: 's-1', projectId: 'p-1', title: 'Test', mode: 'agent', state: 'idle' as const, nativeSessionId: 'chat-1' };
     const project = { id: 'p-1', name: 'repo', cwd };
 
+    // A cursor-agent on this machine's PATH may run Grok Build and resolve elsewhere.
+    vi.stubEnv('PATH', join(root, 'bin'));
+    vi.stubEnv('HOME', root);
     const cmd = scanner.resumeCommand(launch, session, profile);
+    vi.unstubAllEnvs();
     expect(cmd.argv).toEqual([
       'cursor-agent',
       '--endpoint', 'https://gw.example.com',

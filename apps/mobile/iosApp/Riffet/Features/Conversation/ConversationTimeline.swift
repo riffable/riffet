@@ -91,23 +91,8 @@ private struct ConversationQuoteKey: EnvironmentKey { static let defaultValue: (
     }
 
     @MainActor
-    func hasOpenDetail(in process: TimelineRowProcess, scope: String? = nil) -> Bool {
-        let choices = ConversationToolRunChoices.shared
-        let items = Array(process.items)
-        var index = 0
-        while index < items.count {
-            let end = ConversationRenderPlan.toolRunEnd(items, from: index)
-            if end > index {
-                let choice = scope.flatMap { choices["\($0)|toolrun:\(items[index].key)"] }
-                if choice == true { return true }
-                if choice != false, items[index..<end].contains(where: { isItemOpen($0) }) { return true }
-                index = end
-                continue
-            }
-            if isItemOpen(items[index]) { return true }
-            index += 1
-        }
-        return false
+    func hasOpenDetail(in process: TimelineRowProcess) -> Bool {
+        process.items.contains { isItemOpen($0) }
     }
 }
 
@@ -161,7 +146,7 @@ private struct ConversationProcess: View {
     private var open: Bool { expansion ?? (focusedRow == row.key || !row.canAutoFold) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ConversationProcessHeader(row: row, open: open) {
+            ConversationProcessHeader(row: row, workbench: workbench, open: open) {
                 expansion = !open
             }
             if open {
@@ -193,29 +178,44 @@ func conversationBackendLabel(_ workbench: Workbench, _ id: NativeBackendId) -> 
 }
 
 /// A process header can be rendered independently in the transcript’s outer lazy stack.
-/// One quiet line: a dot (a small turning arc while it works), how long it took, a faint chevron.
-/// The details stay one tap away, folded; a failed call is not flagged here.
+/// One quiet line on the tool rows' pitch: a faint chevron in the rows' glyph lane, then how long it took. Its
+/// calls sit straight under it. The details stay one tap away, folded; a failed call is not flagged here.
 struct ConversationProcessHeader: View {
     let row: TimelineRowProcess
+    let workbench: Workbench
     let open: Bool
     let toggle: () -> Void
     @Environment(\.palette) private var palette
     @Environment(\.conversationReadAction) private var readAction
+    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
+    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
+    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
     private var start: Date? { ServerTime.date(row.startedAt) }
     private var live: Bool { row.running || row.turnActive }
+    private var stoppedUnconfirmed: Bool {
+        guard let selectedID = workbench.selected?.id,
+              let blockage = workbench.control?.blockage, blockage.reason == "stop_release_unconfirmed",
+              let target = blockage.target,
+              row.items.contains(where: { $0.event.sessionId == selectedID }) else { return false }
+        let runId = target.runId?.isEmpty == false ? target.runId : nil
+        let nativeTurnId = target.nativeTurnId?.isEmpty == false ? target.nativeTurnId
+            : runId.flatMap { id in workbench.runs.first(where: { $0.id == id })?.native?.nativeTurnId }
+        if let runId, ModelKt.runIdFromTurnKey(turnKey: row.turnKey) == runId || row.items.contains(where: { $0.event.runId == runId }) { return true }
+        if let nativeTurnId, row.turnKey == nativeTurnId || row.items.contains(where: { $0.event.nativeTurnId == nativeTurnId }) { return true }
+        return false
+    }
+    private var elapsed: String? {
+        guard let start, let end = ServerTime.date(row.endedAt), end > start else { return nil }
+        return conversationElapsed(from: start, to: end)
+    }
     var body: some View {
         Button { readAction(); toggle() } label: {
-            HStack(spacing: 8) {
-                Group {
-                    if live { ProgressView().controlSize(.mini).tint(palette.accent) }
-                    else { RiffetStatusDot(state: .idle, size: 6) }
-                }.frame(width: 16, height: 16)
-                status.riffetFont(.label).monospacedDigit().foregroundStyle(palette.fg3).lineLimit(1)
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.fg4)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .riffetAnimation(RiffetMotion.chevron, value: open)
+            HStack(spacing: 0) {
+                TranscriptChevron(open: open).frame(width: RiffetTranscript.rowIconSlot, alignment: .leading)
+                status.font(.system(size: textSize)).monospacedDigit().foregroundStyle(palette.fg3).lineLimit(1)
                 Spacer(minLength: 0)
-            }.frame(minHeight: 36).contentShape(Rectangle())
+            }
+            .frame(height: line).padding(.vertical, (pitch - line) / 2).contentShape(Rectangle())
         }.buttonStyle(RiffetDimPressStyle())
             .accessibilityLabel(statusText)
             .accessibilityValue(open ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet))
@@ -225,6 +225,8 @@ struct ConversationProcessHeader: View {
     @ViewBuilder private var status: some View {
         if live {
             Text("处理中")
+        } else if row.stopped && stoppedUnconfirmed {
+            if let elapsed { Text(elapsed) } else { Text("已处理") }
         } else if row.stopped, let start, let end = ServerTime.date(row.endedAt), end > start {
             Text("已停止 · \(conversationElapsed(from: start, to: end))")
         } else if row.stopped {
@@ -237,6 +239,7 @@ struct ConversationProcessHeader: View {
     }
     private var statusText: String {
         if live { return String(localized: "处理中", bundle: .riffet) }
+        if row.stopped && stoppedUnconfirmed { return elapsed ?? String(localized: "已处理", bundle: .riffet) }
         if row.stopped, let start, let end = ServerTime.date(row.endedAt), end > start { return String(localized: "已停止 · \(conversationElapsed(from: start, to: end))", bundle: .riffet) }
         if row.stopped { return String(localized: "已停止", bundle: .riffet) }
         if let start, let end = ServerTime.date(row.endedAt), end > start { return String(localized: "已处理 · \(conversationElapsed(from: start, to: end))", bundle: .riffet) }
@@ -269,14 +272,22 @@ struct ConversationTimelineItem: View {
     var body: some View {
         switch onEnum(of: item) {
         case let .user(user):
-            let needsCheck = user.run.map { SendPhaseKt.messageRecovery(run: $0).needsCheck } ?? false
+            let blockage = user.run?.sessionId == workbench.selected?.id ? workbench.control?.blockage : nil
+            let runNeedsCheck = user.run.map { SendPhaseKt.messageRecovery(run: $0).needsCheck } ?? false
+            let noticeOwnsRecovery = blockage?.operation == "release_input" && blockage?.target?.runId == user.run?.id && blockage?.deadline == nil
+                && blockage?.actions.contains(where: { $0.kind == "end-runtime" && !$0.token.isEmpty }) == true && runNeedsCheck
+            let messageOwnsCheck = blockage?.operation == "release_input" && blockage?.target?.runId != nil
+                && blockage?.target?.runId == user.run?.id && blockage?.deadline == nil && blockage?.actions.isEmpty == false
+                && blockage?.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) == true
+            let blockageCheck = messageOwnsCheck ? blockage?.actions.first : nil
+            let needsCheck = blockageCheck != nil || (!noticeOwnsRecovery && runNeedsCheck)
             VStack(alignment: .trailing, spacing: 8) {
                 ForEach(Array(user.attachments.enumerated()), id: \.offset) { _, attachment in
                     if let id = attachment.id {
                         if !conversationAttachmentIsImage(attachment), attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
                             ConversationUnresolvedAttachment(workbench: workbench, projectID: projectID, id: id, name: attachment.name)
                         } else if conversationAttachmentIsImage(attachment) { ConversationImage(workbench: workbench, projectID: projectID, source: "", label: attachment.name, attachmentID: id, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true) }
-                        else { ConversationAttachmentLink(workbench: workbench, id: id, name: attachment.name) }
+                        else { ConversationAttachmentLink(workbench: workbench, id: id, name: attachment.name, mimeType: attachment.mimeType) }
                     } else if let path = attachment.path, conversationAttachmentIsImage(attachment) {
                         ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true)
                     } else { Label(attachment.name, systemImage: "paperclip").riffetFont(.caption).foregroundStyle(palette.fg3) }
@@ -288,7 +299,7 @@ struct ConversationTimelineItem: View {
                     CallDeliveryBubble(workbench: workbench, projectID: projectID, callerSessionID: user.event.sessionId,
                                        delivery: delivery, at: user.event.createdAt)
                 } else if !user.text.isEmpty {
-                    Text(conversationUserMessageText(CallDeliveryKt.stripCallBrief(text: user.text), linkColor: palette.accent, underlineColor: palette.lineStrong).highlighting(findHighlight, only: findHighlight?.nth, color: palette.warning.opacity(0.4))).riffetFont(.body).lineSpacing(5).foregroundStyle(palette.fg).tint(palette.accent).textSelection(.enabled)
+                    Text(conversationUserMessageText(CallDeliveryKt.stripCallBrief(text: user.text), linkColor: palette.accent, underlineColor: palette.lineStrong).highlighting(findHighlight, only: findHighlight?.nth, color: palette.warning.opacity(0.4))).modifier(ConversationReadingFont()).foregroundStyle(palette.fg).tint(palette.accent).textSelection(.enabled)
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .frame(maxWidth: 300, alignment: .trailing)
@@ -305,44 +316,49 @@ struct ConversationTimelineItem: View {
                         }
                     }
                 }
-                if let run = user.run, !user.failureShown, case let label = nativeDeliveryLabel(run, stopShown: stopShown, hasTurnOutput: hasTurnOutput), !label.isEmpty {
+                if let run = user.run, !user.failureShown, !noticeOwnsRecovery,
+                   case let label = messageOwnsCheck ? (blockage.map({ L10n.shared.blockageTitle(blockage: $0) }) ?? "") : nativeDeliveryLabel(run, stopShown: stopShown && !(blockage?.reason == "stop_release_unconfirmed" && blockage?.target?.runId == run.id), hasTurnOutput: hasTurnOutput), !label.isEmpty {
                     let status = Label { Text(label) } icon: {
-                        if run.native?.intent == "steer" { Image(systemName: "arrow.turn.up.right") }
+                        if run.isSteer() { Image(systemName: "arrow.turn.up.right") }
                     }
                     Group {
-                        if let error = TimelineFormatKt.deliveryErrorDetails(run: run) {
+                        if !messageOwnsCheck, let error = TimelineFormatKt.deliveryErrorDetails(run: run) {
                             DisclosureGroup {
                                 Text(error).foregroundStyle(palette.fg3).frame(maxWidth: .infinity, alignment: .leading)
                             } label: { status }
                         } else { status }
                     }
                     .riffetFont(.caption)
-                    .foregroundStyle(run.native?.delivery == .failed ? palette.danger : run.native?.delivery == .uncertain ? palette.warning : palette.fg3)
+                    .foregroundStyle(messageOwnsCheck ? palette.warning : run.isFailedRun() ? palette.danger : run.isUncertainRun() ? palette.warning : palette.fg3)
                     .textSelection(.enabled)
                 }
-                if let run = user.run, supportsRecovery, needsCheck {
+                if let run = user.run, needsCheck, blockageCheck != nil || supportsRecovery {
                     HStack(spacing: 12) {
                         Button("检查状态") { Task {
                             checking = true
                             defer { checking = false }
-                            await workbench.perform { recovery = try await workbench.store.checkRun(run: run) }
+                            await workbench.perform {
+                                if let blockage, let blockageCheck {
+                                    try await workbench.store.runBlockageAction(blockage: blockage, action: blockageCheck)
+                                } else { recovery = try await workbench.store.checkRun(run: run) }
+                            }
                         } }
-                        if SendPhaseKt.messageRecovery(run: run).canRetry {
+                        if blockageCheck == nil, SendPhaseKt.messageRecovery(run: run).canRetry {
                             Button("重试发送") { Task {
                                 checking = true
                                 defer { checking = false }
                                 await workbench.perform { _ = try await workbench.store.retryRun(run: run) }
                             } }
                         }
-                        if let recovery, recovery.canContinue {
+                        if blockageCheck == nil, let recovery, recovery.canContinue {
                             Button(recovery.queuedRunIds.isEmpty ? String(localized: "继续对话", bundle: .riffet) : String(localized: "继续发送 \(recovery.queuedRunIds.count) 条消息", bundle: .riffet)) { confirmContinue = true }
                         }
-                    }.riffetFont(.caption).disabled(checking || workbench.sendState.pendingRunIds.contains(run.id))
+                    }.riffetFont(.caption).disabled(checking || (blockageCheck != nil && workbench.blockageActionPending) || workbench.sendState.pendingRunIds.contains(run.id))
                 }
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 30)
                 .task(id: "\(user.run?.id ?? ""):\(needsCheck):\(workbench.isConnected)") {
                     guard let run = user.run, needsCheck, let session = workbench.selected, session.id == run.sessionId else { return }
-                    let entry = try? await workbench.loadCatalog(session.backendId ?? .cursor, profileID: session.backendProfileId, projectID: session.projectId)
+                    let entry = try? await workbench.loadCatalog(session.agentID, profileID: session.backendProfileId, projectID: session.projectId)
                     guard !Task.isCancelled else { return }
                     supportsRecovery = entry?.capabilities.supportsRecovery?.boolValue == true
                 }
@@ -425,6 +441,10 @@ private struct ConversationThought: View {
     @Environment(\.palette) private var palette
     @Environment(\.conversationReadAction) private var readAction
     @Environment(\.conversationDisclosureState) private var disclosureState
+    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
+    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
+    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
     private var isExpanded: Bool {
         get { disclosureState?["reasoning." + thought.key] ?? expanded }
         nonmutating set {
@@ -439,21 +459,25 @@ private struct ConversationThought: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             let candidate = conversationThoughtPreviewCandidate(thought.text, streaming: active, previous: streamingCandidate)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
                 Button { readAction(); isExpanded.toggle() } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "brain").font(.system(size: 12)).foregroundStyle(palette.fg4).frame(width: 16)
-                        Text(verbatim: "Think").riffetFont(.monoSmall, weight: .medium).foregroundStyle(palette.fg3).lineLimit(1).fixedSize().frame(minWidth: 48, alignment: .leading)
-                        if !isExpanded, !preview.isEmpty {
-                            Text(preview).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            Spacer(minLength: 0)
-                        }
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.fg4).rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .riffetAnimation(RiffetMotion.chevron, value: isExpanded)
-                    }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
+                    // A row like a call's: the verb, then a line of the thought while folded.
+                    HStack(alignment: .top, spacing: 0) {
+                        Image(systemName: "brain").font(.system(size: iconSize)).foregroundStyle(palette.fg4)
+                            .frame(width: RiffetTranscript.rowIconSlot, height: line, alignment: .leading)
+                        (Text(verbatim: "Think").fontWeight(.medium) + Text(verbatim: !isExpanded && !preview.isEmpty ? "  " + preview : ""))
+                            .font(.system(size: textSize)).foregroundStyle(isExpanded ? palette.fg2 : palette.fg3).lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: line, maxHeight: line, alignment: .leading)
+                    }
+                    .padding(.vertical, (pitch - line) / 2)
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityValue(isExpanded ? "已展开" : "已折叠").accessibilityHint("轻点查看或收起完整思考").accessibilityIdentifier("reasoning.\(thought.key)")
-                if isExpanded { ConversationMarkdown(source: thought.text, workbench: workbench, projectID: projectID, compact: true, stateID: "item." + thought.key).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 26).padding(.bottom, 6).transition(.asymmetric(insertion: .opacity.animation(RiffetMotion.release), removal: .identity)) }
+                TranscriptReveal(open: isExpanded) {
+                    ConversationMarkdown(source: thought.text, workbench: workbench, projectID: projectID, compact: true, stateID: "item." + thought.key)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, RiffetTranscript.detailAbove)
+                        .padding(.bottom, RiffetTranscript.detailBelow)
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .task(id: PreviewKey(text: candidate, active: active)) {
                     if active { streamingCandidate = candidate }
@@ -580,9 +604,10 @@ struct ConversationTodoList: View {
 /// Vector images open as documents, not pictures.
 func conversationAttachmentIsImage(_ attachment: UserAttachment) -> Bool {
     let mime = attachment.mimeType?.lowercased()
-    if mime == "image/svg+xml" { return false }
-    if mime?.hasPrefix("image/") == true || attachment.type == "image" { return true }
-    if mime == nil, attachment.type != "file", attachment.id == nil, attachment.path != nil { return true }
+    if let mime { return mime.hasPrefix("image/") && mime != "image/svg+xml" }
+    if attachment.type == "image" { return true }
+    if attachment.id != nil, attachment.type == "file" { return false }
+    if attachment.type != "file", attachment.id == nil, attachment.path != nil { return true }
     let ext = ((attachment.path ?? attachment.name) as NSString).pathExtension.lowercased()
     return ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif"].contains(ext)
 }
@@ -594,8 +619,12 @@ private struct ConversationTaskNotice: View {
     @Environment(\.palette) private var palette
     @Environment(\.conversationReadAction) private var readAction
     @Environment(\.conversationDisclosureState) private var disclosureState
-    @ScaledMetric(relativeTo: .subheadline) private var labelSize = 15.0
-    @ScaledMetric(relativeTo: .footnote) private var smallSize = 13.0
+    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
+    @ScaledMetric(relativeTo: .footnote) private var codeSize = RiffetText.monoSmall.baseSize
+    @ScaledMetric(relativeTo: .caption) private var metaSize = RiffetText.meta.baseSize
+    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
+    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
     private var isExpanded: Bool {
         get { disclosureState?["notice." + notice.key] ?? expanded }
         nonmutating set {
@@ -605,45 +634,56 @@ private struct ConversationTaskNotice: View {
     }
     var body: some View {
         let view = taskNoticeView(item: notice, root: root)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+            // A row like a call's: the glyph in its lane, the phrase and the task's name, the counts after them.
             Button { readAction(); isExpanded.toggle() } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 0) {
                     Group {
                         if view.running { ProgressView().controlSize(.mini) }
-                        else { Image(systemName: Self.symbol(view.kind)).font(.system(size: 12)) }
-                    }.foregroundStyle(view.failed ? palette.danger : palette.fg4).frame(width: 16, height: 16)
+                        else { Image(systemName: Self.symbol(view.kind)).font(.system(size: iconSize)).foregroundStyle(palette.fg4) }
+                    }.frame(width: RiffetTranscript.rowIconSlot, height: line, alignment: .leading)
                     headline(view).lineLimit(1).truncationMode(.tail)
+                    if let meta = meta(view) { meta.lineLimit(1).fixedSize().layoutPriority(1).padding(.leading, RiffetTranscript.metaGap) }
                     Spacer(minLength: 0)
-                    if let extra = view.name?.extraCommands?.intValue, extra > 0 {
-                        Text("+\(extra)").riffetFont(.monoSmall).foregroundStyle(palette.fg4).fixedSize().layoutPriority(1)
-                    }
-                    if !view.figures.isEmpty {
-                        Text(view.figures.joined(separator: " · ")).riffetFont(.caption).monospacedDigit().foregroundStyle(palette.fg4).lineLimit(1).fixedSize().layoutPriority(1)
-                    }
-                    if view.unsettled { Text(String(localized: "未完成", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg4).fixedSize().layoutPriority(1) }
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.fg4).rotationEffect(.degrees(isExpanded ? 90 : 0)).fixedSize()
-                        .riffetAnimation(RiffetMotion.chevron, value: isExpanded)
-                }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
+                }
+                .frame(height: line).padding(.vertical, (pitch - line) / 2)
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(RiffetDimPressStyle()).accessibilityValue(isExpanded ? "已展开" : "已折叠")
-            if isExpanded {
-                if let name = view.name, name.primaryKind == "prose" { Text(name.primary).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                if let command = notice.command { ConversationCode(text: command, language: "shell", output: true, stateID: "notice." + notice.key + ".command") }
-                if let detail = notice.detail { Text(detail).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                HStack(spacing: 8) {
-                    if let date = ServerTime.date(notice.event.createdAt) { Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))) }
-                    if let tokens = notice.tokens { Text("\(StatsMathKt.compactCount(value: tokens.doubleValue)) tok") }
-                }.riffetFont(.caption).foregroundStyle(palette.fg4)
+            TranscriptReveal(open: isExpanded) {
+                VStack(alignment: .leading, spacing: RiffetTranscript.detailTop) {
+                    if let name = view.name, name.primaryKind == "prose" { Text(name.primary).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    if let command = notice.command { ConversationCode(text: command, language: "shell", output: true, stateID: "notice." + notice.key + ".command") }
+                    if let detail = notice.detail { Text(detail).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    HStack(spacing: 8) {
+                        if let date = ServerTime.date(notice.event.createdAt) { Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))) }
+                        if let tokens = notice.tokens { Text("\(StatsMathKt.compactCount(value: tokens.doubleValue)) tok") }
+                    }.riffetFont(.caption).foregroundStyle(palette.fg4)
+                }
+                .padding(.top, RiffetTranscript.detailAbove)
+                .padding(.bottom, RiffetTranscript.detailBelow)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    /// The phrase for kind and outcome, then the task's name in the font its kind calls for.
+    /// The phrase for kind and outcome, then the task's name in the face its kind calls for; a failure colours
+    /// the phrase, as a failed call's verb.
     private func headline(_ view: TaskNoticeView) -> Text {
-        var result = Text(view.headline).font(.system(size: labelSize, weight: .regular)).foregroundColor(palette.fg2)
+        let ink = isExpanded ? palette.fg2 : palette.fg3
+        var result = Text(view.headline).font(.system(size: textSize, weight: .medium)).foregroundColor(view.failed ? palette.danger : ink)
         if let name = view.name {
-            let font: Font = name.primaryKind == "prose" ? .system(size: labelSize, weight: .regular) : .system(size: smallSize, design: .monospaced)
-            result = result + Text("  ") + Text(name.primary).font(font).foregroundColor(palette.fg3)
+            let font: Font = name.primaryKind == "prose" ? .system(size: textSize) : RiffetMono.font(size: codeSize)
+            result = result + Text(verbatim: " ") + Text(name.primary).font(font).foregroundColor(ink)
         }
         return result
+    }
+    /// More commands, the task's figures and an unsettled state, in one faint ink.
+    private func meta(_ view: TaskNoticeView) -> Text? {
+        var parts: [Text] = []
+        if let extra = view.name?.extraCommands?.intValue, extra > 0 { parts.append(Text(verbatim: "+\(extra)").font(RiffetMono.font(size: metaSize))) }
+        if !view.figures.isEmpty { parts.append(Text(verbatim: view.figures.joined(separator: " · ")).font(.system(size: metaSize)).monospacedDigit()) }
+        if view.unsettled { parts.append(Text(String(localized: "未完成", bundle: .riffet)).font(.system(size: metaSize))) }
+        guard var result = parts.first else { return nil }
+        for part in parts.dropFirst() { result = result + Text(verbatim: " ") + part }
+        return result.foregroundColor(palette.fg4)
     }
     private static func symbol(_ kind: String) -> String {
         switch kind {
@@ -671,17 +711,17 @@ private struct ConversationJob: View {
     }
     var body: some View {
         let row = jobRowPresentation(job: job, root: root)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             Button { readAction(); isExpanded.toggle() } label: {
                 ConversationToolRowHeader(
                     row: row,
                     running: job.status == .running,
                     failed: job.status == .failed,
                     dangling: job.status == .unknown,
-                    chevronExpanded: isExpanded
+                    expanded: isExpanded
                 )
             }.buttonStyle(RiffetDimPressStyle()).accessibilityValue(isExpanded ? "已展开" : "已折叠")
-            if isExpanded {
+            TranscriptReveal(open: isExpanded) { VStack(alignment: .leading, spacing: RiffetTranscript.detailTop) {
                 if job.title.trimmingCharacters(in: .whitespacesAndNewlines) != job.command.trimmingCharacters(in: .whitespacesAndNewlines) { Text(job.title).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                 if !job.command.isEmpty { ConversationCode(text: job.command, language: "shell", output: true, stateID: "job." + job.toolCallId + ".command") }
                 TimelineView(.periodic(from: .now, by: job.status == .running ? 1 : 3600)) { context in
@@ -695,7 +735,7 @@ private struct ConversationJob: View {
                 ConversationCode(text: job.output ?? (job.status == .running ? String(localized: "还没有输出…", bundle: .riffet) : String(localized: "没有输出", bundle: .riffet)), language: "output", output: true, stateID: "job." + job.toolCallId + ".output")
                 if let exit = job.exitCode { Text("exit \(exit)").riffetFont(.caption).foregroundStyle(palette.fg4) }
                 if job.truncated?.boolValue == true { Text("输出较长，此处仅显示末尾。").riffetFont(.caption).foregroundStyle(palette.fg4) }
-            }
+            }.padding(.bottom, RiffetTranscript.detailBelow) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -714,7 +754,7 @@ private struct ConversationUnresolvedAttachment: View {
             if let known {
                 if known.mimeType.lowercased().hasPrefix("image/"), known.mimeType.lowercased() != "image/svg+xml" {
                     ConversationImage(workbench: workbench, projectID: projectID, source: "", label: known.name, attachmentID: id, pixelSize: conversationPixelSize(known.width?.doubleValue, known.height?.doubleValue), trailing: true)
-                } else { ConversationAttachmentLink(workbench: workbench, id: id, name: known.name) }
+                } else { ConversationAttachmentLink(workbench: workbench, id: id, name: known.name, mimeType: known.mimeType) }
             } else { ConversationAttachmentLink(workbench: workbench, id: id, name: name) }
         }
         .task(id: id) {
@@ -731,10 +771,12 @@ private struct ConversationAttachmentLink: View {
     let workbench: Workbench
     let id: String
     let name: String
+    var mimeType: String? = nil
+    private var pdf: Bool { mimeType?.lowercased() == "application/pdf" || (name as NSString).pathExtension.lowercased() == "pdf" }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @State private var showPreview = false
-    @State private var file: URL?
+    @State private var file: ProjectTempCopy?
     @State private var error: String?
     @State private var loading = false
     var body: some View {
@@ -744,10 +786,13 @@ private struct ConversationAttachmentLink: View {
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(palette.press, in: Capsule())
             }.buttonStyle(.plain).foregroundStyle(palette.fg3).frame(maxWidth: 240, alignment: .trailing)
-        }.sheet(isPresented: $showPreview) {
+        }.sheet(isPresented: $showPreview, onDismiss: { file = nil }) {
             NavigationStack {
                 Group {
-                    if let raw = workbench.resources.attachmentURL(id), let url = ConversationPreviewDocument.previewURL(raw, dark: scheme == .dark) {
+                    if pdf {
+                        if let file { FilePreview(url: file.url, title: name) }
+                        else if loading { ProgressView() }
+                    } else if let raw = workbench.resources.attachmentURL(id), let url = ConversationPreviewDocument.previewURL(raw, dark: scheme == .dark) {
                         ConversationWebPage(workbench: workbench, url: url)
                     }
                 }.navigationTitle(name).navigationBarTitleDisplayMode(.inline)
@@ -757,7 +802,8 @@ private struct ConversationAttachmentLink: View {
                             Button { Task { await systemPreview() } } label: { if loading { ProgressView() } else { Label("系统预览", systemImage: "square.and.arrow.up") } }.disabled(loading)
                         }
                     }
-                    .sheet(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } })) { if let file { FilePreview(url: file) } }
+                    .task { if pdf, file == nil { await systemPreview() } }
+                    .sheet(isPresented: Binding(get: { !pdf && file != nil }, set: { if !$0 { file = nil } })) { if let file { FilePreview(url: file.url) } }
                     .onChange(of: error) { _, message in
                         guard let message else { return }
                         RiffetToastCenter.shared.error(message); error = nil
@@ -772,7 +818,11 @@ private struct ConversationAttachmentLink: View {
         defer { loading = false }
         do {
             guard let url = workbench.resources.attachmentURL(id) else { throw URLError(.badURL) }
-            file = try await workbench.resources.file(for: url, name: name)
+            let filename = pdf && (name as NSString).pathExtension.lowercased() != "pdf" ? name + ".pdf" : name
+            let copy = ProjectTempCopy(url: try await workbench.resources.file(for: url, name: filename))
+            try Task.checkCancellation()
+            file = copy
+        } catch is CancellationError {
         } catch { self.error = error.riffetMessage }
     }
 }

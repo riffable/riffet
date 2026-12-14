@@ -68,38 +68,18 @@ extension Workbench {
     }
 }
 
-/// Suppresses sidebar row hover highlights and hover cards while the pointer rests over the
-/// floating footer capsule above the scroll view. Because rows short-circuit `hovering && !blocked`,
-/// only the single currently-hovered row observes `blocked`.
-@MainActor
-@Observable
-final class SidebarHoverGate {
-    var blocked = false
-
-    func setBlocked(_ value: Bool) {
-        guard blocked != value else { return }
-        blocked = value
-        if value { SessionHoverCardController.shared.hideNow() }
-    }
-}
-
-extension EnvironmentValues {
-    @Entry var sidebarHoverGate: SidebarHoverGate?
-}
-
 private struct SessionRowHover: ViewModifier {
     let box: HoverAnchorBox
     let info: () -> SessionHoverInfo
     let hover: (Bool) -> Void
     @Environment(\.palette) private var palette
-    @Environment(\.sidebarHoverGate) private var hoverGate
 
     func body(content: Content) -> some View {
         content
             .background(HoverAnchor(box: box))
             .onHover { hovering in
                 hover(hovering)
-                if hovering, hoverGate?.blocked != true, let anchor = box.view {
+                if hovering, let anchor = box.view {
                     SessionHoverCardController.shared.schedule(info: info(), palette: palette, anchor: anchor)
                 } else {
                     SessionHoverCardController.shared.hide(anchor: box.view)
@@ -156,27 +136,21 @@ private struct ProjectActions: ViewModifier {
                     Button("删除项目…", role: .destructive) { deleting = true }
                 }
             }
-            .alert("重命名项目", isPresented: $renaming) {
-                TextField("名称", text: $name)
-                Button("取消", role: .cancel) {}
-                Button("保存") {
-                    let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !value.isEmpty, value != project.name { Task { error = await workbench.updateProject(project, name: value) } }
-                }
-            }
-            .confirmationDialog("从 Riffet 移除「\(project.name)」？", isPresented: $deleting) {
-                Button("删除项目", role: .destructive) { Task { error = await workbench.deleteProject(project) } }
-            } message: {
-                Text("只会从 Riffet 中移除这个项目和它的会话记录，磁盘上的目录与文件不会被删除。")
-            }
+            .promptSheet("重命名项目", isPresented: $renaming, text: $name, placeholder: "名称", action: SheetAction("保存") {
+                let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty, value != project.name { Task { error = await workbench.updateProject(project, name: value) } }
+            })
+            .confirmSheet(
+                Text("从 Riffet 移除「\(project.name)」？"), isPresented: $deleting,
+                message: Text("只会从 Riffet 中移除这个项目和它的会话记录，磁盘上的目录与文件不会被删除。"),
+                action: SheetAction("删除项目", kind: .danger) { Task { error = await workbench.deleteProject(project) } }
+            )
             .sheet(isPresented: $tagging) {
                 TagEditor(title: String(localized: "编辑项目标签"), tags: project.tags ?? [], suggestions: Array(Set(workbench.projectList.flatMap { $0.tags ?? [] })).sorted()) { tags in
                     Task { error = await workbench.updateProject(project, tags: tags) }
                 }
             }
-            .alert("操作失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("好") {}
-            } message: { Text(error ?? "") }
+            .noticeSheet("操作失败", message: $error)
     }
 }
 
@@ -209,20 +183,18 @@ private struct SidebarDialogs: ViewModifier {
                     }
                 }
             }
-            .alert("无法添加项目", isPresented: Binding(get: { addError != nil }, set: { if !$0 { addError = nil } })) {
-                Button("好") {}
-            } message: { Text(addError ?? "") }
-            .alert("重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("标题", text: $renameText)
-                Button("取消", role: .cancel) { renaming = nil }
-                Button("保存") {
+            .noticeSheet("无法添加项目", message: $addError)
+            .promptSheet(
+                "重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), text: $renameText, placeholder: "标题",
+                action: SheetAction("保存") {
                     if let session = renaming {
                         let title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !title.isEmpty { Task { await workbench.update(session, title: title) } }
                     }
                     renaming = nil
-                }
-            }
+                },
+                onCancel: { renaming = nil }
+            )
     }
 }
 
@@ -384,6 +356,7 @@ enum SidebarFooterSupport {
         settings.keyEquivalentModifierMask = .command
         if let notice = workbench.backendNotice {
             settings.subtitle = notice.label
+            // design-rules: allow a menu item can only show the system tooltip
             settings.toolTip = notice.detail
         }
         menu.addItem(settings)
@@ -400,6 +373,7 @@ enum SidebarFooterSupport {
             host.image = NSImage.icon(workbench.local ? "laptopcomputer" : "server.rack", accessibilityDescription: nil)
             host.submenu = connection
             if unhealthy(workbench) { host.subtitle = statusText(workbench) }
+            // design-rules: allow a menu item can only show the system tooltip
             host.toolTip = workbench.baseURL.absoluteString
             menu.addItem(host)
         }

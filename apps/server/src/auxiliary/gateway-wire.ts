@@ -1,5 +1,8 @@
+import { redactProviderError as redactSensitiveText } from '@riffet/plugin-api/kit';
 import { MODEL_CHAT_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type { GatewayProtocol } from './gateway.js';
+
+export { redactSensitiveText };
 
 /** One piece of a user's turn beyond its text: a picture, or a document the gateway reads itself. */
 export type ChatPart =
@@ -45,17 +48,6 @@ const BINARY_VALUE_KEYS = new Set(['data', 'file_data', 'image_url']);
 const BINARY_STRING_LIMIT = 1_024;
 /** Allowance reserved inside Wire snapshots for envelope metadata (`assistantId`, `at`, `metrics`) added at persistence. */
 const WIRE_ENVELOPE_RESERVE_BYTES = 1_024;
-
-/** Strips credentials, tokens, keys, and URL secrets from header values or persisted error text. */
-export function redactSensitiveText(text: string): string {
-  return text
-    .replace(/(https?:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, '$1[REDACTED]@')
-    .replace(/([?&](?:api[-_]?key|access[-_]?token|auth[-_]?token|token|key|secret|password|passwd|sig|signature|jwt)=)[^&\s#'"]+/gi, '$1[REDACTED]')
-    .replace(/\b(Bearer)\s+[^\s,;'"`]+/gi, '$1 [REDACTED]')
-    .replace(/\b(Basic)\s+[A-Za-z0-9+/=]{8,}/gi, '$1 [REDACTED]')
-    .replace(/\bsk-[A-Za-z0-9_-]{4,}/gi, '[REDACTED]')
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g, '[REDACTED]');
-}
 
 function redactWireHeaders(headers: Record<string, string>): Record<string, string> {
   const redacted: Record<string, string> = {};

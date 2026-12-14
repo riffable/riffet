@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { api, type ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { cn, errorMessage, relativeTime, tildePath } from '@/lib/utils';
 import { isComposingKey } from './session/composerKeyboard';
 import { QuickInput } from './SessionSearchDialog';
@@ -211,7 +211,7 @@ function ImportList({ project, inputRef, onImported, onError, onDone }: {
             <DropdownMenuRadioGroup value={backendId} onValueChange={setBackendId}>
               <DropdownMenuRadioItem value=""><Trans>全部</Trans></DropdownMenuRadioItem>
               {agents.map((id) => (
-                <DropdownMenuRadioItem key={id} value={id}><AgentLogo backend={id} size={14} className="size-3.5" style={agentMarkStyle(id)} />{label(id)}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem key={id} value={id}><AgentLogo backend={id} size={14} className="size-3.5" />{label(id)}</DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
             <DropdownMenuSeparator />
@@ -266,7 +266,7 @@ function ImportList({ project, inputRef, onImported, onError, onDone }: {
                 onPointerMove={() => { if (index !== activeIndex) setActive(index); }}
                 className={cn('flex h-9 cursor-default items-center gap-3 rounded-md px-3', index === activeIndex && 'bg-active', !item.cwdExists && 'opacity-50', importing === item.nativeSessionId && 'opacity-70')}
               >
-                <Tip label={label(item.backendId)}><span className="shrink-0"><AgentLogo backend={item.backendId} size={14} className="text-fg-3" style={agentMarkStyle(item.backendId)} /></span></Tip>
+                <Tip label={label(item.backendId)}><span className="shrink-0"><AgentLogo backend={item.backendId} size={14} /></span></Tip>
                 {/* One line per conversation, so a screen holds a long stretch of history. */}
                 <Tip label={item.preview ?? item.title}><span className="min-w-0 max-w-[60%] shrink truncate text-sm text-fg">{item.title}</span></Tip>
                 <Tip label={item.cwd}><span className="min-w-0 flex-1 truncate text-xs text-fg-4">{meta}</span></Tip>

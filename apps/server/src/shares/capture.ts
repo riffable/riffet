@@ -3,6 +3,7 @@ import { messageAttachments } from '../../../../packages/timeline/src/model.js';
 import { isInteractionToolData } from '../../../../packages/timeline/src/toolTitle.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 import type { IdentifiedSession } from '../session-identity.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { NativeShareReadOptions, NativeShareTranscript } from '../backends/types.js';
@@ -142,7 +143,7 @@ function modelFacts(session: IdentifiedSession, transcript: NativeShareTranscrip
     index(byCommand, run.commandId, run);
     index(byTurn, run.native?.nativeTurnId, run);
   }
-  const owner = (run: Run): Run | undefined => run.native?.ownerRunId ? byId.get(run.native.ownerRunId) : run.native?.intent === 'steer' ? undefined : run;
+  const owner = (run: Run): Run | undefined => run.native?.ownerRunId ? byId.get(run.native.ownerRunId) : agree('shares/capture.modelFacts.owner', run.native?.intent === 'steer', lifecycleOf(run) ? lifecycleOf(run)!.role === 'steer' : run.native?.intent === 'steer') ? undefined : run;
   const unique = (values: Run[]): Run | undefined => {
     const owners = new Map(values.flatMap(run => { const execution = owner(run); return execution ? [[execution.id, execution] as const] : []; }));
     return owners.size === 1 ? [...owners.values()][0] : undefined;
@@ -184,10 +185,13 @@ export async function captureShareSnapshot(deps: CaptureDependencies, sessionId:
   const session = deps.store.getSession(sessionId);
   const selection = options.selection ?? { mode: 'all' };
   if (selection.mode === 'selected' && selection.nativeChatId !== undefined && selection.nativeChatId !== session.nativeSessionId) throw new AppError('SHARE_HISTORY_CHANGED', 'The conversation history changed; generate the preview again', 409);
-  const runs = deps.store.listRuns(sessionId).filter(run => run.state !== 'queued'
-    && (!run.native || !['queued', 'preparing'].includes(run.native.delivery))
-    && (!run.native?.nativeSessionId || run.native.nativeSessionId === session.nativeSessionId)
-    && (!run.native?.backendId || run.native.backendId === session.backendId));
+  const runs = deps.store.listRuns(sessionId).filter(run => {
+    const life = lifecycleOf(run);
+    const legacy = run.state !== 'queued' && (!run.native || !['queued', 'preparing'].includes(run.native.delivery));
+    return agree('shares/capture.captureShareSnapshot.started', legacy, life ? !['queued', 'preparing', 'fenced'].includes(life.ingress.kind) : legacy)
+      && (!run.native?.nativeSessionId || run.native.nativeSessionId === session.nativeSessionId)
+      && (!run.native?.backendId || run.native.backendId === session.backendId);
+  });
   const byReceipt = new Map(runs.flatMap(run => run.native?.nativeMessageId ? [[run.native.nativeMessageId, run] as const] : []));
   const byCommand = new Map(runs.map(run => [run.commandId, run]));
   const capturedAt = new Date().toISOString();

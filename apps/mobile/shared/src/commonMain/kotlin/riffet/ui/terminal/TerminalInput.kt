@@ -126,9 +126,10 @@ internal class TerminalInputController(
     }
 
     /** Text typed or committed by the keyboard; the sticky modifiers apply to its first character. */
-    fun typed(text: String) {
-        if (text.isEmpty()) return
-        val out = StringBuilder()
+    fun typed(text: String, removed: Int = 0): Boolean {
+        if (text.isEmpty() && removed == 0) return true
+        // A replacement must be accepted together with its DELs, or the IME loses its prefix.
+        val out = StringBuilder("\u007f".repeat(removed))
         var first = true
         for (char in text) {
             val c = if (char == '\n') '\r' else char
@@ -141,15 +142,13 @@ internal class TerminalInputController(
             first = false
         }
         resetSticky()
-        connection.sendInput(out.toString())
+        return connection.trySendInput(out.toString())
     }
 
-    /** One paste; the server lets tmux bracket it when the program enabled bracketed paste. */
-    fun paste(text: String, submit: Boolean = false) {
-        if (text.isEmpty() && !submit) return
+    /** One paste; the server lets riffet-mux bracket it when the program enabled bracketed paste. */
+    fun paste(text: String, submit: Boolean = false): Boolean {
         resetSticky()
-        connection.paste(text)
-        if (submit) connection.sendInput("\r")
+        return connection.tryPaste(text, submit)
     }
 
     /**
@@ -241,8 +240,10 @@ internal fun TerminalKeyboardField(controller: TerminalInputController, focusReq
             val text = next.text
             val prefix = committed.commonPrefixWith(text).length
             val removed = committed.length - prefix
-            if (removed > 0) controller.raw("\u007f".repeat(removed))
-            controller.typed(text.substring(prefix))
+            if (!controller.typed(text.substring(prefix), removed)) {
+                value = TextFieldValue(committed, selection = androidx.compose.ui.text.TextRange(committed.length))
+                return@BasicTextField
+            }
             // A long buffer or a newline starts over, so a long paste or an Enter leaves nothing behind.
             if (text.length > 64 || text.contains('\n')) {
                 committed = ""

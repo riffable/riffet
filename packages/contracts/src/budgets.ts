@@ -10,6 +10,23 @@
 const KIB = 1024;
 const MIB = 1024 * KIB;
 
+/** Mobile client work retained while consumers are busy. Counts also bound tiny or empty items. */
+export const CLIENT_WORK_BUDGET = {
+  recentSessions: 8,
+  notificationRows: 200,
+  launcherShortcuts: 3,
+  fileCacheBytes: 8 * MIB,
+  fileCacheEntries: 96,
+  /** Per request, in UTF-16 units, matching the terminal service MAX_INPUT_CHARS. */
+  terminalInputChars: 128 * KIB,
+  terminalInputBytes: 256 * KIB,
+  terminalInputEntries: 512,
+  logQueueBytes: 512 * KIB,
+  logLineBytes: 16 * KIB,
+  concurrentDownloads: 3,
+  queuedDownloads: 12,
+} as const;
+
 /** Transcript rows one lane keeps in memory (docs/SYNC-V3.md 预算); past either cap the rows farthest from the reader go. */
 export const LANE_WINDOW = {
   mac: { rows: 1_500, bytes: 6 * MIB },
@@ -33,6 +50,14 @@ export const IMAGE_DISPLAY_EDGE_PX = { mac: 1_600, web: 1_600, phone: 1_080 } as
 
 /** Reads and writes of project files (`apps/server/src/workspace`). */
 export const FILE_BUDGET = {
+  /** Ordinary attachments are uploaded in bounded binary requests and delivered by path. */
+  attachmentBytes: 1024 * MIB,
+  attachmentChunkBytes: 4 * MIB,
+  /** Simultaneous unfinished files per server, and how long the next chunk can take. */
+  attachmentUploads: 16,
+  attachmentIdleMs: 10 * 60_000,
+  /** Images, legacy JSON uploads and consumers that require an in-memory buffer. */
+  inlineAttachmentBytes: 24 * MIB,
   /** Most bytes a preview reads; larger text is refused, a larger binary is named and downloaded. */
   previewReadBytes: 32 * MIB,
   /** Text a preview carries; past it the preview is cut short and the file cannot be edited from it. */
@@ -53,12 +78,6 @@ export const FILE_BUDGET = {
   tailBytes: 256 * KIB,
   /** How often a followed file is asked whether it has grown, while the view shows it. */
   followMs: 2_000,
-  /** A LibreOffice conversion of an office document to PDF is killed past this (`previews/office-convert.ts`). */
-  officeConvertMs: 60_000,
-  /** Conversions that may wait behind the one running; a preview asked for past this shows the extracted text. */
-  officeConvertsWaiting: 4,
-  /** Converted PDFs kept in memory, all together. */
-  officePdfCacheBytes: 64 * MIB,
   /** Most pixels one PDF page a client draws natively may hold (about 12 MB as ARGB); a larger page is drawn smaller. */
   pdfPageMaxPixels: 3_000_000,
 } as const;
@@ -106,6 +125,36 @@ export const TERMINAL_BUDGET = {
   snapshotInflateMaxBytes: 32 * MIB,
   /** Maximum unterminated escape sequence buffered by `OuterTerminalState` before resetting. */
   protocolStatePendingBytes: 4 * KIB,
+  /** Maximum byte size retained from one terminal surface frame capture. */
+  surfaceCaptureBytes: 2 * MIB,
+  /** Maximum estimated byte size of short-lived cached surface frames. */
+  surfaceCacheBytes: 8 * MIB,
+  /** Maximum cached surface frames kept across terminals. */
+  surfaceCachedFrames: 8,
+  /** Maximum terminal surface captures in flight simultaneously. */
+  surfaceConcurrentCaptures: 4,
+  /** Maximum queued or active terminal panes accepted for surface capture. */
+  surfaceMaxPendingPanes: 68,
+  /** Maximum scrollback bytes kept in `riffet-mux` for agent terminals. */
+  muxScrollbackBytesAgent: 8 * MIB,
+  /** Maximum scrollback bytes kept in `riffet-mux` for interactive shell terminals. */
+  muxScrollbackBytesShell: 16 * MIB,
+  /** Maximum scrollback lines kept in `riffet-mux` for agent terminals. */
+  muxScrollbackLinesAgent: 10_000,
+  /** Maximum scrollback lines kept in `riffet-mux` for interactive shell terminals. */
+  muxScrollbackLinesShell: 10_000,
+  /** Maximum bytes buffered by `riffet-mux` for an incomplete escape/continuation sequence. */
+  muxContinuationMaxBytes: 4 * KIB,
+  /** Maximum raw output tail bytes retained per `riffet-mux` terminal for observer backfill. */
+  muxOutputTailBytes: 512 * KIB,
+  /** How long a `riffet-mux` daemon stays alive after child exit awaiting `ackDestroy` (ms). */
+  muxDeadRetentionMs: 5 * 60_000,
+  /** Single `riffet-mux` daemon RSS warning threshold. */
+  muxRssWarnBytes: 256 * MIB,
+  /** Hard runaway-leak RSS threshold for a single `riffet-mux` daemon. */
+  muxRssCriticalBytes: 1024 * MIB,
+  /** Minimum additional RSS growth before re-logging an ongoing warning for the same PID. */
+  muxRssLogStepBytes: 128 * MIB,
 } as const;
 
 /**
@@ -142,6 +191,61 @@ export const LIST_POLL_MS = { pushed: 30_000, fallback: 5_000, background: 30_00
 
 /** Oldest a noncritical iOS list snapshot may wait during a continuous user scroll. */
 export const IOS_SCROLL_REFRESH_MAX_MS = 750;
+
+/**
+ * Oldest the session list may be on an Android page that is off screen (a tab beside the shown one, the tabs under an
+ * open conversation). Running conversations update the list several times a second; each covered reader recomposed
+ * for every one. Back on screen the page takes the latest list at once.
+ */
+export const ANDROID_HIDDEN_LIST_REFRESH_MS = 2_000;
+
+/** Space out workbench tab precomposition while the pager is visible and idle. */
+export const ANDROID_TAB_WARM_INTERVAL_MS = 600;
+
+/** Tempo admission policy. Elapsed run time per task or cooperative slice, excluding queue time. */
+export const ANDROID_TEMPO = {
+  lowMemoryBytes: 4096 * MIB,
+  workers: 2,
+  constrainedWorkers: 1,
+  missedFrames: 2,
+  recoveryMs: 250,
+  constrainedRecoveryMs: 500,
+  scrollQuietMs: 120,
+  /** Prepare whole documents from the tail until either limit is reached. */
+  markdownTailDocs: 24,
+  markdownTailChars: 2_400,
+  /** Cold-path operations and recurring work have different units of completion. */
+  runMs: {
+    RESTORE: 300,
+    THEME_CACHE: 80,
+    THEME_SYNC: 2000,
+    SHORTCUTS: 16,
+    INDEX_REPAIR: 100,
+    PREFETCH_PLAN: 50,
+    PREFETCH_READ: 100,
+    PREFETCH_BUILD: 80,
+    PREFETCH_SAVE: 100,
+    INDEX_WRITE: 150,
+    SHORTCUT_UPDATE: 80,
+    SESSION_OPEN: 1000,
+    SYNC_BUILD: 50,
+    CACHE_LOAD: 100,
+    CACHE_SAVE: 100,
+    PRESENT: 50,
+    MARKDOWN: 50,
+    TIMELINE_LAYOUT: 16,
+  },
+} as const;
+
+/** Limit waiting for a diagram picture before showing the live document already loaded in the row. */
+export const ANDROID_DIAGRAM_PICTURE_TIMEOUT_MS = 4_000;
+
+/**
+ * Shortest step of an Android running indicator (a status ring or avatar arc that turns while a conversation works).
+ * Each step redraws the whole window, glass included; turning every vsync kept a 120 Hz screen redrawing for as long
+ * as anything ran. Every indicator steps on the same boundaries, so several running rows share one frame.
+ */
+export const ANDROID_INDICATOR_STEP_MS = 33;
 
 /**
  * Phone clients' server reachability (docs/MOBILE.md「连接状态」), milliseconds: how long after a start, a return to
@@ -246,6 +350,37 @@ export const ASSISTANT_QUERY_BUDGET = { pageItems: 50, settingConfirmationMs: 5 
 
 /** The server's own budgets. */
 export const SERVER_BUDGET = {
+  /** Concurrent per-instance argv and working directory reads. */
+  processDetailConcurrency: 8,
+  taskHostStartMs: 5_000,
+  processExitPollMs: 50,
+  /** Bounds for a single native process scan and its temporary control references. */
+  processScanRows: 65_536,
+  processControlRefs: 512,
+  processControlMs: 60_000,
+  processArgvBytes: 256 * KIB,
+  /** Time to receive positive CLI stop evidence before retiring its runtime. */
+  nativeSoftStopMs: 5_000,
+  /** A CLI that acknowledged cancellation may finish within the shared runtime budget. */
+  nativeSoftStopAcceptedMs: 13_000,
+  /** Driver confirmation ceiling, also used by native child/activity cancellation outside a streamed stop. */
+  nativeStopDriverConfirmMs: 15_000,
+  /** Soft cancellation and runtime retirement share this bound. */
+  nativeStopRuntimeMs: 23_000,
+  /** Max time to bind a stop identified by the submitted command. */
+  nativeStopBindMs: 15_000,
+  /** Time an accepted stop can wait to enter the session lock. */
+  nativeStopLockMs: 3_000,
+  /** Time to discover whether the driver takes a named soft-stop command. */
+  nativeStopTargetCheckMs: 1_000,
+  /** Time to prove the owned CLI and its observation transport were retired. */
+  nativeStopShutdownMs: 18_000,
+  /** Time before a confirmed stop reports that its Journal write still needs reconciliation. */
+  nativeStopJournalMs: 3_000,
+  /** One OS lookup of an owned terminal process or its descendants. */
+  nativeStopProcessLookupMs: 2_000,
+  /** Allow the OS to report the demise of the hard-stopped terminal processes. */
+  nativeStopProcessExitMs: 3_000,
   /** Candidates examined between event-loop yields during title backfill. */
   titleBackfillBatchSize: 32,
   /** Delay before another background batch while interactive work holds the event loop. */
@@ -463,11 +598,32 @@ export const CURSOR_CHAT_CACHE_BUDGET = {
   maxBytes: 16 * MIB,
   /** Close a shared read-only `store.db` handle after this long without reads even if a caller did not close it. */
   idleDbCloseMs: 60_000,
-  /** SQLite page cache ceiling (KiB) per shared Cursor `store.db` handle. */
-  dbCacheKiB: 2_048,
+  /** Shared handles kept open with no reader attached, so the next poll reuses them; least recently used closes first. */
+  maxIdleDbs: 16,
+  /**
+   * SQLite busy timeout for reads on the server's main thread; a read that times out is retried on the next poll.
+   * Several chats are read in one tick, so this stays well under `loop-health`'s 250 ms stall threshold.
+   */
+  busyTimeoutMs: 50,
 } as const;
 
-/** Extra tmux rows read only when a visible Cursor approval needs its preview or batch header. */
+/** The Grok Build session store (`session.sqlite`): decoded-message cache, idle handle lifetime and the change poll. */
+export const GROK_SESSION_BUDGET = {
+  maxEntries: 512,
+  maxBytes: 16 * MIB,
+  /** Close a shared read-only handle after this long without reads; a fresh open recovers the WAL index again. */
+  idleDbCloseMs: 60_000,
+  /** Handles kept open with no reader attached; least recently used closes first. */
+  maxIdleDbs: 16,
+  /** SQLite busy timeout on the server's main thread; a read that times out is retried on the next poll. */
+  busyTimeoutMs: 50,
+  /** How often `watch` compares the size and mtime of `session.sqlite` and its `-wal` (the main file does not move mid-turn). */
+  watchPollMs: 500,
+  /** How long one read holds the event loop before it commits what it read and lets it turn. */
+  sliceMs: 40,
+} as const;
+
+/** Extra scrollback rows read only when a visible Cursor approval needs its preview or batch header. */
 export const CURSOR_APPROVAL_SCROLLBACK_ROWS = 128;
 
 /**
@@ -520,8 +676,30 @@ export const AGENT_PROCESS_BUDGET = {
   bridgeIdleSeconds: 30,
   /** A service whose state directory is in the system temp directory exits after this long without a request or a running turn. */
   tempInstanceIdleMinutes: 240,
-  /** An unreachable tmux server or session is at least this old before it is ended: creating one saves its record after. */
+  /** An unreachable `riffet-mux` host or session is at least this old before it is ended: creating one saves its record after. */
   orphanGraceMinutes: 10,
+} as const;
+
+/** The Grok Build plugin's runtime (`plugins/riffet/grok`): how often it reads a session's hook drops and pane, and how long a stop or a send waits for the CLI. */
+export const GROK_RUNTIME_BUDGET = {
+  /** While a turn runs or the CLI starts. */
+  activePollMs: 500,
+  /** An idle session: hook drops are still read, the pane only to notice a dialog. */
+  idlePollMs: 3_000,
+  /** Hook drops handled per read; the rest wait for the next one. */
+  dropsPerRead: 200,
+  /** A send waits this long for a starting CLI before it hands the message back to the queue. */
+  readyWaitMs: 45_000,
+  /** After Enter, how long a send counts as in flight while the CLI has not reported the prompt. */
+  pendingInputMs: 20_000,
+  /** A permission notification stands for the approval card this long after the card leaves the screen. */
+  permissionHintMs: 3_000,
+  /** After Ctrl+C, how long the turn's end hook is waited for. */
+  interruptConfirmMs: 6_000,
+  /** Two Ctrl+C within this quit the CLI, so a second stop waits it out. */
+  interruptGapMs: 1_500,
+  /** Turn outcomes kept per session, in memory and in its log file; older ones are dropped. */
+  outcomesInMemory: 2_048,
 } as const;
 
 /** Per installed plugin process, including its optional Linux user scope. */
@@ -625,12 +803,60 @@ export const MODEL_PICKER_BUDGET = {
   storedMaxAgeMs: 24 * 60 * 60_000,
 } as const;
 
+/** Projects whose last linked-server pick a client remembers for its next conversation there; the oldest goes first. */
+export const TOOL_PICKER_BUDGET = { rememberedProjects: 32 } as const;
+
+/** The side panel's tabs, kept per project in this browser: how many projects, and how many tabs each. */
+export const PANEL_TABS_BUDGET = { rememberedProjects: 32, tabsPerProject: 24 } as const;
+
 /** One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md). */
 export const SESSION_MESSAGE_BUDGET = {
   /** Longest message. */
   messageChars: 20_000,
   /** Messages one conversation may send between two messages of the owner's: two Agents replying to each other stop there. */
   autonomous: 12,
+} as const;
+
+/** IM messages read back from a chat (docs/design/channels.md「读取聊天」): quotes, forwarded bundles, thread catch-up, im_history. */
+export const CHANNEL_READ_BUDGET = {
+  /** Forwarded bundles inside forwarded bundles expanded; deeper ones stay a mark. */
+  forwardDepth: 4,
+  /** Messages one expanded message keeps, nested bundles included; the rest is counted as left out. */
+  forwardMessages: 200,
+  /** Messages of the thread or shared chat caught up with one inbound message, and pages read to find them. */
+  catchUpMessages: 50,
+  catchUpPages: 4,
+  /** Messages im_history returns per call: by default and at most. */
+  pageDefault: 20,
+  pageMax: 50,
+  /** Characters of read material that go in the prompt; longer material goes in a Markdown attachment. */
+  inlineChars: 6_000,
+  /** Characters of read material kept for one inbound message or tool call; the rest is cut with a mark. */
+  materialChars: 200_000,
+  /** Images and files of quoted, forwarded or caught-up messages attached to one inbound message. */
+  materialFiles: 8,
+  /** Images im_message returns inline, and files (images included) it saves for the Agent to open. */
+  toolImages: 4,
+  toolFiles: 8,
+  /** Largest file fetched from the platform, matching the inline attachment limit; a bigger one is not downloaded. */
+  fileBytes: 24 * 1024 * 1024,
+  /** People whose display names are kept, and how long a chat's member list stays fresh. */
+  names: 2_000,
+  memberListTtlMs: 60 * 60_000,
+} as const;
+
+/** Local files an IM bot's answer names and sends with it (docs/design/channels.md「出站」的「图片与文件」). */
+export const CHANNEL_SEND_BUDGET = {
+  /** Images shown in one answer, and files sent after it; the rest stay as written. */
+  images: 10,
+  files: 5,
+  /** The platform's upload limits (Feishu: 10 MB per image, 30 MB per file). */
+  imageBytes: 10 * 1024 * 1024,
+  fileBytes: 30 * 1024 * 1024,
+  /** Longest edge of an image sent; a larger one is shrunk first, as the Web shows it. */
+  imageEdgePx: 1_600,
+  /** How long the final answer waits for its images; the ones not uploaded by then stay out. Files go after the answer. */
+  imageWaitMs: 30_000,
 } as const;
 
 /** IM bot access requests of people who are not bound yet (docs/design/channels.md「承接与规则」); kept in memory only. */
@@ -665,12 +891,26 @@ export const AGENT_CALL_BUDGET = {
   promptChars: 100_000,
   /** Longest answer handed back; the rest stays in the called conversation. */
   answerChars: 24_000,
+  /** Longest answer injected inline when steering a busy caller; longer answers point to `agent_read`. */
+  steerAnswerChars: 4_000,
+  /** Default and maximum characters returned by one `agent_read` page. */
+  readDefaultChars: 24_000,
+  readMaxChars: 48_000,
   /** How long `agent_list` waits on one provider's model list or quota before leaving it out. */
   readMs: 5_000,
   /** The line a call card shows of the work in progress. */
   latestChars: 240,
   /** How often a client asks for its calls while one of them is running and shown. */
   cardPollMs: 2_000,
+  /** Initial and maximum backoff between retries of a background result delivery. */
+  deliveryRetryBaseMs: 2_000,
+  deliveryRetryMaxMs: 60_000,
+  /** Maximum wait for timeline folding to catch up after a called run completes before delivering an empty answer. */
+  answerSettleMs: 2_000,
+  /** Tail rows scanned backward when falling back from turnText to the last assistant message of a turn. */
+  answerFallbackRows: 100,
+  /** Grace window after an MCP disconnect to recognize a concurrent caller-turn stop. */
+  abortGraceMs: 100,
 } as const;
 
 export const COUNCIL_BUDGET = {
@@ -744,6 +984,8 @@ export const PLUGIN_VIEW_ICON_BUDGET = {
   entries: 64,
   /** Shapes taken from one outline; a file with more is drawn with the fallback glyph. */
   shapes: 64,
+  /** Outlines the server keeps as path data (`?format=paths`), by content digest; the oldest is dropped beyond this. */
+  serverCacheEntries: 256,
 } as const;
 
 /** Server links (docs/SERVER-LINKS.md §6). */
@@ -779,6 +1021,8 @@ export const LINK_BUDGET = {
   relayBufferBytes: 8 * 1024 * 1024,
   /** A control request inside the tunnel (hello, join, state, remove). */
   controlBytes: 64 * 1024,
+  /** Maximum JSON response body accepted by `requestJsonOver` across a link tunnel. */
+  controlResponseBytes: 2 * 1024 * 1024,
   /** Forwarded connections open on one tunnel at once; more are refused with 503. */
   maxStreams: 256,
   /** A control request inside the tunnel (hello, state, remove) gives up after this. */
@@ -791,15 +1035,47 @@ export const LINK_BUDGET = {
   aliasChars: 32,
   /** A one-line local note describing what a linked server is for. */
   noteChars: 120,
-  /** Maximum characters of one command sent to `POST /api/remote/exec`. */
+  /** Maximum characters of one command sent to `POST /api/remote/exec` or `POST /api/remote/jobs`. */
   execCommandChars: 16_384,
-  /** Default and maximum wall-clock timeout for `POST /api/remote/exec`. */
+  /** Default and maximum wall-clock timeout for legacy synchronous `POST /api/remote/exec`. */
   execTimeoutDefaultMs: 60_000,
-  execTimeoutMaxMs: 10 * 60_000,
-  /** Combined stdout + stderr byte cap returned by `POST /api/remote/exec`; output past it is truncated. */
+  execLegacyTimeoutMaxMs: 10 * 60_000,
+  /** Default and maximum foreground wait for `remote_exec` / `remote_wait` (strictly below the 330 s MCP shim cap). */
+  execWaitDefaultMs: 45_000,
+  execWaitMaxMs: 270_000,
+  /** Default and maximum remote job lifetime (`POST /api/remote/jobs`, docs/REMOTE-EXEC.md). */
+  execJobTimeoutDefaultMs: 10 * 60_000,
+  execTimeoutMaxMs: 60 * 60_000,
+  /** Combined stdout + stderr byte cap returned by legacy `POST /api/remote/exec`; output past it is truncated. */
   execOutputBytes: 256 * 1024,
+  /** Inline preview byte budget (head + tail) returned by `POST /api/remote/jobs` and `wait`. */
+  execInlinePreviewBytes: 16 * 1024,
+  /** Default and maximum bytes returned by one `GET /api/remote/jobs/:id/log` call. */
+  execReadDefaultBytes: 32 * 1024,
+  execReadMaxBytes: 128 * 1024,
+  /** Maximum on-disk framed spool bytes kept for one remote job before rolling/truncating. */
+  execJobMaxLogBytes: 64 * 1024 * 1024,
+  /** Total on-disk spool bytes across all remote jobs on one server; oldest finished jobs are evicted first. */
+  execJobTotalSpoolBytes: 512 * 1024 * 1024,
+  /** How long finished remote job metadata and logs stay readable after exit. */
+  execJobRetentionMs: 30 * 60_000,
   /** Concurrent remote commands / interactive shells allowed on one server at once. */
-  execConcurrent: 8,
+  execConcurrent: 16,
+  /** Concurrent active remote jobs allowed from one linked peer at once. */
+  execConcurrentPerLink: 6,
+  /** Maximum active + recently finished remote jobs tracked in memory on one server. */
+  execMaxJobsTracked: 64,
+  /** Bounds for optional environment overrides and one-shot stdin on `POST /api/remote/jobs`. */
+  execEnvMaxEntries: 64,
+  execEnvMaxBytes: 32 * 1024,
+  execStdinMaxBytes: 256 * 1024,
+  /** Maximum bytes transferred in one `remote_transfer` file push/pull over the link tunnel. */
+  fileTransferMaxBytes: 512 * 1024 * 1024,
+  /** Bounds for one `remote_sync` 2-RTT directory delta sync over the link tunnel. */
+  syncMaxFiles: 50_000,
+  syncMaxTransferBytes: 1024 * 1024 * 1024,
+  /** How long `GET /api/remote/info` caches discovered developer toolchains on the target server. */
+  infoCacheTtlMs: 5 * 60_000,
   /** 设置 › 多机互联 rereads the links this often while it is open, to show a tunnel coming up or dropping. */
   settingsPollMs: 5_000,
   /**
@@ -918,6 +1194,28 @@ export const CODE_INDEX_BUDGET = {
   workerRecycleFiles: 10_000,
 } as const;
 
+/** Native workspace path, full-text search and trigram index (`crates/riffet-index` & `apps/server/src/workspace/`). */
+export const WORKSPACE_INDEX_BUDGET = {
+  /** Maximum project path listings retained concurrently in memory (LRU). */
+  maxCachedProjects: 4,
+  /** Maximum active workspaces kept warm inside one `riffet-index` daemon (LRU). */
+  maxWorkspaces: 4,
+  /** Idle time (ms) before a workspace's in-memory path and delta overlay are evicted. */
+  workspaceIdleMs: 10 * 60_000,
+  /** Idle time (ms) with no active requests before the `riffet-index` daemon exits gracefully. */
+  daemonIdleExitMs: 15 * 60_000,
+  /** Maximum Linux inotify directory watches registered per workspace before gracefully degrading. */
+  maxWatchesPerWorkspace: 65_536,
+  /** Maximum file size (bytes) read by full-text search and trigram indexing. */
+  maxFileBytes: 2 * MIB,
+  /** Default full-text search timeout (ms). */
+  searchTimeoutMs: 20_000,
+  /** Maximum bytes per IPC frame on the `riffet-index` Unix socket. */
+  maxFrameBytes: 32 * MIB,
+  /** Delta + tombstone file count before background trigram segment compaction triggers. */
+  compactDeltaFiles: 2_000,
+} as const;
+
 /** Read-only Git lookups for the code viewer (`apps/server/src/git/read.ts`): HEAD, a file at a commit, blame. */
 export const GIT_READ_BUDGET = {
   /** `git rev-parse` and `symbolic-ref` for the head. */
@@ -948,6 +1246,8 @@ export const TEAM_BUDGET = {
   concurrentRuns: 3,
   /** Maximum concurrent background runs for a single member. */
   memberConcurrentRuns: 1,
+  /** Open sub-tasks a member leading a task may have planned under it at once (docs/TEAM.md §4.3). */
+  leaderOpenTasks: 8,
   /** Default 24-hour background run cap per member. */
   defaultDailyRuns: 30,
   /** Highest 24-hour background run cap a member may be configured to. */

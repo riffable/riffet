@@ -41,15 +41,15 @@ describe('share package resource freezing', () => {
 
   it('includes frozen appearance in both the portable data and first-paint metadata', async () => {
     const original = snapshot('answer');
-    original.appearance = { themeId: 'solarized', mode: 'dark' };
+    original.appearance = { themeId: 'kiln', mode: 'dark' };
     const built = await build(original);
     expect((await exported(built.hash)).appearance).toEqual(original.appearance);
     const html = await readFile(path.join(outputDir, 'index.html'), 'utf8');
     expect(html).toContain('name="riffet-share-appearance"');
-    expect(html).toContain('solarized');
+    expect(html).toContain('kiln');
     expect(html).not.toContain('name="riffet-share-preview"');
     await rm(outputDir, { recursive: true });
-    const changed = await build({ ...original, appearance: { themeId: 'solarized', mode: 'light' } });
+    const changed = await build({ ...original, appearance: { themeId: 'kiln', mode: 'light' } });
     expect(changed.hash).not.toBe(built.hash);
   });
 
@@ -97,6 +97,20 @@ describe('share package resource freezing', () => {
     expect(await readdir(outputDir)).not.toContain('sw.js');
     expect(await readdir(outputDir)).not.toContain('share.js.map');
     expect(await readFile(path.join(outputDir, 'index.html'), 'utf8')).toContain(`./data/session-${hash}.json`);
+  });
+
+  it('packages PDF attachments as original bytes for the browser viewer', async () => {
+    const project = store.getProject(store.getSession(sessionId).projectId);
+    const pdf = Buffer.from('%PDF-1.7\n%%EOF');
+    const attachment = await workspace.upload(project, { name: 'report', mimeType: 'application/octet-stream', dataBase64: pdf.toString('base64') });
+    const data = snapshot('answer');
+    data.events[0]!.data.attachments = [{ id: attachment.id, name: attachment.name }];
+    const { hash, warnings } = await build(data);
+    const resource = (await exported(hash)).resources[attachment.id]!;
+    expect(warnings).toEqual([]);
+    expect(resource.mimeType).toBe('application/pdf');
+    expect(resource.previewUrl).toBeUndefined();
+    expect(await readFile(path.join(outputDir, resource.url))).toEqual(pdf);
   });
 
   it('keeps explicitly referenced attachment images inside exported Markdown previews', async () => {

@@ -288,7 +288,7 @@ export function NativeInteractionCard({
   return (
     <article
       ref={articleRef}
-      className="group mt-3 rounded-xl bg-subtle/45 px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
+      className="group mt-3 rounded-card bg-subtle/45 px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
       aria-keyshortcuts={keyShortcuts || undefined}
       tabIndex={0}
       onPointerDown={() => setPointerEntry(true)}
@@ -307,11 +307,11 @@ export function NativeInteractionCard({
       <div className="mt-2 flex flex-col gap-2">
         {/* Every body scrolls within a bound so a long command or plan never pushes the actions out of view. */}
         {isPlan
-          ? shown.message && <div className="max-h-80 overflow-y-auto overscroll-contain rounded-md bg-bg px-2.5 py-2"><Markdown text={shown.message} /></div>
+          ? shown.message && <div className="max-h-80 overflow-y-auto overscroll-contain rounded-container bg-bg px-2.5 py-2"><Markdown text={shown.message} /></div>
           : actionRows
             ? (shown.message || reviewed.length > 0) && (
               // The request and the exact scope each choice grants are read in one place, in full; the buttons only name the choice.
-              <div className="flex max-h-72 flex-col gap-2 overflow-y-auto overscroll-contain rounded-md bg-bg px-2 py-1.5 font-mono text-xs leading-5 text-fg-2 whitespace-pre-wrap break-words">
+              <div className="flex max-h-72 flex-col gap-2 overflow-y-auto overscroll-contain rounded-container bg-bg px-2 py-1.5 font-mono text-xs leading-5 text-fg-2 whitespace-pre-wrap break-words">
                 {shown.message && <p>{shown.message}</p>}
                 {reviewed.map((action) => (
                   <section key={action.id} className="flex flex-col gap-0.5 border-t border-line-soft pt-2 first:border-t-0 first:pt-0">
@@ -331,7 +331,7 @@ export function NativeInteractionCard({
               const description = optionDescription(option);
               const preview = optionPreview(option);
               return (
-                <label key={option.id} className={cn('flex min-h-11 cursor-pointer gap-2.5 rounded-md px-2 py-1 text-sm transition-colors md:min-h-8', optionDescriptions ? 'items-start' : 'items-center', checked ? 'bg-accent-soft/55 text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg', busy && 'cursor-not-allowed opacity-65')}>
+                <label key={option.id} className={cn('flex min-h-11 cursor-pointer gap-2.5 rounded-control px-2 py-1 text-sm transition-colors md:min-h-8', optionDescriptions ? 'items-start' : 'items-center', checked ? 'bg-accent-soft/55 text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg', busy && 'cursor-not-allowed opacity-65')}>
                   <input
                     className={cn('size-4 shrink-0 accent-[var(--accent)]', optionDescriptions && 'mt-0.5')}
                     type={shown.multiple ? 'checkbox' : 'radio'}
@@ -353,14 +353,14 @@ export function NativeInteractionCard({
         )}
 
         {previewText && activePreviewOption && (
-          <div className="max-h-72 overflow-auto overscroll-contain rounded-md bg-bg px-2.5 py-2">
+          <div className="max-h-72 overflow-auto overscroll-contain rounded-container bg-bg px-2.5 py-2">
             {previewOptions.length > 1 && <p className="mb-1 text-xs text-fg-3">{activePreviewOption.label}</p>}
             <pre className="m-0 font-mono text-xs leading-5 text-fg-2 whitespace-pre">{previewText}</pre>
           </div>
         )}
 
         {isQuestion && (shown.allowOther || !hasOptions) && <>
-          <Input className="h-11 rounded-md border-transparent bg-bg px-3 text-base focus:border-accent md:h-8 md:px-2 md:text-sm" aria-label={hasOptions ? t`其他回答` : t`你的回答`} placeholder={hasOptions ? t`其他…` : t`输入回答`} maxLength={2000} value={currentDraft.otherText} disabled={busy || !connected} onChange={(event) => changeOther(event.target.value)} onKeyDown={submitOnEnter} />
+          <Input className="h-11 rounded-control border-transparent bg-bg px-3 text-base focus:border-accent md:h-8 md:px-2 md:text-sm" aria-label={hasOptions ? t`其他回答` : t`你的回答`} placeholder={hasOptions ? t`其他…` : t`输入回答`} maxLength={2000} value={currentDraft.otherText} disabled={busy || !connected} onChange={(event) => changeOther(event.target.value)} onKeyDown={submitOnEnter} />
           {shown.multiple && shown.otherSelected && <p className="text-xs text-fg-3"><Trans>其他回答暂不能清空。</Trans></p>}
         </>}
 

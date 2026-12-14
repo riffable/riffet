@@ -21,7 +21,7 @@ import riffet.contracts.ExtensionCreateTarget
 import riffet.ui.icons.Icon
 import riffet.shared.RiffetApi
 import riffet.shared.extensionAction
-import riffet.ui.app.RiffetSnackbar
+import riffet.ui.page.RiffetSnackbar
 import riffet.ui.design.IconTile
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.SettingsIconPresentation
@@ -142,5 +142,5 @@ internal fun CenteredSpinner() {
     androidx.compose.foundation.layout.Box(
         Modifier.fillMaxWidth().padding(vertical = LocalInterfaceStyle.current.metrics.sectionGap * 3),
         contentAlignment = androidx.compose.ui.Alignment.Center,
-    ) { riffet.ui.timeline.Spinner(size = 24.dp) }
+    ) { riffet.ui.design.Spinner(size = 24.dp) }
 }

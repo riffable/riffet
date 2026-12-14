@@ -165,7 +165,7 @@ export function AutomationEditor({ state, projects, backends, defaultProjectId, 
                 {/* The composer's Agent → provider → model menu, on a trigger drawn as the Select below it. */}
                 <span className="relative flex min-w-0">
                   <ModelPicker side="bottom" align="start" placeholder={fields.agent ? t`默认模型` : t`默认 Agent`} {...picker}
-                    className={cn(fieldClass, 'h-8 w-full justify-start pr-8 text-fg hover:bg-elevated hover:text-fg data-[state=open]:border-accent data-[state=open]:bg-elevated data-[state=open]:text-fg data-[state=open]:ring-3 data-[state=open]:ring-accent/15 max-md:h-11 max-md:rounded-xl max-md:px-3 max-md:pr-8 max-md:text-base')}
+                    className={cn(fieldClass, 'h-8 w-full justify-start pr-8 text-fg hover:bg-elevated hover:text-fg data-[state=open]:border-accent data-[state=open]:bg-elevated data-[state=open]:text-fg data-[state=open]:ring-3 data-[state=open]:ring-accent/15 max-md:h-11 max-md:px-3 max-md:pr-8 max-md:text-base')}
                     labelClassName="min-w-0 flex-1 max-w-none truncate text-left sm:max-w-none"
                     params={params} onParamChange={(id, value) => { const agent = withParam(id, value); if (agent) set({ agent }); }}
                     onChange={(id) => { const agent = pick(id); if (agent) set({ agent }); }} />

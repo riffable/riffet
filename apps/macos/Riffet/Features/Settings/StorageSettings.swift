@@ -54,12 +54,12 @@ struct StorageSettings: View {
                 await load()
             }
         }
-        .confirmationDialog("在服务下次启动时释放数据库空间？", isPresented: $confirmCompaction, titleVisibility: .visible) {
-            Button("下次启动时释放") { Task { await schedule(true) } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("启动前先重建数据库文件，期间所有设备都连不上服务，可能持续几分钟。")
-        }
+        .confirmSheet(
+            "在服务下次启动时释放数据库空间？",
+            isPresented: $confirmCompaction,
+            message: Text("启动前先重建数据库文件，期间所有设备都连不上服务，可能持续几分钟。"),
+            action: SheetAction("下次启动时释放") { Task { await schedule(true) } }
+        )
     }
 
     private func form(_ report: StorageReport) -> some View {
@@ -135,7 +135,7 @@ struct StorageSettings: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
-                        .help(report.directory)
+                        .tip(report.directory)
                 }
                 Spacer(minLength: Space.sm)
                 Text("磁盘可用 \(bytes(report.disk.freeBytes)) / \(bytes(report.disk.totalBytes))")
@@ -540,7 +540,7 @@ private struct StackedBar: View {
                     ForEach(segments) { segment in
                         segment.color
                             .frame(width: proxy.size.width * Double(segment.bytes) / Double(total))
-                            .help("\(segment.label) \(ByteCountFormatter.string(fromByteCount: segment.bytes, countStyle: .file))")
+                            .tip("\(segment.label) \(ByteCountFormatter.string(fromByteCount: segment.bytes, countStyle: .file))")
                     }
                 }
             }

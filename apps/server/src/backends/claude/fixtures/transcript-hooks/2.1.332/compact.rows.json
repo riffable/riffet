@@ -46,6 +46,16 @@
       }
     },
     {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-1>:started",
+      "rev": 2,
+      "turnId": "<id-1>",
+      "payload": {
+        "turnId": "<id-1>",
+        "runId": "run-1"
+      }
+    },
+    {
       "kind": "agent_message_chunk",
       "nativeId": "claude:<id-2>:<id-4>:0",
       "rev": 1,
@@ -110,6 +120,16 @@
           },
           "commandId": "command-2"
         }
+      }
+    },
+    {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-5>:started",
+      "rev": 2,
+      "turnId": "<id-5>",
+      "payload": {
+        "turnId": "<id-5>",
+        "runId": "run-2"
       }
     },
     {
@@ -227,6 +247,16 @@
           },
           "commandId": "command-4"
         }
+      }
+    },
+    {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-8>:started",
+      "rev": 2,
+      "turnId": "<id-8>",
+      "payload": {
+        "turnId": "<id-8>",
+        "runId": "run-4"
       }
     },
     {

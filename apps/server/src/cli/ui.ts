@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { stripVTControlCharacters, styleText } from 'node:util';
+import { abbreviateHomePath } from '@riffet/plugin-api/kit';
 
 /*
  * How every `riffet` command prints. Results go to stdout, everything addressed to the person at the
@@ -24,8 +25,8 @@ const supportsHex = (() => {
   }
 })();
 
-/** Brand blue where the terminal renders 24-bit color and Node supports hex styles; the nearest of the 16 colors elsewhere (Terminal.app). */
-const accentFormat = (): Format => (supportsHex && /^(?:truecolor|24bit)$/i.test(process.env.COLORTERM ?? '') ? '#5B8CFF' as Format : 'blueBright');
+/** Brand blue where the terminal renders 24-bit color; the nearest of the 16 colors elsewhere (Terminal.app). */
+const isTruecolor = (): boolean => /^(?:truecolor|24bit)$/i.test(process.env.COLORTERM ?? '');
 
 export interface Paint {
   accent(text: string): string;
@@ -51,9 +52,14 @@ export function paint(stream: Stream = process.stdout): Paint {
   const style = (format: Format) => (text: string) => styleText(format, text, { stream });
   const enabled = style('bold')('x') !== 'x';
   const cmd = style('bold');
+  const accent = (text: string): string => {
+    if (!isTruecolor()) return styleText('blueBright', text, { stream });
+    if (supportsHex) return styleText('#5B8CFF' as Format, text, { stream });
+    return enabled ? `\x1b[38;2;91;140;255m${text}\x1b[39m` : text;
+  };
   return {
-    accent: text => styleText(accentFormat(), text, { stream }),
-    url: text => styleText(accentFormat(), text, { stream }),
+    accent,
+    url: accent,
     cmd,
     bold: style('bold'),
     dim: style('dim'),
@@ -134,9 +140,8 @@ export function fields(rows: Array<[label: string, value: string | undefined]>, 
 }
 
 /** A path under the home directory, as people write it. */
-export function tilde(path: string): string {
-  const home = homedir();
-  return path === home ? '~' : path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
+export function tilde(target: string): string {
+  return abbreviateHomePath(target, homedir());
 }
 
 /** `3h 12m`, `45s`, `2d 4h`. */

@@ -38,7 +38,7 @@ struct PairDeviceView: View {
                     LabeledContent(String(localized: "服务器地址", bundle: .riffet)) { Text(issued.address).textSelection(.enabled) }
                     LabeledContent(String(localized: "配对码", bundle: .riffet)) {
                         HStack {
-                            Text(issued.code).riffetFont(.mono).textSelection(.enabled)
+                            Text(issued.code).riffetFont(.body).monospacedDigit().textSelection(.enabled)
                             RiffetCopyButton(text: issued.code, label: String(localized: "复制配对码", bundle: .riffet))
                         }
                     }

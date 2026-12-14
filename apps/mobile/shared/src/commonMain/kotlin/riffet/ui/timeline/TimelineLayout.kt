@@ -143,6 +143,7 @@ internal fun layoutTimeline(
     rows: List<TimelineRow>,
     previous: TimelineLayout? = null,
     isOpen: (TimelineRow.Process) -> Boolean,
+    hasOlderHistory: Boolean = false,
 ): TimelineLayout {
     val entries = ArrayList<TimelineEntry>(rows.size * 2)
     val rowStart = IntArray(rows.size)
@@ -175,7 +176,9 @@ internal fun layoutTimeline(
 
     rows.forEachIndexed { index, row ->
         rowStart[index] = entries.size
-        val gap = rowGap(rows.getOrNull(index - 1), row)
+        // When older rows still exist above the resident window, keep the standard row gap on index 0
+        // so prepending an older page above it does not shift its top padding from 0.dp to 16.dp.
+        val gap = if (index == 0 && hasOlderHistory) TimelineRhythm.row else rowGap(rows.getOrNull(index - 1), row)
         when (row) {
             is TimelineRow.Process -> {
                 val open = isOpen(row)
@@ -269,4 +272,18 @@ internal class ProcessFolds {
         choices[row.key] = !isOpen(row)
         version += 1
     }
+}
+
+/** Underlying server item keys carried by [this] entry, for fallback scroll re-anchoring if a synthetic wrapper key changes. */
+internal fun TimelineEntry.anchorItemKeys(): List<String> = when (this) {
+    is TimelineEntry.Row -> when (val r = row) {
+        is TimelineRow.Single -> listOf(r.item.key)
+        is TimelineRow.Trigger -> r.notices.map { it.key }
+        is TimelineRow.Process -> r.items.map { it.key }
+    }
+    // Only claim child keys while collapsed; when open, ProcessChild / ToolRun / ProcessFooter own their own keys.
+    is TimelineEntry.ProcessHeader -> if (open) emptyList() else listOfNotNull(row.items.lastOrNull()?.key, row.items.firstOrNull()?.key)
+    is TimelineEntry.ProcessChild -> listOf(item.key)
+    is TimelineEntry.ToolRun -> items.map { it.key }
+    is TimelineEntry.ProcessFooter -> listOfNotNull(row.items.lastOrNull()?.key)
 }

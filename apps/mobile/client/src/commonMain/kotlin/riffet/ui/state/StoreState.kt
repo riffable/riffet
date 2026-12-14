@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import riffet.contracts.InboxEntry
+import riffet.contracts.NativeActivitySummary
 import riffet.contracts.NativeContext
 import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeQueueHoldReason
@@ -17,12 +18,27 @@ import riffet.contracts.NativeStatus
 import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Run
 import riffet.contracts.RunState
+import riffet.contracts.RunStatus
 import riffet.contracts.Session
 import riffet.contracts.SessionControlSnapshot
+import riffet.contracts.SessionGoal
 import riffet.contracts.SessionState
 import riffet.core.StoredSubagent
+import riffet.core.canRetry
+import riffet.core.holdsUnconfirmed
+import riffet.core.isBeingDelivered
+import riffet.core.isDelivered
+import riffet.core.isOutputActive
+import riffet.core.isQueuedState
+import riffet.core.isSettled
+import riffet.core.isSteer
+import riffet.core.isSubmitting
+import riffet.core.isUncertain
+import riffet.core.isWaiting
+import riffet.core.standing
 import riffet.core.TimelineItem
 import riffet.core.timelineTurnKeys
+import riffet.core.userRowKey
 import riffet.ui.composer.OutboxEntry
 
 /**
@@ -66,6 +82,11 @@ internal data class StoreState(
     val status: NativeStatus? = null,
     /** Authoritative control snapshot. Null until hello or a `control` frame; the queue then falls back to [status]. */
     val control: SessionControlSnapshot? = null,
+    val blockageActionPending: Boolean = false,
+    val blockageActionKey: List<String>? = null,
+    val blockageCompletedAction: List<String>? = null,
+    /** Fences requests across a blockage changing away and back within the same session. */
+    val blockageObservation: Long = 0L,
     val interaction: NativeInteraction? = null,
     /** HTTP observations expire on any dialog content or native-thread change, including A → B → A. */
     val interactionObservation: Long = 0L,
@@ -79,12 +100,17 @@ internal data class StoreState(
     /** Advances when a page or a full row requested by the reader is published. */
     val transcriptRevision: Long = 0,
     val loadingHistory: Boolean = false,
+    val loadingNewerHistory: Boolean = false,
     val historyError: String? = null,
-    /** Bumped whenever the history paging state is replaced, so an overtaken page cannot clear the flag. */
+    val newerHistoryError: String? = null,
+    /** Bumped whenever the older history paging state is replaced, so an overtaken page cannot clear the flag. */
     val historyRequest: Long = 0L,
+    /** Bumped whenever the newer history paging state is replaced. */
+    val newerHistoryRequest: Long = 0L,
     /** Automatic redials spent on the open session's history failing to sync. */
     val historyRetries: Int = 0,
     val send: ComposerSendState = ComposerSendState(),
+    val stopRequestId: String? = null,
     /** Command ids whose POST has not answered yet: absent from a `runs` frame they are pending, not lost. */
     val inFlight: Set<String> = emptySet(),
     /** Queued runs a steer is converting; their rows are locked until the steer settles. */
@@ -93,6 +119,11 @@ internal data class StoreState(
     /** Activities whose stop was requested: shown as stopping until the server's own state says otherwise. */
     val stoppingActivities: Set<String> = emptySet(),
 ) {
+    val stopInProgress: Boolean
+        get() = send.interrupting || stopRequestId != null || control?.stops?.any { it.state == "pending" } == true
+
+    fun composerState(): ComposerSendState = send.copy(interrupting = stopInProgress)
+
     fun toOpenSession(): OpenSessionState = OpenSessionState(
         sessionId = sessionId,
         selected = selected,
@@ -104,10 +135,12 @@ internal data class StoreState(
         status = if (status?.outputRate != null) status.copy(outputRate = null) else status,
         control = control?.let { snapshot -> if (snapshot.outputRate != null) snapshot.copy(outputRate = null) else snapshot },
         working = isWorking(),
+        blockageActionPending = blockageActionPending,
         connection = connection,
         epoch = epoch,
         loaded = loaded,
-        sendState = send,
+        sendState = composerState(),
+        canStopStartingRun = startingStopRun() != null,
         history = history,
         loadingHistory = loadingHistory,
         historyError = historyError,
@@ -135,16 +168,7 @@ internal data class StoreState(
         if (connectionFailed) return false
         val preBusyPhase = phase == null || phase == NativeStatusPhase.STARTING || phase == NativeStatusPhase.OFFLINE
         val runObservedActive = runs.any { run ->
-            run.native?.queueReleasedAt == null && (
-                run.state == RunState.RUNNING || (
-                    run.state == RunState.QUEUED && (
-                        run.native?.delivery == NativeDeliveryState.OBSERVED
-                            || run.native?.nativeMessageId != null
-                            || run.native?.timings?.get("observedAt") != null
-                            || run.native?.timings?.get("providerAcceptedAt") != null
-                        )
-                    )
-                ) && run.native?.timings?.get("busyAt") == null && (preBusyPhase || phase == NativeStatusPhase.IDLE)
+            run.isDelivered() && run.native?.timings?.get("busyAt") == null && (preBusyPhase || phase == NativeStatusPhase.IDLE)
         }
         if (runObservedActive) return true
         val latestUserIndex = timeline.indexOfLast { it is TimelineItem.User }
@@ -152,15 +176,13 @@ internal data class StoreState(
         val latestUser = timeline.getOrNull(latestUserIndex) as? TimelineItem.User
         val latestOutput = timeline.getOrNull(latestOutputIndex)
         val latestUserRun = latestUser?.run
-        val delivery = latestUserRun?.native?.delivery
         // Turn keys as the timeline groups them (`timelineTurnKeys`), the same comparison `Model.kt` makes.
         val sameTurn = latestUser != null && latestOutput != null
             && timelineTurnKeys(timeline).let { keys -> keys[latestOutputIndex] == keys[latestUserIndex] }
         val turnOutputActive = latestOutputIndex > latestUserIndex && sameTurn && latestUserRun != null
-            && (latestUserRun.state == RunState.RUNNING || latestUserRun.state == RunState.QUEUED)
-            && delivery != NativeDeliveryState.QUEUED && delivery != NativeDeliveryState.CANCELLED && delivery != NativeDeliveryState.FAILED && delivery != NativeDeliveryState.UNCERTAIN
+            && latestUserRun.isOutputActive()
             && latestUserRun.native?.timings?.get("busyAt") == null
-            && (preBusyPhase || latestUserRun.state == RunState.QUEUED || phase == NativeStatusPhase.IDLE)
+            && (preBusyPhase || latestUserRun.isQueuedState() || phase == NativeStatusPhase.IDLE)
         return turnOutputActive
     }
 
@@ -172,7 +194,7 @@ internal data class StoreState(
         get() {
             val queue = status?.queue ?: return unconfirmed
             if (queue.held?.reason == NativeQueueHoldReason.UNCONFIRMED) return unconfirmed
-            val local = unconfirmed.filter { it.native?.stage == HTTP_UNKNOWN }
+            val local = unconfirmed.filter { it.canRetry() }
             return if (local.size == unconfirmed.size) unconfirmed else local
         }
 
@@ -209,7 +231,7 @@ internal data class StoreState(
         if (working && queue == null) return waiting
         // [runs] is oldest first, inline receipts included: the first one held is the one the server
         // starts next. None while an earlier send is still on its way into the CLI.
-        val starting = runs.any { sendPhase(it) == SendPhase.STARTING || (it.native?.delivery == NativeDeliveryState.INPUT_SENT && (it.state == RunState.QUEUED || it.state == RunState.RUNNING)) }
+        val starting = runs.any { it.isBeingDelivered() }
         val next = if (starting) null else runs.firstOrNull { inQueue(it) }
         val placed = waiting.filter { messagePlace(it, working, next = it === next, queue = queue) == MessagePlace.DOCK }
         return if (placed.size == waiting.size) waiting else placed
@@ -230,7 +252,11 @@ internal data class StoreState(
         if (snapshot.activeTurn == null && snapshot.held == null) return queued
         val pending = waiting.filter { run ->
             val native = run.native
-            native?.fingerprint == "client-pending" && native.stage == HTTP_PENDING && native.intent != "steer" &&
+            // Keep both local submitting sends and freshly accepted QUEUED runs (whose HTTP/RunUpsert
+            // arrived just ahead of SyncFrame.Control) in the dock until the control inbox names them.
+            val localSubmitting = native?.fingerprint == "client-pending" && run.isSubmitting()
+            val acceptedQueued = run.standing()?.status == RunStatus.QUEUED
+            (localSubmitting || acceptedQueued) && !run.isSteer() &&
                 run.id !in claimed && run.commandId !in claimed
         }
         return if (pending.isEmpty()) queued else queued + pending
@@ -255,11 +281,14 @@ internal data class StoreState(
                 else -> RunState.QUEUED
             },
             error = entry.error,
+            errorRef = entry.errorRef,
             native = NativeRunDetails(
+                standing = entry.standing,
                 input = entry.prompt,
                 contextSnapshots = entry.contextSnapshots,
                 config = NativeRunConfig(model = selected?.model, mode = mode, approval = selected?.approval),
                 fingerprint = "control-inbox",
+                // older fields: removed with the contract fields
                 delivery = when (entry.status) {
                     "preparing" -> NativeDeliveryState.PREPARING
                     "sending" -> NativeDeliveryState.DISPATCHING
@@ -290,7 +319,16 @@ internal data class StoreState(
 
     /** Paging state replaced wholesale: whatever page was in flight no longer belongs to it. */
     fun droppingHistory(next: NativeHistoryState?): StoreState =
-        copy(history = next, hasNewerHistory = false, historyRequest = historyRequest + 1, loadingHistory = false, historyError = null)
+        copy(
+            history = next,
+            hasNewerHistory = false,
+            historyRequest = historyRequest + 1,
+            newerHistoryRequest = newerHistoryRequest + 1,
+            loadingHistory = false,
+            loadingNewerHistory = false,
+            historyError = null,
+            newerHistoryError = null,
+        )
 
     /** Keep the inbox and its actions while waiting for a new hello. Live progress expires with the stream. */
     fun withoutLiveStatus(): StoreState {
@@ -332,7 +370,7 @@ internal data class StoreState(
         val runs = sorted.map { it.run }
         // Everything that goes to the dock while the session works; [queued] narrows it when idle.
         val waiting = sorted.filter { !it.inline && messagePlace(it.run, sessionWorking = true) == MessagePlace.DOCK }.map { it.run }
-        val unconfirmed = runs.filter { it.native?.delivery == NativeDeliveryState.UNCERTAIN && it.native?.queueReleasedAt == null }
+        val unconfirmed = runs.filter { it.holdsUnconfirmed() }
         return copy(
             deliveries = table,
             createdReceipts = if (receipts == createdReceipts) createdReceipts else receipts,
@@ -380,8 +418,10 @@ internal data class StoreState(
         if (sourceRunId == null) return this
         return mapRuns { run ->
             val native = run.native
-            if (run.id == sourceRunId && native?.delivery == NativeDeliveryState.QUEUED) run.copy(
-                state = RunState.CANCELLED, native = native.copy(delivery = NativeDeliveryState.CANCELLED, stage = "steer_replaced"),
+            if (run.id == sourceRunId && native != null && run.isWaiting()) run.copy(
+                // older fields: removed with the contract fields
+                state = RunState.CANCELLED,
+                native = native.copy(standing = replacedStanding(run.isSteer()), delivery = NativeDeliveryState.CANCELLED, stage = "steer_replaced"),
             ) else run
         }
     }
@@ -404,9 +444,9 @@ internal data class StoreState(
 internal data class Delivery(val run: Run, val inline: Boolean = false) {
     val phase: DeliveryPhase
         get() = when {
-            run.native?.stage == OUTBOX_FAILURE -> DeliveryPhase.REJECTED
-            run.native?.stage == HTTP_UNKNOWN || run.native?.delivery == NativeDeliveryState.UNCERTAIN -> DeliveryPhase.UNCERTAIN
-            run.native?.stage == HTTP_PENDING -> DeliveryPhase.PENDING
+            run.isRejectedLocally() -> DeliveryPhase.REJECTED
+            run.canRetry() || run.standing()?.status?.isUncertain == true -> DeliveryPhase.UNCERTAIN
+            run.isSubmitting() -> DeliveryPhase.PENDING
             else -> DeliveryPhase.ACCEPTED
         }
 }
@@ -416,8 +456,7 @@ internal enum class DeliveryPhase { PENDING, UNCERTAIN, REJECTED, ACCEPTED }
 
 internal fun Run.key(): String = commandId.ifBlank { id }
 
-internal fun Run.settled(): Boolean =
-    native?.delivery == NativeDeliveryState.OBSERVED || state == RunState.COMPLETED || state == RunState.FAILED || state == RunState.CANCELLED
+internal fun Run.settled(): Boolean = isSettled()
 
 /**
  * The single writer of [StoreState]. `MutableStateFlow.update` is a compare-and-set loop, so every
@@ -434,10 +473,16 @@ internal class StateStore {
     // A same-content hello/redraw is deliberately not a new observation. Generation/reset frames
     // explicitly bump the same counter, without replacing the dial that owns the live SSE callbacks.
     private fun observed(before: StoreState, next: StoreState): StoreState {
+        val cleared = before.epoch != next.epoch || before.control?.blockage?.id != next.control?.blockage?.id
+        val blockageObservation = maxOf(before.blockageObservation, next.blockageObservation) +
+            if (before.control?.blockage != next.control?.blockage) 1 else 0
+        val scoped = if (cleared) next.copy(blockageActionPending = false, blockageActionKey = null,
+            blockageCompletedAction = null, blockageObservation = blockageObservation)
+            else if (next.blockageObservation == blockageObservation) next else next.copy(blockageObservation = blockageObservation)
         val changed = before.interaction != next.interaction ||
             before.selected?.nativeSessionId != next.selected?.nativeSessionId
         val observation = maxOf(before.interactionObservation, next.interactionObservation) + if (changed) 1 else 0
-        return if (next.interactionObservation == observation) next else next.copy(interactionObservation = observation)
+        return if (scoped.interactionObservation == observation) scoped else scoped.copy(interactionObservation = observation)
     }
 
     fun update(transform: (StoreState) -> StoreState) = state.update { observed(it, transform(it)) }
@@ -497,12 +542,48 @@ class OpenedTimeline(
     val timeline: List<TimelineItem>,
     val transcriptRevision: Long,
     val hasNewerHistory: Boolean,
+    internal val epoch: Int = 0,
 ) {
-    override fun equals(other: Any?): Boolean = other is OpenedTimeline && other.sessionId == sessionId &&
+    override fun equals(other: Any?): Boolean = other is OpenedTimeline && other.epoch == epoch && other.sessionId == sessionId &&
         other.loaded == loaded && other.timeline === timeline && other.transcriptRevision == transcriptRevision &&
         other.hasNewerHistory == hasNewerHistory
 
     override fun hashCode(): Int = (sessionId.hashCode() * 31 + loaded.hashCode()) * 31 + timeline.size
+}
+
+/**
+ * Every store-owned input [riffet.ui.timeline.TimelinePresenter] reads, projected from one atomic
+ * [StoreState] snapshot so `timeline`, `queued`, `working`, and `status` never tear across `combine()`.
+ */
+internal data class PresenterSnapshot(
+    val opened: OpenedTimeline,
+    val queuedRunIds: Set<String>,
+    val queuedKeys: Set<String>,
+    val working: Boolean,
+    val activeTurnId: String?,
+    val subagents: List<StoredSubagent>,
+    val activity: NativeActivitySummary?,
+    val stopping: Set<String>,
+    val goal: SessionGoal?,
+) {
+    companion object {
+        fun from(state: StoreState): PresenterSnapshot {
+            val queued = state.queued
+            val queuedRunIds = if (queued.isEmpty()) emptySet() else queued.mapTo(HashSet(queued.size)) { it.id }
+            val queuedKeys = if (queued.isEmpty()) emptySet() else queued.mapTo(HashSet(queued.size), ::userRowKey)
+            return PresenterSnapshot(
+                opened = OpenedTimeline(state.selected?.id, state.loaded, state.timeline, state.transcriptRevision, state.hasNewerHistory, state.epoch),
+                queuedRunIds = queuedRunIds,
+                queuedKeys = queuedKeys,
+                working = state.isWorking(),
+                activeTurnId = state.status?.activeTurnId,
+                subagents = state.subagents,
+                activity = state.status?.activity,
+                stopping = state.stoppingActivities,
+                goal = state.selected?.goal,
+            )
+        }
+    }
 }
 
 /**

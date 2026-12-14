@@ -94,6 +94,13 @@ class ServerRoutesTest {
         assertEquals("http://192.168.1.229:4337/api/sessions", seen[0].url.toString())
         assertEquals("Bearer $token", seen[0].headers[HttpHeaders.Authorization])
         assertEquals("10.0.0.5", seen[1].url.host)
+        // Native resource loaders (iPhone's avatars and attachments) go where the client's own requests go.
+        assertEquals("http://192.168.1.229:4337/api/owner/avatar/abc?v=1", transportUrl("http://10.0.0.5:4337/api/owner/avatar/abc?v=1"))
+        TransportPins.replace(mapOf("http://10.0.0.5:4337" to "AB".repeat(32)))
+        assertEquals("https://192.168.1.229:4337/api/owner/avatar/abc", transportUrl("http://10.0.0.5:4337/api/owner/avatar/abc"))
+        assertEquals("http://10.0.0.9:4337/x", transportUrl("http://10.0.0.9:4337/x"))
+        ServerRoutes.replace(mapOf("http://10.0.0.5:4337" to "http://[fd00::5]:4337"))
+        assertEquals("https://[fd00::5]:4337/api/owner/avatar/abc", transportUrl("http://10.0.0.5:4337/api/owner/avatar/abc"))
         client.close()
     }
 }

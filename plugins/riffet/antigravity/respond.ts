@@ -5,8 +5,10 @@ import type { NativeInteractionResponse, NativeInteractionResult } from '@contra
 import type { AgentContext, AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { readJson, writeJson } from './bridge.js';
 import { sha } from './composer.js';
+import { rememberPermission } from './config.js';
 import { answerOf, answered, fingerprint, interactionOf } from './interactions.js';
 import { attach, required } from './lifecycle.js';
+import { refresh } from './poll.js';
 import type { AgyRecord } from './protocol.js';
 import { changed, owned, sessionRoot, type Hub } from './runtime.js';
 
@@ -50,7 +52,7 @@ export async function respond(
   if (prior) {
     if (prior.fingerprint !== hash) throw host.error('INTERACTION_REQUEST_CONFLICT', 'This response request was already used', 409);
     if (prior.result.status !== 'uncertain') return prior.result;
-    const intent = await readJson(join(sessionRoot(hub, context.session.id), 'responses', `${sha(response.requestId)}.json`));
+    const intent = await readJson(join(sessionRoot(hub, context.session.id), 'responses', `${sha(response.requestId)}.json`), hub.stateDir);
     const runtime = await required(hub, host, context);
     const id = host.view.session(context.session.id)?.nativeSessionId;
     if (intent && id && intent.fingerprint === hash && id === intent.conversationId) {
@@ -75,6 +77,13 @@ export async function respond(
   } catch {
     throw host.error('INTERACTION_STALE', 'The Antigravity interaction changed or the answer is unsupported', 409);
   }
+  // Saved before anything is recorded: a failure leaves the request open for another choice.
+  const grant = response.action === 'allow-always' ? answer.permission?.persistGrants?.allow?.[0] : undefined;
+  if (typeof grant === 'string') {
+    await rememberPermission(runtime.launch.geminiDir, grant).catch(() => {
+      throw host.error('AGY_SETTINGS_UNWRITABLE', 'Antigravity settings could not be updated. Choose another option.', 409);
+    });
+  }
   const receipt = {
     fingerprint: hash,
     interactionId: response.interactionId,
@@ -85,7 +94,7 @@ export async function respond(
   const responses = join(runtime.launch.root, 'responses');
   await mkdir(responses, { recursive: true, mode: 0o700 });
   const responseFile = `${sha(response.requestId)}.json`;
-  await writeJson(join(responses, responseFile), { fingerprint: hash, conversationId: id, target, answer });
+  await writeJson(join(responses, responseFile), { fingerprint: hash, conversationId: id, target, answer }, runtime.launch.root);
   await pruneResponseFiles(responses, responseFile);
   await host.interactionReceipts.save(context.session.id, response.requestId, receipt);
   try {
@@ -100,6 +109,8 @@ export async function respond(
         outcome === 'same' ? { status: 'completed' } : { status: 'uncertain', message: 'Antigravity accepted a different response' };
       await host.interactionReceipts.save(context.session.id, response.requestId, { ...receipt, result });
       changed(hub, runtime);
+      // The structured response can clear the terminal overlay before the next periodic poll.
+      void refresh(hub, runtime).catch(() => undefined);
       return result;
     }
     await delay(150);

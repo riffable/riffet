@@ -18,7 +18,7 @@ import type { TimelineItem } from './model';
 import { formatDuration, subagentTitle, transcriptDuration, backgroundTaskSummary, type SubagentBrief } from './SessionWorkActions';
 import { sessionOutputs, type EditCacheEntry, type SessionOutput } from './sessionAsideModel';
 import { useSwitchedIn } from './sessionFrame';
-import { SubagentContext, type NativeJobStore, type SubagentStore } from './subagents';
+import { subagentList, SubagentContext, type NativeJobStore, type SubagentStore } from './subagents';
 import { shortFileLabels } from './toolView';
 
 /** A titled group of the right aside; the model-collaboration page shares it. */
@@ -32,7 +32,7 @@ export function Section({ title, meta, hint, children }: { title: string; meta?:
             <button
               type="button"
               aria-label={hint}
-              className="ml-1 inline-flex size-4 items-center justify-center rounded text-fg-4 transition-colors hover:text-fg-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="ml-1 inline-flex size-4 items-center justify-center rounded-piece text-fg-4 transition-colors hover:text-fg-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               <IconInfo className="size-3" />
             </button>
@@ -54,7 +54,7 @@ function TodoMark({ status }: { status: TodoEntry['status'] }) {
 /** A list longer than this folds: settled items into one line, and the rest after this many. */
 const PLAN_LIMIT = 6;
 
-const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-md px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3';
+const foldButton = 'flex h-7 w-full items-center gap-2.5 rounded-control px-2 text-left text-2xs text-fg-4 transition-colors hover:bg-hover hover:text-fg-3';
 
 const Plan = memo(function Plan({ goal, todos }: { goal?: SessionGoal; todos: TodoEntry[] }) {
   const { t } = useLingui();
@@ -100,7 +100,7 @@ function jobElapsed(job: NativeJob): string | undefined {
 const WORK_LIMIT = 5;
 
 /** Other Agents called from this conversation (`agent_call`, docs/AGENT-CALLS.md §6). */
-const Calls = memo(function Calls({ calls, onOpenSession }: { calls: readonly Session[]; onOpenSession?: (sessionId: string) => void }) {
+const Calls = memo(function Calls({ calls, activeCallId, onOpenSession }: { calls: readonly Session[]; activeCallId?: string; onOpenSession?: (sessionId: string) => void }) {
   const { t } = useLingui();
   const statusLabel = useCallStatusLabel();
   const teamMembers = useLists((state) => state.teamMembers);
@@ -116,6 +116,7 @@ const Calls = memo(function Calls({ calls, onOpenSession }: { calls: readonly Se
         {shown.map((call) => {
           const status = callSessionStatus(call);
           const isActive = isActiveSession(call);
+          const isCurrent = Boolean(activeCallId && call.id === activeCallId);
           const member = call.agentMemberId ? teamMembers.find((item) => item.id === call.agentMemberId) : undefined;
           const actorName = member?.name ?? backendLabel(sessionBackend(call));
           const title = (call.displayTitle ?? call.title) || actorName;
@@ -130,7 +131,7 @@ const Calls = memo(function Calls({ calls, onOpenSession }: { calls: readonly Se
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline gap-2">
-                  <span className={cn('min-w-0 flex-1 truncate text-sm', isActive ? 'text-fg' : 'text-fg-2')}>{title}</span>
+                  <span className={cn('min-w-0 flex-1 truncate text-sm', isActive || isCurrent ? 'text-fg' : 'text-fg-2')}>{title}</span>
                   <span className="shrink-0 text-2xs tabular-nums text-fg-4">{time}</span>
                 </span>
                 <span className="flex items-center gap-1.5 text-2xs text-fg-4">
@@ -149,8 +150,9 @@ const Calls = memo(function Calls({ calls, onOpenSession }: { calls: readonly Se
               {onOpenSession ? (
                 <button
                   type="button"
+                  aria-current={isCurrent || undefined}
                   onClick={() => onOpenSession(call.id)}
-                  className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  className={cn('flex w-full min-w-0 items-start gap-2.5 rounded-control px-2 py-1 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus', isCurrent && 'bg-active')}
                 >
                   {body}
                 </button>
@@ -180,24 +182,23 @@ const Calls = memo(function Calls({ calls, onOpenSession }: { calls: readonly Se
 });
 
 /** Subagents and background tasks, the work running beside the conversation rather than in it, each in its own section. */
-const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackground, briefs, root }: { subagentStore: SubagentStore; jobStore: NativeJobStore; tasks: readonly NativeActivity[]; reportedBackground: number; briefs?: ReadonlyMap<string, SubagentBrief>; root?: string }) {
+const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackground, briefs, calls, root }: { subagentStore: SubagentStore; jobStore: NativeJobStore; tasks: readonly NativeActivity[]; reportedBackground: number; briefs?: ReadonlyMap<string, SubagentBrief>; calls?: ReadonlySet<string> | undefined; root?: string }) {
   const { t } = useLingui();
-  const subagents = useSyncExternalStore(subagentStore.subscribeAll, subagentStore.getSnapshot, subagentStore.getSnapshot);
-  const jobs = useSyncExternalStore(jobStore.subscribeAll, jobStore.getSnapshot, jobStore.getSnapshot);
+  const allSubagents = useSyncExternalStore(subagentStore.subscribeAll, subagentStore.getSnapshot, subagentStore.getSnapshot);
+  const allJobs = useSyncExternalStore(jobStore.subscribeAll, jobStore.getSnapshot, jobStore.getSnapshot);
+  // The stores are the session's; a subagent's column lists only what its own transcript started.
+  const subagents = useMemo(() => (calls ? allSubagents.filter((entry) => calls.has(entry.toolCallId)) : allSubagents), [allSubagents, calls]);
+  const jobs = useMemo(() => (calls ? allJobs.filter((job) => calls.has(job.toolCallId)) : allJobs), [allJobs, calls]);
   const opener = useContext(SubagentContext);
   const [expanded, setExpanded] = useState(false);
   const runningJobs = jobs.filter((job) => job.status === 'running');
   const summary = backgroundTaskSummary(reportedBackground, tasks, subagents, runningJobs);
+  const { shown, running, hidden } = useMemo(() => subagentList(subagents, expanded ? Infinity : WORK_LIMIT), [subagents, expanded]);
   if (!subagents.length && !summary.count) return null;
-  const ordered = [...subagents].sort((left, right) => Number(right.transcript.running === true) - Number(left.transcript.running === true));
-  const running = ordered.filter((entry) => entry.transcript.running === true).length;
-  // Running children always show; finished ones fill what is left of the limit.
-  const shown = expanded ? ordered : ordered.slice(0, Math.max(running, WORK_LIMIT));
-  const hidden = ordered.length - shown.length;
   const background = summary.count;
   return (
     <>
-      {ordered.length > 0 && (
+      {subagents.length > 0 && (
         <Section title={t`子 Agent`} meta={running ? t`${running} 进行中` : undefined}>
           <ul className="flex flex-col">
             {shown.map((entry) => {
@@ -210,7 +211,7 @@ const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackgr
                     type="button"
                     disabled={!opener}
                     onClick={() => opener?.open({ toolCallId: entry.toolCallId, ...(entry.transcript.running !== undefined ? { running: entry.transcript.running } : {}) })}
-                    className="flex h-7 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-sm transition-colors hover:bg-hover"
+                    className="flex h-7 w-full min-w-0 items-center gap-2.5 rounded-control px-2 text-left text-sm transition-colors hover:bg-hover"
                   >
                     <span className="grid size-3.5 shrink-0 place-items-center">{running ? <Spinner className="size-3.5 text-fg-3" /> : <StatusDot tone={entry.transcript.status === 'failed' ? 'danger' : entry.transcript.running === false ? 'success' : 'idle'} />}</span>
                     <span className={cn('min-w-0 flex-1 truncate', running ? 'text-fg' : 'text-fg-3')}>{title}</span>
@@ -220,7 +221,7 @@ const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackgr
               );
             })}
             {hidden > 0 && <li><button type="button" onClick={() => setExpanded(true)} className={cn(foldButton, 'pl-8')}><Trans>还有 {hidden} 个已结束</Trans></button></li>}
-            {expanded && ordered.length > WORK_LIMIT && <li><button type="button" onClick={() => setExpanded(false)} className={cn(foldButton, 'pl-8')}><Trans>收起</Trans></button></li>}
+            {expanded && subagents.length > WORK_LIMIT && <li><button type="button" onClick={() => setExpanded(false)} className={cn(foldButton, 'pl-8')}><Trans>收起</Trans></button></li>}
           </ul>
         </Section>
       )}
@@ -281,7 +282,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
           return (
             <li key={output.path}>
               <Tip label={output.path}>
-                <button type="button" onClick={() => { if (onOpenOutputDiff) onOpenOutputDiff(output); else setSelected(output); }} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                <button type="button" onClick={() => { if (onOpenOutputDiff) onOpenOutputDiff(output); else setSelected(output); }} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-control px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                   <span className="grid w-4 shrink-0 place-items-center"><FileIcon entry={{ kind: 'file', name }} className="size-3.5 text-fg-4" /></span>
                   <span className={cn('min-w-0 flex-1 truncate font-mono text-xs text-fg-2', status === 'deleted' && 'line-through text-fg-4')}>{label}</span>
                   <span className="flex shrink-0 items-center gap-1.5 font-mono text-2xs tabular-nums">
@@ -320,7 +321,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
  * on screen is `useSessionLayout`'s call, never its contents': an empty column stays a column.
  */
 /** Streamed frames only reach `Outputs`: the plan and the work list keep their memo while the timeline moves. */
-export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, calledSessions, memberRuns, onOpenSession, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
+export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, calls, calledSessions, activeCallId, memberRuns, onOpenSession, onOpenCall, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
   projectId: string;
   sessionId?: string;
   outlineRef: Ref<HTMLDivElement>;
@@ -331,9 +332,13 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
   backgroundTasks: readonly NativeActivity[];
   reportedBackground: number;
   subagentBriefs?: ReadonlyMap<string, SubagentBrief>;
+  /** The calls this transcript made, for a subagent's column: the work list keeps to them. A session lists all of its own. */
+  calls?: ReadonlySet<string> | undefined;
   calledSessions?: readonly Session[];
+  activeCallId?: string;
   memberRuns?: readonly AssistantRunSummary[];
   onOpenSession?: (sessionId: string) => void;
+  onOpenCall?: (sessionId: string) => void;
   onInspectRun?: (run: AssistantRunSummary) => void;
   syncOutputs?: SessionOutputsSummary;
   timeline: readonly TimelineItem[];
@@ -353,9 +358,9 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
     <aside aria-label={t`会话概览`} className={cn('flex w-[248px] shrink-0 flex-col gap-7 overflow-y-auto pt-3.5 pr-4 pb-6 pl-1 scrollbar-none', !switchedIn && 'animate-in fade-in-0 duration-[var(--duration-slow)] ease-[var(--ease-decelerate)]')}>
       {(goal || entries.length > 0) && <Plan goal={goal} todos={entries} />}
       <div ref={outlineRef} className="contents" />
-      {calledSessions && calledSessions.length > 0 && <Calls calls={calledSessions} onOpenSession={onOpenSession} />}
+      {calledSessions && calledSessions.length > 0 && <Calls calls={calledSessions} activeCallId={activeCallId} onOpenSession={onOpenCall ?? onOpenSession} />}
       {memberRuns && memberRuns.length > 0 && <AsideMemberRuns runs={memberRuns} onOpenSession={onOpenSession} onInspectRun={onInspectRun} />}
-      <Work subagentStore={subagentStore} jobStore={jobStore} tasks={backgroundTasks} reportedBackground={reportedBackground} briefs={subagentBriefs} root={root} />
+      <Work subagentStore={subagentStore} jobStore={jobStore} tasks={backgroundTasks} reportedBackground={reportedBackground} briefs={subagentBriefs} calls={calls} root={root} />
       {outputs && <Outputs key={sessionId ?? projectId} projectId={projectId} sessionId={sessionId} syncOutputs={syncOutputs} timeline={timeline} timelineVersion={timelineVersion} root={root} onOpenPath={onOpenPath} onOpenOutputDiff={onOpenOutputDiff} />}
     </aside>
   );

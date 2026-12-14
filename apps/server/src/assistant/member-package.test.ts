@@ -35,7 +35,7 @@ describe('member packages', () => {
       sessionMode: 'fresh',
       instructions: '# Release helper\n\n## 职责\n\n发版。\n',
       target: { backendId: 'claude', permissionMode: 'bypassPermissions' },
-      capabilities: { memberCalls: true, workbenchAdmin: true, delegations: true },
+      capabilities: { orchestrate: true, workbenchAdmin: true, delegations: true },
       toolGroups: ['server:33333333-3333-4333-8333-333333333333', 'riffet.agents'],
     });
     const dir = server.team.memberDir(source.id);
@@ -68,7 +68,7 @@ describe('member packages', () => {
     const result = await importMemberPackage(server.team, bytes, { placeholders: { GITHUB_TOKEN: 'mine-token-value' } }, server.context);
     expect(result.member.id).not.toBe(source.id);
     expect(result.member.origin?.packageId).toBe(manifest.packageId);
-    expect(result.member.capabilities).toMatchObject({ memberCalls: false, workbenchAdmin: false, delegations: true });
+    expect(result.member.capabilities).toMatchObject({ orchestrate: false, workbenchAdmin: false, delegations: true });
     expect(result.member.target?.permissionMode).toBeUndefined();
     expect(result.member.toolGroups).toEqual(['riffet.agents']);
     expect(result.unresolved).toContain('MY_API_KEY');

@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import type { PluginAgentHost, PluginAgentRunProgress, PluginAgentRunRequest, PluginAgentRunResult, PluginManifest } from '@riffet/plugin-api';
+import { agree, executionOfLifecycle, lifecycleOf } from './store/run-lifecycle.js';
 import { SERVER_BUDGET, STORAGE_BUDGET, type NativeRunInput, type NativeStatus, type Run, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
 import type { SecurityAudit } from './access/audit.js';
 import { RoutePatterns, routeAccess, type Capability } from './access/capabilities.js';
@@ -29,6 +30,7 @@ import type { NativeMessageBody } from './routes/deps.js';
 import { SERVER_FORWARD_ROUTE } from './routes/links.js';
 import type { SessionDeletion } from './session-deletion.js';
 import type { SettingsService } from './settings/index.js';
+import { measuredRun } from './stats/query.js';
 import type { Store } from './store.js';
 import type { TranscriptIngest } from './sync/ingest.js';
 import type { TimelineService } from './timeline/service.js';
@@ -52,9 +54,9 @@ export function createActiveWorkbenchRunResolver(deps: {
     const run = deps.store.getRun(turn.ownerRunId);
     if (
       run.sessionId !== sessionId
-      || run.state !== 'running'
+      || !runStateIs(run, 'app-wiring.createActiveWorkbenchRunResolver', 'running')
       || !run.native
-      || run.native.intent
+      || agree('app-wiring.createActiveWorkbenchRunResolver.steer', Boolean(run.native.intent), lifecycleOf(run) ? lifecycleOf(run)!.role === 'steer' : Boolean(run.native.intent))
       || run.native.nativeSessionId !== turn.nativeSessionId
       || (run.native.nativeTurnId && run.native.nativeTurnId !== turn.turnId)
     ) return undefined;
@@ -93,8 +95,26 @@ export function createNativeInputReader(workspace: WorkspaceService) {
   };
 }
 
+/** What the older `run.state` said of a native run, read from its lifecycle (a run without `native` keeps the older value). */
+export function runStateIs(run: Run, label: string, state: 'queued' | 'running' | 'ended'): boolean {
+  const legacy = state === 'ended' ? run.state !== 'queued' && run.state !== 'running' : run.state === state;
+  const life = lifecycleOf(run);
+  if (!life) return legacy;
+  const execution = executionOfLifecycle(life);
+  const queued = ['queued', 'preparing', 'fenced'].includes(life.ingress.kind);
+  const running = life.role === 'steer' ? Boolean(life.target.open) : execution?.kind === 'running';
+  return agree(label, legacy, state === 'queued' ? queued : state === 'running' ? running : !(queued || running));
+}
+
+/** `run.native?.delivery === 'observed'`, read from the lifecycle. */
+function observedRun(run: Run, label: string): boolean {
+  const legacy = run.native?.delivery === 'observed';
+  const life = lifecycleOf(run);
+  return agree(label, legacy, life ? life.ingress.kind === 'delivered' : legacy);
+}
+
 function isWaitingPluginRun(run: Run, status: NativeStatus | undefined, observedAtStatus: boolean): boolean {
-  if (run.state !== 'running' || status?.phase !== 'attention') return false;
+  if (!runStateIs(run, 'app-wiring.isWaitingPluginRun', 'running') || status?.phase !== 'attention') return false;
   const owner = run.native?.ownerRunId ?? run.id;
   const turn = status.activeTurn;
   if (turn?.ownerRunId) return turn.ownerRunId === owner;
@@ -102,7 +122,7 @@ function isWaitingPluginRun(run: Run, status: NativeStatus | undefined, observed
     && (!run.native.nativeSessionId || run.native.nativeSessionId === turn.nativeSessionId);
   if (status.activeTurnId) return status.activeTurnId === owner || status.activeTurnId === run.native?.nativeTurnId;
   // Older backends can signal attention without a turn id. Use a status seen after this run's receipt.
-  return observedAtStatus && run.native?.delivery === 'observed';
+  return observedAtStatus && observedRun(run, 'app-wiring.isWaitingPluginRun.observed');
 }
 
 /** Wait for a submitted run and hold the live readers for as long as the plugin is observing it. */
@@ -118,7 +138,7 @@ async function awaitPluginAgentRun(
   const timeoutMs = Math.min(15 * 60_000, Math.max(5_000, Math.floor(request.timeoutMs ?? 5 * 60_000)));
   const { onProgress, signal } = request;
   type SettledRun = Run & { state: PluginAgentRunResult['status'] };
-  const terminal = (run: Run): run is SettledRun => run.state !== 'queued' && run.state !== 'running';
+  const terminal = (run: Run): run is SettledRun => runStateIs(run, 'app-wiring.awaitPluginAgentRun.terminal', 'ended');
   let previous: PluginAgentRunProgress | undefined;
   const report = (progress: PluginAgentRunProgress) => {
     if (!onProgress || signal?.aborted) return;
@@ -166,7 +186,7 @@ async function awaitPluginAgentRun(
     const updateStatus = (status: NativeStatus) => {
       const wasWaiting = waiting();
       nativeStatus = status;
-      observedAtStatus = current.state === 'running' && current.native?.delivery === 'observed';
+      observedAtStatus = runStateIs(current, 'app-wiring.awaitPluginAgentRun.running', 'running') && observedRun(current, 'app-wiring.awaitPluginAgentRun.observed');
       if (wasWaiting !== waiting()) schedule();
     };
     try {
@@ -221,7 +241,9 @@ async function awaitPluginAgentRun(
     status: settled.state,
     answer,
     ...(settled.error ? { error: settled.error } : {}),
+    ...(settled.native?.resolvedConfig?.model ? { model: settled.native.resolvedConfig.model } : {}),
   };
+  try { Object.assign(result, measuredRun(store.db, sessionId, run.id)); } catch { /* Metrics are optional. */ }
   report({ sessionId, runId: settled.id, status: result.status, answer, stepCount: final.stepCount });
   return result;
 }
@@ -244,8 +266,15 @@ export function createPluginAgentHostFactory(deps: {
       id: entry.backendId,
       label: entry.label,
       available: entry.available,
+      ...(entry.capabilities.consultPermission ? { consultPermission: entry.capabilities.consultPermission } : {}),
+      supportsStopOnAbort: entry.capabilities.supportsInterrupt,
       ...(entry.defaultModel ? { defaultModel: entry.defaultModel } : {}),
     })),
+    listModels: async (backendId, projectId) => {
+      const project = projectId ? store.getProject(projectId) : undefined;
+      if (project?.system || project?.archivedAt) throw new AppError('PROJECT_NOT_FOUND', 'Choose an active project', 404);
+      return (await nativeBackends.catalog.entry(backendId, project)).models;
+    },
     listMembers: () => team.list().map((member) => {
       const mainSessionId = memberMain(member.id);
       return {
@@ -268,6 +297,9 @@ export function createPluginAgentHostFactory(deps: {
       const prompt = typeof request.prompt === 'string' ? request.prompt.trim() : '';
       if (!prompt) throw new AppError('INVALID_INPUT', 'prompt is required');
       const target = request.target ?? {};
+      const stopOnAbort = request.stopOnAbort === true;
+      if (stopOnAbort && target.sessionId) throw new AppError('INVALID_INPUT', 'stopOnAbort requires a new conversation');
+      if (request.signal?.aborted) throw new AppError('PLUGIN_AGENT_ABORTED', 'Agent run wait aborted', 499);
       const commandId = request.commandId?.trim() || randomUUID();
       const input = { text: prompt, attachmentIds: [], context: [] };
       let run: Run;
@@ -293,11 +325,23 @@ export function createPluginAgentHostFactory(deps: {
           ...(target.approval ? { approval: target.approval } : {}),
           ...(target.title ? { title: target.title } : {}),
         });
-        const created = store.createNativeSubmission(randomUUID(), { ...sessionInput, origin: { kind: 'plugin', pluginId } }, commandId, input);
+        if (request.signal?.aborted) throw new AppError('PLUGIN_AGENT_ABORTED', 'Agent run wait aborted', 499);
+        const created = store.createNativeSubmission(randomUUID(), { ...sessionInput, origin: { kind: 'plugin', pluginId }, ...(request.listed === false ? { listed: false } : {}) }, commandId, input);
         run = created.run;
       }
 
-      return awaitPluginAgentRun(deps, run, request);
+      try {
+        return await awaitPluginAgentRun(deps, run, request);
+      } catch (error) {
+        if (stopOnAbort && error instanceof AppError && (error.code === 'PLUGIN_AGENT_ABORTED' || error.code === 'PLUGIN_AGENT_TIMEOUT')) {
+          // Never issue a session-wide stop: another input can have started while the observer was detaching.
+          const stopped = await deps.dispatch.interrupt(run.sessionId, { requestId: randomUUID(), commandId }).catch(() => undefined);
+          if (stopped?.id !== run.id || store.listActiveRuns(run.sessionId).some(active => active.id === run.id)) {
+            throw new AppError('PLUGIN_AGENT_STOP_UNCONFIRMED', 'Check the original conversation before retrying', 409, { sessionId: run.sessionId, runId: run.id });
+          }
+        }
+        throw error;
+      }
     },
   });
 }

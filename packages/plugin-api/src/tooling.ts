@@ -1,12 +1,12 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { extname, resolve, sep } from 'node:path';
+import { extname, posix, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { Zip, ZipDeflate } from 'fflate';
 import { APPEARANCE_MAX_ICON_PACK_BYTES, iconPackProblem, APPEARANCE_MAX_FONT_BYTES, APPEARANCE_MAX_IMAGE_BYTES, APPEARANCE_MAX_PALETTE_BYTES, validateCustomThemes } from '@riffet/contracts';
-import { manifestSchema } from './manifest.js';
+import { manifestSchema, manifestWarnings } from './manifest.js';
 import type { PluginManifest } from './index.js';
 import { satisfies } from './semver.js';
-import { MAX_ARCHIVE_BYTES, readDirectory, integrityOf, type PackageFile } from './package-files.js';
+import { MAX_ARCHIVE_BYTES, readDiagramScript, readDirectory, integrityOf, type PackageFile } from './package-files.js';
 export { MAX_ARCHIVE_BYTES, readDirectory, integrityOf, type PackageFile } from './package-files.js';
 
 const BLOCK = 512;
@@ -85,7 +85,7 @@ export function archiveFiles(files: readonly PackageFile[], format: ArchiveForma
 
 
 export interface PluginPackageManifest extends PluginManifest { $schema?: string; entries?: { server?: string; web?: string } }
-export interface CheckedPackage { manifest: PluginPackageManifest; entries: { server?: string; web?: string }; capabilities: string[] }
+export interface CheckedPackage { manifest: PluginPackageManifest; entries: { server?: string; web?: string }; capabilities: string[]; warnings: string[] }
 
 async function confined(root: string, relative: string): Promise<string> {
   const file = await realpath(resolve(root, relative)).catch(() => undefined);
@@ -107,6 +107,10 @@ export async function validatePackage(directory: string): Promise<CheckedPackage
     if (kind === 'server' && !/\.(?:[cm]?js|[cm]?ts)$/.test(path)) throw new Error('entries.server must be a JavaScript or TypeScript module');
   }
   for (const declaration of [...(manifest.contributes?.views ?? []), ...(manifest.contributes?.agentBackends ?? [])]) if (declaration.icon?.svg) await confined(root, declaration.icon.svg);
+  for (const { script } of manifest.contributes?.diagrams ?? []) {
+    if (SKIPPED.test(posix.normalize(script))) throw new Error(`${script} is excluded from the package`);
+    await readDiagramScript(root, script);
+  }
   const appearance = manifest.contributes?.appearance;
   const assets: Array<readonly [string, 'palette' | 'font' | 'image' | 'icons']> = [
     ...(appearance?.palettes ?? []).map(item => [item.asset, 'palette'] as const),
@@ -133,7 +137,12 @@ export async function validatePackage(directory: string): Promise<CheckedPackage
       if (!valid) throw new Error(`${path} has an invalid image signature`);
     }
   }
-  return { manifest, entries, capabilities: [...new Set(manifest.capabilities ?? [])].sort() };
+  const icons = new Map<string, string>();
+  for (const declaration of [...(manifest.contributes?.views ?? []), ...(manifest.contributes?.agentBackends ?? [])]) {
+    const path = declaration.icon?.svg;
+    if (path && !icons.has(path)) icons.set(path, await readFile(await confined(root, path), 'utf8').catch(() => ''));
+  }
+  return { manifest, entries, capabilities: [...new Set(manifest.capabilities ?? [])].sort(), warnings: manifestWarnings(manifest, path => icons.get(path)) };
 }
 
 export interface Packed { archive: Buffer; id: string; version: string; files: number; integrity: string; capabilities: string[]; warnings: string[] }
@@ -142,7 +151,7 @@ export async function packPlugin(directory: string, options: { format?: ArchiveF
   const files = (await readDirectory(directory)).filter(file => !SKIPPED.test(file.path));
   const archive = archiveFiles(files, options.format ?? 'tgz');
   if (archive.length > MAX_ARCHIVE_BYTES) throw new Error(`the archive is larger than ${MAX_ARCHIVE_BYTES / 1024 / 1024} MB`);
-  return { archive, id: checked.manifest.id, version: checked.manifest.version!, files: files.length, integrity: integrityOf(files), capabilities: checked.capabilities, warnings: checked.manifest.contributes?.agentBackends?.length ? ['Agent backends require explicitly trusted installation.'] : [] };
+  return { archive, id: checked.manifest.id, version: checked.manifest.version!, files: files.length, integrity: integrityOf(files), capabilities: checked.capabilities, warnings: [...(checked.manifest.contributes?.agentBackends?.length ? ['Agent backends require explicitly trusted installation.'] : []), ...checked.warnings] };
 }
 
 export { buildPlugin, packSource, watchPlugin, type PluginBuildOptions, type PluginBuildResult, type PluginPackOptions, type PluginPackResult, type PluginWatchOptions, type PluginWatcher } from './build.js';

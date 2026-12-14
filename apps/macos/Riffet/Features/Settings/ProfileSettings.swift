@@ -42,9 +42,9 @@ private struct ProfileForm: View {
                     if !styles.isEmpty {
                         Button { picking = true } label: { Image(icon: "dice") }
                             .buttonStyle(IconButtonStyle(size: 24))
-                            .help("随机头像")
+                            .tip("随机头像")
                             .accessibilityLabel("随机头像")
-                            .popover(isPresented: $picking, arrowEdge: .bottom) {
+                            .stylePopover(isPresented: $picking, arrowEdge: .bottom) {
                                 AvatarStylePicker(workbench: workbench, styles: styles, ink: inkHex, paper: paperHex) { style, seed in
                                     picking = false
                                     Task { await save.run { try await workbench.generateOwnerAvatar(style: style, seed: seed, ink: inkHex, paper: paperHex) } }
@@ -168,7 +168,7 @@ private struct AvatarStylePicker: View {
                         .frame(width: 64)
                     }
                     .buttonStyle(.plain)
-                    .help(style.credit ?? "")
+                    .tip(style.credit ?? "")
                 }
             }
             Button("换一批") { seeds = Dictionary(uniqueKeysWithValues: styles.map { ($0.id, Self.randomSeed()) }) }

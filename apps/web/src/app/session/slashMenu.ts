@@ -64,6 +64,15 @@ function slashScore(item: SlashCommand, query: string): number | undefined {
 
 const RAW_SLASH_COMMAND = /^[A-Za-z0-9][\w.:-]*$/;
 
+/** Keep paths and inline mentions out of the leading command path. */
+export function leadingSlashCommand(text: string) {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith('/')) return undefined;
+  const token = trimmed.split(/\s/, 1)[0]!;
+  const name = token.slice(1);
+  return RAW_SLASH_COMMAND.test(name) ? { name, args: trimmed.slice(token.length).trim() } : undefined;
+}
+
 /**
  * Whether the "send `/<query>` verbatim" row should sit ahead of catalog matches: when the user
  * typed a valid CLI command token and nothing in the catalog matched by name (only weak

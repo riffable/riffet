@@ -1,6 +1,6 @@
 import { useLingui } from '@lingui/react/macro';
 import { IconSlash, IconSparkles, IconX } from '@/components/icons';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { Badge, Kbd, StatusDot } from '@/components/ui/controls';
 import { ObjectHeader } from '@/components/ui/object-header';
@@ -41,12 +41,12 @@ export function DisplayChapter() {
           <span className="flex gap-1"><Kbd>Esc</Kbd></span>
         </Specimen>
       </Family>
-      <Family title="AgentMark · AgentLogo">
-        <Specimen name={t`全部后端`} prop="backend · size" note={t`AgentLogo 在内置 id 上等同 AgentMark，插件 Agent 画它声明的 SVG。`} wide>
+      <Family title="AgentLogo">
+        <Specimen name={t`全部后端`} prop="backend · size" wide>
           <div className="grid w-full grid-cols-4 gap-x-4 gap-y-6 max-md:grid-cols-2">
             {BACKENDS.map(([id, name]) => (
               <div key={id} className="flex flex-col items-center gap-2.5">
-                <span className="flex items-end gap-3 text-fg"><AgentMark backend={id} size={14} /><AgentMark backend={id} size={20} /><AgentMark backend={id} size={28} /></span>
+                <span className="flex items-end gap-3"><AgentLogo backend={id} size={14} /><AgentLogo backend={id} size={20} /><AgentLogo backend={id} size={28} /></span>
                 <span className="text-xs text-fg-3">{name}</span>
               </div>
             ))}
@@ -73,13 +73,13 @@ export function DisplayChapter() {
         </Specimen>
       </Family>
       <Family title={t`标记`}>
-        <Specimen name={t`将调用`} prop="Composer.tsx:1535" note={t`输入框里出现的 / 引用；输入框自带，未抽成组件。`}>
+        <Specimen name={t`将调用`} prop="Composer.tsx" note={t`输入框里出现的 / 引用；输入框自带，未抽成组件。`}>
           <div className="flex flex-wrap items-center gap-1">
             {[['skill', 'review'], ['command', 'compact']].map(([kind, name]) => (
-              <span key={name} className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-sm bg-accent/10 pl-1.5 pr-0.5 text-xs text-accent">
+              <span key={name} className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-small bg-accent/10 pl-1.5 pr-0.5 text-xs text-accent">
                 {kind === 'skill' ? <IconSparkles className="size-3 shrink-0" /> : <IconSlash className="size-3 shrink-0" />}
                 <span className="min-w-0 truncate font-mono">{name}</span>
-                <span className="grid size-5 shrink-0 place-items-center rounded text-accent/70"><IconX className="size-3" /></span>
+                <span className="grid size-5 shrink-0 place-items-center rounded-piece text-accent/70"><IconX className="size-3" /></span>
               </span>
             ))}
           </div>
@@ -88,11 +88,11 @@ export function DisplayChapter() {
       <Plate number={1} title="CodeBlock" note={t`代码有两种写法：工具输出用 CodeBlock，回答里的代码围栏由 Markdown 画。外观与行为各自实现。`}>
         <Frame className="grid gap-px md:grid-cols-2">
           <div className="flex flex-col gap-3 p-6 max-md:p-4">
-            <span className="font-mono text-2xs text-fg-4">CodeBlock · Timeline.tsx:363</span>
+            <span className="font-mono text-2xs text-fg-4">CodeBlock · TimelineBlocks.tsx:135</span>
             <CodeBlock copy={OUTPUT}>{OUTPUT}</CodeBlock>
           </div>
           <div className="flex flex-col gap-3 p-6 edge-l max-md:p-4 max-md:edge-t">
-            <span className="font-mono text-2xs text-fg-4">.md-code · Markdown.tsx:228</span>
+            <span className="font-mono text-2xs text-fg-4">.md-code · Markdown.tsx:236</span>
             <Markdown text={FENCE} />
           </div>
         </Frame>

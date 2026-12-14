@@ -6,48 +6,14 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceErrorCode
 import riffet.shared.AppPreferences
 import riffet.shared.DisplaySettings
 import riffet.shared.InterfaceStyle
 import riffet.shared.PreferenceKeys
-import riffet.shared.RiffetApi
 import riffet.shared.ThemeId
 import riffet.shared.ThemeMode
-
-/** The device channel may change preferences only through its own mounted Riffet workbench. */
-class WorkbenchAppearance(
-    private val availabilityChanged: () -> Unit,
-    private val canUse: (RiffetApi) -> Boolean,
-) {
-    private class Target(val api: RiffetApi, val apply: (JsonObject) -> DeviceCallOutcome)
-    private var target: Target? = null
-
-    private val activeTarget: Target? get() = target?.takeIf { canUse(it.api) }
-    val available: Boolean get() = activeTarget != null
-
-    internal fun bind(api: RiffetApi, apply: (JsonObject) -> DeviceCallOutcome): () -> Unit {
-        val connected = Target(api, apply)
-        target = connected
-        availabilityChanged()
-        return {
-            if (target === connected) {
-                target = null
-                availabilityChanged()
-            }
-        }
-    }
-
-    fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome {
-        val active = activeTarget
-        if (active == null || active.api !== api) {
-            return DeviceCallOutcome.failure(DeviceErrorCode.CAPABILITY_MISSING, "This paired Riffet workbench is unavailable")
-        }
-        return active.apply(call.args)
-    }
-}
 
 internal fun applyWorkbenchAppearance(
     arguments: JsonObject,

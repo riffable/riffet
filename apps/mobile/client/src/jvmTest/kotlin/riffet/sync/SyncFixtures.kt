@@ -11,6 +11,8 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -27,6 +29,9 @@ internal sealed interface FakeResponse {
 
     /** An SSE body; [open] keeps the connection up after it, as a live server does between frames. */
     class Sse(val text: String, val open: Boolean) : FakeResponse
+
+    /** A live SSE stream that writes [initial] frames and then flushes every frame pushed to [queue] until closed. */
+    class SseStream(val initial: String, val queue: LinkedBlockingQueue<Pair<String, String>>) : FakeResponse
 }
 
 /**
@@ -94,6 +99,17 @@ internal class FakeServer(private val route: (FakeRequest) -> FakeResponse) : Au
                     out.flush()
                     if (response.open) closed.await()
                 }
+                is FakeResponse.SseStream -> {
+                    out.head("200 OK", "text/event-stream", null)
+                    out.write(response.initial.toByteArray())
+                    out.flush()
+                    while (closed.count > 0 && !connection.isClosed) {
+                        val next = response.queue.poll(25, TimeUnit.MILLISECONDS) ?: continue
+                        if (next.first.isEmpty()) break
+                        out.write("event: ${next.first}\ndata: ${next.second}\n\n".toByteArray())
+                        out.flush()
+                    }
+                }
             }
         }
         runCatching { connection.close() }
@@ -121,6 +137,10 @@ internal fun sse(vararg frames: Pair<String, String>) = FakeResponse.Sse(sseText
 
 /** An SSE body of [frames], after which the stream stays open. */
 internal fun sseOpen(vararg frames: Pair<String, String>) = FakeResponse.Sse(sseText(frames), open = true)
+
+/** A live SSE stream that pushes [frames] first and then streams frames placed on [queue]. */
+internal fun sseStream(queue: LinkedBlockingQueue<Pair<String, String>>, vararg frames: Pair<String, String>) =
+    FakeResponse.SseStream(sseText(frames), queue)
 
 private fun sseText(frames: Array<out Pair<String, String>>) = frames.joinToString("") { (event, data) -> "event: $event\ndata: $data\n\n" }
 
@@ -173,13 +193,30 @@ internal fun controlSnapshotJson(
     active: Boolean = false,
 ): String {
     val turn = if (active) """{"phase":"running","canStop":$canStop,"canSteer":$canSteer}""" else "null"
-    return """{"revision":$revision,"runtime":"$runtime","activeTurn":$turn,"inbox":[{"id":"$id","commandId":"$commandId","kind":"message","placement":"$placement","status":"$placement","prompt":{"text":"hi","attachmentIds":[],"context":[]},"createdAt":"2026-10-25T00:00:00Z","updatedAt":"2026-10-25T00:00:00Z","actions":$actions}],"capabilities":{"canStop":$canStop,"canSteer":$canSteer,"canSendNow":false},"activity":{}}"""
+    return """{"revision":$revision,"runtime":"$runtime","activeTurn":$turn,"inbox":[{"id":"$id","commandId":"$commandId","kind":"message","placement":"$placement","status":"$placement","prompt":{"text":"hi","attachmentIds":[],"context":[]},"createdAt":"2026-10-25T00:00:00Z","updatedAt":"2026-10-25T00:00:00Z","actions":$actions,"standing":{"status":"${if (placement == "queued") "queued" else "sending"}","kind":"message","input":"${if (placement == "queued") "unwritten" else "written"}","occupying":true,"actions":[]}}],"capabilities":{"canStop":$canStop,"canSteer":$canSteer,"canSendNow":false},"activity":{}}"""
 }
 
 internal fun controlFrame(body: String): Pair<String, String> = "control" to """{"type":"control","control":$body}"""
 
 internal fun runJson(id: String, commandId: String, state: String = "running", delivery: String = "observed", at: String = "2026-10-25T00:00:00Z", intent: String? = null): String =
     """{"id":"$id","sessionId":"s1","commandId":"$commandId","prompt":"hi $id","state":"$state","createdAt":"$at","updatedAt":"$at",""" +
-        """"native":{${intent?.let { "\"intent\":\"$it\"," } ?: ""}"input":{"text":"hi","attachmentIds":[],"context":[]},"config":{"mode":"agent"},"fingerprint":"f","delivery":"$delivery","attempt":1,"configRevision":1}}"""
+        """"native":{${intent?.let { "\"intent\":\"$it\"," } ?: ""}"standing":${standingJson(state, delivery, intent)},"input":{"text":"hi","attachmentIds":[],"context":[]},"config":{"mode":"agent"},"fingerprint":"f","delivery":"$delivery","attempt":1,"configRevision":1}}"""
+
+/** The standing the server would send for a run built from the older fields the sync tests spell. */
+private fun standingJson(state: String, delivery: String, intent: String?): String {
+    val steer = intent == "steer"
+    val status = when (delivery) {
+        "queued" -> "queued"
+        "preparing", "dispatching" -> "sending"
+        "input_sent" -> if (state == "completed") "completed" else "sending"
+        "observed" -> if (state == "completed") "completed" else if (steer) "received" else "running"
+        "uncertain" -> "unconfirmed"
+        "failed" -> "send_failed"
+        else -> "cancelled"
+    }
+    val input = when (status) { "queued", "send_failed", "cancelled" -> "unwritten"; "sending" -> if (delivery == "dispatching") "written" else "unwritten"; "unconfirmed" -> "written"; else -> "received" }
+    val occupying = status in setOf("queued", "sending", "running", "unconfirmed") || (steer && status == "received" && state == "running")
+    return """{"status":"$status","kind":"${if (steer) "steer" else "message"}","input":"$input","occupying":$occupying,"actions":[${if (status == "unconfirmed") "\"check\"" else ""}]}"""
+}
 
 internal val ping: Pair<String, String> = "ping" to "{}"

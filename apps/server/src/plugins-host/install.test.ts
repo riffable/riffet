@@ -216,14 +216,14 @@ describe('installing a package', () => {
 describe('running an installed package', () => {
   it('runs in another process under the permission model and the operating system, and can only reach its own directories', async () => {
     // What the package tries; `attempt` reports the error code, or "allowed".
-    const probeBody = (urls: { ssh: string; other: string; server: string; allowed: string }) => `
+    const probeBody = (urls: { ssh: string; other: string; server: string }) => `
       globalThis.probe = async () => {
         const fs = await import('node:fs/promises');
         const cp = await import('node:child_process');
         const http = await import('node:http');
         const attempt = async fn => { try { await fn(); return 'allowed'; } catch (error) { return error.code ?? error.cause?.code ?? error.name; } };
-        const request = async url => {
-          const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+        const request = async (url, options) => {
+          const response = await fetch(url, { ...options, signal: AbortSignal.timeout(2000) });
           if (!response.ok) throw Object.assign(new Error('request refused'), { code: 'HTTP_' + response.status });
           if (await response.text() !== 'ok') throw new Error('unexpected response');
         };
@@ -246,7 +246,7 @@ describe('running an installed package', () => {
           // Without a sandbox this would end the test runner.
           terminateParent: ${process.platform === 'darwin' ? "await attempt(async () => process.kill(process.ppid, 'SIGTERM'))" : "'skipped'"},
           network: await attempt(() => request(${JSON.stringify(urls.server)})),
-          allowedNetwork: await attempt(() => request(${JSON.stringify(urls.allowed)})),
+          configuredNetwork: await attempt(() => request(host.settings().endpoint, { method: 'POST', body: 'payload' })),
           proxyStatus: await new Promise(resolve => {
             const request = http.get(${JSON.stringify(urls.server)}, { signal: AbortSignal.timeout(2000) }, response => {
               response.resume();
@@ -258,25 +258,26 @@ describe('running an installed package', () => {
         };
       };`;
     const probing = (id: string, capabilities: string[], urls: Parameters<typeof probeBody>[0]) => pack({
-      'riffet-plugin.json': manifest(id, '1.0.0', { capabilities }),
+      'riffet-plugin.json': manifest(id, '1.0.0', { capabilities, settings: [{ key: 'endpoint', label: 'Endpoint', kind: 'text' }] }),
       'server/index.mjs': entry(probeBody(urls), `'${id}.source'`).replace("pid: {", "probe: { label: 'Probe', kind: 'run', run: async () => ({ kind: 'hint', text: JSON.stringify(await globalThis.probe()) }) },\n        pid: {"),
     });
     const secrets = await temp();
     await writeFile(join(secrets, 'secret.txt'), 'another project');
-    const local = createHttpServer((_request, response) => response.end('ok')).listen(0, '127.0.0.1');
+    const requests = vi.fn();
+    const local = createHttpServer((request, response) => {
+      requests(request.method, request.url);
+      request.resume();
+      response.end('ok');
+    }).listen(0, '127.0.0.1');
     await new Promise(resolve => local.once('listening', resolve));
     const port = (local.address() as { port: number }).port;
-    const resolveEgress = SourceAddresses.prototype.resolveEgress;
-    const resolver = vi.spyOn(SourceAddresses.prototype, 'resolveEgress').mockImplementation(async function (this: SourceAddresses, target: URL, signal: AbortSignal) {
-      if (target.hostname !== 'gateway.example' || Number(target.port) !== port) return resolveEgress.call(this, target, signal);
-      this.checkFetch(target);
-      return ['127.0.0.1'];
-    });
     try {
-      const urls = { ssh: join(homedir(), '.ssh'), other: join(secrets, 'secret.txt'), server: `http://127.0.0.1:${port}/`, allowed: `http://gateway.example:${port}/` };
+      const urls = { ssh: join(homedir(), '.ssh'), other: join(secrets, 'secret.txt'), server: `http://127.0.0.1:${port}/` };
       const { registry: reg } = await registry();
       await install(reg, probing('acme.probe', ['models.provide'], urls));
       await install(reg, probing('acme.probenet', ['models.provide', 'network'], urls), ['models.provide', 'network']);
+      const endpoint = `http://localhost:${port}/webhook?token=fixture`;
+      for (const id of ['acme.probe', 'acme.probenet']) await reg.update(id, { settings: { endpoint } });
       const probe = async (id: string) => JSON.parse(((await reg.runAction(id, 'probe')) as { text: string }).text) as Record<string, string>;
       const seen = await probe('acme.probe');
       const withNetwork = await probe('acme.probenet');
@@ -299,15 +300,16 @@ describe('running an installed package', () => {
       }
       if ((await sandboxSupport()).ok || process.allowedNodeEnvironmentFlags.has('--allow-net')) {
         expect(seen.network, 'no network grant').not.toBe('allowed');
-        expect(seen.allowedNetwork, 'no network grant for a public host').not.toBe('allowed');
+        expect(seen.configuredNetwork, 'no network grant for the configured host').not.toBe('allowed');
       }
       expect(withNetwork.network, 'loopback fetch with a network grant').not.toBe('allowed');
       expect(withNetwork.proxyStatus, 'loopback HTTP request answered by the proxy').toBe('403');
-      expect(withNetwork.allowedNetwork, 'public host fetch through the proxy').toBe('allowed');
+      expect(withNetwork.configuredNetwork, 'configured host POST through the proxy').toBe('allowed');
+      expect(requests).toHaveBeenCalledExactlyOnceWith('POST', '/webhook?token=fixture');
       const pid = Number(((await reg.runAction('acme.probe', 'pid')) as { text: string }).text);
       expect(pid).not.toBe(process.pid);
       await expect(stat('/tmp/riffet-escape.txt')).rejects.toThrow();
-    } finally { resolver.mockRestore(); local.close(); }
+    } finally { local.close(); }
   });
 
   it('keeps the server from opening its inspector when a package signals it', async () => {
@@ -437,10 +439,11 @@ describe('running an installed package', () => {
     expect(JSON.parse(((await reg.runAction('acme.hosts', 'attempt')) as { text: string }).text)).toEqual(['PLUGIN_ADDRESS_REFUSED', 'PLUGIN_ADDRESS_REFUSED', 'PLUGIN_ADDRESS_REFUSED', 'INVALID_INPUT']);
 
     const policy = new SourceAddresses({ contributes: { modelSources: [{ id: 'a.b', title: {}, hosts: ['*.gateway.example', 'models.example:8443'] }] }, settings: [{ key: 'url', label: 'URL', kind: 'text' }] }, () => ({ url: 'http://10.0.0.5:8080/v1' }), () => [4999]);
-    expect(() => policy.checkFetch(new URL('https://eu.gateway.example/v1'))).not.toThrow();
-    expect(() => policy.checkFetch(new URL('http://10.0.0.5:8080'))).toThrow();
-    expect(() => policy.checkFetch(new URL('https://models.example/v1'))).toThrow();
-    expect(() => policy.checkFetch(new URL('http://[::1]:4999'))).toThrow();
+    expect(policy.allows('a.b', 'https://eu.gateway.example/v1', {})).toBe(true);
+    const signal = AbortSignal.timeout(1000);
+    await expect(policy.resolveProxyTarget(new URL('http://10.0.0.5:8080'), signal)).resolves.toEqual(['10.0.0.5']);
+    await expect(policy.resolveEgress(new URL('https://models.example/v1'), signal)).rejects.toThrow();
+    await expect(policy.resolveEgress(new URL('http://[::1]:4999'), signal)).rejects.toThrow();
   });
 
   it('reads optional model-source usage with profile overrides and rejects malformed quota reports', async () => {
@@ -477,10 +480,21 @@ describe('running an installed package', () => {
     }
   });
 
-  it('reads loopback gateway usage through host.gateway.fetchText only for the active configured root, refusing redirects, own ports and ungranted calls', async () => {
-    const gateway = createHttpServer((request, response) => {
+  it('isolates configured model and usage requests by call and confines catalog redirects to the authorized gateway', async () => {
+    let markUsageStarted!: () => void;
+    const usageStarted = new Promise<void>(resolve => { markUsageStarted = resolve; });
+    let releaseUsage!: () => void;
+    const waitForRelease = new Promise<void>(resolve => { releaseUsage = resolve; });
+    const gateway = createHttpServer(async (request, response) => {
       if (request.url === '/prefix/redirect') return response.writeHead(302, { location: '/elsewhere' }).end();
+      if (request.url === '/second/v1/models') return response.writeHead(302, { location: 'models/' }).end();
+      if (request.url === '/second/v1/models/') return response.end(JSON.stringify({ data: [{ id: request.headers.authorization }] }));
+      if (request.url === '/switch/v1/models') return response.writeHead(302, { location: '/second/v1/models/' }).end();
       if (request.url === '/prefix/me/usage') {
+        if (request.headers.authorization === 'Bearer secret-k') {
+          markUsageStarted();
+          await waitForRelease;
+        }
         return response.end(JSON.stringify({ auth: request.headers.authorization, models: {}, fetchedAt: '2026-11-12T15:36:00.000Z' }));
       }
       return response.writeHead(404).end('missing');
@@ -493,41 +507,148 @@ describe('running an installed package', () => {
     try {
       const { registry: reg } = await registry([], { serverPorts: () => [ownPort] });
       const root = `http://127.0.0.1:${port}`;
-      const served = entry()
-        .replace('catalog: async () =>', `usage: async overrides => {
-          const base = host.gateway.rootUrl(overrides.apiEndpoint);
+      const served = entry('let finishLate; let lateRead;')
+        .replace("catalog: async () => [{ value: 'm1', name: 'M1', configOptions: [] }]", `usage: async overrides => {
+          const base = host.gateway.rootUrl(overrides.apiEndpoint ?? host.settings().baseUrl);
           if (overrides.apiKey === 'outside') return await host.gateway.fetchText({ url: '${root}/other/me/usage' });
           if (overrides.apiKey === 'redirect') return await host.gateway.fetchText({ url: base + '/redirect' });
           if (overrides.apiKey === 'own') return await host.gateway.fetchText({ url: 'http://127.0.0.1:${ownPort}/prefix/me/usage' });
           if (overrides.apiKey === 'userinfo') return await host.gateway.fetchText({ url: 'http://user:pass@127.0.0.1:${port}/prefix/me/usage' });
           if (overrides.apiKey === 'fragment') return await host.gateway.fetchText({ url: base + '/me/usage#frag' });
+          if (overrides.apiKey === 'secret-k') {
+            const ready = new Promise(resolve => { finishLate = resolve; });
+            lateRead = ready.then(() => host.gateway.fetchText({ url: base + '/me/usage' })).then(() => 'allowed', error => error.code);
+          }
           const res = await host.gateway.fetchText({ url: base + '/me/usage', headers: { authorization: 'Bearer ' + overrides.apiKey } });
           const body = JSON.parse(res.text);
           return { account: { plan: body.auth, windows: [] }, models: body.models, fetchedAt: body.fetchedAt };
-        }, catalog: async () =>`)
-        .replace('pid: {', `ungranted: { label: 'Ungranted', kind: 'run', run: async () => { try { await host.gateway.fetchText({ url: '${root}/prefix/me/usage' }); return { kind: 'hint', text: 'allowed' }; } catch (error) { return { kind: 'hint', text: error.code ?? error.message }; } } },\n        pid: {`);
+        }, catalog: async (_backend, overrides) => host.gateway.fetchModels({ baseUrl: overrides.apiEndpoint ?? host.settings().baseUrl, apiKey: overrides.apiKey })`)
+        .replace('pid: {', `
+        ungranted: { label: 'Ungranted', kind: 'run', run: async () => ({
+          kind: 'hint', text: await host.gateway.fetchText({ url: '${root}/prefix/me/usage' }).then(() => 'allowed', error => error.code),
+        }) },
+        late: { label: 'Late', kind: 'run', run: async () => {
+          finishLate();
+          return { kind: 'hint', text: await lateRead };
+        } },
+        pid: {`);
       await install(reg, pack({
-        'riffet-plugin.json': manifest('acme.localusage', '1.0.0', { capabilities: ['models.provide', 'network'] }),
+        'riffet-plugin.json': manifest('acme.localusage', '1.0.0', {
+          capabilities: ['models.provide', 'network'],
+          settings: [
+            { key: 'baseUrl', label: 'Gateway address', kind: 'text' },
+            { key: 'otherUrl', label: 'Other gateway address', kind: 'text' },
+          ],
+        }),
         'server/index.mjs': served,
       }), ['models.provide', 'network']);
       const [source] = reg.modelSources();
-      expect(await source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'secret-k' })).toEqual({
+      const usage = source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'secret-k' });
+      await Promise.race([usageStarted, usage]);
+      const catalog = source!.catalog('codex', { apiEndpoint: `${root}/second`, apiKey: 'catalog-key' }, 'openai-responses');
+      const activeAction = reg.runAction('acme.localusage', 'ungranted');
+      await expect(catalog).resolves.toMatchObject([{ value: 'Bearer catalog-key' }]);
+      await expect(activeAction).resolves.toMatchObject({ text: 'PLUGIN_ADDRESS_REFUSED' });
+      releaseUsage();
+      expect(await usage).toEqual({
         account: { plan: 'Bearer secret-k', windows: [] },
         models: {},
         fetchedAt: '2026-11-12T15:36:00.000Z',
       });
       await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'outside' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
       await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'redirect' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
-      await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'own' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
+      await expect(source!.usage!({ apiEndpoint: `http://127.0.0.1:${ownPort}/prefix/v1`, apiKey: 'own' }))
+        .rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED', message: expect.stringContaining('This port belongs to Riffet') });
       await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'userinfo' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
       await expect(source!.usage!({ apiEndpoint: `${root}/prefix/v1`, apiKey: 'fragment' })).rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
-      const ungranted = (await reg.runAction('acme.localusage', 'ungranted')) as { text: string };
-      expect(ungranted.text).toBe('PLUGIN_ADDRESS_REFUSED');
+      await expect(reg.runAction('acme.localusage', 'late')).resolves.toMatchObject({ text: 'PLUGIN_ADDRESS_REFUSED' });
+      await reg.update('acme.localusage', { settings: { baseUrl: `${root}/prefix/v1` } });
+      await expect(source!.usage!({ apiKey: 'setting-key' })).resolves.toMatchObject({ account: { plan: 'Bearer setting-key' } });
+      await reg.update('acme.localusage', { settings: { baseUrl: `${root}/switch`, otherUrl: `${root}/second` } });
+      await expect(source!.catalog('codex', { apiKey: 'setting-key' }, 'openai-responses'))
+        .rejects.toMatchObject({ code: 'PLUGIN_ADDRESS_REFUSED' });
     } finally {
+      releaseUsage();
       await Promise.all([
         new Promise<void>(resolve => gateway.close(() => resolve())),
         new Promise<void>(resolve => own.close(() => resolve())),
       ]);
+    }
+  });
+
+  it('keeps an adapter fallback key at its default gateway root', async () => {
+    const requests: Array<[string | undefined, string | undefined]> = [];
+    const gateway = createHttpServer((request, response) => {
+      requests.push([request.url, request.headers.authorization]);
+      response.end(JSON.stringify({ data: [{ id: 'fixture-model' }] }));
+    });
+    await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
+    const root = `http://127.0.0.1:${(gateway.address() as { port: number }).port}`;
+    const id = 'acme.sharedkey';
+    try {
+      const { registry: reg } = await registry();
+      const served = `
+        export default { activate(host) {
+          const connection = overrides => ({
+            endpoint: host.gateway.rootUrl(overrides.apiEndpoint ?? host.settings().baseUrl),
+            key: overrides.apiKey ?? host.secrets.get('apiKey'),
+          });
+          return { modelSources: [{
+            id: '${id}.models', label: 'Shared gateway', role: 'adapter', backends: ['codex'],
+            resolve(overrides) {
+              if (!overrides.apiEndpoint && !host.settings().baseUrl) return { reason: 'Missing gateway' };
+              const { endpoint, key } = connection(overrides);
+              return { codexBaseUrl: endpoint + '/v1', ...(key ? { credential: { kind: 'static', key } } : {}) };
+            },
+            catalog: async (_backend, overrides) => {
+              const { endpoint, key } = connection(overrides);
+              return host.gateway.fetchModels({ baseUrl: endpoint, apiKey: key });
+            },
+            usage: async overrides => {
+              const { endpoint, key } = connection(overrides);
+              await host.gateway.fetchText({ url: endpoint + '/me/usage', headers: key ? { authorization: 'Bearer ' + key } : {} });
+              return { models: {}, fetchedAt: '2026-11-12T15:36:00.000Z' };
+            },
+          }] };
+        } };
+      `;
+      await install(reg, pack({
+        'riffet-plugin.json': manifest(id, '1.0.0', {
+          capabilities: ['models.provide', 'network'],
+          settings: [
+            { key: 'baseUrl', label: 'Default gateway', kind: 'text' },
+            { key: 'otherUrl', label: 'Other service', kind: 'text' },
+            { key: 'apiKey', label: 'Default key', kind: 'secret' },
+          ],
+        }),
+        'server/index.mjs': served,
+      }), ['models.provide', 'network']);
+      const [source] = reg.modelSources();
+      await reg.update(id, { settings: { baseUrl: `${root}/default/v1`, otherUrl: `${root}/other`, apiKey: 'shared-fixture-key' } });
+      const other = { apiEndpoint: `${root}/other` };
+      const refused = { code: 'PLUGIN_ADDRESS_REFUSED', message: expect.stringContaining('Set an API key for the provider address') };
+      await expect(source!.usage!(other)).rejects.toMatchObject(refused);
+      await expect(source!.catalog('codex', other, 'openai-responses')).rejects.toMatchObject(refused);
+      expect(source!.resolve(other)).toEqual({ reason: refused.message });
+      expect(requests).toEqual([]);
+
+      const same = { apiEndpoint: `${root}/default` };
+      await expect(source!.usage!(same)).resolves.toMatchObject({ models: {} });
+      await expect(source!.catalog('codex', same, 'openai-responses')).resolves.toMatchObject([{ value: 'fixture-model' }]);
+      await expect(source!.usage!({ ...other, apiKey: 'profile-fixture-key' })).resolves.toMatchObject({ models: {} });
+      await reg.update(id, { settings: { baseUrl: null } });
+      expect(source!.resolve(same)).toEqual({ reason: refused.message });
+      await expect(source!.usage!(same)).rejects.toMatchObject(refused);
+      await reg.update(id, { settings: { apiKey: null } });
+      await expect(source!.usage!(other)).resolves.toMatchObject({ models: {} });
+      expect(requests).toEqual([
+        ['/default/me/usage', 'Bearer shared-fixture-key'],
+        ['/default/v1/models', 'Bearer shared-fixture-key'],
+        ['/other/me/usage', 'Bearer profile-fixture-key'],
+        ['/other/me/usage', undefined],
+      ]);
+    } finally {
+      await new Promise<void>(resolve => gateway.close(() => resolve()));
     }
   });
 
@@ -1039,21 +1160,14 @@ it.skipIf(process.platform !== 'linux')('runs installed plugins in bubblewrap wi
   const local = createHttpServer((request, response) => { upstream(request.url); response.end('ok'); });
   await new Promise<void>((resolve, reject) => local.once('error', reject).listen(0, '127.0.0.1', resolve));
   const port = (local.address() as { port: number }).port;
-  const url = `http://gateway.example:${port}/probe`;
-  const resolveEgress = SourceAddresses.prototype.resolveEgress;
-  const resolver = vi.spyOn(SourceAddresses.prototype, 'resolveEgress').mockImplementation(async function (this: SourceAddresses, target, signal) {
-    // CONNECT names only the authority. The origin below checks the HTTP request path.
-    if (target.hostname !== 'gateway.example' || Number(target.port) !== port) return resolveEgress.call(this, target, signal);
-    this.checkFetch(target);
-    return ['127.0.0.1'];
-  });
+  const endpoint = `http://127.0.0.1:${port}/probe`;
   const proxy = vi.spyOn(egress, 'startPluginEgress');
   const spawned = vi.mocked(spawn);
   spawned.mockClear();
   vi.stubEnv('RIFFET_UNSAFE_PLUGIN_PROCESS', undefined);
   try {
     const fixture = `export default {
-      activate: () => ({ actions: { probe: { label: 'Probe', kind: 'run', run: async () => {
+      activate: host => ({ actions: { probe: { label: 'Probe', kind: 'run', run: async () => {
         const { createConnection } = await import('node:net');
         const direct = await new Promise(resolve => {
           const socket = createConnection({ host: '127.0.0.1', port: ${port} });
@@ -1061,7 +1175,7 @@ it.skipIf(process.platform !== 'linux')('runs installed plugins in bubblewrap wi
           socket.once('error', error => resolve(error.code));
           socket.setTimeout(2000, () => { socket.destroy(); resolve('timeout'); });
         });
-        const fetchResult = await fetch(${JSON.stringify(url)}, { signal: AbortSignal.timeout(2000) })
+        const fetchResult = await fetch(host.settings().endpoint, { signal: AbortSignal.timeout(2000) })
           .then(response => response.text(), () => 'denied');
         return { kind: 'hint', text: JSON.stringify({ direct, fetchResult }) };
       } } } })
@@ -1069,10 +1183,11 @@ it.skipIf(process.platform !== 'linux')('runs installed plugins in bubblewrap wi
     const { registry: reg } = await registry();
     for (const [id, capabilities] of [['acme.linuxclosed', []], ['acme.linuxopen', ['network']]] as const) {
       const installed = await install(reg, pack({
-        'riffet-plugin.json': manifest(id, '1.0.0', { capabilities }),
+        'riffet-plugin.json': manifest(id, '1.0.0', { capabilities, settings: [{ key: 'endpoint', label: 'Endpoint', kind: 'text' }] }),
         'server/index.mjs': fixture,
       }), [...capabilities]);
       expect(installed).toMatchObject({ enabled: true, active: true });
+      await reg.update(id, { settings: { endpoint } });
       const result = await reg.runAction(id, 'probe') as { text: string };
       expect(JSON.parse(result.text)).toEqual({
         direct: expect.stringMatching(/^(?:ECONNREFUSED|ERR_ACCESS_DENIED)$/),
@@ -1099,7 +1214,6 @@ it.skipIf(process.platform !== 'linux')('runs installed plugins in bubblewrap wi
     for (const pid of runningPids) await expect(stat(`/proc/${pid}`)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
     vi.unstubAllEnvs();
-    resolver.mockRestore();
     proxy.mockRestore();
     local.close();
   }

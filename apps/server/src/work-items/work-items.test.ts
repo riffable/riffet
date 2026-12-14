@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { assistantProject } from './index.js';
-import type { Session, WorkItem, WorkItemEvent } from '../../../../packages/contracts/src/index.js';
+import { TEAM_BUDGET, type AgentMember, type Session, type WorkItem, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -13,8 +13,9 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 async function boot() {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-work-items-'));
   const projectDir = await mkdtemp(join(tmpdir(), 'riffet-work-items-project-'));
+  writeFileSync(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' } } }), { mode: 0o600 });
   const { app, store, settings, dispatch, nativeBackends, workItems, riffetMcp, assistant } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent' });
-  cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true }); await rm(projectDir, { recursive: true, force: true }); });
+  cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(projectDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
   vi.spyOn(nativeBackends, 'assertAvailable').mockImplementation(() => undefined);
   const status = await app.inject({ method: 'GET', url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
@@ -256,6 +257,38 @@ describe('work items', () => {
     expect((await items()).items.find(entry => entry.id === item.id)!.status).toBe('doing');
   });
 
+  it('lets a member plan for another member, which works its task as itself and plans only sub-tasks for Agents under it', async () => {
+    const { store, call, project, items, assistant } = await boot();
+    const created = await call('POST', '/api/team/members', { name: 'QA', scope: { kind: 'project', projectIds: [project.id] } });
+    expect(created.statusCode, created.body).toBe(201);
+    const qa = created.json() as AgentMember;
+    // The member that plans a task follows it up (docs/TASK-BOARD.md §5.2).
+    const planned = await assistant.call('task_create', { title: 'Check the release', project: 'Tasks', member: 'QA', start: false }, { sessionId: 'a1', memberId: 'default' }) as { created: { task: number } };
+    const item = (await items()).items.find(entry => entry.number === planned.created.task)!;
+    expect(item).toMatchObject({ assignee: { kind: 'member', memberId: qa.id }, supervisorMemberId: 'default', projectId: project.id });
+    const started = await call('POST', `/api/work-items/${item.id}/start`);
+    expect(started.statusCode, started.body).toBe(200);
+    const lead = store.listSessions().find(session => session.workItemId === item.id)!;
+    expect(lead).toMatchObject({ agentMemberId: qa.id, projectId: project.id });
+
+    // Leading it, QA plans for Agents only, under its task, in its project, and follows them up itself.
+    await expect(assistant.call('task_create', { title: 'Ask someone', member: '个人助理', start: false }, { sessionId: lead.id, memberId: qa.id })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    const sub = await assistant.call('task_create', { title: 'Run the suite', agent: 'cursor', start: false }, { sessionId: lead.id, memberId: qa.id }) as { created: { task: number } };
+    expect((await items()).items.find(entry => entry.number === sub.created.task)).toMatchObject({ parentId: item.id, projectId: project.id, supervisorMemberId: qa.id, assignee: { kind: 'agent', backendId: 'cursor' } });
+    for (let index = 1; index < TEAM_BUDGET.leaderOpenTasks; index++) await assistant.call('task_create', { title: `Sub ${index}`, agent: 'cursor', start: false }, { sessionId: lead.id, memberId: qa.id });
+    await expect(assistant.call('task_create', { title: 'One too many', agent: 'cursor', start: false }, { sessionId: lead.id, memberId: qa.id })).rejects.toMatchObject({ code: 'LEADER_TASK_LIMIT' });
+
+    // Bound to its project, it neither sees nor touches a task elsewhere (docs/TEAM.md §4.1).
+    const elsewhere = (await call('POST', '/api/work-items', { title: 'Somewhere else', assignee: { kind: 'agent', backendId: 'cursor' } })).json() as WorkItem;
+    const scoped = { sessionId: lead.id, memberId: qa.id, allowedProjectIds: [project.id] };
+    const listed = await assistant.call('task_list', {}, scoped) as { tasks: Array<{ task: number }> };
+    expect(listed.tasks.map(entry => entry.task)).not.toContain(elsewhere.number);
+    expect(listed.tasks.map(entry => entry.task)).toContain(item.number);
+    for (const tool of ['task_get', 'task_start', 'task_comment']) {
+      await expect(assistant.call(tool, { task: elsewhere.number, text: 'hi' }, scoped)).rejects.toMatchObject({ code: 'WORK_ITEM_NOT_FOUND' });
+    }
+  });
+
   it("keeps the owner's edit of the assistant's instructions across restarts, and restores Riffet's own on request", async () => {
     const { store, call, stateDir } = await boot();
     const read = async () => (await call('GET', '/api/assistant/instructions')).json() as { text: string; custom: boolean };
@@ -372,7 +405,7 @@ describe('work items', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(store.listSessions().filter(session => session.workItemId === docs.id)).toHaveLength(0);
 
-    // A prerequisite closed as 无需关注: the waiting task does not start and asks the owner.
+    // A prerequisite cancelled: the waiting task does not start and asks the owner.
     const spec = await make('w-spec', 'Write the spec');
     const impl = await make('w-impl', 'Implement the spec', { blockedBy: [spec.id] });
     await call('POST', `/api/work-items/${impl.id}/start`);

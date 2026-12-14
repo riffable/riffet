@@ -2,38 +2,37 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { Trans, useLingui } from '@lingui/react/macro';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
-import { IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
+import { IconChevronDown, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
+import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, SESSION_BLOCKAGE_REASON, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
 import { FeedbackNotice, FeedbackNotices } from '@/components/ui/feedback-notice';
 import { Collapse } from '@/components/ui/collapse';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import type { ForkSessionResult, PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { confirmDialog } from '@/lib/dialogs';
-import { parseSelection } from '@/lib/models';
+import { toast } from '@/lib/toast';
+import { displayModelLabel, parseSelection } from '@/lib/models';
 import { cn, cleanLabel } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { useOverlayState } from '@/lib/overlay-navigation';
-import { backendSelection, hasNativeTerminal, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { backendSelection, launchSelection, hasNativeTerminal, sessionBackend, useBackendLabel } from '@/lib/backends';
 import { isActiveSession } from '@/lib/session-order';
 import { useWakeLock } from '@/lib/wake-lock';
 import type { HeaderSlots } from '../Header';
 import { Composer, type ComposerProps } from '../session/Composer';
 import { TerminalHoldBar } from '../session/TerminalHoldBar';
-import { ComposerDock } from '../session/ComposerDock';
 import { RunnerDock } from '@/components/runner/RunnerDock';
-import { PlanDock } from '../work-items/PlanDock';
 import { pickerBlockReason } from '../session/pickers';
 import { useSessionTranscript } from '../session/useSessionTranscript';
-import { timelineItemTime, type SlashCommand } from '../session/model';
 import { SessionAside } from '../session/SessionAside';
 import type { SessionOutput } from '../session/sessionAsideModel';
-import { MemberRunDetailDialog, MemberRunReportsDock, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
-import { ContentColumn, useSessionLayout } from '../session/sessionLayout';
+import { MemberRunDetailDialog, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
+import { ContentColumn, SESSION_SPLIT_READING_MIN, useSessionLayout } from '../session/sessionLayout';
 import { ShareDialog } from '../shares/ShareDialog';
 import { SessionMarksContext, useSessionMarks } from '../session/marks';
 import { useSessionReturn } from '../session/useSessionReturn';
@@ -54,9 +53,10 @@ import { useSessionSync } from '../session/useSessionSync';
 import { useSlashCatalog } from '../session/useSlashCatalog';
 import { HandoffDialog, SaveAutomationDialog } from '../session/SessionHandoff';
 import { AttemptStrip } from '../session/Attempts';
-import { shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
+import { promptBefore, shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
 import { MessageCommandsContext } from '../session/messageCommands';
-import { useLists, useStores } from '../state/stores';
+import { useLists, useStores, useUi } from '../state/stores';
+import { paintPaneWidth, SUBAGENT_DEFAULT, SUBAGENT_MAX, SUBAGENT_MIN } from '../state/uiStore';
 import { useServerAvailability } from '../state/serverAvailability';
 import { AgentCallsProvider } from '../session/agentCalls';
 import { ViewDots, useViewShortcuts } from '../session/ViewDots';
@@ -69,15 +69,17 @@ import { useNativeSessionHeader, type NativeSessionDialog } from './nativeSessio
 import { useSessionLineage } from './nativeSessionLineage';
 import { useNativeSessionNotices } from './nativeSessionNotices';
 import { useNativeLiveOutputs } from './nativeSessionOutputs';
-import { inboxActionsByRun, turnActiveBeforeStatus } from './nativeSessionState';
+import { turnActiveBeforeStatus } from './nativeSessionState';
 import { ComposerSlotContext, SessionComposerSlot, useViewDotsShift } from './nativeSessionViews';
+import { ConversationQueryDialog, type QueryName } from './ConversationQueries';
+import { useConversationCommands } from './useConversationCommands';
 import { useNativeConfigSwitch } from './useNativeConfigSwitch';
-import { useFollowUpDock, useQueuedRunControls, type RestoreDraft } from './useNativeQueue';
+import { useSessionBlockage } from './BlockageNotice';
+import { useNativeQueueDock, type RestoreDraft } from './useNativeQueue';
 import { useNativeSendCommands } from './useNativeSendCommands';
 import { useNativeLifecycle, useTurnAction } from './useNativeSessionActions';
 import { useTerminalDrawer } from './useTerminalDrawer';
-
-export { commandNeedsTerminal } from './useNativeSendCommands';
+import { holdsUnconfirmed, isInFlight, runOccupying, runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 const TerminalView = lazy(() => import('./TerminalView').then((module) => ({ default: module.TerminalView })));
 
@@ -86,6 +88,7 @@ interface Props {
   initialRun?: Run;
   catalog: ModelInfo[];
   continuations?: NativeProfileContinuation[];
+  catalogProfiles?: NativeBackendProfile[];
   backendCapabilities?: NativeBackendCapabilities;
   catalogLoading: boolean;
   catalogError: string;
@@ -113,6 +116,8 @@ interface Props {
   onOpenFollowDiff?: (() => void) | undefined;
   /** False when another workspace pane currently holds focus; gates session-local shortcuts. */
   paneActive?: boolean;
+  /** The conversation currently visible in the adjacent split pane, if any. */
+  siblingSessionId?: string;
   renderHeader: (slots: HeaderSlots) => ReactNode;
   /** A search result asked to see one message in this conversation. */
   focus?: MessageFocus;
@@ -128,6 +133,8 @@ interface Props {
   /** Resolves the conversation a fork or handoff links to, for the line naming it. */
   findSession?: (id: string) => Session | undefined;
   onOpenSession?: (id: string, options?: { recordReturn?: boolean }) => void;
+  /** Opens a called Agent conversation (`agent_call`), splitting beside this pane when the canvas has room. */
+  onOpenCall?: (id: string) => void;
   /** An attempt was merged back; a removed worktree archives the project this conversation lives in. */
   onAttemptAdopted?: (result: { originProjectId: string; removedWorktree: boolean }) => void;
   onOpenAttemptGroup?: (group: AttemptGroup) => void;
@@ -136,18 +143,17 @@ interface Props {
   onViewChange?: (view: SessionView) => void;
 }
 
-const noCommands: SlashCommand[] = [];
 const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 
 /**
- * Hybrid native conversation: the real agent CLI runs in tmux, so every command, dialog and
+ * Hybrid native conversation: the real agent CLI runs in riffet-mux, so every command, dialog and
  * subagent behaves exactly as in a terminal, while the transcript is read back from the CLI's
  * chat store and rendered with the shared conversation timeline.
  */
 /** Same conversations in the same order, as far as a list of them re-renders. */
 const sameIds = (left: readonly Session[], right: readonly Session[]) => left.length === right.length && left.every((item, index) => item === right[index]);
 
-export function NativeSession({ session, initialRun, catalog, continuations, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, paneActive = true, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
+export function NativeSession({ session, initialRun, catalog, continuations, catalogProfiles, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, onOpenCall, paneActive = true, siblingSessionId, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
   const { t } = useLingui();
   const mobileViewport = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const recipientAlive = useRef(true);
@@ -179,7 +185,17 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const [inspectedMemberRun, setInspectedMemberRun] = useState<AssistantRunSummary>();
   const activeMemberRuns = memberRuns.some(runIsActive);
   const overview = useViewPrefs((state) => state.side === 'overview');
-  const { containerRef: sessionRef, columnRef: sessionColumnRef, layout } = useSessionLayout(!mobileViewport && overview);
+  const [subagentStack, setSubagentStack] = useState<SubagentTarget[]>([]);
+  useEffect(() => setSubagentStack([]), [session.id]);
+  const subagentOpen = subagentStack.length > 0;
+  // A subagent opens beside the conversation when the reader last chose that and the session has room
+  // for both; otherwise as a page over it. Width only picks the page for now, it never changes the choice.
+  const subagentSplitChosen = useUi((state) => state.subagentSplit);
+  const subagentWidth = useUi((state) => state.subagentWidth);
+  const { containerRef: sessionRef, columnRef: sessionColumnRef, layout, split: subagentSplit, splitFits } = useSessionLayout(!mobileViewport && overview, subagentOpen && subagentSplitChosen && !mobileViewport);
+  /** The subagent covers the conversation: everything of the conversation's own steps aside. */
+  const subagentPage = subagentOpen && !subagentSplit;
+  const subagentColumnRef = useRef<HTMLDivElement>(null);
   const [chosenView, setView] = useState<SessionView>(initialView ?? 'chat');
   const { readingColumnRef, dotsShift, dotsPlaced } = useViewDotsShift(chosenView, mobileViewport, sessionColumnRef);
   // A phone has no switcher to leave a plugin's view by, so there it is the transcript.
@@ -189,7 +205,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const offered = useSessionViews({ hasProject: Boolean(session.projectId), hasSession: true, projectSystem, capabilities: NO_CAPABILITIES });
   const hostView = chosenView === 'chat' || chosenView === 'terminal';
   const view = !hostView && (mobileViewport || !offered.some((entry) => entry.id === chosenView)) || !mobileViewport && prefs.hidden.includes(chosenView) ? 'chat' : chosenView;
-  const native = useSessionSync(session, { onSessionChanged, onError, notificationsEnabled, initialRun }, view === 'chat');
+  const native = useSessionSync(session, { onSessionChanged, onError, notificationsEnabled, initialRun, capabilities: backendCapabilities }, view === 'chat');
   const marks = useSessionMarks(session.id, native.history?.generation);
   const discuss = useCallback((source: DiscussionSource) => {
     setDiscussionRequest(undefined);
@@ -221,12 +237,15 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     transcriptScrollRef.current?.scrollByReader(deltaY, deltaMode) ?? false
   ), []);
   const [restoreDraft, setRestoreDraft] = useState<RestoreDraft>();
+  const consumeRestoreDraft = useCallback((consumed: RestoreDraft) => setRestoreDraft((current) => current === consumed ? undefined : current), []);
   const [quoted, setQuoted] = useState<{ text: string; nonce: number }>();
   const quote = useCallback((text: string) => setQuoted({ text, nonce: Date.now() }), []);
+  const consumeQuote = useCallback((consumed: { text: string; nonce: number }) => setQuoted((current) => current === consumed ? undefined : current), []);
   // A passage selected in a file preview of the side panel.
   useComposerQuotes(session.id, quote);
-  const [dialog, setDialog] = useState<NativeSessionDialog>();
+  const [dialog, setDialog] = useState<NativeSessionDialog | { name: QueryName; scope: string }>();
   const phase = native.status.phase;
+  const blockage = session.archivedAt ? undefined : native.control?.blockage;
   const connectionState = native.status.connection?.state;
   const connectionNotice = connectionNoticeState(connectionState, native.connected, native.statusKnown);
   const awaitingRequiredAction = phase === 'attention' && Boolean(native.status.requiredAction);
@@ -242,7 +261,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const backendLabel = labelOf(backendId);
   const interaction = native.status.interaction;
   const recognizedInteraction = Boolean(interaction && interaction.actions.length > 0);
-  const requiredAction = !session.archivedAt && !recognizedInteraction ? native.status.requiredAction : undefined;
+  const blockageOwnsTerminal = Boolean(blockage && (
+    blockage.reason === SESSION_BLOCKAGE_REASON.sendWaitingForTerminal
+    || blockage.actions.some((action) => action.kind === 'open-terminal')
+  ));
+  const requiredAction = !session.archivedAt && !recognizedInteraction
+    && !(blockageOwnsTerminal && native.status.requiredAction?.reason === 'terminal') ? native.status.requiredAction : undefined;
   const requiredActionLabel = requiredAction?.reason === 'setup' ? t`需要完成 ${backendLabel} 首次设置`
     : requiredAction?.reason === 'login' ? t`需要登录 ${backendLabel}`
     : requiredAction?.reason === 'trust' ? t`需要确认工作区信任`
@@ -254,26 +278,35 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const requiredSettings = knownRequiredAction?.target === 'settings' || knownRequiredAction?.target === 'provider';
   const providerFailureOwnedByAction = requiredSettings && native.connected && connectionState === 'failed';
   const requiredActionDiagnostic = providerFailureOwnedByAction ? native.status.connection?.message : undefined;
-  const nativeRunInProgress = native.runs.some((run) => Boolean(run.native) && (run.state === 'queued' || run.state === 'running'));
-  const { approval, mode, switchingConfig, switchingModel, configRelaunching, changeApproval, changeMode, handleSwitchingModel } = useNativeConfigSwitch({
-    session, fallbackApproval: native.status.approval ?? backendCapabilities?.permissions[0]?.id, nativeRunInProgress, sending: native.sending, interaction, phase, onSessionChanged, onError,
+  const nativeRunInProgress = native.runs.some((run) => runOccupying(run));
+  const effective = native.control ?? native.status;
+  const { approval, requestedApproval, mode, switchingConfig, switchingModel, configRelaunching, changeApproval, changeMode, handleSwitchingModel } = useNativeConfigSwitch({
+    session, reportedApproval: native.connected && (!effective.connection || effective.connection.state === 'connected') ? effective.approval : undefined, defaultApproval: backendCapabilities?.defaultPermission ?? backendCapabilities?.permissions[0]?.id, nativeRunInProgress, sending: native.sending, interaction, phase, onSessionChanged, onError,
   });
   const silentConfigBoot = (configRelaunching || switchingConfig || switchingModel)
     && !nativeRunInProgress
     && !native.sending
     && !interaction;
-  const unknownAttention = !silentConfigBoot && phase === 'attention' && !recognizedInteraction && !knownRequiredAction;
-  const profiles = backends.find((entry) => entry.backendId === backendId)?.profiles ?? [];
+  const unknownAttention = !blockage && !silentConfigBoot && phase === 'attention' && !recognizedInteraction && !knownRequiredAction;
+  const listedProfiles = backends.find((entry) => entry.backendId === backendId)?.profiles;
+  const profiles = catalogProfiles?.length && (Boolean(serverOfObject(session.id)) || !listedProfiles?.length)
+    ? catalogProfiles
+    : (listedProfiles ?? catalogProfiles ?? []);
   // A legacy conversation without a binding must not be labelled with a newly chosen default.
   const providerLabel = (session.backendProfileId
     ? profiles.find((profile) => profile.id === session.backendProfileId)
     : profiles.length === 1 ? profiles[0] : undefined)?.name;
-  const runtimeControl = native.status.runtimeControl;
-  const { runtimeActionPending, runRuntimeAction, restartingBackend, restartBackend, repairingNativeModel, reopen } = useNativeLifecycle({
+  const runtimeControl = blockage ? undefined : native.status.runtimeControl;
+  const { pendingRuntimeAction, runRuntimeAction, runBlockageAction, restartingBackend, restartBackend, repairingNativeModel, reopen } = useNativeLifecycle({
     session, connected: native.connected, runtimeControl, catalog, backendId, onReopen, onSessionChanged, onTerminalChanged, retryConnection: native.retryConnection, onError,
   });
-  const slash = useSlashCatalog(backendId, { sessionId: session.id });
-  const slashCommands: SlashCommand[] = slash.catalog?.items ?? backendCapabilities?.slashCommands ?? noCommands;
+  const serverId = serverOfObject(session.id);
+  const slash = useSlashCatalog(backendId, { sessionId: session.id, serverId, profileId: session.backendProfileId });
+  const queryScope = JSON.stringify([serverId, session.id, session.projectId, backendId, session.backendProfileId ?? session.nativeRuntime?.profileId, session.nativeSessionId]);
+  const query = typeof dialog === 'object' && dialog.scope === queryScope && paneActive ? dialog : undefined;
+  useEffect(() => {
+    if (typeof dialog === 'object' && !query) setDialog(undefined);
+  }, [dialog, query]);
   const supportsTerminal = backendCapabilities ? hasNativeTerminal(backendCapabilities) : Boolean(session.terminalId);
   const terminalLive = Boolean(terminal && terminal.state !== 'exited');
   // Terminal liveness controls terminal actions; durable sends resume the backend on the server.
@@ -299,6 +332,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const compacting = Boolean(native.status.activity?.compacting);
   const activeTurn = native.control?.activeTurn;
   const stoppingTurn = native.interrupting || activeTurn?.phase === 'stopping';
+  const stopStatusInDock = blockage?.operation === 'stop';
   // The page the reader is on should not sleep mid-turn. Same `working` the rest of this view
   // renders from, so a lock can never outlive the spinner it belongs to.
   useWakeLock(working);
@@ -316,24 +350,15 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const stores = useStores();
   const projectName = useLists((state) => state.projects.find((project) => project.id === session.projectId)?.name);
   const callerId = session.origin?.kind === 'call' ? session.origin.sessionId : undefined;
-  const returnAction = useSessionReturn({ session, paneActive, onOpenSession });
+  const returnAction = useSessionReturn({ session, paneActive, siblingSessionId, onOpenSession });
   const calledSessions = useLists((state) => state.sessions.filter((item) => item.origin?.kind === 'call' && item.origin.sessionId === session.id && !item.archivedAt), sameIds);
   const hasActiveCalls = useMemo(() => calledSessions.some(isActiveSession), [calledSessions]);
   const shareSession = useMemo<ShareSession>(() => ({
     title: session.title || t`未命名会话`, backendId, ...(projectName ? { projectName } : {}),
     turnBefore: (at) => {
-      let prompt: string | undefined;
-      let model = session.model;
-      if (at) for (const item of timelineRef.current) {
-        if (item.kind !== 'user') continue;
-        // A follow-up still on its way has no answer yet: it is not the question this one replied to,
-        // even though the store already stamped it with an earlier time.
-        if (item.run?.native && ['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain'].includes(item.run.native.delivery)) continue;
-        if (timelineItemTime(item) > at) break;
-        prompt = item.text;
-        model = item.run?.native?.resolvedConfig?.model ?? item.run?.native?.config.model ?? session.model;
-      }
-      const name = shareModelName(model, catalog);
+      const item = promptBefore(timelineRef.current, at);
+      const prompt = item?.text;
+      const name = shareModelName(item?.run?.native?.resolvedConfig?.model ?? item?.run?.native?.config.model ?? session.model, catalog);
       return { ...(prompt ? { prompt } : {}), ...(name ? { model: name } : {}) };
     },
   }), [session.title, session.model, backendId, projectName, catalog, t]);
@@ -351,15 +376,23 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const delegatedAgents = phase === 'idle' ? Math.max(runningSubagents, runningOf('agent')) : 0;
   const delegatedWorkflows = phase === 'idle' ? runningOf('workflow') : 0;
 
-  const [subagentStack, setSubagentStack] = useState<SubagentTarget[]>([]);
   const [outlineSlot, setOutlineSlot] = useState<HTMLDivElement | null>(null);
-  useEffect(() => setSubagentStack([]), [session.id]);
-  const subagentOpen = subagentStack.length > 0;
   // One overlay layer for the whole stack: each browser Back pops one level.
   useOverlayState({ open: subagentOpen, onOpenChange: (open) => { if (!open) setSubagentStack((stack) => stack.slice(0, -1)); } });
-  const renderer = useMemo<SubagentRenderer>(() => ({ open: (target) => setSubagentStack([target]) }), []);
-  /** The reader asked for the terminal: it opens over a subagent page as well. */
-  const openTerminal = useCallback(() => { setSubagentStack([]); openDrawer(); }, [openDrawer]);
+  const openSubagent = useCallback((target: SubagentTarget) => setSubagentStack([target]), []);
+  const currentSubagent = subagentSplit ? subagentStack[0]?.toolCallId : undefined;
+  const renderer = useMemo<SubagentRenderer>(() => ({ open: openSubagent, current: currentSubagent }), [openSubagent, currentSubagent]);
+  const archived = Boolean(session.archivedAt);
+  const held = Boolean(session.terminalHold);
+  const nativeModelCatalogUnavailable = Boolean(session.model) && (catalogLoading || Boolean(catalogError) || catalog.length === 0);
+  const terminalStarting = reopening || repairingNativeModel;
+  const reopenDisabled = archived || serverOffline || held || terminalStarting || nativeModelCatalogUnavailable;
+  /** The reader asked for the terminal: it opens over a subagent page as well; one beside the conversation stays. */
+  const openTerminal = useCallback(() => {
+    if (!subagentSplit) setSubagentStack([]);
+    if (!terminalLive && !reopenDisabled) void reopen();
+    openDrawer();
+  }, [openDrawer, subagentSplit, terminalLive, reopenDisabled, reopen]);
   const openNestedSubagent = useCallback((target: SubagentTarget) => setSubagentStack((stack) => (
     stack.at(-1)?.toolCallId === target.toolCallId ? stack : [...stack, target].slice(-8)
   )), []);
@@ -379,10 +412,43 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const resolveMention = useCallback((path: string) => resolveFileMention(path, conversationFiles(latestTimeline.current, root, touchedCache.current)), [root]);
   const fileAccess = useMemo(() => ({ projectId: session.projectId, open: onOpenPath, resolve: resolveMention }), [session.projectId, onOpenPath, resolveMention]);
 
-  const archived = Boolean(session.archivedAt);
-  const held = Boolean(session.terminalHold);
-  const runActionPending = useCallback((run: Run) => archived || native.sending || native.interrupting || (run.native?.delivery === 'queued' && native.hasUnknownSubmission) || native.runActionIds.has(run.id), [archived, native.sending, native.interrupting, native.hasUnknownSubmission, native.runActionIds]);
-  const acceptedRunPreparing = native.runs.some((run) => ['queued', 'running'].includes(run.state) && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(run.native?.delivery ?? ''));
+  const confirmContinueNativeRun = useCallback(async (run: Run) => {
+    const recovery = native.recoveries[run.id];
+    if (!recovery?.canContinue) return;
+    const count = recovery.queuedRunIds.length;
+    const label = count ? t`继续发送 ${count} 条消息` : t`继续对话`;
+    if (await confirmDialog({ title: label, description: t`上一条消息是否已执行仍无法确认`, confirmLabel: label })) await native.continueNativeRun(run);
+  }, [native.recoveries, native.continueNativeRun, t]);
+  const checkRunWithFeedback = useCallback(async (run: Run) => {
+    const result = await native.checkNativeRun(run);
+    if (result && !result.canContinue && holdsUnconfirmed(result.run)) {
+      const draftBlocked = blockage?.operation === 'release_input' && blockage.context?.cause === 'composer_draft';
+      toast.info(draftBlocked ? t`终端输入框仍有未发送内容` : working ? t`上一条消息仍在运行` : t`暂时无法继续，可查看终端或强制结束`);
+    }
+    return result;
+  }, [native.checkNativeRun, blockage, working, t]);
+  const checkBlockedRun = useCallback(async (runId: string) => {
+    const run = native.runs.find(candidate => candidate.id === runId);
+    if (run) await checkRunWithFeedback(run);
+  }, [native.runs, checkRunWithFeedback]);
+  const continueBlockedRun = useCallback((runId: string) => {
+    const run = native.runs.find(candidate => candidate.id === runId);
+    if (run) void confirmContinueNativeRun(run);
+  }, [native.runs, confirmContinueNativeRun]);
+  const blockageRunId = blockage?.target?.runId;
+  const { blockageNotice, noticeRunId, waitingForConfig, configOwnsTerminalNotice, configWaitRunId, revision: settingsRevision } = useSessionBlockage({
+    session, backendId, status: native.status, blockage, working, onRestart: restartBackend,
+    disabled: serverOffline || !native.connected || switchingConfig || switchingModel || restartingBackend,
+    pendingAction: pendingRuntimeAction, onAction: runBlockageAction, onLegacyAction: runRuntimeAction,
+    onCheck: backendCapabilities?.supportsRecovery ? checkBlockedRun : undefined,
+    checking: Boolean(blockageRunId && native.runActionIds.has(blockageRunId)),
+    recovery: blockageRunId ? native.recoveries[blockageRunId] : undefined,
+    onContinue: backendCapabilities?.supportsRecovery ? continueBlockedRun : undefined,
+    waitingOnTerminal: knownRequiredAction?.reason === 'terminal',
+    onOpenTerminal: supportsTerminal && terminalLive && !drawer ? openTerminal : undefined, terminalToken: terminal && `${terminal.id}:${terminal.epoch}`,
+  });
+  const runActionPending = useCallback((run: Run) => archived || native.sending || native.interrupting || (runStatusIn(run, 'queued') && native.hasUnknownSubmission) || native.runActionIds.has(run.id), [archived, native.sending, native.interrupting, native.hasUnknownSubmission, native.runActionIds]);
+  const acceptedRunPreparing = native.runs.some((run) => isInFlight(run));
   const starting = reopening || (!silentConfigBoot && phase === 'starting') || (!connectionNotice && phase === 'offline' && (session.state === 'starting' || acceptedRunPreparing));
   const [queueOverride, setQueueOverride] = useState('');
   const runningTargetKey = `${session.id}:${native.status.activeTurn?.turnId ?? ''}`;
@@ -394,11 +460,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     blocked: Boolean(interaction) || archived || starting || switchingConfig || switchingModel,
     uncertain: native.hasUncertainSubmission,
   });
-  const submitIntent = queueOverride === runningTargetKey ? 'queue' : preferredSubmitIntent;
+  const submitIntent = session.configPending || waitingForConfig || queueOverride === runningTargetKey ? 'queue' : preferredSubmitIntent;
   const steerUnavailable = submitIntent === 'steer' && (native.control
     ? !native.control.activeTurn?.canSteer || native.hasUncertainSubmission || Boolean(interaction)
     : !backendCapabilities?.supportsSteer || !native.status.activeTurn || native.hasUncertainSubmission || Boolean(interaction));
-  const nativeModelCatalogUnavailable = Boolean(session.model) && (catalogLoading || Boolean(catalogError) || catalog.length === 0);
   // Why the model/permission controls are unavailable, so the mobile sheet can answer a tap with a
   // reason instead of the dead button that also dropped the keyboard (see `pickerBlockReason`).
   // What is left that truly blocks a switch: an archived conversation and a request already in
@@ -411,19 +476,25 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     catalogUnavailable: catalogLoading || Boolean(catalogError) || catalog.length === 0,
     switching: false,
   });
-  const reopenDisabled = archived || serverOffline || held || reopening || repairingNativeModel || nativeModelCatalogUnavailable;
   const turnAction = useTurnAction({ sessionId: session.id, working, serverOffline, actionDisabledReason: serverAvailability.actionDisabledReason, onLaunched, onError });
 
-  const terminalPane = (className: string, actions?: ReactNode, leading?: ReactNode, floatingDots = false) => terminal
-    ? <Suspense fallback={<div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-fg-3"><Spinner /><Trans>正在加载终端…</Trans></div>}><TerminalView key={terminal.id} terminal={terminal} active showTitle={false} autoFocus={!mobileViewport} floatingDots={floatingDots} onChanged={onTerminalChanged} onError={onError} className={className} actions={actions} leading={leading} /></Suspense>
-    : null;
+  const terminalLoading = <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-fg-3"><Spinner /><Trans>正在加载终端…</Trans></div>;
+  const terminalPane = (className: string, actions?: ReactNode, leading?: ReactNode, floatingDots = false) => terminalStarting
+    ? terminalLoading
+    : terminal
+      ? <Suspense fallback={terminalLoading}><TerminalView key={terminal.id} terminal={terminal} active showTitle={false} autoFocus={!mobileViewport} floatingDots={floatingDots} onChanged={onTerminalChanged} onError={onError} className={className} actions={actions} leading={leading} /></Suspense>
+      : null;
 
   const { historyLoad, feedbackScope, banners, standingNotices, transientNotices, startupNotice, infoNotice } = useNativeSessionNotices({
     native, sessionError: session.error, sessionId: session.id, projectId: session.projectId, live, backendLabel, view, phase, connectionNotice, providerFailureOwnedByAction,
-    requiredActionDiagnostic, mobileViewport, archived, starting, sendingInitial, terminalBound, working, progressVisible, turnProgress,
+    requiredActionDiagnostic, terminalNoticeOwnedByBlockage: blockageOwnsTerminal, mobileViewport, archived, starting, sendingInitial, terminalBound, working, progressVisible, turnProgress,
   });
 
-  const changeView = useCallback((next: SessionView) => { setView(next); onViewChange?.(next); }, [onViewChange]);
+  const changeView = useCallback((next: SessionView) => {
+    setView(next);
+    onViewChange?.(next);
+    if (next === 'terminal' && supportsTerminal && !terminalLive && !reopenDisabled) void reopen();
+  }, [onViewChange, supportsTerminal, terminalLive, reopenDisabled, reopen]);
   // A message asked for by a search result or a plugin's view is read in the transcript.
   const askedFocus = useRef(focus);
   useEffect(() => {
@@ -433,7 +504,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   }, [focus, onViewChange]);
   const switchNativeView = () => {
     if (mobileViewport && live && view === 'chat') {
-      openDrawer();
+      openTerminal();
       return;
     }
     changeView(view === 'chat' ? 'terminal' : 'chat');
@@ -446,13 +517,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
    * subtrees sit the frames out; the transcript and the side column's output list are what move.
    */
   const paneAnswers = backendCapabilities?.interactionTransport === 'both';
-  const compactCommand = !archived && !held ? backendCapabilities?.compactCommand?.replace(/^\//, '').trim() || undefined : undefined;
   const latest = useRef({ switchNativeView });
   latest.current = { switchNativeView };
   const switchView = useCallback(() => latest.current.switchNativeView(), []);
-  const { handingBack, dockRuns, sendQueuedNowById, steerQueuedById, editQueued, removeQueued } = useQueuedRunControls({ native, queuedRuns, recipientAlive, onRestoreDraft: setRestoreDraft });
-  const { stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
-    native, submitIntent, steerUnavailable, slashCommands, backendId, paneAnswers, compactCommand, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
+  const { provider, stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
+    sessionId: session.id, native, submitIntent, steerUnavailable, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
     retryBlocked: archived || held || working || starting || Boolean(sendingInitial) || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, onError,
   });
@@ -471,62 +540,31 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     || working || compacting || Boolean(interaction)
     || !native.connected || Boolean(connectionState && connectionState !== 'connected')
     || native.sending || native.interrupting || native.hasUnknownSubmission;
-  const { sending, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer } = native;
-  const queuedPending = useCallback((runId: string) => archived || !native.connected || Boolean(!awaitingRequiredAction && connectionState && connectionState !== 'connected') || starting || sending || interrupting || hasUnknownSubmission || runActionIds.has(runId) || hasPendingQueuedSteer(runId) || handingBack?.run.id === runId,
-    [archived, native.connected, awaitingRequiredAction, connectionState, starting, sending, interrupting, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer, handingBack]);
-  const steerDisabled = !native.connected || Boolean(connectionState && connectionState !== 'connected') || switchingConfig || switchingModel
-    || (native.control ? !native.control.activeTurn?.canSteer || native.hasUncertainSubmission
-      : phase !== 'busy' || Boolean(interaction) || native.hasUncertainSubmission);
-  const inboxActions = useMemo(() => inboxActionsByRun(native.control, native.runs), [native.control, native.runs]);
-  const canSteerQueued = native.control
-    ? native.control.capabilities.canSteer && Boolean(native.control.activeTurn?.canSteer)
-    : Boolean(backendCapabilities?.supportsSteer && native.status.activeTurn);
-  const canSendQueuedNow = native.control
-    ? native.control.capabilities.canSendNow
-    : Boolean(backendCapabilities?.supportsTargetedStop);
-  const heldQueue = native.control ? native.control.held : native.status.queue?.held;
-  const queueUnconfirmed = heldQueue?.reason === 'unconfirmed';
-  const unconfirmedRunId = queueUnconfirmed ? heldQueue?.runId : undefined;
-  const revealUnconfirmed = useCallback(() => { if (unconfirmedRunId) transcriptScrollRef.current?.revealRun(unconfirmedRunId); }, [unconfirmedRunId]);
-  /** The queue card is on screen, closing included: the composer card keeps its seam until the card has gone. */
-  const [queueShown, setQueueShown] = useState(false);
-  const { followUpList, sendLater } = useFollowUpDock({
-    sessionId: session.id, archived, held, serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, findSession, recipientAlive, onRestoreDraft: setRestoreDraft, onError,
+  const { dock, queueShown, sendLater } = useNativeQueueDock({
+    session, native, queuedRuns, starting, switching: switchingConfig || switchingModel, goal, todoEntries, working, serverOffline,
+    sendDisabledReason: serverAvailability.sendDisabledReason, assistant, planInAside: layout.plan === 'aside', memberRuns, blockageNotice: held ? undefined : blockageNotice, waitingForConfig, configWaitRunId,
+    findSession, onOpenSession, onError, recipientAlive, onRestoreDraft: setRestoreDraft, transcriptScrollRef, backendCapabilities,
   });
-  const planDockEnabled = assistant || Boolean(session.agentMemberId);
-  const dock = useMemo(() => (
-    <ComposerDock
-      planInAside={layout.plan === 'aside'}
-      goal={goal}
-      todos={todoEntries}
-      runs={dockRuns}
-      running={working}
-      offline={serverOffline}
-      unconfirmed={queueUnconfirmed}
-      onRevealUnconfirmed={unconfirmedRunId ? revealUnconfirmed : undefined}
-      pending={queuedPending}
-      onSteerQueued={inboxActions || canSteerQueued ? steerQueuedById : undefined}
-      steerDisabled={steerDisabled}
-      steerUnlisted={inboxActions ? canSteerQueued : undefined}
-      onSendQueuedNow={inboxActions || canSendQueuedNow ? sendQueuedNowById : undefined}
-      sendUnlisted={inboxActions ? canSendQueuedNow : undefined}
-      inboxActions={inboxActions}
-      onEditQueued={editQueued}
-      onRemoveQueued={removeQueued}
-      onQueueShown={setQueueShown}
-      followUps={followUpList}
-      plans={(planDockEnabled || memberRuns.length > 0) ? (
-        <div className="flex flex-col gap-2 empty:hidden">
-          {memberRuns.length > 0 && <MemberRunReportsDock runs={memberRuns} onOpenSession={onOpenSession} />}
-          {planDockEnabled && <PlanDock sessionId={session.id} />}
-        </div>
-      ) : undefined}
-    />
-    ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, layout.plan, goal, todoEntries, dockRuns, working, serverOffline, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
   const remoteSession = Boolean(serverOfObject(session.id));
-  const { approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions } = useNativeComposerControls({
-    session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked,
-    catalog, continuations, profiles, providerLabel, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel: handleSwitchingModel, onRememberModel, onSessionChanged, onError,
+  const { modelFallback = native.status.modelFallback, modeFallback } = effective;
+  const fallbackActualLabel = modelFallback ? displayModelLabel(modelFallback.model, catalog) : undefined;
+  const fallbackOriginalLabel = modelFallback?.originalModel ? displayModelLabel(modelFallback.originalModel, catalog) : undefined;
+  const modelsWarning = fallbackActualLabel
+    ? (fallbackOriginalLabel ? t`已由 ${fallbackOriginalLabel} 降级为 ${fallbackActualLabel}` : t`当前已切换为 ${fallbackActualLabel}`)
+    : undefined;
+  const { pickerRequest, openPicker, changeModel, approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions } = useNativeComposerControls({
+    session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, requestedApproval, approvalWarning: approval === effective.approval ? effective.approvalWarning : undefined, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked,
+    catalog, continuations, profiles, providerLabel, modelFallback, modeFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel: handleSwitchingModel, onRememberModel, onSessionChanged, onError,
+  });
+  const selection = useMemo(() => parseSelection(launchSelection(catalog, backendSelection(backendId, catalog, session.model))), [backendId, catalog, session.model]);
+  const conversationCommands = useConversationCommands({
+    session, selection, capabilities: backendCapabilities, provider,
+    catalog, working, assistantMain, canFork: !assistant && !!onLaunched, discussionAllowed, paneActive, timeline: timelineRef,
+    openQuery: name => setDialog({ name, scope: queryScope }),
+    openTerminal: supportsTerminal && (terminalLive || !reopenDisabled) ? () => { changeView('chat'); openTerminal(); } : undefined,
+    openHandoff: !assistant && !session.handedOffTo && onLaunched ? () => setDialog('handoff') : undefined,
+    recipientAlive, openPicker, changeModel, changeMode, fork: note => turnAction('fork', undefined, note || undefined),
+    discuss: source => { changeView('chat'); discuss(source); }, openDiscussion, onSessionChanged, onError, send: native.send, submit, sendLater,
   });
   const openRequiredAction = knownRequiredAction?.target === 'terminal' && supportsTerminal && terminalLive && !drawer
     ? { label: t`打开终端`, run: openTerminal }
@@ -543,19 +581,27 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   // A phone switches views from its menu; a subagent's transcript has no views of its own.
   const viewIds = visibleViews(prefs, offered, (id) => id !== 'terminal' || supportsTerminal);
   const views = viewIds.flatMap((id) => offered.filter((entry) => entry.id === id));
-  const switcher = !mobileViewport && !subagentOpen && views.length > 1;
+  const switcher = !mobileViewport && !subagentPage && views.length > 1;
   const viewsKey = viewIds.join();
   useViewShortcuts(viewIds, changeView, switcher && paneActive);
   const header = useNativeSessionHeader({
     renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working,
     silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction: Boolean(knownRequiredAction), recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal,
-    approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, stop, switchView, setDialog,
-    view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
+    approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending: Boolean(pendingRuntimeAction), runRuntimeAction, switchView, setDialog,
+    view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen: subagentPage, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
     runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun: setInspectedMemberRun,
-    imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
+    imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
   });
+  const compression = !archived && !held && provider.compact ? { onCompact: compactContext, compacting, compactDisabled: compactDisabled || serverOffline } : undefined;
+  const submitDisabled = serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission;
+  const original = query && provider.commands.get(query.name);
   const dialogs = (
     <>
+      {query && <ConversationQueryDialog key={query.scope} name={query.name} session={session}
+        close={() => setDialog(current => current === query ? undefined : current)}
+        menu={conversationCommands.menu} slash={slash} usage={native.context} compression={compression}
+        runNative={!archived && !submitDisabled && original && original.kind !== 'skill' && !original.path
+          ? () => submit(`/${query.name}`, [], []) : undefined} />}
       {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
       <HandoffDialog open={dialog === 'handoff'} onOpenChange={(open) => setDialog(open ? 'handoff' : undefined)} session={session} backends={backends} working={working} onLaunched={(result) => onLaunched?.(result)} onError={onError} />
       <SaveAutomationDialog open={dialog === 'automation'} onOpenChange={(open) => setDialog(open ? 'automation' : undefined)} session={session} backends={backends} onError={onError} />
@@ -581,6 +627,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     </div>
   );
 
+  const canStopStartingRun = native.mayStopStartingRun && backendCapabilities?.supportsInterrupt !== false
+    && backendCapabilities?.supportsTargetedStop !== false;
+  const canStopLive = native.control
+    ? native.control.activeTurn?.canStop || backgroundCount > 0 && backendCapabilities?.supportsInterrupt
+    : backendCapabilities?.supportsInterrupt;
+
   /** What the chat view's composer and the one a session view draws in place both take: one draft, one way of sending. */
   const composerProps: ComposerProps = {
     feedback: steerUnavailable ? <>
@@ -593,9 +645,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     draftKey: session.id,
     enterBehavior: enterBehavior,
     mobileSettingsPrefix: approvalSummary,
-    mobileSettingsLabel: cleanLabel(catalog.find((item) => item.value === parseSelection(backendSelection(backendId, catalog, session.model)).model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
+    settingsDismissRevision: waitingForConfig ? settingsRevision ?? 0 : undefined,
+    mobileSettingsLabel: fallbackActualLabel ?? cleanLabel(catalog.find((item) => item.value === selection.model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
     disabled: archived,
-    submitDisabled: serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
+    submitDisabled,
     placeholder: archived ? t`会话已归档` : busy ? submitIntent === 'steer' ? t`补充当前任务…` : t`输入下一条消息…` : t`输入消息…`,
     pickersDisabled: pickersBlocked,
     ...(pickerBlocked ? { pickersBlockedReason: pickerBlocked } : {}),
@@ -604,9 +657,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     endPickers: modelPicker,
     modelsLoading: catalogLoading && !catalog.length,
     modelsError: catalogError || (!catalogLoading && !catalog.length ? t`没有可用模型` : ''),
+    ...(modelsWarning ? { modelsWarning } : {}),
     usage: native.context,
-    ...(compactCommand ? { onCompact: compactContext, compacting, compactDisabled } : {}),
-    commands: slashCommands,
+    ...compression,
+    commands: conversationCommands.menu,
+    allowUnknownCommand: conversationCommands.allowUnknown,
+    pickerRequest,
     inlineSkills: slash.catalog?.inlineSkills ?? backendCapabilities?.inlineSkills,
     onSlashMenuOpen: slash.refresh,
     fileMentions: !assistant && Boolean(root),
@@ -621,12 +677,14 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     onReferencesChange: onReferencesChange,
     running: working,
     backgroundCount: backgroundCount,
-    onStop: (native.control ? native.control.activeTurn?.canStop || (backgroundCount > 0 && Boolean(backendCapabilities?.supportsInterrupt)) : backendCapabilities?.supportsInterrupt) ? stop : undefined,
-    stopping: native.interrupting,
-    stopDisabled: archived || !live || (native.control ? !(native.control.activeTurn?.canStop || (backgroundCount > 0 && Boolean(backendCapabilities?.supportsInterrupt))) : !backendCapabilities?.supportsInterrupt) || starting || native.sending || native.interrupting,
+    // A stop that could not be confirmed has its way out in the notice; a second stop has nothing to act on.
+    onStop: blockage?.operation !== 'release_input' && (canStopStartingRun || canStopLive || native.interrupting || stopStatusInDock) ? stop : undefined,
+    stopWhileSubmitting: canStopStartingRun,
+    stopping: native.interrupting || stopStatusInDock, stopStatusInDock,
+    stopDisabled: archived || held || native.interrupting || (!canStopStartingRun && (!canStopLive || !live && !native.status.activeTurn)),
     submitIntent: submitIntent,
-    onSubmit: submit,
-    ...(sendLaterEnabled && !archived ? { onSendLater: sendLater } : {}),
+    onSubmit: conversationCommands.submit,
+    ...(sendLaterEnabled && !archived ? { onSendLater: conversationCommands.sendLater } : {}),
     onError: onError,
   };
 
@@ -663,8 +721,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       <div ref={sessionRef} className="@container relative flex min-h-0 flex-1">
       {/* Clipped sideways only: a column sliding after a step (`useSessionLayout`) stays off the aside,
           while menus opening above the composer still reach out. */}
-      <div ref={readingColumnRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip">
-      <div className={cn('pointer-events-none absolute inset-x-0 top-2 z-20', (subagentOpen || composerFullscreen) && 'hidden')}>
+      <div ref={readingColumnRef} className={cn('relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip', subagentPage && 'hidden')}>
+      <div className={cn('pointer-events-none absolute inset-x-0 top-2 z-20', composerFullscreen && 'hidden')}>
         <ContentColumn outside><FeedbackNotices scope={feedbackScope} messages={transientNotices} floating /></ContentColumn>
       </div>
       <ActivityContext.Provider value={activityControls}>
@@ -672,7 +730,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       <FileAccessContext.Provider value={fileAccess}>
       <SubagentContext.Provider value={renderer}>
       <SubagentStoreContext.Provider value={native.subagents}>
-      <AgentCallsProvider sessionId={session.id} projectId={session.projectId} onOpenSession={onOpenSession}>
+      <AgentCallsProvider sessionId={session.id} projectId={session.projectId} activeCallId={siblingSessionId} onOpenSession={onOpenCall ?? onOpenSession}>
       <NativeJobStoreContext.Provider value={native.jobs}>
         {/*
           Hidden rather than unmounted while a subagent page is open, so returning keeps the place.
@@ -682,11 +740,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           transcript the wheel deltas its own draft cannot spend through the session's explicit
           scroll handle, so the transcript coordinates reader intent and position together.
         */}
-        {session.origin?.kind === 'attempt' && !subagentOpen && (
+        {session.origin?.kind === 'attempt' && (
           <AttemptStrip session={session} findSession={findSession} onOpenSession={onOpenSession} onAdopted={onAttemptAdopted} onOpenGroup={onOpenAttemptGroup} onError={onError} />
         )}
         <div
-          className={cn('flex min-h-0 flex-1 flex-col', subagentOpen && 'hidden')}
+          className="flex min-h-0 flex-1 flex-col"
           inert={composerFullscreen || undefined}
           aria-hidden={composerFullscreen || undefined}
         >
@@ -708,7 +766,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           resetVersion={native.resetVersion}
           turns={visibleTurns}
           turnsVersion={native.turnsVersion}
-          outlineTarget={layout.nav === 'outline' && !subagentOpen ? outlineSlot : null}
+          outlineTarget={layout.nav === 'outline' && !subagentPage ? outlineSlot : null}
           loaded={native.loaded}
           catchingUp={native.catchingUp}
           historyLoad={historyLoad}
@@ -732,17 +790,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           onFind={native.findInLane}
           onLoadPlace={native.loadPlace}
           onExpandRow={native.expandRow}
-          onOpenTerminal={supportsTerminal && terminalLive && !drawer && !archived ? openTerminal : undefined}
+          onOpenTerminal={!blockage && supportsTerminal && terminalLive && !drawer && !archived ? openTerminal : undefined}
           onRetryNativeRun={run => native.retryNativeRun(run, assistantMain ? workbenchAppearanceConnection : undefined)}
-          onCheckNativeRun={backendCapabilities?.supportsRecovery ? native.checkNativeRun : undefined}
+          onCheckNativeRun={backendCapabilities?.supportsRecovery ? checkRunWithFeedback : undefined}
           nativeRecoveries={native.recoveries}
-          onContinueNativeRun={async run => {
-            const recovery = native.recoveries[run.id];
-            if (!recovery?.canContinue) return;
-            const count = recovery.queuedRunIds.length;
-            const label = count ? t`继续发送 ${count} 条消息` : t`继续对话`;
-            if (await confirmDialog({ title: label, description: t`上一条消息是否已执行仍无法确认`, confirmLabel: label })) await native.continueNativeRun(run);
-          }}
+          onContinueNativeRun={confirmContinueNativeRun}
           onCancelNativeRun={native.cancelNativeRun}
           turnStatusByTurn={native.turnStatusByTurn}
           onRestoreNativeRun={async (run) => {
@@ -759,8 +811,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           onQuote={archived || held ? undefined : quote}
           lead={lineage}
           runActionPending={runActionPending}
+          noticeRunId={held ? undefined : noticeRunId}
           focus={discussionFocus ?? focus}
-          progress={stoppingTurn || showWorking
+          progress={!stopStatusInDock && blockage?.operation !== 'release_input' && (stoppingTurn || showWorking)
             ? <WorkingIndicator
                 startedAt={stoppingTurn || sendingTurn ? undefined : workingSince}
                 outputRate={stoppingTurn || sendingTurn || !workingInTimeline ? undefined : native.status.outputRate}
@@ -793,7 +846,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
                 connected={native.connected && !serverOffline}
                 onRespond={respondInteraction}
                 onSync={native.syncInteraction}
-                onOpenTerminal={supportsTerminal ? openDrawer : undefined}
+                onOpenTerminal={supportsTerminal && (terminalLive || !reopenDisabled) ? openTerminal : undefined}
               />
             </div>
           )}
@@ -807,21 +860,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         </ShareSessionContext.Provider>
         </SessionMarksContext.Provider>
         </div>
-      {subagentOpen && (
-        <SubagentSession
-          stack={subagentStack}
-          onBack={() => setSubagentStack((stack) => stack.slice(0, -1))}
-          onClose={() => setSubagentStack([])}
-          onOpen={openNestedSubagent}
-          findEvent={findSubagentEvent}
-          sessionId={session.id}
-          sessionTitle={session.title}
-          pendingConfirmation={Boolean(interaction)}
-          root={root}
-          onOpenPath={onOpenPath}
-          onRevealPath={onRevealPath}
-        />
-      )}
       </NativeJobStoreContext.Provider>
       </AgentCallsProvider>
       </SubagentStoreContext.Provider>
@@ -832,17 +870,17 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
       {/* Opened by the reader or by an agent waiting on the terminal; either way it grows in, and its
           bottom gap travels with it so the composer below never moves on its own. */}
       {!mobileViewport && (
-        <Collapse open={drawer && terminalLive} className={cn('shrink-0', subagentOpen && 'hidden')}>
+        <Collapse open={drawer && (terminalLive || terminalStarting)} className="shrink-0">
           <ContentColumn outside className="flex h-[min(50dvh,720px)] flex-col pb-2">
-            {terminalPane('min-h-0 flex-1 overflow-hidden rounded-xl border border-line', (
-              <Tip label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })}><Button size="icon-xs" variant="quiet" aria-label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })} onClick={closeDrawer}><IconMessagesSquare /></Button></Tip>
+            {terminalPane('min-h-0 flex-1 overflow-hidden rounded-card border border-line', (
+              <Tip label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })}><Button size="icon-xs" variant="quiet" aria-label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })} onClick={closeDrawer}><IconChevronDown /></Button></Tip>
             ))}
           </ContentColumn>
         </Collapse>
       )}
 
       {mobileViewport && (
-        <Dialog open={drawer && terminalLive && !subagentOpen} onOpenChange={(open) => { if (!open) closeDrawer(); }}>
+        <Dialog open={drawer && (terminalLive || terminalStarting) && !subagentPage} onOpenChange={(open) => { if (!open) closeDrawer(); }}>
           <DialogContent mobileFullscreen hideClose aria-describedby={undefined} className="p-0">
             <DialogTitle className="sr-only"><Trans>{backendLabel} 终端</Trans></DialogTitle>
             {terminalPane('min-h-0 flex-1 overflow-hidden', (
@@ -852,9 +890,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         </Dialog>
       )}
 
-      <ContentColumn outside className={cn('relative flex flex-col gap-2 pb-3 md:pb-5', dots && !composerFullscreen && 'md:pb-1', subagentOpen && 'hidden')}>
+      <ContentColumn outside className={cn('relative flex flex-col gap-2 pb-3 md:pb-5', dots && !composerFullscreen && 'md:pb-1')}>
         <FeedbackNotice scope={feedbackScope} tone="warning"
-          message={knownRequiredAction && requiredActionLabel}
+          message={!configOwnsTerminalNotice && knownRequiredAction && requiredActionLabel}
           renderMessage={message => <>
             {requiredActionDiagnostic ? <FailureDetails text={message.text} detail={requiredActionDiagnostic} /> : message.text}
             {requiredActionDetail && <div>{requiredActionDetail}</div>}
@@ -875,25 +913,97 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         <div className={held ? 'hidden' : 'contents'} inert={held}>
           <Composer
             {...composerProps}
-            autoFocus={!discussionOpen && !held}
             fullscreen={composerFullscreen && !held}
             onFullscreenChange={setComposerFullscreen}
             onTranscriptWheel={forwardTranscriptWheel}
             dock={dock}
             dockAttached={queueShown}
             restoreDraft={restoreDraft}
+            onRestoreDraftConsumed={consumeRestoreDraft}
             quote={quoted}
+            onQuoteConsumed={consumeQuote}
           />
         </div>
-        {held && <TerminalHoldBar session={session} />}
+        {held && (blockageNotice ?? <TerminalHoldBar session={session} />)}
 
         {/* In the column's bottom padding, so the composer, its menus and its popovers keep their room. */}
       </ContentColumn>
       </ActivityContext.Provider>
       </div>
+      {/*
+        One place in the tree for both presentations, so switching between them (by the reader, or by
+        the session growing too narrow for the column) keeps the transcript where the reader was. As a
+        page it takes the conversation's place; as a column it takes the aside's.
+      */}
+      {subagentOpen && (
+        <div
+          ref={subagentColumnRef}
+          className={cn('relative flex min-h-0 min-w-0 flex-col', subagentSplit ? '@container shrink-0 edge-l' : 'flex-1')}
+          style={subagentSplit ? { width: `min(var(--subagent-w), calc(100% - ${SESSION_SPLIT_READING_MIN}px))` } : undefined}
+        >
+          {subagentSplit && (
+            <ResizeHandle
+              axis="x"
+              grow={-1}
+              value={subagentWidth}
+              min={SUBAGENT_MIN}
+              // Wider than this and the conversation beside it would drop below its own minimum.
+              max={() => Math.min(SUBAGENT_MAX, (subagentColumnRef.current?.parentElement?.clientWidth ?? 0) - SESSION_SPLIT_READING_MIN)}
+              label={t`调整子 Agent 宽度`}
+              onPreview={(width) => paintPaneWidth('subagent', width)}
+              onChange={(width) => stores.ui.set({ subagentWidth: width })}
+              onReset={() => stores.ui.set({ subagentWidth: SUBAGENT_DEFAULT })}
+              className="absolute inset-y-0 -left-1.5 w-3"
+            />
+          )}
+          <ActivityContext.Provider value={activityControls}>
+          <ImageSourceContext.Provider value={imageSource}>
+          <FileAccessContext.Provider value={fileAccess}>
+          <SubagentContext.Provider value={renderer}>
+          <SubagentStoreContext.Provider value={native.subagents}>
+          <AgentCallsProvider sessionId={session.id} projectId={session.projectId} activeCallId={siblingSessionId} onOpenSession={onOpenCall ?? onOpenSession}>
+          <NativeJobStoreContext.Provider value={native.jobs}>
+          {/* The answer menu a subagent's transcript offers is the conversation's, less what cannot reach a
+              subagent's message: no 收藏 (it opens its message in the conversation), and no Run to fork or rewind. */}
+          <ShareSessionContext.Provider value={shareSession}>
+          <MessageCommandsContext.Provider value={messageCommands}>
+            <SubagentSession
+              stack={subagentStack}
+              presentation={subagentSplit ? 'split' : 'page'}
+              aside={subagentPage && layout.aside === 'column'}
+              projectId={session.projectId}
+              outputs={!assistant}
+              onOpenOutputDiff={onOpenOutputDiff}
+              onPresentationChange={subagentSplit ? () => stores.ui.set({ subagentSplit: false })
+                : splitFits && !mobileViewport ? () => stores.ui.set({ subagentSplit: true }) : undefined}
+              onBack={() => setSubagentStack((stack) => stack.slice(0, -1))}
+              onClose={() => setSubagentStack([])}
+              onOpen={openNestedSubagent}
+              onSwitch={openSubagent}
+              briefs={subagentBriefs}
+              findEvent={findSubagentEvent}
+              sessionId={session.id}
+              sessionTitle={session.title}
+              pendingConfirmation={subagentPage && Boolean(interaction)}
+              root={root}
+              onOpenPath={onOpenPath}
+              onRevealPath={onRevealPath}
+            />
+          </MessageCommandsContext.Provider>
+          </ShareSessionContext.Provider>
+          </NativeJobStoreContext.Provider>
+          </AgentCallsProvider>
+          </SubagentStoreContext.Provider>
+          </SubagentContext.Provider>
+          </FileAccessContext.Provider>
+          </ImageSourceContext.Provider>
+          </ActivityContext.Provider>
+        </div>
+      )}
       {/* The column follows the session's width alone: what the conversation holds, or a subagent
-          page covering it, never adds or removes it. */}
-      {layout.aside === 'column' && (
+          page covering it, never adds or removes it; a subagent beside the conversation takes its place, and a
+          subagent page brings its own, with the same rules and that subagent's contents. */}
+      {layout.aside === 'column' && !subagentPage && (
         <SubagentContext.Provider value={renderer}>
           <ActivityContext.Provider value={activityControls}>
           <SessionAside
@@ -908,8 +1018,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
             reportedBackground={native.status.activity?.background ?? 0}
             subagentBriefs={subagentBriefs}
             calledSessions={calledSessions}
+            activeCallId={siblingSessionId}
             memberRuns={memberRuns}
             onOpenSession={onOpenSession}
+            onOpenCall={onOpenCall}
             onInspectRun={setInspectedMemberRun}
             syncOutputs={native.outputs}
             timeline={visibleTimeline}

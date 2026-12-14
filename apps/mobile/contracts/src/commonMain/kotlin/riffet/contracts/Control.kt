@@ -1,6 +1,7 @@
 package riffet.contracts
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * The session control view (`packages/contracts/src/control.ts`, docs/DISPATCH-ARCHITECTURE.md §3.2).
@@ -25,9 +26,12 @@ data class InboxEntry(
     val createdAt: String,
     val updatedAt: String,
     val error: String? = null,
+    val errorRef: TextRef? = null,
     val diagnostic: NativeRunDiagnostic? = null,
     /** Actions the server allows. A client does not invent a second set. */
     val actions: List<String>,
+    /** The same standing the run of this entry carries. */
+    val standing: RunStanding,
 )
 
 @Serializable
@@ -64,6 +68,43 @@ data class SessionControlCapabilities(
 )
 
 @Serializable
+data class NativeStopState(
+    val requestId: String,
+    val state: String,
+    val commandId: String? = null,
+    val runId: String? = null,
+    val turnId: String? = null,
+    val replacementRunId: String? = null,
+)
+
+@Serializable
+data class TerminalBinding(val terminalId: String, val terminalEpoch: Long)
+
+/** Open codes and defaults keep newer snapshots readable by every native client. */
+@Serializable
+data class SessionBlockage(
+    val id: String = "",
+    val operation: String = "",
+    val reason: String = "",
+    val since: String = "",
+    val deadline: String? = null,
+    val target: SessionBlockageTarget? = null,
+    val context: Map<String, JsonPrimitive> = emptyMap(),
+    val actions: List<SessionBlockageAction> = emptyList(),
+)
+
+@Serializable
+data class SessionBlockageTarget(
+    val runId: String? = null,
+    val stopRequestId: String? = null,
+    val configRevision: String? = null,
+    val nativeTurnId: String? = null,
+)
+
+@Serializable
+data class SessionBlockageAction(val kind: String = "", val token: String = "")
+
+@Serializable
 data class SessionControlSnapshot(
     /** Monotonic per stream. A client drops a frame whose revision went backwards. A hello starts it over. */
     val revision: Long,
@@ -86,9 +127,15 @@ data class SessionControlSnapshot(
     /** `info`, `warning`, or `error`. */
     val noticeLevel: String? = null,
     val model: String? = null,
+    val modelFallback: NativeModelFallback? = null,
     val permission: String? = null,
     val approval: String? = null,
     val profilePending: Boolean? = null,
     val transcript: String? = null,
     val requiredAction: NativeRequiredAction? = null,
+    val terminalBinding: TerminalBinding? = null,
+    val stops: List<NativeStopState>? = null,
+    val blockage: SessionBlockage? = null,
+    val modeFallback: NativeModeFallback? = null,
+    val approvalWarning: Map<String, String>? = null,
 )

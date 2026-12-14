@@ -93,7 +93,7 @@ internal fun MemberEditPage(
     onBack: () -> Unit,
     onCreated: (AgentMember) -> Unit,
 ) {
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow pushed modal edit page
     val scope = rememberCoroutineScope()
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
@@ -120,7 +120,8 @@ internal fun MemberEditPage(
     // The catalog is read against the project the member would start in.
     val config = rememberMemberConfig(api, "new-member")
     val catalogProject = if (scopeKind == "project") project?.id else assistantProject(list.projects)?.id
-    val settings = remember(list.settings, config.backends) { assistantSettings(list.settings, config.backends) }
+    val defaultMember = list.teamMembers?.firstOrNull { it.isDefault }
+    val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
     LaunchedEffect(config, catalogProject, settings, list.backendRevision) {
         catalogProject?.let { config.sync(it, settings, list.backendRevision) }
     }
@@ -140,7 +141,7 @@ internal fun MemberEditPage(
                         scope = AgentMemberScope(scopeKind, projectIds = if (scopeKind == "project") listOfNotNull(project?.id) else null),
                         sessionMode = mode,
                         target = AgentMemberTarget(
-                            backendId = AgentIds.wire(config.backendId),
+                            backendId = config.agent,
                             profileId = config.profileId,
                             model = config.model.takeIf { it.isNotBlank() },
                         ),
@@ -223,7 +224,7 @@ internal fun MemberEditPage(
             GroupRow(
                 title = stringResource(Res.string.team_agent_model),
                 subtitle = homeConfigSummary(config),
-                trailing = { AgentMark(config.backendId.name.lowercase(), size = metrics.iconSize, tint = colors.agentMarkTint(config.backendId.name.lowercase())?.takeIf { it.isSpecified } ?: colors.fg2) },
+                trailing = { riffet.ui.agents.AgentGlyph(config.agent, size = metrics.iconSize) },
                 chevron = true,
                 enabled = !busy && catalogProject != null,
                 onClick = { modelSheet = true },

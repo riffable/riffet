@@ -134,9 +134,7 @@ struct AutomationEditorSheet: View {
     private var whenDetail: some View {
         switch when {
         case .once:
-            DatePicker("", selection: $at, displayedComponents: [.date, .hourAndMinute])
-                .labelsHidden()
-                .datePickerStyle(.compact)
+            RiffetDateField(selection: $at, components: [.date, .hourAndMinute])
         case .cron:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: Space.xs, alignment: .leading)], alignment: .leading, spacing: Space.xs) {
                 ForEach(CronPreset.all) { item in
@@ -181,7 +179,7 @@ struct AutomationEditorSheet: View {
             Spacer(minLength: 0)
             Toggle(title, isOn: isOn)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.riffetSwitch)
                 .controlSize(.small)
         }
     }
@@ -285,41 +283,22 @@ private struct EditorSheet<Content: View>: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.riffet(size: S(15), weight: .semibold)).foregroundStyle(palette.fg)
-                Text(subtitle).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-            }
-            .padding(.horizontal, Space.xl)
-            .padding(.top, Space.xl)
-            .padding(.bottom, Space.md)
-            ScrollView {
+        SheetScaffold(
+            Text(verbatim: title),
+            detail: subtitle.isEmpty ? nil : Text(verbatim: subtitle),
+            primary: SheetAction("保存", isEnabled: canSave, perform: save),
+            busy: busy,
+            content: {
                 VStack(alignment: .leading, spacing: Space.lg) { content }
-                    .padding(.horizontal, Space.xl)
-                    .padding(.vertical, Space.xs)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .disabled(busy)
-            HStack(spacing: Space.sm) {
+                    .disabled(busy)
+            },
+            leading: {
                 if let error {
                     Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(2).textSelection(.enabled)
                 }
-                Spacer(minLength: Space.md)
                 if busy { Spinner(size: .small) }
-                Button("取消") { dismiss() }
-                    .buttonStyle(SolidButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(busy)
-                Button("保存", action: save)
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(busy || !canSave)
             }
-            .padding(Space.xl)
-        }
-        .frame(width: 500)
-        .frame(maxHeight: 640)
-        .background(palette.bg)
+        )
     }
 }
 
@@ -351,22 +330,17 @@ struct PromptEditor: View {
 
     var body: some View {
         TextEditor(text: $text)
-            .font(.riffet(size: S(12.5)))
-            .scrollContentBackground(.hidden)
-            .padding(.horizontal, Space.sm)
-            .padding(.vertical, Space.xs + 2)
-            .frame(minHeight: minHeight, maxHeight: 240)
-            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .riffetEditor(minHeight: minHeight)
+            .frame(maxHeight: 240)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(placeholder)
-                        .font(.riffet(size: S(12.5)))
+                        .font(RiffetFont.body)
                         .foregroundStyle(palette.fg4)
-                        .padding(.horizontal, Space.sm + 5)
-                        .padding(.vertical, Space.xs + 2 + 1)
+                        .padding(.horizontal, Space.md)
+                        .padding(.vertical, Space.sm)
                         .allowsHitTesting(false)
                 }
             }
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
     }
 }

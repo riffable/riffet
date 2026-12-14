@@ -94,14 +94,14 @@ struct PushKeyBlock: View {
                     .disabled(store.busy)
             }
         }
-        .confirmationDialog("移除推送密钥？", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("移除", role: .destructive) {
+        .confirmSheet(
+            "移除推送密钥？",
+            isPresented: $confirmRemove,
+            message: Text("iPhone 在后台将不再收到通知"),
+            action: SheetAction("移除", kind: .danger) {
                 Task { await perform { try await $0.removePushKey() } }
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("iPhone 在后台将不再收到通知")
-        }
+        )
     }
 
     private var form: some View {

@@ -9,6 +9,7 @@ on:
       - 'package.json' # Android reads the application version during Gradle configuration.
       - 'scripts/gen-contracts.ts'
       - 'scripts/gen-timeline-fixtures.ts'
+      - 'scripts/check-android-profiles.mjs'
       # Swift sources and resources shared by the iPhone and Mac targets.
       - 'apps/macos/Riffet/Bridge/**'
       - 'apps/macos/Riffet/Features/Transcript/**'
@@ -40,10 +41,12 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Android debug APK
+      - name: Android unit tests, debug and benchmark APKs
         if: runner.os == 'Linux'
         working-directory: apps/mobile
-        run: ./gradlew --no-daemon :androidApp:assembleDebug
+        run: |
+          ./gradlew --no-daemon :shared:jvmTest :androidApp:testDebugUnitTest :androidApp:assembleDebug :androidApp:assembleBenchmark
+          node ../../scripts/check-android-profiles.mjs --verify-build
       - name: Install XcodeGen
         if: runner.os == 'macOS'
         run: brew install xcodegen

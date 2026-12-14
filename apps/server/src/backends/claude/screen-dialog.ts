@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { NativeInteraction, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import type { CellGrid } from '@riffet/plugin-api/kit';
 import { claudeBackgroundScreen, claudeComposerBounds } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 
@@ -271,8 +272,8 @@ function hasQuestionPreviewLayout(tail: string[]): boolean {
 }
 
 /** Foreground panels that own input but whose keyboard actions Riffet cannot reproduce safely. */
-export function claudeTerminalBlocker(screen: string): 'question' | 'modal' | undefined {
-  if (claudeBackgroundScreen(screen)) return undefined;
+export function claudeTerminalBlocker(screen: string, grid?: CellGrid): 'question' | 'modal' | undefined {
+  if (claudeBackgroundScreen(grid ?? screen)) return undefined;
   const lines = screen.trimEnd().split(/\r?\n/).slice(-MAX_BODY_LINES);
   // The key hints must be the last content, taking precedence over an older composer above them.
   // A narrow pane can wrap a longer footer (e.g. with `n to add notes`) across up to 4 lines.

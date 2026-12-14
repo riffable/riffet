@@ -88,11 +88,12 @@ private class AndroidServerDiscovery(private val context: Context) : ServerDisco
 
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                 if (!active.get()) return
-                val rawHost = hostOf(serviceInfo) ?: return
+                val hosts = hostsOf(serviceInfo).map(::hostForUrl)
+                val host = hosts.firstOrNull() ?: return
                 val port = serviceInfo.port
                 if (port !in 1..65535) return
-                val name = serviceInfo.serviceName?.takeIf { it.isNotBlank() } ?: rawHost
-                onResolved(DiscoveredServer(name = name, host = hostForUrl(rawHost), port = port))
+                val name = serviceInfo.serviceName?.takeIf { it.isNotBlank() } ?: host
+                onResolved(DiscoveredServer(name = name, host = host, port = port, hosts = hosts))
             }
         }
         @Suppress("DEPRECATION")
@@ -103,10 +104,10 @@ private class AndroidServerDiscovery(private val context: Context) : ServerDisco
      * `getHost()` is the only accessor present on API 26–33; on API 34+ it is deprecated and the
      * address list is authoritative, so that path lives behind an API-level guard in [Api34Nsd].
      */
-    private fun hostOf(info: NsdServiceInfo): String? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return Api34Nsd.hostAddress(info)
+    private fun hostsOf(info: NsdServiceInfo): List<String> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return Api34Nsd.hostAddresses(info)
         @Suppress("DEPRECATION")
-        return info.host?.hostAddress
+        return listOfNotNull(info.host?.hostAddress)
     }
 }
 
@@ -119,10 +120,12 @@ private fun hostForUrl(raw: String): String =
 
 @TargetApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 private object Api34Nsd {
-    fun hostAddress(info: NsdServiceInfo): String? =
-        info.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
-            ?: info.hostAddresses.firstOrNull { !it.isLinkLocalAddress }?.hostAddress
-            ?: info.hostAddresses.firstOrNull()?.hostAddress
+    /** IPv4 first, then routable IPv6; a link-local address only when there is nothing else. */
+    fun hostAddresses(info: NsdServiceInfo): List<String> {
+        val all = info.hostAddresses
+        val preferred = all.filter { it is Inet4Address } + all.filter { it !is Inet4Address && !it.isLinkLocalAddress }
+        return preferred.ifEmpty { all }.mapNotNull { it.hostAddress }.distinct()
+    }
 }
 
 actual fun createServerDiscovery(): ServerDiscovery = AndroidServerDiscovery(RiffetAndroid.requireContext())

@@ -1,15 +1,16 @@
 import { catalogEntry } from '../../../../packages/contracts/src/index.js';
 import { createHash } from 'node:crypto';
 import type {
-  GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
+  GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
   NativeBackendProfileSettings, NativeBackendProfilesResponse, NativeModelApiProtocol, NativeModelSource, NativeProfileContinuation, NativeSlashCatalog, NativeSlashItem, Project, Session,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { TerminalLaunchEnv } from '../terminal/service.js';
-import { sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
+import { invalidateMuxProbe, probeMux } from '../terminal/mux-bin.js';
+import { fixedProtocolMessage, type NativeProfileSettingsRules, sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
 import { piProviderModels } from './pi/provider.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
-import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, prepareSource, savedModelSourceOf, sourceCatalog, sourceUsage } from './shared/model-source.js';
+import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, modelSourceSupportsProtocols, prepareSource, resolveSource, sourceCatalog, sourceUsage, usageRoute } from './shared/model-source.js';
 import { modelFamily, parseNativeModelSelection } from './shared/model-selection.js';
 import { NativeBackendRegistry, isNativeBackendId } from './registry.js';
 import { FreshCache } from './shared/fresh-cache.js';
@@ -43,14 +44,18 @@ function withDeadline<T>(work: Promise<T>, ms: number, message: string): Promise
 }
 
 /**
- * One entry per name. A discovered entry replaces a static built-in of the same name, since the
- * provider describes its own command better; among discovered entries the first wins, which is
- * the provider's own precedence order.
+ * One entry per name, in discovery order after the remaining built-ins. A discovered command
+ * can refine its built-in's description without losing its behavior. A skill replaces it outright.
  */
 export function mergeSlashItems(builtins: NativeSlashItem[], discovered: NativeSlashItem[]): NativeSlashItem[] {
   const byName = new Map<string, NativeSlashItem>();
   for (const item of discovered) if (item.name && !byName.has(item.name)) byName.set(item.name, item);
-  const result = builtins.filter(item => !byName.has(item.name));
+  const result: NativeSlashItem[] = [];
+  for (const builtin of builtins) {
+    const item = byName.get(builtin.name);
+    if (!item) result.push(builtin);
+    else if (item.kind === 'command') byName.set(item.name, { ...builtin, ...item });
+  }
   return [...result, ...byName.values()];
 }
 
@@ -154,12 +159,9 @@ export interface BackendCatalogOptions {
   };
 }
 
-function defaultProfileFields(backendId: NativeBackendId): NativeBackendProfileFields | undefined {
-  if (backendId === 'chat') return undefined;
-  if (backendId === 'claude') return { executablePlaceholder: 'claude', configDir: true, disableAutoUpdate: true };
-  if (backendId === 'dsh') return { executablePlaceholder: 'dsh', configDir: true, sourceDir: 'source' };
-  if (backendId === 'droid') return { executablePlaceholder: 'droid', configDir: false };
-  return { executablePlaceholder: backendId, configDir: true };
+/** What a backend that declares no `profileFields` gets: a CLI with its own executable and configuration directory. A backend with no interaction transport has no CLI. */
+function defaultProfileFields(backendId: NativeBackendId, transport: NativeBackendCapabilities['interactionTransport']): NativeBackendProfileFields | undefined {
+  return transport === 'none' ? undefined : { executablePlaceholder: backendId, configDir: true };
 }
 
 /** Which backends, profiles and models exist and what they can do, independent of any conversation. */
@@ -187,6 +189,7 @@ export class BackendCatalog {
     this.modelListings.clear();
     this.usageReads.clear();
     this.availability.clear();
+    invalidateMuxProbe();
     for (const driver of this.registry.list()) driver.invalidateModels?.();
   }
 
@@ -241,6 +244,24 @@ export class BackendCatalog {
   /** Stops the unused process a prewarm answered with `claimId`; nothing when the backend is gone or a session claimed it. */
   async releasePrewarm(backendId: NativeBackendId, claimId: string): Promise<void> {
     await this.registry.get(backendId)?.releasePrewarm?.(this.host, claimId);
+  }
+
+  /** What a backend's saved profiles may carry (`NativeBackendTraits.profileSettings`); none for a backend that is not installed. */
+  profileRules(backendId: NativeBackendId): NativeProfileSettingsRules {
+    const driver = this.registry.get(backendId);
+    return { label: driver?.label ?? backendId, ...driver?.traits?.profileSettings };
+  }
+
+  /** The directories where installed backends keep images a preview may read, from each driver's own layout and saved profiles. */
+  imageHomes(): { attachments: string[]; generated: string[] } {
+    const homes: { attachments: string[]; generated: string[] } = { attachments: [], generated: [] };
+    for (const driver of this.registry.list()) {
+      if (!driver.stored?.imageHomes) continue;
+      const own = driver.stored.imageHomes(this.profileSettings(driver.id).profiles);
+      if (own?.attachments) homes.attachments.push(...own.attachments);
+      if (own?.generated) homes.generated.push(...own.generated);
+    }
+    return homes;
   }
 
   /** The gateway protocols a backend's profiles can be pointed at; none for a backend that is not registered. */
@@ -325,10 +346,13 @@ export class BackendCatalog {
   }
 
   /** A driver's capabilities, with whether its launches carry the Riffet MCP server. */
-  async driverCapabilities(driver: NativeBackendDriver, profile: NativeBackendProfileConfig) {
+  async driverCapabilities(driver: NativeBackendDriver, profile: NativeBackendProfileConfig, usageProfile: NativeBackendProfileConfig | null = profile) {
     const capabilities = await driver.capabilities(this.host, profile);
-    const profileFields = capabilities.profileFields ?? defaultProfileFields(driver.id);
+    const profileFields = capabilities.profileFields ?? defaultProfileFields(driver.id, capabilities.interactionTransport);
     return { ...capabilities, supportsRecovery: true, supportsTargetedStop: capabilities.supportsTargetedStop ?? true,
+      supportsDiscussion: Boolean(driver.streamDiscussion || driver.gatewayProfile),
+      supportsUsage: Boolean(usageProfile && usageRoute(driver, usageProfile)?.supported),
+      supportsMcpQuery: Boolean(driver.extensions?.sessionMcp || driver.extensions?.loaded),
       supportsStandingMember: capabilities.supportsStandingMember ?? Boolean(driver.traits?.startsNewTopic),
       ...(profileFields ? { profileFields } : {}),
       ...(driver.traits?.riffetTools ? { supportsRiffetTools: true } : {}),
@@ -457,12 +481,16 @@ export class BackendCatalog {
    * is why a backend whose executable could not be found still showed up as healthy until a
    * conversation tried to start it.
    */
-  private async backendAvailability(driver: NativeBackendDriver, profile: NativeBackendProfileConfig, options: { staleOk?: boolean; recheckMissing?: boolean } = {}): Promise<AvailabilityEntry> {
-    const key = `${driver.id}:${profile.id}`;
+  private async backendAvailability(driver: NativeBackendDriver, profile: NativeBackendProfileConfig, options: { staleOk?: boolean; recheckMissing?: boolean; recheckUnavailable?: boolean } = {}): Promise<AvailabilityEntry> {
+    // Hashed with the profile's config, as the model listings are: an edited provider is probed anew
+    // rather than answered from its old settings, and no secret is kept in a key.
+    const key = createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config])).digest('hex');
     const cached = this.availability.get(key);
     if (options.recheckMissing && cached?.result.cliMissing) return this.probeAvailability(key, driver, profile);
+    // A reader that reports the reason it cannot run asks again; one that found the backend usable takes that answer while fresh.
+    if (options.recheckUnavailable && cached && !cached.result.available) return this.probeAvailability(key, driver, profile);
     if (cached && cached.checkedAt + AVAILABILITY_FRESH_MS > Date.now()) return cached;
-    // A caller that only picks a default takes the last answer and lets the refresh run behind it.
+    // A caller that can show the last answer (a default pick, the Agent list) takes it and lets the refresh run behind it.
     if (cached && options.staleOk) { void this.probeAvailability(key, driver, profile); return cached; }
     return this.probeAvailability(key, driver, profile);
   }
@@ -473,6 +501,8 @@ export class BackendCatalog {
     if (running) return running;
     const probe = this.checkAvailability(driver, profile).then(result => {
       const entry = { result, checkedAt: Date.now() };
+      // Re-inserted so the bound evicts the profiles probed longest ago, not the ones read most.
+      this.availability.delete(key);
       this.availability.set(key, entry);
       for (const oldest of this.availability.keys()) {
         if (this.availability.size <= MAX_AVAILABILITY_ENTRIES) break;
@@ -505,34 +535,69 @@ export class BackendCatalog {
    * its last answer is used at once and a stale one is refreshed behind it, so a settings read waits on a
    * CLI only the first time.
    */
+  private async terminalHostIssue(
+    driver: NativeBackendDriver,
+    capabilities: NativeBackendCapabilities,
+    cliMissing: boolean | undefined,
+    fresh = false,
+  ): Promise<string | undefined> {
+    if (cliMissing) return undefined;
+    if (capabilities.supportsTerminal !== true && capabilities.requiresLiveTerminal !== true) return undefined;
+    const mux = await probeMux({ fresh });
+    if (mux.status === 'ok') return undefined;
+    return `${driver.label} requires riffet-mux${mux.reason ? ` (${mux.reason})` : ''}.`;
+  }
+
   async availableBackendIds(): Promise<NativeBackendId[]> {
     const checked = await Promise.all(this.registry.list().map(async (driver) => {
       const profiles = this.profiles(driver);
       const profile = profiles.find(item => item.isDefault) ?? profiles[0];
-      return profile && (await this.backendAvailability(driver, profile, { staleOk: true })).result.available ? driver.id : undefined;
+      if (!profile) return undefined;
+      const [capabilities, probe] = await Promise.all([
+        this.driverCapabilities(driver, profile),
+        this.backendAvailability(driver, profile, { staleOk: true }),
+      ]);
+      if (!probe.result.available) return undefined;
+      if (await this.terminalHostIssue(driver, capabilities, probe.result.cliMissing)) return undefined;
+      return driver.id;
     }));
     return checked.filter((id): id is NativeBackendId => id !== undefined);
   }
 
-  async listBackends(options: { onAvailability?: (id: NativeBackendId, checkedAt: number) => void; installation?: 'cached' | 'recheck-missing' } = {}): Promise<NativeBackendCatalogEntry[]> {
+  /**
+   * `staleOk` answers from the last probe once one exists and refreshes it behind the answer, as
+   * {@link availableBackendIds} does: a page reading the list should not wait on every CLI starting.
+   */
+  async listBackends(options: { onAvailability?: (id: NativeBackendId, checkedAt: number) => void; installation?: 'cached' | 'recheck-missing'; staleOk?: boolean } = {}): Promise<NativeBackendCatalogEntry[]> {
+    if (options.installation === 'recheck-missing') invalidateMuxProbe();
     const entries = await Promise.all(this.registry.list().map(async (driver): Promise<NativeBackendCatalogEntry | undefined> => {
       const profiles = this.profiles(driver);
       const profile = profiles.find(item => item.isDefault) ?? profiles[0];
       if (!profile) return undefined;
       const [capabilities, probe] = await Promise.all([
         this.driverCapabilities(driver, profile),
-        this.backendAvailability(driver, profile, { recheckMissing: options.installation === 'recheck-missing' }),
+        this.backendAvailability(driver, profile, { recheckMissing: options.installation === 'recheck-missing', ...(options.staleOk ? { staleOk: true } : {}) }),
       ]);
       const { result: availability, checkedAt } = probe;
       options.onAvailability?.(driver.id, checkedAt);
+      // The member picker selects an agent before its profile. A newer CLI in another profile
+      // may support members even when the default one does not. Launch checks that exact profile.
+      if (!capabilities.supportsStandingMember && driver.traits?.startsNewTopic && profiles.length > 1) {
+        const alternatives = await Promise.all(profiles.filter(item => item.id !== profile.id).map(item =>
+          this.driverCapabilities(driver, item).then(result => result.supportsStandingMember).catch(() => false)));
+        capabilities.supportsStandingMember = alternatives.some(Boolean);
+      }
       // The picker needs agent-wide evidence. Cache the aggregate so extra profiles never evict
       // the default profiles that settings and background readers share.
       const cliMissing = availability.cliMissing && options.installation
         && (profiles.length === 1 || await (probe.otherProfilesMissing ??= this.otherProfilesMissing(driver, profiles, profile)));
-      const reason = availability.reason ? safeBackendReason(availability.reason, profile) : undefined;
+      const hostIssue = await this.terminalHostIssue(driver, capabilities, cliMissing || availability.cliMissing);
+      const available = availability.available && !hostIssue;
+      const reason = hostIssue
+        ?? (availability.reason ? safeBackendReason(availability.reason, profile) : undefined);
       const rawDefaultModel = typeof profile.config.defaultModel === 'string' ? profile.config.defaultModel : undefined;
       const defaultModel = rawDefaultModel ? driver.normalizeModel?.(rawDefaultModel, profile) ?? rawDefaultModel : undefined;
-      return { backendId: driver.id, label: driver.label, available: availability.available, ...(cliMissing ? { cliMissing: true } : {}), ...(availability.needsLogin ? { needsLogin: true } : {}), profiles: profiles.map(({ config: _config, ...item }) => item), capabilities, models: [], ...(reason ? { reason } : {}), ...(defaultModel ? { defaultModel } : {}), ...cliVersionOf(driver, availability) };
+      return { backendId: driver.id, label: driver.label, available, ...(cliMissing ? { cliMissing: true } : {}), ...(availability.needsLogin ? { needsLogin: true } : {}), profiles: profiles.map(({ config: _config, ...item }) => item), capabilities, models: [], ...(reason ? { reason } : {}), ...(defaultModel ? { defaultModel } : {}), ...cliVersionOf(driver, availability) };
     }));
     return entries.filter((entry): entry is NativeBackendCatalogEntry => entry !== undefined);
   }
@@ -550,13 +615,19 @@ export class BackendCatalog {
     if (!selected || (profileId && selected.id !== profileId && !(pendingChoiceRemoved && profileId === requestedSession?.backendProfileId))) throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'The selected native profile does not exist', 404);
     const check = catalogCheckProfile(selected);
     await prepareSource(check.config);
-    const [capabilities, availability] = await Promise.all([
-      this.driverCapabilities(driver, check),
-      driver.available(this.host, check).catch((error): NativeBackendAvailability => ({ available: false, reason: error instanceof Error ? error.message : 'Backend is unavailable' })),
+    // A probe starts the CLI, and every picker and settings save reads a catalog; a usable answer
+    // from the last 30 seconds stands, while an unavailable one is probed again for its reason.
+    const [capabilities, { result: availability }] = await Promise.all([
+      // The CLI check can strip an adapter or use a launch snapshot. Quota follows the saved account.
+      this.driverCapabilities(driver, check, profiles.find(item => item.id === selected.id) ?? null),
+      this.backendAvailability(driver, selected, { recheckUnavailable: true }),
     ]);
-    let reason = availability.reason ? safeBackendReason(availability.reason, selected) : undefined;
+    const hostIssue = await this.terminalHostIssue(driver, capabilities, availability.cliMissing);
+    const available = availability.available && !hostIssue;
+    let reason = hostIssue
+      ?? (availability.reason ? safeBackendReason(availability.reason, selected) : undefined);
     let models: ModelInfo[] = [];
-    if (availability.available && capabilities.supportsModelSelection) {
+    if (available && capabilities.supportsModelSelection) {
       try {
         const listed = await this.listModels(driver, project, selected, session);
         models = options.allModels ? listed : curateModels(listed, selected, session, modelNormalizer(driver, selected));
@@ -573,7 +644,7 @@ export class BackendCatalog {
       models = [];
     }
     return {
-      backendId, label: driver.label, available: availability.available,
+      backendId, label: driver.label, available,
       ...(availability.cliMissing ? { cliMissing: true } : {}),
       ...(availability.needsLogin ? { needsLogin: true } : {}),
       ...(reason ? { reason } : {}),
@@ -593,9 +664,10 @@ export class BackendCatalog {
    */
   private async continuations(driver: NativeBackendDriver, current: NativeBackendProfileConfig, profiles: NativeBackendProfileConfig[], project: Project | undefined, session: Session): Promise<NativeProfileContinuation[]> {
     const key = driver.continuationKey?.(current);
+    const crossFamily = driver.traits?.crossFamilyProfileContinuation === true;
     const running = session.model ?? profileDefaultModel(driver, current);
-    if (key === undefined || !running) return [];
-    const family = modelFamily(modelNormalizer(driver, current)(running));
+    if (key === undefined || (!crossFamily && !running)) return [];
+    const family = running ? modelFamily(modelNormalizer(driver, current)(running)) : undefined;
     const candidates = profiles.filter(item => item.id !== current.id && driver.continuationKey!(item) === key);
     const listed = await Promise.all(candidates.map(async profile => {
       const normalize = modelNormalizer(driver, profile);
@@ -611,7 +683,7 @@ export class BackendCatalog {
       const timer = setTimeout(late, CONTINUATION_LISTING_WAIT_MS);
       timer.unref?.();
       const models = await Promise.race([listing, waited]).catch(() => undefined).finally(() => clearTimeout(timer));
-      const same = models?.filter(model => modelFamily(normalize(model.value)) === family);
+      const same = crossFamily ? models : models?.filter(model => modelFamily(normalize(model.value)) === family);
       if (!same?.length) return undefined;
       const { config: _config, ...publicProfile } = profile;
       return { profile: publicProfile, models: same };
@@ -623,8 +695,9 @@ export class BackendCatalog {
    * Account quota and per-model load for one backend profile, from its selected model source or
    * its CLI. A named source never inherits the CLI login's quota. Reused for a short while; profiles
    * pointing to the same model source with the same address and key share one cached read.
+   * Clients with their own last reading can wait for revalidation once the fresh period ends.
    */
-  async usage(backendId: string, project: Project | undefined, profileId?: string, session?: Session, options: { refresh?: boolean } = {}): Promise<NativeBackendUsage | undefined> {
+  async usage(backendId: string, project: Project | undefined, profileId?: string, session?: Session, options: { refresh?: boolean; wait?: boolean } = {}): Promise<NativeBackendUsage | undefined> {
     if (!isNativeBackendId(backendId)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
     const driver = this.registry.require(backendId);
     const profiles = this.profiles(driver);
@@ -633,9 +706,9 @@ export class BackendCatalog {
     const selectedProfileId = session ? this.sessionProfile(session).id : profileId;
     const profile = selectedProfileId ? profiles.find(item => item.id === selectedProfileId) : profiles.find(item => item.isDefault) ?? profiles[0];
     if (!profile || (profileId && profile.id !== profileId)) throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'The selected native profile does not exist', 404);
-    // A saved source that nothing provides shows no quota rather than the CLI login's, even where launches fall back.
-    const source = savedModelSourceOf(profile.config);
-    if (source ? !modelSourceProvider(source) : !driver.usage) return undefined;
+    const route = usageRoute(driver, profile);
+    if (!route) return undefined;
+    const { source } = route;
     const key = source
       ? createHash('sha256').update(JSON.stringify([
         'source',
@@ -647,7 +720,7 @@ export class BackendCatalog {
     let read = this.usageReads.get(key);
     const refresh = options.refresh === true;
     if (!refresh && read?.value && read.freshUntil > Date.now()) return read.value;
-    const stale = !refresh && read?.value && read.freshUntil - USAGE_FRESH_MS + USAGE_STALE_MS > Date.now() ? read.value : undefined;
+    const stale = !refresh && !options.wait && read?.value && read.freshUntil - USAGE_FRESH_MS + USAGE_STALE_MS > Date.now() ? read.value : undefined;
     if (!read) {
       read = { freshUntil: 0 };
       this.usageReads.set(key, read);
@@ -692,19 +765,34 @@ export class BackendCatalog {
     // source of truth so catalog and dispatch never diverge.
     if (session && driver.traits?.startsNewTopic && this.host.standing?.newTopic?.(session.id, '/new')) {
       items = [
-        { name: 'new', description: 'Start a new topic: the context is cleared, memory stays', kind: 'command' },
+        { name: 'new', description: 'Start a new topic: the context is cleared, memory stays', kind: 'command', result: 'conversation' },
         ...items.filter(item => item.name !== 'new'),
       ];
     }
-    return { items, inlineSkills: capabilities.inlineSkills === true, ...(reason ? { reason } : {}) };
+    return { items, inlineSkills: capabilities.inlineSkills === true, ...(capabilities.slashPolicy ? { slashPolicy: capabilities.slashPolicy } : {}), ...(reason ? { reason } : {}) };
   }
 
-  /** The MCP servers and skills a launch of this backend profile in `project` loads; kept for five minutes. */
-  async loadedExtensions(backendId: string, project: Project, profileId?: string): Promise<LoadedExtensions> {
+  /** Live MCP state belongs to one session only. The five-minute cache below holds launch probes only. */
+  async loadedExtensions(backendId: string, project: Project, profileId?: string, session?: Session): Promise<LoadedExtensions> {
     if (!isNativeBackendId(backendId)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
     const driver = this.registry.require(backendId);
-    const profile = this.validateProfile(backendId, profileId);
-    if (!driver.extensions?.loaded || !driver.traits?.extensionToggles) throw new AppError('EXTENSION_TOGGLES_UNSUPPORTED', 'This agent cannot switch extensions off per conversation', 409);
+    if (session && (backendIdOf(session) !== backendId || session.projectId !== project.id)) {
+      throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different agent or project', 409);
+    }
+    const profile = this.validateProfile(backendId, session ? this.sessionProfile(session).id : profileId);
+    if (profileId && profile.id !== profileId) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different profile', 409);
+    if (session && driver.extensions?.sessionMcp) {
+      const runtimeMcp = await withDeadline(driver.extensions.sessionMcp(session, project, profile),
+        LOADED_EXTENSIONS_DEADLINE_MS, 'Reading the MCP status took too long').catch(() => undefined);
+      // A profile switch or /new while a plugin is reading invalidates this session's reply.
+      const current = this.host.getSession(session.id);
+      if (current.projectId !== project.id || backendIdOf(current) !== backendId ||
+          current.nativeSessionId !== session.nativeSessionId || this.sessionProfile(current).id !== profile.id) {
+        throw new AppError('MCP_QUERY_UNAVAILABLE', 'The conversation changed during the MCP query', 409);
+      }
+      if (runtimeMcp) return { runtimeMcp, mcp: runtimeMcp.map(({ name, tools }) => ({ name, tools })), skills: [], checkedAt: new Date().toISOString() };
+    }
+    if (!driver.extensions?.loaded) throw new AppError('MCP_QUERY_UNAVAILABLE', 'MCP status is unavailable for this conversation', 409);
     // Hashed with the profile's config, as the slash cache is: an edited profile is a new key, and no secret is kept in one.
     const key = createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config, project.cwd])).digest('hex');
     const entry = this.loadedListings.get(key) ?? { at: 0 };
@@ -713,7 +801,7 @@ export class BackendCatalog {
     if (this.loadedListings.size > MAX_MODEL_LISTINGS) this.loadedListings.delete(this.loadedListings.keys().next().value!);
     if (entry.value && Date.now() - entry.at < LOADED_EXTENSIONS_FRESH_MS) return entry.value;
     entry.request ??= withDeadline(driver.extensions.loaded(this.host, project, profile), LOADED_EXTENSIONS_DEADLINE_MS, 'Reading the loaded extensions took too long')
-      .then(value => { const result = { ...value, checkedAt: new Date().toISOString() }; entry.value = result; entry.at = Date.now(); return result; })
+      .then(({ mcp, skills }) => { const result = { mcp, skills, checkedAt: new Date().toISOString() }; entry.value = result; entry.at = Date.now(); return result; })
       .finally(() => { entry.request = undefined; });
     try { return await entry.request; }
     catch (error) {
@@ -753,8 +841,22 @@ export class BackendCatalog {
       if (!modelSourceProvider(source)) throw new AppError('INVALID_BACKEND_PROFILE', 'This model source is not available on this server');
       const consumes = driver.traits?.consumesProtocols ?? [];
       if (!consumes.length) throw new AppError('INVALID_BACKEND_PROFILE', 'This backend does not support a model source');
-      const config: Record<string, unknown> = { modelSource: source, ...(apiKey ? { apiKey } : {}), ...(input.apiEndpoint ? { apiEndpoint: validateNativeProfileEndpoint(input.apiEndpoint, 'apiEndpoint') } : {}) };
+      const config: Record<string, unknown> = { modelSource: source, ...(input.apiEndpoint ? { apiEndpoint: validateNativeProfileEndpoint(input.apiEndpoint, 'apiEndpoint') } : {}) };
+      if (apiKey || input.apiKey !== undefined) config.apiKey = apiKey ?? null;
       try {
+        if (driver.traits?.modelSourceCatalogFromCli) {
+          if (!modelSourceSupportsProtocols(source, consumes)) throw new Error(`${modelSourceProvider(source)?.label ?? source} 不支持这个 CLI`);
+          await prepareSource(config);
+          const reason = resolveSource(source, config).reason;
+          if (reason) throw new Error(reason);
+          const { apiEndpoint: _prevEndpoint, apiKey: _prevKey, modelSource: _prevSource, ...baseConfig } = storedConfig ?? {};
+          const probed: NativeBackendProfileConfig = {
+            ...(profile ?? { id: 'probe', backendId, name: driver.label }),
+            config: { ...baseConfig, ...config },
+          };
+          const models = await driver.listModels(this.host, undefined, probed);
+          return models.map(model => ({ ...model, value: normalize(model.value) }));
+        }
         const models = await sourceCatalog(source, consumes, { form: config });
         return models.map(model => ({ ...model, value: normalize(model.value) }));
       } catch (error) {
@@ -762,10 +864,11 @@ export class BackendCatalog {
         throw new AppError('NATIVE_MODEL_PROBE_FAILED', message, 400, undefined, { message });
       }
     }
-    if (backendId === 'pi' || backendId === 'antigravity') {
+    const protocols = driver.traits?.profileSettings?.apiProtocols;
+    if (protocols) {
       const endpoint = validateNativeProfileEndpoint(input.apiEndpoint, 'apiEndpoint');
-      const apiProtocol = validateNativeModelApiProtocol(input.apiProtocol ?? storedConfig?.apiProtocol ?? (backendId === 'antigravity' ? 'google-generative-ai' : 'openai-completions'));
-      if (backendId === 'antigravity' && apiProtocol !== 'google-generative-ai') throw new AppError('INVALID_BACKEND_PROFILE', 'Antigravity requires the Google Gemini model API protocol');
+      const apiProtocol = validateNativeModelApiProtocol(input.apiProtocol ?? storedConfig?.apiProtocol ?? protocols[0]);
+      if (protocols.length === 1 && apiProtocol !== protocols[0]) throw new AppError('INVALID_BACKEND_PROFILE', fixedProtocolMessage(driver.label, protocols[0]!));
       try {
         return await piProviderModels({ id: profile?.id ?? 'probe', backendId, name: driver.label, config: { apiEndpoint: endpoint, apiProtocol, ...(apiKey ? { apiKey } : {}) } });
       } catch (error) {

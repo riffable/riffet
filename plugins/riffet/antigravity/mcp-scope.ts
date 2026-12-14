@@ -1,8 +1,8 @@
-import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { join, resolve } from 'node:path';
+import { isWithinPath, samePathSync, waitFor } from '@riffet/plugin-api/kit';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { BRIDGE_PLUGIN, bridgePluginDir, readJson } from './bridge.js';
-import { composerText, emptyComposer, sha } from './composer.js';
+import { editableComposer, eraseOwnedPaste, readyComposer, sha, wipeComposer } from './composer.js';
 import type { PreparedAgySession } from './config.js';
 import { AGY_ID, type AgyRecord } from './protocol.js';
 import { matchesLaunchWorkspace, nativeStatus, owned, type Hub, type Runtime } from './runtime.js';
@@ -12,7 +12,7 @@ import { mapAgySnapshot, mapLiveSnapshot } from './transcript.js';
 export const mcpServerName = (sessionId: string) => `riffet_${sha(sessionId).slice(0, 16)}`;
 
 /** Sessions from before native history keep their own data root under the session, with MCP in its config. */
-const privateRoot = (paths: Pick<PreparedAgySession, 'root' | 'geminiDir'>) => paths.geminiDir === join(paths.root, 'native');
+const privateRoot = (paths: Pick<PreparedAgySession, 'root' | 'geminiDir'>) => samePathSync(paths.geminiDir, join(paths.root, 'native'));
 
 /**
  * Where this launch's Riffet MCP server is declared: the session's own bridge plugin, so only this agy process
@@ -25,34 +25,66 @@ type Control = Parameters<Parameters<AgentHost['terminals']['interact']>[1]>[0];
 
 const MCP_VIEW_WAIT_MS = 2_000;
 const MCP_LOAD_WAIT_MS = 3_000;
+const MCP_CLOSE_SETTLE_MS = 100;
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-async function until(check: () => Promise<boolean>, timeout: number): Promise<boolean> {
-  for (const deadline = Date.now() + timeout; ; ) {
-    if (await check()) return true;
-    if (Date.now() >= deadline) return false;
-    await delay(150);
-  }
-}
+const until = async (check: () => Promise<boolean>, timeoutMs: number): Promise<boolean> =>
+  Boolean(await waitFor(check, { timeoutMs, intervalMs: 150 }));
 
 /**
  * agy (1.5.10) starts the MCP servers of an `--add-dir` plugin only when its MCP view opens or a message
  * arrives, and that message runs without them. Opening the view and closing it again starts them first.
  */
 async function startPluginServers(runtime: Runtime, control: Control): Promise<void> {
-  await control.paste('/mcp', false);
-  if (!(await until(async () => composerText(await control.screen()).trim() === '/mcp', MCP_VIEW_WAIT_MS)))
-    throw runtime.host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity has not confirmed the pasted input', 409);
-  await control.keys(['Enter']);
-  await until(async () => /MCP Servers/.test((await control.screen()) ?? ''), MCP_VIEW_WAIT_MS);
-  await control.keys(['Escape']);
-  if (!(await until(async () => emptyComposer(await control.screen()), MCP_VIEW_WAIT_MS)))
+  const { frame, reading } = await runtime.surface.read({ control });
+  if (!frame || !readyComposer(reading)) {
     throw runtime.host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
+  }
+  const capture = () => runtime.surface.read({ control, expectedEpoch: frame.epoch, expectedPane: frame, expectedOwnedText: '/mcp' });
+  const read = async () => (await capture()).reading;
+  const composerSlash = async () => {
+    const { frame: current, reading } = await capture();
+    if (!current || current.paneInMode || current.paneDead || current.truncated || current.grid.truncated || !reading.zones.composer) return false;
+    if (reading.draftText !== undefined) return reading.draftText.trim() === '/mcp';
+    // When agy renders its slash-command dropdown below the composer, locateOverlay masks draftText
+    // while keeping zones.composer; read the composer cells by column instead of UTF-16 slicing.
+    const { input, continuationLeft } = reading.zones.composer;
+    const lines: string[] = [];
+    for (let y = input.top; y < input.bottom; y++) {
+      let line = '';
+      const left = y === input.top ? input.left : continuationLeft ?? input.left;
+      for (let x = left; x < input.right; x++) {
+        const cell = current.grid.cell(x, y);
+        if (!cell || (x === left && cell.continuation) || (x === input.right - 1 && cell.width === 2)) return false;
+        if (!cell.continuation) line += cell.char;
+      }
+      lines.push(line.trimEnd());
+    }
+    return lines.join('\n').trim() === '/mcp';
+  };
+  await control.paste('/mcp', false);
+  if (!(await until(composerSlash, MCP_VIEW_WAIT_MS))) {
+    await wipeComposer(control, read, undefined, eraseOwnedPaste('/mcp', false));
+    throw runtime.host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity has not confirmed the pasted input', 409);
+  }
+  await control.keys(['Enter']);
+  const panelOpen = async () => {
+    const { frame: current, reading } = await capture();
+    return Boolean(current && !editableComposer(reading) && !current.paneInMode && !current.paneDead && !current.truncated
+      && /\bMCP Servers\b/.test(current.grid.plainText()));
+  };
+  if (await until(panelOpen, MCP_VIEW_WAIT_MS)) await control.keys(['Escape']);
+  if (!(await until(async () => readyComposer(await read()), MCP_VIEW_WAIT_MS))) {
+    throw runtime.host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
+  }
 }
 
 /** Riffet's MCP tools must be loaded in agy before input is pasted, or the turn starts without them. */
 export async function mcpReady(runtime: Runtime, control: Control): Promise<void> {
   const name = mcpServerName(runtime.context.session.id);
-  const config = await readJson(mcpConfigPath(runtime.launch));
+  const mcpPath = mcpConfigPath(runtime.launch);
+  const mcpRoot = isWithinPath(resolve(runtime.launch.root), resolve(mcpPath)) ? runtime.launch.root : runtime.launch.bridgeDir;
+  const config = await readJson(mcpPath, mcpRoot);
   if (!config?.mcpServers?.[name] || config.mcpServers[name].disabled === true) return;
   const served = privateRoot(runtime.launch) ? name : `${BRIDGE_PLUGIN}_${name}`;
   const states = async () => {
@@ -63,6 +95,7 @@ export async function mcpReady(runtime: Runtime, control: Control): Promise<void
   let { inventory, server } = await states();
   if (!server && inventory.isLoading !== true && !privateRoot(runtime.launch)) {
     await startPluginServers(runtime, control);
+    await pause(MCP_CLOSE_SETTLE_MS);
     await until(async () => {
       ({ inventory, server } = await states());
       return server?.status === 'MCP_SERVER_STATUS_READY' || server?.status === 'MCP_SERVER_STATUS_ERROR';
@@ -133,7 +166,7 @@ export async function validateMcp(hub: Hub, runtime: Runtime, metadata: Record<s
   } else if (metadata['antigravity.google/parent_conversation_id']) {
     throw new Error('Antigravity parent scope is inconsistent');
   }
-  const hook = await readJson(join(runtime.launch.root, 'bridge', `${id}.json`));
+  const hook = await readJson(join(runtime.launch.root, 'bridge', `${id}.json`), runtime.launch.root);
   if (
     hook?.nonce !== runtime.launch.nonce ||
     hook.at < runtime.launch.startedAt ||
@@ -143,7 +176,7 @@ export async function validateMcp(hub: Hub, runtime: Runtime, metadata: Record<s
     throw new Error('Antigravity workspace identity is unavailable');
   }
   const artifact = typeof metadata['antigravity.google/artifacts_dir'] === 'string' ? metadata['antigravity.google/artifacts_dir'] : '';
-  if (artifact !== join(runtime.launch.geminiDir, 'antigravity-cli', 'brain', current)) {
+  if (!artifact || !samePathSync(artifact, join(runtime.launch.geminiDir, 'antigravity-cli', 'brain', current))) {
     throw new Error('Antigravity tool artifacts are outside the session');
   }
 }

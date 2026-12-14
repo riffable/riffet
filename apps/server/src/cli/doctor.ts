@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { abbreviateHomeInText } from '@riffet/plugin-api/kit';
 import { applyProcessEnvironment, currentEnvironmentReport } from '../environment.js';
 import { SettingsService } from '../settings/index.js';
 import { doctorChecks, machineReport, type DoctorCheck, type DoctorSection } from '../doctor.js';
@@ -8,7 +9,7 @@ import { serviceEnvironment } from './service.js';
 import { CliError, MARK, columns, mark, out, plural, printJson, printLines, spinner, success, truncate } from './ui.js';
 
 /** Paths under the home directory read as `~/…`, as everywhere else in the CLI. */
-const tildeAll = (text: string) => text.split(homedir()).join('~');
+const tildeAll = (text: string) => abbreviateHomeInText(text, homedir());
 
 function render(sections: DoctorSection[]): string[] {
   const labelCells = Math.min(24, Math.max(...sections.flatMap(section => section.checks.map(check => check.label.length))));

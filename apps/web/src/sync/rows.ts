@@ -3,6 +3,7 @@ import type { TimelineItem } from '../../../../packages/timeline/src/model';
 import type { ProjectedEvent } from '../../../../packages/timeline/src/projectEvents';
 import { POS_STEP } from '../../../../packages/timeline/src/rows';
 import { nativeTaskOutcome } from '../../../../packages/timeline/src/failures';
+import { isSteerRun, isWithdrawn, runFailed, runStatusIn } from '../../../../packages/timeline/src/standing';
 
 /*
  * Sync v3 rows as the transcript renders them. The server folds a lane into `TimelineRow`s with the
@@ -77,10 +78,9 @@ export function timelineItems(rows: readonly TimelineRow[], sessionId: string, r
     // the control frame, while the timeline drops its pending row only on a later fold. Shown here in
     // between, it would flash into the transcript; the Run already says it is gone (`buildTimeline`
     // skips the same runs).
-    if (row.kind === 'user' && row.pending === 'queued' && run?.state === 'cancelled' && run.native?.delivery === 'cancelled' && !run.native.nativeMessageId) continue;
+    if (row.kind === 'user' && row.pending === 'queued' && run && isWithdrawn(run)) continue;
     const outcome = run ? nativeTaskOutcome(run) : undefined;
-    const failureShown = Boolean(run && (run.state === 'failed' || run.native?.delivery === 'failed')
-      && run.native?.delivery !== 'uncertain' && run.native?.stage !== 'acknowledged' && outcome !== 'unknown'
+    const failureShown = Boolean(run && runFailed(run) && outcome !== 'unknown'
       && (failedRuns.has(run.id) || outcome === 'failed' && run.native?.nativeTurnId && failedTurns.has(run.native.nativeTurnId)));
     const item = timelineItem(row, sessionId, run, failureShown);
     if (item) next.push(item);
@@ -119,15 +119,15 @@ export function withLocalOutbox(rows: readonly TimelineRow[], locals: readonly R
     if (keys.has(`user:${run.commandId}`) || runIds.has(run.id)) continue;
     let row = outboxRows.get(run);
     if (!row) {
-      const steerTurn = run.native?.intent === 'steer'
-        ? run.native.ownerRunId ? `run:${run.native.ownerRunId}`
-          : run.native.nativeTurnId ? `native:${run.sessionId}:${run.native.nativeTurnId}`
+      const steerTurn = isSteerRun(run)
+        ? run.native!.ownerRunId ? `run:${run.native!.ownerRunId}`
+          : run.native!.nativeTurnId ? `native:${run.sessionId}:${run.native!.nativeTurnId}`
             : undefined
         : undefined;
       row = {
         key: `user:${run.commandId}`, pos: PENDING_ROW_POS, turn: steerTurn ?? `run:${run.id}`, seq: 0, rev: 0, runId: run.id,
         kind: 'user', text: run.prompt, attachments: run.native?.input.attachmentIds.map((id) => ({ id, name: id })) ?? [],
-        pending: run.native?.delivery === 'uncertain' ? 'unconfirmed' : 'queued',
+        pending: runStatusIn(run, 'unconfirmed') ? 'unconfirmed' : 'queued',
         event: { type: 'user_message_chunk', data: {}, createdAt: run.createdAt, lastAt: run.createdAt, runId: run.id, sourceIds: [] },
       };
       outboxRows.set(run, row);

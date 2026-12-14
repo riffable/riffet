@@ -1,22 +1,24 @@
 import type { NativeBackendId } from './agent-ids.js';
 
-/** One process the service started or hosts: the server itself, the private tmux server, the CLIs in its panes. */
+/** One process the service started or hosts: the server itself, `riffet-mux` terminal hosts, and the CLIs in their panes. */
 export interface ServiceProcess {
   pid: number; ppid: number;
-  /** `server` is this Node process, `tmux` the private tmux server, `agent` a CLI in a pane, `child` anything else under them or a conversation's app-server daemon. */
-  kind: 'server' | 'tmux' | 'agent' | 'child';
-  /** Executable name, e.g. `node`, `tmux`, `claude`. */
+  /** `server` is this Node process, `mux` a `riffet-mux` terminal host, `agent` a CLI in a pane, `child` anything else under them or a conversation's app-server daemon. */
+  kind: 'server' | 'mux' | 'agent' | 'child';
+  /** Executable name, e.g. `node`, `riffet-mux`, `claude`. */
   name: string;
   /** The full command line, truncated; arguments that look like secrets are masked. */
   command: string;
-  /** Share of one core, as `ps` reports it. */
+  /** Share of one core in percent. */
   cpuPercent: number;
   rssBytes: number;
   elapsedSec: number;
-  /** The terminal (tmux session) and Riffet session this pane process belongs to, when known. */
+  /** The terminal and Riffet session this pane process belongs to, when known. */
   terminalId?: string; sessionId?: string; sessionTitle?: string; backendId?: NativeBackendId;
   /** Only processes in the service's own tree that are not the server itself may be stopped. */
   canTerminate: boolean;
+  /** Short-lived reference to the instance displayed when the user requested a stop. */
+  instance?: string;
 }
 /**
  * What keeps a conversation's CLI running (docs/guide/performance.md §3.10): `turn` an unfinished turn
@@ -38,6 +40,23 @@ export interface AgentProcessUsage {
   /** When the idle rule stops it, if nothing retains it by then. Absent while retained or when idle reclaim is off. */
   reclaimAt?: string;
 }
+/** One `riffet-mux` daemon whose resident memory crossed the warning or critical ceiling. */
+export interface MuxDaemonAnomaly {
+  pid: number;
+  terminalId: string;
+  sessionId?: string;
+  rssBytes: number;
+  vtMemoryUsageBytes?: number;
+  stale: boolean;
+  severity: 'warning' | 'critical';
+}
+/** Aggregate health of running `riffet-mux` daemons observed during the reclaimer's last pass. */
+export interface MuxDaemonHealthReport {
+  count: number;
+  totalRssBytes: number;
+  staleCount: number;
+  anomalous: MuxDaemonAnomaly[];
+}
 /** The reclaimer's last pass: the limits it applied and every conversation CLI it found running. */
 export interface AgentProcessReport {
   checkedAt: string;
@@ -50,6 +69,8 @@ export interface AgentProcessReport {
   pressure: 'normal' | 'warning' | 'critical';
   /** Least recently used first. */
   agents: AgentProcessUsage[];
+  /** Present when at least one `riffet-mux` daemon is running. */
+  muxDaemons?: MuxDaemonHealthReport;
 }
 /** A 10-second bucket of the service's own load. */
 export interface ServiceMonitorSample {

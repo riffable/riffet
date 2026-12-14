@@ -3,7 +3,7 @@ package riffet.ui.stats
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.ViewTabs
-import riffet.ui.app.PageMoreAction
+import riffet.ui.page.PageMoreAction
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.pickers.RiffetMenuText
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -11,11 +11,11 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import riffet.ui.design.surfaces
-import riffet.ui.app.pageColor
-import riffet.ui.app.pageBackground
+import riffet.ui.page.pageColor
+import riffet.ui.page.pageBackground
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
-import riffet.ui.app.PageTopBar
+import riffet.ui.page.PageTopBar
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.pager.rememberPagerState
@@ -132,7 +132,7 @@ internal fun StatsScreen(
     }
     val stream = remember(api) { api.statsStream() }
     LaunchedEffect(controller) { controller.refresh() }
-    val active = riffet.ui.app.LocalPageActive.current
+    val active = riffet.ui.theme.LocalPageActive.current
     LaunchedEffect(stream, active) { if (active) collectStatsStream(stream, controller) }
     var tab by remember { mutableStateOf(StatsTab.OVERVIEW) }
     val state by controller.state.collectAsState()
@@ -140,7 +140,7 @@ internal fun StatsScreen(
     val pageStates = rememberSaveableStateHolder()
     val pagerState = rememberPagerState { StatsTab.entries.size }
 
-    riffet.ui.app.RiffetPageScaffold(modifier = modifier, topBar = {
+    riffet.ui.page.RiffetPageScaffold(modifier = modifier, topBar = {
         PageTopBar(title = stringResource(Res.string.stats_title), onBack = onBack) {
             PageMoreAction { close ->
                 RiffetMenuItem(selected = state.includeEstimated, showCheck = true, onClick = controller::toggleEstimated) {
@@ -205,7 +205,7 @@ internal fun StatsScreen(
                             selected = agent.key in state.backends,
                             showCheck = true,
                             onClick = { controller.toggleBackend(agent.key) },
-                            leading = agent.backendId?.let { id -> { Box(Modifier.size(6.dp).clip(CircleShape).background(colors.agentColor(id))) } },
+                            leading = { Box(Modifier.size(6.dp).clip(CircleShape).background(colors.seriesColor(agent.agent ?: agent.key, null))) },
                         ) {
                             Text(agent.label, style = RiffetMenuText, color = colors.fg, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -222,7 +222,7 @@ internal fun StatsScreen(
             dashboardIsEmpty(dashboard.summary, dashboard.series) -> StatsPhase.EMPTY
             else -> StatsPhase.CONTENT
         }
-        AnimatedContent(phase, Modifier.fillMaxSize(), transitionSpec = { pageMotion.transition() }, label = "stats-body") { shown ->
+        AnimatedContent(phase, Modifier.fillMaxSize(), transitionSpec = { pageMotion.revealTransition() }, label = "stats-body") { shown ->
             when (shown) {
                 StatsPhase.LOADING -> androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(chromeInsets)) { StatsSkeleton() }
                 StatsPhase.BLANK -> Spacer(Modifier.fillMaxSize())
@@ -239,7 +239,7 @@ internal fun StatsScreen(
                             PullToRefreshDefaults.Indicator(
                                 state = pull,
                                 isRefreshing = state.refreshing,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = chromeInsets.calculateTopPadding()),
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = chromeInsets.calculateTopPadding()), // compose-pitfalls: allow pull-to-refresh indicator offset
                             )
                         },
                     ) { RiffetTabPager(

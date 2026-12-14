@@ -3,6 +3,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { canonicalPathSync, isWithinCanonicalSync } from '@riffet/plugin-api/kit';
 import {
   type Project, type Session, type SessionTitleSource, type Run, type RunMetrics, type NativeBackendId,
   type NativeDeliveryState, type NativeRunConfig, type NativeRunDetails, type NativeRunInput,
@@ -19,7 +20,7 @@ import type { IndexedMessage } from './search/messages.js';
 import { Journal } from './journal/journal.js';
 import { migrateStorageLayout, needsStorageLayoutMigration } from './journal/storage-migration.js';
 import {
-  applyNativeSessionIdPatch, normalizeRunIdentity, normalizeSessionIdentity,
+  applyNativeSessionIdPatch, normalizeRunIdentity, normalizeSessionIdentity, retiresInputsOnIdRotation,
   type IdentifiedRun, type IdentifiedSession,
 } from './session-identity.js';
 import { openSqliteDatabase, optimizeDatabase, shrinkSqliteMemory, storageLayoutForControlDb, type StorageLayoutPaths } from './sqlite-storage.js';
@@ -27,10 +28,12 @@ import type { ServerProfile } from './memory/profile.js';
 import * as derivedSearch from './store/derived-search.js';
 import * as maintenance from './store/maintenance.js';
 import * as runsApi from './store/runs.js';
+import type { RunEvent } from './store/run-machine.js';
+import { withStanding } from './store/run-lifecycle.js';
 import {
   ACTIVE_SESSION_STATES, clientTitleSource, deepFreeze, DELETED_PREFIX,
   fingerprint, normalizeNativeConfig, normalizedNativeSessionInput, now,
-  SESSION_SETTING_PREFIXES, SESSION_SNAPSHOT_PRUNE_EVERY, SESSION_SNAPSHOTS_KEPT,
+  PENDING_NATIVE_CONFIG_PREFIX, SESSION_SETTING_PREFIXES, SESSION_SNAPSHOT_PRUNE_EVERY, SESSION_SNAPSHOTS_KEPT,
   sessionDeleted, type DeletedSession, type MessageSearchHit, type StoredFolderFavorite, type StorePort,
 } from './store/shared.js';
 import * as workspaceRecords from './store/workspace-records.js';
@@ -39,7 +42,7 @@ export type { DeletedSession, MessageSearchHit, StoredFolderFavorite } from './s
 export { retainedReceipts, sessionDeleted } from './store/shared.js';
 
 /** v4: spaces removed, plus project lifecycle rules; v5: deleted conversations (see the constructor). */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const TITLE_BACKFILL_AT = "COALESCE(json_extract(json,'$.lastActivityAt'),json_extract(json,'$.createdAt'))";
 const TITLE_BACKFILL_SCOPE = "json_extract(json,'$.kind')='native' AND json_extract(json,'$.archivedAt') IS NULL AND json_extract(json,'$.titleSource') IS NOT 'user'";
@@ -136,8 +139,7 @@ export class Store {
   constructor(readonly path: string, options: { profile?: ServerProfile } = {}) {
     if (process.env.VITEST && path !== ':memory:') {
       const defaultDir = resolve(homedir(), '.local/share/riffet');
-      const rel = relative(defaultDir, resolve(path));
-      if (rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))) {
+      if (isWithinCanonicalSync(defaultDir, path)) {
         throw new Error(`Store refused to open default user state path under Vitest: ${path}`);
       }
     }
@@ -159,9 +161,6 @@ export class Store {
       CREATE INDEX IF NOT EXISTS sessions_title_backfill ON sessions(${TITLE_BACKFILL_AT} DESC, id DESC) WHERE ${TITLE_BACKFILL_SCOPE};
       CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), command_id TEXT NOT NULL, json TEXT NOT NULL, UNIQUE(session_id,command_id));
       CREATE INDEX IF NOT EXISTS run_session_state ON runs(session_id, json_extract(json,'$.state'));
-      CREATE INDEX IF NOT EXISTS run_native_unfinished ON runs(session_id, json_extract(json,'$.native.delivery'))
-        WHERE json_extract(json,'$.native.delivery') IN ('queued','preparing','dispatching','input_sent','observed','uncertain')
-          AND json_extract(json,'$.state') NOT IN ('completed','failed','cancelled');
       CREATE INDEX IF NOT EXISTS run_native_turn ON runs(session_id,
         json_extract(json,'$.native.nativeSessionId'), json_extract(json,'$.native.nativeTurnId'));
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id), json TEXT NOT NULL);
@@ -178,11 +177,29 @@ export class Store {
       CREATE TABLE IF NOT EXISTS folder_favorites (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, path TEXT NOT NULL, json TEXT NOT NULL, UNIQUE(project_id, path));
       CREATE TABLE IF NOT EXISTS council_discussions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, json TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS council_updated ON council_discussions(updated_at DESC, id);
-      CREATE TABLE IF NOT EXISTS agent_call_turns (run_id TEXT PRIMARY KEY, call_id TEXT NOT NULL, caller_session_id TEXT NOT NULL, caller_run_id TEXT,
-        prompt TEXT NOT NULL, mode TEXT NOT NULL, background INTEGER NOT NULL DEFAULT 0, delivered_at TEXT, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS agent_call_turns (run_id TEXT PRIMARY KEY, active_run_id TEXT, call_id TEXT NOT NULL, caller_session_id TEXT NOT NULL, caller_run_id TEXT,
+        prompt TEXT NOT NULL, mode TEXT NOT NULL, background INTEGER NOT NULL DEFAULT 0, suppressed INTEGER NOT NULL DEFAULT 0, abandoned_by_stop INTEGER NOT NULL DEFAULT 0,
+        delivered_revision INTEGER NOT NULL DEFAULT 0, delivered_state TEXT, delivered_run_id TEXT, delivered_at TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS agent_call_turns_call ON agent_call_turns(call_id, created_at);
       CREATE INDEX IF NOT EXISTS agent_call_turns_caller ON agent_call_turns(caller_session_id, created_at);
-      CREATE INDEX IF NOT EXISTS agent_call_turns_pending ON agent_call_turns(background) WHERE delivered_at IS NULL;`);
+      CREATE INDEX IF NOT EXISTS agent_call_turns_pending ON agent_call_turns(background) WHERE delivered_at IS NULL;
+      CREATE TABLE IF NOT EXISTS stop_receipts (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL,
+        state TEXT NOT NULL,
+        streamed INTEGER NOT NULL DEFAULT 0,
+        result TEXT,
+        updated_at INTEGER NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (session_id, request_id)
+      );
+      CREATE INDEX IF NOT EXISTS stop_receipts_session_updated ON stop_receipts(session_id, updated_at);
+      CREATE INDEX IF NOT EXISTS stop_receipts_pending_streamed ON stop_receipts(streamed, state, result) WHERE streamed = 1 AND state = 'pending';
+      CREATE INDEX IF NOT EXISTS stop_receipts_session_pending ON stop_receipts(session_id, updated_at) WHERE state = 'pending';`);
+    // `lifecycle_bucket` (store/runs.ts): 'active', 'reconcilable', or null for closed runs and non-native ones.
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='lifecycle_bucket'").get()) this.db.exec('ALTER TABLE runs ADD COLUMN lifecycle_bucket TEXT;');
+    this.db.exec(`CREATE INDEX IF NOT EXISTS run_active ON runs(session_id) WHERE lifecycle_bucket='active';
+      CREATE INDEX IF NOT EXISTS run_reconcilable ON runs(session_id) WHERE lifecycle_bucket='reconcilable';`);
     this.journalDb = openSqliteDatabase(this.layout?.journal ?? ':memory:', { role: 'journal', profile: this.profile });
     this.journal = new Journal(
       this.journalDb,
@@ -215,7 +232,8 @@ export class Store {
       listRuns: sessionId => this.listRuns(sessionId),
       getRun: id => this.getRun(id),
       findRunByCommand: (sessionId, commandId) => this.findRunByCommand(sessionId, commandId),
-      listUnfinishedNativeRuns: sessionId => this.listUnfinishedNativeRuns(sessionId),
+      listActiveRuns: sessionId => this.listActiveRuns(sessionId),
+      listReconcilableRuns: sessionId => this.listReconcilableRuns(sessionId),
       listTerminals: () => this.listTerminals(),
       getTerminal: id => this.getTerminal(id),
       getSetting: (key, fallback) => this.getSetting(key, fallback),
@@ -223,8 +241,9 @@ export class Store {
       deleteSetting: key => this.deleteSetting(key),
       getSettings: () => this.getSettings(),
       updateRun: (id, patch) => this.updateRun(id, patch),
-      transitionNativeRun: (id, expectedDelivery, nativePatch, runPatch) => this.transitionNativeRun(id, expectedDelivery, nativePatch, runPatch),
-      requeueSteer: id => this.requeueSteer(id),
+      annotateNativeRun: (id, nativePatch, runPatch) => this.annotateNativeRun(id, nativePatch, runPatch),
+      applyRunEvent: (id, event, nativePatch, runPatch) => this.applyRunEvent(id, event, nativePatch, runPatch),
+      requeueSteer: (id, options) => this.requeueSteer(id, options),
       isSteerTargetTurnEnded: run => this.isSteerTargetTurnEnded(run),
       createNativeSubmission: (clientSessionId, sessionInput, commandId, input, contextSnapshots, options) => this.createNativeSubmission(clientSessionId, sessionInput, commandId, input, contextSnapshots, options),
       normalizeNativeInput,
@@ -246,6 +265,43 @@ export class Store {
     };
     try { derivedSearch.ensureMessageSearchIndex(this.port); } catch (error) { console.error('[riffet] message search index unavailable; search falls back to a table scan:', error); }
     maintenance.runStartupMigrations(this.port, schemaVersion);
+    this.migrateLegacyStopReceipts();
+  }
+
+  private migrateLegacyStopReceipts(): void {
+    const prefix = 'native-stops:';
+    const rows = this.sql('SELECT key, json FROM settings WHERE key GLOB ?').all(`${prefix}*`) as Array<{ key: string; json: string }>;
+    if (!rows.length) return;
+    this.transaction(() => {
+      const hasSession = this.sql('SELECT 1 FROM sessions WHERE id=?');
+      const upsert = this.sql(`INSERT INTO stop_receipts(session_id,request_id,state,streamed,result,updated_at,json)
+        VALUES(?1,?2,?3,?4,?5,MAX(?6,COALESCE((SELECT MAX(updated_at)+1 FROM stop_receipts WHERE session_id=?1),0)),?7)
+        ON CONFLICT(session_id,request_id) DO NOTHING`);
+      const remove = this.sql('DELETE FROM settings WHERE key=?');
+      const nowMs = Date.now();
+      for (const row of rows) {
+        const sessionId = row.key.slice(prefix.length);
+        if (sessionId && hasSession.get(sessionId)) {
+          let parsed: unknown;
+          try { parsed = JSON.parse(row.json); } catch { parsed = undefined; }
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const entries = Object.values(parsed as Record<string, unknown>);
+            const base = Math.max(1, nowMs - entries.length);
+            entries.forEach((value, index) => {
+              if (!value || typeof value !== 'object') return;
+              const receipt = value as { request?: { requestId?: unknown }; state?: unknown; streamed?: unknown; result?: unknown };
+              const requestId = receipt.request?.requestId;
+              if (typeof requestId !== 'string' || !requestId) return;
+              const state = receipt.state === 'completed' ? 'completed' : 'pending';
+              const streamed = receipt.streamed ? 1 : 0;
+              const result = typeof receipt.result === 'string' ? receipt.result : null;
+              upsert.run(sessionId, requestId, state, streamed, result, base + index, JSON.stringify(value));
+            });
+          }
+        }
+        remove.run(row.key);
+      }
+    });
   }
 
   private sql(text: string): StatementSync {
@@ -272,7 +328,8 @@ export class Store {
   private all<T>(table: string): T[] { return (this.sql(`SELECT json FROM ${table} ORDER BY rowid`).all() as { json: string }[]).map(row => JSON.parse(row.json) as T); }
   private session(json: string): IdentifiedSession { return normalizeSessionIdentity(JSON.parse(json) as Session); }
   private run(json: string): IdentifiedRun { return this.identified(JSON.parse(json) as Run); }
-  private identified(run: Run): IdentifiedRun { return normalizeRunIdentity(run, () => this.ownerBackendId(run.sessionId)); }
+  /** The one decode point for runs read from the database: `standing` is computed here, whatever was stored. */
+  private identified(run: Run): IdentifiedRun { return withStanding(normalizeRunIdentity(run, () => this.ownerBackendId(run.sessionId))); }
   private allSessions(): IdentifiedSession[] {
     this.sessionCache ??= (this.sql('SELECT json FROM sessions ORDER BY rowid').all() as { json: string }[]).map(row => {
       const session = this.session(row.json);
@@ -302,8 +359,9 @@ export class Store {
     if (candidate.kind !== 'native' || candidate.archivedAt || !candidate.nativeSessionId) return;
     const { backendId, nativeSessionId } = candidate;
     const sessions = this.allSessions();
-    const activeRuns = this.listUnfinishedNativeRuns();
-    for (const run of activeRuns) {
+    // A released input still waiting to be heard of names its chat as well: a late receipt would bind there.
+    const openRuns = [...this.listActiveRuns(), ...this.listReconcilableRuns()];
+    for (const run of openRuns) {
       if (run.sessionId === ignoreRunSessionId) continue;
       if (run.native?.backendId === backendId && run.native.nativeSessionId === nativeSessionId) {
         throw new AppError('NATIVE_SESSION_ID_IN_USE', 'This native session is still referenced by an unresolved run', 409, {
@@ -314,7 +372,7 @@ export class Store {
     for (const owner of sessions) {
       if (owner.id === ignoreSessionId || owner.kind !== 'native') continue;
       if (owner.backendId !== backendId || owner.nativeSessionId !== nativeSessionId) continue;
-      if (!owner.archivedAt || activeRuns.some(run => run.sessionId === owner.id)) {
+      if (!owner.archivedAt || openRuns.some(run => run.sessionId === owner.id)) {
         throw new AppError('NATIVE_SESSION_ID_IN_USE', 'This native session is already bound to another conversation', 409, {
           backendId, ownerSessionId: owner.id,
         });
@@ -419,23 +477,32 @@ export class Store {
   deleteFolderFavorite(id: string) { workspaceRecords.deleteFolderFavorite(this.port, id); }
 
   configureTitleRules(read: () => { rules?: readonly TitleRule[]; timeZone?: string }): void { this.titleRules = read; }
+  private canonicalTitleRules(rules: readonly TitleRule[]): TitleRule[] {
+    return rules.map(rule => rule.match.directories?.length
+      ? { ...rule, match: { ...rule.match, directories: rule.match.directories.map(dir => canonicalPathSync(dir)) } }
+      : rule);
+  }
   private withDisplayTitle<T extends Session>(session: T): T {
     const { displayTitle: _derived, ...rest } = session;
     const { rules } = this.titleRules();
     if (!rules?.length) return rest as T;
-    const displayTitle = renderDisplayTitle(rules, session, this.titleRuleContext(session));
+    const displayTitle = renderDisplayTitle(this.canonicalTitleRules(rules), session, this.titleRuleContext(session));
     return (displayTitle ? { ...rest, displayTitle } : rest) as T;
   }
   titleRuleFor(session: Session): TitleRule | undefined {
     const { rules } = this.titleRules();
-    return rules?.length ? matchTitleRule(rules, session, this.titleRuleContext(session)) : undefined;
+    return rules?.length ? matchTitleRule(this.canonicalTitleRules(rules), session, this.titleRuleContext(session)) : undefined;
   }
   private titleRuleContext(session: Pick<Session, 'projectId'>): TitleRuleContext {
     const projects = this.allProjects();
     const project = projects.get(session.projectId);
     const originProject = project?.worktree ? projects.get(project.worktree.originProjectId) : undefined;
     const { timeZone } = this.titleRules();
-    return { ...(project ? { project } : {}), ...(originProject ? { originProject } : {}), ...(timeZone ? { timeZone } : {}) };
+    return {
+      ...(project ? { project: { ...project, cwd: canonicalPathSync(project.cwd) } } : {}),
+      ...(originProject ? { originProject: { ...originProject, cwd: canonicalPathSync(originProject.cwd) } } : {}),
+      ...(timeZone ? { timeZone } : {}),
+    };
   }
   refreshDisplayTitles(): number {
     return this.transaction(() => {
@@ -482,6 +549,7 @@ export class Store {
         this.getSession(id);
         this.sql('DELETE FROM events WHERE session_id=?').run(id);
         this.sql('DELETE FROM runs WHERE session_id=?').run(id);
+        this.sql('DELETE FROM stop_receipts WHERE session_id=?').run(id);
         for (const prefix of SESSION_SETTING_PREFIXES) this.sql('DELETE FROM settings WHERE key=?').run(`${prefix}${id}`);
         this.sql('DELETE FROM sessions WHERE id=?').run(id);
         this.sessionSnapshotAppends.delete(id);
@@ -571,6 +639,11 @@ export class Store {
     return (this.sql("SELECT id FROM sessions WHERE json_extract(json,'$.state')='waiting' AND json_extract(json,'$.archivedAt') IS NULL").all() as { id: string }[]).map(row => row.id);
   }
   listSessions(): IdentifiedSession[] { return this.allSessions().sort((a, b) => (b.lastActivityAt ?? b.createdAt).localeCompare(a.lastActivityAt ?? a.createdAt)); }
+  pendingNativeConfigBase(session: Session) {
+    if (!session.configPending || session.archivedAt) return undefined;
+    const previous = this.getSetting<Pick<Session, 'model' | 'mode' | 'approval' | 'backendProfileId' | 'toolGroups' | 'extensionsOff'> | undefined>(`${PENDING_NATIVE_CONFIG_PREFIX}${session.id}`, undefined);
+    return previous && (['model', 'mode', 'approval', 'backendProfileId'] as const).some(key => previous[key] !== session[key]) ? previous : undefined;
+  }
   updateSession(id: string, patch: Partial<Session>): IdentifiedSession {
     return this.transaction(() => {
       const current = this.getSession(id);
@@ -584,12 +657,19 @@ export class Store {
       if (item.kind === 'native' && !item.archivedAt && (identityChanged || restored)) {
         this.assertNativeIdentityAvailable(item, id, id);
       }
+      if (item.kind === 'native' && item.configPending && !current.configPending) {
+        const { model, mode, approval, backendProfileId, nativeRuntime, toolGroups, extensionsOff } = current;
+        this.setSetting(`${PENDING_NATIVE_CONFIG_PREFIX}${id}`, { model, mode, approval, backendProfileId: backendProfileId ?? nativeRuntime?.profileId, toolGroups, extensionsOff });
+      } else if (current.configPending && !item.configPending) {
+        this.deleteSetting(`${PENDING_NATIVE_CONFIG_PREFIX}${id}`);
+      }
       this.replace('sessions', id, item);
-      if (item.backendId === 'claude' && current.nativeSessionId && current.nativeSessionId !== item.nativeSessionId
+      if (retiresInputsOnIdRotation(item.backendId) && current.nativeSessionId && current.nativeSessionId !== item.nativeSessionId
         && item.previousNativeSessionIds?.includes(current.nativeSessionId)) {
-        for (const run of this.listUnfinishedNativeRuns(id)) {
+        for (const run of this.listActiveRuns(id)) {
           if (run.native && runsApi.isRetiredUnconfirmed(item, run.native)) {
-            this.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
+            const at = now();
+            this.applyRunEvent(run.id, { type: 'released', at, proof: 'session_rotated' }, { queueReleasedAt: at });
           }
         }
       }
@@ -765,7 +845,7 @@ export class Store {
   steerQueuedNativeRun(sessionId: string, sourceRunId: string, commandId: string, target: NativeTurnTarget, config: NativeRunConfig, ownerRunId?: string): IdentifiedRun {
     return runsApi.steerQueuedNativeRun(this.port, sessionId, sourceRunId, commandId, target, config, ownerRunId);
   }
-  requeueSteer(id: string): IdentifiedRun | undefined { return runsApi.requeueSteer(this.port, id); }
+  requeueSteer(id: string, options?: { provenInputEmpty: true }): IdentifiedRun | undefined { return runsApi.requeueSteer(this.port, id, options); }
   getRun(id: string): IdentifiedRun { return runsApi.getRun(this.port, id); }
   previousRunId(sessionId: string, runId: string): string | undefined { return runsApi.previousRunId(this.port, sessionId, runId); }
   findRunByCommand(sessionId: string, commandId: string): IdentifiedRun | undefined { return runsApi.findRunByCommand(this.port, sessionId, commandId); }
@@ -779,10 +859,20 @@ export class Store {
     return Boolean(this.sql("SELECT 1 FROM runs WHERE session_id=? AND json_extract(json,'$.state') IN ('queued','running') LIMIT 1").get(sessionId));
   }
   updateRun(id: string, patch: Partial<Run>): IdentifiedRun { return runsApi.updateRun(this.port, id, patch); }
-  transitionNativeRun(id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
-    return runsApi.transitionNativeRun(this.port, id, expectedDelivery, nativePatch, runPatch);
+  /** A native run changes state: what happened, and the older fields that go with it (`store/runs.ts#applyRunEvent`). */
+  applyRunEvent(id: string, event: RunEvent, nativePatch: Partial<NativeRunDetails> = {}, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
+    return runsApi.applyRunEvent(this.port, id, event, nativePatch, runPatch);
   }
-  listUnfinishedNativeRuns(sessionId?: string): IdentifiedRun[] { return runsApi.listUnfinishedNativeRuns(this.port, sessionId); }
+  /** Writes what a native run carries (ids, times, a diagnostic) without changing its state (`store/runs.ts#annotateNativeRun`). */
+  annotateNativeRun(id: string, nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
+    return runsApi.annotateNativeRun(this.port, id, nativePatch, runPatch);
+  }
+  /** The runs that still hold their conversation: queued, on their way in, unconfirmed, or with a turn that has not ended. Oldest first. */
+  listActiveRuns(sessionId?: string): IdentifiedRun[] { return runsApi.listActiveRuns(this.port, sessionId); }
+  /** The runs let go of the queue with a receipt or an outcome still unheard. They hold nothing; only what corrects history late reads them. */
+  listReconcilableRuns(sessionId?: string): IdentifiedRun[] { return runsApi.listReconcilableRuns(this.port, sessionId); }
+  /** A message of the conversation is on its way into the CLI (`runs.ts#isDeliveringRun`). */
+  isDeliveringNativeRun(sessionId: string): boolean { return runsApi.listActiveRuns(this.port, sessionId).some(runsApi.isDeliveringRun); }
   listRecentNativeRuns(sessionId: string, limit = 100): IdentifiedRun[] { return runsApi.listRecentNativeRuns(this.port, sessionId, limit); }
   listProviderEndedNativeRuns(): IdentifiedRun[] { return runsApi.listProviderEndedNativeRuns(this.port); }
   searchPrompts(pattern: string, limit: number, sessionId?: string, excludedBackendIds?: readonly string[], excludeTaskWorkspaces = false, hidePluginAgents = false, assistantHistory = false): MessageSearchHit[] {

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parsePath, type Op } from '../packages/contracts/src/svg-paths.js';
 
 /**
  * Generates the agent (backend) marks for web, Android and the Swift apps from the vendors' own
@@ -22,108 +23,6 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const checkOnly = process.argv.includes('--check');
 const srcDir = resolve(root, 'scripts/agent-marks');
-
-// MARK: - SVG path parsing (M/L/H/V/C/A/Z, absolute + relative, packed arc flags)
-
-type Op =
-  | { k: 'M' | 'L'; x: number; y: number }
-  | { k: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
-  | { k: 'Z' };
-
-const NUM = /-?\d*\.?\d+(?:e[-+]?\d+)?/y;
-
-function arcToCubics(x1: number, y1: number, rx0: number, ry0: number, phiDeg: number, large: number, sweep: number, x2: number, y2: number): Op[] {
-  if (rx0 === 0 || ry0 === 0) return [{ k: 'L', x: x2, y: y2 }];
-  let rx = rx0; let ry = ry0;
-  const phi = ((phiDeg % 360) * Math.PI) / 180;
-  const cosf = Math.cos(phi); const sinf = Math.sin(phi);
-  const dx = (x1 - x2) / 2; const dy = (y1 - y2) / 2;
-  const x1p = cosf * dx + sinf * dy; const y1p = -sinf * dx + cosf * dy;
-  const lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
-  if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
-  const num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
-  const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
-  const co = Math.sqrt(Math.max(0, num / den)) * (large === sweep ? -1 : 1);
-  const cxp = (co * rx * y1p) / ry; const cyp = (-co * ry * x1p) / rx;
-  const cx = cosf * cxp - sinf * cyp + (x1 + x2) / 2;
-  const cy = sinf * cxp + cosf * cyp + (y1 + y2) / 2;
-  const ang = (ux: number, uy: number, vx: number, vy: number) => {
-    const a = Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy)))));
-    return ux * vy - uy * vx < 0 ? -a : a;
-  };
-  const ux = (x1p - cxp) / rx; const uy = (y1p - cyp) / ry;
-  const th1 = ang(1, 0, ux, uy);
-  let dth = ang(ux, uy, (-x1p - cxp) / rx, (-y1p - cyp) / ry) % (2 * Math.PI);
-  if (!sweep && dth > 0) dth -= 2 * Math.PI;
-  if (sweep && dth < 0) dth += 2 * Math.PI;
-  const segs = Math.max(1, Math.ceil(Math.abs(dth) / (Math.PI / 2)));
-  const point = (t: number): [number, number] => [
-    cx + rx * Math.cos(t) * cosf - ry * Math.sin(t) * sinf,
-    cy + rx * Math.cos(t) * sinf + ry * Math.sin(t) * cosf,
-  ];
-  const deriv = (t: number): [number, number] => [
-    -rx * Math.sin(t) * cosf - ry * Math.cos(t) * sinf,
-    -rx * Math.sin(t) * sinf + ry * Math.cos(t) * cosf,
-  ];
-  const ops: Op[] = [];
-  for (let s = 0; s < segs; s += 1) {
-    const t1 = th1 + (dth * s) / segs; const t2 = th1 + (dth * (s + 1)) / segs;
-    const k = (4 / 3) * Math.tan((t2 - t1) / 4);
-    const [ax, ay] = point(t1); const [bx, by] = point(t2);
-    const [d1x, d1y] = deriv(t1); const [d2x, d2y] = deriv(t2);
-    ops.push({ k: 'C', x1: ax + k * d1x, y1: ay + k * d1y, x2: bx - k * d2x, y2: by - k * d2y, x: bx, y: by });
-  }
-  return ops;
-}
-
-function parsePath(d: string, group: [number, number]): Op[] {
-  const ops: Op[] = [];
-  let i = 0; let cmd: string | null = null;
-  let cur: [number, number] = [...group]; let start: [number, number] = [...group];
-  const skip = () => { while (i < d.length && /[\s,]/.test(d[i]!)) i += 1; };
-  const num = () => { skip(); NUM.lastIndex = i; const m = NUM.exec(d); if (!m) throw new Error(`number expected at ${i} in ${d.slice(0, 40)}`); i = NUM.lastIndex; return parseFloat(m[0]); };
-  const flag = () => { skip(); const v = d[i] === '1' ? 1 : 0; i += 1; return v; };
-  for (;;) {
-    skip();
-    if (i >= d.length) break;
-    if (/[A-Za-z]/.test(d[i]!)) {
-      cmd = d[i]!; i += 1;
-      if (cmd === 'Z' || cmd === 'z') { ops.push({ k: 'Z' }); cur = [...start]; continue; }
-    }
-    const c: string = cmd!;
-    if (c === 'M' || c === 'm') {
-      let x = num(); let y = num();
-      if (c === 'm') { x += cur[0]; y += cur[1]; }
-      cur = [x, y]; start = [x, y]; ops.push({ k: 'M', x, y });
-      cmd = c === 'M' ? 'L' : 'l';
-    } else if (c === 'L' || c === 'l') {
-      let x = num(); let y = num();
-      if (c === 'l') { x += cur[0]; y += cur[1]; }
-      cur = [x, y]; ops.push({ k: 'L', x, y });
-    } else if (c === 'H' || c === 'h') {
-      let x = num();
-      if (c === 'h') x += cur[0];
-      cur = [x, cur[1]]; ops.push({ k: 'L', x, y: cur[1] });
-    } else if (c === 'V' || c === 'v') {
-      let y = num();
-      if (c === 'v') y += cur[1];
-      cur = [cur[0], y]; ops.push({ k: 'L', x: cur[0], y });
-    } else if (c === 'C' || c === 'c') {
-      let x1 = num(); let y1 = num(); let x2 = num(); let y2 = num(); let x = num(); let y = num();
-      if (c === 'c') { x1 += cur[0]; y1 += cur[1]; x2 += cur[0]; y2 += cur[1]; x += cur[0]; y += cur[1]; }
-      ops.push({ k: 'C', x1, y1, x2, y2, x, y }); cur = [x, y];
-    } else if (c === 'A' || c === 'a') {
-      const rx = num(); const ry = num(); const rot = num(); const large = flag(); const sweep = flag();
-      let x = num(); let y = num();
-      if (c === 'a') { x += cur[0]; y += cur[1]; }
-      ops.push(...arcToCubics(cur[0], cur[1], rx, ry, rot, large, sweep, x, y));
-      cur = [x, y];
-    } else {
-      throw new Error(`unsupported path command ${c}`);
-    }
-  }
-  return ops;
-}
 
 function sourcePaths(file: string): Op[][] {
   const svg = readFileSync(resolve(srcDir, file), 'utf8');

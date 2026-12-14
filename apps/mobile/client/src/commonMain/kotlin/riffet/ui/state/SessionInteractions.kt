@@ -8,6 +8,7 @@ import riffet.shared.RiffetApi
 import riffet.i18n.L10n
 import riffet.ui.composer.newClientId
 import riffet.shared.nativeCurrentInteraction
+import riffet.shared.nativeExtendInteraction
 import riffet.shared.nativeInteraction
 
 /**
@@ -32,14 +33,16 @@ internal class SessionInteractions(
         revision: String,
         action: String,
         selectedIds: List<String>?,
-    ): NativeInteractionResult {
-        val response = NativeInteractionResponse(interactionId, revision, newClientId(), action, selectedIds)
-        return if (core.value.sessionId == sessionId && core.value.selected?.id == sessionId) {
+    ): NativeInteractionResult = respondToInteraction(
+        sessionId, NativeInteractionResponse(interactionId, revision, newClientId(), action, selectedIds),
+    )
+
+    suspend fun respondToInteraction(sessionId: String, response: NativeInteractionResponse): NativeInteractionResult =
+        if (core.value.sessionId == sessionId && core.value.selected?.id == sessionId) {
             respondInteraction(response)
         } else {
             api.nativeInteraction(sessionId, response)
         }
-    }
 
     suspend fun respondInteraction(response: NativeInteractionResponse): NativeInteractionResult {
         val opened = core.value
@@ -104,6 +107,15 @@ internal class SessionInteractions(
         core.tryUpdate { state -> if (state.observes(opened)) state.withInteraction(current) else null }
         val observed = core.value
         return if (observed.epoch == opened.epoch && observed.sessionId == sessionId) observed.interaction else null
+    }
+
+    suspend fun extendInteraction(interactionId: String): NativeInteraction {
+        val opened = core.value
+        val sessionId = opened.sessionId
+            ?: error(L10n.uiText("composer.error.sessionClosed"))
+        val updated = api.nativeExtendInteraction(sessionId, interactionId)
+        core.tryUpdate { state -> if (state.observes(opened)) state.withInteraction(updated) else null }
+        return updated
     }
 
     private fun StoreState.observes(opened: StoreState): Boolean =

@@ -31,7 +31,7 @@ struct CopyButton: View {
             Image(icon: copied != nil ? "checkmark" : "doc.on.doc").font(.riffet(size: S(11)))
         }
         .buttonStyle(IconButtonStyle(size: 20))
-        .help(help)
+        .tip(help)
         .background {
             FeedbackVisibilityProbe { id, visible in
                 if visible { visibleProbes.insert(id) } else { visibleProbes.remove(id) }

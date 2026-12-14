@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -19,7 +20,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -46,6 +46,7 @@ import riffet.shared.NativeFeatures
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetClientConfig
 import riffet.shared.RiffetConnection
+import riffet.shared.restoreAndroid
 import riffet.shared.clearLocalDnsCache
 import riffet.shared.createServerDiscovery
 import riffet.shared.createAppPreferences
@@ -54,13 +55,18 @@ import riffet.shared.createDeviceTokenStore
 import riffet.shared.serverOrigin
 import riffet.ui.composer.migrateLegacyOutbox
 import riffet.ui.app.RiffetNavigation
+import riffet.ui.app.InstalledWorkbench
+import riffet.ui.app.Tempo
+import riffet.ui.state.BackgroundWork
 import riffet.ui.state.ListPolling
-import riffet.ui.state.SessionMarks
 import riffet.ui.state.SessionStore
 import riffet.ui.state.RiffetConnectionState
-import riffet.ui.state.active
 import riffet.ui.state.currentStep
+import riffet.ui.state.traced
 import riffet.ui.platform.KeepAliveNotice
+import riffet.ui.plugins.PluginHub
+import riffet.contracts.AgentIds
+import riffet.contracts.PluginCapabilities
 
 /**
  * The app's process-scoped state: the connection, the session store and the navigation.
@@ -76,23 +82,41 @@ import riffet.ui.platform.KeepAliveNotice
  */
 object RiffetHost {
     private val scope = MainScope()
+    internal val connectionScope: CoroutineScope get() = scope
     private lateinit var appContext: Context
 
-    val navigation = RiffetNavigation()
+    val navigation by lazy { RiffetNavigation() }
     val drafts by lazy { ComposerDrafts(createAppPreferences()) }
     private val tokens by lazy { createDeviceTokenStore() }
     val connection: RiffetConnection by lazy {
-        RiffetConnection(tokens, config = RiffetClientConfig(features = listOf("pi-agent", "antigravity-agent", "projectless-tasks", riffet.contracts.SERVER_LINKS_FEATURE)))
+        RiffetConnection(
+            tokens,
+            http = null,
+            config = RiffetClientConfig(
+                features = listOf("pi-agent", "antigravity-agent", "projectless-tasks", riffet.contracts.SERVER_LINKS_FEATURE, AgentIds.PLUGIN_AGENTS_FEATURE),
+                pluginCapabilities = PluginCapabilities.ANDROID,
+            ),
+        ).also { client ->
+            client.onDeviceBindingsChanged = { saved ->
+                traced("riffet.start.bindings") { RiffetDevice.retainBindings(saved) }
+            }
+        }
     }
-    var currentOrigin: String? = null
-        private set
+    val currentOrigin: String? get() = _installed.value?.origin
 
-    fun isCurrentStore(store: SessionStore): Boolean = _store.value === store
+    fun isCurrentStore(store: SessionStore): Boolean = currentStore === store
     val notifier: RiffetNotifier by lazy { RiffetNotifier(appContext) }
     private val features get() = NativeFeatures.shared
 
-    private val _store = MutableStateFlow<SessionStore?>(null)
-    val store: StateFlow<SessionStore?> = _store.asStateFlow()
+    private val _installed = MutableStateFlow<InstalledWorkbench?>(null)
+    internal val installed = _installed.asStateFlow()
+    val currentStore: SessionStore? get() = _installed.value?.store
+    val plugins: PluginHub? get() = _installed.value?.plugins
+    internal fun isReading(store: SessionStore, id: String): Boolean =
+        foreground && _installed.value?.let { it.store === store && it.reading(id) } == true
+
+    internal fun canNotify(store: SessionStore, id: String): Boolean =
+        isCurrentStore(store) && !store.unauthenticated.value && !isReading(store, id)
 
     /** True until the stored pairing has been read; the unpaired screen must not flash before it. */
     private val _restoring = MutableStateFlow(true)
@@ -106,11 +130,6 @@ object RiffetHost {
     var hasSavedPairing = true
         private set
 
-    private var storeScope: CoroutineScope? = null
-
-    /** Saved replies (收藏) for the open transcript and the sidebar's bookmarks; null until installed. */
-    var marks: SessionMarks? = null
-        private set
     private var restoreStarted = false
     private var keepAlive = false
     private var foreground = false
@@ -124,7 +143,6 @@ object RiffetHost {
     private val pokes = Channel<Unit>(Channel.CONFLATED)
 
     /** The installed store's device copy, closed when a new pairing replaces it. */
-    private var cache: TimelineCache? = null
     private var cacheFinalizer: Job? = null
 
     /** When each mid-turn conversation was first seen mid-turn; the progress clock starts there. */
@@ -135,8 +153,19 @@ object RiffetHost {
     private var activeNetwork: Network? = null
     private var networkBlocked = false
     private var networkChangedWhileAway = false
+    private var probesPaused = false
 
     internal val networkAvailable: Boolean get() = !networkLost && !networkBlocked
+
+    /** Idle background streams keep their normal retries. Only address probes and discovery pause. */
+    private fun updateProbes(store: SessionStore? = currentStore, returning: Boolean = false) {
+        if (store == null) return
+        val pause = networkBlocked || (!foreground && !keepAlive)
+        // Repeated resumed() calls would restart the offline settle window.
+        if (pause == probesPaused && !returning) return
+        probesPaused = pause
+        if (pause) store.reachability.paused() else store.reachability.resumed()
+    }
 
     /**
      * Evidence, gathered while in the background with the keep-alive service up, that the system
@@ -152,40 +181,58 @@ object RiffetHost {
     /** Shortcuts the launcher's rate limit refused; published again on the next [onForeground]. */
     private var pendingShortcuts: Pair<List<RiffetShortcuts.Entry>, String>? = null
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun initialize(context: Context) {
         appContext = context.applicationContext
-        RiffetDevice.initialize(appContext)
-        val version = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull()
-        AppLog.log("app", "start version=$version android=${android.os.Build.VERSION.SDK_INT} device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        traced("riffet.start.device") { RiffetDevice.initialize(appContext) }
+        scope.launch(Dispatchers.IO) {
+            AppLog.log("app", "start version=${BuildConfig.VERSION_NAME} android=${android.os.Build.VERSION.SDK_INT} device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+            watchNetwork()
+        }
+    }
+
+    private var observing = false
+
+    /** Main only. Start exactly once, either for the first installation or for a
+     * foreground service which may need to stop even if restoration fails. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun observe() {
+        if (observing) return
+        observing = true
         scope.launch {
-            _store
+            _installed.map { it?.store }
                 .flatMapLatest { store ->
                     if (store == null) {
-                        flowOf(false)
+                        flowOf(null to false)
                     } else {
                         // A rejected token ends the keep-alive: nothing it could receive would be authorised.
                         // A device that agents may call stays reachable (docs/DEVICES.md §3). An open but
                         // idle stream counts only in front: in the background it would hold the ongoing
                         // notification, and the status-bar island with it, after every turn has ended.
                         combine(store.connection, activeSessions(store), store.unauthenticated, DeviceControl.allowed, inFront) { connection, active, signedOut, device, front ->
-                            !signedOut && ((front && connection != RiffetConnectionState.Idle) || active.isNotEmpty() || device)
+                            store to (!signedOut && ((front && connection != RiffetConnectionState.Idle) || active.isNotEmpty() || device))
                         }
                     }
                 }
                 .distinctUntilChanged()
-                .collect { active ->
+                .collect { (owner, active) ->
+                    if (currentStore !== owner) return@collect
                     AppLog.log("app", "keepAlive=$active")
                     keepAlive = active
+                    updateProbes()
                     syncKeepAlive()
                 }
         }
-        scope.launch { _store.collectLatest { store -> if (store != null) watch(store) } }
-        watchNetwork()
-        MetricsReporter.run(scope, inFront) { connection.apiOrNull() }
-        // Whatever the reader opens is read: its alert has nothing left to say.
         scope.launch {
-            snapshotFlow { navigation.session?.id }.collect { id -> if (id != null) currentOrigin?.let { notifier.cancel(id, it) } }
+            // There is no file cache, poller or metrics destination before the first
+            // installation. These observers stay process-wide across later switches.
+            _installed.first { it != null }
+            riffet.ui.platform.CacheRegistry.register(riffet.ui.platform.RegisteredCache(
+                "files", riffet.contracts.CLIENT_WORK_BUDGET_FILE_CACHE_BYTES,
+                { installed.value?.fileCache?.sizeBytes ?: 0L },
+                { installed.value?.fileCache?.clear() },
+            ))
+            MetricsReporter.run(scope, inFront) { connection.apiOrNull() }
+            RiffetSyncService.active.collect { pokes.trySend(Unit) }
         }
     }
 
@@ -203,7 +250,7 @@ object RiffetHost {
                     activeNetwork = null
                     networkLost = true
                     clearLocalDnsCache()
-                    _store.value?.reachability?.network(available = false)
+                    currentStore?.reachability?.network(available = false)
                 }
             }
 
@@ -214,11 +261,12 @@ object RiffetHost {
                     activeNetwork = network
                     networkLost = false
                     networkBlocked = false
+                    if (restored) clearLocalDnsCache()
+                    updateProbes()
                     if (!restored) return@launch
-                    clearLocalDnsCache()
                     AppLog.log("app", "network restored")
-                    _store.value?.reachability?.network(available = true)
-                    if (foreground) _store.value?.wake(networkChanged = true)
+                    currentStore?.reachability?.network(available = true)
+                    if (foreground) currentStore?.wake(networkChanged = true)
                     else networkChangedWhileAway = true
                     pokes.trySend(Unit)
                     RiffetDevice.kick()
@@ -235,11 +283,11 @@ object RiffetHost {
                         networkBlocked = true
                         if (!foreground && keepAlive) blockedInBackground = true
                         // The system holds this app back (Doze); the network is there, so this is a pause, not 无网络.
-                        _store.value?.reachability?.paused()
+                        updateProbes()
                     } else if (networkBlocked) {
                         networkBlocked = false
-                        _store.value?.reachability?.resumed()
-                        if (foreground) _store.value?.wake()
+                        updateProbes()
+                        if (foreground) currentStore?.wake()
                         pokes.trySend(Unit)
                         RiffetDevice.kick()
                     }
@@ -255,37 +303,43 @@ object RiffetHost {
     }
 
     /** Polls, notifies and describes progress for one store, for as long as it is installed. */
-    private suspend fun watch(store: SessionStore) = coroutineScope {
-        val origin = currentOrigin ?: return@coroutineScope
+    private suspend fun watch(installed: InstalledWorkbench) = coroutineScope {
+        val store = installed.store
+        val marks = installed.marks
+        // Unlink closes a visit, not the user's saved draft. Observe even between Activities.
+        launch {
+            store.unlinkedSession.collect { id ->
+                if (isCurrentStore(store) && navigation.session?.id == id && store.selected.value == null) navigation.close()
+            }
+        }
+        val origin = installed.origin ?: return@coroutineScope
         // The server answered again: the list and the device streams catch up now (the store redials its own).
         launch {
             store.reachability.recovered.collect {
+                if (!isCurrentStore(store)) return@collect
                 pokes.trySend(Unit)
                 RiffetDevice.kick()
             }
         }
-        connection.apiOrNull()?.takeIf { serverOrigin(it.baseUrl) == origin }?.let { api ->
-            launch { RiffetDevice.watch(store, api, origin, marks, { foreground || keepAlive }) { id -> foreground && navigation.session?.id == id } }
+        // The approvals on screen (a detail, or the list that holds them) are not announced again.
+        RiffetDevice.viewingApprovals = { foreground && navigation.viewingApprovals }
+        installed.api.let { api ->
+            launch { RiffetDevice.watch(store, api, origin, marks, { foreground || keepAlive && RiffetSyncService.active.value }) { id -> isReading(store, id) } }
         }
         launch {
             store.activity.collect { activity ->
+                if (!isCurrentStore(store)) return@collect
                 notifier.resolve(activity.sessions, origin)
                 if (!features.isOn(NativeFeature.ALERTS)) return@collect
                 for (alert in activity.alerts) {
-                    if (foreground && navigation.session?.id == alert.session.id) continue
-                    launch { notifier.alert(store, alert, origin) }
+                    if (!canNotify(store, alert.session.id)) continue
+                    notifier.alert(this, store, alert, origin)
                 }
             }
         }
-        launch {
-            store.list
-                .filter { it.loaded || it.sessions.isNotEmpty() }
-                .map { RiffetShortcuts.recent(it.sessions) }
-                .distinctUntilChanged()
-                .collect { entries ->
-                    pendingShortcuts = entries to origin
-                    publishShortcuts()
-                }
+        installed.tempo.submit(Tempo.Task.SHORTCUTS) {
+            // Register the continuing observer in the installation, not the frame callback.
+            installed.scope.launch { observeShortcuts(installed, origin) }
         }
         launch {
             combine(
@@ -295,24 +349,25 @@ object RiffetHost {
                 combine(store.timeline, AppLanguages.changes) { timeline, language -> language to currentStep(timeline) }
                     .distinctUntilChanged().flowOn(Dispatchers.Default),
                 store.connection,
-            ) { active, selected, step, connection -> describe(active, selected, step.second, connection) }
-                .distinctUntilChanged()
-                .collect { _live.value = it }
+            ) { active, selected, step, connection ->
+                if (isCurrentStore(store)) describe(active, selected, step.second, connection) else null
+            }.collect { if (it != null && isCurrentStore(store)) _live.value = it }
         }
         // Until the server rejects the token; then only a new pairing (a new store) polls again.
-        val savedMarks = marks
         var failures = 0
-        while (!store.unauthenticated.value) {
+        while (isCurrentStore(store) && !store.unauthenticated.value) {
             val visible = foreground
-            if (visible || keepAlive) {
+            if (visible || keepAlive && RiffetSyncService.active.value) {
                 failures = try {
                     // A failure is reported to the store's reachability, which looks for the server's address.
                     store.pollSessions()
+                    if (!isCurrentStore(store)) return@coroutineScope
                     if (visible && cutOffPending) reportCutOff("reads failed in background")
                     0
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Throwable) {
+                    if (!isCurrentStore(store)) return@coroutineScope
                     // Unreachable for now; the next read tries again, later each time it fails.
                     AppLog.log("app", "poll failed ${error::class.simpleName}: ${error.message}")
                     if (!visible && keepAlive && !networkLost) backgroundFailures++
@@ -320,7 +375,7 @@ object RiffetHost {
                     failures + 1
                 }
                 try {
-                    savedMarks?.poll()
+                    marks.poll()
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Throwable) {
@@ -328,7 +383,7 @@ object RiffetHost {
                 }
             }
             val busy = features.isOn(NativeFeature.BACKGROUND_WATCH) &&
-                store.list.value.sessions.any { it.archivedAt == null && it.state.active }
+                store.listPresentation.value.activeSessions.isNotEmpty()
             val interval = when {
                 // Slower while the open stream already covers the list; see `ListPolling`.
                 visible -> ListPolling.foregroundDelay(store, failures)
@@ -345,8 +400,8 @@ object RiffetHost {
      * off, and then the process stays up only for an open stream, as it did before.
      */
     private fun activeSessions(store: SessionStore): Flow<List<Session>> =
-        combine(store.list, snapshotFlow { features.isOn(NativeFeature.BACKGROUND_WATCH) }) { list, watching ->
-            if (watching) list.sessions.filter { it.archivedAt == null && it.state.active } else emptyList()
+        combine(store.listPresentation, snapshotFlow { features.isOn(NativeFeature.BACKGROUND_WATCH) }) { prepared, watching ->
+            if (watching) prepared.activeSessions else emptyList()
         }.distinctUntilChanged()
 
     private fun describe(active: List<Session>, selected: Session?, step: String?, connection: RiffetConnectionState): LiveStatus {
@@ -390,24 +445,57 @@ object RiffetHost {
      * Restores the paired connection once per process. [serverUrl] is the adb override (see
      * [RiffetActivity]); it replaces whatever is connected, so it is honoured on every launch.
      */
-    fun start(serverUrl: String?) {
+    fun start(serverUrl: String?, openingWindow: Boolean = false) {
         val override = serverUrl?.takeIf { it.isNotBlank() }
         if (restoreStarted && override == null) return
         restoreStarted = true
-        scope.launch {
-            hasSavedPairing = runCatching { connection.pairedServers().isNotEmpty() }.getOrDefault(true)
+        // Dispatch the local reads before the first traversal starts.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val cookie = coroutineContext[Job].hashCode()
+            riffet.ui.state.traceAsyncBegin("riffet.tempo.RESTORE", cookie)
+            // Only an Activity cold start may prepare this entry cache. The worker reads
+            // these captured inputs. Store and foreground state stay on Main.
+            val prefetch = openingWindow && currentStore == null && override == null
+            val previousWrites = if (prefetch) cacheFinalizer else null
+            var candidate: Pair<String, ListCache>? = null
             try {
-                val legacyServer = tokens.loadServer()
-                val legacyOrigin = tokens.loadOrigin() ?: legacyServer?.let(::serverOrigin)
-                migrateLegacyOutbox(legacyServer?.takeIf { serverOrigin(it) == legacyOrigin })
-                val api = override?.let { connection.connectAndRemember(it) } ?: connection.restore()
-                if (api != null && (override != null || _store.value == null)) install(api)
+                // Build the process-wide HTTP client and read the legacy preferences off the UI
+                // thread. Pairing changes, device callbacks and store installation stay on Main.
+                val client = connection
+                val api = client.restoreAndroid(override, onSelected = { selected ->
+                    if (prefetch) {
+                        val cache = ListCache(createLocalFiles(), selected, previousWrites = previousWrites)
+                        candidate = selected to cache
+                        cache.prime(this)
+                    }
+                }) {
+                    riffet.ui.state.traceAsyncBegin("riffet.start.legacy", cookie)
+                    try {
+                        val legacyServer = tokens.loadServer()
+                        val legacyOrigin = tokens.loadOrigin() ?: legacyServer?.let(::serverOrigin)
+                        migrateLegacyOutbox(legacyServer?.takeIf { serverOrigin(it) == legacyOrigin })
+                    } finally {
+                        riffet.ui.state.traceAsyncEnd("riffet.start.legacy", cookie)
+                    }
+                }
+                // Restoring an active pairing already read and decrypted the entire store.
+                // A missing active origin can still leave other servers to choose from.
+                hasSavedPairing = api != null || client.pairedServers().isNotEmpty()
+                if (api != null && client.apiOrNull() === api && (override != null || currentStore == null)) {
+                    val primed = candidate?.takeIf { (selected, _) ->
+                        foreground && currentStore == null && cacheFinalizer === previousWrites && selected == api.baseUrl
+                    }?.second
+                    traced("riffet.start.install") { install(api, primed) }
+                    if (primed != null) candidate = null
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Throwable) {
                 // An unreadable credential leaves the device unpaired for this launch, not crashing on every one.
                 AppLog.log("app", "restore failed ${failure::class.simpleName}: ${failure.message}")
             } finally {
+                candidate?.second?.discardPrime()
+                riffet.ui.state.traceAsyncEnd("riffet.tempo.RESTORE", cookie)
                 _restoring.value = false
             }
         }
@@ -415,51 +503,81 @@ object RiffetHost {
 
     /** The paired store, restoring it first when a notification press is what started the process. */
     suspend fun awaitStore(): SessionStore? {
-        _store.value?.let { return it }
+        currentStore?.let { return it }
         start(null)
         _restoring.first { !it }
-        return _store.value
+        return currentStore
     }
 
     /** Work that must outlive its caller, e.g. a notification press. */
     fun launch(block: suspend CoroutineScope.() -> Unit): Job = scope.launch(block = block)
 
-    /** For writes started from the UI, which an Activity recreated mid-request must not cancel. */
-    val writeScope: CoroutineScope get() = scope
-
     /**
      * A fresh store over [api], replacing the previous one and everything it was subscribed to. Its
      * device copy is the one kept for [api]'s server, so re-pairing the same Mac keeps it.
      */
-    fun install(api: RiffetApi) {
-        val replacing = _store.value != null
+    fun install(api: RiffetApi) = install(api, null)
+
+    private fun install(api: RiffetApi, primed: ListCache?) {
+        observe()
+        val replacing = currentStore != null
         releaseStore()
         if (replacing) navigation.resetForServer(skipRestore = true)
         val child = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        storeScope = child
         AppLog.log("app", "store installed for ${api.baseUrl}")
-        val next = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl), previousWrites = cacheFinalizer)
-        cache = next
-        currentOrigin = serverOrigin(api.baseUrl)
-        marks = SessionMarks(api, child)
+        val retiring = cacheFinalizer
+        val next = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl), previousWrites = retiring)
+        val tempo = Tempo(child, foreground)
         val store = SessionStore(
+            backgroundWork = tempo.work,
+            deferIndexRepair = { repair -> tempo.submit(Tempo.Task.INDEX_REPAIR, run = repair) },
             api = api,
             scope = child,
             timelineCache = next,
-            listCache = ListCache(createLocalFiles(), api.baseUrl),
+            listCache = primed ?: ListCache(createLocalFiles(), api.baseUrl, previousWrites = retiring),
             // Every known address at once, then the ones mDNS finds on this network.
-            probe = { connection.reach { discovery.discover().map { "http://${it.host}:${it.port}" } } },
+            probe = { connection.reach { discovery.discover().flatMap { server -> server.hosts.map { "http://$it:${server.port}" } } } },
         )
         if (networkLost) store.reachability.network(available = false)
-        if (networkBlocked) store.reachability.paused()
-        _store.value = store
+        probesPaused = false
+        updateProbes(store)
+        RiffetDevice.installed(api)
+        val installed = InstalledWorkbench(api, store, child, next, tempo) { id ->
+            if (isCurrentStore(store)) currentOrigin?.let { notifier.cancel(id, it) }
+        }
+        _installed.value = installed
+        // Polling and its children retire with this installation. Only wait on the
+        // predecessor captured above: a later finalizer will join this very scope.
+        child.launch(Dispatchers.Main) {
+            retiring?.join()
+            if (isCurrentStore(store)) watch(installed)
+        }
     }
 
     fun uninstall() {
+        RiffetDevice.uninstalled()
         releaseStore()
         navigation.resetForServer()
         pendingShortcuts = null
         RiffetShortcuts.clear(appContext)
+    }
+
+    private suspend fun observeShortcuts(installed: InstalledWorkbench, origin: String) {
+        val store = installed.store
+        store.list
+            .filter { it.loaded || it.sessions.isNotEmpty() }
+            .map { list ->
+                installed.tempo.work.run(BackgroundWork.Slice.SHORTCUT_UPDATE) {
+                    RiffetShortcuts.recent(list.sessions)
+                }
+            }
+            .distinctUntilChanged()
+            .collect { entries ->
+                installed.tempo.work.checkpoint()
+                if (!isCurrentStore(store)) return@collect
+                pendingShortcuts = entries to origin
+                publishShortcuts()
+            }
     }
 
     private fun publishShortcuts() {
@@ -474,23 +592,22 @@ object RiffetHost {
     }
 
     private fun releaseStore() {
-        val finalWrite = _store.value?.captureFinalFlush()
-        val previousCache = cache
-        marks = null
-        _store.value?.clear()
-        storeScope?.cancel()
-        storeScope = null
-        cache = null
-        currentOrigin = null
-        _store.value = null
+        val previous = _installed.value ?: return
+        _installed.value = null
+        pendingShortcuts = null
+        val finalWrite = previous.store.captureFinalFlush()
+        previous.store.clear()
+        previous.scope.cancel()
+        previous.origin?.let { riffet.shared.DownloadCenter.shared.cancelFor(it) }
+        previous.fileCache.clear()
+        riffet.ui.platform.CacheRegistry.clear()
         _live.value = LiveStatus.IDLE
         activeSince.clear()
-        if (previousCache != null) {
-            val previousFinalizer = cacheFinalizer
-            cacheFinalizer = scope.launch {
-                previousFinalizer?.join()
-                try { finalWrite?.invoke() } finally { previousCache.close() }
-            }
+        val previousFinalizer = cacheFinalizer
+        cacheFinalizer = scope.launch {
+            previousFinalizer?.join()
+            previous.scope.coroutineContext[Job]?.join()
+            try { finalWrite() } finally { previous.cache.close() }
         }
     }
 
@@ -498,7 +615,14 @@ object RiffetHost {
     fun onForeground() {
         AppLog.log("app", "foreground")
         foreground = true
+        updateProbes(returning = true)
         inFront.value = true
+        // The first installation will see inFront and launch its own polling pass.
+        if (!observing) {
+            if (DeviceControl.allowed.value) RiffetDevice.platform.refresh()
+            return
+        }
+        installed.value?.tempo?.work?.foreground = true
         when {
             blockedInBackground -> reportCutOff("network blocked in background")
             backgroundFailures >= CUT_OFF_FAILURES -> cutOffPending = true
@@ -508,13 +632,12 @@ object RiffetHost {
         publishShortcuts()
         val networkChanged = networkChangedWhileAway
         networkChangedWhileAway = false
-        _store.value?.reachability?.resumed()
-        _store.value?.wake(networkChanged = networkChanged)
+        currentStore?.wake(networkChanged = networkChanged)
         pokes.trySend(Unit)
         // A permission changed in system settings while away reaches the server's copy here.
         RiffetDevice.platform.refresh()
         RiffetDevice.kick()
-        navigation.session?.id?.let { id -> currentOrigin?.let { notifier.cancel(id, it) } }
+        RiffetDevice.restoreLeases()
         syncKeepAlive()
     }
 
@@ -523,7 +646,9 @@ object RiffetHost {
         AppLog.log("app", "background")
         foreground = false
         inFront.value = false
-        _store.value?.flush()
+        updateProbes()
+        installed.value?.tempo?.work?.foreground = false
+        currentStore?.flush()
     }
 
     /**
@@ -538,11 +663,7 @@ object RiffetHost {
         if (keepAlive) {
             pendingStop?.cancel()
             pendingStop = null
-            try {
-                appContext.startForegroundService(intent)
-            } catch (_: IllegalStateException) {
-            } catch (_: SecurityException) {
-            }
+            RiffetSyncService.requestStart(appContext)
         } else if (pendingStop == null) {
             // A turn that just ended still posts its alert, which reads the reply first; a frozen
             // process would lose it, so the service outlives the last active turn briefly.

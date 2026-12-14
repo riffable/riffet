@@ -8,7 +8,10 @@ export interface TailscaleCapability {
 }
 export interface CapabilityReport {
   cliPath: string; cliVersion?: string; authenticated: boolean; authMessage?: string;
-  tmux: boolean; nativePersistence: string; models: string[];
+  mux?: boolean;
+  /** @deprecated Wire compatibility for pre-0.15 mobile/Mac clients whose Kotlin schema required `tmux`. Always `false`. */
+  tmux?: boolean;
+  nativePersistence: string; models: string[];
   tailscale: TailscaleCapability;
   checkedAt: string; warnings: string[];
 }
@@ -18,8 +21,29 @@ export interface CapabilityReport {
  * trust store; `inactive`: trusted or not, the running server was started without them; `active`: observed.
  */
 export interface CommandObservation { state: 'unsupported' | 'inactive' | 'untrusted' | 'active' }
-/** What the machine offers every Agent (`GET /api/system/machine`): tmux for their terminals, and the tailnet. Not an Agent's own fact, so it is there while any Agent plugin is off. */
-export interface MachineReport { tmux: boolean; tailscale: TailscaleCapability; warnings: string[]; checkedAt: string; }
+export interface MachineMuxInfo {
+  status: 'ok' | 'missing' | 'unsupported';
+  version?: string;
+  buildHash?: string;
+  bundled?: boolean;
+  reason?: string;
+}
+export interface MachineNodeInfo {
+  version: string;
+  minVersion?: string;
+  bundled?: boolean;
+}
+/** What the machine offers every Agent (`GET /api/system/machine`): riffet-mux terminal host, Node runtime, and the tailnet. Not an Agent's own fact, so it is there while any Agent plugin is off. */
+export interface MachineReport {
+  mux: boolean;
+  muxInfo?: MachineMuxInfo;
+  /** @deprecated Wire compatibility for pre-0.15 mobile/Mac clients whose Kotlin schema required `tmux`. Always `false`. */
+  tmux?: boolean;
+  node?: MachineNodeInfo;
+  tailscale: TailscaleCapability;
+  warnings: string[];
+  checkedAt: string;
+}
 export interface ModelConfigOption { id: string; name: string; description?: string; category?: string; type: 'select'; currentValue: string; options: Array<{ value: string; name: string; description?: string }>; }
 export interface NativeModelVariant { value: string; name: string; }
 export interface ModelInfo {
@@ -177,7 +201,20 @@ export interface NativeBackendCapabilities {
   supportsPrewarm?: boolean;
   /** The backend can take a brand-new session's first user message as a launch argument. */
   supportsInitialPromptArgs?: boolean;
-  slashCommands?: Array<{ name: string; description?: string; hint?: string }>;
+  /** The host can run a side discussion through this driver or its profile gateway. */
+  supportsDiscussion?: boolean;
+  /** The selected profile has a quota reader. A reading can still be empty or unavailable. */
+  supportsUsage?: boolean;
+  /** The host can list MCP servers from this session or its launch configuration. */
+  supportsMcpQuery?: boolean;
+  /** Defaults for this provider's leading commands. A listed skill is always a normal turn. */
+  slashPolicy?: {
+    unknown?: 'reject' | 'forward';
+    result?: NativeSlashItem['result'];
+    /** The backend's planning mode id, when it has one. */
+    planMode?: string;
+  };
+  slashCommands?: Array<Omit<NativeSlashItem, 'kind' | 'path'>>;
   /**
    * Leading slash command (without `/`) that triggers manual context compaction
    * (`summarize` for Cursor, `compact` for Claude Code and Codex). Absent when unsupported.
@@ -227,6 +264,10 @@ export interface NativeSlashItem {
   name: string;
   description?: string;
   hint?: string;
+  /** Where this command answers. Omission inherits the provider's policy. */
+  result?: 'terminal' | 'conversation';
+  /** A managed objective with read, edit, pause, resume and clear. Length is in Unicode code points. */
+  goal?: { maxLength: number };
   /** A `command` only works as the message's first token; a `skill` may also be named mid-message. */
   kind: 'command' | 'skill';
   /** The skill's instruction file, when the provider reports one. */
@@ -236,6 +277,8 @@ export interface NativeSlashItem {
 export interface NativeSlashCatalog {
   items: NativeSlashItem[];
   inlineSkills: boolean;
+  /** A composer can fetch commands without fetching the full model catalog. */
+  slashPolicy?: NativeBackendCapabilities['slashPolicy'];
   /** Set when discovery failed and only the built-in commands are listed. */
   reason?: string;
 }

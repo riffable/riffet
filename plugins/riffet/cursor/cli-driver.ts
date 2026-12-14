@@ -1,10 +1,9 @@
-import { spawn,type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { ApprovalMode, CursorCliSettings } from '@contracts';
-import { AppError, mergePath, resolveCliExecutable, runProcess, shellFunctionInvocation, type ProcessOptions } from '@riffet/plugin-api/kit';
+import { AppError, isExecutableFile, mergePath, resolveCliExecutable, runProcess, shellFunctionInvocation, type ProcessOptions } from '@riffet/plugin-api/kit';
 import { homedir } from 'node:os';
-import { isAbsolute,resolve,join } from 'node:path';
+import { basename,isAbsolute,resolve,join } from 'node:path';
 
 export const APPROVAL_MODES: ApprovalMode[] = ['allowlist','auto-review','unrestricted'];
 
@@ -41,6 +40,43 @@ const profileSecrets=new WeakMap<CursorLaunchProfile,string>();
 
 export interface CursorCommand {command:string;args:string[];env:NodeJS.ProcessEnv;custom:boolean;tmuxEnv?:Record<string,string>;}
 export interface CursorCommandOptions { includeApiKey?:boolean; terminal?:boolean; /** Replaces the API endpoint this launch would use; the agent endpoint is unchanged. */ endpoint?:string; }
+
+/**
+ * Whether a resolved launcher is Grok Build. Since Cursor became Grok Build (2026-11-30) its installer points
+ * `cursor-agent` and `agent` at Grok's native `agent-host`, which has neither Cursor's chat store, screen nor flags.
+ */
+function isGrokBuildExecutable(path:string):boolean {
+  try {return /^agent-host(?:[-.]|$)/.test(basename(realpathSync(path)));}
+  catch {return false;}
+}
+
+/** The newest Cursor CLI the Grok Build installer left under the versions directory, which it does not remove. */
+function legacyCursorExecutable(home=homedir()):string|undefined {
+  const root=join(home,'.local','share','cursor-agent','versions');
+  let names:string[];
+  try {names=readdirSync(root);} catch {return undefined;}
+  for(const name of names.filter(name=>/^\d{4}\.\d{2}\.\d{2}-/.test(name)).sort().reverse()){
+    const candidate=join(root,name,'cursor-agent');
+    if(isExecutableFile(candidate)&&!isGrokBuildExecutable(candidate))return candidate;
+  }
+  return undefined;
+}
+
+export interface CursorExecutable {
+  executable:string;
+  /** The configured launcher runs Grok Build and this is the Cursor CLI left beside it. */
+  legacy?:true;
+  /** The configured launcher runs Grok Build and no Cursor CLI is left. */
+  replacedByGrok?:true;
+}
+
+/** The Cursor CLI a configured launcher (a name or a path) stands for; a launcher that runs Grok Build falls back to the Cursor CLI it replaced. */
+export function resolveCursorExecutable(command:string,home=homedir()):CursorExecutable {
+  const executable=resolveCliExecutable({command,home}).executable;
+  if(!isGrokBuildExecutable(executable))return {executable};
+  const legacy=legacyCursorExecutable(home);
+  return legacy?{executable:legacy,legacy:true}:{executable,replacedByGrok:true};
+}
 
 function checkedString(value:unknown,key:string,max=4096):string|undefined {
   if(value===undefined)return undefined;
@@ -160,11 +196,11 @@ export function cursorApiUpstream(input:string|CursorLaunchProfile):string|undef
   return process.env.CURSOR_API_ENDPOINT?.trim()||CURSOR_DEFAULT_API;
 }
 
-function launchArgs(profile:CursorLaunchProfile,relayGateway=false,endpointOverride?:string):{args:string[];front?:string} {
+function launchArgs(profile:CursorLaunchProfile,relayGateway=false,endpointOverride?:string,disableAutoUpdate=profile.disableAutoUpdate):{args:string[];front?:string} {
   const agentEndpoint=relayGateway?profile.apiEndpoint:profile.agentEndpoint;
   const front=endpointOverride??(cursorApiFrontable(profile,relayGateway)?apiFronts.get(profile):undefined);
   const endpoint=front??profile.apiEndpoint;
-  return {args:[...(endpoint?['--endpoint',endpoint]:[]),...(agentEndpoint?['--agent-endpoint',agentEndpoint]:[]),...(profile.disableAutoUpdate?['--disable-auto-update']:[])],...(front?{front}:{})};
+  return {args:[...(endpoint?['--endpoint',endpoint]:[]),...(agentEndpoint?['--agent-endpoint',agentEndpoint]:[]),...(disableAutoUpdate?['--disable-auto-update']:[])],...(front?{front}:{})};
 }
 
 /** Byte Relay speaks HTTP/1. Preserve the user's other native CLI settings. */
@@ -209,7 +245,9 @@ export function cursorCommand(input:string|CursorLaunchProfile,args:string[],env
   const functionName=profile.executable.startsWith('shell:')?profile.executable.slice(6):undefined;
   // A bare `cursor-agent` is resolved here rather than by PATH at spawn time: the daemon may run
   // without the npm prefix the CLI was installed under, and an absolute path removes the question.
-  let command=functionName?profile.executable:resolveCliExecutable({command:profile.executable}).executable;
+  const target=functionName?undefined:resolveCursorExecutable(profile.executable);
+  if(target?.replacedByGrok)throw new AppError('CURSOR_CLI_REPLACED',`${profile.executable} runs Grok Build and no Cursor CLI is installed`,503);
+  let command=target?target.executable:profile.executable;
   let childEnv:NodeJS.ProcessEnv={...process.env,CURSOR_CONFIG_DIR:profile.configDir,...env};
   let apiKey=profileSecrets.get(profile)??childEnv.CURSOR_API_KEY;
   if(options.includeApiKey===false){delete childEnv.CURSOR_API_KEY;apiKey=undefined;}
@@ -219,7 +257,8 @@ export function cursorCommand(input:string|CursorLaunchProfile,args:string[],env
     childEnv.CURSOR_CONFIG_DIR=profile.configDir;
     prepareRelayTransport(profile.configDir);
   }
-  const launch=launchArgs(profile,relayGateway,options.endpoint);
+  // The Cursor CLI left beside Grok Build would update itself into Grok Build, so it never updates.
+  const launch=launchArgs(profile,relayGateway,options.endpoint,profile.disableAutoUpdate||Boolean(target?.legacy));
   // The CLI names its website after the API origin; behind the front that would be the loopback address.
   const website=launch.front&&profile.apiEndpoint&&!childEnv.CURSOR_WEBSITE_URL?new URL(profile.apiEndpoint).origin:undefined;
   if(website)childEnv.CURSOR_WEBSITE_URL=website;
@@ -256,15 +295,6 @@ export function cursorLaunchSpec(input:string|CursorLaunchProfile,args:string[],
   return {command:spec.command,args:spec.args,...(Object.keys(paneEnv).length?{env:paneEnv}:{}),...(Object.keys(secretEnv).length?{secretEnv}:{}),cwd,...(options.title?{title:options.title}:{})};
 }
 
-export function spawnCursor(cliPath:string|CursorLaunchProfile,args:string[],options:{cwd?:string;env?:NodeJS.ProcessEnv;detached?:boolean;includeApiKey?:boolean}={}):ChildProcessWithoutNullStreams {
-  const spec=cursorCommand(cliPath,args,options.env,{includeApiKey:options.includeApiKey});
-  return spawn(spec.command,spec.args,{cwd:options.cwd,env:spec.env,detached:options.detached??process.platform!=='win32',stdio:['pipe','pipe','pipe'],windowsHide:true});
-}
-export function killCursor(child:ChildProcessWithoutNullStreams,signal:NodeJS.Signals='SIGTERM') {
-  if(child.pid&&process.platform!=='win32'){try{process.kill(-child.pid,signal);return;}catch{}}
-  try{child.kill(signal);}catch{}
-}
-
 function redactOutput(output:string,secret:string|undefined):string {
   return secret?output.split(secret).join('[REDACTED]'):output;
 }
@@ -275,6 +305,12 @@ export function redactCursorOutput(input:string|CursorLaunchProfile,output:strin
 }
 
 /** The OS account is used only when the launch has no explicit key or token. */
+/** A digest of the API key a profile launches with, so a process started with an older key is not reused; never the key itself. */
+export function cursorLaunchSecretDigest(profile: CursorLaunchProfile): string | undefined {
+  const secret = profileSecrets.get(profile);
+  return secret === undefined ? undefined : createHash('sha256').update(secret).digest('hex').slice(0, 16);
+}
+
 export function cursorUsesAccountLogin(profile: CursorLaunchProfile): boolean {
   return !(profileSecrets.has(profile) || process.env.CURSOR_API_KEY || process.env.CURSOR_AUTH_TOKEN || process.env.CURSOR_AUTH_TOKEN_FILE);
 }

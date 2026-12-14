@@ -38,6 +38,7 @@ struct CustomNavRow: View {
                 // A symbol's box is 1.26× its font: 12pt draws the web's 15px nav glyph.
                 Image(icon: symbol)
                     .font(.riffet(size: S(style.text.body - 1), weight: activeSelection ? .medium : .regular))
+                    .environment(\.locale, .iconGlyphs)
                     .frame(width: iconColumn)
                 // Unselected, the actions recede a step as the conversations do (web `sidebarNavRow`).
                 Text(title)
@@ -74,11 +75,10 @@ struct CustomLinkRow: View {
     let action: () -> Void
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var hovering = false
 
     var body: some View {
-        let isHovered = hovering && hoverGate?.blocked != true
+        let isHovered = hovering
         Button(action: action) {
             HStack(spacing: Space.sm) {
                 if let symbol {
@@ -113,11 +113,10 @@ struct CustomSectionTitle<Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var hovering = false
 
     var body: some View {
-        let isHovered = hovering && hoverGate?.blocked != true
+        let isHovered = hovering
         HStack(spacing: Space.sm) {
             Text(title)
                 .font(.riffet(size: S(style.text.label), weight: .medium))
@@ -177,7 +176,6 @@ struct CustomSessionRow: View, Equatable {
     @Environment(\.palette) private var palette
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var anchorBox = HoverAnchorBox()
     @State private var hovering = false
 
@@ -188,7 +186,7 @@ struct CustomSessionRow: View, Equatable {
 
     var body: some View {
         let activeSelection = selected && appearsActive
-        let isHovered = hovering && hoverGate?.blocked != true
+        let isHovered = hovering
         let place = projectName.flatMap { $0.isEmpty ? nil : $0 }
         Button(action: open) {
             HStack(spacing: Space.sm) {
@@ -232,7 +230,7 @@ struct CustomSessionRow: View, Equatable {
         .buttonStyle(.plain)
         .sessionRowHover(box: anchorBox, info: info) { entered in
             hovering = entered
-            hover(entered && hoverGate?.blocked != true)
+            hover(entered)
         }
         .contextMenu { SessionRowMenuItems(session: session, menu: menu) }
     }
@@ -289,11 +287,10 @@ struct CustomProjectRow: View {
     @Environment(\.palette) private var palette
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var hovering = false
 
     var body: some View {
-        let isHovered = hovering && hoverGate?.blocked != true
+        let isHovered = hovering
         HStack(spacing: 0) {
             Button(action: toggle) {
                 HStack(spacing: Space.sm) {
@@ -335,7 +332,7 @@ struct CustomProjectRow: View {
                 } label: { Image(icon: "plus").font(.riffet(size: S(style.text.label), weight: .medium)) }
                     .buttonStyle(IconButtonStyle(size: 24))
                     .opacity(isHovered ? 1 : 0)
-                    .help("在 \(project.name) 中新建会话")
+                    .tip("在 \(project.name) 中新建会话")
                     .accessibilityLabel("在 \(project.name) 中新建会话")
             }
         }

@@ -40,6 +40,16 @@
       }
     },
     {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-1>:started",
+      "rev": 2,
+      "turnId": "<id-1>",
+      "payload": {
+        "turnId": "<id-1>",
+        "runId": "run-1"
+      }
+    },
+    {
       "kind": "meta.subagent",
       "nativeId": "meta:subagent:toolu_df89357af0ef41b080ec99b3bb986e6e",
       "rev": 1,
@@ -51,6 +61,66 @@
         "title": "Read the sample",
         "subagentType": "general-purpose",
         "model": "synthetic-model-001"
+      }
+    },
+    {
+      "kind": "session/update",
+      "nativeId": "claude:a8a915a0438baeac2",
+      "rev": 1,
+      "turnId": "<id-1>",
+      "payload": {
+        "type": "session/update",
+        "data": {
+          "sessionUpdate": "activity",
+          "activity": {
+            "id": "claude:a8a915a0438baeac2",
+            "kind": "background_task",
+            "status": "running",
+            "title": "Read the sample",
+            "toolCallId": "toolu_df89357af0ef41b080ec99b3bb986e6e",
+            "startedAt": "<time>",
+            "stop": {
+              "via": "session"
+            },
+            "task": {
+              "kind": "agent"
+            }
+          }
+        },
+        "createdAt": "<time>",
+        "nativeId": "claude:a8a915a0438baeac2",
+        "nativeTurnId": "<id-1>"
+      }
+    },
+    {
+      "kind": "session/update",
+      "nativeId": "claude:a8a915a0438baeac2",
+      "rev": 2,
+      "turnId": "<id-1>",
+      "payload": {
+        "type": "session/update",
+        "data": {
+          "sessionUpdate": "activity",
+          "activity": {
+            "id": "claude:a8a915a0438baeac2",
+            "kind": "background_task",
+            "status": "completed",
+            "title": "Read the sample",
+            "toolCallId": "toolu_df89357af0ef41b080ec99b3bb986e6e",
+            "startedAt": "<time>",
+            "stop": {
+              "via": "session"
+            },
+            "task": {
+              "kind": "agent"
+            },
+            "endedAt": "<time>",
+            "durationMs": "<n>"
+          }
+        },
+        "createdAt": "<time>",
+        "nativeId": "claude:a8a915a0438baeac2",
+        "nativeTurnId": "<id-1>"
       }
     },
     {
@@ -122,36 +192,7 @@
     {
       "kind": "session/update",
       "nativeId": "claude:a8a915a0438baeac2",
-      "rev": 1,
-      "turnId": "<id-1>",
-      "payload": {
-        "type": "session/update",
-        "data": {
-          "sessionUpdate": "activity",
-          "activity": {
-            "id": "claude:a8a915a0438baeac2",
-            "kind": "background_task",
-            "status": "running",
-            "title": "Read the sample",
-            "toolCallId": "toolu_df89357af0ef41b080ec99b3bb986e6e",
-            "startedAt": "<time>",
-            "stop": {
-              "via": "session"
-            },
-            "task": {
-              "kind": "agent"
-            }
-          }
-        },
-        "createdAt": "<time>",
-        "nativeId": "claude:a8a915a0438baeac2",
-        "nativeTurnId": "<id-1>"
-      }
-    },
-    {
-      "kind": "session/update",
-      "nativeId": "claude:a8a915a0438baeac2",
-      "rev": 2,
+      "rev": 3,
       "turnId": "<id-1>",
       "payload": {
         "type": "session/update",

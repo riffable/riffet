@@ -101,7 +101,7 @@ export function AgentModelField({ projectId, backends, choice, placeholder, disa
         {...(members?.value ? { leading: <MemberAvatar {...(chosen ? { member: chosen } : {})} size={16} /> } : {})}
         {...(team?.value ? { leading: <MemberAvatar {...(runner ? { member: runner } : {})} size={16} />, selectionLabel } : {})}
         placeholder={members?.value ? chosen?.name ?? t`成员` : placeholder}
-        className={cn(fieldClass, 'h-8 w-full justify-start pr-8 text-fg hover:bg-elevated hover:text-fg data-[state=open]:border-accent data-[state=open]:bg-elevated data-[state=open]:text-fg data-[state=open]:ring-3 data-[state=open]:ring-accent/15 max-md:h-11 max-md:rounded-xl max-md:px-3 max-md:pr-8 max-md:text-base')}
+        className={cn(fieldClass, 'h-8 w-full justify-start pr-8 text-fg hover:bg-elevated hover:text-fg data-[state=open]:border-accent data-[state=open]:bg-elevated data-[state=open]:text-fg data-[state=open]:ring-3 data-[state=open]:ring-accent/15 max-md:h-11 max-md:px-3 max-md:pr-8 max-md:text-base')}
         labelClassName="min-w-0 flex-1 max-w-none truncate text-left sm:max-w-none"
         params={members?.value ? [] : params}
         onParamChange={(id, value) => {

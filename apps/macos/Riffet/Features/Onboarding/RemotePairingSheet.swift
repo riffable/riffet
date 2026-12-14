@@ -15,46 +15,50 @@ struct RemotePairingSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("连接服务器").font(RiffetFont.text(RiffetTextSize.lg, weight: .medium))
-            Text("在服务器上执行 riffet pair 获取配对码。")
-                .font(RiffetFont.caption).foregroundStyle(palette.fg3)
-                .fixedSize(horizontal: false, vertical: true)
-            Form {
-                TextField("地址", text: $address, prompt: Text(verbatim: "192.168.1.10:4337"))
-                    .formField()
-                    .onChange(of: address) { _, value in applyPayload(value) }
-                TextField("配对码", text: $code)
-                    .formField()
-            }
-            .riffetForm()
-            if let error { Text(error).font(RiffetFont.caption).foregroundStyle(palette.danger) }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("配对") {
-                    busy = true
-                    error = nil
-                    Task {
-                        do {
-                            try await model.pairRemote(
-                                address: address,
-                                code: code.trimmingCharacters(in: .whitespaces),
-                                name: address == payloadAddress ? payloadName : nil
-                            )
-                            dismiss()
-                        } catch {
-                            self.error = error.riffetMessage
-                        }
-                        busy = false
+        SheetScaffold(
+            "连接服务器",
+            detail: "在服务器上执行 riffet pair 获取配对码。",
+            surface: .grouped,
+            primary: SheetAction("配对", isEnabled: !busy && !address.isEmpty && !code.isEmpty, perform: pair)
+        ) {
+            VStack(spacing: 0) {
+                Form {
+                    SettingsRow("地址") {
+                        TextField("", text: $address, prompt: Text(verbatim: "192.168.1.10:4337"))
+                            .formField()
+                            .onChange(of: address) { _, value in applyPayload(value) }
+                    }
+                    SettingsRow("配对码") {
+                        TextField("", text: $code)
+                            .formField()
                     }
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(busy || address.isEmpty || code.isEmpty)
+                .riffetForm()
+                if let error {
+                    Text(error).font(RiffetFont.caption).foregroundStyle(palette.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Space.xl)
+                }
             }
         }
-        .padding(Space.xl)
-        .frame(width: 460)
+    }
+
+    private func pair() {
+        busy = true
+        error = nil
+        Task {
+            do {
+                try await model.pairRemote(
+                    address: address,
+                    code: code.trimmingCharacters(in: .whitespaces),
+                    name: address == payloadAddress ? payloadName : nil
+                )
+                dismiss()
+            } catch {
+                self.error = error.riffetMessage
+            }
+            busy = false
+        }
     }
 
     private func applyPayload(_ raw: String) {

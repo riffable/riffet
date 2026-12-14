@@ -1,13 +1,14 @@
-import { basename, join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { mkdir, writeFile } from 'node:fs/promises';
+import type { NativeSteerSubmission } from '../backends/types.js';
+import { materializeNativeInput } from '../backends/attachments.js';
 import type { NativeDeliveryState, NativeRunInput, NativeStatus, NativeStopRequest, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
-import { AppError } from '../errors.js';
+import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions, NativeInterruptOutcome } from '../backends/types.js';
+import { AppError, runFailure } from '../errors.js';
 import { launchArgAccepted } from '../terminal/launch-args.js';
 import type { DispatchSnapshot, NativeDispatcherBackend } from './dispatch.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { failedDeliveryRun, observedRun, providerEndedRun, steerRun } from '../store/runs.js';
 
 const now = () => Date.now();
 
@@ -55,7 +56,7 @@ export class ExecutionAdapter {
     runtime: {
       ensure(session: Session, options?: { initialPrompt?: string; beforeSpawn?: () => void | Promise<void> }): Promise<unknown>;
     };
-    workspace: Pick<WorkspaceService, 'readAttachment'>;
+    workspace: Pick<WorkspaceService, 'readAttachment'> & Partial<Pick<WorkspaceService, 'readAttachmentMetadata'>>;
     traits: (backendId: string | undefined) => NativeBackendTraits;
   }) {}
 
@@ -76,16 +77,7 @@ export class ExecutionAdapter {
 
   /** Materialise attachments and render `@path` context onto the text the CLI actually receives. */
   async render(input: NativeRunInput): Promise<string> {
-    const extras = input.context.map(item => `@${item.path}${item.line ? `:${item.line}` : ''}`);
-    for (const id of input.attachmentIds) {
-      const { attachment, data } = await this.workspace.readAttachment(id);
-      const directory = join(tmpdir(), 'riffet-attachments', attachment.id);
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const target = join(directory, basename(attachment.name) || 'attachment');
-      await writeFile(target, data, { mode: 0o600 });
-      extras.push(target);
-    }
-    return [input.text, ...(extras.length ? ['', ...extras] : [])].join('\n');
+    return (await materializeNativeInput(this.workspace, input)).text;
   }
 
   /** Whether the session's terminal is running; a backend without one never has a CLI to wait for. */
@@ -139,7 +131,7 @@ export class ExecutionAdapter {
     const argvEligible = this.canUseArgvInitialPrompt(session, initial) && await this.native.supportsInitialPromptArgs?.(session) === true;
     // Neither a cancel nor a shutdown while the backend was asked may let the message out after all.
     if (params.isClosed()) throw new AppError('DISPATCH_STOPPED', 'The service is restarting; the message was not sent', 409);
-    if (this.store.getRun(runId).native?.delivery !== 'preparing') return { settled: false };
+    if (agree('native/execution-adapter.startTurn.preparing', this.store.getRun(runId).native?.delivery !== 'preparing', lifecycleOf(this.store.getRun(runId))?.ingress.kind !== 'preparing')) return { settled: false };
     session = this.store.getSession(run.sessionId);
     if (session.archivedAt) throw new AppError('ARCHIVED_SESSION', 'This conversation is archived', 409);
     if (!params.now && params.isInterrupting()) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the message was not sent', 409);
@@ -151,7 +143,8 @@ export class ExecutionAdapter {
       // delivers under the live settings, so a switch made while the message waited is meant to
       // govern it rather than fail it.
       if (this.native.commitDispatchFence) return this.native.commitDispatchFence(runId, binding);
-      const changed = this.store.transitionNativeRun(runId, ['preparing'], {
+      const fencedAt = now();
+      const changed = this.store.applyRunEvent(runId, { type: 'fenced', at: fencedAt }, {
         delivery: 'dispatching', stage: 'input', backendId: latest.backendId,
         ...(binding?.nativeSessionId ? { nativeSessionId: binding.nativeSessionId } : {}),
         ...(binding?.terminalId ? { terminalId: binding.terminalId } : latest.terminalId ? { terminalId: latest.terminalId } : {}),
@@ -160,15 +153,15 @@ export class ExecutionAdapter {
         ...(binding?.renderedText !== undefined ? { renderedText: binding.renderedText } : {}),
         ...(binding?.slashCommand !== undefined ? { slashCommand: binding.slashCommand } : {}),
         ...(binding?.resolvedConfig ? { resolvedConfig: binding.resolvedConfig } : {}),
-        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() },
+        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: fencedAt },
       });
       if (!changed) throw new AppError('RUN_CANCELLED', 'The message was cancelled', 409);
       return changed;
     };
     if (!params.now && initial.input.text.trim() === '/new' && (await this.native.settleBeforeLaunch?.(session, run, commitFence))?.settled) {
-      const current = this.store.getRun(runId);
-      this.store.transitionNativeRun(runId, ['dispatching'], {
-        delivery: 'input_sent', stage: 'command_sent', timings: { ...current.native?.timings, inputSentAt: now() },
+      const current = this.store.getRun(runId), sentAt = now();
+      this.store.applyRunEvent(runId, { type: 'command_settled', at: sentAt }, {
+        delivery: 'input_sent', stage: 'command_sent', timings: { ...current.native?.timings, inputSentAt: sentAt },
       }, { state: 'completed' });
       return { settled: true };
     }
@@ -195,23 +188,24 @@ export class ExecutionAdapter {
       if (params.isInterrupting()) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the message was not sent', 409);
       const latest = this.store.getSession(session.id);
       const nativeSessionId = latest.nativeSessionId;
-      const changed = this.store.transitionNativeRun(runId, ['preparing'], {
+      const fencedAt = now();
+      const changed = this.store.applyRunEvent(runId, { type: 'fenced', at: fencedAt }, {
         delivery: 'dispatching', stage: 'input', backendId: latest.backendId,
         ...(nativeSessionId ? { nativeSessionId } : {}),
         baselineSequence: argvBaseline, renderedText: argvPrompt,
         resolvedConfig: { model: latest.model, mode: latest.mode, approval: latest.approval },
-        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() },
+        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: fencedAt },
       });
       if (!changed) throw new AppError('RUN_CANCELLED', 'The message was cancelled', 409);
       argvFenced = true;
     };
     const resuming = Boolean(session.nativeSessionId && params.readStatus(session.id)?.phase === 'offline');
-    if (resuming && !this.store.transitionNativeRun(runId, ['preparing'], { stage: 'resuming' })) return { settled: false };
+    if (resuming && !this.store.applyRunEvent(runId, { type: 'step', step: 'resuming' }, { stage: 'resuming' })) return { settled: false };
     await this.runtime.ensure(session, argvPrompt !== undefined ? { initialPrompt: argvPrompt, beforeSpawn } : {});
     // A launch-time prompt may already have committed its input fence while ensure was running.
-    if (resuming) this.store.transitionNativeRun(runId, ['preparing'], { stage: 'runtime' });
+    if (resuming) this.store.applyRunEvent(runId, { type: 'step', step: 'runtime' }, { stage: 'runtime' });
     if (params.isClosed()) throw new AppError('DISPATCH_STOPPED', 'The service is restarting', 409);
-    if (argvPrompt === undefined && this.store.getRun(runId).native?.delivery !== 'preparing') return { settled: false };
+    if (argvPrompt === undefined && agree('native/execution-adapter.startTurn.fenced', this.store.getRun(runId).native?.delivery !== 'preparing', lifecycleOf(this.store.getRun(runId))?.ingress.kind !== 'preparing')) return { settled: false };
     session = this.store.getSession(run.sessionId);
     const liveStatus = argvPrompt === undefined ? params.readStatus(session.id) : undefined;
     if (liveStatus?.phase === 'attention' && liveStatus.requiredAction) {
@@ -228,38 +222,37 @@ export class ExecutionAdapter {
         throw new AppError('CLI_BUSY', 'A turn is already running', 409);
       }
       if ((liveStatus.activeTurn || liveStatus.activity?.background || liveStatus.activity?.compacting)
-        && this.store.listUnfinishedNativeRuns(session.id).some(item => item.native?.queueReleasedAt)) {
+        && this.store.listReconcilableRuns(session.id).length > 0) {
         throw new AppError('CLI_BUSY', 'Finish active or background work first', 409);
       }
     }
     // The launch returned without passing through the fence hook, so whether a CLI got the prompt
     // on its argv is unknown; pasting it as well could run it twice.
     if (argvPrompt !== undefined && !argvFenced) {
-      this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'uncertain', stage: 'confirmation',
+      this.store.applyRunEvent(runId, { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: 'uncertain', stage: 'confirmation',
         diagnostic: { code: 'NATIVE_INPUT_FENCE_MISSING', message: 'The initial prompt launch returned without committing its input fence', stage: 'runtime', at: new Date().toISOString() },
-      }, { state: 'interrupted', error: '暂时无法确认是否已发送' });
+      }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
       return { settled: false };
     }
     if (argvPrompt !== undefined) {
       const latest = this.store.getSession(session.id);
       if (!latest.terminalId) throw new AppError('TERMINAL_NOT_RUNNING', 'The CLI did not start', 503);
       const info = this.store.getTerminal(latest.terminalId);
-      const fence = this.store.getRun(runId).native!;
+      const fenceRun = this.store.getRun(runId);
+      const fence = fenceRun.native!;
+      const fenceLife = lifecycleOf(fenceRun);
       // The CLI could have exited immediately on bad args (unsupported model/context, denied
       // trust in a nested dir, OOM, …). Fail fast with a clear state instead of parking the
       // run on `input_sent` waiting for a transcript echo that will never arrive.
       if (info.state === 'exited') {
-        this.store.transitionNativeRun(runId, ['dispatching'], { delivery: 'failed', stage: 'prepare' }, { state: 'failed', error: latest.error ?? `${this.cliName(latest.backendId)}启动后立即退出，请检查模型/上下文配置` });
+        this.store.applyRunEvent(runId, { type: 'not_sent', restorable: false }, { delivery: 'failed', stage: 'prepare' }, { state: 'failed', ...(latest.error ? { error: latest.error } : runFailure('RUN_CLI_EXITED_AT_START', { cli: this.cliName(latest.backendId) })) });
         return { settled: false };
       }
       // The transcript echo may already have bound the run to `observed`; it still gets its terminal.
-      if (fence.delivery === 'dispatching' || fence.delivery === 'observed') {
-        this.store.transitionNativeRun(runId, [fence.delivery], {
-          ...(fence.delivery === 'dispatching' ? { delivery: 'input_sent', stage: 'confirmation' } : {}),
-          terminalId: info.id, terminalEpoch: info.epoch,
-          timings: { ...fence.timings, inputSentAt: now() },
-        });
-      }
+      const sentAt = now();
+      const sent = { terminalId: info.id, terminalEpoch: info.epoch, timings: { ...fence.timings, inputSentAt: sentAt } };
+      if (agree('native/execution-adapter.startTurn.argvWriting', fence.delivery === 'dispatching', fenceLife?.ingress.kind === 'fenced' && fenceLife.ingress.phase === 'writing')) this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt }, { delivery: 'input_sent', stage: 'confirmation', ...sent });
+      else if (observedRun(fenceRun, 'native/execution-adapter.startTurn.argvObserved')) this.store.annotateNativeRun(runId, sent);
     } else if (this.native.sendRun) {
       settled = (await this.native.sendRun(session, run, commitFence, params.now ? { now: true, ...(params.expectedStop ? { expectedStop: params.expectedStop } : {}) } : undefined))?.settled === true;
     } else {
@@ -275,21 +268,40 @@ export class ExecutionAdapter {
         // are deliberately not compared — the message is delivered under the live ones.
         if (latest.terminalId !== terminalId) throw new AppError('TERMINAL_REBOUND', 'The conversation moved to another terminal; send the message again', 409);
         const nativeSessionId = chatId ?? latest.nativeSessionId;
-        const changed = this.store.transitionNativeRun(runId, ['preparing'], {
+        const fencedAt = now();
+        const changed = this.store.applyRunEvent(runId, { type: 'fenced', at: fencedAt }, {
           delivery: 'dispatching', stage: 'input', terminalId, terminalEpoch: epoch,
           backendId: latest.backendId,
           ...(nativeSessionId ? { nativeSessionId } : {}),
           baselineSequence, renderedText: text,
           resolvedConfig: { model: latest.model, mode: latest.mode, approval: latest.approval },
-          timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() },
+          timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: fencedAt },
         });
         if (!changed) throw new AppError('RUN_CANCELLED', 'The message was cancelled', 409);
       });
     }
     // The argv path committed `input_sent` itself; both send paths stop at `dispatching`.
+    // A driver whose RPC ACK already confirmed the turn (e.g. Codex `turn/start` receipt) can
+    // have moved the run straight to `observed` before `sendRun` returns; preserve that state
+    // while still recording `inputSentAt` for latency stats.
     if (argvPrompt === undefined) {
       const current = this.store.getRun(runId);
-      this.store.transitionNativeRun(runId, ['dispatching'], { delivery: 'input_sent', stage: 'confirmation', timings: { ...current.native?.timings, inputSentAt: now() } });
+      const delivery = current.native?.delivery;
+      const currentLife = lifecycleOf(current);
+      const writing = agree('native/execution-adapter.startTurn.writing', delivery === 'dispatching', currentLife?.ingress.kind === 'fenced' && currentLife.ingress.phase === 'writing');
+      const observedAt = current.native?.timings?.observedAt;
+      // Not modelled: `delivered` covers this row whether or not `observedAt` happens to be recorded yet, and the
+      // ambiguous "turn found running before its echo" row (docs/TURN-LIFECYCLE.md §12.4) also reads as `delivered`
+      // with no `observedAt` of its own — the two cannot be told apart from the lifecycle alone, only by the literal
+      // field, which this is reading `inputSentAt` latency off of in the first place.
+      const confirmed = delivery === 'observed'
+        || ((delivery === 'failed' || delivery === 'cancelled') && typeof observedAt === 'number');
+      if (writing || (confirmed && current.native?.timings?.inputSentAt === undefined)) {
+        const sentAt = confirmed && typeof observedAt === 'number' ? Math.min(now(), observedAt) : now();
+        const timings = { ...current.native?.timings, inputSentAt: sentAt };
+        if (writing) this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt }, { delivery: 'input_sent', stage: 'confirmation', timings });
+        else this.store.annotateNativeRun(runId, { timings });
+      }
     }
     // A slash command the CLI answers in its own pane uses a successful PTY submission as its delivery boundary;
     // a message the backend carried out itself (a new Codex thread) has no turn to wait for.
@@ -297,7 +309,7 @@ export class ExecutionAdapter {
     // since (a `/skill` the provider says is an ordinary turn), so settlement reads the run back.
     const persisted = this.store.getRun(runId).native ?? initial;
     if (settled || this.traits(session.backendId).settlesSlashOnSubmit && isSlashCommand(persisted)) {
-      this.store.transitionNativeRun(runId, ['input_sent'], { stage: 'command_sent' }, { state: 'completed' });
+      this.store.applyRunEvent(runId, { type: 'command_settled', at: now() }, { stage: 'command_sent' }, { state: 'completed' });
       return { settled: true };
     }
     // Only a head start on the receipt the stream brings anyway. A provider that cannot list a
@@ -332,7 +344,7 @@ export class ExecutionAdapter {
     if (!claimed) return { status: 'skipped' };
     const armed = params.arm(claimed);
     if (!armed) {
-      if (this.store.getRun(claimed.run.id).native?.delivery === 'queued') return { status: 'skipped' };
+      if (agree('native/execution-adapter.startNow.armed', this.store.getRun(claimed.run.id).native?.delivery === 'queued', lifecycleOf(this.store.getRun(claimed.run.id))?.ingress.kind === 'queued')) return { status: 'skipped' };
       throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The replacement message could not be armed', 409);
     }
     try {
@@ -352,9 +364,9 @@ export class ExecutionAdapter {
       return { status: 'delivered', run: claimed.run };
     } catch (error) {
       params.recover(claimed, error);
-      const delivery = this.store.getRun(claimed.run.id).native?.delivery;
-      if (delivery === 'queued') return { status: 'skipped' };
-      if (delivery === 'failed') return { status: 'delivered', run: claimed.run };
+      const recovered = this.store.getRun(claimed.run.id);
+      if (agree('native/execution-adapter.startNow.queued', recovered.native?.delivery === 'queued', lifecycleOf(recovered)?.ingress.kind === 'queued')) return { status: 'skipped' };
+      if (failedDeliveryRun(recovered, 'native/execution-adapter.startNow.failed')) return { status: 'delivered', run: claimed.run };
       throw error;
     }
   }
@@ -363,12 +375,12 @@ export class ExecutionAdapter {
    * Stop the foreground turn. A driver is interrupted by session id; a PTY backend by the session
    * record. With neither a live terminal nor a driver, a stop that still has targets cannot be confirmed.
    */
-  async stopTurn(session: Session, { hasTargets, ...options }: NativeInterruptOptions & { hasTargets: boolean }): Promise<void> {
+  async stopTurn(session: Session, { hasTargets, ...options }: NativeInterruptOptions & { hasTargets: boolean }): Promise<NativeInterruptOutcome | void> {
     const driver = this.hasDriverSend();
     if (!session.terminalId && hasTargets && !driver) {
       throw new AppError('TERMINAL_NOT_RUNNING', 'Could not confirm whether the current turn stopped', 409);
     }
-    await this.native.interrupt(driver ? session.id : session, options);
+    return this.native.interrupt(driver ? session.id : session, driver && hasTargets ? { ...options, hasTargets } : options);
   }
 
   /** Release an in-flight send's receipt wait before Stop needs the same session lock. */
@@ -380,34 +392,47 @@ export class ExecutionAdapter {
    * Inject one steer into the live turn. `beforeSend` runs only after the backend has accepted
    * the capability, so a refused steer does not subscribe and launch a cold runtime.
    */
-  async steerTurn(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeSend?: () => void): Promise<{ deferred: true } | void> {
+  async steerTurn(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeSend?: () => void, beforeWrite?: () => void): Promise<NativeSteerSubmission> {
     if (!this.native.steerRun || !await this.native.supportsSteer?.(session)) throw new AppError('STEER_UNSUPPORTED', 'This backend does not support steering', 409);
     beforeSend?.();
-    return this.native.steerRun(session, run, commitDispatchFence);
+    return this.native.steerRun(session, run, commitDispatchFence, beforeWrite);
   }
 
-  /** Journal ends for the turns a confirmed stop just settled. A missing hook must not keep the queue waiting. */
-  async endInterruptedTurns(sessionId: string, targets: Map<string, NativeDeliveryState>, stop?: NativeStopRequest, fallbackTurnId?: string): Promise<void> {
-    const endTurn = this.native.endTurn;
-    if (!endTurn) return;
+  async endConfirmedTurn(sessionId: string, turnId: string, outcome: NativeInterruptOutcome): Promise<void> {
+    const status = outcome.kind === 'interrupted' ? 'cancelled' : outcome.kind === 'already_ended' ? outcome.status : undefined;
+    if (!status || !this.native.endTurn) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The confirmed outcome could not be recorded in the Journal', 409);
+    await this.endTurn(sessionId, turnId, status, outcome.kind === 'already_ended' ? outcome.error : undefined);
+  }
+
+  /** Persist the ends a legacy backend confirmed before changing Runs or admitting its replacement. */
+  async endInterruptedTurns(sessionId: string, targets: Map<string, NativeDeliveryState>, stop?: NativeStopRequest, fallbackTurnId?: string, error?: string): Promise<void> {
+    if (!this.native.endTurn) return;
     const turnIds = new Set<string>();
+    const nativeSessionId = stop?.nativeSessionId ?? this.store.getSession(sessionId).nativeSessionId;
     if (stop?.turnId) turnIds.add(stop.turnId);
     for (const [runId, initialDelivery] of targets) {
       if (initialDelivery === 'preparing') continue;
-      const native = this.store.getRun(runId).native;
-      if (!native?.nativeTurnId) continue;
-      if (native.stage !== 'interrupted' && native.stage !== 'steer_stopped') continue;
+      const ended = this.store.getRun(runId);
+      const { native } = ended;
+      if (!native?.nativeTurnId || (nativeSessionId && native.nativeSessionId !== nativeSessionId)) continue;
+      if (providerEndedRun(ended, 'native/execution-adapter.endInterruptedTurns.ended')) continue;
       turnIds.add(native.nativeTurnId);
     }
     if (!turnIds.size && fallbackTurnId) turnIds.add(fallbackTurnId);
-    const nativeSessionId = stop?.nativeSessionId ?? this.store.getSession(sessionId).nativeSessionId;
-    const at = new Date().toISOString();
     for (const turnId of turnIds) {
       if (nativeSessionId) {
-        const owner = this.store.findRunsByNativeTurn(sessionId, nativeSessionId, turnId).find(run => !run.native?.intent);
-        if (owner && (owner.state === 'completed' || owner.state === 'failed')) continue;
+        const owner = this.store.findRunsByNativeTurn(sessionId, nativeSessionId, turnId).find(run => !steerRun(run, 'native/execution-adapter.endInterruptedTurns.owner'));
+        if (owner && providerEndedRun(owner, 'native/execution-adapter.endInterruptedTurns.ownerEnded')) continue;
       }
-      await endTurn(sessionId, turnId, 'interrupted', at).catch(() => undefined);
+      await this.endTurn(sessionId, turnId, 'interrupted', error);
+    }
+  }
+
+  private async endTurn(sessionId: string, turnId: string, status: 'interrupted' | 'cancelled' | 'completed' | 'failed', error?: string): Promise<void> {
+    try {
+      await this.native.endTurn!(sessionId, turnId, status, new Date().toISOString(), error);
+    } catch (cause) {
+      throw Object.assign(new AppError('NATIVE_STOP_UNCONFIRMED', 'The stop was confirmed but its Journal end could not be saved', 409), { cause });
     }
   }
 }

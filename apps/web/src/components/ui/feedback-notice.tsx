@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Trans } from '@lingui/react/macro';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Trans, useLingui } from '@lingui/react/macro';
+import { IconX } from '@/components/icons';
 import { useFeedbackTimer, useRetainedFeedback } from '@/lib/feedback';
 import { copyWithToast } from '@/lib/files';
 import { cn } from '@/lib/utils';
@@ -24,30 +25,50 @@ export function FeedbackNotices({ messages, scope, action, renderMessage, classN
   floating?: boolean;
   recovered?: boolean;
 }) {
-  const { items, finish } = useRetainedFeedback(messages, scope);
+  // A floating row closed by the reader stays closed while its source holds; if the source clears and returns, it shows again.
+  const [closed, setClosed] = useState<{ scope: string; ids: readonly string[] }>({ scope, ids: [] });
+  const held = closed.scope === scope ? closed.ids.filter(id => messages.some(message => message.id === id)) : [];
+  if (closed.scope !== scope || held.length !== closed.ids.length) setClosed({ scope, ids: held });
+  const shown = held.length ? messages.filter(message => !held.includes(message.id)) : messages;
+  const { items, finish } = useRetainedFeedback(shown, scope);
   return <div className={cn('pointer-events-none flex flex-col gap-2 empty:hidden', className)}>
     {items.map(item => <FeedbackRow key={`${scope}:${item.value.id}`} message={item.value} current={item.current} revision={item.revision}
       onFinished={() => finish(item.value.id)} action={item.current ? action?.(item.value) : undefined}
+      onClose={floating ? () => setClosed(previous => ({ scope, ids: [...(previous.scope === scope ? previous.ids : []), item.value.id] })) : undefined}
       renderMessage={renderMessage} floating={floating} recovered={recovered} noticeClassName={noticeClassName} icon={icon} />)}
   </div>;
 }
 
-function FeedbackRow({ message, current, revision, onFinished, action, renderMessage, floating, recovered, noticeClassName, icon }: {
-  message: FeedbackMessage; current: boolean; revision: number; onFinished: () => void;
+function FeedbackRow({ message, current, revision, onFinished, onClose, action, renderMessage, floating, recovered, noticeClassName, icon }: {
+  message: FeedbackMessage; current: boolean; revision: number; onFinished: () => void; onClose?: () => void;
   action?: ReactNode; renderMessage?: (message: FeedbackMessage, current: boolean) => ReactNode; floating?: boolean; recovered: boolean;
   noticeClassName?: string; icon?: ReactNode;
 }) {
+  const { t } = useLingui();
   const [opened, setOpened] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [pointerReading, setPointerReading] = useState(false);
   const [focusReading, setFocusReading] = useState(false);
   const [overflow, setOverflow] = useState(false);
   const [preview, setPreview] = useState<HTMLDivElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const finished = useRef(onFinished);
   finished.current = onFinished;
   if (current && leaving) setLeaving(false);
-  const ref = useFeedbackTimer<HTMLDivElement>(current, () => setLeaving(true), revision, !leaving, detailOpen || pointerReading || focusReading);
+  const timerRef = useFeedbackTimer<HTMLDivElement>(current, () => setLeaving(true), revision, !leaving, detailOpen || pointerReading || focusReading);
+  const setRowRef = useCallback((node: HTMLDivElement | null) => {
+    containerRef.current = node;
+    timerRef(node);
+  }, [timerRef]);
+  // Removing a focused child (e.g. unmounting the action button when the drawer opens or the source clears)
+  // does not fire `blur`, so clear `focusReading` whenever focus is no longer inside this row.
+  useEffect(() => {
+    if (!focusReading) return;
+    const element = containerRef.current;
+    if (!element || !element.contains(document.activeElement)) setFocusReading(false);
+  }, [focusReading, current, action]);
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => setOpened(true));
     return () => cancelAnimationFrame(frame);
@@ -67,14 +88,15 @@ function FeedbackRow({ message, current, revision, onFinished, action, renderMes
     return () => window.clearTimeout(timer);
   }, [leaving]);
   return <><Collapse open={opened && !leaving}>
-    <div ref={ref} className="pointer-events-auto"
-      onPointerEnter={() => setPointerReading(true)} onPointerLeave={() => setPointerReading(false)}
+    <div ref={setRowRef} className="pointer-events-auto"
+      onPointerEnter={() => setPointerReading(true)} onPointerLeave={() => setPointerReading(false)} onPointerCancel={() => setPointerReading(false)}
       onFocusCapture={() => setFocusReading(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusReading(false); }}>
-      <Notice tone={current ? message.tone : 'neutral'} action={action} icon={icon} className={cn(noticeClassName, floating && 'border border-line-strong bg-elevated! shadow-soft')}>
+      <Notice tone={current || closing ? message.tone : 'neutral'} action={action} icon={icon} className={cn(noticeClassName, floating && 'border border-line-strong bg-elevated! shadow-soft')}>
         {!current && recovered && <span className="mr-2 text-xs text-fg-3"><Trans>已恢复</Trans></span>}
         {floating ? <div className="flex min-w-0 items-start gap-2">
           <div ref={setPreview} className="min-w-0 flex-1 line-clamp-3 whitespace-pre-wrap break-words">{message.text}</div>
           {(overflow || Boolean(message.detail)) && <Button variant="quiet" size="xs" className="-my-0.5 shrink-0" onClick={() => setDetailOpen(true)}><Trans>详情</Trans></Button>}
+          {onClose && <Button size="icon-xs" variant="quiet" aria-label={t`关闭通知`} className="size-5 shrink-0" onClick={() => { setClosing(true); setLeaving(true); onClose(); }}><IconX /></Button>}
         </div> : renderMessage ? renderMessage(message, current) : message.text}
       </Notice>
     </div>
@@ -85,7 +107,7 @@ function FeedbackRow({ message, current, revision, onFinished, action, renderMes
         <DialogBody>
           <div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words text-sm text-fg-2">{message.text}</div>
           {message.detail && (
-            <pre className="mt-3 max-h-48 select-text overflow-auto whitespace-pre-wrap break-words rounded-lg bg-subtle p-3 font-mono text-xs text-fg-3">{message.detail}</pre>
+            <pre className="mt-3 max-h-48 select-text overflow-auto whitespace-pre-wrap break-words rounded-container bg-subtle p-3 font-mono text-xs text-fg-3">{message.detail}</pre>
           )}
           <Button variant="quiet" size="xs" className="mt-3" onClick={() => void copyWithToast(message.detail ?? message.text)}><Trans>复制</Trans></Button>
         </DialogBody>

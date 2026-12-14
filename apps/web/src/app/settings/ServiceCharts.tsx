@@ -10,6 +10,9 @@ import { formatClock } from '@/lib/utils';
 import { ChartCard, ChartTooltip, EmptyNote, LegendItem, useElementSize, useRovingIndex } from '../stats/chart-shared';
 import { Tip } from '@/components/ui/tooltip';
 
+/** Settings cards follow their ground (`group-card`): no border on the grouped floor, unlike the stats pages' cards. */
+const SETTINGS_CHART = 'group-card';
+
 /** The server keeps 30 minutes of 10-second buckets; the axis always spans the whole window. */
 const WINDOW_MS = 30 * 60_000;
 const BUCKET_MS = 10_000;
@@ -68,7 +71,7 @@ export function TimeSeriesChart({ title, samples, primary, primaryKind, overlay,
   const tracks = [primary, overlay, secondary].filter((track): track is TimeTrack => Boolean(track));
 
   return (
-    <ChartCard title={title} actions={summary}>
+    <ChartCard title={title} actions={summary} className={SETTINGS_CHART}>
       <div className="flex flex-wrap gap-x-3 gap-y-1">
         {tracks.map((track) => <LegendItem key={track.label} color={track.color}>{track.label}</LegendItem>)}
       </div>
@@ -174,7 +177,7 @@ export function StatusDonut({ byStatus }: { byStatus: ServiceMonitorSnapshot['re
   // An aria-label lists the slices aloud; the separator belongs to the language.
   const listSeparator = t`，`;
   return (
-    <ChartCard title={t`状态码分布`}>
+    <ChartCard title={t`状态码分布`} className={SETTINGS_CHART}>
       {total === 0 ? <EmptyNote><Trans>还没有完成的请求</Trans></EmptyNote> : (
         <div className="flex flex-1 flex-wrap items-center justify-center gap-x-6 gap-y-4">
           <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={classes.map((item) => `${item.label} ${formatCount(byStatus[item.key])}`).join(listSeparator)} className="shrink-0">
@@ -204,7 +207,7 @@ export function RouteRank({ routes }: { routes: ServiceRouteStat[] }) {
   const rows = [...routes].sort((a, b) => b.count - a.count).slice(0, 8);
   const max = rows[0]?.count ?? 0;
   return (
-    <ChartCard title={t`热门接口`}>
+    <ChartCard title={t`热门接口`} className={SETTINGS_CHART}>
       {rows.length === 0 ? <EmptyNote><Trans>还没有完成的请求</Trans></EmptyNote> : (
         <ol className="flex flex-col gap-2.5">
           {rows.map((row) => {

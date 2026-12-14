@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -232,5 +232,18 @@ describe('plugin Agents', () => {
     await writeFile(join(root, 'mark.svg'), updatedSvg);
     expect(await icons.agentIcon('acme.agent')).toMatchObject({ type: 'image/svg+xml', sha256: sha(Buffer.from(updatedSvg)) });
     for (const id of ['acme.agent.fake', 'acme.agent.up', 'acme.agent.other', 'cursor']) await expect(icons.agentIcon(id)).rejects.toMatchObject({ code: 'AGENT_ICON_NOT_FOUND', statusCode: 404 });
+  });
+
+  it('answers an icon as path data, and refuses one with a fixed colour', async () => {
+    const root = await directory();
+    await writeFile(join(root, 'good.svg'), '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4"/><path d="M1 1h4"/></svg>');
+    await writeFile(join(root, 'bad.svg'), '<svg viewBox="0 0 24 24"><path d="M0 0h4" fill="#ff0000"/></svg>');
+    const icons = new AppearanceService({ appearanceSources: () => [], viewIconSources: () => [{ viewId: 'acme.v/good', svg: 'good.svg', root }, { viewId: 'acme.v/bad', svg: 'bad.svg', root }] });
+    const good = await icons.viewIconPaths('acme.v/good');
+    expect(good).toMatchObject({ viewBox: '0 0 24 24', paths: [{ paint: 'stroke' }, { d: 'M1 1h4', paint: 'stroke' }] });
+    // The converter's version is part of the digest, so the file's own hash is not what clients cache by.
+    expect(good.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(good.digest).not.toBe(sha(Buffer.from(await readFile(join(root, 'good.svg')))));
+    await expect(icons.viewIconPaths('acme.v/bad')).rejects.toMatchObject({ code: 'ICON_NOT_PORTABLE', statusCode: 404 });
   });
 });

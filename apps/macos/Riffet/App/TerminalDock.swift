@@ -1,30 +1,50 @@
 import Foundation
 import RiffetKit
 
-/// The project terminal docked below the conversation and its composer: whether it shows, which
-/// shell each project last chose, and opening one.
+/// The project's shells, which are tabs of the side panel: which are running, opening one, ending one,
+/// and the live connections behind the tabs. A shell has a tab only once it was opened there; one that
+/// is running without a tab is listed on the new-tab page.
 @MainActor
 @Observable
 final class TerminalDock {
     /// The workbench it belongs to, set once by it: the project and page the dock follows.
     @ObservationIgnored weak var workbench: Workbench?
 
-    /// The dock is open.
-    var shown = false {
-        didSet { if shown { workbench?.exitInspectorMaximized() } }
+    /// The project's running plain shells as last read from the server, newest last.
+    private(set) var shells: [String: [TerminalInfo]] = [:]
+    /// Every terminal the last read named, by ID: a tab ends only a terminal that is a plain shell.
+    private(set) var terminals: [String: TerminalInfo] = [:]
+    /// The terminal tab the panel opened by itself for an interaction the card cannot render, and what
+    /// the panel was before it, to put back when the interaction clears.
+    private(set) var automaticTab: AutomaticOpen?
+    struct AutomaticOpen {
+        var key: String
+        var tab: InspectorTab
+        var wasOpen: Bool
+        var previous: InspectorTab
+        /// The tab was already there; only the selection and the open state are put back.
+        var existed: Bool
     }
-    /// The dock opened by itself for an interaction the card cannot render; it closes the same way.
-    var automatic = false
-    /// A shell to reveal in its project's panel, including one just created from the home page.
-    var focus: TerminalInfo?
-    /// Keep each project's chosen terminal when its dock is closed or another project is opened.
-    var selections: [String: String] = [:]
-    private(set) var focusRequest = 0
+    var automatic: Bool {
+        get { automaticTab != nil }
+        set { if !newValue { automaticTab = nil } }
+    }
+    /// The shell each project used last, for ⌃` to go back to.
+    private var lastShells: [String: String] = [:]
+    /// The terminal whose surface takes the keys next: set by an explicit request only.
+    var focusTarget: String?
     private(set) var openingShell = false
     var error: String?
+    /// The server could not end a shell the reader closed; its tab is back.
+    var endError: String?
+    /// A shell with a command running in it, whose tab was closed: awaiting the reader's word.
+    var pendingEnd: PendingEnd?
+    struct PendingEnd: Equatable { var id: String; var projectId: String }
     @ObservationIgnored private var navigationRevision = 0
+    /// Shells ended by this client whose list entry a read already in flight may still bring back.
+    @ObservationIgnored private var ending: Set<String> = []
     /// Bounded LRU keep-alive pool of terminal controllers (`TERMINAL_BUDGET_KEEP_ALIVE_LIMIT`) so
-    /// switching shells or collapsing the dock preserves live sockets, scrollback, and selection.
+    /// switching tabs or collapsing the panel preserves live sockets, scrollback, and selection.
     @ObservationIgnored private var controllers: [String: TerminalController] = [:]
     @ObservationIgnored private var controllerOrder: [String] = []
 
@@ -54,6 +74,9 @@ final class TerminalDock {
         return created
     }
 
+    /// The connection of a terminal that has one, without making one.
+    func existingController(for terminalId: String) -> TerminalController? { controllers[terminalId] }
+
     func evictController(for terminalId: String) {
         controllerOrder.removeAll { $0 == terminalId }
         controllers.removeValue(forKey: terminalId)?.stop()
@@ -65,8 +88,69 @@ final class TerminalDock {
         controllerOrder.removeAll()
     }
 
-    /// Shared by the conversation menu, home page, command palette and keyboard shortcut.
-    /// Fetching the list also excludes shells that have exited since this window last saw them.
+    // MARK: Shells
+
+    func shells(of projectId: String) -> [TerminalInfo] { shells[projectId] ?? [] }
+
+    /// The folder the shell is in; the prompt's own title repeats on every tab, so it is the fallback.
+    func name(of shell: TerminalInfo) -> String {
+        let folder = (existingController(for: shell.id)?.cwd ?? shell.cwd).map { ($0 as NSString).standardizingPath }
+            .map { ($0 as NSString).lastPathComponent }
+        if let folder, !folder.isEmpty, folder != "/" { return folder }
+        return [shell.paneTitle, shell.title].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? "Shell"
+    }
+
+    /// A plain shell of a project: the only kind of terminal a tab may end. One not named by a read yet
+    /// is not assumed to be.
+    func isPlainShell(_ id: String) -> Bool {
+        terminals[id].map { $0.kind == .shell && $0.sessionId == nil } ?? false
+    }
+
+    /// The shell [tab] shows is the one the reader used last.
+    func noteShown(_ tab: InspectorTab, projectId: String) {
+        if let id = tab.terminalId, isPlainShell(id) { lastShells[projectId] = id }
+    }
+
+    /// The reader took the panel over from what opened by itself.
+    func readerChose(_ tab: InspectorTab) {
+        if let automaticTab, automaticTab.tab != tab { self.automaticTab = nil }
+    }
+
+    /// A project's panel state was dropped: so are the shells this remembers for it.
+    func forget(projectId: String) {
+        for shell in shells.removeValue(forKey: projectId) ?? [] { terminals[shell.id] = nil }
+        lastShells[projectId] = nil
+    }
+
+    /// Reads the terminals again, and drops the tabs that cannot stay: a shell that ended on its own
+    /// (`exit`, ended on another device), and another conversation's terminal. Not before a first
+    /// read: until then every saved shell tab would look gone. A shell this client made or ended while
+    /// the request was in flight is left as it is.
+    func refresh(projectId: String) async {
+        guard let workbench, let api = workbench.host.api else { return }
+        let before = Set(terminals.keys)
+        guard let all = try? await api.terminals() else { return }
+        let live = all.filter { $0.projectId == projectId && $0.kind == .shell && $0.state != .exited && $0.sessionId == nil && !ending.contains($0.id) }
+        let added = shells(of: projectId).filter { shell in !before.contains(shell.id) && !all.contains { $0.id == shell.id } }
+        shells[projectId] = live + added
+        var named = Dictionary(all.filter { !ending.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for shell in added { named[shell.id] = shell }
+        terminals = named
+        let known = Set(shells(of: projectId).map(\.id))
+        let agent = workbench.selected?.terminalId
+        let gone = workbench.inspectorState(of: projectId).tabs.filter { tab in
+            guard let id = tab.terminalId, id != agent else { return false }
+            if known.contains(id) { return false }
+            // A terminal that is not a plain shell (another conversation's) has no place here; one the
+            // server no longer lists, or that has exited, is gone.
+            guard let info = named[id] else { return true }
+            return info.state == .exited || !(info.kind == .shell && info.sessionId == nil)
+        }
+        workbench.dropInspectorTabs(gone, projectId: projectId)
+    }
+
+    /// Shared by the conversation menu, home page, command palette and keyboard shortcut: the shell
+    /// used last, or another of the project's, or a new one. [createNew] always starts one.
     func openShell(projectId: String? = nil, createNew: Bool = false) async {
         guard let workbench, !openingShell, !workbench.quickChatContext, !workbench.assistantContext, workbench.page == nil,
               let projectId = projectId ?? workbench.currentProjectId, projectId == workbench.currentProjectId else { return }
@@ -79,8 +163,9 @@ final class TerminalDock {
             if createNew {
                 info = try await api.createShellTerminal(projectId: projectId, title: nil)
             } else {
-                let shells = try await api.terminals().filter { $0.projectId == projectId && $0.kind == .shell && $0.state != .exited }
-                if let existing = shells.first(where: { $0.id == selections[projectId] }) ?? shells.first {
+                await refresh(projectId: projectId)
+                let running = shells(of: projectId)
+                if let existing = running.first(where: { $0.id == lastShells[projectId] }) ?? running.first {
                     info = existing
                 } else {
                     guard request.isCurrent else { return }
@@ -97,48 +182,156 @@ final class TerminalDock {
 
     private var navigationContext: String {
         guard let workbench else { return "" }
-        return "\(workbench.showingHome ? "home" : workbench.selected?.id ?? "")|\(workbench.currentProjectId ?? "")|\(workbench.page?.rawValue ?? "")|\(navigationRevision)"
+        return "\(workbench.currentProjectId ?? "")|\(workbench.page?.rawValue ?? "")|\(navigationRevision)"
     }
 
+    /// Shows [terminal] as a tab of its project's panel, and gives it the keys.
     func reveal(_ terminal: TerminalInfo) {
         guard let workbench, terminal.projectId == workbench.currentProjectId, workbench.page == nil else { return }
-        focus = terminal
-        select(terminal.id, projectId: terminal.projectId)
+        if !shells(of: terminal.projectId).contains(where: { $0.id == terminal.id }) {
+            shells[terminal.projectId, default: []].append(terminal)
+        }
+        terminals[terminal.id] = terminal
+        lastShells[terminal.projectId] = terminal.id
         workbench.showsTerminalPage = false
-        shown = true
+        focusTarget = terminal.id
+        automaticTab = nil
+        workbench.openInspectorTab(.terminal(terminal.id))
     }
 
-    func select(_ id: String?, projectId: String) {
-        selections[projectId] = id
-        guard projectId == workbench?.currentProjectId else { return }
-        automatic = false
-        focusRequest += 1
+    /// Closes [tab]: a plain shell ends, after asking once when a command runs in it; any other tab
+    /// (the agent's terminal, a view) only leaves the panel.
+    func close(_ tab: InspectorTab, projectId: String, among shown: [InspectorTab]? = nil) {
+        guard let workbench else { return }
+        // A terminal no read has named yet (a tab restored at launch) is read first: `requestEnd`
+        // decides once it knows whether it is a plain shell.
+        guard let id = tab.terminalId, isPlainShell(id) || terminals[id] == nil else {
+            workbench.closeInspectorTab(tab, projectId: projectId, among: shown)
+            return
+        }
+        requestEnd(id, projectId: projectId)
     }
 
+    /// Ends a plain shell. The server's own reading decides whether to ask: only a shell known to be at
+    /// its prompt ends without a question (a shell with no integration stays unknown, so it asks).
+    func requestEnd(_ id: String, projectId: String) {
+        guard workbench != nil, pendingEnd == nil else { return }
+        Task {
+            await refresh(projectId: projectId)
+            // Gone, exited, or not a plain shell after all (an agent's terminal): the tab only leaves.
+            guard let info = terminals[id], info.state != .exited, isPlainShell(id) else {
+                workbench?.closeInspectorTab(.terminal(id), projectId: projectId)
+                return
+            }
+            if info.commandRunning?.boolValue == false { endShell(id, projectId: projectId) }
+            else { pendingEnd = PendingEnd(id: id, projectId: projectId) }
+        }
+    }
+
+    /// Ends a shell and takes its tab away at once; if the server cannot stop it the tab comes back,
+    /// where it was, shown if it was.
+    private func endShell(_ id: String, projectId: String) {
+        guard let workbench else { return }
+        let tab = InspectorTab.terminal(id)
+        let before = workbench.inspectorState(of: projectId)
+        let index = before.tabs.firstIndex(of: tab)
+        let info = terminals[id]
+        ending.insert(id)
+        workbench.closeInspectorTab(tab, projectId: projectId)
+        shells[projectId]?.removeAll { $0.id == id }
+        terminals[id] = nil
+        evictController(for: id)
+        Task {
+            defer { ending.remove(id) }
+            do {
+                guard let api = workbench.host.api else { throw LocalPairing.Failure(message: String(localized: "服务器未连接，请稍后重试")) }
+                _ = try await api.closeTerminal(id: id)
+            } catch {
+                if let info {
+                    terminals[id] = info
+                    if info.projectId == projectId { shells[projectId, default: []].append(info) }
+                }
+                // Ended from the new-tab page's list, it had no tab to come back to.
+                if index != nil {
+                    workbench.restoreInspectorTab(tab, at: index, projectId: projectId, selected: before.tab == tab, open: before.open)
+                }
+                endError = error.riffetMessage
+            }
+        }
+    }
+
+    /// The reader's word on the shell [pendingEnd] names.
+    func confirmEnd() {
+        guard let pending = pendingEnd else { return }
+        pendingEnd = nil
+        endShell(pending.id, projectId: pending.projectId)
+    }
+
+    // MARK: The conversation's own terminal
+
+    /// The agent's terminal as a tab; it is the session's, so closing the tab leaves the session running.
+    /// Opened by itself, it takes the panel as it finds it (closed, or on another tab) and gives it back.
     func showAgentTerminal(_ session: Session, automatically: Bool = false) {
         guard let workbench, !workbench.quickChatContext, !workbench.showingHome, workbench.page == nil, workbench.selected?.id == session.id, let id = session.terminalId else { return }
-        // A background attention event must not replace a shell the reader is using.
-        if automatically && (shown || workbench.showsTerminalPage) { return }
-        focus = nil
-        selections[session.projectId] = id
-        automatic = automatically
-        if !automatically { focusRequest += 1 }
+        let tab = InspectorTab.terminal(id)
+        let key = workbench.inspectorKey
+        let state = workbench.inspectorState(of: key)
+        // A background attention event must not replace a terminal the reader is in: the terminal view,
+        // or a shell shown in the panel.
+        if automatically && (workbench.showsTerminalPage || (state.open && state.tab.terminalId != nil && state.tab != tab)) { return }
         workbench.showsTerminalPage = false
-        shown = true
+        if !automatically { focusTarget = id }
+        workbench.openInspectorTab(tab)
+        automaticTab = automatically
+            ? AutomaticOpen(key: key, tab: tab, wasOpen: state.open, previous: state.tab, existed: state.tabs.contains(tab))
+            : nil
     }
 
+    /// Puts the panel back as it was before the terminal opened by itself, as its interaction clears or
+    /// its conversation is left. What the reader opened stays.
     func hide() {
         navigationRevision += 1
-        // Every switch hides the dock; writing only what changes leaves its readers alone.
-        if shown { shown = false }
-        if automatic { automatic = false }
-        if focus != nil { focus = nil }
+        guard let opened = automaticTab, let workbench else { return }
+        automaticTab = nil
+        workbench.restoreInspector(projectId: opened.key, removing: opened.existed ? nil : opened.tab, open: opened.wasOpen, selected: opened.previous)
     }
 
+    /// The conversation changed: the previous one's terminal has no place in the panel. [keeping] is the
+    /// terminal of the conversation now shown.
+    func dropAgentTabs(keeping id: String?) {
+        guard let workbench else { return }
+        let key = workbench.inspectorKey
+        // A conversation's terminal opened since the last read is not named by it yet.
+        let agents = Set(workbench.list.sessions.compactMap(\.terminalId))
+        let drop = workbench.inspectorState(of: key).tabs.filter { tab in
+            guard let terminal = tab.terminalId, terminal != id else { return false }
+            if agents.contains(terminal) { return true }
+            guard let info = terminals[terminal] else { return false }
+            return !(info.kind == .shell && info.sessionId == nil)
+        }
+        workbench.dropInspectorTabs(drop, projectId: key)
+    }
+
+    /// The panel shows a terminal.
+    var shown: Bool {
+        get { workbench.map { $0.inspector.open && $0.inspector.tab.terminalId != nil } ?? false }
+        set {
+            guard let workbench else { return }
+            if newValue {
+                if let session = workbench.selected, !workbench.showingHome, session.terminalId != nil { showAgentTerminal(session) }
+                else { Task { await openShell() } }
+            } else if shown {
+                workbench.setInspectorOpen(false)
+            }
+        }
+    }
+
+    /// ⌃`: the shell used last, a new one when the project has none; from a shell it puts the panel away.
     func toggle() {
-        guard workbench?.quickChatContext != true, workbench?.assistantContext != true else { return }
-        if shown && workbench?.showsTerminalPage == false {
-            hide()
+        guard let workbench, !workbench.quickChatContext, !workbench.assistantContext else { return }
+        let state = workbench.inspector
+        if state.open, !workbench.showsTerminalPage, let id = state.tab.terminalId, isPlainShell(id) {
+            workbench.setInspectorOpen(false)
             NotificationCenter.default.post(name: .riffetFocusComposer, object: workbench)
         } else {
             Task { await openShell() }

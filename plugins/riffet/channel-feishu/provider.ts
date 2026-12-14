@@ -9,6 +9,7 @@ import { interactionCard, noticeCard, panelCard, projectPickerCard } from './car
 import { openSocket } from './connection.js';
 import { onboarding } from './onboarding.js';
 import { createFeishuApi, FeishuApiError, feishuDomain, type FeishuApi } from './openapi.js';
+import { createNames, createReader } from './read.js';
 import { closeOrphanedSurface, deliverCard, openTurnSurface, replyTarget, resumeTurnSurface, type SurfaceDeps } from './surface.js';
 
 const REACTION_RECEIVED = 'Typing';
@@ -75,6 +76,7 @@ async function connect(account: ChannelAccount, ctx: ChannelContext): Promise<Ch
 
   const surfaces: SurfaceDeps = { api, log: ctx.log };
   const reactions = createReactions(api);
+  const reader = createReader({ api, names: createNames(api), botOpenId: bot.openId, appId: api.appId, ...(bot.name ? { botName: bot.name } : {}) });
   let closed = false;
 
   const send = async (address: ChannelAddress, card: Record<string, unknown>, anchor?: ReplyAnchor): Promise<SentRef> => ({
@@ -103,6 +105,8 @@ async function connect(account: ChannelAccount, ctx: ChannelContext): Promise<Ch
     async acknowledge(anchor, state) {
       try { await reactions.set(anchor.messageId, state); } catch { /* a missing reaction is not worth a failure */ }
     },
+    readMessage: (chatId, messageId) => reader.readMessage(chatId, messageId),
+    readMessages: (chatId, query) => reader.readMessages(chatId, query),
     async close() {
       if (closed) return;
       closed = true;
@@ -138,7 +142,7 @@ export const feishuProvider: ImChannelProvider = {
       credentialSource: { 'zh-Hans': '从开放平台应用凭证页获取 App ID 与 App Secret', en: 'Copy App ID and App Secret from the Developer Console' },
       credentialUrl: 'https://open.feishu.cn/app',
       credentialLinkLabel: { 'zh-Hans': '打开开放平台', en: 'Developer Console' },
-      manualSetupStep: { 'zh-Hans': '把事件订阅改为长连接', en: 'Switch event subscription to long connection' },
+      manualSetupStep: { 'zh-Hans': '确认事件订阅使用长连接', en: 'Confirm event subscription uses long connection' },
       deleteNote: { 'zh-Hans': '飞书里的应用不会被删除', en: 'The app in Feishu will not be deleted' },
     },
   },

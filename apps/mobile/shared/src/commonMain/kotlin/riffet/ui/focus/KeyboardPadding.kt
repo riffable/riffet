@@ -29,12 +29,12 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import riffet.ui.timeline.motionDuration
+import riffet.ui.theme.motionDuration
 import riffet.ui.theme.LocalRiffetMotion
-import riffet.ui.timeline.rememberReducedMotion
+import riffet.ui.theme.rememberReducedMotion
 
 private const val KEYBOARD_REPORT_MS = 300L
-private const val KEYBOARD_HANDOFF_MS = 1000L
+internal const val KEYBOARD_HANDOFF_MS = 1000L
 private val NoInsets = WindowInsets(0, 0, 0, 0)
 
 /**
@@ -51,11 +51,11 @@ private val NoInsets = WindowInsets(0, 0, 0, 0)
  * keyboard is up.
  */
 @Composable
-internal fun rememberKeyboardHandoff(): State<Boolean> {
+internal fun rememberKeyboardHandoff(enabled: Boolean = true): State<Boolean> {
     val ime = WindowInsets.ime
     val density = LocalDensity.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val handingOff = remember { mutableStateOf(Snapshot.withoutReadObservation { ime.getBottom(density) > 0 }) }
+    val handingOff = remember { mutableStateOf(enabled && Snapshot.withoutReadObservation { ime.getBottom(density) > 0 }) }
     LaunchedEffect(Unit) {
         if (handingOff.value) {
             keyboard?.hide()
@@ -122,10 +122,18 @@ internal fun Modifier.keyboardPadding(keyboardLeaving: Boolean = false): Modifie
             }
         }
     }
+    // A covered page out of view (the tabs under an open conversation) keeps the room it last gave the keyboard and
+    // stops reading the inset: following it re-measured every covered page on each frame of the keyboard's motion.
+    // It reads the keyboard again as soon as it shows, a back swipe included.
+    val active = riffet.ui.theme.LocalPageActive.current
+    val inView = riffet.ui.theme.LocalPageInView.current
+    val following = active || inView
+    val held = remember { IntArray(1) }
     onConsumedWindowInsetsChanged { consumed = it }
         .onFocusChanged { if (it.hasFocus) leaving = false }
         .layout { measurable, constraints ->
-            val bottom = if (leaving) 0 else maxOf(ime.exclude(consumed).getBottom(this), floor.value.roundToInt())
+            val bottom = if (!following) held[0]
+                else (if (leaving) 0 else maxOf(ime.exclude(consumed).getBottom(this), floor.value.roundToInt())).also { held[0] = it }
             val placeable = measurable.measure(constraints.offset(vertical = -bottom))
             layout(placeable.width, constraints.constrainHeight(placeable.height + bottom)) {
                 placeable.place(0, 0)

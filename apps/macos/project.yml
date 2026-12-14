@@ -9,8 +9,8 @@ options:
   developmentLanguage: zh-Hans
 settings:
   base:
-    MARKETING_VERSION: 0.13.0
-    CURRENT_PROJECT_VERSION: 26120201
+    MARKETING_VERSION: 0.14.0
+    CURRENT_PROJECT_VERSION: 26121101
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     ARCHS: arm64
@@ -49,6 +49,8 @@ targets:
       - path: Riffet
         excludes:
           - "Resources/LaunchAgents/**"
+          # Module notes for people and agents, not app resources; two with one name break the copy step.
+          - "**/AGENTS.md"
           # Copied as a folder so the texts keep Contents/Resources/Licenses/ in the bundle.
           - "Resources/Licenses/**"
       - path: Riffet/Resources/Licenses

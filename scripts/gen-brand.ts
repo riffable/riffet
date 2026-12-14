@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { appIcons, darkIcons, lightIcons, type AppIcon } from '../apps/web/src/lib/app-icon-colors';
 
 /**
  * Draws the Riffet mark into every icon file the apps ship: the web favicon and PWA icons, the
@@ -35,32 +36,12 @@ const CENTER: Point = [12.6, 11.8];
 const REACH = 11.82;
 
 /** The tile is the default theme's `--primary`; on it the accent is the dark theme's `--accent`. */
-const INK = '#15171a';
+// The primary icon keeps the unqualified asset names on all platforms.
+const DEFAULT = appIcons[0];
+const INK = darkIcons[0].tile;
 const PAPER = '#f4f2ee';
-const ACCENT_ON_PAPER = '#3867f0';
-
-/**
- * The app-icon accents a device can choose, all drawn on the dark tile. `id` is the contract every
- * client keys on: the stored preference, `AppIcon-<id>` (macOS imageset, iOS alternate icon) and
- * `ic_launcher_<id>` (Android activity-alias). The first is the default and keeps the plain names.
- */
-const VARIANTS = [
-  { id: 'blue', accent: '#5b8cff' },
-  { id: 'purple', accent: '#a78bfa' },
-  { id: 'magenta', accent: '#e879f9' },
-  { id: 'pink', accent: '#f472b6' },
-  { id: 'red', accent: '#f87171' },
-  { id: 'orange', accent: '#f5a142' },
-  { id: 'yellow', accent: '#facc15' },
-  { id: 'lime', accent: '#a3e635' },
-  { id: 'green', accent: '#3fcf8e' },
-  { id: 'cyan', accent: '#22d3ee' },
-  { id: 'graphite', accent: '#9aa0a8' },
-  { id: 'white', accent: '#f4f4f2' },
-] as const;
-type Variant = (typeof VARIANTS)[number];
-const DEFAULT = VARIANTS[0];
-const ACCENT_ON_INK = DEFAULT.accent;
+const ACCENT_ON_PAPER = lightIcons[0].accent;
+const ACCENT_ON_INK = darkIcons[0].accent;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -137,38 +118,37 @@ function squircle(x: number, y: number, size: number, r: number): string {
 }
 
 /**
- * The large app-icon artwork: a dark tile lit slightly from above, a white head and an accent mane,
+ * The large app-icon artwork: a shaded dark or flat white tile, a contrasting head and an accent mane,
  * the horse 62% of the tile tall. `tile` is the tile's own markup, so macOS (floating squircle with
- * a shadow) and iOS (full bleed, the system masks it) share the rest; iOS's dark and tinted
+ * a shadow) and iOS (full bleed, the system masks it) share the rest; iOS's transparent
  * appearances pass no tile and let the system draw the background, which shows through the eye.
  */
-function artwork(size: number, tile: ((fill: string) => string) | null, mane: string, body = '#ffffff'): string {
+function artwork(size: number, tile: ((fill: string) => string) | null, icon: AppIcon, mane: string = icon.accent): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
 <defs>
   <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2d33"/><stop offset="1" stop-color="#111315"/></linearGradient>
   <filter id="drop" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="${size * 0.01}" stdDeviation="${size * 0.01}" flood-color="#000" flood-opacity="0.3"/></filter>
 </defs>
-${tile?.('url(#tile)') ?? ''}
-${mark(fit(size, 0.62), size / 2, size / 2, body, mane)}
+${tile?.(icon.tile === INK ? 'url(#tile)' : icon.tile) ?? ''}
+${mark(fit(size, 0.62), size / 2, size / 2, tile ? icon.front : '#ffffff', mane)}
 </svg>`;
 }
 
 /** macOS: the 824-point squircle on the 1024 grid, floating with a soft shadow; transparent around it. */
-function macIcon(variant: Variant): string {
+function macIcon(variant: AppIcon): string {
   return artwork(1024, (fill) => `<path d="${squircle(100, 100, 824, 185.4)}" fill="${fill}" filter="url(#drop)"/>`
-    + `<path d="${squircle(100.75, 100.75, 822.5, 184.9)}" fill="none" stroke="#fff" stroke-opacity="0.09" stroke-width="1.5"/>`, variant.accent);
+    + `<path d="${squircle(100.75, 100.75, 822.5, 184.9)}" fill="none" stroke="${variant.front}" stroke-opacity="0.09" stroke-width="1.5"/>`, variant);
 }
 
 /**
- * iOS, one image per appearance. Light is full bleed and opaque (the system applies the mask);
- * dark and tinted are the mark alone on transparency over the system's own dark background. The
- * tinted one is grey: the system maps luminance to the user's tint, so the mane is a mid grey to
- * stay distinct from the white head.
+ * The white tile stays white in both regular and dark appearances. Only the original dark
+ * icons let iOS supply the dark background. Tinted icons use the system's luminance mapping.
  */
+const iosTile = (icon: AppIcon) => artwork(1024, (fill) => `<rect width="1024" height="1024" fill="${fill}"/>`, icon);
 const IOS_APPEARANCES = [
-  { suffix: '', luminosity: null, draw: (v: Variant) => artwork(1024, (fill) => `<rect width="1024" height="1024" fill="${fill}"/>`, v.accent) },
-  { suffix: '-dark', luminosity: 'dark', draw: (v: Variant) => artwork(1024, null, v.accent) },
-  { suffix: '-tinted', luminosity: 'tinted', draw: () => artwork(1024, null, '#8c8c8c') },
+  { suffix: '', luminosity: null, draw: iosTile },
+  { suffix: '-dark', luminosity: 'dark', draw: (v: AppIcon) => v.tile === INK ? artwork(1024, null, v) : iosTile(v) },
+  { suffix: '-tinted', luminosity: 'tinted', draw: (v: AppIcon) => artwork(1024, null, v, '#8c8c8c') },
 ] as const;
 
 function iosIconSet(): string {
@@ -185,13 +165,13 @@ const macImageSet = JSON.stringify({ images: [{ filename: 'icon.png', idiom: 'un
 /** PWA "any" icon: the flat tile with its own continuous corners. */
 function pwaIcon(size: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`
-    + `<path d="${squircle(0, 0, size, size * 0.225)}" fill="${INK}"/>${mark(fit(size, TILE_FILL), size / 2, size / 2, '#fff', ACCENT_ON_INK)}</svg>`;
+    + `<path d="${squircle(0, 0, size, size * 0.225)}" fill="${DEFAULT.tile}"/>${mark(fit(size, TILE_FILL), size / 2, size / 2, DEFAULT.front, DEFAULT.accent)}</svg>`;
 }
 
 /** PWA maskable icon: full bleed, the farthest ink 0.39 of the size from the centre, inside the 80% safe circle. */
 function maskableIcon(size: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`
-    + `<rect width="${size}" height="${size}" fill="${INK}"/>${mark(size * 0.39 / REACH, size / 2, size / 2, '#fff', ACCENT_ON_INK)}</svg>`;
+    + `<rect width="${size}" height="${size}" fill="${DEFAULT.tile}"/>${mark(size * 0.39 / REACH, size / 2, size / 2, DEFAULT.front, DEFAULT.accent)}</svg>`;
 }
 
 /**
@@ -203,7 +183,7 @@ function avatar(size: number, tile: string, body: string, mane: string): string 
     + `<rect width="${size}" height="${size}" fill="${tile}"/>${mark(size * 0.36 / REACH, size / 2, size / 2, body, mane)}</svg>`;
 }
 
-const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="${INK}"/>${mark(1.06, 16, 16, '#fff', ACCENT_ON_INK)}</svg>\n`;
+const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="${DEFAULT.tile}"/>${mark(1.06, 16, 16, DEFAULT.front, DEFAULT.accent)}</svg>\n`;
 
 /** The standalone files in `docs/brand`: the mark on its grid, the wordmark, and the two side by side. */
 const docsMark = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0.6 -0.2 24 24">${mark(1, ...CENTER, body, ACCENT_ON_PAPER)}</svg>\n`;
@@ -248,12 +228,12 @@ ${shapes}
 `;
 }
 
-/** An adaptive icon sharing the default's background and themed layer; only the foreground differs. */
-function adaptiveIcon(foreground: string): string {
+/** The system-themed monochrome layer is shared by every launcher icon. */
+function adaptiveIcon(foreground: string, background: string): string {
   return `<?xml version="1.0" encoding="utf-8"?>
 <!-- Generated by scripts/gen-brand.ts. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ic_launcher_background" />
+    <background android:drawable="${background}" />
     <foreground android:drawable="@drawable/${foreground}" />
     <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>
@@ -296,28 +276,31 @@ for (const points of [16, 32, 128, 256, 512]) {
 
 const iosAssets = 'apps/mobile/iosApp/Riffet/Resources/Assets.xcassets';
 const res = 'apps/mobile/androidApp/src/main/res';
-for (const variant of VARIANTS) {
+for (const variant of appIcons) {
   const named = variant === DEFAULT ? '' : `-${variant.id}`;
   const iosSet = `${iosAssets}/AppIcon${named}.appiconset`;
   for (const { suffix, luminosity, draw } of IOS_APPEARANCES) {
-    write(`${iosSet}/icon${suffix}.png`, await png(draw(variant), 1024, !luminosity));
+    write(`${iosSet}/icon${suffix}.png`, await png(draw(variant), 1024, !luminosity || (luminosity === 'dark' && variant.tile !== INK)));
   }
   write(`${iosSet}/Contents.json`, iosIconSet());
-  if (variant === DEFAULT) continue;
 
-  write(`${macAssets}/AppIcon-${variant.id}.imageset/icon.png`, await png(macIcon(variant), 1024));
-  write(`${macAssets}/AppIcon-${variant.id}.imageset/Contents.json`, macImageSet);
-  write(`${res}/drawable/ic_launcher_foreground_${variant.id}.xml`, androidLayer(
-    `The ${variant.id} app-icon variant's foreground, picked in Settings through its activity-alias.`,
-    variant.accent, '#ffffff',
-  ));
-  write(`${res}/mipmap-anydpi-v26/ic_launcher_${variant.id}.xml`, adaptiveIcon(`ic_launcher_foreground_${variant.id}`));
+  if (variant !== DEFAULT) {
+    write(`${macAssets}/AppIcon${named}.imageset/icon.png`, await png(macIcon(variant), 1024));
+    write(`${macAssets}/AppIcon${named}.imageset/Contents.json`, macImageSet);
+  }
+
+  const suffix = named.replaceAll('-', '_');
+  const foreground = `ic_launcher_foreground${suffix}`;
+  const background = variant.tile === INK ? '@color/ic_launcher_background' : '@android:color/white';
+  const comment = variant === DEFAULT
+    ? 'The Riffet mark (apps/web/src/components/BrandMark.tsx) on the adaptive-icon canvas.'
+    : `The ${variant.id} app-icon variant's foreground, picked in Settings through its activity-alias.`;
+  write(`${res}/drawable/${foreground}.xml`, androidLayer(comment, variant.accent, variant.front));
+  const launcher = adaptiveIcon(foreground, background);
+  write(`${res}/mipmap-anydpi-v26/ic_launcher${suffix}.xml`, launcher);
+  if (variant === DEFAULT) write(`${res}/mipmap-anydpi-v26/ic_launcher_round.xml`, launcher);
 }
 
-write(`${res}/drawable/ic_launcher_foreground.xml`, androidLayer(
-  'The Riffet mark (apps/web/src/components/BrandMark.tsx) on the adaptive-icon canvas.',
-  ACCENT_ON_INK, '#ffffff',
-));
 write(`${res}/drawable/ic_launcher_monochrome.xml`, androidLayer(
   'The themed-icon layer (Android 13+): the same mark as one alpha mask, tinted by the system.',
   '#ffffff', '#ffffff',

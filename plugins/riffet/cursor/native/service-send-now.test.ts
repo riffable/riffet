@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppError } from '@riffet/plugin-api/kit';
+import { AppError, surfaceFrameFromString } from '@riffet/plugin-api/kit';
 import { type AgentSessionView, type AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
+import { CursorBackend } from '../backend.js';
 import { CursorSteerBridge } from '../backend/steer.js';
 import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
@@ -144,10 +145,13 @@ async function settlePhase(service: NativeService, phase: string): Promise<void>
 
 describe('NativeService.deliver', () => {
   it.each([
-    { name: 'a recorded provider failure', stage: 'provider_failed', continued: false, sends: true },
-    { name: 'a failed delivery without a turn outcome', stage: 'prepare', continued: false, sends: false },
-    { name: 'an open continuation after a recorded provider failure', stage: 'provider_failed', continued: true, sends: false },
-  ])('handles a chat ending in a tool result with $name', async ({ stage, continued, sends }) => {
+    { name: 'a recorded provider failure', state: 'failed', stage: 'provider_failed', continued: false, sends: true },
+    { name: 'a failed delivery without a turn outcome', state: 'failed', stage: 'prepare', continued: false, sends: false },
+    { name: 'an open continuation after a recorded provider failure', state: 'failed', stage: 'provider_failed', continued: true, sends: false },
+    { name: 'a confirmed stop', state: 'interrupted', stage: 'interrupted', continued: false, sends: true },
+    { name: 'a CLI that exited mid-turn', state: 'interrupted', stage: 'runtime_exit', continued: false, sends: true },
+    { name: 'an unknown turn outcome', state: 'interrupted', stage: 'turn_outcome_unknown', continued: false, sends: false },
+  ] as const)('handles a chat ending in a tool result with $name', async ({ state, stage, continued, sends }) => {
     const configDir = mkdtempSync(join(tmpdir(), 'cursor-deliver-test-'));
     const chatId = 'chat-1', turnId = 'original';
     const cli = new FakeCursorCli();
@@ -160,7 +164,7 @@ describe('NativeService.deliver', () => {
     const { service, session, host } = harness(cli, { configDir, live });
     session.nativeSessionId = chatId;
     host.runRefs.push({
-      id: 'run-1', sessionId: session.id, commandId: 'command-1', state: 'failed', delivery: 'failed',
+      id: 'run-1', sessionId: session.id, commandId: 'command-1', state, delivery: state === 'failed' ? 'failed' : 'cancelled',
       stage, nativeSessionId: chatId, nativeTurnId: turnId,
     });
     const bridge = new CursorSteerBridge(host, cursorPort(host), service, configDir, {
@@ -232,6 +236,71 @@ describe('NativeService.deliver', () => {
     expect(cli.sent).toEqual([folded]);
   }, 15_000);
 
+  it('pastes prompts containing bare [201~ tokens in verified chunks and recovers when Ctrl+U flushes a second chip', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    const head = Array.from({ length: 64 }, (_, i) => `line ${i + 1} ${'x'.repeat(16)}`).join('\n') + ' ESC';
+    const tail = '[201~ end\n' + Array.from({ length: 78 }, (_, i) => `line ${i + 65} ${'y'.repeat(16)}`).join('\n');
+    const prompt = head + tail;
+    const pasted: string[] = [];
+    let chipId = 0;
+    host.control!.paste = async (chunk: string) => {
+      pasted.push(chunk);
+      chipId += 1;
+      cli.bar += `[Pasted text #${chipId} +${chunk.split('\n').length} lines]`;
+    };
+    await service.deliver(session, prompt, () => {});
+    expect(pasted).toHaveLength(2);
+    expect(pasted.join('')).toBe(prompt);
+    expect(pasted.every(chunk => !/\[20[01]~/.test(chunk))).toBe(true);
+    expect(cli.sent).toEqual(['[Pasted text #1 +64 lines][Pasted text #2 +79 lines]']);
+
+    // If a CLI buffers a remainder chunk and flushes it into a second chip on the first Ctrl+U,
+    // discardComposerDraft clears the expanded owned draft on the next Ctrl+U and retries cleanly.
+    const flushCli = new FakeCursorCli();
+    const retry = harness(flushCli);
+    let attempts = 0;
+    let bufferedChip = false;
+    retry.host.control!.paste = async (chunk: string) => {
+      attempts += 1;
+      if (attempts === 1) {
+        flushCli.bar = '[Pasted text #1 +30 lines]';
+        bufferedChip = true;
+      } else {
+        flushCli.bar += `[Pasted text #${attempts} +${chunk.split('\n').length} lines]`;
+      }
+    };
+    const origPress = flushCli.press.bind(flushCli);
+    flushCli.press = (key: string) => {
+      if (key === 'C-u' && bufferedChip) {
+        flushCli.keys.push(key);
+        bufferedChip = false;
+        flushCli.bar += '[Pasted text #2 +79 lines]';
+        return;
+      }
+      origPress(key);
+    };
+    await retry.service.deliver(retry.session, prompt, () => {});
+    expect(attempts).toBe(3);
+    expect(flushCli.keys.filter(k => k === 'C-u').length).toBeGreaterThanOrEqual(2);
+    expect(flushCli.sent).toEqual(['[Pasted text #2 +64 lines][Pasted text #3 +79 lines]']);
+  }, 15_000);
+
+  it('refuses locked input from a foreign epoch even if the legacy screen looks idle', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    host.control!.screen = vi.fn(host.control!.screen);
+    host.control!.surfaceFrame = async () => surfaceFrameFromString(cli.screen(), {
+      terminalId: session.terminalId, epoch: 2, styleAvailable: false,
+    });
+    const fence = vi.fn();
+    await expect(service.deliver(session, 'new task', fence)).rejects.toMatchObject({ code: 'TERMINAL_INTERACTION_STALE' });
+    expect(host.control!.screen).not.toHaveBeenCalled();
+    expect(fence).not.toHaveBeenCalled();
+    expect(cli.keys).toEqual([]);
+    expect(cli.bar).toBe('');
+  });
+
   it('writes nothing until an asynchronous fence has committed', async () => {
     const cli = new FakeCursorCli();
     const { service, session } = harness(cli);
@@ -270,9 +339,182 @@ describe('NativeService.deliver', () => {
     await expect(open.service.deliver(open.session, 'next msg', () => {})).rejects.toMatchObject({ code: 'CLI_BUSY' });
     expect(openCli.sent).toEqual([]);
   });
+
+  it('does not resend Enter during a cold-resume stall and recovers if an Enter scrolls the draft with trailing newlines', async () => {
+    // 1. Slow CLI consumes Enter after 500 ms (past the 200 ms poll, below the 2 s resend cooldown):
+    // must send only one Enter so two `\r` bytes cannot coalesce into `\r\r` in the PTY buffer.
+    const slowCli = new FakeCursorCli();
+    const slow = harness(slowCli);
+    const origSlowPress = slowCli.press.bind(slowCli);
+    slowCli.press = (key: string) => {
+      if (key === 'Enter') {
+        slowCli.keys.push(key);
+        setTimeout(() => {
+          const text = slowCli.bar;
+          slowCli.bar = '';
+          slowCli.submit(text);
+        }, 500);
+        return;
+      }
+      origSlowPress(key);
+    };
+    await slow.service.deliver(slow.session, 'cold resumed prompt', () => {});
+    expect(slowCli.keys).toEqual(['Enter']);
+    expect(slowCli.sent).toEqual(['cold resumed prompt']);
+
+    // 2. If an earlier Enter appends `\n\n` to a 6-line prompt (scrolling lines 1–2 out of the 6-row
+    // viewport and leaving 4 visible bar rows), submitPaste must keep waiting and resend Enter after
+    // the cooldown instead of misreading the shrunk bar as accepted.
+    const sixLines = ['line 1', 'line 2', 'line 3', 'line 4', '', 'line 6 ending'].join('\n');
+    const scrolledCli = new FakeCursorCli();
+    const scrolled = harness(scrolledCli);
+    let scrolledDraft = false;
+    let transientRedraws = 0;
+    scrolled.host.screen = () => {
+      if (!scrolledDraft) return scrolledCli.screen();
+      if (transientRedraws > 0) { transientRedraws -= 1; return '  redrawing'; }
+      return [
+        '  earlier transcript',
+        '  → line 3',
+        '    line 4',
+        '',
+        '    line 6 ending',
+        '',
+        '',
+        '  Claude Opus 5.5 300K High · 7.4%       Run Everything',
+        '  /srv/home/alice/project · main',
+      ].join('\n');
+    };
+    const origScrolledPress = scrolledCli.press.bind(scrolledCli);
+    scrolledCli.press = (key: string) => {
+      if (key === 'Enter' && !scrolledDraft) {
+        scrolledCli.keys.push(key);
+        scrolledDraft = true;
+        transientRedraws = 1;
+        return;
+      }
+      if (key === 'Enter' && scrolledDraft) {
+        scrolledDraft = false;
+        origScrolledPress(key);
+        return;
+      }
+      origScrolledPress(key);
+    };
+    await scrolled.service.deliver(scrolled.session, sixLines, () => {});
+    expect(scrolledCli.keys).toEqual(['Enter', 'Enter']);
+    expect(scrolledCli.sent).toEqual([sixLines]);
+  }, 15_000);
+});
+
+describe('CursorBackend.dispatchHold', () => {
+  it('reads bound pane evidence synchronously, including readiness for a deferred relaunch', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli, { pollMs: 60_000 });
+    const backend = new CursorBackend({ stateDir: '' });
+    const context = { session, project, profile: { id: 'default', name: 'Cursor CLI', config: {} } };
+    const hold = () => backend.dispatchHold(host, context);
+    expect(hold()).toBeUndefined();
+
+    Object.assign(backend, { built: { native: service } });
+    expect(hold()).toBeUndefined();
+    await service.refreshStatus(session.id);
+    expect(hold()).toBeNull();
+
+    context.session = { ...session, configPending: true };
+    expect(hold()).toBeNull();
+    host.screen = () => 'redrawing';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('turn_running');
+    host.screen = () => cli.screen();
+    cli.turn = 'processing';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('turn_running');
+
+    cli.turn = 'idle';
+    service.useTurnObserver({
+      activeTurn: () => ({ nativeSessionId: 'chat-1', turnId: 'running-between-steps' }),
+      offline: () => undefined,
+    });
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('turn_running');
+    service.useTurnObserver({ activeTurn: () => undefined, offline: () => undefined });
+
+    cli.queue.push('CLI follow-up');
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('turn_running');
+
+    cli.queue.length = 0;
+    cli.bar = 'terminal draft';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('attention');
+
+    host.screen = () => '→ Tell the agent what to do instead (Enter to send, empty to skip)';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('attention');
+
+    host.screen = () => 'Cursor Agent\nPress any key to log in...';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('attention');
+
+    const terminal = host.terminalRecords.get(session.terminalId!)!;
+    host.terminalRecords.set(terminal.id, { ...terminal, state: 'exited' });
+    expect(hold()).toBeUndefined();
+  });
 });
 
 describe('NativeService.interrupt', () => {
+  it.each([undefined, 'failed'] as const)('keeps the natural outcome of a turn already idle (recorded: %s)', async status => {
+    const cli = new FakeCursorCli();
+    const { service, session } = harness(cli);
+    session.nativeSessionId = 'chat-1';
+    const target = { nativeSessionId: 'chat-1', turnId: 'previous-turn' };
+    service.useTurnObserver({
+      activeTurn: () => undefined,
+      offline: () => undefined,
+      recordedOutcome: (_sessionId, turn) => turn.turnId === target.turnId ? status : undefined,
+    });
+    const onConfirmed = vi.fn();
+    const outcome = await service.interrupt(session, { expectedStop: { requestId: 'stop', ...target }, clearPrompt: true, onConfirmed });
+    expect(outcome).toEqual({ kind: 'already_ended', ...target, ...(status ? { status } : {}) });
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
+    expect(cli.keys).toEqual([]);
+  });
+
+  it('reports a retract only after removing an unsubmitted draft', async () => {
+    const cli = new FakeCursorCli();
+    cli.bar = 'unsubmitted';
+    const { service, session } = harness(cli);
+    session.nativeSessionId = 'chat-1';
+    const onConfirmed = vi.fn(() => { expect(cli.bar).toBe(''); });
+    const outcome = await service.interrupt(session, { clearPrompt: true, onConfirmed });
+    expect(outcome).toEqual({ kind: 'input_retracted', nativeSessionId: 'chat-1' });
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
+    expect(cli.keys).toEqual(['C-u']);
+  });
+
+  it('reports a confirmed interrupt before a prompt cleanup failure', async () => {
+    const cli = new FakeCursorCli();
+    cli.turn = 'processing';
+    const { service, session, host } = harness(cli);
+    session.nativeSessionId = 'chat-1';
+    const target = { nativeSessionId: 'chat-1', turnId: 'old-turn' };
+    const onConfirmed = vi.fn();
+    host.control!.keys = async keys => {
+      if (keys[0] === 'C-c') {
+        cli.press('C-c');
+        cli.exitArmedUntil = 0;
+        cli.bar = 'legacy draft';
+      } else {
+        expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'interrupted', ...target });
+        throw new AppError('TERMINAL_INTERACTION_STALE', 'The terminal lease changed');
+      }
+    };
+    await expect(service.interrupt(session, {
+      expectedStop: { requestId: 'stop', ...target }, clearPrompt: true, onConfirmed,
+    })).rejects.toMatchObject({ code: 'TERMINAL_INTERACTION_STALE' });
+    expect(cli.keys).toEqual(['C-c']);
+  });
+
   it('refuses a stop for the previous turn while the successor is between steps', async () => {
     const cli = new FakeCursorCli();
     const step: CursorLiveStep = {
@@ -290,6 +532,15 @@ describe('NativeService.interrupt', () => {
   it('does not erase a successor draft when the target changes between cleanup keys', async () => {
     const cli = new FakeCursorCli();
     cli.bar = 'old pending input';
+    const origPress = cli.press.bind(cli);
+    cli.press = (key: string) => {
+      if (key === 'C-u') {
+        cli.keys.push(key);
+        cli.bar = 'pending input';
+        return;
+      }
+      origPress(key);
+    };
     const { service, session } = harness(cli);
     await expect(service.interrupt(session, { clearPrompt: true, beforeWrite: () => {
       if (cli.keys.includes('C-u')) {
@@ -307,7 +558,7 @@ describe('NativeService.interrupt', () => {
     cli.pendingMs = 400;
     cli.submit('old task');
     const { service, session } = harness(cli);
-    await service.interrupt(session);
+    await expect(service.interrupt(session)).resolves.toEqual({ kind: 'interrupted' });
     expect(cli.keys).toEqual(['C-c']);
     expect(cli.exited).toBe(false);
     expect(cli.turn).toBe('idle');
@@ -348,4 +599,68 @@ describe('NativeService.interrupt', () => {
     expect(elapsed).toBeLessThan(6_000);
     expect(cli.keys).toEqual([]);
   }, 10_000);
+});
+
+describe('watchSurface event wake', () => {
+  it('wakes a watched session early on surface changes, coalesces bursts, and unsubscribes on dispose', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli, { pollMs: 60_000 });
+    let surfaceListener: ((frame: ReturnType<typeof surfaceFrameFromString>, reason?: string) => void) | undefined;
+    const unwatch = vi.fn(() => { surfaceListener = undefined; });
+    host.terminals.watchSurface = vi.fn((_terminalId, listener) => {
+      surfaceListener = listener;
+      return unwatch;
+    });
+    const statuses: string[] = [];
+    const unsubscribe = service.subscribe(session.id, message => {
+      if (message.type === 'status') statuses.push(message.status.phase);
+    });
+    try {
+      await settlePhase(service, 'idle');
+      expect(host.terminals.watchSurface).toHaveBeenCalledTimes(1);
+      expect(surfaceListener).toBeDefined();
+
+      // Transition pane to busy and emit a burst of surface events well before the 60 s poll interval.
+      cli.submit('long task');
+      const frame = surfaceFrameFromString(cli.screen(), { terminalId: session.terminalId, epoch: 1, styleAvailable: false });
+      const started = Date.now();
+      surfaceListener!(frame, 'sync');
+      surfaceListener!(frame, 'sync');
+      surfaceListener!(frame, 'sync');
+      await settlePhase(service, 'busy');
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(statuses).toContain('busy');
+    } finally {
+      unsubscribe();
+      service.dispose(session.id);
+    }
+    expect(unwatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('wakes waitForPrompt via watchSurface as soon as a booting CLI draws its prompt and cleans up', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    let booting = true;
+    host.screen = () => (booting ? '  starting cursor-agent…' : cli.screen());
+    let surfaceListener: ((frame: ReturnType<typeof surfaceFrameFromString>, reason?: string) => void) | undefined;
+    const unwatch = vi.fn(() => { surfaceListener = undefined; });
+    host.terminals.watchSurface = vi.fn((_terminalId, listener) => {
+      surfaceListener = listener;
+      return unwatch;
+    });
+    const unobserve = vi.fn();
+    host.terminals.observe = vi.fn(() => unobserve);
+
+    const started = Date.now();
+    const delivery = service.deliver(session, 'hello via watchSurface', () => {});
+    await pause(20);
+    expect(surfaceListener).toBeDefined();
+    booting = false;
+    surfaceListener!(surfaceFrameFromString(cli.screen(), { terminalId: session.terminalId, epoch: 1, styleAvailable: false }), 'sync');
+    await delivery;
+    expect(Date.now() - started).toBeLessThan(250);
+    expect(cli.sent).toEqual(['hello via watchSurface']);
+    expect(unwatch).toHaveBeenCalled();
+    expect(unobserve).toHaveBeenCalledTimes(1);
+  });
 });

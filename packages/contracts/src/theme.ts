@@ -1,5 +1,6 @@
 import { checkThemeDesign, normalizeThemeDesign, type ThemeDesign } from './theme-design.js';
 import { CODE_THEME_ROLES, type CodeThemePalette, type CodeThemeRole, type CustomCodeSyntax, type CustomCodeSyntaxHalf } from './code-theme.js';
+import { CORNER_STYLE_IDS } from './interface-styles.js';
 export * from './theme-design.js';
 
 export const DEFAULT_WEB_THEME_ID = 'riffet';
@@ -8,6 +9,7 @@ export const DEFAULT_WEB_THEME_ID = 'riffet';
 export const WEB_DISPLAY_OPTIONS = {
   textSize: ['small', 'standard', 'large', 'extra-large'],
   density: ['compact', 'standard', 'relaxed'],
+  cornerStyle: CORNER_STYLE_IDS,
   terminalFontSize: [11, 12.5, 14, 16],
   minTerminalFontSize: 8,
   maxTerminalFontSize: 24,
@@ -18,17 +20,11 @@ export const WEB_DISPLAY_OPTIONS = {
 /** Built-in Web theme names, in the appearance picker's order. Palettes live in the Web stylesheet. */
 export const WEB_BUILTIN_THEMES = [
   { id: DEFAULT_WEB_THEME_ID, name: 'Riffet' },
-  { id: 'solarized', name: 'Solarized' },
-  { id: 'catppuccin', name: 'Catppuccin' },
-  { id: 'rose-pine', name: 'Rosé Pine' },
-  { id: 'everforest', name: 'Everforest' },
   { id: 'kiln', name: 'Kiln' },
-  { id: 'ink', name: 'Ink' },
   { id: 'sepia', name: 'Sepia' },
   { id: 'moss', name: 'Moss' },
   { id: 'slate', name: 'Slate' },
   { id: 'pencil', name: 'Pencil' },
-  { id: 'celadon', name: 'Celadon' },
 ] as const;
 
 /**

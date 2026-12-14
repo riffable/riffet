@@ -145,10 +145,11 @@ fun pendingUserItem(run: Run): TimelineItem.User {
  */
 private fun rowEvent(row: TimelineRow, sessionId: String): ProjectedEvent {
     val source = row.event
+    val runId = source.runId ?: row.runId
     val base = WorkbenchEvent(
         sequence = row.pos,
         sessionId = sessionId,
-        runId = source.runId,
+        runId = runId,
         type = source.type,
         data = source.data,
         createdAt = source.createdAt,
@@ -157,7 +158,7 @@ private fun rowEvent(row: TimelineRow, sessionId: String): ProjectedEvent {
         nativeTurnId = source.nativeTurnId,
     )
     val latest = if (source.lastAt != source.createdAt) {
-        listOf(WorkbenchEvent(sequence = row.pos, sessionId = sessionId, runId = source.runId, type = source.type, createdAt = source.lastAt))
+        listOf(WorkbenchEvent(sequence = row.pos, sessionId = sessionId, runId = runId, type = source.type, createdAt = source.lastAt))
     } else {
         emptyList()
     }

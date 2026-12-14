@@ -84,7 +84,7 @@ struct ModelControls: View {
         }
         .buttonStyle(ChipButtonStyle(active: open))
         .disabled(loading && catalog.isEmpty)
-        .help(modelSelectionSummary(catalog: activeModels, selection: selection))
+        .tip(modelSelectionSummary(catalog: activeModels, selection: selection))
         .accessibilityLabel("选择模型")
         .accessibilityValue(modelSelectionSummary(catalog: activeModels, selection: selection))
         .anchoredPopup(isPresented: $open, edge: popupEdge, inset: PopoverSurface<EmptyView>.inset) {
@@ -208,17 +208,15 @@ struct ModelPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             if twoColumn {
                 HStack(alignment: .top, spacing: 0) {
+                    // No rule between the columns: the provider being looked at carries a fill.
                     providerColumn.frame(width: 152)
-                    // A vertical divider takes whatever height it is offered; held to the lists', the
-                    // panel stays as tall as its rows wherever the popup has room to grow.
-                    Divider().overlay(palette.line).frame(height: listHeight)
                     modelColumn
                 }
             } else {
                 modelColumn
             }
             if !shownParams.isEmpty {
-                Divider().overlay(palette.line)
+                PanelRule().frame(height: 1)
                 VStack(spacing: 0) {
                     ForEach(orderedParams, id: \.id) { row($0) }
                 }
@@ -226,7 +224,7 @@ struct ModelPanel: View {
                 .padding(.vertical, Space.sm)
             }
             if accountUsageHeight > 0 && isActiveProvider {
-                Divider().overlay(palette.line)
+                PanelRule().frame(height: 1)
                 ModelAccountUsage(account: loaded?.account, loading: loadingUsage)
                     .frame(height: accountUsageHeight)
             }
@@ -254,8 +252,8 @@ struct ModelPanel: View {
                 Image(icon: "checkmark").font(.riffet(size: S(10), weight: .semibold)).foregroundStyle(palette.fg2).opacity(active ? 1 : 0).frame(width: 12)
             }
             .padding(.horizontal, Space.sm).frame(maxWidth: .infinity, alignment: .leading).frame(height: 30)
-            // The check marks the chosen provider; a fill, the other one whose models are previewed.
-            .background(shown && !active ? palette.bgHover : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control))
+            // The check marks the chosen provider; the fill, the one whose models are listed beside it.
+            .background(shown ? palette.bgHover : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -327,7 +325,7 @@ struct ModelPanel: View {
             case .fast, .toggle:
                 // Fast is a switch only, as on the web: a "Default" beside it was a third state with no visible effect.
                 Toggle(Self.title(param, kind), isOn: Binding(get: { isOn(param: param) }, set: { value(for: param, toggledValue(param: param, on: $0, fallback: nil)) }))
-                    .toggleStyle(.switch).controlSize(.mini).labelsHidden().tint(palette.primary)
+                    .toggleStyle(.riffetSwitch).controlSize(.mini).labelsHidden().tint(palette.primary)
                     .accessibilityValue(Text(verbatim: isOn(param: param) ? "On" : "Off"))
             default:
                 ChoiceMenu(options: (kind == .max ? param.options : listValues(param: param)).map { option in
@@ -486,7 +484,7 @@ struct ModelAccountUsage: View {
                 .frame(minWidth: 34, alignment: .trailing)
         }
         .contentShape(Rectangle())
-        .help(["\(title): \(left)% left", exact].compactMap { $0 }.joined(separator: " · "))
+        .tip(["\(title): \(left)% left", exact].compactMap { $0 }.joined(separator: " · "))
         .accessibilityElement(children: .combine)
         .accessibilityValue(reset ?? "")
     }

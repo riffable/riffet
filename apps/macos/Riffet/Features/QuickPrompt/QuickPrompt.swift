@@ -35,8 +35,8 @@ enum QuickPrompt {
         KeyboardShortcuts.onKeyUp(for: .quickPrompt) { show() }
     }
 
-    static func show(prefill: String = "") {
+    static func show(prefill: String = "", skipped: Int = 0) {
         WindowRouter.shared.showMain()
-        AppModel.shared.whenReady { $0.openQuickChat(prefill: prefill) }
+        AppModel.shared.whenReady { $0.openQuickChat(prefill: prefill, skipped: skipped) }
     }
 }

@@ -1,77 +1,160 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { closeSync, constants as flags, fstatSync, openSync } from 'node:fs';
+import { lstat, open, readFile } from 'node:fs/promises';
+import { Socket } from 'node:net';
 import { constants } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { probe, sameBoot, sameScope, taskHostBinary } from '../process/index.js';
+import { treePopulated } from './tree.js';
 
-/**
- * Runs `"$@"` and records its exit code in `$1` by rename, so a reader sees all of it or none. The
- * trap keeps the wrapper alive when the process group is signalled: it waits for the command to
- * finish, which is what makes "the exit file exists" mean "the command has exited". A trap with a
- * command (unlike an ignore) is reset in the command, so it still receives the signal.
- */
+// Source checkouts without a built host keep the old wrapper. Like the native
+// command it waits for the database commit, then detaches its stdin.
 const WRAPPER = `trap : TERM INT HUP
 exit_file=$1; shift
+IFS= read -r grant && [ "$grant" = run ] || exit 125
+exec </dev/null
 "$@"
 code=$?
 printf '%s\\n' "$code" > "$exit_file.tmp" && mv -f "$exit_file.tmp" "$exit_file"
 `;
 
-export interface SpawnRequest { file: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; logPath: string; exitPath: string }
+export interface SpawnRequest { file: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; logPath: string; exitPath: string; killGraceMs: number; treeRoot?: string }
+interface Instance { pid: number; start?: string }
+interface TaskHost extends Instance { token: string; pipe: string }
+export interface ProcessIdentity extends Instance {
+  pgid: number;
+  /** Device and inode of the task leaf's cgroup.events, never a signal destination. */
+  treeEvents?: string;
+  /** Managed command's parent. Only this host can issue or escalate a cancellation after reconnect. */
+  host?: TaskHost;
+}
 
-/**
- * Starts the command in its own process group with stdout and stderr on the log file itself: no
- * pipe to this server, so the output survives its restart and the process never blocks on it.
- */
-export function spawnTask(request: SpawnRequest): ChildProcess {
-  const log = openSync(request.logPath, 'a', 0o600);
+async function registration(child: ChildProcess, tree: boolean): Promise<{ pid: number; treeEvents?: string }> {
+  const stdout = child.stdout!;
+  const timeout = setTimeout(() => stdout.destroy(new Error('Timed out preparing task')), SERVER_BUDGET.taskHostStartMs);
   try {
-    const child = spawn('/bin/sh', ['-c', WRAPPER, 'riffet-task', request.exitPath, request.file, ...request.args], {
-      cwd: request.cwd, env: request.env, detached: true, stdio: ['ignore', log, log],
+    const bytes = Buffer.alloc(tree ? 20 : 4);
+    let used = 0;
+    for await (const chunk of stdout) {
+      used += (chunk as Buffer).copy(bytes, used);
+      if (used === bytes.length) {
+        const pid = bytes.readInt32LE();
+        if (pid <= 1) break;
+        return { pid, ...(tree ? { treeEvents: `${bytes.readBigUInt64LE(4)}:${bytes.readBigUInt64LE(12)}` } : {}) };
+      }
+    }
+    throw new Error('Task host exited before preparing the command');
+  } finally { clearTimeout(timeout); }
+}
+
+/** The caller persists identity before releasing user code. Closing stdin without a grant aborts launch. */
+export async function prepareTask(request: SpawnRequest): Promise<{ child: ChildProcess; identity: ProcessIdentity }> {
+  const binary = taskHostBinary();
+  const { treeRoot } = request;
+  if (treeRoot && !binary) throw new Error('Whole-task completion requires the native task host');
+  const directory = dirname(request.exitPath);
+  const log = openSync(request.logPath, 'a', 0o600);
+  let child: ChildProcess;
+  try {
+    const grace = String(request.killGraceMs);
+    const args = treeRoot ? ['--tree-v1', grace, treeRoot] : [grace];
+    const prefix = binary ? [directory, ...args] : ['-c', WRAPPER, 'riffet-task', request.exitPath];
+    child = spawn(binary ?? '/bin/sh', [...prefix, request.file, ...request.args], {
+      cwd: request.cwd, env: request.env, detached: true, stdio: ['pipe', binary ? 'pipe' : log, log],
     });
-    child.unref();
-    return child;
   } finally { closeSync(log); }
+  // A host that fails during setup can close stdin before the grant is written.
+  child.stdin?.on('error', () => undefined);
+  try {
+    await once(child, 'spawn');
+    child.unref();
+    const token = binary && randomBytes(32);
+    if (token) child.stdin!.write(token);
+    const prepared = token ? await registration(child, Boolean(treeRoot)) : { pid: child.pid! };
+    let host: TaskHost | undefined;
+    if (token) {
+      const pipe = await lstat(join(dirname(request.exitPath), 'cancel'), { bigint: true });
+      if (!pipe.isFIFO()) throw new Error('Invalid task control channel');
+      host = { pid: child.pid!, token: token.toString('hex'), pipe: `${pipe.dev}:${pipe.ino}`, start: await processStart(child.pid!) };
+    }
+    const start = await processStart(prepared.pid);
+    if (treeRoot && (!start || !host?.start || !prepared.treeEvents ||
+      await treePopulated(join(treeRoot, 'riffet-task-' + basename(directory)), prepared.treeEvents) !== true)) {
+      throw new Error('The task cgroup could not be verified before launch');
+    }
+    return { child, identity: { ...prepared, pgid: prepared.pid, host, start } };
+  } catch (error) {
+    child.stdin?.destroy();
+    throw error;
+  }
 }
 
-/** The exit code in `exitPath`, once the wrapper has written it. */
+/** EOF is a wake-up, not proof of a command exit. Observe first, then check the
+ * persisted receipt and the host's identity to cover a racing disconnect. */
+export function watchHost(directory: string): Socket | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(join(directory, 'lifetime'), flags.O_RDONLY | flags.O_NONBLOCK | flags.O_NOFOLLOW);
+    if (!fstatSync(fd).isFIFO()) return undefined;
+    const socket = new Socket({ fd, readable: true, writable: false });
+    fd = undefined; // Socket now owns it.
+    socket.on('error', () => undefined); // close wakes the observer on failure as well.
+    socket.unref();
+    socket.resume();
+    return socket;
+  } catch { return undefined; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
+/** The pipe is unique to this task. Never block opening it if the host has gone. */
+export async function requestHostCancel(directory: string, host: TaskHost): Promise<boolean> {
+  try {
+    const pipe = await open(join(directory, 'cancel'), flags.O_WRONLY | flags.O_NONBLOCK | flags.O_NOFOLLOW);
+    try {
+      const info = await pipe.stat({ bigint: true });
+      if (!info.isFIFO() || host.pipe !== `${info.dev}:${info.ino}`) return false;
+      const token = Buffer.from(host.token, 'hex');
+      return token.length === 32 && (await pipe.write(token)).bytesWritten === token.length;
+    } finally { await pipe.close(); }
+  } catch { return false; }
+}
+
+/** Only ENOENT means no receipt yet. A temporarily unreadable result must not release a lock. */
 export async function readExitCode(exitPath: string): Promise<number | undefined> {
-  let text: string;
-  try { text = await readFile(exitPath, 'utf8'); } catch { return undefined; }
-  return /^\d{1,3}\s*$/.test(text) ? Number(text.trim()) : undefined;
+  try {
+    const text = await readFile(exitPath, 'utf8');
+    if (/^\d{1,3}\s*$/.test(text)) return Number(text.trim());
+    throw new Error('Invalid task exit record');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
 }
 
-/** The exit code a shell reports for a process killed by `signal`. */
 export function signalExitCode(signal: NodeJS.Signals | null): number | undefined {
   const number = signal ? constants.signals[signal] : undefined;
   return number === undefined ? undefined : 128 + number;
 }
 
-export function isAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+export async function processStart(pid: number): Promise<string | undefined> {
+  const result = await probe(pid);
+  return result.kind === 'found' ? result.start : undefined;
 }
 
-/** When the process began, as `ps` prints it: with the pid, what tells this process from a later one that reused the id. */
-export function processStart(pid: number): Promise<string | undefined> {
-  return new Promise(resolve => {
-    execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C' }, timeout: 5000 }, (error, stdout) => {
-      const start = error ? undefined : stdout.trim();
-      resolve(start || undefined);
-    });
-  });
-}
-
-export interface ProcessIdentity { pid: number; pgid: number; start?: string }
-
-/** `other` is a live process that cannot be shown to be the task's: it is never signalled. */
-export async function identify(identity: ProcessIdentity | undefined): Promise<'same' | 'gone' | 'other'> {
-  if (!identity || !isAlive(identity.pid)) return 'gone';
-  if (!identity.start) return 'other';
-  const start = await processStart(identity.pid);
-  if (start === undefined) return 'gone';
-  return start === identity.start ? 'same' : 'other';
-}
-
-/** Signals the task's whole process group: the command and everything it started. */
-export function signalGroup(pgid: number, signal: NodeJS.Signals): void {
-  try { process.kill(-pgid, signal); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') console.warn(`[riffet] signalling task process group ${pgid} failed:`, error); }
+/** A legacy ps timestamp has neither the precision nor the scope to establish reuse. */
+export async function identify(identity: Instance | undefined): Promise<'same' | 'gone' | 'reused' | 'unknown'> {
+  if (!identity) return 'unknown';
+  const result = await probe(identity.pid);
+  if (!identity.start?.startsWith('v1:')) return result.kind === 'gone' ? 'gone' : 'unknown';
+  if (result.kind === 'found' && result.start === identity.start) return 'same';
+  // Even a hidden process cannot survive a known reboot. A different PID namespace
+  // alone cannot prove absence, even if the PID is missing in the current one.
+  const observed = result.kind === 'found' ? result.start : await processStart(process.pid);
+  if (!observed) return 'unknown';
+  if (sameBoot(identity.start, observed) === false) return 'gone';
+  if (sameScope(identity.start, observed) !== true) return 'unknown';
+  return result.kind === 'found' ? 'reused' : result.kind;
 }

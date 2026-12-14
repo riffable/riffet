@@ -62,11 +62,11 @@ suspend fun RiffetApi.updateThemes(body: ThemeLibraryUpdate): ThemeLibrary =
 suspend fun RiffetApi.updateSettings(body: AppSettingsUpdate): AppSettings =
     patch("/api/settings", wireBody(body)).decode()
 
-/** `GET /api/cursor/capabilities`: CLI version, auth state, tmux and warnings. */
+/** `GET /api/cursor/capabilities`: CLI version, auth state, riffet-mux and warnings. */
 @Throws(Exception::class)
 suspend fun RiffetApi.capabilities(): CapabilityReport = get("/api/cursor/capabilities").decode()
 
-/** `GET /api/system/machine`: tmux and the tailnet, which no Agent plugin owns. */
+/** `GET /api/system/machine`: riffet-mux and the tailnet, which no Agent plugin owns. */
 @Throws(Exception::class)
 suspend fun RiffetApi.machineReport(): MachineReport = get("/api/system/machine").decode()
 
@@ -99,8 +99,8 @@ suspend fun RiffetApi.reportClientMetrics(body: ClientMetricsReport) {
 
 /** Stops a process in the service's tree; the server refuses the server itself and outsiders. */
 @Throws(Exception::class)
-suspend fun RiffetApi.terminateServiceProcess(pid: Int) {
-    post("/api/system/processes/$pid/terminate").discard()
+suspend fun RiffetApi.terminateServiceProcess(pid: Int, instance: String) {
+    post("/api/system/processes/$pid/terminate", buildJsonObject { put("instance", instance) }).discard()
 }
 
 /** `POST /api/cursor/command`: runs an allow-listed CLI operation and returns its output. */

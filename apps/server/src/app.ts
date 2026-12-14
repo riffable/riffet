@@ -5,17 +5,18 @@ import { LAUNCHED_BY, SERVER_BUILD, SERVER_VERSION } from './version.js';
 import Fastify, { type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import { existsSync } from 'node:fs';
-import { mkdir, rm, utimes } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { encodingFor, registerWebAssets, WorkbenchDocumentProofs } from './static-assets.js';
 import { registerMathAssets } from './math-assets.js';
-import { registerDiagramAssets } from './diagram-assets.js';
+import { createDiagramAssets, registerDiagramAssets } from './diagram-assets.js';
 import { registerContentPreview } from './previews/content.js';
 import { registerPluginViewFrame } from './plugins/view-frame.js';
 import { applyProcessEnvironment, expandHome } from './environment.js';
+import { isWithinCanonicalSync } from '@riffet/plugin-api/kit';
 import { Store } from './store.js';
 import { startWalCheckpoints } from './wal-checkpoint.js';
 import { configureExecWorker, execWorkerStats, trimExecWorker } from './exec.js';
@@ -24,12 +25,15 @@ import { serverProfileBudget, type ServerProfile } from './memory/profile.js';
 import { startIntegrityCheck } from './storage/integrity.js';
 import { Auth, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } from './auth.js';
 import { AppError } from './errors.js';
-import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, linkOrigin, startAppMaintenance } from './app-wiring.js';
-import { clearAuxiliaryAuthCache, completeForPlugin, resolveAuxiliaryModel, streamForPlugin, type GatewayProfiles } from './auxiliary/models.js';
+import { agree, lifecycleOf } from './store/run-lifecycle.js';
+import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, linkOrigin, runStateIs, startAppMaintenance } from './app-wiring.js';
+import { clearAuxiliaryAuthCache, completeForPlugin, pluginModelTargets, resolveAuxiliaryModel, streamForPlugin, type GatewayProfiles } from './auxiliary/models.js';
 import { AuxiliaryStats } from './stats/auxiliary.js';
 import { PlanFileWriter } from './native/plan-files.js';
 import { TerminalService } from './terminal/index.js';
 import { TitleService } from './titles/service.js';
+import { ConversationRulesService } from './conversation-rules/service.js';
+import { backendIdOf } from './session-identity.js';
 import { WorkspaceService } from './workspace/index.js';
 import { GitService } from './git/index.js';
 import { instanceSettingsRead, instanceSettingCommand } from './settings/assistant.js';
@@ -41,12 +45,14 @@ import { codexGeneratedImageHomes, migratePluginStorage } from './compat.js';
 import { SessionLock } from './agent-host/session-lock.js';
 import { NativeDispatcher } from './native/dispatch.js';
 import { buildSessionControlSnapshot } from './native/control.js';
+import { streamedStops } from './native/stop-receipt.js';
 import { defaultBackendForClient, effectiveSettingsForClient, registerProjectVisibilityHook, registerSessionVisibilityHook } from './native/client-features.js';
 import { ClientLogs } from './clientLogs.js';
 import { ServiceMonitor } from './monitor.js';
 import { AgentReclaimer } from './native/reclaim.js';
 import { TerminalHolds } from './native/terminal-hold.js';
-import { isTempStateDir, sweepOrphanTmuxServers } from './terminal/orphans.js';
+import { isTempStateDir, sweepOrphanMuxDaemons } from './terminal/orphans.js';
+import { muxExecutable } from './terminal/mux-bin.js';
 import { ExternalSessions } from './native/external-sessions.js';
 import { registerExternalSessionRoutes } from './routes/external-sessions.js';
 import { setAppServerOwner } from './backends/shared/codex-app-server.js';
@@ -56,10 +62,7 @@ import { sessionFileSnapshots } from './backends/shared/file-snapshots.js';
 import { OUTPUT_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { traexFlavor } from './backends/codex/flavors.js';
 import { ClaudeBackendAdapter } from './backends/claude/index.js';
-import { configDirOf } from './backends/claude/launch.js';
-import { findClaudeTranscript } from './backends/claude/history.js';
 import { DshBackendAdapter } from './backends/dsh/index.js';
-import { DroidBackendAdapter } from './backends/droid/index.js';
 import { PiBackendAdapter } from './backends/pi/index.js';
 import { ChatBackendAdapter } from './backends/chat/index.js';
 import { QuickChatSweeper, quickChatProject } from './chat/quick-chat.js';
@@ -83,7 +86,7 @@ import { registerTeamRoutes } from './routes/team.js';
 import { registerPluginApprovalRoutes } from './routes/plugin-approvals.js';
 import { taskPart } from './prompts/index.js';
 import { PluginApprovals } from './plugins/approvals.js';
-import { AssistantBoard, Supervision, Verification, WorkItemService, assistantInstructionsFile, assistantProject, isSystemCommand, type AssistantWork } from './work-items/index.js';
+import { AssistantBoard, Supervision, Verification, WorkItemService, assistantInstructionsFile, assistantProject, type AssistantWork } from './work-items/index.js';
 import { ensureAssistantHome, globalUserProfilePath, type AssistantHome } from './assistant/home.js';
 import { AssistantStanding } from './assistant/standing.js';
 import { AgentTeamService } from './assistant/team.js';
@@ -120,7 +123,7 @@ import { registerThemeRoutes } from './routes/themes.js';
 import { registerExtensionRoutes } from './routes/extensions.js';
 import type { Plugin } from '@riffet/plugin-api';
 import { PluginRegistry } from './plugins/registry.js';
-import { modelSourceRole, provideModelSources } from './backends/shared/model-source.js';
+import { modelSourceRole, modelSourceSupportsProtocols, provideModelSources } from './backends/shared/model-source.js';
 import { registerPluginRoutes } from './plugins/routes.js';
 import { TaskService } from './tasks/service.js';
 import { registerTaskRoutes } from './tasks/routes.js';
@@ -149,11 +152,12 @@ import { SyncService } from './sync/service.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerTraceRoutes } from './routes/trace.js';
 import type { RouteDeps } from './routes/deps.js';
-import { AGENT_PROCESS_BUDGET, ASSISTANT_BUDGET, CODE_INDEX_BUDGET, DEFAULT_AGENT_MEMBER_ID, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SETTING_DEFAULTS, assistantChoice, isAssistantBackend, memberChoice, titleTemplateKeepsTitle, workItemAgentChoice, type SecurityActor } from '../../../packages/contracts/src/index.js';
+import { AGENT_PROCESS_BUDGET, ASSISTANT_BUDGET, CODE_INDEX_BUDGET, DEFAULT_AGENT_MEMBER_ID, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SETTING_DEFAULTS, isAssistantBackend, memberChoice, titleTemplateKeepsTitle, workItemAgentChoice, type SecurityActor } from '../../../packages/contracts/src/index.js';
 import { TaskWorkspaceService } from './task-workspaces/index.js';
 import { RiffetMcpCredentials } from './riffet-mcp/credentials.js';
 import { NoticeLog } from './riffet-mcp/notices.js';
 import { RiffetMcpService } from './riffet-mcp/service.js';
+import { RemoteJobDelivery } from './riffet-mcp/remote-delivery.js';
 import { DeviceChannel } from './riffet-mcp/devices.js';
 import { DeviceAdb, type AdbRunner } from './riffet-mcp/adb.js';
 import { registerDeviceRoutes } from './routes/devices.js';
@@ -162,6 +166,8 @@ import { PushService, type PushTiming } from './push/service.js';
 import { registerPushRoutes } from './push/routes.js';
 import { readServerId } from './server-id.js';
 import { LinkService } from './links/service.js';
+import { RemoteJobManager } from './links/remote-jobs.js';
+import { RemoteInfoService } from './links/remote-info.js';
 import { linkPolicy, withoutSecretHints } from './links/policy.js';
 import { RoutePatterns } from './access/capabilities.js';
 import { SecurityAudit } from './access/audit.js';
@@ -187,8 +193,8 @@ export interface AppOptions { stateDir?:string; cliPath?:string; host?:string; t
   taskWorkspaceDefaultRoot?:string;
   /** CPU-profile severe event-loop stalls into `<stateDir>/diagnostics`; only the served daemon does. */
   profileStalls?:boolean;
-  /** Whether the reclaimer may inspect other instances' tmux servers. Isolated instances clean up their own socket. */
-  sweepHostTmux?:boolean;
+  /** Whether the reclaimer may inspect other instances' `riffet-mux` daemons. Isolated instances clean up their own socket directory. */
+  sweepHostMux?:boolean;
   /** Defaults to the built-in list (docs/PLUGIN_ARCHITECTURE.md). */
   plugins?:readonly Plugin[];
   /** The port the server will listen on, known before it does: an installed package's process may not connect to it (docs/PLUGIN_ARCHITECTURE.md "执行位置"). */
@@ -208,8 +214,7 @@ export async function createApp(options: AppOptions = {}) {
   const defaultStateDir=resolve(join(homedir(),'.local/share/riffet'));
   if(process.env.VITEST){
     const raw=options.stateDir?.trim();
-    const rel=raw?relative(defaultStateDir,resolve(raw)):'';
-    if(!raw||rel===''||(rel!=='..'&&!rel.startsWith(`..${sep}`)&&!isAbsolute(rel))){
+    if(!raw||isWithinCanonicalSync(defaultStateDir,raw)){
       throw new Error('createApp requires an explicit non-default stateDir under Vitest');
     }
   }
@@ -225,7 +230,7 @@ export async function createApp(options: AppOptions = {}) {
   configureExecWorker({idleMs:profileBudget.execWorkerIdleMs});
   const legacyCliPath=options.cliPath??process.env.RIFFET_CLI??'cursor-agent';
   // A config that is about to be saved is checked by the driver of the backend it belongs to.
-  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:backendId=>nativeBackends.catalog.consumesProtocols(backendId).length>0});
+  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,profileRules:backendId=>nativeBackends.catalog.profileRules(backendId),validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:(backendId,source)=>{const consumes=nativeBackends.catalog.consumesProtocols(backendId);return source?modelSourceSupportsProtocols(source,consumes):consumes.length>0;}});
   const themes=new ThemeService({stateDir});
   const owner=new OwnerService({stateDir,avatarStyles:()=>plugins});
   options.onStartupPhase?.('databases');
@@ -279,11 +284,31 @@ export async function createApp(options: AppOptions = {}) {
       orchestration.message(sessionId,text,commandId);
     },
     opened:question=>{void push.notice(question.sessionId,question.text,`question-${question.id}`).catch(()=>undefined);}});
-  store.onRunChanged(run=>{if(run.state==='queued')questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
+  store.onRunChanged(run=>{if(runStateIs(run,'app.questions.queued','queued'))questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
   riffetMcpCredentials.prune(id=>{try{return !store.getSession(id).archivedAt;}catch{return false;}});
   let orchestrationRef:OrchestrationService|undefined;
+  // Remote Execution 2.0 (docs/REMOTE-EXEC.md): target-side job host and environment info, plus the entry-side
+  // SSE completion delivery. `linksRef`/`orchestrationRef` are assigned further down; the closures read them lazily.
+  const remoteJobs=new RemoteJobManager({stateDir, muxBin: muxExecutable()});
+  const remoteInfo=new RemoteInfoService({
+    capabilities: [
+      'exec-jobs-v1',
+      'file-transfer-v1',
+      'dir-sync-v1',
+      ...(remoteJobs.supportsPty() ? ['pty-jobs-v1' as const] : []),
+    ],
+  });
+  const remoteDelivery=new RemoteJobDelivery({
+    links:()=>linksRef,
+    isSessionAllowed:(sessionId,serverId)=>{
+      try { return (store.getSession(sessionId).toolGroups??[]).includes(`server:${serverId}`); }
+      catch { return false; }
+    },
+    deliver:(sessionId,text,commandId)=>{ orchestrationRef?.message(sessionId,text,commandId); },
+    log:(message,fields)=>console.warn(`[riffet] ${message}`,fields??{}),
+  });
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
-  const workspace=new WorkspaceService({stateDir,projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
+  const workspace=new WorkspaceService({stateDir,ephemeral:isTempStateDir(stateDir),projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
   void workspace.writes.prune().catch(()=>undefined);
   // Paired devices' calls and leases (docs/DEVICES.md §3); leases follow the scheduler's wake-ups.
   const devices=new DeviceChannel({store,auth,workspace,pendingWakeups:()=>orchestrationRef?.pendingWakeups()??[],tlsFingerprint:serverTls.fingerprint});
@@ -300,28 +325,30 @@ export async function createApp(options: AppOptions = {}) {
   const documentProofs=new WorkbenchDocumentProofs(store);
   const stopWatchingAppearance=store.onRunChanged(run=>{
     // A steer introduces another message into an existing turn. Its origin cannot inherit the owner's target.
-    if(run.native?.intent==='steer' && run.native.ownerRunId) workbenchAppearance.release(run.native.ownerRunId);
-    if(run.state!=='running' && run.state!=='queued') workbenchAppearance.release(run.id);
+    if(agree('app.workbenchAppearance.steer',run.native?.intent==='steer',lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer') && run.native?.ownerRunId) workbenchAppearance.release(run.native.ownerRunId);
+    if(runStateIs(run,'app.workbenchAppearance.ended','ended')) workbenchAppearance.release(run.id);
   });
   // Agent calls (docs/AGENT-CALLS.md) need the orchestration and the timeline made further down; the MCP tools and delivery reach them through this.
   let agentCallsRef:AgentCallService|undefined;
   let sessionMessagesRef:SessionMessageService|undefined;
+  let channelsRef:ChannelService|undefined;
   let teamRef:AgentTeamService|undefined;
   let pluginAgentsRef:((pluginId:import('@riffet/plugin-api').PluginManifest['id'])=>import('@riffet/plugin-api').PluginAgentHost)|undefined;
-  const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,sessionMessages:()=>sessionMessagesRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true});
-  // A state directory in the system temp directory is a test's, a probe's or a demo's: its tmux server goes with it.
+  const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,remoteDelivery});
+  // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()}});
   // Warm CLIs a previous process reserved have no page left to renew them.
   void terminal.endPreviousWarmupsOnce().catch(error=>console.warn('[riffet] warm terminals of an earlier process were not ended',error));
-  const git=new GitService({stateDir});
+  const git=new GitService({stateDir,...(workspace.hasNativeWatch()?{subscribeWorkspaceChanges:(root,listener)=>workspace.subscribeChanges(root,()=>listener()),isWorkspaceWatchActive:()=>workspace.hasNativeWatch()}:{})});
   const sessionLock=new SessionLock();
   let listening:(()=>unknown)|undefined;
   // docs/TASK-BOARD.md §7: what in-process plugins ask the owner to approve (`host.approvals`); the inbox's 要你回答 lists it.
-  const pluginApprovals=new PluginApprovals({db:store.db,pluginName:id=>plugins.pluginName(id),
+  const pluginApprovals=new PluginApprovals({db:store.db,pluginName:id=>plugins.pluginName(id),pluginTitle:id=>plugins.pluginTitle(id),
     decide:async(pluginId,id,actionId)=>{const {handler,signal}=await plugins.approvalHandler(pluginId);return handler.decide(id,actionId,{signal});},
     opened:approval=>{void push.approval(approval).catch(()=>undefined);}});
   const plugins=new PluginRegistry({stateDir,serverPorts:()=>{const address=listening?.();return [...(options.port?[options.port]:[]),...(address&&typeof address==='object'&&'port' in address&&typeof address.port==='number'?[address.port]:[])];},...(options.plugins?{plugins:options.plugins}:{}),invalidateModelCatalogs:()=>{clearAuxiliaryAuthCache();nativeBackends.catalog.invalidateModelCatalogs();},savedModelSources:()=>settings.savedModelSources(),agentProfiles:backendId=>isNativeBackendId(backendId)?settings.agentProfiles(backendId):[],agentBackendProvided:(id:string):boolean=>isNativeBackendId(id)&&backendRegistry.isCore(id),versionInUse:(pluginId:string,version:string):boolean=>{try{return tasks.usesPluginVersion(pluginId,version);}catch{return true;}},runningTasks:(pluginId:string):number=>{try{return tasks.runningCount(pluginId);}catch{return 0;}},startTask:(input):ReturnType<TaskService['start']>=>tasks.start(input),
     // docs/PLUGIN_ARCHITECTURE.md「模型用途」: a completion on the model chosen for the use, else its fallback (`default` or `chat`).
+    modelTargets:pluginModelTargets(backendId=>nativeBackends.catalog.gatewayProfiles(backendId),recordAuxiliaryCall,(code,message,status)=>new AppError(code,message,status)),
     completeModel:(request,uses):Promise<string>=>completeForPlugin(request,uses,{default:()=>settings.getSettings().auxiliaryModels?.default,chat:()=>settings.getSettings().auxiliaryModels?.chat,use:id=>settings.getSettings().pluginModels?.[id]},(backendId):ReturnType<GatewayProfiles>=>nativeBackends.catalog.gatewayProfiles(backendId),{error:(code,message,status,details)=>new AppError(code,message,status,details),record:recordAuxiliaryCall}),
     streamModel:(request,uses):Promise<string>=>streamForPlugin(request,uses,{default:()=>settings.getSettings().auxiliaryModels?.default,chat:()=>settings.getSettings().auxiliaryModels?.chat,use:id=>settings.getSettings().pluginModels?.[id]},(backendId):ReturnType<GatewayProfiles>=>nativeBackends.catalog.gatewayProfiles(backendId),{error:(code,message,status,details)=>new AppError(code,message,status,details),record:recordAuxiliaryCall}),
     // docs/ASSISTANT.md §7.3: an event of an in-process plugin starts the runs of the delegations subscribed to its topic.
@@ -329,6 +356,7 @@ export async function createApp(options: AppOptions = {}) {
     approvals:{request:(pluginId,request)=>pluginApprovals.request(pluginId,request),withdraw:(pluginId,id)=>pluginApprovals.withdraw(pluginId,id)},
     agents:pluginId=>({
       listBackends:async()=>{if(!pluginAgentsRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return pluginAgentsRef(pluginId).listBackends();},
+      listModels:async(backendId,projectId)=>{if(!pluginAgentsRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return pluginAgentsRef(pluginId).listModels?.(backendId,projectId)??[];},
       listMembers:()=>pluginAgentsRef?pluginAgentsRef(pluginId).listMembers():[],
       listProjects:()=>pluginAgentsRef?pluginAgentsRef(pluginId).listProjects():[],
       run:request=>{if(!pluginAgentsRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return pluginAgentsRef(pluginId).run(request);},
@@ -340,6 +368,8 @@ export async function createApp(options: AppOptions = {}) {
       definition:(id,query,signal)=>workspace.definition(store.getProject(id),query,signal),
       references:(id,query,signal)=>workspace.references(store.getProject(id),query,signal),
       outline:(id,filePath)=>workspace.outline(store.getProject(id),filePath),
+      findFiles:(id,q,options)=>workspace.find(store.getProject(id),{q,...(options?.path?{path:options.path}:{}),limit:Math.min(100,Math.max(1,Math.floor(options?.limit??25)))}),
+      grep:(id,query,signal)=>workspace.search(store.getProject(id),{...query,limit:Math.min(100,Math.max(1,Math.floor(query.limit??40)))},signal),
     },
     // docs/BROWSER.md §2: what a plugin with agent tools or channels may read and do in a conversation.
     sessions:{
@@ -351,21 +381,23 @@ export async function createApp(options: AppOptions = {}) {
       memberMainSessionId:memberId=>memberMainRef?.(memberId),
     }});
   // A plugin turned off or uninstalled takes its approvals with it.
+  const diagrams=createDiagramAssets();
+  const stopDiagramUpdates=plugins.onChange(()=>diagrams.update(plugins.diagramSources()));
   const stopApprovalSweep=plugins.onChange(()=>{const ids=pluginApprovals.pluginIds();if(ids.length)void plugins.offPlugins(ids).then(off=>{for(const id of off)pluginApprovals.withdrawAll(id);}).catch(()=>undefined);});
   const appearance=new AppearanceService(plugins);
   provideModelSources(()=>plugins.modelSources(),source=>plugins.ensureContribution('model-source',source),source=>plugins.modelSourceRole(source),{
     declaration:source=>plugins.modelSourceDeclaration(source),
     savedConfig:(backendId,id)=>settings.getNativeBackendProfileConfig(backendId,id),
+    currentEndpoint:(backendId,id)=>nativeBackends.catalog.validateProfile(backendId,id).config.apiEndpoint,
     backendProtocols:id=>nativeBackends.catalog.consumesProtocols(id),
     serverPorts:plugins.serverPorts,
   });
-  const claudeAdapter=new ClaudeBackendAdapter({stateDir});
+  const claudeAdapter=new ClaudeBackendAdapter({stateDir,paneProcesses:()=>terminal.paneProcesses()});
   const chatAdapter=new ChatBackendAdapter({stateDir,get catalog(){return nativeBackends.catalog;},gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),defaultModel:()=>settings.getSettings().auxiliaryModels?.chat,latestModel:except=>store.listSessions().find(session=>session.backendId==='chat'&&session.origin?.kind!=='discussion'&&session.id!==except&&session.model)?.model,presets:()=>settings.getSettings().quickChat?.presets??DEFAULT_QUICK_CHAT_PRESETS,recordAuxiliaryCall});
   const backendRegistry=new NativeBackendRegistry()
     .register(new CodexBackendAdapter(undefined, undefined, plugins, {stateDir}))
     .register(claudeAdapter)
     .register(new DshBackendAdapter())
-    .register(new DroidBackendAdapter())
     .register(new PiBackendAdapter({stateDir}))
     .register(new CodexBackendAdapter(undefined, traexFlavor, plugins))
     .register(chatAdapter);
@@ -379,33 +411,29 @@ export async function createApp(options: AppOptions = {}) {
     stateDir,
     defaultProject:()=>assistantProject(store,stateDir),
     defaultInstructions:text=>assistantInstructionsFile(store,stateDir,text),
-    assistantSettings:()=>settings.getSettings().assistant,
-    syncDefaultSettings:(target,extra)=>{
-      settings.setSettings({assistant:{
-        backendId:target?.backendId??null,
-        profileId:target?.profileId??null,
-        model:target?.model??null,
-        ...(extra?.consolidation!==undefined?{consolidation:extra.consolidation}:{}),
-        ...(extra?.dailyRuns!==undefined?{dailyRuns:extra.dailyRuns}:{}),
-      }});
-    },
+    legacyAssistant:{read:()=>settings.readLegacyAssistant(),clear:()=>settings.clearLegacyAssistant()},
     onMemberDeleted:id=>{
       assistantDelegationsRef?.endForMember(id,'owner');
       assistantRuns?.clearPending(id);
     },
     isDevicePaired:deviceId=>Boolean(auth.device(deviceId)),
     shouldMarkConfigPending:session=>Boolean(session.terminalId&&backendRegistry.get(session.backendId??'cursor')?.traits?.relaunchesForPendingConfig),
-    supportsMemberBackend:id=>Boolean(backendRegistry.get(id)?.traits?.startsNewTopic)||isAssistantBackend(id),
+    supportsMemberBackend:id=>backendRegistry.get(id)?.traits?.startsNewTopic??isAssistantBackend(id),
     renderAvatar:(request,name)=>owner.renderGeneratedAvatar(request,name),
   });
   teamRef=team;
   const assistantStanding=new AssistantStanding({store,home:()=>assistantHome??=ensureAssistantHome(stateDir,assistantProject(store,stateDir).cwd),team:()=>team,
     compacting:sessionId=>consolidation?.compacting(sessionId)});
+  let nativeBackendsRef:NativeBackendService|undefined;
+  const conversationRules=new ConversationRulesService({store,settings,resolveProfile:session=>{
+    try{return nativeBackendsRef?.catalog.validateProfile(backendIdOf(session),session.backendProfileId);}catch{return undefined;}
+  }});
   const nativeBackends:NativeBackendService=new NativeBackendService({store,terminal,workspace,runtime:sessionLock,registry:backendRegistry,stats,
     defaultProfileId:backendId=>settings.getSettings().nativeBackendDefaults?.[backendId]?.profileId,
     profiles:{get:backendId=>settings.getNativeBackendProfiles(backendId),getConfig:(backendId,profileId)=>settings.getNativeBackendProfileConfig(backendId,profileId)},
-    riffetMcp, standing:assistantStanding, prepareContextInput:async run=>{const input=await contextReferences.render(run);return agentCallsRef?await agentCallsRef.render(run,input):input;},
+    riffetMcp, standing:assistantStanding, prepareContextInput:async run=>{const input=await contextReferences.render(run);const withCalls=agentCallsRef?await agentCallsRef.render(run,input):input;return conversationRules.render(run,withCalls);}, conversationRulesText:sessionId=>conversationRules.activeBlock(sessionId),
   });
+  nativeBackendsRef=nativeBackends;
   // A plugin's Agent backends are registered while it is enabled and withdrawn when it is not; evaluated by `refreshWithin` below.
   const pluginBackends=new PluginBackends({plugins,registry:backendRegistry,service:nativeBackends,workspaceObserver:workspaceObserver(stateDir)});
   pluginBackends.start();
@@ -544,7 +572,7 @@ export async function createApp(options: AppOptions = {}) {
     if (status>=500) app.log.error(error);
   });
   const readNativeInput=createNativeInputReader(workspace);
-  const nativeRuns=(id:string)=>[...new Map([...store.listRecentNativeRuns(id).reverse(),...store.listUnfinishedNativeRuns(id)].map(run=>[run.id,run])).values()].sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
+  const nativeRuns=(id:string)=>[...new Map([...store.listRecentNativeRuns(id).reverse(),...store.listActiveRuns(id),...store.listReconcilableRuns(id)].map(run=>[run.id,run])).values()].sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
   sessionFileSnapshots(stateDir).configure({
     putBlob: (id, bytes, mime) => store.journal.putSessionBlob(id, bytes, mime),
     maxSessionBytes: lite ? OUTPUT_BUDGET.liteSessionSnapshotTotalBytes : OUTPUT_BUDGET.sessionSnapshotTotalBytes,
@@ -563,6 +591,8 @@ export async function createApp(options: AppOptions = {}) {
   cacheRegistry.register({name:'timeline',stats:()=>timeline.cacheStats(),trim:()=>timeline.trimCaches()});
   cacheRegistry.register({name:'exec-worker',stats:()=>execWorkerStats(),trim:()=>trimExecWorker()});
   cacheRegistry.register(imageOcrCache);
+  cacheRegistry.register(terminal.surfaceFrameCache);
+  cacheRegistry.register(workspace.indexCache);
   // Canvas summaries are written on request, one turn at a time (docs/PLUGIN_ARCHITECTURE.md, canvas).
   const turnSummaries=new TurnSummaryService({db:store.db,deleted:id=>store.isSessionDeleted(id),summaryModel:()=>resolveAuxiliaryModel(settings.getSettings(),'summary'),gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),source:async(sessionId,turn)=>{await timeline.ready(sessionId,'main');return timeline.turnText(sessionId,turn);},record:recordAuxiliaryCall});
   const sessionMedia=new SessionMedia(sessionId=>timeline.namedPaths(sessionId),sessionId=>timeline.revision(sessionId),sessionId=>timeline.ready(sessionId,'main'),
@@ -574,11 +604,13 @@ export async function createApp(options: AppOptions = {}) {
   const sync=new SyncService({timeline,ingest,getSession:id=>store.getSession(id),getRun:id=>store.getRun(id),runs:nativeRuns,subscribe:(id,listener)=>store.subscribe(id,listener),control:(id,listener)=>nativeBackends.watchControl(id,listener),queue:(id,status)=>dispatch.queue(id,status),metrics:id=>stats.sessionMetrics(id),controlSnapshot:(sessionId,status,revision)=>{
     try{
       const session=store.getSession(sessionId);
-      return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:store.listUnfinishedNativeRuns(sessionId),capabilities:controlCapabilities(session)});
+      const binding=session.terminalId?store.findTerminal(session.terminalId):undefined;
+      return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:[...store.listActiveRuns(sessionId),...store.listReconcilableRuns(sessionId)],capabilities:controlCapabilities(session),
+        blockage:dispatch.blockage(session,status),stops:streamedStops(store,sessionId),terminalBinding:binding?{terminalId:binding.id,terminalEpoch:binding.epoch}:undefined});
     }catch{return undefined;}
-  },subscribeControlRefresh});
+  },subscribeControlRefresh,watchQueue:(sessionId,listener)=>dispatch.watchPhase(sessionId,listener)});
   // Needs the timeline, so it is built here rather than beside orchestration. Unfinished turn cards are taken over once connected.
-  const channels=new ChannelService({store,settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,auth,team:()=>team,taskWorkspaces,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
+  const channels=channelsRef=new ChannelService({store,settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,auth,team:()=>team,taskWorkspaces,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
   if(!lite)void channels.start().catch(error=>console.warn('[riffet] channels failed to start',error));
   const externalSessions=new ExternalSessions({store,settings,nativeBackends,auth});
   const terminalHolds=new TerminalHolds({store,nativeBackends,runtime:sessionLock,log:(message,fields)=>console.info(`[riffet] ${message}`,fields)});
@@ -586,19 +618,28 @@ export async function createApp(options: AppOptions = {}) {
   const workItems=new WorkItemService(store,()=>({
     send:(sessionId,text,commandId)=>{orchestration.message(sessionId,text,commandId);},
     open:async(target,text,attach)=>{
+      // A member works the task as itself (docs/TEAM.md §4.3): its agent and model, in a project it may work in.
+      if(target.agentMemberId){
+        const member=team.get(target.agentMemberId);
+        if(member.archivedAt)throw new AppError('TEAM_MEMBER_ARCHIVED','This member is archived',409);
+        const scoped=member.scope.kind==='project'?member.scope.projectIds??[]:undefined;
+        const projectId=target.projectId??(scoped?scoped[0]!:member.projectId);
+        if(scoped&&!scoped.includes(projectId))throw new AppError('MEMBER_PROJECT_MISMATCH',`${member.name} works only in its own projects`,409);
+        return (await orchestration.open({projectId,agentMemberId:member.id,title:target.title},text,attach)).id;
+      }
       // A provider removed since the task was planned: the agent's default, and its model with it.
       const kept=!target.backendProfileId||(await nativeBackends.catalog.listBackends()).find(entry=>entry.backendId===target.backendId)?.profiles.some(profile=>profile.id===target.backendProfileId);
       const {backendProfileId:_profile,model:_model,...rest}=target;
-      return (await orchestration.open(kept?target:rest,text,attach)).id;
+      return (await orchestration.open({...(kept?target:rest),projectId:target.projectId!},text,attach)).id;
     },
   }));
   workItemsRef=workItems;
-  assistantRef=new AssistantBoard({store,workItems,workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends());},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
+  assistantRef=new AssistantBoard({store,workItems,member:ref=>team.list({includeArchived:true}).find(member=>member.id===ref||member.name===ref.replace(/^member\//,'')||`member/${member.id}`===ref),workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends());},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
     search:assistantSearch,transcript:id=>nativeBackends.contextTranscript(id,CONTEXT_LIMITS.bytes,AbortSignal.timeout(CONTEXT_LIMITS.timeoutMs)),
     runtimeSessionIds:()=>nativeBackends.runtimeSessionIds(),runtimeStatus:id=>nativeBackends.hasRuntime(id)?nativeBackends.status(id):undefined,backends:onAvailability=>nativeBackends.catalog.listBackends({onAvailability}),automations:()=>{
       if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);
       return orchestrationRef.automations();
-    },work:()=>assistantWork,dispatch:()=>settings.getSettings().assistant?.dispatch??SETTING_DEFAULTS.assistant.dispatch});
+    },work:()=>assistantWork,dispatch:memberId=>team.find(memberId??DEFAULT_AGENT_MEMBER_ID)?.dispatch??'edits'});
   const workbenchQueries=createAssistantWorkbenchQueries({
     store,ownerName:()=>owner.get().name,timeZone:()=>settings.getSettings().assistant?.timeZone,
     nativeStatus:id=>nativeBackends.status(id),pluginSettings:(id,offset,limit)=>plugins.workbenchSettingFields(id,offset,limit),pluginInventory:()=>plugins.workbenchInventory(),
@@ -622,7 +663,7 @@ export async function createApp(options: AppOptions = {}) {
       ? (member.capabilities.workbenchAdmin && member.sessionMode==='continuous' && (member.mainSessionId===session.id || (project.system==='assistant' && project.mainSessionId===session.id)))
       : (project.system==='assistant' && project.mainSessionId===session.id);
     if(allowed) workbenchAppearance.bind(request,run);
-  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartAssistant:()=>{const id=assistantMainRef?.();if(id)reclaimerRef?.restartWhenRested(id);},workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,tasks,dispatch,orchestration,titles,riffetMcp,devices,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
+  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartAssistant:()=>{const id=assistantMainRef?.();if(id)reclaimerRef?.restartWhenRested(id);},restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,diagrams,tasks,dispatch,orchestration,titles,riffetMcp,devices,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
   registerAuthRoutes(app,deps);
   registerBackendRoutes(app,deps);
   // `serverId` stays across restarts (pushes name it as `server`); `instanceId` is this process.
@@ -644,7 +685,6 @@ export async function createApp(options: AppOptions = {}) {
   registerShareRoutes(app,deps,shares);
   const agentCalls=new AgentCallService({store,timeline,orchestration,
     team:()=>team,
-    assistantDefaults:()=>settings.getSettings().assistant,
     agents:()=>nativeBackends.catalog.listBackends(),
     capabilities:(backendId,profileId)=>nativeBackends.catalog.capabilitiesFor(backendId,profileId),
     callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,
@@ -654,16 +694,17 @@ export async function createApp(options: AppOptions = {}) {
     worktree:projectId=>orchestration.callWorktree(projectId),
     cancel:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
     interruptRun:(sessionId,runId)=>dispatch.interruptRun(sessionId,runId),
-    notify:input=>{notices.add({...input,source:'agent'});},
+    notify:input=>{if(input.key)notices.upsert(input.key,{...input,source:'agent'});else notices.add({...input,source:'agent'});},
+    resolveNotice:key=>{notices.removeByKey(key);},
+    pruneNotices:predicate=>{notices.removeWhere(predicate);},
     label:backendId=>backendRegistry.get(backendId)?.label??backendId,
-    systemCommand:isSystemCommand,
     log:(message,fields)=>app.log.warn(fields,message)});
   agentCallsRef=agentCalls;
   app.addHook('onClose',async()=>agentCalls.close());
   registerAgentCallRoutes(app,{store,agentCalls});
   // One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md).
   sessionMessagesRef=new SessionMessageService({store,directory:()=>assistantRef,deliver:(sessionId,text,commandId)=>orchestration.deliver(sessionId,text,commandId),takesTools:async session=>Boolean((await nativeBackends.capabilities(session)).supportsRiffetTools)});
-  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids)questions.forget(id);}},agentCalls,riffetMcp,planFiles,
+  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids){questions.forget(id);remoteDelivery.cancelForSession(id);}}},agentCalls,conversationRules,riffetMcp,planFiles,
     onCleanupError:(sessionId,error)=>app.log.warn({err:error,sessionId},'deleted conversation file cleanup failed; retrying on next start')});
   deletionRef=deletion;
   // Seat conversations outlive a restart with their discussion; one no seat holds (its discussion is gone, or it was
@@ -707,8 +748,8 @@ export async function createApp(options: AppOptions = {}) {
       else securityAudit.record(event.kind,actor,{subject:event.name,subjectId:event.serverId,...(event.detail?{detail:event.detail}:{})});
     }});
   linksRef=links;
-  links.onRevoke(id=>auth.revokeLink(id));
-  registerLinkRoutes(app,{links,auth,deviceName:id=>auth.device(id)?.name,secure:request=>accessOf(request).secure,recordSecurity});
+  links.onRevoke(id=>{ auth.revokeLink(id); remoteJobs.revokeLink(id); remoteDelivery.cancelForServer(id); });
+  registerLinkRoutes(app,{links,auth,deviceName:id=>auth.device(id)?.name,secure:request=>accessOf(request).secure,recordSecurity,remoteJobs,remoteInfo});
   app.addHook('onReady',async()=>{links.start();});
   // Background pushes to iOS devices, straight to APNs with the owner's key (docs/DEVICES.md §3「后台推送」).
   const apns=new ApnsClient({stateDir,...(options.push?.transport?{transport:options.push.transport}:{}),...(options.push?.retryDelaysMs?{retryDelaysMs:options.push.retryDelaysMs}:{})});
@@ -735,8 +776,8 @@ export async function createApp(options: AppOptions = {}) {
     // The math page and its KaTeX assets: the same engine the web bundle uses, for clients that have
     // no TeX renderer of their own (see `math-assets.ts`).
     registerMathAssets(app);
-    registerDiagramAssets(app);
   }
+  registerDiagramAssets(app,diagrams,!lite);
   registerContentPreview(app);
   registerPluginViewFrame(app);
   app.addHook('preClose',async()=>{for(const stream of streams)stream.end();});
@@ -747,7 +788,7 @@ export async function createApp(options: AppOptions = {}) {
   // Not app.log: the daemon runs without a Fastify logger, and a stall nobody sees is the problem this reports.
   const loopHealthMonitor=startLoopHealth({warn:(fields,message)=>console.warn(`[riffet] ${message}`,fields)},options.profileStalls?join(stateDir,'diagnostics'):undefined);
   monitor.start();
-  const reclaimer=new AgentReclaimer({store,terminal,nativeBackends,runtime:sessionLock,settings:()=>settings.getSettings(),log:(message,fields)=>console.info(`[riffet] ${message}`,fields),usageFile:join(stateDir,'agent-usage.json'),sweepOrphans:options.sweepHostTmux===false?undefined:()=>sweepOrphanTmuxServers({ownSocket:terminal.socket,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000})});
+  const reclaimer=new AgentReclaimer({store,terminal,nativeBackends,runtime:sessionLock,settings:()=>settings.getSettings(),log:(message,fields)=>console.info(`[riffet] ${message}`,fields),usageFile:join(stateDir,'agent-usage.json'),sweepOrphans:options.sweepHostMux===false?undefined:table=>sweepOrphanMuxDaemons({ownSocketDir:terminal.socketDir,ownStateDir:stateDir,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000},table)});
   reclaimer.start();
   reclaimerRef=reclaimer;
   // Made before anyone can ask for it, so a phone opening the list sees it at once. A failure costs quick chat, not the server.
@@ -769,15 +810,10 @@ export async function createApp(options: AppOptions = {}) {
   const memberConsolidationEnabled=(memberId:string):boolean=>{
     const member=team.find(memberId);
     if(!member||member.archivedAt)return false;
-    if(member.id===DEFAULT_AGENT_MEMBER_ID){
-      return member.memory.consolidation&&(settings.getSettings().assistant?.consolidation??SETTING_DEFAULTS.assistant.consolidation);
-    }
     return member.memory.consolidation;
   };
   const memberDailyLimit=(memberId:string):number=>{
-    const member=team.find(memberId);
-    if(member&&member.id!==DEFAULT_AGENT_MEMBER_ID)return member.budget.dailyRuns;
-    return settings.getSettings().assistant?.dailyRuns??member?.budget.dailyRuns??ASSISTANT_BUDGET.dailyRuns;
+    return team.find(memberId)?.budget.dailyRuns??ASSISTANT_BUDGET.dailyRuns;
   };
   // Set while a background run adds its notice: its push is the run's own.
   let addingForRun=false;
@@ -790,9 +826,7 @@ export async function createApp(options: AppOptions = {}) {
       let project;
       try{project=store.getProject(member.projectId);}catch{return undefined;}
       if(project.archivedAt)return undefined;
-      const choice=member.id===DEFAULT_AGENT_MEMBER_ID
-        ?(member.target?memberChoice(member.target,backends):assistantChoice(settings.getSettings().assistant,backends))
-        :memberChoice(member.target,backends);
+      const choice=memberChoice(member.target,backends);
       return {memberId:member.id,project,choice,mainSessionId:memberMain(member.id),dailyRuns:memberDailyLimit(member.id)};
     },
     mainSessionOf:memberMain,
@@ -823,7 +857,7 @@ export async function createApp(options: AppOptions = {}) {
   // What an agent tells the owner with notify_user, or a wake-up's notice, reaches their phone too; a background run
   // pushes its own, and records whether it went out (docs/ASSISTANT.md §7.1).
   const stopNoticePush=notices.subscribe(notice=>{
-    if(addingForRun)return;
+    if(addingForRun||notice.kind==='waiting')return;
     void push.notice(notice.sessionId,[notice.title,notice.body].filter(Boolean).join(' · '),`notice-${notice.id}`).catch(()=>undefined);
   });
   assistantRuns=runs;
@@ -856,13 +890,8 @@ export async function createApp(options: AppOptions = {}) {
     enqueue:(key,brief,memberId)=>queue('consolidate',key,brief,undefined,memberId),has:key=>runs.has(key),
     keepAlive:async sessionId=>{
       const session=store.getSession(sessionId);
-      if(session.backendId!=='claude'||!session.backendProfileId)return;
-      const configDir=configDirOf({config:settings.getNativeBackendProfileConfig('claude',session.backendProfileId)??{}} as Parameters<typeof configDirOf>[0]);
-      const at=new Date();
-      for(const id of new Set([session.nativeSessionId,...session.previousNativeSessionIds??[]].filter((value):value is string=>Boolean(value)))){
-        const path=await findClaudeTranscript(configDir,id);
-        if(path)await utimes(path,at,at);
-      }
+      if(!session.backendProfileId)return;
+      await nativeBackends.touchStored(session);
     }});
   // 核验 (docs/TASK-BOARD.md §6.1): a submission is checked read-only by the Agent set for it; 跟进 waits for the check.
   const verification=new Verification({store,workItems,
@@ -871,9 +900,15 @@ export async function createApp(options: AppOptions = {}) {
     answer:(sessionId,runId)=>agentCalls.answerOf(sessionId,runId),
     checked:workItemId=>supervision?.checked(workItemId),
     log:(message,fields)=>console.warn(`[riffet] ${message}`,fields)});
-  supervision=new Supervision({store,workItems,enabled:()=>settings.getSettings().assistant?.supervision??SETTING_DEFAULTS.assistant.supervision,
+  // 跟进 (docs/TASK-BOARD.md §5.2): the member that planned the task, else the board's; it has to be there and orchestrate.
+  const supervisorOf=(item:{supervisorMemberId?:string}):string|undefined=>{
+    const id=item.supervisorMemberId??settings.getSettings().workItems?.supervisor;
+    const member=id?team.find(id):undefined;
+    return member&&!member.archivedAt&&member.capabilities.orchestrate?member.id:undefined;
+  };
+  supervision=new Supervision({store,workItems,supervisor:supervisorOf,
     verifying:workItemId=>verification.verifying(workItemId),
-    enqueue:(key,brief,workItemId)=>{queue('supervise',key,brief,workItemId);},pending:workItemId=>runs.pending('supervise',workItemId),
+    enqueue:(key,brief,workItemId,memberId)=>{queue('supervise',key,brief,workItemId,memberId);},pending:workItemId=>runs.pending('supervise',workItemId),
     agentLabel:backendId=>(backendId&&isNativeBackendId(backendId)?backendRegistry.get(backendId)?.label:undefined)??backendId??'Agent'});
   assistantWork={
     report:(sessionId,outcome,text)=>runs.report(sessionId,outcome,text) as {outcome:string},
@@ -933,7 +968,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>plugins.close()],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

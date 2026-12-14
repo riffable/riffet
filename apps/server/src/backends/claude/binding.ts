@@ -1,19 +1,25 @@
+import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import type { NativeInteraction, NativeStatus, Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import type { NativeStatus, Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
+import { isVerifiedCliVersion, parseVersion } from '../shared/cli-version.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage, StandingLaunch } from '../types.js';
+import { captureTranscriptFile, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
-import { ClaudeTranscript, findClaudeTranscript } from './history.js';
+import { findClaudeTranscript } from './transcript-files.js';
+import { canonicalPathSync, isWithinPath, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import type { ClaudeSurfaceReader } from './surface.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
-import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
-import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_PERMISSIONS, configDirOf, profileEnv, inspectSavedTerminal, permissionArgs, claudeAvailability } from './launch.js';
+import { type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
+import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, apiKeyHelper, configDirOf, profileEnv, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
 import { ReadyGate } from './ready-gate.js';
-import { normalizeClaudeModel, declaredLongContext, selectedModel, modelArgs, validateModelSelection, gatewayContextEnv } from './models.js';
+import { admit, type Admission, type AdmissionRejection } from './admission.js';
+import { normalizeClaudeModel, launchContext, selectedModel, modelArgs, validateModelSelection } from './models.js';
 
 /**
  * How long a picked model, effort, Fast or permission setting stands before an idle CLI is relaunched
@@ -41,17 +47,20 @@ export interface ClaudeTerminalBindingDeps {
   project: Project;
   readyGate: ReadyGate;
   resumeRequested: boolean;
-  transcript: ClaudeTranscript;
+  transcript: ClaudeTranscriptReads;
+  surfaceReader: ClaudeSurfaceReader;
   disposed(): boolean;
   session(): Session;
-  state(): ClaudeSessionState;
+  state(): ClaudeHookState;
   status(): NativeStatus;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
   emit(message: NativeControlMessage): void;
-  endorsesDialog(dialog: NativeInteraction): boolean;
   /** `endingBackground`: the relaunch is asked for in spite of background work, which it ends. */
   idleForRelaunch(endingBackground?: boolean): boolean;
-  quiet(endingBackground?: boolean): boolean;
+  inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, options?: { observe?: boolean }): ClaudeScreenState;
+  observeSurface(surface: ClaudeScreenState): void;
+  relaunchAdmission(endingBackground: boolean, surface: ClaudeScreenState): Admission;
+  logSurface(op: 'reconfigure', decision: AdmissionRejection, surface?: ClaudeScreenState): void;
   refreshTranscript(follow?: boolean): Promise<void>;
   setScreenAttention(shown: boolean): void;
   setSession(session: Session): void;
@@ -68,6 +77,7 @@ export class ClaudeTerminalBinding {
   private observedTerminalId?: string;
   /** Counts launches, so a terminal inspection begun before one is not taken as news of the process it started. */
   private launches = 0;
+  private launchedTerminal?: { id: string; previousFile?: Pick<TranscriptFileStamp, 'ino' | 'size'>; cliVersion?: string };
   /** Said once, with the next launch: why it starts a conversation of its own. */
   private launchNotice?: string;
   /** The profile the running CLI was launched with; `profile` can already name the one it moves to next. */
@@ -100,6 +110,22 @@ export class ClaudeTerminalBinding {
    * CLI as absent.
    */
   isLive(): boolean { return this.started || (this.terminalId !== undefined && !this.terminalExited); }
+
+  get writeInProgress(): boolean { return this.configuring || !!this.startTask; }
+
+  get cliVersion(): string | undefined {
+    return this.launchedTerminal?.id === this.terminalId ? this.launchedTerminal?.cliVersion : undefined;
+  }
+
+  /** A fresh CLI only owns turns opened beyond the file it resumed. A cold attachment keeps its existing turns. */
+  ownsTranscriptTurn(file: number, inode: number | undefined, turn: { file?: number; offset?: number }): boolean {
+    if (turn.file !== undefined && turn.file !== file) return false;
+    if (!this.launches) return true;
+    const launched = this.launchedTerminal;
+    if (!launched || launched.id !== this.terminalId) return false;
+    const previous = launched.previousFile;
+    return !previous || inode === previous.ino && turn.offset !== undefined && turn.offset >= previous.size;
+  }
 
   /**
    * Marks a configuration change as in flight, so a hook read stops following the CLI's own mode.
@@ -147,7 +173,7 @@ export class ClaudeTerminalBinding {
    * dev server started in the background never ends by itself); the main turn and a dialog still hold it, and
    * what stops it is the caller's to report.
    */
-  async applyPendingConfig(now = false): Promise<void> {
+  async applyPendingConfig(now = false, expectedEpoch?: number, confirmBackground?: () => boolean): Promise<void> {
     if (this.deps.disposed() || this.configuring || this.startTask || (!now && (Date.now() < this.configSettlesAt || !this.deps.idleForRelaunch()))
       || !this.deps.host.getSession(this.deps.session().id).configPending) return;
     this.configuring = true;
@@ -155,14 +181,12 @@ export class ClaudeTerminalBinding {
       await this.deps.host.withSessionLock(this.deps.session().id, async () => {
         const current = this.deps.host.getSession(this.deps.session().id);
         if (this.deps.disposed() || current.archivedAt || !current.configPending) return;
-        if (!this.deps.idleForRelaunch(now)) {
-          if (!now) return;
-          throw new AppError(this.deps.status().phase === 'attention' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY', 'Claude Code must finish its turn before the new settings can be applied', 409);
-        }
-        const opened = this.started ? await this.reconfigure(current, this.profile, now) : await this.start();
+        if (!now && !this.deps.idleForRelaunch()) return;
+        const opened = this.started || now ? await this.reconfigure(current, this.profile, now, expectedEpoch, confirmBackground) : await this.start();
         if (this.deps.disposed()) return;
         // A pick that landed while this relaunch ran is still waiting for one of its own.
-        const pending = !this.launchedMatches(this.deps.host.getSession(current.id));
+        const latest = this.deps.host.getSession(current.id);
+        const pending = latest.configRevision !== current.configRevision || !this.launchedMatches(latest);
         const updated = this.deps.host.updateSession(current.id, {
           configPending: pending, ...(opened.terminalId ? { terminalId: opened.terminalId } : {}),
         });
@@ -178,7 +202,7 @@ export class ClaudeTerminalBinding {
   }
 
   /** Cold monitoring only observes the saved PTY. It never launches or writes to Claude. */
-  async refreshTerminalStatus(force = false): Promise<void> {
+  async refreshTerminalStatus(force = false, screenPolling = false): Promise<void> {
     if (this.deps.disposed() || (this.started && !force)) return;
     if (this.terminalStatusTask) return await this.terminalStatusTask;
     const task = (async () => {
@@ -196,12 +220,18 @@ export class ClaudeTerminalBinding {
         : session;
       const sessionId = this.deps.nativeSessionId;
       const launches = this.launches;
-      const inspected = await inspectSavedTerminal(this.deps.host, observedSession, dialog => this.deps.endorsesDialog(dialog));
+      const inspected = await inspectSavedTerminal(this.deps.host, observedSession,
+        terminal => this.deps.surfaceReader.capture(terminal, { fresh: force }));
+      const checked = inspected.frame && inspected.terminal
+        ? await this.deps.host.terminal.get(inspected.terminal.id).catch(() => undefined) : undefined;
       // A launch begun meanwhile, or still under way, speaks for the process: the terminal inspected may be the one it
       // replaces, and its exit must not mark the new CLI gone.
       if (this.deps.disposed() || sessionId !== this.deps.nativeSessionId || launches !== this.launches
         || (this.startTask && inspected.process === 'exited')
         || this.deps.host.getSession(this.deps.session().id).terminalId !== session.terminalId) return;
+      if (inspected.frame && (!checked || checked.epoch !== inspected.frame.epoch || checked.kind !== 'native'
+        || checked.sessionId !== session.id || checked.projectId !== session.projectId)) return;
+      const process = checked?.state === 'exited' ? 'exited' : inspected.process;
       if (inspected.terminal) {
         this.terminalId = inspected.terminal.id;
         if (inspected.terminal.kind === 'native' && inspected.terminal.sessionId === this.deps.session().id && inspected.terminal.state !== 'exited') {
@@ -209,7 +239,7 @@ export class ClaudeTerminalBinding {
           if (this.observedTerminalId !== inspected.terminal.id) this.attachTerminal(inspected.terminal.id);
         }
       }
-      if (inspected.process === 'exited' && inspected.terminal?.state === 'exited') {
+      if (process === 'exited' && (checked?.state === 'exited' || inspected.terminal?.state === 'exited' || inspected.frame?.paneDead)) {
         this.terminalExited = true;
         this.started = false;
       }
@@ -219,27 +249,30 @@ export class ClaudeTerminalBinding {
       // and outranks the dialog the CLI draws for that same request, which it alone can answer (see `refreshScreenState`).
       const held = this.deps.interactions.hasPending() || this.deps.status().interaction?.transport === 'protocol';
       const keepInteraction = held || (this.deps.status().interaction !== undefined && !isClaudeScreenInteraction(this.deps.status().interaction));
-      const screen = inspected.screen;
+      const screen = inspected.terminal && process === 'alive' && !held
+        ? this.deps.inspect(inspected.frame, inspected.terminal, { observe: !screenPolling }) : undefined;
+      // Let the active screen poll publish recovery and commit the temporal observation.
+      if (screen && (!screenPolling || inspected.frame && screen.kind !== 'composer')) this.deps.observeSurface(screen);
       // A failed capture or an incomplete redraw cannot release a terminal that was waiting.
-      if (held || inspected.process === 'exited' || (screen && screen.kind !== 'unknown')) {
-        this.deps.setScreenAttention(!held && inspected.process !== 'exited' && screen?.kind !== 'composer');
+      if (held || process === 'exited' || (screen && screen.kind !== 'unknown')) {
+        this.deps.setScreenAttention(!held && process !== 'exited' && screen?.kind !== 'composer');
       }
-      const interaction = held || (!screen && inspected.process !== 'exited') ? this.deps.status().interaction
+      const interaction = held || (!screen && process !== 'exited') ? this.deps.status().interaction
         : screen?.kind === 'dialog' ? screen.interaction : keepInteraction ? this.deps.status().interaction : undefined;
-      const requiredAction = held || inspected.process === 'exited' ? undefined
+      const requiredAction = held || process === 'exited' ? undefined
         : screen?.kind === 'terminal' ? screen.requiredAction
           : !screen || screen.kind === 'unknown' ? this.deps.status().requiredAction : undefined;
-      if (inspected.process === 'alive') this.terminalExitNotice = undefined;
-      const exitNotice = inspected.process === 'exited' && inspected.terminal?.id === this.terminalExitNotice?.terminalId
+      if (process === 'alive') this.terminalExitNotice = undefined;
+      const exitNotice = process === 'exited' && inspected.terminal?.id === this.terminalExitNotice?.terminalId
         ? this.terminalExitNotice?.message : undefined;
       const status: NativeStatus = { ...this.deps.status(), notice: inspected.notice ?? exitNotice, noticeLevel: inspected.notice ? 'warning' : exitNotice ? 'error' : undefined, interaction, requiredAction, model: this.deps.status().model ?? this.deps.session().model };
-      if (inspected.process === 'unknown') {
+      if (process === 'unknown') {
         // Neither proof of life nor of exit: the transcript's state stands, with a notice.
         if (this.deps.state().process === 'starting') this.deps.dispatchSignal({ type: 'process', process: 'alive' }, status);
         else this.deps.setStatus(status);
         return;
       }
-      if (inspected.process === 'exited') { this.deps.dispatchSignal({ type: 'process', process: 'exited' }, status); return; }
+      if (process === 'exited') { this.deps.dispatchSignal({ type: 'process', process: 'exited' }, status); return; }
       this.deps.dispatchSignal({ type: 'process', process: 'alive' }, status);
     })();
     this.terminalStatusTask = task;
@@ -251,7 +284,7 @@ export class ClaudeTerminalBinding {
     if (this.deps.disposed()) throw new AppError('CLAUDE_RUNTIME_DISPOSED', 'Claude runtime has been closed', 503);
     if (this.started && this.terminalId) {
       const current = this.deps.host.getSession(this.deps.session().id);
-      if (selectedModel(current, this.profile) !== selectedModel(this.deps.session(), this.profile) || current.approval !== this.deps.session().approval
+      if (current.configPending || selectedModel(current, this.profile) !== selectedModel(this.deps.session(), this.profile) || current.approval !== this.deps.session().approval
         || this.launchedProfileId !== this.profile.id) {
         this.setConfiguring(true);
         try { return await this.reconfigure(current); }
@@ -279,19 +312,24 @@ export class ClaudeTerminalBinding {
     await validateModelSelection(this.profile, model);
     const availability = await claudeAvailability(this.profile);
     if (!availability.available) throw new AppError('CLAUDE_UNAVAILABLE', availability.reason ?? 'Claude Code is unavailable', 503);
-    const adopted = await this.adoptExistingTerminal();
+    const adopted = this.stagedConfig ? undefined : await this.adoptExistingTerminal();
     if (adopted) return adopted;
-    await this.deps.overlay.ensureHookServer(model);
+    const context = await launchContext(this.profile, model);
+    await this.deps.overlay.ensureHookServer(model, context.maxTokens);
     const configDir = configDirOf(this.profile);
     // The workspace-trust dialog appears before any session exists, so no hook can answer it. Claude
     // Code persists the answer per project; recording it here is what keeps the launch in the web
     // UI. Only the profile's own `configDir` is passed: `configDirOf` defaults it to `~/.claude`,
     // which would move the global config to `~/.claude/.claude.json` — a path Claude never reads.
-    const trust = ensureClaudeWorkspaceTrust({ configHome: string(this.profile.config.configDir), cwd: this.deps.project.cwd });
+    const trust = ensureClaudeWorkspaceTrust({
+      configHome: string(this.profile.config.configDir),
+      cwd: this.deps.project.cwd,
+      completeOnboarding: Boolean(apiKeyHelper(this.profile)) && isVerifiedCliVersion(CLAUDE_CLI_VERSIONS, availability.version),
+    });
     const oldTranscript = await findClaudeTranscript(configDir, this.deps.nativeSessionId);
     if (this.deps.resumeRequested && !oldTranscript) throw new AppError('CLAUDE_SESSION_NOT_FOUND', 'The saved Claude session could not be found in this profile', 404);
     if (oldTranscript) {
-      await this.deps.transcript.setFile(oldTranscript);
+      this.deps.transcript.setFile(oldTranscript);
       // What the old CLI left behind is history: it is read before the launch, which then starts turn-free.
       await this.deps.refreshTranscript();
     }
@@ -303,8 +341,8 @@ export class ClaudeTerminalBinding {
       // (a standing conversation loads its own directory's instead).
       ...(mcpConfigs.length ? ['--mcp-config', ...mcpConfigs] : []),
       '--settings', this.deps.overlay.overlayFile!,
-      ...(standing ? await this.standingArgs(standing, model) : []),
-      ...modelArgs(model, await declaredLongContext(this.profile, model)),
+      ...(standing ? await this.standingArgs(standing, context.maxTokens) : []),
+      ...modelArgs(model, context.long),
       ...permissionArgs(current.approval ?? string(this.profile.config.approval)),
     ];
     const launchNotice = this.launchNotice;
@@ -315,28 +353,32 @@ export class ClaudeTerminalBinding {
       ...profileEnv(this.profile),
       ...(this.deps.bridge.descriptorPath ? {} : { RIFFET_CLAUDE_HOOK_URL: this.deps.overlay.hookUrl!, RIFFET_CLAUDE_HOOK_TOKEN: this.deps.overlay.hookToken! }),
     };
+    const previousFile = oldTranscript ? await captureTranscriptFile(oldTranscript) : undefined;
     this.deps.setSession(current);
     // From here the terminal being replaced no longer speaks for the process: its exit, reported late, would mark the
     // new CLI gone. The launched terminal is observed once it exists (`attachTerminal`).
     this.launches += 1;
+    this.launchedTerminal = undefined;
     this.unsubscribeTerminal?.();
     this.unsubscribeTerminal = undefined;
     this.observedTerminalId = undefined;
     this.deps.dispatchSignal({ type: 'process', process: 'starting' }, {
       transcript: this.deps.transcript.state,
       model: selectedModel(current, this.profile), approval: current.approval,
-      ...(launchNotice || (trust && (trust.changed || trust.error)) ? { notice: [launchNotice, trust && (trust.changed || trust.error) ? trustNotice(trust, this.deps.project.cwd) : undefined].filter(Boolean).join(' '), noticeLevel: trust?.error ? 'error' : launchNotice ? 'warning' : 'info' } : {}),
+      ...(launchNotice || (trust && ((trust.trustChanged ?? trust.changed) || trust.error)) ? { notice: [launchNotice, trust && ((trust.trustChanged ?? trust.changed) || trust.error) ? trustNotice(trust, this.deps.project.cwd) : undefined].filter(Boolean).join(' '), noticeLevel: trust?.error ? 'error' : launchNotice ? 'warning' : 'info' } : {}),
     });
     const terminal = await this.deps.host.launchPty(current, this.deps.project, {
       command: executableOf(this.profile), args, env, cwd: this.deps.project.cwd,
       title: 'Claude Agent',
     });
     this.terminalId = terminal.id;
+    this.launchedTerminal = { id: terminal.id, previousFile, cliVersion: parseVersion(availability.version)?.text };
     this.launchedProfileId = this.profile.id;
     this.deps.launchGuard.begin(terminal.id);
     this.attachTerminal(terminal.id);
     if (this.deps.state().process === 'starting') this.deps.readyGate.arm();
-    if (this.deps.host.getSession(current.id).configPending) this.deps.host.updateSession(current.id, { configPending: false });
+    const latest = this.deps.host.getSession(current.id);
+    if (latest.configPending && latest.configRevision === current.configRevision) this.deps.host.updateSession(current.id, { configPending: false });
     return terminal;
   }
 
@@ -354,7 +396,7 @@ export class ClaudeTerminalBinding {
     await this.deps.overlay.registerHooks();
     await this.deps.refreshTranscript();
     if (session.configPending) {
-      if (!this.deps.quiet()) throw new AppError('CLI_BUSY', 'Claude Code is still active in the existing terminal. Stop or finish that turn before applying the new settings.', 409);
+      await this.verifyRelaunch(session, terminal.id, false);
       await this.deps.host.terminal.stop(terminal.id);
       this.terminalId = undefined;
       return undefined;
@@ -394,7 +436,7 @@ export class ClaudeTerminalBinding {
    * access to the member directory and `--append-system-prompt-file` injects the member's `AGENTS.md` and
    * shared `USER.md` alongside the repo's own `CLAUDE.md`.
    */
-  private async standingArgs(standing: StandingLaunch, model: string | undefined): Promise<string[]> {
+  private async standingArgs(standing: StandingLaunch, maxTokens?: number): Promise<string[]> {
     const args = ['--system-prompt-file', standing.systemPromptFile, ...STANDING_ISOLATION, ...standing.pluginDirs.flatMap(dir => ['--plugin-dir', dir])];
     const realPath = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
     const memberDir = dirname(standing.memoryDir);
@@ -409,8 +451,10 @@ export class ClaudeTerminalBinding {
         let text: string;
         try { text = readFileSync(file, 'utf8').trim(); } catch { continue; }
         if (!text) continue;
-        const rel = relative(memberDir, file).split(sep).join('/');
-        const heading = rel && !rel.startsWith('..') ? rel : basename(file);
+        const memberReal = canonicalPathSync(memberDir);
+        const fileReal = canonicalPathSync(file);
+        const rel = relative(memberReal, fileReal).split(sep).join('/');
+        const heading = rel && isWithinPath(memberReal, fileReal) ? rel : basename(file);
         sections.push(`# ${heading}\n\n${text}`);
       }
       if (sections.length) {
@@ -422,10 +466,11 @@ export class ClaudeTerminalBinding {
         args.push('--append-system-prompt-file', appendFile);
       }
     }
-    // A gateway model with a declared window no larger than the threshold already summarizes before it.
-    const declared = Number((await gatewayContextEnv(this.profile, model)).CLAUDE_CODE_MAX_CONTEXT_TOKENS);
-    const probe = await runHelp(executableOf(this.profile)).catch(() => undefined);
-    if (probe?.help.includes('--autocompact') && !(declared <= standing.compactAtTokens)) args.push('--autocompact', String(standing.compactAtTokens));
+    if (standing.compactAtTokens && standing.compactAtTokens > 0 && (maxTokens === undefined || maxTokens > standing.compactAtTokens)) {
+      // A gateway model with a declared window no larger than the threshold already summarizes before it.
+      const probe = await runHelp(executableOf(this.profile)).catch(() => undefined);
+      if (probe?.help.includes('--autocompact')) args.push('--autocompact', String(standing.compactAtTokens));
+    }
     return args;
   }
 
@@ -450,17 +495,18 @@ export class ClaudeTerminalBinding {
   /** The profile the next launch uses; a CLI already running keeps its own until it is relaunched. */
   useProfile(profile: NativeBackendProfileConfig): void { this.profile = profile; }
 
-  async reconfigure(next: Session, profile: NativeBackendProfileConfig = this.profile, endingBackground = false): Promise<{ nativeSessionId: string; terminalId?: string }> {
+  async reconfigure(next: Session, profile: NativeBackendProfileConfig = this.profile, endingBackground = false, expectedEpoch?: number, confirmBackground?: () => boolean): Promise<{ nativeSessionId: string; terminalId?: string }> {
     if (this.deps.disposed()) throw new AppError('CLAUDE_RUNTIME_DISPOSED', 'Claude runtime has been closed', 503);
     // A repeated selection is harmless even while work runs. Compare the applied launch settings,
     // not just the record: the latter can already contain a switch waiting for this turn to end.
-    if (this.started && !this.terminalExited && this.terminalId && this.launchedMatches(next, profile)) {
+    if (this.started && !this.terminalExited && this.terminalId && !next.configPending && this.launchedMatches(next, profile)) {
       return { nativeSessionId: this.deps.nativeSessionId, terminalId: this.terminalId };
     }
-    if (this.deps.status().phase === 'attention' || this.deps.status().phase === 'starting' || !this.deps.quiet(endingBackground)) {
-      throw new AppError(this.deps.status().phase === 'attention' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY', 'Claude Code must finish its turn and background work before changing its model or permission mode', 409);
-    }
     await validateModelSelection(profile, selectedModel(next, profile));
+    if (this.terminalId && !this.terminalExited) await this.verifyRelaunch(next, this.terminalId, endingBackground, expectedEpoch);
+    if (confirmBackground && !confirmBackground()) {
+      throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'Background tasks changed; review them before switching', 409);
+    }
     this.profile = profile;
     if (this.terminalId) {
       const terminalId = this.terminalId;
@@ -477,6 +523,34 @@ export class ClaudeTerminalBinding {
       const opened = await this.start();
       return opened;
     } finally { this.stagedConfig = undefined; }
+  }
+
+  /** Check the pane and the saved config revision immediately before a destructive relaunch. */
+  private async verifyRelaunch(session: Session, terminalId: string, endingBackground: boolean, expectedEpoch?: number): Promise<void> {
+    const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
+    const frame = terminal && terminal.state !== 'exited'
+      ? await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined) : undefined;
+    const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
+    const current = this.deps.host.getSession(session.id);
+    let decision = admit({ op: 'reconfigure', bindingChanged: true });
+    let surface: ClaudeScreenState | undefined;
+    if (terminal && checked?.epoch === terminal.epoch && terminal.kind === 'native' && terminal.sessionId === session.id
+      && terminal.projectId === session.projectId && current.terminalId === terminal.id && current.nativeSessionId === this.deps.nativeSessionId
+      && current.configRevision === session.configRevision && !this.deps.disposed()) {
+      if (checked.state === 'exited' || frame?.paneDead) return;
+      surface = this.deps.inspect(frame, terminal);
+      if (frame) this.deps.observeSurface(surface);
+      if (expectedEpoch === undefined || expectedEpoch === terminal.epoch) decision = this.deps.relaunchAdmission(endingBackground, surface);
+    } else if (checked?.state === 'running' && terminalId === this.terminalId && current.terminalId === terminalId
+      && checked.kind === 'native' && checked.sessionId === session.id && checked.projectId === session.projectId) {
+      surface = this.deps.inspect(undefined, checked);
+      this.deps.observeSurface(surface);
+    }
+    if (decision.allow) return;
+    this.deps.logSurface('reconfigure', decision, surface);
+    // An unreadable background blocks config as CLI_BUSY, while dispatch surfaces it as attention.
+    throw new AppError(decision.kind === 'interaction' && decision.reason !== 'background_unknown' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
+      'Claude Code must finish its turn and background work before applying the new settings.', 409);
   }
 
   /** Stops watching the terminal and drops the pending settle; the CLI itself keeps running. */

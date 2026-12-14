@@ -1,12 +1,10 @@
 package riffet.ui.timeline
 
 import riffet.ui.design.LocalInterfaceStyle
-import kotlinx.coroutines.Dispatchers
-import coil3.network.CacheStrategy
-import coil3.network.NetworkRequest
-import coil3.network.NetworkResponse
-import coil3.request.Options
-import kotlinx.coroutines.withContext
+import coil3.compose.AsyncImagePainter
+import riffet.ui.platform.LocalImageScope
+import riffet.ui.platform.RiffetImageAuth
+import riffet.ui.platform.rememberRiffetPainter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,6 +43,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -60,255 +60,49 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import coil3.ImageLoader
-import coil3.SingletonImageLoader
-import coil3.annotation.ExperimentalCoilApi
-import coil3.memory.MemoryCache
-import coil3.compose.AsyncImagePainter
-import coil3.compose.LocalPlatformContext
-import coil3.compose.rememberAsyncImagePainter
-import coil3.compose.setSingletonImageLoaderFactory
-import coil3.network.ktor3.KtorNetworkFetcherFactory
-import coil3.request.ImageRequest
-import coil3.size.Precision
-import coil3.size.Scale
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpSend
-import io.ktor.client.plugins.plugin
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.encodeURLPathPart
-import io.ktor.http.isSuccess
-import kotlinx.serialization.decodeFromString
-import riffet.contracts.Attachment
-import riffet.contracts.IMAGE_CACHE_PHONE_DECODED_BYTES
-import riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE
-import riffet.ui.platform.CacheRegistry
-import riffet.ui.platform.RegisteredCache
-import riffet.contracts.RiffetJson
-import riffet.shared.createDeviceTokenStore
-import riffet.shared.activeServerBaseUrl
-import riffet.shared.createRiffetHttpClient
-import riffet.shared.RiffetApi
-import riffet.shared.serverOrigin
-import riffet.shared.tokenFor
 import riffet.ui.icons.RiffetIcons
 import riffet_mobile.shared.generated.resources.*
-import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 private data class ImageViewerRequest(
-    val url: String,
+    val url: String?,
     val label: String,
     val detail: String?,
     val onDownload: (() -> Unit)? = null,
+    val bitmap: ImageBitmap? = null,
 )
 
 private val LocalOpenImageViewer = compositionLocalOf<(ImageViewerRequest) -> Unit> {
     { error("Images must be displayed inside ImageViewerHost") }
 }
 
+/** Keep an already decoded picture in the same viewer without a URL or a second decode. */
+@Composable
+internal fun rememberOpenDiagram(): (ImageBitmap, String) -> Unit {
+    val open = LocalOpenImageViewer.current
+    return remember(open) { { image, label -> open(ImageViewerRequest(null, label, null, bitmap = image)) } }
+}
+
 /** Own the window outside lazy rows, which can leave composition when the IME or transcript moves. */
 @Composable
 internal fun ImageViewerHost(owner: Any?, content: @Composable () -> Unit) {
     // A new page/session drops its predecessor's preview without replacing the content subtree.
-    var request by remember(owner) { mutableStateOf<ImageViewerRequest?>(null) }
-    val open: (ImageViewerRequest) -> Unit = remember(owner) { { request = it } }
+    val scope = LocalImageScope.current
+    var request by remember(owner, scope) { mutableStateOf<ImageViewerRequest?>(null) }
+    val open: (ImageViewerRequest) -> Unit = remember(owner, scope) { { request = it } }
     CompositionLocalProvider(LocalOpenImageViewer provides open, content = content)
     request?.let { image ->
         FullScreenImageViewer(
             url = image.url,
+            bitmap = image.bitmap,
             label = image.label,
             detail = image.detail,
             onDownload = image.onDownload,
             onDismiss = { request = null },
         )
     }
-}
-
-/*
- * The pixels for the transcript's images — the half of `Attachments.kt` that used to be missing.
- *
- * `apps/web/src/app/session/MessageAttachments.tsx` is the specification. The geometry (`imageBox`)
- * is not touched here: this file only fills the box that [ImageSlot] used to leave empty, with the
- * same crop (`ContentScale.Crop` + the box's own alignment = the web's `object-fit: cover` +
- * `object-position`) and the same "never squeeze an extreme ratio" rule.
- *
- * Two sources reach this file:
- *  - a server attachment (`/api/attachments/{id}`), which needs `Authorization: Bearer <token>`;
- *  - an agent image block (`TimelineItem.Image.src`), either inline data or a session blob URL.
- *
- * ## Why the token is attached in an HTTP interceptor
- *
- * Both options in the brief were real; this is the first one, "wire Coil's HTTP client to the same
- * token source the rest of the app uses". Coil's Ktor fetcher is built on a [HttpClient], and the
- * app already has exactly one token source — [riffet.shared.DeviceTokenStore], which
- * `RiffetConnection` reads on every request through `RiffetApi`'s `tokenProvider`. So Coil is given
- * an [HttpClient] whose `HttpSend` interceptor adds the header per request, reading the store at
- * send time. That is the same guarantee `RiffetApi` has: revoking this device takes effect on the
- * next image load, without rebuilding anything. The alternative (fetch bytes through `RiffetApi`
- * and hand Coil the result) would have needed the timeline composables to see the API object, and
- * the call sites ([MessageAttachments], [ImageRow]) are fixed by other agents' files.
- *
- * `HttpSend.intercept` is used rather than `defaultRequest { header(...) }` because the latter is
- * not `suspend` and `DeviceTokenStore.load()` is; the interceptor is, so the token is read fresh
- * for every request instead of being frozen when the client is built.
- *
- * ## Limitation, stated rather than hidden
- *
- * Android's preferences and iOS's Keychain share saved pairings across store instances. Resource
- * requests read the selected service from that snapshot, just like connection restoration; saving
- * pairings removes the legacy server key. An in-memory host must call [RiffetImageAuth.install]
- * with its live connection's providers.
- */
-
-/**
- * Where image requests get their base URL and bearer token.
- *
- * The default reads [DeviceTokenStore], the same source `RiffetApi` uses. A host that already holds
- * the live `RiffetConnection` may [install] the exact providers instead, which is the correct fix
- * on a platform whose token store is not process-wide.
- */
-internal object RiffetImageAuth {
-    private var apiProvider: (() -> RiffetApi?)? = null
-
-    /** Replaces the platform-store default with the host's live source. */
-    fun install(api: () -> RiffetApi?): () -> Unit {
-        apiProvider = api
-        return { if (apiProvider === api) apiProvider = null }
-    }
-
-    private var storedBaseUrl: String? = null
-
-    suspend fun baseUrl(): String? {
-        val provider = apiProvider
-        return if (provider != null) provider()?.baseUrl else createDeviceTokenStore().activeServerBaseUrl().also { storedBaseUrl = it }
-    }
-
-    /** What [baseUrl] would return, if that is known without suspending. */
-    fun knownBaseUrl(): String? = apiProvider?.let { it()?.baseUrl } ?: storedBaseUrl
-
-    /** Routes an `/api/...` path to the linked server that owns its object id, when applicable. */
-    fun resolvePath(path: String): String = apiProvider?.let { it()?.resolvePath(path) } ?: path
-
-    /** A host API controls both capabilities and authentication; standalone previews retain stored auth. */
-    suspend fun headersFor(url: String): Map<String, String> {
-        val provider = apiProvider
-        if (provider != null) return provider()?.resourceHeaders(url).orEmpty()
-        val origin = baseUrl()?.let(::serverOrigin) ?: return emptyMap()
-        if (serverOrigin(url) != origin) return emptyMap()
-        val token = createDeviceTokenStore().tokenFor(url)
-        return if (token.isNullOrEmpty()) emptyMap() else mapOf(HttpHeaders.Authorization to "Bearer $token")
-    }
-}
-
-/**
- * The subset of an attachment's upload metadata the transcript needs: the name, the MIME type and
- * the pixel size, all of which a CLI receipt can omit. Mirrors the web's `api.attachmentMetadata`.
- */
-internal data class AttachmentMetadata(
-    val name: String,
-    val mimeType: String,
-    val width: Long?,
-    val height: Long?,
-    val size: Long,
-)
-
-/**
- * `GET /api/attachments/{id}/metadata`, through [imageHttpClient] so it carries the bearer token.
- * Returns `null` on any failure — the caller keeps rendering whatever the receipt already provided,
- * exactly like the web's `.catch()` branch.
- */
-internal suspend fun fetchAttachmentMetadata(id: String): AttachmentMetadata? {
-    val base = RiffetImageAuth.baseUrl()?.takeIf { it.isNotBlank() } ?: return null
-    val path = RiffetImageAuth.resolvePath("/api/attachments/${id.encodeURLPathPart()}/metadata")
-    val response = runCatching {
-        imageHttpClient.get("${base.trimEnd('/')}$path")
-    }.getOrNull() ?: return null
-    if (!response.status.isSuccess()) return null
-    val attachment = runCatching {
-        RiffetJson.instance.decodeFromString<Attachment>(response.bodyAsText())
-    }.getOrNull() ?: return null
-    return AttachmentMetadata(attachment.name, attachment.mimeType, attachment.width, attachment.height, attachment.size)
-}
-
-/** Fetch a server-owned preview through the same origin-checked bearer transport as images. */
-internal suspend fun fetchServerPreview(path: String, parameters: List<Pair<String, String>> = emptyList()): String {
-    require(path in setOf("/diagram", "/content-preview") || path.startsWith("/api/attachments/") || (path.startsWith("/api/projects/") && path.endsWith("/file/raw")))
-    val base = RiffetImageAuth.baseUrl()?.takeIf { it.isNotBlank() } ?: error(getString(Res.string.timeline_not_connected))
-    val resolved = RiffetImageAuth.resolvePath(path)
-    val query = parameters.joinToString("&") { (key, value) -> "${key.encodeURLParameter()}=${value.encodeURLParameter()}" }
-    val response = imageHttpClient.get("${base.trimEnd('/')}$resolved${if (query.isEmpty()) "" else "?$query"}")
-    check(response.status.isSuccess()) { getString(Res.string.timeline_preview_status_failed, response.status.value) }
-    check(response.headers[HttpHeaders.ContentType]?.substringBefore(';')?.trim() == "text/html") { getString(Res.string.timeline_preview_not_html) }
-    // Renderer pages are megabytes; decoding them on the caller's (main) dispatcher cost whole frames.
-    return withContext(Dispatchers.Default) { response.bodyAsText() }  // compose-pitfalls: allow decoding a megabyte page; callers hold a fixed-size box
-}
-
-/**
- * The one HTTP client every image uses. It is the app's ordinary Ktor client — same engine, same
- * timeouts, same `Accept-Encoding: identity` escape hatch — with the bearer header added at send
- * time. Process-lifetime on purpose: Coil caches decoded images against the loader, and rebuilding
- * the client would drop that cache on every recomposition.
- */
-private val imageHttpClient: HttpClient by lazy {
-    createRiffetHttpClient().apply {
-        plugin(HttpSend).intercept { request ->
-            // Re-evaluate every send, including redirects: credentials and capabilities must
-            // not follow a server resource to an external image host.
-            request.headers.remove(HttpHeaders.Authorization)
-            request.headers.remove("X-Riffet-Features")
-            val url = request.url.buildString()
-            RiffetImageAuth.headersFor(url).forEach { (name, value) -> request.header(name, value) }
-            execute(request)
-        }
-    }
-}
-
-/**
- * Coil's process-wide loader, wired to [imageHttpClient], not one loader per image slot.
- *
- * `remember(context)` alone would still create a loader for every slot — a gallery of five photos
- * would get five memory caches and five disk caches, which is the opposite of what a phone needs.
- * The singleton is the right owner: on Android `SingletonImageLoader.get` builds it from
- * `context.applicationContext` (verified in `coil3/SingletonImageLoader_androidKt`), so caching it
- * process-wide cannot pin an Activity. The factory is idempotent, so recomposition is harmless.
- */
-@OptIn(ExperimentalCoilApi::class)
-@Composable
-internal fun rememberRiffetImageLoader(): ImageLoader {
-    setSingletonImageLoaderFactory { context ->
-        ImageLoader.Builder(context)
-            // Named arguments pick the overload that takes a cache strategy; the bare-lambda
-            // overloads are ambiguous with each other.
-            .components { add(KtorNetworkFetcherFactory(httpClient = { imageHttpClient }, cacheStrategy = { SuccessOnlyCacheStrategy })) }
-            // Decoded bitmaps, capped at the phone budget instead of Coil's share of the heap.
-            .memoryCache { MemoryCache.Builder().maxSizeBytes(IMAGE_CACHE_PHONE_DECODED_BYTES).build() }
-            .build()
-            .also { loader ->
-                val cache = loader.memoryCache ?: return@also
-                CacheRegistry.register(RegisteredCache("images", IMAGE_CACHE_PHONE_DECODED_BYTES, { cache.size }, { cache.clear() }))
-            }
-    }
-    return SingletonImageLoader.get(LocalPlatformContext.current)
-}
-
-/**
- * Coil's default strategy keeps any response on disk and replays it, a 404 included: an image an
- * agent mentioned before writing it, or one asked for while the server was restarting, then failed
- * on every later attempt (tap to retry too) until the cache was cleared. Only successes are kept.
- */
-@OptIn(ExperimentalCoilApi::class)
-private object SuccessOnlyCacheStrategy : CacheStrategy {
-    override suspend fun read(cacheResponse: NetworkResponse, networkRequest: NetworkRequest, options: Options): CacheStrategy.ReadResult =
-        if (cacheResponse.code in 200..299) CacheStrategy.DEFAULT.read(cacheResponse, networkRequest, options) else CacheStrategy.ReadResult(networkRequest)
-
-    override suspend fun write(cacheResponse: NetworkResponse?, networkRequest: NetworkRequest, networkResponse: NetworkResponse, options: Options): CacheStrategy.WriteResult =
-        if (networkResponse.code in 200..299 || networkResponse.code == 304) CacheStrategy.DEFAULT.write(cacheResponse, networkRequest, networkResponse, options)
-        else CacheStrategy.WriteResult.DISABLED
 }
 
 private val MARKDOWN_IMAGE_WIDTH = 240.dp
@@ -329,15 +123,13 @@ internal class TranscriptImageTransformer : com.mikepenz.markdown.model.ImageTra
             else -> return null
         }
         val url = (rememberImageUrl(source) as? ResolvedUrl.Ready)?.url
-        val context = LocalPlatformContext.current
         // Decoded at the box it is drawn in, never past the phone display edge.
         val density = LocalDensity.current
-        val widthPx = with(density) { MARKDOWN_IMAGE_WIDTH.roundToPx() }.coerceIn(1, IMAGE_DISPLAY_EDGE_PX_PHONE)
-        val heightPx = with(density) { MARKDOWN_IMAGE_HEIGHT.roundToPx() }.coerceIn(1, IMAGE_DISPLAY_EDGE_PX_PHONE)
-        val request = remember(url, context, widthPx, heightPx) {
-            url?.let { ImageRequest.Builder(context).data(it).size(widthPx, heightPx).scale(Scale.FIT).build() }
-        }
-        val painter = rememberAsyncImagePainter(model = request, imageLoader = rememberRiffetImageLoader())
+        val painter = rememberRiffetPainter(
+            url,
+            with(density) { MARKDOWN_IMAGE_WIDTH.roundToPx() },
+            with(density) { MARKDOWN_IMAGE_HEIGHT.roundToPx() },
+        )
         return com.mikepenz.markdown.model.ImageData(
             painter,
             modifier = Modifier.size(width = MARKDOWN_IMAGE_WIDTH, height = MARKDOWN_IMAGE_HEIGHT),
@@ -382,10 +174,11 @@ private fun rememberImageUrl(source: ImageSource): ResolvedUrl {
     }
     // A known server resolves in the first frame, so a recomposed image finds Coil's memory cache at
     // once instead of showing its empty frame until the effect below runs.
-    var state by remember(source) {
+    val scope = LocalImageScope.current
+    var state by remember(source, scope) {
         mutableStateOf(RiffetImageAuth.knownBaseUrl()?.let { resolveImageUrl(source, it) } ?: ResolvedUrl.Loading)
     }
-    LaunchedEffect(source) {
+    LaunchedEffect(source, scope) {
         state = resolveImageUrl(source, runCatching { RiffetImageAuth.baseUrl() }.getOrNull())
     }
     return state
@@ -409,8 +202,8 @@ private fun resolveImageUrl(source: ImageSource, server: String?): ResolvedUrl {
  * A real image in the box [imageBox] computed. This is the replacement for the empty [ImageSlot]:
  * the box, its crop and its alignment are unchanged, the pixels are new.
  *
- * The decode is restricted to the box's pixel size (`ImageRequest.size` + [Scale.FILL]), so a
- * 4000 px phone photo is not decoded at full resolution into a 72 dp tile. [Scale.FILL] rather than
+ * The decode is restricted to the box's pixel size (`ImageRequest.size` + `Scale.FILL`), so a
+ * 4000 px phone photo is not decoded at full resolution into a 72 dp tile. `Scale.FILL` rather than
  * `FIT` because the box crops with [ContentScale.Crop]: `FIT` would hand the crop a bitmap that is
  * already too small on one axis.
  */
@@ -422,10 +215,8 @@ internal fun AttachmentImage(
     detail: String?,
     modifier: Modifier = Modifier,
 ) {
-    riffet.ui.app.TraceLifecycle("image")
+    riffet.ui.page.TraceLifecycle("image")
     val colors = TimelineTheme.colors
-    val context = LocalPlatformContext.current
-    val loader = rememberRiffetImageLoader()
     val density = LocalDensity.current
 
     val resolved = rememberImageUrl(source)
@@ -437,22 +228,7 @@ internal fun AttachmentImage(
     // could still round it down.
     val widthPx = with(density) { box.width.roundToPx() }.coerceAtLeast(1)
     val heightPx = with(density) { box.height.roundToPx() }.coerceAtLeast(1)
-    val request = remember(url, widthPx, heightPx, context) {
-        url?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .size(widthPx, heightPx)
-                .scale(Scale.FILL)
-                .build()
-        }
-    }
-    // Crop + the box's own alignment is the web's `object-fit: cover` + `object-position`: a very
-    // tall image keeps its top, a very wide one its left, everything else its centre.
-    val painter = rememberAsyncImagePainter(
-        model = request,
-        imageLoader = loader,
-        contentScale = ContentScale.Crop,
-    )
+    val painter = rememberRiffetPainter(url, widthPx, heightPx, crop = true)
     val state by painter.state.collectAsState()
     val openViewer = LocalOpenImageViewer.current
 
@@ -503,35 +279,28 @@ internal fun FlexibleImage(
     detail: String? = null,
     onDownload: (() -> Unit)? = null,
 ) {
-    riffet.ui.app.TraceLifecycle("image")
+    riffet.ui.page.TraceLifecycle("image")
     val colors = TimelineTheme.colors
-    val context = LocalPlatformContext.current
-    val loader = rememberRiffetImageLoader()
     val resolved = rememberImageUrl(source)
     val url = (resolved as? ResolvedUrl.Ready)?.url
-    val request = remember(url, context) {
-        url?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .size(MAX_INLINE_DECODE)
-                .scale(Scale.FIT)
-                // Inexact: a small screenshot decodes at its own size instead of being blown up.
-                .precision(Precision.INEXACT)
-                .build()
-        }
-    }
-    val painter = rememberAsyncImagePainter(model = request, imageLoader = loader, contentScale = ContentScale.Fit)
-    val state by painter.state.collectAsState()
     val openViewer = LocalOpenImageViewer.current
-    val succeeded = state is AsyncImagePainter.State.Success
-    val failed = state is AsyncImagePainter.State.Error
     val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
+    val density = LocalDensity.current
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val frameWidth = minOf(maxWidth, 320.dp)
+        val frameHeight = minOf(maxHeight, 240.dp)
+        val painter = rememberRiffetPainter(
+            url,
+            with(density) { frameWidth.roundToPx() },
+            with(density) { frameHeight.roundToPx() },
+        )
+        val state by painter.state.collectAsState()
+        val succeeded = state is AsyncImagePainter.State.Success
+        val failed = state is AsyncImagePainter.State.Error
         Box(
             Modifier
-                .size(width = frameWidth, height = minOf(maxHeight, 240.dp))
+                .size(width = frameWidth, height = frameHeight)
                 .clip(shape)
                 .background(colors.bgMuted)
                 .border(LocalInterfaceStyle.current.metrics.hairlineWidth, colors.line, shape)
@@ -554,8 +323,6 @@ internal fun FlexibleImage(
     }
 }
 
-private const val MAX_INLINE_DECODE = 1440
-
 /**
  * The viewer's own window: [ImageViewerPage], drawn across the whole screen.
  *
@@ -571,7 +338,8 @@ private const val MAX_INLINE_DECODE = 1440
  */
 @Composable
 private fun FullScreenImageViewer(
-    url: String,
+    url: String?,
+    bitmap: ImageBitmap?,
     label: String,
     detail: String? = null,
     onDismiss: () -> Unit,
@@ -582,7 +350,7 @@ private fun FullScreenImageViewer(
         // Edge to edge; each platform names that differently, so the platform seam answers.
         properties = viewerDialogProperties(),
     ) {
-        ImageViewerPage(url = url, label = label, detail = detail, onDismiss = onDismiss, onDownload = onDownload)
+        ImageViewerPage(url = url, bitmap = bitmap, label = label, detail = detail, onDismiss = onDismiss, onDownload = onDownload)
     }
 }
 
@@ -597,16 +365,15 @@ private fun FullScreenImageViewer(
  */
 @Composable
 internal fun ImageViewerPage(
-    url: String,
+    url: String?,
+    bitmap: ImageBitmap? = null,
     label: String,
     detail: String? = null,
     onDismiss: () -> Unit,
     onDownload: (() -> Unit)? = null,
 ) {
-    val context = LocalPlatformContext.current
-    val loader = rememberRiffetImageLoader()
-    var scale by remember(url) { mutableStateOf(1f) }
-    var offset by remember(url) { mutableStateOf(Offset.Zero) }
+    var scale by remember(url, bitmap) { mutableStateOf(1f) }
+    var offset by remember(url, bitmap) { mutableStateOf(Offset.Zero) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         scale = (scale * zoomChange).coerceIn(1f, 6f)
         offset = if (scale <= 1f) Offset.Zero else offset + panChange
@@ -618,25 +385,15 @@ internal fun ImageViewerPage(
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         val widthPx = constraints.maxWidth
         val heightPx = constraints.maxHeight
-        val request = remember(url, widthPx, heightPx, context) {
-            ImageRequest.Builder(context)
-                .data(url)
-                .apply {
-                    // 2x the viewport gives pinch-zoom real pixels to reveal without decoding
-                    // a 4000 px photo whole. The range check rejects an unbounded constraint.
-                    if (widthPx in 1..20_000 && heightPx in 1..20_000) {
-                        size(widthPx * 2, heightPx * 2)
-                    }
-                }
-                .scale(Scale.FIT)
-                .build()
-        }
-        val painter = rememberAsyncImagePainter(
-            model = request,
-            imageLoader = loader,
-            contentScale = ContentScale.Fit,
-        )
-        val state by painter.state.collectAsState()
+        // Decode at twice the viewport for pinch zoom. Unbounded axes use the current display.
+        val remote = if (bitmap == null) rememberRiffetPainter(
+            checkNotNull(url),
+            widthPx.takeIf { it in 1..20_000 }?.times(2) ?: riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE,
+            heightPx.takeIf { it in 1..20_000 }?.times(2) ?: riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE,
+            viewer = true,
+        ) else null
+        val painter = remote ?: remember(bitmap) { BitmapPainter(checkNotNull(bitmap)) }
+        val state = remote?.state?.collectAsState()?.value
 
         Box(
             modifier = Modifier
@@ -659,7 +416,7 @@ internal fun ImageViewerPage(
                     },
             )
             when (state) {
-                is AsyncImagePainter.State.Success -> Unit
+                null, is AsyncImagePainter.State.Success -> Unit
                 // A spinner that never resolves is the dishonest failure this viewer must not
                 // have; say the image could not be loaded instead.
                 is AsyncImagePainter.State.Error -> Text(

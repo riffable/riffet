@@ -5,9 +5,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import riffet.ui.app.LocalPageBack
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageStack
+import riffet.ui.page.LocalPageBack
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageStack
 import riffet.ui.design.GroupField
 import riffet.ui.design.GroupRow
 import androidx.compose.foundation.text.KeyboardActions
@@ -72,13 +72,14 @@ import riffet.shared.removeOwnerAvatar
 import riffet.shared.restoreOwnerAvatar
 import riffet.shared.updateOwnerName
 import riffet.shared.uploadOwnerAvatar
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.OwnerAvatar
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.platform.PreparedAvatar
 import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.platform.rememberAvatarPicker
 import riffet.ui.theme.LocalRiffetColors
@@ -174,28 +175,6 @@ internal class OwnerController(private val api: RiffetApi, private val scope: Co
     }
 }
 
-/** The settings home's first row: avatar and name, or the page title while there is no name. */
-@Composable
-internal fun OwnerHeaderRow(controller: OwnerController, onClick: () -> Unit) {
-    rememberResourceEnvironment()
-    val state by controller.state.collectAsState()
-    val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    val title = state.owner?.name?.takeIf { it.isNotBlank() } ?: L10n.uiText("owner.title")
-    SettingsGroup("") {
-        Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-                .heightIn(min = metrics.rowHeight).padding(horizontal = metrics.rowPadding, vertical = metrics.rowPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(metrics.rowPadding),
-        ) {
-            OwnerAvatar(state.owner, controller.avatarUrl(state.owner), 44.dp)
-            Text(title, style = LocalRiffetTypography.current.headline, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Icon(RiffetIcons.ChevronRight, null, Modifier.size(metrics.smallIconSize), colors.fg4)
-        }
-    }
-}
-
 private sealed interface OwnerRoute {
     data object Profile : OwnerRoute
     data object Name : OwnerRoute
@@ -262,6 +241,7 @@ private fun OwnerProfilePage(controller: OwnerController, onEditName: () -> Unit
             RiffetDropdownMenu(expanded = avatarMenu, onDismissRequest = { avatarMenu = false }) {
                 if (canPick) RiffetMenuItem(L10n.uiText("owner.choosePhoto"), icon = RiffetIcons.Image, onClick = { avatarMenu = false; picker.launch() })
                 if (canRandom) RiffetMenuItem(L10n.uiText("owner.randomAvatar"), icon = RiffetIcons.Dices, onClick = { avatarMenu = false; randomizing = true })
+                if (canRemove && (canPick || canRandom)) RiffetMenuSeparator()
                 if (canRemove) RiffetMenuItem(L10n.uiText("owner.removeAvatar"), icon = RiffetIcons.Trash, danger = true, onClick = { avatarMenu = false; controller.removeAvatar() })
             }
         }
@@ -337,7 +317,7 @@ private fun HistoryAvatar(controller: OwnerController, avatar: OwnerAvatarFile, 
             OwnerAvatar(null, controller.historyUrl(avatar), LocalInterfaceStyle.current.metrics.controlHeight)
         }
         RiffetDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            RiffetMenuItem(stringResource(Res.string.settings_delete), danger = true, onClick = { menu = false; controller.deleteHistory(avatar) })
+            RiffetMenuItem(stringResource(Res.string.settings_delete), icon = RiffetIcons.Trash, danger = true, onClick = { menu = false; controller.deleteHistory(avatar) })
         }
     }
 }

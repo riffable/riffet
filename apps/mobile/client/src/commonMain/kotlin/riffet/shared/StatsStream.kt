@@ -69,6 +69,7 @@ class StatsStreamSource(
                         }
                         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
                         if (config.features.isNotEmpty()) header(FeaturesHeader, config.features.joinToString(","))
+                        pluginCapabilities(config)
                     },
                 ) {
                     val events = incoming.produceIn(this)

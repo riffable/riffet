@@ -1,12 +1,20 @@
 package riffet.ui.composer
 
+import riffet.ui.page.LocalAdaptiveWorkbenchLayout
+import riffet.ui.page.LocalTightTabletopDock
+import riffet.ui.app.AndroidShortcut
+import riffet.ui.app.AndroidShortcutAction
+import riffet.ui.page.dockHangRoom
+import riffet.ui.page.dockHangSurface
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.contracts.SessionGoal
 import riffet.ui.design.riffetMaterial
 import riffet.ui.design.materialContentBackground
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.composerBottomGap
-import riffet.ui.app.besideTabDock
+import riffet.ui.page.besideTabDock
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.offset
 import riffet.ui.design.RiffetMaterialContent
 
 import riffet.ui.design.cardEdge
@@ -17,9 +25,10 @@ import riffet.ui.design.ComponentBackend
 import androidx.compose.foundation.LocalIndication
 import riffet.ui.timeline.Chevron
 import riffet.ui.theme.LocalRiffetMotion
+import riffet.ui.theme.EmphasisWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
@@ -47,6 +56,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,6 +84,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -119,7 +132,8 @@ import riffet_mobile.shared.generated.resources.*
 import riffet.ui.design.agentMarkTint
 import androidx.compose.ui.graphics.isSpecified
 import riffet.contracts.Attachment
-import riffet.contracts.NativeDeliveryState
+import riffet.core.canRetry
+import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeSlashCatalog
 import riffet.contracts.Run
 import riffet.contracts.Session
@@ -127,11 +141,13 @@ import riffet.contracts.SessionControlSnapshot
 import riffet.shared.PromptContextReference
 import riffet.contracts.NativeContext
 import riffet.ui.pickers.ContextGlyph
+import riffet.shared.find
 import riffet.shared.rankedSessionReferences
 import riffet.shared.sessionReference
 import riffet.ui.focus.keepsFocusOnTap
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.state.SessionStore
 import riffet.ui.state.canSend
@@ -200,11 +216,18 @@ class ComposerSettings(
     val iconTint: Color? = null,
     /** How full the agent's context window is; the ring leads the model name. Null, or not yet reported, draws none. */
     val context: NativeContext? = null,
+    /**
+     * The Agent's name ahead of [label] (the new-session page, mobile.md §9.13): the name in ink, the model in the
+     * third ink, then a chevron. Null keeps the model alone.
+     */
+    val agent: String? = null,
+    val anchorModifier: Modifier = Modifier,
 )
 
 /** A message to quote into the draft; [token] lets the same text be quoted twice. */
 data class ComposerQuote(val text: String, val token: Long)
 
+private val commandSpace = Regex("\\s+")
 // The full-width ＠ too: a Chinese keyboard types it in place of @.
 private val mentionPattern = Regex("(?:^|\\s)[@＠]([^\\s@＠]*)$")
 
@@ -221,11 +244,15 @@ fun Composer(
     quote: ComposerQuote? = null,
     restoreRun: Run? = null,
     onRestoreHandled: (Run) -> Unit = {},
-    supportsSteer: Boolean = false,
-    supportsSessionReferences: Boolean = false,
-    supportsTargetedStop: Boolean = false,
-    supportsInterrupt: Boolean = true,
+    capabilities: NativeBackendCapabilities? = null,
+    /** False while the conversation cannot take a message (e.g. linked server offline). */
     acceptsMessages: Boolean = true,
+    /** The conversation's linked server is offline; with this device's own connection down, the prompt says offline. */
+    serverOffline: Boolean = false,
+    /** True when the session is archived: locks input and send with an archived prompt. */
+    archived: Boolean = false,
+    /** True while a model/mode/config switch or startup is settling: keeps drafting open, holds Send. */
+    configSwitching: Boolean = false,
     /** Background subagents running while the main agent is idle ([riffet.ui.timeline.TimelinePresentation.backgroundSubagents]). */
     background: Int = 0,
     /** A message is on its way: the transcript resumes following its tail. */
@@ -235,6 +262,14 @@ fun Composer(
     packs: List<riffet.contracts.AssistantPack> = emptyList(),
     /** The members and Agents `@` can call; null where it calls no one. */
     mentions: MentionTargets? = null,
+    /** API client for `@` project file search. */
+    api: riffet.shared.RiffetApi? = null,
+    /** Intercepts workbench-local `/` commands (e.g. /model, /plan, /diff, /terminal, /context, /rename). Returns true if handled. */
+    onWorkbenchCommand: ((command: String, arg: String) -> Boolean)? = null,
+    /** Extra workbench `/` commands offered in the slash popup. */
+    workbenchCommands: List<riffet.contracts.NativeSlashItem> = emptyList(),
+    /** Auto-opens the session terminal when a terminal-output slash command is submitted. */
+    onOpenTerminal: (() -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -245,14 +280,16 @@ fun Composer(
     val working by store.working.collectAsState()
     val status by store.status.collectAsState()
     val control by store.control.collectAsState()
-    val sessionList by store.list.collectAsState()
+    val sessionList by store.list.collectAsState() // compose-pitfalls: allow active session composer
     val queued by store.queued.collectAsState()
     val uncertain by store.uncertain.collectAsState()
     val sendState by store.sendState.collectAsState()
+    val canStopStartingRun by store.canStopStartingRun.collectAsState()
     val connection by store.connection.collectAsState()
     val connectionView by store.connectionView.collectAsState()
-    // Catching up still sends (an uncertain result is the outbox's); only a server known to be gone does not.
-    val connected = acceptsMessages && connectionView.canSend
+    // Catching up still sends (an uncertain result is the outbox's); only archived or a server known to be gone does not.
+    val connected = !archived && acceptsMessages && connectionView.canSend
+    val offline = serverOffline || !connectionView.canSend
 
     val drafts = LocalComposerDrafts.current
     val draft = remember(drafts, session.id) { drafts?.draftFor(session.id) ?: ComposerDraft() }
@@ -265,14 +302,14 @@ fun Composer(
     }
     var thumbnails by remember(session.id) { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     val inputFocus = remember { FocusRequester() }
-    var uploading by remember(session.id) { mutableStateOf(false) }
     // Keep renderable copy rather than freezing the language when a validation or upload fails.
     var localError by remember(session.id) { mutableStateOf<(@Composable () -> String)?>(null) }
-    var slash by remember(session.id) { mutableStateOf<NativeSlashCatalog?>(null) }
+    val serverId = sessionList.objectServers[session.id]
+    var slash by remember(store, serverId, session.id, session.agent, session.backendProfileId) { mutableStateOf<NativeSlashCatalog?>(null) }
     // The `@` picks of this draft; the ones whose `@name` is still in the text go with the message.
 
     // Discovery can spawn the backend's CLI; the menu simply stays closed until it answers.
-    LaunchedEffect(session.id, session.backendId, session.backendProfileId) {
+    LaunchedEffect(store, serverId, session.id, session.agent, session.backendProfileId) {
         slash = try {
             store.slashCatalog(session)
         } catch (cancellation: CancellationException) {
@@ -280,6 +317,16 @@ fun Composer(
         } catch (_: Throwable) {
             null
         }
+    }
+
+    // A tab asked for this composer's focus (the 团队 panel's talk action): taken once.
+    val focusRequest = LocalComposerFocusRequest.current
+    val focusAsked = focusRequest?.pending == true
+    LaunchedEffect(focusAsked) {
+        if (!focusAsked) return@LaunchedEffect
+        focusRequest?.pending = false
+        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame focus yield
+        inputFocus.requestFocus()
     }
 
     LaunchedEffect(quote) {
@@ -290,76 +337,89 @@ fun Composer(
         inputFocus.requestFocus()
     }
 
-    LaunchedEffect(restoreRun?.id) {
-        val run = restoreRun ?: return@LaunchedEffect
+    suspend fun restore(run: Run, prepend: Boolean) {
         try {
-            val restored = store.takeBackQueued(run) ?: return@LaunchedEffect
-            if (text.isBlank()) text = restored.text else if (text != restored.text) text += "\n\n${restored.text}"
-            attachments = attachments + restored.attachments.filter { saved -> attachments.none { it.id == saved.id } }
-            references = riffet.shared.mergeRestoredReferences(references, restored.context)
-            inputFocus.requestFocus()
+            val accepted = store.restoreQueued(run) { restored ->
+                text = when {
+                    text.isBlank() || text == restored.text -> restored.text
+                    prepend -> "${restored.text}\n$text"
+                    else -> "$text\n\n${restored.text}"
+                }
+                val files = restored.attachments.filter { saved -> attachments.none { it.id == saved.id } }
+                attachments = if (prepend) files + attachments else attachments + files
+                references = riffet.shared.mergeRestoredReferences(references, restored.context)
+                drafts?.save(session.id, draft)
+                if (drafts?.flush() == false) error(getString(Res.string.composer_restore_failed))
+            }
+            if (accepted) inputFocus.requestFocus()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
             localError = { error.message ?: stringResource(Res.string.composer_restore_failed) }
+        }
+    }
+
+    LaunchedEffect(restoreRun?.id) {
+        val run = restoreRun ?: return@LaunchedEffect
+        try {
+            restore(run, prepend = false)
         } finally {
-            drafts?.save(session.id, draft)
             onRestoreHandled(run)
         }
     }
 
-    val picker = rememberAttachmentPicker(onError = { message -> localError = { message } }) { picked ->
-        if (picked.isEmpty()) return@rememberAttachmentPicker
-        if (uploading) {
-            localError = { stringResource(Res.string.composer_attachment_uploading) }
-            return@rememberAttachmentPicker
-        }
-        if (attachments.size + picked.size > MAX_ATTACHMENTS_PER_MESSAGE) {
-            localError = { stringResource(Res.string.composer_attachments_limit, MAX_ATTACHMENTS_PER_MESSAGE) }
-            return@rememberAttachmentPicker
-        }
-        val tooLarge = picked.firstOrNull { it.bytes.size > MAX_ATTACHMENT_BYTES }
-        if (tooLarge != null) {
-            localError = { stringResource(Res.string.composer_attachment_too_large, tooLarge.name) }
-            return@rememberAttachmentPicker
-        }
-        scope.launch {
-            uploading = true
-            localError = null
-            try {
-                val uploaded = picked.map { store.uploadAttachment(it) }
-                attachments = attachments + uploaded
-                picked.zip(uploaded).forEach { (item, attachment) ->
-                    item.thumbnail?.let { thumbnails = thumbnails + (attachment.id to it) }
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                localError = { error.message ?: stringResource(Res.string.composer_attachment_upload_failed) }
-            } finally {
-                drafts?.save(session.id, draft)
-                uploading = false
-            }
-        }
+    val (picker, upload) = rememberComposerUploads(
+        store, draft, session.projectId, serverId.orEmpty(), enabled = !archived, inlineOnly = session.agent == "chat",
+        onError = { message -> localError = message?.let { { it } } },
+    ) {
+        thumbnails = thumbnails + it
+        drafts?.save(session.id, draft)
     }
+    val uploading = upload != null
 
-    val awaitingSubmission = uncertain.any { it.native?.stage == "http_unknown" }
+    val awaitingSubmission = uncertain.any { it.canRetry() }
 
     val dictation = rememberComposerDictation(store)
     val noDictation = remember { MutableStateFlow(DictationState()) }
     val dictationState by (dictation?.state ?: noDictation).collectAsState()
 
+    val canSteerNow = control?.activeTurn?.canSteer != false && !configSwitching && status?.profilePending != true
+    val wantsSteer = store.prefersSteerWhileRunning() && slashSubmission(text, slash, capabilities) == SlashSubmission.MESSAGE
+    val steer = wantsSteer && canSteerNow
+    val steerUnavailable = wantsSteer && !canSteerNow && control?.activeTurn != null
     fun submit(enqueue: Boolean = false) {
         val prompt = text.trim()
-        if (prompt.isEmpty() || uploading || !connected || awaitingSubmission) return
+        if (prompt.isEmpty() || uploading || !connected || configSwitching || awaitingSubmission) return
+        if (!enqueue && prompt.startsWith("/") && onWorkbenchCommand != null) {
+            val parts = prompt.substring(1).trim().split(commandSpace, limit = 2)
+            val cmd = parts.firstOrNull().orEmpty().lowercase()
+            val arg = parts.getOrNull(1).orEmpty().trim()
+            if (cmd.isNotEmpty() && onWorkbenchCommand(cmd, arg)) {
+                localError = null
+                text = ""
+                drafts?.save(session.id, draft)
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                return
+            }
+        }
+        val submission = slashSubmission(prompt, slash, capabilities)
+        if (submission == SlashSubmission.REJECT) {
+            localError = { L10n.errorText("COMMAND_UNAVAILABLE").orEmpty() }
+            return
+        }
+        if (session.agent == "chat" && attachments.any { it.size > MAX_ATTACHMENT_BYTES }) {
+            localError = { stringResource(Res.string.composer_chat_attachment_limit) }
+            return
+        }
+        val queue = enqueue || steerUnavailable || submission != SlashSubmission.MESSAGE
         localError = null
         store.clearComposerMessages()
         onSubmit()
         val completion = draft.submit(writeScope ?: scope, { drafts?.save(session.id, draft) }) { submitted, sent, sentContext, onStored ->
             val called = mentions?.named(submitted).orEmpty()
             // A queued message calls who it mentions as well, as on the web.
-            if (called.isNotEmpty()) store.sendMentioning(submitted, sent, sentContext, called, enqueue = enqueue, onStored = onStored)
-            else if (enqueue) store.enqueue(submitted, sent, sentContext, onStored)
+            if (called.isNotEmpty()) store.sendMentioning(submitted, sent, sentContext, called, enqueue = queue, onStored = onStored)
+            else if (queue) store.enqueue(submitted, sent, sentContext, onStored)
             else store.send(submitted, sent, sentContext, false, onStored)
         }
         scope.launch {
@@ -367,22 +427,32 @@ fun Composer(
                 val retained = attachments.mapTo(mutableSetOf()) { it.id }
                 thumbnails = thumbnails.filterKeys { it in retained }
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                if (submission == SlashSubmission.TERMINAL) onOpenTerminal?.invoke()
             }
         }
     }
 
+    val supportsSteer = capabilities?.supportsSteer == true
+    val supportsSessionReferences = capabilities?.supportsSessionReferences == true
+    val supportsTargetedStop = capabilities?.supportsTargetedStop == true
+    val supportsInterrupt = capabilities?.supportsInterrupt != false
     val busy = sendState.sending || sendState.interrupting
     val governed = control != null
     val turnCanStop = control?.activeTurn?.canStop == true
     val turnCanSteer = control?.activeTurn?.canSteer == true
+    val stopAvailable = canStopStartingRun || turnCanStop ||
+        (supportsInterrupt && (background > 0 || !governed && working))
+    val stopEnabled = !serverOffline && connection is RiffetConnectionState.Live &&
+        stopAvailable && !sendState.interrupting && (!sendState.sending || control?.stops != null)
     Column(
         modifier = modifier
             .fillMaxWidth()
             // The docks above the card too: expanding the todo list or editing a queued message
             // mid-sentence must not close the keyboard.
             .keepsFocusOnTap()
+            // In the 团队 tab's dock the card stands right on the bar it runs on into, and later on the keyboard.
             .padding(start = metrics.pageInset, end = metrics.pageInset,
-                top = metrics.controlInset / 2, bottom = metrics.composerBottomGap),
+                top = metrics.controlInset / 2, bottom = if (riffet.ui.page.LocalTabDockMerge.current != null) 0.dp else metrics.composerBottomGap),
         verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
     ) {
         // Dock order matches the web's `ComposerDock`: the goal, then the todos, then the queue. A
@@ -412,49 +482,74 @@ fun Composer(
                 }) else null,
                 steerEnabled = if (governed) turnCanSteer && connection is RiffetConnectionState.Live && uncertain.isEmpty()
                     else connection is RiffetConnectionState.Live && status?.phase == riffet.contracts.NativeStatusPhase.BUSY && status?.interaction == null && uncertain.isEmpty(),
-                onEdit = { run ->
-                    scope.launch {
-                        val restored = store.takeBackQueued(run) ?: return@launch
-                        // The web's restoreDraft: the queued text goes first, anything typed meanwhile stays.
-                        text = if (text.isBlank()) restored.text else "${restored.text}\n$text"
-                        attachments = restored.attachments.filter { saved -> attachments.none { it.id == saved.id } } + attachments
-                        references = riffet.shared.mergeRestoredReferences(references, restored.context)
-                        drafts?.save(session.id, draft)
-                        inputFocus.requestFocus()
-                    }
-                },
+                onEdit = { run -> scope.launch { restore(run, prepend = true) } },
                 onCancel = { run -> scope.launch { store.cancelRun(run) } },
             )
         }
 
         // A terminal holding the conversation is its only writer: the bar takes the card's place.
+        if (steerUnavailable && text.isNotBlank() && connected && !configSwitching) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .besideTabDock()
+                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
+                    .background(LocalRiffetSurfaces.current.card)
+                    .padding(horizontal = metrics.controlInset, vertical = metrics.controlInset / 3),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+            ) {
+                Text(
+                    text = stringResource(Res.string.composer_steer_unavailable),
+                    style = typography.caption,
+                    color = colors.fg2,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                riffet.ui.design.RiffetTextButton(onClick = { submit(enqueue = true) }) {
+                    Text(stringResource(Res.string.composer_queue_instead), style = typography.caption)
+                }
+            }
+        }
+
         if (session.terminalHold != null) TerminalHoldBar(store = store, sessionId = session.id, modifier = Modifier.besideTabDock()) else ComposerCard(
             modifier = Modifier.besideTabDock(),
             text = text,
             onTextChange = { text = it },
-            placeholder = stringResource(if (!connected) Res.string.composer_placeholder_offline else if (store.prefersSteerWhileRunning()) Res.string.composer_placeholder_steer else if (working) Res.string.composer_placeholder_queued else Res.string.composer_placeholder_online),
+            placeholder = stringResource(
+                when {
+                    archived -> Res.string.composer_placeholder_archived
+                    offline -> Res.string.composer_placeholder_offline
+                    steer -> Res.string.composer_placeholder_steer
+                    working -> Res.string.composer_placeholder_queued
+                    else -> Res.string.composer_placeholder_online
+                },
+            ),
+            inputEnabled = !archived,
             attachments = attachments,
             thumbnails = thumbnails,
-            uploading = uploading,
+            upload = upload,
             onRemoveAttachment = { id ->
                 attachments = attachments.filterNot { it.id == id }
                 thumbnails = thumbnails - id
             },
-            onAttach = if (picker.available) ({ picker.launch() }) else null,
+            onAttach = if (!archived && picker.available) ({ picker.launch() }) else null,
             settings = settings,
-            running = working || (governed && turnCanStop),
+            running = working || turnCanStop || canStopStartingRun,
             background = background,
-            onStop = if (sendState.interrupting || (governed && (turnCanStop || (background > 0 && supportsInterrupt))) || (!governed && supportsInterrupt)) ({ scope.launch { store.interrupt() } }) else null,
+            onStop = if (sendState.interrupting || stopAvailable) ({ scope.launch { store.interrupt(session.id) } }) else null,
             stopping = sendState.interrupting,
-            stopEnabled = connected && !busy && (if (governed) turnCanStop || (background > 0 && supportsInterrupt) else (working || background > 0) && supportsInterrupt),
-            sendEnabled = connected && text.isNotBlank() && !uploading && !busy && !awaitingSubmission && !dictationState.active,
+            stopEnabled = stopEnabled,
+            sendEnabled = connected && !configSwitching && text.isNotBlank() && !uploading && !busy && !awaitingSubmission && !dictationState.active,
             sendBusy = sendState.sending,
             onSend = { submit() },
-            onQueue = if (store.prefersSteerWhileRunning()) ({ submit(enqueue = true) }) else null,
-            sendDescription = if (sessionList.settings?.composerRunningBehavior == "steer" && store.prefersSteerWhileRunning()) stringResource(Res.string.composer_steer_action) else if (working) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
-            allowCompact = true,
+            onQueue = if (steer) ({ submit(enqueue = true) }) else null,
+            sendDescription = if (sessionList.settings?.composerRunningBehavior == "steer" && steer) stringResource(Res.string.composer_steer_action) else if (working) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
+            allowCompact = riffet.ui.page.LocalTabletPanes.current == null,
             focusRequester = inputFocus,
             slash = slash,
+            extraCommands = workbenchCommands,
             sessionCandidates = if (supportsSessionReferences) sessionList.sessions else emptyList(),
             sessionProjects = sessionList.projects,
             referenceSessionId = session.id,
@@ -469,6 +564,17 @@ fun Composer(
                 reference.sessionId?.let(open)
             } },
             onRemoveSessionReference = { reference -> references = references - reference },
+            onSearchFiles = remember(api, session.id, session.projectId, archived) {
+                val projectId = session.projectId
+                if (api != null && projectId != null && !archived) ({ query: String ->
+                    api.forServer(api.serverOf(session.id)).find(projectId, query)
+                }) else null
+            },
+            onReferenceFile = { path ->
+                if (references.none { it.kind != "session" && it.path == path }) {
+                    references = references + PromptContextReference(path = path, title = path.substringAfterLast('/'))
+                }
+            },
             dictation = dictation,
             mentions = mentions,
             mentionTokens = mentions?.tokens.orEmpty(),
@@ -512,7 +618,7 @@ internal fun rememberComposerDictation(store: SessionStore): DictationController
     DisposableEffect(dictation) { onDispose { dictation?.close() } }
     val idle = remember { MutableStateFlow(DictationState()) }
     val state by (dictation?.state ?: idle).collectAsState()
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow active composer dictation config
     return dictation?.takeIf { list.settings?.voiceInput?.recognizer != null || state.active }
 }
 
@@ -543,7 +649,7 @@ internal fun ComposerCard(
     placeholder: String,
     attachments: List<Attachment>,
     thumbnails: Map<String, ImageBitmap>,
-    uploading: Boolean,
+    upload: UploadBatch?,
     onRemoveAttachment: (String) -> Unit,
     onAttach: (() -> Unit)?,
     settings: ComposerSettings?,
@@ -563,9 +669,12 @@ internal fun ComposerCard(
     stopping: Boolean = false,
     stopEnabled: Boolean = false,
     allowCompact: Boolean = false,
+    inputEnabled: Boolean = true,
     focusRequester: FocusRequester = remember { FocusRequester() },
     /** The `/` menu's catalog; null offers no menu. */
     slash: NativeSlashCatalog? = null,
+    /** Workbench-local `/` commands merged into the slash menu. */
+    extraCommands: List<riffet.contracts.NativeSlashItem> = emptyList(),
     sessionCandidates: List<Session> = emptyList(),
     sessionProjects: List<riffet.contracts.Project> = emptyList(),
     referenceSessionId: String? = null,
@@ -574,6 +683,10 @@ internal fun ComposerCard(
     onReferenceSession: ((Session) -> Unit)? = null,
     onOpenSessionReference: ((PromptContextReference) -> Unit)? = null,
     onRemoveSessionReference: ((PromptContextReference) -> Unit)? = null,
+    /** Searches project files for `@` mentions. */
+    onSearchFiles: (suspend (query: String) -> List<riffet.contracts.FileEntry>)? = null,
+    /** Attaches a picked project file path as a prompt context reference. */
+    onReferenceFile: ((path: String) -> Unit)? = null,
     /** Voice input; null leaves the mic out (voice input is off, or this host cannot record). */
     dictation: DictationController? = null,
     /** The members and Agents `@` offers above the sessions; null offers none. */
@@ -583,29 +696,37 @@ internal fun ComposerCard(
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
+    val adaptive = LocalAdaptiveWorkbenchLayout.current
+    val smallWindow = adaptive?.small == true && !hero
+    val singleLineDock = smallWindow || LocalTightTabletopDock.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     rememberResourceEnvironment()
     val stoppable = stopping || running || background > 0
     val stopDescription = if (stopping) L10n.uiText("activity.state.stopping") else if (running) stringResource(Res.string.composer_stop) else stringResource(Res.string.composer_stop_background)
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.composerRadius)
+    // In a merged dock the lower corners follow the tab bar's face (`TabDockMerge.shape`).
+    val shape = riffet.ui.page.LocalTabDockMerge.current?.shape(LocalInterfaceStyle.current.composerRadius)
+        ?: RoundedCornerShape(LocalInterfaceStyle.current.composerRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val scrollState = rememberScrollState()
     var focused by remember { mutableStateOf(false) }
+    var smallTyping by remember { mutableStateOf(false) }
     val noDictation = remember { MutableStateFlow(DictationState()) }
     val dictationState by (dictation?.state ?: noDictation).collectAsState()
     val dictating = dictationState.active
     // Voice mode (docs/design/system/surfaces.md「语音输入（触屏）」): hold to talk in place of the keyboard, kept on this device.
     val preferences = remember { createAppPreferences() }
     var voiceMode by remember { mutableStateOf(ComposerVoiceMode.isOn(preferences)) }
-    val voice = dictation != null && voiceMode
+    val voice = dictation != null && voiceMode && !smallWindow
     var hold by remember { mutableStateOf<HoldSession?>(null) }
+    val smallVoiceBar = smallWindow && !smallTyping && !focused && (!dictating || hold != null)
     val cardBounds = remember { CardBounds() }
     val haptics = rememberAppHaptics()
     // The draft as the press found it: sentences landing mid-hold must not move the bar from under the finger.
     val draftEmpty = hold?.emptyDraft ?: text.isEmpty()
     val windowHeight = LocalWindowInfo.current.containerSize.height.toFloat()
     val holdPresence = remember { MutableTransitionState(false) }
+    val uploading = upload != null
     val foldable = allowCompact && text.isEmpty() && attachments.isEmpty() && sessionReferences.isEmpty() && !uploading && !dictating && !voice
     val compact = foldable && !focused
     val unfold = rememberDockUnfold(foldable, focused)
@@ -638,6 +759,69 @@ internal fun ComposerCard(
     }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val ime = WindowInsets.ime
+    val imeDensity = LocalDensity.current
+    val windowInfo = LocalWindowInfo.current
+    var restoringIme by remember { mutableStateOf(false) }
+    var wantsIme by remember { mutableStateOf(false) }
+    LaunchedEffect(smallTyping) {
+        if (smallTyping) {
+            androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame IME focus yield
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+    val previousWindow = remember { arrayOf(adaptive) }
+    val latestWindow by rememberUpdatedState(adaptive)
+    val holdWindow = remember { arrayOf(adaptive) }
+    val holdSize = remember { arrayOf(windowInfo.containerSize) }
+    val holdScope = rememberCoroutineScope()
+    if (riffet.ui.state.lifecycleTraceEnabled() && dictation != null) LaunchedEffect(adaptive, dictationState.phase) {
+        riffet.ui.state.lifecycleTrace("dictation ${dictation.hashCode()} ${dictationState.phase} ${adaptive?.width} x ${adaptive?.height}")
+    }
+    LaunchedEffect(adaptive) {
+        if (previousWindow[0] != adaptive) {
+            previousWindow[0] = adaptive
+            if ((focused || wantsIme || restoringIme) && !voice && !dictating) {
+                restoringIme = wantsIme || restoringIme || ime.getBottom(imeDensity) > 0
+                if (smallWindow) smallTyping = true
+                androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame display-switch focus yield
+                focusRequester.requestFocus()
+                if (restoringIme) {
+                    // On an inner/outer display switch Android can finish hiding the old IME
+                    // after laying out the new window. Let that handoff finish before opening it.
+                    withTimeoutOrNull(riffet.ui.focus.KEYBOARD_HANDOFF_MS * 2) {
+                        snapshotFlow { ime.getBottom(imeDensity) }.first { it == 0 }
+                    }
+                    withTimeoutOrNull(riffet.ui.focus.KEYBOARD_HANDOFF_MS) {
+                        snapshotFlow { windowInfo.isWindowFocused }.first { it }
+                    }
+                    androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame IME handoff yield
+                    focusRequester.requestFocus()
+                    keyboard?.show()
+                    withTimeoutOrNull(riffet.ui.focus.KEYBOARD_HANDOFF_MS) {
+                        snapshotFlow { ime.getBottom(imeDensity) }.first { it > 0 }
+                    }
+                }
+            }
+            restoringIme = false
+        }
+    }
+    val sendText = {
+        onSend()
+        if (smallWindow) {
+            smallTyping = false
+            wantsIme = false
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
+    }
+    AndroidShortcutAction(AndroidShortcut.send, sendDescription ?: stringResource(Res.string.composer_send)) {
+        if (!sendEnabled || dictating) false else { sendText(); true }
+    }
+    AndroidShortcutAction(AndroidShortcut.interrupt, stopDescription) {
+        if (!stoppable || !stopEnabled || stopping || dictating || onStop == null) false else { onStop(); true }
+    }
     fun setVoice(on: Boolean) {
         voiceMode = on
         ComposerVoiceMode.set(preferences, on)
@@ -648,6 +832,8 @@ internal fun ComposerCard(
     val holdEnabled = !dictating || hold?.released == false
     val holdPress: () -> Unit = {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        holdWindow[0] = adaptive
+        holdSize[0] = windowInfo.containerSize
         hold = cardBounds.rect.let { HoldSession(it, emptyDraft = text.isEmpty(), docked = holdDocked(it, windowHeight)) }
         dictation?.start(value.text, value.selection.min, value.selection.max, dictationTarget)
     }
@@ -661,7 +847,21 @@ internal fun ComposerCard(
             HoldEnd.Tap -> hold = null
             HoldEnd.Cancel -> { dictation?.cancel(); hold = null }
             HoldEnd.Finish -> { hold = hold?.copy(cancelling = false, released = true); dictation?.finish() }
+            HoldEnd.Interrupted -> holdScope.launch {
+                val interrupted = hold
+                androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame hold-cancel settle yield
+                if (hold !== interrupted) return@launch
+                when {
+                    holdWindow[0] != latestWindow || holdSize[0] != windowInfo.containerSize -> hold = null
+                    interrupted?.cancelling == true -> { dictation?.cancel(); hold = null }
+                    else -> {
+                        hold = interrupted?.copy(released = true)
+                        dictation?.finish()
+                    }
+                }
+            }
         }
+        Unit
     }
     // The hold is over once the text has landed; a failure keeps it until retry or discard.
     LaunchedEffect(dictationState.phase) {
@@ -671,17 +871,55 @@ internal fun ComposerCard(
             else -> {}
         }
     }
-    val trigger = if (slash != null && focused && value.selection.collapsed) detectSlashTrigger(value.text, value.selection.start) else null
-    val slashGroups = if (slash != null && trigger != null) slash.groupsFor(trigger) else emptyList()
+    val trigger = if ((slash != null || extraCommands.isNotEmpty()) && focused && value.selection.collapsed) detectSlashTrigger(value.text, value.selection.start) else null
+    val slashGroups = remember(slash, extraCommands, trigger) {
+        if (trigger == null) emptyList() else buildList {
+            val base = slash?.groupsFor(trigger).orEmpty()
+            val providerCmdNames = base.filter { !it.first }.flatMap { it.second }.mapTo(mutableSetOf()) { it.name.lowercase() }
+            val matchedExtra = if (trigger.start == 0) {
+                extraCommands.filter { item ->
+                    item.name.lowercase() !in providerCmdNames &&
+                        (trigger.query.isEmpty() || item.name.contains(trigger.query, ignoreCase = true) ||
+                            item.description.orEmpty().contains(trigger.query, ignoreCase = true))
+                }
+            } else emptyList()
+            if (matchedExtra.isNotEmpty()) {
+                val existingCmds = base.firstOrNull { !it.first }?.second.orEmpty()
+                add(false to (matchedExtra + existingCmds))
+                base.filter { it.first }.forEach(::add)
+            } else {
+                addAll(base)
+            }
+        }
+    }
     var referenceHighlight by remember { mutableStateOf(0) }
     var dismissedMention by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    val mention = if ((onReferenceSession != null || mentions != null) && focused && value.selection.collapsed && dismissedMention != (value.text to value.selection.start))
+    val mention = if ((onReferenceSession != null || mentions != null || onSearchFiles != null) && focused && value.selection.collapsed && dismissedMention != (value.text to value.selection.start))
         mentionPattern.find(value.text.take(value.selection.start)) else null
     val mentionQuery = mention?.groupValues?.get(1)
     val mentionStart = mentionQuery?.let { value.selection.start - it.length - 1 }
     // Ranks every session: only while an @ mention is open, and once per query, not per keystroke.
     val referenceItems = remember(sessionCandidates, sessionProjects, mentionQuery, referenceSessionId, referenceProjectId) {
         if (mentionQuery == null) emptyList() else rankedSessionReferences(sessionCandidates, sessionProjects, mentionQuery, referenceSessionId, referenceProjectId)
+    }
+    var fileItems by remember { mutableStateOf<List<riffet.contracts.FileEntry>>(emptyList()) }
+    val latestSearchFiles by rememberUpdatedState(onSearchFiles)
+    val canSearchFiles = onSearchFiles != null
+    LaunchedEffect(mentionQuery, canSearchFiles) {
+        val search = latestSearchFiles
+        val q = mentionQuery
+        if (search == null || q == null) {
+            fileItems = emptyList()
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(180)
+        fileItems = try {
+            search(q).filter { it.kind == riffet.contracts.FileEntryKind.FILE }.take(8)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     val mentionNeedle = mentionQuery.orEmpty()
@@ -705,32 +943,41 @@ internal fun ComposerCard(
     // composer: focus goes, and so does a draft of nothing but blank lines (a return the keyboard
     // commits around a send), so the dock folds back to its resting state. A hardware keyboard never
     // shows the soft one and is left alone.
-    if (allowCompact) {
-        val ime = WindowInsets.ime
-        val density = LocalDensity.current
-        val focusManager = LocalFocusManager.current
+    if (allowCompact || smallWindow) {
         val currentText by rememberUpdatedState(text)
         val textChange by rememberUpdatedState(onTextChange)
         val hasFocus by rememberUpdatedState(focused)
-        LaunchedEffect(ime, density) {
+        LaunchedEffect(ime, imeDensity) {
             var shown = false
-            snapshotFlow { ime.getBottom(density) > 0 }.collect { open ->
-                if (shown && !open && hasFocus) {
-                    focusManager.clearFocus()
-                    if (currentText.isNotEmpty() && currentText.isBlank()) textChange("")
+            snapshotFlow { ime.getBottom(imeDensity) > 0 }.collect { open ->
+                if (open && hasFocus) wantsIme = true
+                if (shown && !open && !restoringIme && windowInfo.isWindowFocused) {
+                    // A display switch can clear editor focus before its new viewport is laid out.
+                    // Ordinary keyboard dismissals settle without changing the window.
+                    val beforeHide = previousWindow[0]
+                    androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame IME dismissal yield
+                    if (!restoringIme && previousWindow[0] == beforeHide) {
+                        wantsIme = false
+                        if (hasFocus && !smallWindow) {
+                            focusManager.clearFocus()
+                            if (currentText.isNotEmpty() && currentText.isBlank()) textChange("")
+                        }
+                    }
                 }
                 shown = open
             }
         }
     }
 
-    val raisedHero = hero && LocalInterfaceStyle.current.components.surfaces.card == riffet.ui.design.CardPresentation.STEPPED &&
-        !LocalRiffetSurfaces.current.dark
+    val raisedHero = hero && LocalInterfaceStyle.current.components.surfaces.card == riffet.ui.design.CardPresentation.STEPPED
+    // The 团队 tab's dock: the card's surface hangs down behind the tab bar, which keeps the page's room as it was.
+    val dockMerge = riffet.ui.page.LocalTabDockMerge.current
     // On the session page, the body yields space to the footer and scrolls when the keyboard shrinks
     // the viewport. The home composer keeps its intrinsic input height inside its scrolling page.
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .dockHangRoom(dockMerge)
             .keepsFocusOnTap()
             // The home's composer is the page itself, not a layer over it: nothing scrolls behind it
             // to blur, so it is solid, the strongest surface on the page, and the tools under it stay
@@ -738,11 +985,12 @@ internal fun ComposerCard(
             // strongest surface is the raised paper with its shadow; elsewhere it is the card. In a
             // session it floats over the transcript as glass.
             .onGloballyPositioned { cardBounds.coordinates = it }
-            .then(if (hero && !raisedHero) Modifier else Modifier.floatingShadow(shape, lifted = focused))
+            .then(if (hero && !raisedHero) Modifier else Modifier.floatingShadow(shape, lifted = focused, outlined = dockMerge == null))
             .clip(shape)
             .then(if (hero) Modifier.background(materialContentBackground(
                     if (raisedHero) LocalRiffetSurfaces.current.floating else LocalRiffetSurfaces.current.card), shape)
-                else Modifier.riffetMaterial(MaterialRole.COMPOSER, shape, LocalRiffetSurfaces.current.floating)),
+                else Modifier.riffetMaterial(MaterialRole.COMPOSER, shape, LocalRiffetSurfaces.current.floating))
+            .dockHangSurface(dockMerge),
     ) {
         // The overlay leaves as the finger lifts, in one motion, while the last sentence finishes in the bar; a failure brings it
         // back. Its popup leaves a zero-size node where it is called: here, inside the card, where nothing spaces it. Called next
@@ -751,6 +999,31 @@ internal fun ComposerCard(
             onRetry = { dictation?.retry() },
             onDiscard = { dictation?.cancel(); hold = null })
         RiffetMaterialContent {
+        if (singleLineDock && dictating && dictation != null && hold == null) {
+            DictationBar(
+                state = dictationState,
+                onFinish = dictation::finish,
+                onCancel = dictation::cancel,
+                onRetry = dictation::retry,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = metrics.controlInset),
+            )
+        } else if (smallVoiceBar) {
+            Row(
+                Modifier.fillMaxWidth().height(metrics.buttonHeight),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+            ) {
+                IconButton(onClick = { smallTyping = true }, modifier = Modifier.size(metrics.buttonHeight)) {
+                    Icon(RiffetIcons.Keyboard, stringResource(Res.string.composer_keyboard), tint = colors.fg,
+                        modifier = Modifier.size(metrics.iconSize))
+                }
+                HoldToTalkBar(
+                    pressed = hold?.released == false, finishing = holdFinishing, enabled = dictation != null && holdEnabled,
+                    tall = true, onPress = holdPress, onZone = holdZone, onEnd = holdEnd,
+                    modifier = Modifier.weight(1f).fillMaxHeight(), prominent = true,
+                )
+            }
+        } else {
         // A draft growing or shrinking by a line (dictated text landing, a sent message clearing it) eases the card's
         // edge rather than jumping it; the surface and its shadow follow. Only the draft: the tools below keep the
         // keyboard's pace (`rememberDockUnfold`), which a spring of the card's own would trail. The width is the
@@ -803,15 +1076,37 @@ internal fun ComposerCard(
                         riffet.ui.design.RiffetTextButton(onClick = { insertMention(target.label) }, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
                                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                                    val mark = target.backendId.name.lowercase()
-                                    riffet.ui.icons.AgentMark(mark, size = 20.dp, tint = colors.agentMarkTint(mark)?.takeIf { it.isSpecified } ?: colors.fg2)
+                                    riffet.ui.agents.AgentGlyph(target.agent, size = 20.dp)
                                 }
                                 Text(target.label, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
-                if (referenceItems.isNotEmpty() || mentions == null) Text(stringResource(Res.string.session_reference_group), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
+                if (fileItems.isNotEmpty() && onReferenceFile != null) {
+                    Text(stringResource(Res.string.composer_mention_files), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
+                    fileItems.forEach { entry ->
+                        riffet.ui.design.RiffetTextButton(onClick = {
+                            onReferenceFile(entry.path)
+                            if (mentionStart != null) {
+                                val next = value.text.removeRange(mentionStart, value.selection.start)
+                                field = TextFieldValue(next, TextRange(mentionStart)); onTextChange(next)
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+                                Icon(RiffetIcons.FileText, null, tint = colors.fg3, modifier = Modifier.size(16.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.name, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val parent = entry.path.substringBeforeLast('/', "")
+                                    if (parent.isNotEmpty()) {
+                                        Text(parent, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (referenceItems.isNotEmpty() || (mentions == null && fileItems.isEmpty())) Text(stringResource(Res.string.session_reference_group), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
                 referenceItems.forEach { candidate ->
                     riffet.ui.design.RiffetTextButton(onClick = {
                         onReferenceSession?.invoke(candidate)
@@ -827,11 +1122,12 @@ internal fun ComposerCard(
                         }
                     }
                 }
-                if (referenceItems.isEmpty() && mentionMembers.isEmpty() && mentionAgents.isEmpty()) Text(stringResource(Res.string.session_reference_no_match), style = typography.caption, color = colors.fg3, modifier = Modifier.padding(8.dp))
+                if (referenceItems.isEmpty() && mentionMembers.isEmpty() && mentionAgents.isEmpty() && fileItems.isEmpty()) Text(stringResource(Res.string.session_reference_no_match), style = typography.caption, color = colors.fg3, modifier = Modifier.padding(8.dp))
             }
             SlashMenuDivider()
         }
 
+        if (upload != null) UploadRow(upload)
         Reveal(attachments.takeIf { it.isNotEmpty() }) { shown ->
             AttachmentChips(
                 attachments = shown,
@@ -863,8 +1159,9 @@ internal fun ComposerCard(
             Box(Modifier.weight(1f)) {
             BasicTextField(
                 value = value,
+                enabled = inputEnabled,
                 // In voice mode the text is read; touching it goes back to the keyboard.
-                readOnly = dictating || voice,
+                readOnly = !inputEnabled || dictating || voice,
                 minLines = if (hero) heroMinLines else 1,
                 onValueChange = { incoming ->
                     val next = withMentionDeleted(value, incoming, mentionTokens)
@@ -876,12 +1173,13 @@ internal fun ComposerCard(
                 interactionSource = interactionSource,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = inputMinHeight, max = inputMaxHeight)
+                    .heightIn(min = inputMinHeight, max = if (singleLineDock) inputMinHeight else inputMaxHeight)
                     .focusRequester(focusRequester)
                     // `hasFocus`: the scroll container below is its own focus group, so the text field
                     // inside it is never the node this observer reports as `isFocused`.
                     .onFocusChanged {
                         focused = it.hasFocus
+                        if (it.hasFocus && ime.getBottom(imeDensity) > 0) wantsIme = true
                         if (it.hasFocus && voice && !dictating) setVoice(false)
                     }
                     .verticalScroll(scrollState)
@@ -907,7 +1205,7 @@ internal fun ComposerCard(
                             field = TextFieldValue(next, TextRange(start)); onTextChange(next)
                             true
                         } else if (plainEnter && sendEnabled && !dictating) {
-                            onSend()
+                            sendText()
                             true
                         } else {
                             false
@@ -922,7 +1220,7 @@ internal fun ComposerCard(
                         .padding(horizontal = metrics.inputInset, vertical = metrics.controlInset * 2 / 3),
                         contentAlignment = if (hero) Alignment.TopStart else Alignment.CenterStart) {
                         if (value.text.isEmpty() && !voice) {
-                            Text(text = placeholder, style = typography.input, color = colors.fg3,
+                            Text(text = placeholder, style = typography.input, color = colors.fg3.copy(alpha = 0.78f),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         inner()
@@ -939,7 +1237,16 @@ internal fun ComposerCard(
                     top = holdBarGap, bottom = (holdBarGap - footerTop - sendRing).coerceAtLeast(0.dp)),
             )
             }
-            AnimatedVisibility(visible = compact && stoppable && onStop != null, enter = motion.popIn(), exit = motion.popOut()) {
+            if (singleLineDock) {
+                RoundAction(
+                    icon = RiffetIcons.Send, description = stringResource(Res.string.composer_send),
+                    enabled = sendEnabled, busy = sendBusy,
+                    background = LocalRiffetSurfaces.current.primaryAction,
+                    tint = LocalRiffetSurfaces.current.primaryActionContent,
+                    onClick = sendText,
+                )
+            }
+            AnimatedVisibility(visible = !singleLineDock && compact && stoppable && onStop != null, enter = motion.popIn(), exit = motion.popOut()) {
                 Box(Modifier.padding(end = 4.dp)) {
                     RoundAction(
                         icon = RiffetIcons.Stop,
@@ -956,7 +1263,7 @@ internal fun ComposerCard(
         }
 
         // The footer opens with the keyboard's own motion instead of appearing in the middle of it.
-        Box(Modifier.unfolded(unfold)) {
+        if (!singleLineDock) Box(Modifier.unfolded(unfold)) {
             // The first tool's glyph starts where the text does, and the send button ends as far from the edge.
             val footer = Modifier.fillMaxWidth().padding(start = (metrics.inputInset - (toolWidth - metrics.iconSize) / 2).coerceAtLeast(0.dp),
                 end = (metrics.inputInset - sendRing).coerceAtLeast(0.dp), bottom = (metrics.inputInset - sendRing).coerceAtLeast(0.dp), top = footerTop)
@@ -973,7 +1280,7 @@ internal fun ComposerCard(
             ) {
                 if (onAttach != null) {
                     IconButton(onClick = onAttach, enabled = !uploading, modifier = Modifier.width(toolWidth)) {
-                        if (uploading) {
+                        if (upload != null && !upload.failed) {
                             val uploadingLabel = stringResource(Res.string.composer_uploading)
                             CircularProgressIndicator(Modifier.size(metrics.buttonIconSize).semantics { stateDescription = uploadingLabel },
                                 strokeWidth = metrics.focusWidth, color = colors.fg3)
@@ -1002,7 +1309,7 @@ internal fun ComposerCard(
                 Spacer(Modifier.width(metrics.controlInset * 2 / 3))
                 // Send and stop trade places with a quick scale and fade, not a cut.
                 AnimatedContent(
-                    targetState = stoppable && (stopping || text.isBlank()) && onStop != null,
+                    targetState = stoppable && (stopping || text.isBlank() || sendBusy && stopEnabled) && onStop != null,
                     transitionSpec = { motion.popIn() togetherWith motion.popOut() using null },
                     label = "sendOrStop",
                 ) { showStop ->
@@ -1040,6 +1347,7 @@ internal fun ComposerCard(
         }
     }
     }
+    }
 }
 
 /**
@@ -1055,7 +1363,7 @@ private fun SettingsChip(settings: ComposerSettings, modifier: Modifier = Modifi
     val style = LocalInterfaceStyle.current
     val ink = if (!settings.enabled) LocalRiffetSurfaces.current.disabledContent else colors.fg2
     Row(
-        modifier = modifier
+        modifier = modifier.then(settings.anchorModifier)
             .heightIn(min = metrics.controlHeight)
             .clip(RoundedCornerShape(style.controlRadius))
             .clickable(enabled = settings.enabled, onClickLabel = stringResource(Res.string.composer_send_settings), role = Role.Button, onClick = settings.onOpen)
@@ -1095,7 +1403,19 @@ private fun SettingsChip(settings: ComposerSettings, modifier: Modifier = Modifi
             ContextGlyph(usage, size = metrics.smallIconSize)
             Spacer(Modifier.width(metrics.controlInset / 2))
         }
-        Text(text = settings.label, style = typography.buttonSmall, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        val agent = settings.agent
+        if (agent != null) {
+            // The Agent keeps its name; a long model name gives way first.
+            Text(text = agent, style = typography.buttonSmall, fontWeight = EmphasisWeight, maxLines = 1,
+                color = if (settings.enabled) colors.fg else LocalRiffetSurfaces.current.disabledContent)
+            Spacer(Modifier.width(metrics.controlInset / 3))
+        }
+        Text(text = settings.label, style = typography.buttonSmall, color = if (agent != null && settings.enabled) colors.fg3 else ink,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (agent != null) {
+            Spacer(Modifier.width(metrics.controlInset / 3))
+            Icon(RiffetIcons.ChevronDown, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(metrics.smallIconSize))
+        }
         if (!leading && status) {
             Spacer(Modifier.width(metrics.controlInset / 2))
             indicator()
@@ -1124,8 +1444,8 @@ internal fun RoundAction(
     val focused by source.collectIsFocusedAsState()
     val plainStop = !recipe.tonal && icon == RiffetIcons.Stop
     // Enabled and disabled controls share the active style state layers.
-    val fill = animateColorAsState(if (plainStop) Color.Transparent else if (enabled) background else LocalRiffetSurfaces.current.press, motion.effects(), label = "actionFill")
-    val iconTint by animateColorAsState(if (!enabled) LocalRiffetSurfaces.current.disabledContent else if (plainStop) colors.danger else tint, motion.effects(), label = "actionTint")
+    val fill = animatePremultipliedColorAsState(if (plainStop) background.copy(alpha = 0f) else if (enabled) background else LocalRiffetSurfaces.current.press, motion.effects(), label = "actionFill")
+    val iconTint by animatePremultipliedColorAsState(if (!enabled) LocalRiffetSurfaces.current.disabledContent else if (plainStop) colors.danger else tint, motion.effects(), label = "actionTint")
     Box(
         modifier = Modifier
             .size(metrics.controlHeight)
@@ -1195,6 +1515,30 @@ private fun QueueSection(
         }
 
 
+    }
+}
+
+@Composable
+private fun UploadRow(batch: UploadBatch) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val type = LocalRiffetTypography.current
+    val item = batch.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = metrics.controlInset),
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(item.name, color = colors.fg2, style = type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (batch.failed) Text(stringResource(Res.string.composer_attachment_upload_failed), style = type.caption, color = colors.danger)
+        }
+        if (batch.failed) {
+            IconAction(RiffetIcons.Refresh, stringResource(Res.string.session_retry), true, { batch.failed = false })
+        } else if (item is ChatPick.File && item.size > 0) {
+            Text("${batch.sent * 100 / item.size}%", style = type.caption, color = colors.fg2)
+        }
+        IconAction(RiffetIcons.Close, stringResource(Res.string.session_cancel), true, batch.cancel)
     }
 }
 
@@ -1353,14 +1697,23 @@ private fun QueueDock(
                             Icon(RiffetIcons.Message, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text(
-                            text = run.prompt,
-                            style = typography.bodySmall,
-                            color = colors.fg2,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = run.prompt,
+                                style = typography.bodySmall,
+                                color = colors.fg2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val wait = control?.blockage
+                            if (wait != null && wait.reason in setOf("config_pending", "send_waiting_for_config") &&
+                                (wait.target?.runId == null || wait.target?.runId == run.id)) {
+                                Text(L10n.blockageQueueLabel(), style = typography.caption, color = colors.fg3)
+                            }
+                        }
+                        riffet.ui.timeline.steerFallbackLabel(run)?.let { label ->
+                            Text(text = label, style = typography.caption, color = colors.fg3, maxLines = 1)
+                        }
                         if (showSteer && onSteer != null) {
                             IconAction(RiffetIcons.Steer, stringResource(Res.string.composer_steer_action), enabled = !blocked && (actions != null || running && steerEnabled), onClick = { onSteer(run) }, size = 44.dp)
                         } else if (showSendNow) {
@@ -1390,6 +1743,7 @@ private fun QueueDock(
                                     enabled = !blocked,
                                     onClick = { menuOpen = false; onEdit(run) },
                                 )
+                                if (showCancel && (showEdit || menuSend || menuSteer && onSteer != null)) RiffetMenuSeparator()
                                 if (showCancel) RiffetMenuItem(
                                     text = stringResource(Res.string.composer_remove_queued),
                                     icon = RiffetIcons.Trash,
@@ -1403,7 +1757,7 @@ private fun QueueDock(
                 }
             }
         }
-        if (unconfirmed) {
+        if (unconfirmed && control?.blockage == null) {
             Text(
                 text = stringResource(Res.string.composer_queue_unconfirmed),
                 style = typography.caption,
@@ -1444,3 +1798,12 @@ private fun IconAction(
         )
     }
 }
+
+/** A one-shot request to focus the composer a tab shows; the composer under it takes it and clears it. */
+@androidx.compose.runtime.Stable
+internal class ComposerFocusRequest {
+    var pending by androidx.compose.runtime.mutableStateOf(false)
+}
+
+/** Flips with the tab's member switches: only the composer reading it recomposes. */
+internal val LocalComposerFocusRequest = androidx.compose.runtime.compositionLocalOf<ComposerFocusRequest?> { null }

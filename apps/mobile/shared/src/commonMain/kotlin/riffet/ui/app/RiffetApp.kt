@@ -1,346 +1,98 @@
 package riffet.ui.app
 
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
-import kotlinx.coroutines.delay
+import riffet.ui.page.LocalPageBackDispatcher
+import riffet.ui.page.LocalPageCoversBars
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.LocalWorkbenchInsets
+import riffet.ui.page.PageHost
+import riffet.ui.page.RiffetSnackbar
+import riffet.ui.page.StyleSnackbar
+import riffet.ui.page.coverSystemBars
 
-import riffet.ui.design.riffetMaterialSource
-
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.VerticalDivider
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
-import riffet_mobile.shared.generated.resources.*
-import riffet.cache.ThemeLibraryCache
-import riffet.cache.createLocalFiles
-import riffet.contracts.NativeBackendId
-import riffet.contracts.Project
-import riffet.contracts.Session
 import riffet.shared.AppPreferences
 import riffet.shared.DisplaySettings
-import riffet.shared.rememberAssistant
-import riffet.shared.reportAssistantTimeZone
-import riffet.ui.assistant.AssistantEntries
-import riffet.ui.assistant.AssistantSetup
-import riffet.ui.assistant.AssistantSheet
-import riffet.ui.assistant.AssistantSheets
-import riffet.shared.assistantMain
-import riffet.shared.assistantProject
-import riffet.ui.home.AssistantHome
-import riffet.contracts.AgentIds
-import riffet.contracts.AgentMember
-import riffet.shared.archiveTeamMember
-import riffet.shared.waitingCounts
-import riffet.shared.deleteTeamMember
-import riffet.shared.deliveryMember
-import riffet.shared.deliveryWorktree
-import riffet.shared.CallDelivery
-import riffet.shared.memberAvatarUrl
-import riffet.shared.memberMain
-import riffet.shared.memberOf
-import riffet.shared.rememberMemberTarget
-import riffet.shared.setTeamMemberPinned
-import riffet.ui.team.LocalMemberAvatarUrl
-import riffet.ui.team.MemberEditPage
-import riffet.ui.team.MemberPage
-import riffet.ui.team.MemberPaneEntries
-import riffet.ui.team.MemberPaneStandalone
-import riffet.ui.team.TeamTab
-import riffet.ui.timeline.LocalDeliveryMember
-import riffet.ui.timeline.LocalDeliveryWorktree
-import riffet.ui.settings.ExtensionsPage
-import riffet_mobile.shared.generated.resources.assistant_abilities
 import riffet.shared.LocalNativeFeatures
 import riffet.shared.NativeFeatures
+import riffet.shared.NotificationAccess
 import riffet.shared.PreferenceKeys
-import riffet.shared.SessionUpdate
-import riffet.shared.ThemeId
-import riffet.shared.ThemeMode
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetConnection
+import riffet.shared.ThemeId
+import riffet.shared.ThemeMode
+import riffet.shared.assistantProject
 import riffet.shared.createAppPreferences
 import riffet.shared.isAssistant
+import riffet.shared.rememberNotificationAccess
+import riffet.shared.serverOrigin
+import riffet.ui.composer.ComposerDrafts
+import riffet.ui.composer.LocalComposerDrafts
+import riffet.ui.composer.LocalCreationScope
+import riffet.ui.design.riffetMaterialSource
 import riffet.ui.downloads.DownloadFeedback
 import riffet.ui.downloads.DownloadsScreen
 import riffet.ui.files.FilesPanel
 import riffet.ui.focus.FocusCoordinator
 import riffet.ui.focus.LocalFocusCoordinator
 import riffet.ui.focus.keyboardPadding
-import riffet.ui.git.GitPanel
-import riffet.ui.home.HOME_DRAFT_ID
-import riffet.ui.home.ProjectHome
-import riffet.ui.home.rememberHomeConfigs
-import riffet.ui.pairing.PairingScreen
-import riffet.ui.session.RenameSessionDialog
 import riffet.ui.gesture.horizontalSwipeArbiter
-import riffet.ui.gesture.swipeSurface
-import riffet.ui.session.SessionDetailController
-import riffet.ui.timeline.prepareTranscriptMarkdown
-import riffet.ui.timeline.TimelinePresenter
-import riffet.ui.session.SessionDeletionDialog
-import riffet.ui.session.SessionDetailsPane
-import riffet.ui.session.rememberSessionDeletion
-import riffet.ui.session.SessionScreen
+import riffet.ui.git.GitPanel
 import riffet.ui.interaction.InteractionDrafts
 import riffet.ui.interaction.LocalInteractionDrafts
 import riffet.ui.interaction.LocalTerminalOpen
-import riffet.ui.session.SubagentScreen
-import riffet.ui.session.SubagentTarget
-import riffet.ui.sessionlist.ExternalSessionPickerSheet
-import riffet.ui.sessionlist.SessionAction
-import riffet.ui.sessionlist.SessionList
-import riffet.ui.sessionlist.visibleGroups
-import riffet.ui.settings.OwnerController
-import riffet.ui.settings.SettingsScreen
-import riffet.ui.settings.AgentRecoverySettings
-import riffet.ui.settings.LocalSettingsScreen
 import riffet.ui.onboarding.LocalSetupActions
 import riffet.ui.onboarding.OnboardingFlow
 import riffet.ui.onboarding.OnboardingPage
 import riffet.ui.onboarding.SetupActions
-import riffet.shared.NotificationAccess
-import riffet.shared.rememberNotificationAccess
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.mutableIntStateOf
-import riffet.ui.composer.ComposerDrafts
-import riffet.ui.composer.LocalComposerDrafts
-import riffet.ui.stats.StatsScreen
+import riffet.ui.pairing.PairingScreen
+import riffet.ui.platform.RiffetImageAuth
+import riffet.ui.session.SubagentScreen
+import riffet.ui.settings.AgentRecoverySettings
+import riffet.ui.settings.ExtensionsPage
+import riffet.ui.settings.LocalSettingsScreen
+import riffet.ui.settings.OwnerController
+import riffet.ui.settings.SettingsScreen
 import riffet.ui.state.SessionStore
-import riffet.ui.state.SessionMarks
-import androidx.compose.ui.graphics.toArgb
+import riffet.ui.stats.StatsScreen
+import riffet.ui.terminal.TerminalScreen
 import riffet.ui.theme.LocalRiffetColors
-import riffet.ui.theme.ThemeEntry
 import riffet.ui.theme.RiffetTheme
-import riffet.ui.theme.WorkbenchAppearance
 import riffet.ui.theme.applyWorkbenchAppearance
 import riffet.ui.theme.themeCatalog
-import riffet.ui.timeline.TimelineFocusTarget
-import riffet.ui.timeline.RiffetImageAuth
 import riffet.ui.timeline.ImageViewerHost
-import riffet.ui.timeline.platformNowMillis
-import riffet.ui.terminal.TerminalScreen
-import riffet.shared.themes
-import riffet.shared.serverOrigin
-
-/** The workbench plus the actual history of pages opened over it. */
-@Stable
-class RiffetNavigation {
-    internal val pages = PageStack<RiffetPage>(RiffetPage.Workbench)
-    internal val backDispatcher = PageBackDispatcher()
-    var session: Session? by mutableStateOf(null)
-        private set
-    /** 新建任务's project; null lets it pick the last-used one. */
-    var projectId: String? by mutableStateOf(null)
-        internal set
-    /** The drawer's project scope over 任务 (a sidebar group id); null is every project. */
-    var scope: String? by mutableStateOf(null)
-        internal set
-    /** The bottom bar's destination under any open session; restored from the device on first composition. */
-    var tab: HomeTab by mutableStateOf(HomeTab.TASKS)
-        internal set
-    internal var tabRestored = false
-    var drawerOpen: Boolean by mutableStateOf(false)
-        internal set
-    /** The drawer's owner header asked for the 设置 tab's owner page; the tab clears it once pushed. */
-    internal var ownerPageRequested: Boolean by mutableStateOf(false)
-    var detailsOpen: Boolean by mutableStateOf(false)
-        internal set
-
-    var statsOpen: Boolean
-        get() = pages.contains { it == RiffetPage.Stats }
-        internal set(value) = setPage(RiffetPage.Stats, value)
-    var downloadsOpen: Boolean
-        get() = pages.contains { it == RiffetPage.Downloads }
-        internal set(value) = setPage(RiffetPage.Downloads, value)
-    /** The assistant's 能力: the extensions page scoped to it. */
-    var abilitiesOpen: Boolean
-        get() = pages.contains { it == RiffetPage.Abilities }
-        internal set(value) = setPage(RiffetPage.Abilities, value)
-    /** The project the 能力 page is scoped to; null is the assistant's. */
-    internal var abilitiesProject: String? by mutableStateOf(null)
-    /** The 团队 tab's page over the tabs: one member's own page, or the new-member form. */
-    internal var teamPage: TeamPage? by mutableStateOf(null)
-    var pairingRequested: Boolean
-        get() = pages.contains { it == RiffetPage.Pairing }
-        internal set(value) = setPage(RiffetPage.Pairing, value)
-    internal var panel: ProjectPanel?
-        get() = pages.entries.mapNotNull { (it.route as? RiffetPage.Panel)?.panel }.lastOrNull()
-        set(value) {
-            if (value == null) pages.removeFrom { it is RiffetPage.Panel }
-            else if (pages.current !is RiffetPage.Panel || panel != value) {
-                pages.push(RiffetPage.Panel(value, fileTarget))
-            }
-        }
-    internal var subagent: SubagentTarget?
-        get() = pages.entries.mapNotNull { (it.route as? RiffetPage.Subagent)?.target }.lastOrNull()
-        set(value) {
-            if (value == null) pages.removeFrom { it is RiffetPage.Subagent }
-            else if ((pages.current as? RiffetPage.Subagent)?.target != value) pages.push(RiffetPage.Subagent(value))
-        }
-    internal var terminal: TerminalTarget?
-        get() = pages.entries.mapNotNull { (it.route as? RiffetPage.Terminal)?.target }.lastOrNull()
-        set(value) {
-            if (value == null) pages.removeFrom { it is RiffetPage.Terminal }
-            else if ((pages.current as? RiffetPage.Terminal)?.target != value) pages.push(RiffetPage.Terminal(value))
-        }
-    internal var pairingAddress: String? by mutableStateOf(null)
-    /** The pairing page opens on the scanner. */
-    internal var pairingScan: Boolean by mutableStateOf(false)
-    internal val connectionOperation = mutableStateOf<String?>(null)
-
-    fun resetForServer(skipRestore: Boolean = false) {
-        close()
-        teamPage = null
-        pages.reset()
-        ownerPageRequested = false
-        projectId = null
-        scope = null
-        fileTarget = null
-        pairingAddress = null
-        pairingScan = false
-        restored = skipRestore
-        requested = null
-        startRequest = null
-        focus = null
-    }
-
-    internal var fileTarget: FileTarget? by mutableStateOf(null)
-    internal var restored = false
-    internal var requested: SessionRequest? by mutableStateOf(null)
-
-    /** A one-shot entry into 新建任务 with text in the composer (`riffet://new?prompt=`). */
-    internal var startRequest: StartRequest? by mutableStateOf(null)
-    internal var focus: TimelineFocus? by mutableStateOf(null)
-    var backSwipe: BackSwipe? by mutableStateOf(null)
-        private set
-    private var fallbackBack: (() -> Unit)? = null
-
-    val canGoBack: Boolean get() = backDispatcher.canGoBack || pages.canPop || detailsOpen || drawerOpen || session != null || teamPage != null
-
-    /** Opens the pairing page, with [address] filled in or straight on the scanner. */
-    internal fun requestPairing(address: String? = null, scan: Boolean = false) {
-        pairingAddress = address
-        pairingScan = scan
-        pairingRequested = true
-    }
-
-    fun request(sessionId: String, sequence: Long? = null) { requested = SessionRequest(sessionId, sequence) }
-
-    /** Opens 新建任务 with [text] in the composer. */
-    fun requestStart(text: String?) {
-        startRequest = StartRequest(text)
-    }
-
-    /** Opens the 新会话 tab on 新建任务 in [projectId], or the last-used project. */
-    fun openStart(projectId: String? = null) {
-        close()
-        tab = HomeTab.NEW_SESSION
-        if (projectId != null) this.projectId = projectId
-    }
-
-    fun open(target: Session) {
-        cancelBackGesture()
-        pages.popToRoot()
-        drawerOpen = false
-        detailsOpen = false
-        projectId = target.projectId
-        session = target
-    }
-
-    /** Leaves the UI visit; the selected session's stream remains open in the store. */
-    fun close() {
-        cancelBackGesture()
-        pages.popToRoot()
-        drawerOpen = false
-        detailsOpen = false
-        session = null
-    }
-
-    private fun setPage(page: RiffetPage, open: Boolean) {
-        if (open && !pages.contains { it == page }) pages.push(page)
-        if (!open) pages.removeFrom { it == page }
-    }
-
-    fun beginBackGesture() {
-        fallbackBack = null
-        if (!backDispatcher.canGoBack) {
-            val visit = pages.entries.last().id
-            val sessionId = session?.id
-            val drawers = drawerOpen to detailsOpen
-            fallbackBack = {
-                if (!backDispatcher.canGoBack && pages.entries.last().id == visit && session?.id == sessionId && drawers == (drawerOpen to detailsOpen)) {
-                    if (!backFromOverlay()) close()
-                }
-            }
-        }
-        backDispatcher.begin()
-    }
-    fun updateBackGesture(progress: Float, fromLeft: Boolean) {
-        backSwipe = BackSwipe(progress, fromLeft)
-        backDispatcher.progress(progress, fromLeft)
-    }
-    /** Covered drawers and other transient layers cannot preview another target's gesture. */
-    internal fun backSwipeFor(target: PageBackTarget): BackSwipe? =
-        backSwipe?.takeIf { backDispatcher.isGestureTarget(target) }
-    fun cancelBackGesture() { backDispatcher.cancel(); fallbackBack = null; backSwipe = null }
-    fun finishBackGesture() {
-        backDispatcher.finish()
-        val fallback = fallbackBack
-        fallbackBack = null
-        fallback?.invoke()
-        backSwipe = null
-    }
-    fun backFromOverlay(): Boolean = when {
-        pages.canPop -> pages.pop()
-        detailsOpen -> { detailsOpen = false; true }
-        drawerOpen -> { drawerOpen = false; true }
-        else -> false
-    }
-}
+import riffet_mobile.shared.generated.resources.*
+import riffet_mobile.shared.generated.resources.assistant_abilities
 
 /**
  * The root composable.
@@ -354,16 +106,15 @@ class RiffetNavigation {
  */
 @Composable
 fun RiffetApp(
-    store: SessionStore?,
+    installed: InstalledWorkbench?,
+    load: TempoLoad,
     connection: RiffetConnection,
+    connectionScope: CoroutineScope,
     onPaired: (RiffetApi) -> Unit,
     navigation: RiffetNavigation,
     modifier: Modifier = Modifier,
-    writeScope: CoroutineScope? = null,
     onDisconnected: () -> Unit = {},
     drafts: ComposerDrafts? = null,
-    /** Saved replies (收藏); the Android host makes one, other hosts may leave it null. */
-    marks: SessionMarks? = null,
     /** Asks the system for notifications and calls back once it answered; null where there is nothing to ask. */
     requestNotifications: ((() -> Unit) -> Unit)? = null,
     /** Whether any server was ever paired on this device, read before the first frame; true keeps the first-launch onboarding away. */
@@ -373,19 +124,20 @@ fun RiffetApp(
     val preferences = remember { createAppPreferences() }
     var themeMode by remember { mutableStateOf(preferences.themeMode()) }
     // The palette is its own preference, not a fourth `ThemeMode`: "follow the system" picks the mode
-    // only, so a reader on a Solarized phone still gets Solarized after dark.
+    // only, so the chosen palette still applies after dark.
     //
     // The stored value is a plain string, not a [ThemeId]: the picker also lists themes from the
     // server's shared library, which this build cannot enumerate. An id that does not resolve paints
     // the default and is left in storage until a *successful* fetch proves it is gone.
     var themeId by remember { mutableStateOf(ThemeId.stored(preferences.string(PreferenceKeys.THEME_ID))) }
-    val api = connection.apiOrNull()
-    DisposableEffect(connection) {
-        val uninstall = RiffetImageAuth.install { connection.apiOrNull() }
+    val store = installed?.store
+    val api = installed?.api
+    DisposableEffect(api) {
+        val uninstall = RiffetImageAuth.install { api }
         onDispose { uninstall() }
     }
-    val iconPacks = riffet.ui.icons.rememberIconPacks(api, preferences)
-    val appearanceResources = riffet.ui.theme.rememberAppearanceResources(api)
+    val iconPacks = riffet.ui.icons.rememberIconPacks(api, preferences, installed?.tempo)
+    val appearanceResources = rememberAppearanceResources(api, installed?.tempo)
     val origin = api?.baseUrl?.let(::serverOrigin)
     val serverPreferences = remember(preferences, origin) { serverPreferences(preferences, origin) }
     val composerDraftsRoot = drafts ?: remember(preferences) { ComposerDrafts(preferences) }
@@ -411,13 +163,15 @@ fun RiffetApp(
         // An existing pairing (an upgrade) never sees it.
         if ((store != null || hasSavedPairing) && preferences.string(ONBOARDING_KEY) == null) preferences.setString(ONBOARDING_KEY, "1")
     }
+    // Pairing can finish after the initiating Activity has gone. Advance the current onboarding.
+    LaunchedEffect(store) {
+        if (store != null && onboardingStage == OnboardingPage.CONNECT.ordinal) {
+            if (onboardingNotify) onboardingStage = OnboardingPage.NOTIFY.ordinal else finishOnboarding()
+        }
+    }
     val paired: (RiffetApi) -> Unit = { next ->
         navigation.resetForServer()
         navigation.restored = true
-        // A pairing that succeeds on the connect page moves straight on, without drawing it again.
-        if (onboardingStage == OnboardingPage.CONNECT.ordinal) {
-            if (onboardingNotify) onboardingStage = OnboardingPage.NOTIFY.ordinal else finishOnboarding()
-        }
         onPaired(next)
     }
     val setupActions = remember(connection, navigation) {
@@ -430,11 +184,7 @@ fun RiffetApp(
             showSetup = { navigation.tab = HomeTab.NEW_SESSION },
         )
     }
-    // The library cache is per server: the same id can mean a different palette on another host.
-    // Read synchronously so a stored custom theme is painted in the first frame.
-    val themeCache = remember(api?.baseUrl) { api?.baseUrl?.let { ThemeLibraryCache(createLocalFiles(), it) } }
-    var themeLibrary by remember(themeCache) { mutableStateOf(themeCache?.load()) }
-    val themes = remember(themeLibrary) { themeCatalog(themeLibrary) }
+    val themes = installed?.themes?.entries ?: themeCatalog(null)
     val currentTheme = themes.firstOrNull { it.id == themeId } ?: themes.first()
     // One writer, held here rather than in the settings screen, so the persisted value and the
     // painted theme can never disagree.
@@ -471,27 +221,13 @@ fun RiffetApp(
             if (darkTheme && DisplaySettings.shared.amoled) androidx.compose.ui.graphics.Color.Black.toArgb() else colors.bg.toArgb())
     }
 
-    // The selection can change while this fetch is in flight; read it at completion rather than
-    // capturing the value the effect started with.
-    val latestThemeId by rememberUpdatedState(themeId)
-    LaunchedEffect(api, themeCache) {
-        val api = api ?: return@LaunchedEffect
-        val cache = themeCache ?: return@LaunchedEffect
-        val library = try {
-            api.themes()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            // An unreachable server is not evidence of a deletion: keep the cache and the choice.
-            return@LaunchedEffect
-        }
-        if (library.version != 1) return@LaunchedEffect
-        themeLibrary = library
-        if (latestThemeId.startsWith("custom-") && themeCatalog(library).none { it.id == latestThemeId }) {
+    // Only a successful server response proves a stored custom palette was deleted.
+    val synced = installed?.themes?.synced == true
+    LaunchedEffect(installed, synced) {
+        if (synced && themeId.startsWith("custom-") && themes.none { it.id == themeId }) {
             themeId = ThemeId.DEFAULT.id
-            preferences.setString(PreferenceKeys.THEME_ID, ThemeId.DEFAULT.id)
+            preferences.setString(PreferenceKeys.THEME_ID, themeId)
         }
-        withContext(Dispatchers.Default) { runCatching { cache.save(library) } }
     }
 
     val display = DisplaySettings.shared
@@ -509,29 +245,37 @@ fun RiffetApp(
         val snackbarScope = rememberCoroutineScope()
         val snackbar = remember(store, snackbarScope) { RiffetSnackbar(snackbarScope) }
         DisposableEffect(snackbar) { onDispose { snackbar.clear() } }
+        val hub = installed?.plugins
         key(store) {
+          CompositionLocalProvider(riffet.ui.agents.LocalPluginHub provides hub) {
+            val roster = riffet.ui.agents.rememberAgentRosterState(
+                gate = { installed?.tempo?.awaitContent(); installed?.tempo?.work?.checkpoint() },
+            ).roster
             CompositionLocalProvider(
+                riffet.ui.platform.LocalImageScope provides installed?.imageScope,
+                riffet.ui.agents.LocalAgentRoster provides roster,
                 riffet.ui.icons.LocalIconVectors provides iconPacks.vectors,
                 riffet.ui.theme.LocalAppearanceResources provides appearanceResources,
                 LocalComposerDrafts provides composerDrafts,
+                LocalCreationScope provides installed?.scope,
                 LocalRiffetSnackbar provides snackbar,
                 LocalNativeFeatures provides NativeFeatures.shared,
                 LocalSetupActions provides setupActions,
                 LocalFocusCoordinator provides focusCoordinator,
                 LocalInteractionDrafts provides interactionDrafts,
                 LocalPageBackDispatcher provides navigation.backDispatcher,
+                riffet.ui.theme.LocalWarmupAllowed provides remember(load) { { load.canWarm } },
+                riffet.ui.theme.LocalTabSwitching provides remember(load) { { load.tabSwitching } },
                 // 文字大小 rides on the system's own font scale, so every `sp` in the app follows it.
                 LocalDensity provides Density(density.density, density.fontScale * display.textSize.scale),
             ) {
                 val colors = LocalRiffetColors.current
                 // Outlives the row or sheet that started a write, so leaving it mid-request cannot cancel it.
-                // A host's [writeScope] also outlives the Activity, which a rotation recreates.
-                val composedScope = rememberCoroutineScope()
-                val scope = writeScope ?: composedScope
+                // A paired write survives Activity recreation and ends with the installed store.
+                val scope = installed?.scope ?: connectionScope
                 // One per server, shared by the drawer's header and the settings pages.
                 val owner = remember(api, scope) { api?.let { OwnerController(it, scope) } }
-                val hostResumed = riffet.ui.theme.rememberVisualHostResumed()
-                LaunchedEffect(owner, hostResumed) { if (hostResumed) owner?.refresh() }
+                RefreshOwnerOnResume(owner, installed?.tempo)
 
                 ImageViewerHost(owner = navigation.session?.id to navigation.pages.entries.last()) {
                 Scaffold(
@@ -548,6 +292,7 @@ fun RiffetApp(
                     // page, not here: the tabs let the keyboard cover their bottom bar (`HomeShell`).
                     // The window's one horizontal swipe arbiter: pages, tabs, drawers and scrollers enlist under it.
                     Box(modifier = Modifier.fillMaxSize().horizontalSwipeArbiter().padding(insets).consumeWindowInsets(insets)) {
+                      CompositionLocalProvider(LocalPageCoversBars provides true, LocalWorkbenchInsets provides insets) {
                         // Keep a stable backdrop under the system bars while page alpha layers clip
                         // their overflow during transitions. This source is a sibling of all surfaces.
                         Box(Modifier.matchParentSize().coverSystemBars().riffetMaterialSource(key = origin)) {
@@ -555,7 +300,7 @@ fun RiffetApp(
                         }
                         if (onboardingStage >= 0) Box(Modifier.fillMaxSize().keyboardPadding()) {
                             if (navigation.pairingRequested) {
-                                PairingScreen(connection = connection, onPaired = paired, initialAddress = navigation.pairingAddress.orEmpty(), startWithScan = navigation.pairingScan, operationScope = scope, connectionOperation = navigation.connectionOperation, onCancel = { navigation.pairingRequested = false })
+                                PairingScreen(connection = connection, onPaired = paired, initialAddress = navigation.pairingAddress.orEmpty(), startWithScan = navigation.pairingScan, operationScope = connectionScope, connectionOperation = navigation.connectionOperation, onCancel = { navigation.pairingRequested = false })
                             } else OnboardingFlow(
                                 page = OnboardingPage.entries[onboardingStage],
                                 pages = if (onboardingNotify) OnboardingPage.entries else OnboardingPage.entries.filter { it != OnboardingPage.NOTIFY },
@@ -564,7 +309,7 @@ fun RiffetApp(
                                 actions = setupActions,
                                 requestNotifications = requestNotifications,
                             )
-                        } else if (store == null) {
+                        } else if (installed == null || store == null) {
                             PageHost(stack = navigation.pages) { page, back ->
                                 Box(Modifier.fillMaxSize().then(if (page == RiffetPage.Workbench) Modifier else Modifier.keyboardPadding())) {
                                     when (page) {
@@ -583,7 +328,7 @@ fun RiffetApp(
                                                     onPaired = paired,
                                                     onRepair = { address -> navigation.requestPairing(address) },
                                                     onDisconnected = disconnected,
-                                                    operationScope = scope,
+                                                    operationScope = connectionScope,
                                                     connectionOperation = navigation.connectionOperation,
                                                 )
                                             },
@@ -594,7 +339,7 @@ fun RiffetApp(
                                             initialAddress = navigation.pairingAddress.orEmpty(),
                                             startWithScan = navigation.pairingScan,
                                             onCancel = back,
-                                            operationScope = scope,
+                                            operationScope = connectionScope,
                                             connectionOperation = navigation.connectionOperation,
                                         )
                                         RiffetPage.Downloads -> DownloadsScreen(api = null, projectName = { null }, onBack = back)
@@ -614,12 +359,10 @@ fun RiffetApp(
                                 Box(Modifier.fillMaxSize().then(if (page == RiffetPage.Workbench) Modifier else Modifier.keyboardPadding())) {
                                 when (page) {
                                     RiffetPage.Workbench -> Workbench(
-                                        store = store, api = api, navigation = navigation,
-                                        preferences = serverPreferences, scope = scope,
-                                        marks = marks,
+                                        installed = installed, navigation = navigation, load = load,
+                                        preferences = serverPreferences, connectionScope = connectionScope,
                                         connection = connection,
                                         onPaired = paired,
-                                        owner = owner,
                                         settings = {
                                             if (api != null && owner != null) SettingsScreen(
                                                 api = api,
@@ -638,10 +381,13 @@ fun RiffetApp(
                                                 onPaired = paired,
                                                 onRepair = { address -> navigation.requestPairing(address) },
                                                 onDisconnected = disconnected,
-                                                operationScope = scope,
+                                                operationScope = connectionScope,
                                                 connectionOperation = navigation.connectionOperation,
+                                                cover = rememberSettingsCover(store, api),
                                                 onSettingsSaved = store::applySavedSettings,
                                                 onProfilesChanged = store::invalidateBackendCatalog,
+                                                onOpenSession = { id -> navigation.request(id) },
+                                                sessionTitle = { id -> store.list.value.sessions.firstOrNull { it.id == id }?.shownTitle },
                                             )
                                         },
                                     )
@@ -651,7 +397,7 @@ fun RiffetApp(
                                         initialAddress = navigation.pairingAddress.orEmpty(),
                                         onCancel = back,
                                         revoked = signedOut,
-                                        operationScope = scope,
+                                        operationScope = connectionScope,
                                         connectionOperation = navigation.connectionOperation,
                                     )
                                     RiffetPage.Stats -> if (api != null) StatsScreen(api = api, onBack = back)
@@ -660,7 +406,14 @@ fun RiffetApp(
                                         projectId = navigation.abilitiesProject ?: assistantProject(store.list.collectAsState().value.projects)?.id,
                                         title = stringResource(Res.string.assistant_abilities),
                                         onBack = back,
-                                        backend = NativeBackendId.CLAUDE,
+                                        agent = "claude",
+                                    )
+                                    RiffetPage.Extensions -> if (api != null) ExtensionsPage(
+                                        api = api,
+                                        // The project 设置's own 扩展管理 opens on.
+                                        projectId = navigation.projectId ?: store.list.collectAsState().value.projects.firstOrNull { !it.isAssistant }?.id,
+                                        title = stringResource(Res.string.settings_extra_section_extensions),
+                                        onBack = back,
                                     )
                                     RiffetPage.Downloads -> DownloadsScreen(
                                         api = api,
@@ -681,6 +434,7 @@ fun RiffetApp(
                                                     },
                                                 )
                                                 ProjectPanel.FILES -> FilesPanel(
+                                                    cache = installed.fileCache,
                                                     api = api,
                                                     projectId = open.projectId,
                                                     projectName = store.list.value.projects.firstOrNull { it.id == open.projectId }?.name ?: open.projectId,
@@ -700,7 +454,9 @@ fun RiffetApp(
                                         CompositionLocalProvider(LocalTerminalOpen provides openTerminal) {
                                             SubagentScreen(
                                                 store = store, target = page.target,
-                                                project = store.list.collectAsState().value.projects.firstOrNull { it.id == navigation.session?.projectId },
+                                                project = store.list.collectAsState().value.projects.firstOrNull {
+                                                    it.id == (navigation.session?.projectId ?: parent?.projectId)
+                                                },
                                                 onBack = back,
                                                 onReturnToSession = { navigation.subagent = null },
                                                 onOpenFile = { path, line ->
@@ -726,6 +482,7 @@ fun RiffetApp(
                                         onSettingsSaved = store::applySavedSettings,
                                         onProfilesChanged = store::invalidateBackendCatalog,
                                     )
+                                    is RiffetPage.PluginApproval -> riffet.ui.plugins.PluginApprovalPage(page.key, onBack = back, serverId = page.serverId)
                                 }
                                 }
                             }
@@ -741,786 +498,41 @@ fun RiffetApp(
                                 },
                             )
                         }
+                      }
                     }
                 }
                 }
             }
+          }
         }
     }
 }
 
-/**
- * The web's `Workbench` on a phone: the 新会话 / 任务 / 设置 tabs with the navigation drawer on the
- * left, and the open session over them with its details as the right drawer. From
- * [TwoPaneMinWidth] the 任务 list and the session sit side by side.
- */
 @Composable
-internal fun Workbench(
-    store: SessionStore,
-    api: RiffetApi?,
-    navigation: RiffetNavigation,
-    preferences: AppPreferences,
-    scope: CoroutineScope,
-    connection: RiffetConnection,
-    onPaired: (RiffetApi) -> Unit,
-    marks: SessionMarks? = null,
-    /** The owner's personal info on this server, for the drawer's header; null while unconnected. */
-    owner: OwnerController? = null,
-    /** The 设置 tab's content. */
-    settings: @Composable () -> Unit,
-) {
-    // Navigation waits for a Compose frame; the host's write scope only carries Dispatchers.Main.
-    val navigationScope = rememberCoroutineScope()
-    val list by store.list.collectAsState()
-    val session = navigation.session
-    val drafts = LocalComposerDrafts.current
-    val snackbar = LocalRiffetSnackbar.current
-
-    // A launch opens the tab chosen in 设置 (新会话 until then); the tab picked since stays for the run.
-    if (!navigation.tabRestored) {
-        navigation.tabRestored = true
-        navigation.tab = homeTab(DisplaySettings.shared.launchTab)
-    }
-
-    LaunchedEffect(store) { store.refresh() }
-
-    // Reopen where the reader left off (the web's persisted `KEYS.session`), once the list is in.
-    LaunchedEffect(list.loaded) {
-        if (!list.loaded || navigation.restored) return@LaunchedEffect
-        navigation.restored = true
-        if (navigation.session != null) return@LaunchedEffect
-        // The last conversation belongs to 任务; a launch on another tab stays there.
-        if (navigation.tab != HomeTab.TASKS) return@LaunchedEffect
-        val last = preferences.string(PreferenceKeys.SESSION)?.let { id -> list.sessions.firstOrNull { it.id == id } }
-        if (last != null) {
-            store.select(last)
-            navigation.open(last)
-        }
-    }
-    LaunchedEffect(session?.id) {
-        if (navigation.restored) preferences.setString(PreferenceKeys.SESSION, session?.id)
-    }
-
-    // A server with team members (docs/TEAM.md) shows 团队 as a list of them; without any, the tab is the one assistant.
-    val team = list.teamMembers
-    val teamPage = navigation.teamPage
-    val pageMember = (teamPage as? TeamPage.Member)?.let { page -> team?.firstOrNull { it.id == page.id } }
-    val sessionMember = remember(session?.id, session?.agentMemberId, list.projects, team) {
-        if (session != null && team != null) memberOf(session, list.projects, team) else null
-    }
-    // The member the panel on the right speaks for: the open conversation's, else the open page's.
-    val detailsMember = if (session != null) sessionMember else pageMember
-    val legacyAssistant = rememberUpdatedState(team == null)
-    LaunchedEffect(teamPage, pageMember, list.loaded) {
-        if (teamPage is TeamPage.Member && pageMember == null && list.loaded) navigation.teamPage = null
-    }
-
-    // The assistant's one long conversation, shown by its tab once it exists (docs/ASSISTANT.md §3).
-    val assistantSetup = remember(api, scope, detailsMember?.id) { AssistantSetup(api, scope, detailsMember?.id) }
-    val assistantProject = remember(list.projects) { assistantProject(list.projects) }
-    var assistantStarted by remember { mutableStateOf<Session?>(null) }
-    val assistantMain = remember(assistantProject, list.sessions, assistantStarted) {
-        // A conversation just made shows before the project's own `mainSessionId` arrives.
-        assistantMain(assistantProject, list.sessions)
-            ?: assistantStarted?.let { made -> list.sessions.firstOrNull { it.id == made.id } ?: made }
-                ?.takeIf { assistantProject != null && it.projectId == assistantProject.id && it.archivedAt == null }
-    }
-    // Derived reads of the tab here and below: a swipe between tabs recomposes this workbench only
-    // when one of these answers changes, not on every tab.
-    val onAssistantPage by remember(navigation) { derivedStateOf { legacyAssistant.value && navigation.tab == HomeTab.ASSISTANT && navigation.session == null } }
-    // What the session info and the composer's pickers act on: the visit, or the assistant's page.
-    val active = session ?: assistantMain.takeIf { onAssistantPage }
-    var assistantSheet by remember { mutableStateOf<AssistantSheet?>(null) }
-    // Packs are added in 设置: read again each time the assistant's page comes back.
-    LaunchedEffect(onAssistantPage) { if (onAssistantPage) assistantSetup.loadPacks() }
-    val assistantEntries = remember(assistantSetup) {
-        AssistantEntries(assistantSetup, onSheet = { assistantSheet = it }, onAbilities = {
-            navigation.detailsOpen = false
-            navigation.abilitiesProject = null
-            navigation.abilitiesOpen = true
-        })
-    }
-
-    val openSession: (Session) -> Unit = { target ->
-        navigation.open(target)
-        navigationScope.launch {
-            // Let the destination's first frame start before resetting the previous transcript.
-            androidx.compose.runtime.withFrameNanos { }
-            if (navigation.session?.id == target.id) store.select(target)
-        }
-    }
-
-    // The member panel's rows: what they open, and the member's own writes.
-    val memberEntries = detailsMember?.let { member ->
-        MemberPaneEntries(
-            member = member,
-            setup = assistantSetup,
-            onSheet = { assistantSheet = it },
-            onAbilities = {
-                navigation.detailsOpen = false
-                navigation.abilitiesProject = member.projectId
-                navigation.abilitiesOpen = true
-            },
-            currentSessionId = session?.id,
-            onOpenSession = { target ->
-                navigation.detailsOpen = false
-                if (target.id != session?.id) openSession(target)
-            },
-            onPin = { pinned ->
-                scope.launch {
-                    try {
-                        api?.setTeamMemberPinned(member.id, pinned)?.let(store::applyTeamMember)
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (failure: Throwable) {
-                        store.reportListError(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.app_operation_failed))
-                    }
-                }
-            },
-            onArchive = {
-                scope.launch {
-                    try {
-                        api?.archiveTeamMember(member.id)?.let(store::applyTeamMember)
-                        navigation.detailsOpen = false
-                        navigation.teamPage = null
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (failure: Throwable) {
-                        store.reportListError(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.app_operation_failed))
-                    }
-                }
-            },
-            onDelete = {
-                scope.launch {
-                    try {
-                        api?.deleteTeamMember(member.id)
-                        store.removeTeamMember(member.id)
-                        navigation.close()
-                        navigation.teamPage = null
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (failure: Throwable) {
-                        store.reportListError(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.app_operation_failed))
-                    }
-                }
-            },
-        )
-    }
-    // 团队's rows: a continuous member with a main conversation opens it, any other member opens its own page.
-    val openMember: (AgentMember) -> Unit = { member ->
-        val main = memberMain(member, list.projects, list.sessions)
-        if (main != null) openSession(main) else navigation.teamPage = TeamPage.Member(member.id)
-    }
-
-    val requested = navigation.requested
-    LaunchedEffect(requested, list.sessions) {
-        val request = requested ?: return@LaunchedEffect
-        val target = list.sessions.firstOrNull { it.id == request.sessionId } ?: return@LaunchedEffect
-        navigation.requested = null
-        // The assistant's conversation is its tab, not a page over the others.
-        if (team == null && target.id == assistantMain?.id) {
-            navigation.restored = true
-            navigation.statsOpen = false
-            navigation.downloadsOpen = false
-            navigation.pairingRequested = false
-            navigation.close()
-            navigation.tab = HomeTab.ASSISTANT
-            navigation.focus = request.sequence?.let { TimelineFocus(target.id, it, platformNowMillis()) }
-            return@LaunchedEffect
-        }
-        // An explicit request wins over reopening the last session; back from it lands on 任务.
-        navigation.restored = true
-        navigation.statsOpen = false
-        navigation.downloadsOpen = false
-        navigation.pairingRequested = false
-        navigation.tab = if (team != null && memberOf(target, list.projects, team) != null) HomeTab.ASSISTANT else HomeTab.TASKS
-        openSession(target)
-        navigation.focus = request.sequence?.let { TimelineFocus(target.id, it, platformNowMillis()) }
-    }
-    // A focus belongs to one visit; coming back to the session later starts at the tail again.
-    LaunchedEffect(session?.id) {
-        if (navigation.focus?.sessionId != session?.id) navigation.focus = null
-    }
-
-    // A link with a prompt opens 新建任务 rather than reopening the last conversation.
-    LaunchedEffect(navigation.startRequest) {
-        val request = navigation.startRequest ?: return@LaunchedEffect
-        navigation.startRequest = null
-        navigation.restored = true
-        navigation.statsOpen = false
-        navigation.downloadsOpen = false
-        navigation.pairingRequested = false
-        navigation.openStart()
-        if (!request.text.isNullOrBlank()) {
-            drafts?.draftFor(HOME_DRAFT_ID)?.let { draft ->
-                draft.text.value = request.text
-                draft.references.value = emptyList()
-                drafts.save(HOME_DRAFT_ID, draft)
-            }
-        }
-    }
-
-    // A scope whose project left a confirmed server list falls back to every project; a missing
-    // project in the device copy or a failed read is not an authoritative removal.
-    LaunchedEffect(navigation.scope, list.loaded, list.loading, list.cachedAt, list.error, list.projects, list.sessions) {
-        val current = navigation.scope ?: return@LaunchedEffect
-        if (!list.loaded || list.loading || list.cachedAt != null || list.error != null) return@LaunchedEffect
-        if (visibleGroups(list.projects, list.sessions, "", false).none { it.project.id == current }) navigation.scope = null
-    }
-
-    // The session's catalog and its four writes, held here rather than in the screen below: the
-    // details pane on the right shows the same 模型 / 权限 and issues the same writes, and one
-    // controller is what keeps the two from fetching two catalogs and from disagreeing about
-    // whether a write is in flight.
-    val controller = remember(api, active?.id) {
-        val open = active
-        if (api == null || open == null) null
-        else SessionDetailController(api = api, scope = scope, sessionId = open.id, onSession = store::applySession)
-    }
-    LaunchedEffect(controller, active?.backendId, active?.backendProfileId, active?.projectId) {
-        val open = active ?: return@LaunchedEffect
-        controller?.load(open.backendId ?: NativeBackendId.CURSOR, open.backendProfileId, open.projectId)
-    }
-    // One delete confirmation for the list's menu and the details drawer. A conversation removed here
-    // or on another device closes its page (back to the list) and any confirmation for it.
-    val deletion = rememberSessionDeletion(store, scope)
-    LaunchedEffect(store, deletion, drafts) {
-        store.removedSessions.collect { ids ->
-            deletion.forget(ids)
-            for (id in ids) drafts?.forget(id)
-            if (navigation.session?.id in ids) navigation.close()
-        }
-    }
-    // The one rename dialog, opened from the details drawer.
-    var renaming by remember(session?.id) { mutableStateOf(false) }
-    // One transcript presenter per store, outliving the per-session screens: it projects off the
-    // main thread, and a reopened session draws its last presentation at once.
-    val presenter = remember(store) { TimelinePresenter(store, scope, prepare = ::prepareTranscriptMarkdown) }
-
-    val openMenu: () -> Unit = {
-        navigation.detailsOpen = false
-        navigation.drawerOpen = true
-    }
-    val drawerBackTarget = PageBackHandler(enabled = navigation.detailsOpen || navigation.drawerOpen) {
-        navigation.backFromOverlay()
-    }
-    // Back on 新会话 or 设置 returns to 任务 first, as Material's bottom navigation does. This sits
-    // at the page's own depth, so a settings section pushed over the tab still goes back first.
-    val tabBack = rememberUpdatedState { navigation.tab = HomeTab.TASKS }
-    val tabBackTarget = remember { TabBackTarget { tabBack.value() } }
-    val offTasks by remember(navigation) { derivedStateOf { navigation.tab != HomeTab.TASKS } }
-    RegisterPageBackTarget(tabBackTarget, enabled = offTasks)
-
-    val waiting = remember(list.sessions, list.projects, list.teamMembers != null) { waitingCounts(list.sessions, list.projects, list.teamMembers != null) }
-    // 新建任务's project, as the web's `lastTaskProject`.
-    val homeProject = rememberHomeProject(store, navigation, preferences)
-    val homeConfigs = rememberHomeConfigs(api, preferences)
-    // The terminal import picker: the project it opens in, or none for every project.
-    var importScope by remember { mutableStateOf<ImportScope?>(null) }
-    val sessionList: @Composable (Boolean) -> Unit = { showSelection ->
-        SessionList(
-            store = store,
-            preferences = preferences,
-            selectedSessionId = session?.id.takeIf { showSelection },
-            scope = navigation.scope,
-            onSelectSession = openSession,
-            onOpenHit = { hit -> navigation.request(hit.sessionId, hit.sequence) },
-            onNewSession = { project -> navigation.openStart(project.id) },
-            onScope = { project ->
-                navigation.scope = project?.id
-                // A scoped list also points 新会话 at that project.
-                if (project != null && project.system != "task-workspace") navigation.projectId = project.id
-            },
-            onOpenMenu = openMenu,
-            onSessionAction = { action ->
-                scope.launch {
-                    try {
-                        when (action) {
-                            is SessionAction.Pin -> store.updateSession(action.session.id, SessionUpdate(pinned = action.pinned))
-                            is SessionAction.Rename -> store.updateSession(action.session.id, SessionUpdate(title = action.title))
-                            is SessionAction.Archive -> store.updateSession(action.session.id, SessionUpdate(archived = action.archived))
-                            is SessionAction.Delete -> deletion.request(action.session)
-                        }
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (failure: Throwable) {
-                        store.reportListError(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.app_operation_failed))
-                    }
-                }
-            },
-            deletingId = deletion.preparing,
-        )
-    }
-
-    // One screen per session: switching starts a fresh transcript, folds and draft rather than
-    // carrying the last session's over. [paned] drops the slide: beside the list it is not a page.
-    val sessionPane: @Composable (Session, Boolean, PageBackState?) -> Unit = { open, paned, sessionPage ->
-        key(open.id) {
-            SwipeBackPage(
-                canGoBack = !navigation.detailsOpen,
-                onBack = navigation::close,
-                mode = if (paned) PageSwipeMode.NONE else PageSwipeMode.FULL,
-                state = sessionPage ?: rememberPageBackState(animateEntrance = !paned),
-                // A leftward swipe in a session opens its details drawer.
-                passLeftward = true,
-            ) { back ->
-                SessionScreen(
-                    store = store,
-                    session = open,
-                    writeScope = scope,
-                    onBack = back,
-                    project = list.projects.firstOrNull { it.id == open.projectId },
-                    api = api,
-                    controller = controller,
-                    context = store.context.collectAsState().value,
-                    onOpenDetails = { navigation.detailsOpen = true },
-                    onOpenSession = openSession,
-                    onOpenSubagent = { target -> navigation.subagent = target },
-                    onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
-                    onOpenAgentSettings = if (api != null && open.backendId != NativeBackendId.CHAT && !list.objectServers.containsKey(open.id)) ({
-                        launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(open, launchOnly))
-                    }) else null,
-                    onOpenFile = { path, line ->
-                        navigation.fileTarget = FileTarget(path, line)
-                        navigation.panel = ProjectPanel.FILES
-                    },
-                    onOpenVisualization = { path ->
-                        navigation.fileTarget = FileTarget(path, null, visualization = true)
-                        navigation.panel = ProjectPanel.FILES
-                    },
-                    focus = navigation.focus
-                        ?.takeIf { it.sessionId == open.id }
-                        ?.let { TimelineFocusTarget(it.sequence, it.token) },
-                    presenter = presenter,
-                    marks = marks,
-                    // Only a continuous member's main conversation is the member itself; its other conversations, and a
-                    // fresh member's, keep their own titles, as on the iPhone.
-                    member = remember(open.id, team, list.projects, list.sessions) {
-                        team?.let { memberOf(open, list.projects, it) }?.takeIf { memberMain(it, list.projects, list.sessions)?.id == open.id }
-                    },
-                )
-            }
-        }
-    }
-    val cannotUseDirectory = stringResource(Res.string.session_cannot_use_directory)
-
-    // The page is the conversation the store holds: select it when the tab is on it, and keep the
-    // owner's time zone current for the model (docs/ASSISTANT.md §5.1).
-    LaunchedEffect(onAssistantPage, assistantMain?.id) {
-        val main = assistantMain ?: return@LaunchedEffect
-        if (!onAssistantPage) return@LaunchedEffect
-        androidx.compose.runtime.withFrameNanos { }
-        if (store.selected.value?.id != main.id) store.select(main)
-    }
-    val zone = riffet.ui.timeline.platformTimeZoneId()
-    LaunchedEffect(onAssistantPage, assistantMain?.id, list.settings?.assistant?.timeZone, zone) {
-        if (!onAssistantPage || assistantMain == null || api == null || list.settings?.assistant?.timeZone == zone) return@LaunchedEffect
-        runCatching { api.reportAssistantTimeZone(zone) }.getOrNull()?.let(store::applySavedSettings)
-    }
-
-    // The tabs are pages side by side: a drag scrolls them by the finger, a tap on the bar scrolls to
-    // the tab, and the bar reads the same position, so its selection and fold move with the pages.
-    val tabPager = rememberPagerState(initialPage = navigation.tab.ordinal) { HomeTab.entries.size }
-    val tabSettle = riffet.ui.pager.rememberTabSettle()
-    val tabFlingVelocity = with(androidx.compose.ui.platform.LocalDensity.current) { TAB_FLING_VELOCITY.toPx() }
-    // A composition scope: the release's settle animation needs the frame clock.
-    val tabSwipeScope = rememberCoroutineScope()
-    // The other tabs are composed once the first frames are out, not in the launch frame.
-    var tabsWarm by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        androidx.compose.runtime.withFrameNanos { }
-        delay(TABS_WARM_DELAY_MS)
-        tabsWarm = true
-    }
-    val tabSwipe = remember(tabPager, navigation, tabSwipeScope) { TabSwipe(tabPager, tabSwipeScope) }
-    SideEffect {
-        tabSwipe.settle = tabSettle
-        tabSwipe.minFlingVelocity = tabFlingVelocity
-    }
-
-    val avatarUrl: (AgentMember) -> String? = remember(api) { { member -> api?.memberAvatarUrl(member) } }
-    val deliveryResolver = remember(team, list.sessions, list.projects) {
-        team?.let { members -> { delivery: CallDelivery -> deliveryMember(delivery, list.sessions, list.projects, members) } }
-    }
-    val deliveryRoot = remember(list.sessions, list.projects, list.objectServers) {
-        { delivery: CallDelivery, callerId: String ->
-            deliveryWorktree(delivery, callerId, list.sessions, list.projects, list.objectServers)?.cwd
-        }
-    }
-    CompositionLocalProvider(
-        LocalMemberAvatarUrl provides avatarUrl,
-        LocalDeliveryMember provides deliveryResolver,
-        LocalDeliveryWorktree provides deliveryRoot,
-        LocalHasTeam provides (team != null),
-    ) {
-    AdaptiveWorkbench(tasks = { navigation.tab == HomeTab.TASKS }) { layout ->
-        // Where the pages are heading: a right swipe while sliding back to 新会话 already opens the drawer.
-        val onFirstTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.NEW_SESSION.ordinal } }
-        val rail = layout.rail
-        val paned = layout.twoPane
-        // On a phone the session is a page over the tabs: the bar goes with them.
-        val covering = session != null && !paned
-        // A member's page or the new-member form is a page over the tabs too, under any conversation opened from it.
-        val teamCovering = teamPage != null && team != null && !paned
-        val overTabs = covering || teamCovering
-        // With the bottom bar, a horizontal drag moves between tabs and only 新会话 opens the drawer
-        // with it (it has no tab before it); the rail keeps the drawer swipe on every tab.
-        SideEffect { tabSwipe.enabled = !rail && !overTabs }
-        // Hoisted so the tabs under a phone's session can follow its slide (see [coveredBy]).
-        val sessionPage = session?.let { open -> key(open.id, paned) { rememberPageBackState(animateEntrance = !paned) } }
-        val teamPageState = teamPage?.takeIf { team != null && !paned }?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
-        SideDrawers(
-            startOpen = navigation.drawerOpen,
-            onStartOpenChange = { open ->
-                if (open) navigation.detailsOpen = false
-                navigation.drawerOpen = open
-            },
-            endOpen = navigation.detailsOpen,
-            onEndOpenChange = { open ->
-                if (open) navigation.drawerOpen = false
-                navigation.detailsOpen = open
-            },
-            endEnabled = active != null || memberEntries != null && teamPage is TeamPage.Member,
-            startEnabled = !overTabs && (rail || onFirstTab),
-            backSwipe = { navigation.backSwipeFor(drawerBackTarget) },
-            startDrawer = {
-                WorkbenchDrawer(
-                    api = api,
-                    owner = owner,
-                    connection = connection,
-                    status = store.listConnection.collectAsState().value,
-                    onClose = { navigation.drawerOpen = false },
-                    onPaired = onPaired,
-                    onOwner = {
-                        navigation.drawerOpen = false
-                        navigation.statsOpen = false
-                        navigation.downloadsOpen = false
-                        navigation.ownerPageRequested = true
-                        navigation.tab = HomeTab.SETTINGS
-                    },
-                    onRepair = { address ->
-                        navigation.drawerOpen = false
-                        navigation.requestPairing(address)
-                    },
-                    onFavorite = { favorite ->
-                        navigation.drawerOpen = false
-                        scope.launch {
-                            try {
-                                navigation.openStart(store.openDirectory(favorite.path).id)
-                            } catch (cancellation: CancellationException) {
-                                throw cancellation
-                            } catch (failure: Throwable) {
-                                snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: cannotUseDirectory)
-                            }
-                        }
-                    },
-                    onDownloads = {
-                        navigation.drawerOpen = false
-                        navigation.statsOpen = false
-                        navigation.downloadsOpen = true
-                    },
-                    onStats = {
-                        navigation.drawerOpen = false
-                        navigation.downloadsOpen = false
-                        navigation.statsOpen = true
-                    },
-                    operationScope = scope,
-                    connectionOperation = navigation.connectionOperation,
-                )
-            },
-            endDrawer = {
-                val open = active
-                if (open != null) {
-                    SessionDetailsPane(
-                        store = store,
-                        session = open,
-                        project = list.projects.firstOrNull { it.id == open.projectId },
-                        api = api,
-                        controller = controller,
-                        onClose = { navigation.detailsOpen = false },
-                        onOpenGit = { navigation.panel = ProjectPanel.GIT },
-                        onOpenFiles = {
-                            navigation.fileTarget = null
-                            navigation.panel = ProjectPanel.FILES
-                        },
-                        onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
-                        onRename = { renaming = true },
-                        onFind = {
-                            navigation.detailsOpen = false
-                            store.find.open(null)
-                        },
-                        onDelete = if (list.canDeleteSessions && memberEntries == null) ({ deletion.request(open) }) else null,
-                        deleteBusy = deletion.preparing != null,
-                        onOpenSubagent = { entry ->
-                            navigation.subagent = SubagentTarget(toolCallId = entry.toolCallId, name = entry.name)
-                        },
-                        assistant = assistantEntries.takeIf { team == null && open.id == assistantMain?.id },
-                        member = memberEntries,
-                    )
-                } else if (memberEntries != null && teamPage is TeamPage.Member) {
-                    MemberPaneStandalone(memberEntries, store, onClose = { navigation.detailsOpen = false })
-                }
-            },
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                // Retain the tabs under a session; covered controls leave the accessibility tree.
-                CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !overTabs)) {
-                    Box(Modifier.fillMaxSize().then(if (overTabs) Modifier.clearAndSetSemantics { } else Modifier).coveredBy((sessionPage.takeIf { covering } ?: teamPageState).takeIf { overTabs })
-                        // The tabs' swipes, over the pages and the bar alike; the drawers are the surface outside.
-                        .swipeSurface(tabSwipe)) {
-                        val tabs = rememberSaveableStateHolder()
-                        HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks, teamWaiting = waiting.team, rail = rail,
-                            dockTab = HomeTab.ASSISTANT.takeIf { !rail && assistantMain != null && team == null },
-                            position = { tabPager.currentPage + tabPager.currentPageOffsetFraction },
-                            heading = { HomeTab.entries[tabSwipe.heading] }) {
-                            // The leaving tab stays composed while it is in view but no longer owns back or input.
-                            val tabInsets = systemBarsPadding(includeDisplayCutout = false)
-                            riffet.ui.pager.RiffetTabPager(
-                                selected = navigation.tab.ordinal,
-                                onSelect = { navigation.tab = HomeTab.entries[it] },
-                                pageCount = HomeTab.entries.size,
-                                // Alpha transitions clip to this layer's bounds. Include the system
-                                // bars, then restore the safe area inside each page.
-                                modifier = Modifier.coverSystemBars(tabInsets),
-                                // Drags come through the window's swipe arbiter as [TabSwipe]'s.
-                                userScrollEnabled = false,
-                                pagerState = tabPager,
-                                followFinger = true,
-                                // Every tab stays composed, so a swipe never builds a page in its first frame.
-                                beyondViewportPageCount = if (tabsWarm) HomeTab.entries.size - 1 else 0,
-                            ) { page ->
-                                val shown = HomeTab.entries[page]
-                                val active = rememberUpdatedState(LocalPageActive.current && shown == navigation.tab)
-                                // Touch follows where the pages are heading, not where they settled: the
-                                // page a release is sliding to takes the next tap at once. A page sliding
-                                // away keeps its controls out of reach without consuming, so a swipe that
-                                // starts on it still reaches the drawers' arbiter. Read at hit time.
-                                val coveredOrHidden = rememberUpdatedState(!LocalPageActive.current)
-                                val inView by remember(tabPager, page) {
-                                    derivedStateOf { kotlin.math.abs(tabPager.currentPage + tabPager.currentPageOffsetFraction - page) < 1f }
-                                }
-                                Box(Modifier.fillMaxSize().padding(tabInsets)
-                                    .focusProperties { canFocus = active.value }
-                                    .semantics { if (!active.value) hideFromAccessibility() }) {
-                                    CompositionLocalProvider(LocalPageActive provides active.value, LocalPageInView provides (!coveredOrHidden.value && inView)) {
-                                        tabs.SaveableStateProvider(shown.name) {
-                                            when (shown) {
-                                                HomeTab.NEW_SESSION -> ProjectHome(
-                                                    store = store,
-                                                    api = api,
-                                                    project = homeProject,
-                                                    onSelectProject = { navigation.projectId = it.id },
-                                                    configs = homeConfigs,
-                                                    onOpenMenu = openMenu,
-                                                    onOpenSession = openSession,
-                                                    onImportSession = { importScope = ImportScope(homeProject?.id) },
-                                                    onOpenTerminal = { id, title -> navigation.terminal = TerminalTarget(id, title) },
-                                                )
-                                                HomeTab.ASSISTANT -> if (team != null) TeamTab(
-                                                    store = store,
-                                                    api = api,
-                                                    members = team,
-                                                    onOpenMenu = openMenu,
-                                                    onOpenMember = openMember,
-                                                    onNewMember = { navigation.teamPage = TeamPage.New },
-                                                ) else when {
-                                                    // A conversation opened over the tabs owns the transcript, so this page waits behind it.
-                                                    assistantMain != null -> if (session == null) key(assistantMain.id) {
-                                                        TabComposerDock(enabled = !rail) { SessionScreen(
-                                                            store = store,
-                                                            session = assistantMain,
-                                                            writeScope = scope,
-                                                            onBack = openMenu,
-                                                            onOpenMenu = openMenu,
-                                                            assistantPacks = assistantSetup.packs.orEmpty(),
-                                                            project = assistantProject,
-                                                            api = api,
-                                                            controller = controller,
-                                                            context = store.context.collectAsState().value,
-                                                            onOpenDetails = { navigation.detailsOpen = true },
-                                                            onOpenSession = openSession,
-                                                            onOpenSubagent = { target -> navigation.subagent = target },
-                                                            onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, assistantMain.title) },
-                                                            onOpenAgentSettings = if (api != null && assistantMain.backendId != NativeBackendId.CHAT && !list.objectServers.containsKey(assistantMain.id)) ({
-                                                                launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(assistantMain, launchOnly))
-                                                            }) else null,
-                                                            focus = navigation.focus
-                                                                ?.takeIf { it.sessionId == assistantMain.id }
-                                                                ?.let { TimelineFocusTarget(it.sequence, it.token) },
-                                                            presenter = presenter,
-                                                            marks = marks,
-                                                        ) }
-                                                    }
-                                                    assistantProject != null -> AssistantHome(
-                                                        store = store,
-                                                        api = api,
-                                                        project = assistantProject,
-                                                        configs = homeConfigs,
-                                                        entries = assistantEntries,
-                                                        onOpenMenu = openMenu,
-                                                        onOpenSession = { made ->
-                                                            assistantStarted = made
-                                                            store.refresh()
-                                                            navigationScope.launch {
-                                                                androidx.compose.runtime.withFrameNanos { }
-                                                                if (navigation.session == null) store.select(made)
-                                                            }
-                                                        },
-                                                        onStarted = { backend, profile, model ->
-                                                            scope.launch {
-                                                                val saved = runCatching { api?.rememberAssistant(backend, profile, model) }.getOrNull()
-                                                                if (saved != null) store.applySavedSettings(saved)
-                                                            }
-                                                        },
-                                                    )
-                                                    else -> EmptyPane()
-                                                }
-                                                HomeTab.TASKS -> if (paned) {
-                                                    AdaptiveSessionPanes(
-                                                        list = { sessionList(true) },
-                                                        detail = { if (session != null) sessionPane(session, true, null) else EmptyPane() },
-                                                    )
-                                                } else {
-                                                    sessionList(false)
-                                                }
-                                                HomeTab.SETTINGS -> CompositionLocalProvider(LocalTabMenu provides openMenu) { settings() }
-                                            }
-                                        }
-                                    }
-                                    Spacer(Modifier.matchParentSize().blockTouchesWhen { coveredOrHidden.value || tabSwipe.heading != page })
-                                }
-                            }
-                        }
-                    }
-                }
-                if (teamCovering && teamPage != null) CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !covering)) {
-                    Box(Modifier.fillMaxSize().keyboardPadding()) {
-                        SwipeBackPage(
-                            canGoBack = !covering && !navigation.detailsOpen,
-                            onBack = { navigation.teamPage = null },
-                            state = teamPageState ?: rememberPageBackState(animateEntrance = true),
-                            cover = sessionPage.takeIf { covering },
-                            passLeftward = teamPage is TeamPage.Member,
-                        ) { back ->
-                            when (teamPage) {
-                                is TeamPage.Member -> if (pageMember != null) MemberPage(
-                                    store = store,
-                                    api = api,
-                                    member = pageMember,
-                                    project = list.projects.firstOrNull { it.id == pageMember.projectId },
-                                    onBack = back,
-                                    onOpenPanel = { navigation.detailsOpen = true },
-                                    onOpenSession = { made ->
-                                        store.refresh()
-                                        if (pageMember.continuous) navigation.teamPage = null
-                                        openSession(made)
-                                    },
-                                    onStarted = { backend, profile, model ->
-                                        scope.launch {
-                                            val saved = runCatching { api?.rememberMemberTarget(pageMember.id, AgentIds.wire(backend), profile, model) }.getOrNull()
-                                            if (saved != null) store.applyTeamMember(saved)
-                                        }
-                                    },
-                                )
-                                TeamPage.New -> MemberEditPage(
-                                    store = store,
-                                    api = api,
-                                    onBack = back,
-                                    onCreated = { made -> navigation.teamPage = TeamPage.Member(made.id) },
-                                )
-                            }
-                        }
-                    }
-                }
-                if (covering) Box(Modifier.fillMaxSize().keyboardPadding()) { sessionPane(session, false, sessionPage) }
-            }
-        }
-    }
-    }
-
-    if (LocalPageActive.current && renaming && session != null) {
-        RenameSessionDialog(
-            initial = session.title,
-            onDismiss = { renaming = false },
-            onConfirm = { title ->
-                renaming = false
-                if (title != session.title) controller?.update(SessionUpdate(title = title))
-            },
-        )
-    }
-    SessionDeletionDialog(deletion)
-    AssistantSheets(assistantSetup, assistantSheet, onDismiss = { assistantSheet = null })
-    importScope?.let { target ->
-        if (api != null) ExternalSessionPickerSheet(
-            api = api,
-            store = store,
-            projects = list.projects,
-            projectId = target.projectId,
-            onOpen = { imported ->
-                navigation.tab = HomeTab.TASKS
-                openSession(imported)
-            },
-            onDismiss = { importScope = null },
-        )
+private fun RefreshOwnerOnResume(owner: OwnerController?, tempo: Tempo?) {
+    val resumed = riffet.ui.theme.rememberVisualHostResumed()
+    LaunchedEffect(owner, tempo, resumed) {
+        if (!resumed || owner == null) return@LaunchedEffect
+        tempo?.awaitContent()
+        tempo?.work?.checkpoint()
+        owner.refresh()
     }
 }
 
-private class ImportScope(val projectId: String?)
-
-/**
- * 新建任务's project: the one asked for, else the last used, else the busiest.
- */
+/** The connected server and whether it answers, shown on the settings cover (mobile.md §2.4). */
 @Composable
-private fun rememberHomeProject(store: SessionStore, navigation: RiffetNavigation, preferences: AppPreferences): Project? {
-    val list by store.list.collectAsState()
-    val project: Project? = remember(list.projects, list.sessions, navigation.projectId) {
-        val live = list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
-        live.firstOrNull { it.id == navigation.projectId }
-            ?: live.firstOrNull { it.id == preferences.string(PreferenceKeys.PROJECT) }
-            ?: visibleGroups(live, list.sessions, "", false).firstOrNull()?.project
-            ?: live.firstOrNull()
+private fun rememberSettingsCover(store: SessionStore, api: RiffetApi?): riffet.ui.settings.SettingsCoverInfo {
+    fun cover(list: riffet.ui.state.SessionListState): riffet.ui.settings.SettingsCoverInfo {
+        val server = riffet.ui.home.selfServerName(list)
+            ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/').orEmpty()
+        return riffet.ui.settings.SettingsCoverInfo(server, !list.unreachable)
     }
-    LaunchedEffect(project?.id) {
-        project?.id?.let { preferences.setString(PreferenceKeys.PROJECT, it) }
-    }
-    return project
-}
-
-/** The full-screen project panels a session can open. */
-internal enum class ProjectPanel { GIT, FILES }
-
-internal data class SessionRequest(val sessionId: String, val sequence: Long?)
-
-internal data class StartRequest(val text: String?)
-
-/** [token] tells two requests for the same event apart, so the second one scrolls again. */
-internal data class TimelineFocus(val sessionId: String, val sequence: Long, val token: Long)
-
-internal data class FileTarget(val path: String, val line: Int?, val visualization: Boolean = false)
-
-internal data class TerminalTarget(val id: String, val title: String)
-
-/** History routes carry the intent of that visit, e.g. which file opened over a subagent. */
-internal sealed interface RiffetPage {
-    data object Workbench : RiffetPage
-    data object Pairing : RiffetPage
-    data object Stats : RiffetPage
-    data object Downloads : RiffetPage
-    data object Abilities : RiffetPage
-    data class Panel(val panel: ProjectPanel, val file: FileTarget? = null) : RiffetPage
-    data class Subagent(val target: SubagentTarget) : RiffetPage
-    data class Terminal(val target: TerminalTarget) : RiffetPage
-    data class AgentSettings(val session: Session, val launchOnly: Boolean) : RiffetPage
-}
-
-/** What the 团队 tab shows over the tabs. */
-internal sealed interface TeamPage {
-    data class Member(val id: String) : TeamPage
-    data object New : TeamPage
+    val flow = remember(store, api) { store.list.map(::cover).distinctUntilChanged() }
+    return flow.collectAsState(initial = remember(store, api) { cover(store.list.value) }).value
 }
 
 /** Navigation and unsent content belong to the server; appearance remains device-wide. */
-private val serverScopedKeys = setOf(PreferenceKeys.SESSION, PreferenceKeys.PROJECT, PreferenceKeys.TOOL_GROUPS)
+private val serverScopedKeys = setOf(PreferenceKeys.SESSION, PreferenceKeys.PROJECT, PreferenceKeys.TOOL_GROUPS, PreferenceKeys.TOOL_SERVERS, PreferenceKeys.TEAM_MEMBER)
 
 private fun serverPreferences(preferences: AppPreferences, origin: String?): AppPreferences {
     val prefix = "server:${origin.orEmpty()}:"
@@ -1542,9 +554,3 @@ private fun serverPreferences(preferences: AppPreferences, origin: String?): App
 /** The local flag for the first-launch onboarding: set once it was finished or skipped, or an existing pairing was found. */
 internal const val ONBOARDING_KEY = "onboarding-done"
 private const val ONBOARDING_OFF = -1
-
-/** How long after launch the tabs other than the first one shown are composed. */
-private const val TABS_WARM_DELAY_MS = 600L
-
-/** A release faster than this turns the tab even on a short swipe (the pager's own fling threshold). */
-private val TAB_FLING_VELOCITY = 400.dp

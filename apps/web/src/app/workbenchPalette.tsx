@@ -12,13 +12,14 @@ import { errorMessage } from '@/lib/utils';
 import type { ViewEntry } from '@/plugins/catalog';
 import { viewIcon } from '@/plugins/viewIcons';
 import type { PaletteAction } from './CommandPalette';
-import { shownView } from './panels/useSidebarViews';
+import { terminalOfTab } from './panels/panelTabs';
 import type { SessionAction } from './Sidebar';
 import { settingsSections, type SettingsSection } from './settings/settingsSections';
 import type { NavPage } from './state/navStore';
 import { useStores } from './state/stores';
 import { togglePanelTab } from './WorkbenchHeader';
 import { resolveSplitOrientation } from './workspace/workspaceStore';
+import { focusNewSessionComposer } from './use-global-shortcuts';
 
 export interface WorkbenchPaletteContext {
   desktop: boolean;
@@ -37,7 +38,7 @@ export interface WorkbenchPaletteContext {
   mainViews: ViewEntry[];
   sidebarViews: ViewEntry[];
   pluginActions: () => PaletteAction[];
-  newSession: () => void;
+  newSession: () => Promise<boolean>;
   openAssistant: () => void;
   openPage: (page: NavPage) => void;
   openMainView: (viewId: string) => void;
@@ -49,14 +50,13 @@ export interface WorkbenchPaletteContext {
 /** The command palette's workbench actions, built when the palette opens so the labels describe the workbench as it is then. */
 export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => PaletteAction[] {
   const { t } = useLingui();
-  const { ui, nav, workspace } = useStores();
+  const { ui, nav, workspace, handlers } = useStores();
   return () => {
     const { desktop, sidebarCollapsed, project, session, quickChat, assistantProject, assistantPage, pageOpen, anyPageOpen, attemptsGroupId, workItemsSupported, workspaceMultiPane, activeSessionPaneId, mainViews, sidebarViews, newSession, openAssistant, openPage, openMainView, openSettingsAt, sessionAction } = ctx;
-    const shownTab = () => shownView(sidebarViews, ui.get().panelTab)?.id;
-    const panelShows = (tab: string) => ui.get().panelOpen && shownTab() === tab;
+    const panelShows = (tab: string) => ui.get().panelOpen && ui.get().panelTab === tab;
     const composerShown = !attemptsGroupId && !pageOpen && Boolean(project) && !session?.archivedAt;
     return [
-      { id: 'new-session', label: t`新建会话`, keywords: 'new conversation', icon: <IconMessageCirclePlus className="size-4 shrink-0 text-fg-3" />, run: newSession },
+      { id: 'new-session', label: t`新建会话`, keywords: 'new conversation', icon: <IconMessageCirclePlus className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => focusNewSessionComposer(newSession()) },
       ...(assistantProject ? [{ id: 'open-assistant', label: t`打开个人助理`, keywords: 'assistant', icon: <IconBot className="size-4 shrink-0 text-fg-3" />, run: openAssistant }] : []),
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'open-stats', label: t`打开统计`, keywords: 'stats statistics 统计 用量', icon: <IconChartColumn className="size-4 shrink-0 text-fg-3" />, run: () => openPage('stats') },
@@ -68,7 +68,8 @@ export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => Palette
       { id: 'open-council', label: t`打开模型协作`, keywords: 'council debate prism insight 模型协作 讨论 辩论 审阅', icon: <IconMessagesSquare className="size-4 shrink-0 text-fg-3" />, run: () => openPage('council') },
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'open-marks', label: t`打开收藏夹`, keywords: 'marks bookmarks highlights saved 收藏 收藏夹 高亮 书签', icon: <IconBookmark className="size-4 shrink-0 text-fg-3" />, run: () => openPage('marks') },
-      { id: 'open-plugins', label: t`管理插件`, keywords: 'plugins install packages', icon: <IconPuzzle className="size-4 shrink-0 text-fg-3" />, run: () => openPage('plugins') },
+      // i18n-ignore: search keywords in both languages, not interface text
+      { id: 'open-plugins', label: t`打开插件中心`, keywords: 'plugins install packages market 插件 管理 市场', icon: <IconPuzzle className="size-4 shrink-0 text-fg-3" />, run: () => openPage('plugins') },
       ...mainViews.map((view) => {
         const Icon = viewIcon(view);
         return { id: `open-view:${view.id}`, label: view.title, keywords: `plugin view ${view.id} ${view.title}`, icon: <Icon className="size-4 shrink-0 text-fg-3" />, run: () => openMainView(view.id) };
@@ -78,12 +79,12 @@ export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => Palette
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'toggle-sidebar', label: desktop ? (sidebarCollapsed ? t`展开侧栏` : t`收起侧栏`) : t`打开侧栏`, keywords: 'sidebar 侧栏', icon: <IconPanelLeft className="size-4 shrink-0 text-fg-3" />, run: () => { if (desktop) ui.setSidebarCollapsed((value) => !value); else ui.setMobileSidebar((value) => !value); } },
       // i18n-ignore: search keywords in both languages, not interface text
-      ...(quickChat || isAssistantProject(project) ? [] : [{ id: 'toggle-terminal', label: ui.get().dockOpen ? t`隐藏终端` : t`显示终端`, keywords: 'terminal 终端', icon: <IconTerminal className="size-4 shrink-0 text-fg-3" />, run: () => { void nav.navigate(() => ui.setDockOpen((value) => !value)); } }]),
+      ...(quickChat || isAssistantProject(project) ? [] : [{ id: 'toggle-terminal', label: ui.get().panelOpen && terminalOfTab(ui.get().panelTab) !== undefined ? t`隐藏终端` : t`显示终端`, keywords: 'terminal 终端', icon: <IconTerminal className="size-4 shrink-0 text-fg-3" />, run: () => { void nav.navigate(() => handlers.toggleTerminal()); } }]),
       ...(project && !quickChat && !pageOpen ? [
         // i18n-ignore: search keywords in both languages, not interface text
-        ...(sidebarViews.some((view) => view.id === 'changes') ? [{ id: 'toggle-changes', label: panelShows('changes') ? t`收起变更面板` : t`打开变更面板`, keywords: 'git diff changes panel 变更 改动 差异', icon: <IconGitCompare className="size-4 shrink-0 text-fg-3" />, run: () => togglePanelTab(ui, 'changes', shownTab()) }] : []),
+        ...(sidebarViews.some((view) => view.id === 'changes') ? [{ id: 'toggle-changes', label: panelShows('changes') ? t`收起变更面板` : t`打开变更面板`, keywords: 'git diff changes panel 变更 改动 差异', icon: <IconGitCompare className="size-4 shrink-0 text-fg-3" />, run: () => togglePanelTab(ui, 'changes') }] : []),
         // i18n-ignore: search keywords in both languages, not interface text
-        ...(sidebarViews.some((view) => view.id === 'files') ? [{ id: 'toggle-files', label: panelShows('files') ? t`收起文件面板` : t`打开文件面板`, keywords: 'files explorer panel 文件 目录', icon: <IconFolder className="size-4 shrink-0 text-fg-3" />, run: () => togglePanelTab(ui, 'files', shownTab()) }] : []),
+        ...(sidebarViews.some((view) => view.id === 'files') ? [{ id: 'toggle-files', label: panelShows('files') ? t`收起文件面板` : t`打开文件面板`, keywords: 'files explorer panel 文件 目录', icon: <IconFolder className="size-4 shrink-0 text-fg-3" />, run: () => togglePanelTab(ui, 'files') }] : []),
       ] : []),
       // i18n-ignore: search keywords in both languages, not interface text
       ...(!pageOpen && !attemptsGroupId && !session?.archivedAt && runnerFits() ? [{ id: 'open-runner', label: t`黑马跑酷`, keywords: 'game runner horse dino 游戏 小游戏 跑酷 黑马', icon: <BrandMark forceDefault className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => openRunner() }] : []),

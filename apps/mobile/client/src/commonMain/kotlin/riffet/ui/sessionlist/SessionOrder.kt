@@ -26,3 +26,24 @@ fun sortSessions(sessions: List<Session>): List<Session> {
         }
     }.sortedWith(compareBy<Keyed>({ it.group }, { it.first }, { it.second }, { it.third })).map { it.session }
 }
+
+/** Stable top-k for prefetch and launcher shortcuts. Null timestamps exclude
+ * a candidate. The two callers intentionally use different fallback timestamps. */
+fun recentSessions(sessions: List<Session>, limit: Int, stamp: (Session) -> String?): List<Session> {
+    if (limit <= 0) return emptyList()
+    val selected = ArrayList<Session>(limit)
+    val times = ArrayList<String>(limit)
+    for (session in sessions) {
+        val time = stamp(session) ?: continue
+        if (times.size == limit && time <= times.last()) continue
+        val before = times.indexOfFirst { it < time }
+        val at = if (before < 0) times.size else before
+        if (times.size == limit) {
+            times.removeAt(limit - 1)
+            selected.removeAt(limit - 1)
+        }
+        times.add(at, time)
+        selected.add(at, session)
+    }
+    return selected
+}

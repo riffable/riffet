@@ -1,5 +1,5 @@
 import type { NativeStatus } from '@contracts';
-import { AppError } from '@riffet/plugin-api/kit';
+import { AppError, type SurfaceTracker } from '@riffet/plugin-api/kit';
 import type { AgentProjectView, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { cursorAgentAdapter } from '../cli-adapter.js';
 import { approvalArgs, cursorLaunchSpec, type CursorLaunchProfile } from '../cli-driver.js';
@@ -8,9 +8,13 @@ import { writeChatApproval } from './chat-store.js';
 import { configureGate, configureRefusal } from './configure-gate.js';
 import type { CursorLive } from './live.js';
 import { MODEL_ID } from './model-list.js';
-import { parseScreen } from './screen.js';
+import { captureCursorPane, cursorComposerEmpty, inspectCursorSurface } from './screen.js';
 
-type ConfigPatch = { model?: string; mode?: string; approval?: string };
+/**
+ * `backendProfileId` moves the conversation to another profile sharing its chats (`backend/profiles.ts#shareCursorChats`).
+ * The core records it once `configure` returns; here it only picks the launch and the model catalog.
+ */
+type ConfigPatch = { model?: string; mode?: string; approval?: string; backendProfileId?: string };
 
 /** The launch settings of the service's options (`NativeServiceOptions`) a relaunch reads. */
 export interface RelaunchOptions {
@@ -26,6 +30,7 @@ export interface ConfigSwitchDeps {
   options: RelaunchOptions;
   /** The phase the conversation's watch last reported; `offline` without one. */
   phase(sessionId: string): NativeStatus['phase'];
+  surface?(sessionId: string): SurfaceTracker | undefined;
   prepareModel(model: string | undefined, project: Pick<AgentProjectView, 'cwd'>, session?: AgentSessionView): Promise<string | undefined>;
   configDirFor(project: AgentProjectView, session?: AgentSessionView): string;
   /** The pane of `session` (as it was before the switch) was relaunched: observation of the old process is stale. */
@@ -72,9 +77,11 @@ export class CursorConfigSwitch {
     if (patch.model !== undefined && !MODEL_ID.test(patch.model)) throw new AppError('INVALID_MODEL', 'Model id is invalid');
     if (patch.mode !== undefined && !['agent', 'plan', 'ask'].includes(patch.mode)) throw new AppError('INVALID_MODE', 'Choose a supported Cursor mode');
     if (patch.approval !== undefined) approvalArgs(patch.approval);
-    const preparedModel = patch.model === undefined ? undefined : await this.deps.prepareModel(patch.model, port.getProject(session.projectId), session);
-    if (patch.model !== undefined && !preparedModel) throw new AppError('INVALID_MODEL', 'Model id is invalid');
-    const normalizedPatch = { ...patch, ...(preparedModel !== undefined ? { model: preparedModel } : {}) };
+    const { backendProfileId, ...settings } = patch;
+    const target = backendProfileId === undefined ? session : { ...session, backendProfileId };
+    const preparedModel = settings.model === undefined ? undefined : await this.deps.prepareModel(settings.model, port.getProject(session.projectId), target);
+    if (settings.model !== undefined && !preparedModel) throw new AppError('INVALID_MODEL', 'Model id is invalid');
+    const normalizedPatch = { ...settings, ...(preparedModel !== undefined ? { model: preparedModel } : {}) };
     if (!session.terminalId || (await port.terminals.get(session.terminalId)).state === 'exited') {
       return port.updateSession(session.id, { ...normalizedPatch, error: undefined, state: 'idle' });
     }
@@ -87,7 +94,7 @@ export class CursorConfigSwitch {
       return port.updateSession(session.id, { ...normalizedPatch, configPending: true, error: undefined });
     }
     try {
-      return await this.restart(session, normalizedPatch);
+      return await this.restart(target, normalizedPatch);
     } catch (error) {
       // The pane can start a turn between the check above and the relaunch. Deferring is still the
       // right answer — the settings are recorded and the next idle moment applies them — so a switch
@@ -106,10 +113,11 @@ export class CursorConfigSwitch {
    * run that left the queue owns the pane until it is confirmed), and the pane itself must be idle.
    * `offline` is not evidence of idleness — nothing has read it — so the screen answers instead.
    */
-  private async mustDefer(session: AgentSessionView): Promise<boolean> {
-    if ((await this.deps.port.unfinishedRuns(session.id)).some(run => (run.delivery ?? 'queued') !== 'queued')) return true;
+  private async mustDefer(session: AgentSessionView, dispatchRunId?: string): Promise<boolean> {
+    if ((await this.deps.port.unfinishedRuns(session.id)).some(run => !run.queueReleasedAt && (run.delivery ?? 'queued') !== 'queued'
+      && !(run.id === dispatchRunId && run.delivery === 'preparing'))) return true;
     const phase = this.deps.phase(session.id);
-    const screenPhase = phase === 'offline' && session.terminalId ? await this.screenPhase(session.terminalId) : undefined;
+    const screenPhase = phase === 'offline' && session.terminalId ? await this.screenPhase(session.id, session.terminalId) : undefined;
     const verdict = configureGate({ phase, screenPhase });
     if (verdict === 'starting' && session.terminalId && this.bootTerminals.get(session.id) === session.terminalId) {
       return false;
@@ -138,16 +146,18 @@ export class CursorConfigSwitch {
   /**
    * Relaunches the CLI with the recorded settings, once nothing is running and the pane is idle.
    * Runs under the same session lock as start/send/configure; everything is re-read once it is held.
+   * The dispatcher can apply the switch itself when its own preparing run has yet to write input.
    */
-  private async applyPending(sessionId: string): Promise<void> {
+  async applyPending(sessionId: string, dispatchRunId?: string): Promise<void> {
     const { port } = this.deps;
     const pending = (session: AgentSessionView) => Boolean(session.configPending) && !session.archivedAt && Boolean(session.terminalId);
     if (!pending(port.getSession(sessionId))) return;
     await port.withSessionLock(sessionId, async () => {
       const session = port.getSession(sessionId);
-      if (!pending(session) || await this.mustDefer(session)) return;
+      if (!session.terminalId || !pending(session) || await this.mustDefer(session, dispatchRunId)) return;
+      if (await this.screenPhase(session.id, session.terminalId) !== 'idle' || await port.dialogs.current(sessionId)) return;
       await this.restart(session, {});
-    }, { detached: true });
+    }, { detached: dispatchRunId === undefined });
   }
 
   /**
@@ -157,11 +167,19 @@ export class CursorConfigSwitch {
    * is absent precisely while the CLI boots or the resume picker is up, and both are "not ready to be
    * restarted" rather than "a dialog is waiting for you".
    */
-  private async screenPhase(terminalId: string): Promise<NativeStatus['phase'] | undefined> {
-    const screen = await this.deps.port.terminals.screen(terminalId).catch(() => undefined);
-    if (screen === undefined) return undefined;
-    const parsed = parseScreen(screen);
-    return parsed.footer ? parsed.phase : 'starting';
+  private async screenPhase(sessionId: string, terminalId: string): Promise<NativeStatus['phase'] | undefined> {
+    const { port } = this.deps;
+    const terminal = port.findTerminal(terminalId);
+    if (!terminal) return undefined;
+    const frame = await captureCursorPane(port.terminals, terminal, true).catch(() => undefined);
+    if (!frame) return undefined;
+    const surface = inspectCursorSurface(frame, this.deps.surface?.(sessionId));
+    const { keyboard, reason } = surface.reading;
+    if (surface.login || surface.feedback || keyboard === 'dialog' || keyboard === 'terminal_blocker'
+      || reason === 'alt_screen' || reason === 'geometry_unknown' || reason === 'stale_frame') return 'attention';
+    if (surface.controls.followUps) return 'busy';
+    if (surface.state.phase === 'idle' && !cursorComposerEmpty(surface)) return 'attention';
+    return surface.state.footer ? surface.state.phase : 'starting';
   }
 
   /**
@@ -178,13 +196,19 @@ export class CursorConfigSwitch {
     if (!session.terminalId) throw new AppError('TERMINAL_NOT_RUNNING', 'Open the Cursor terminal before switching', 409);
     const phase = this.deps.phase(session.id);
     // `offline` means nothing has read this pane, not that it is free; ask the screen before deciding.
-    const screenPhase = phase === 'offline' ? await this.screenPhase(session.terminalId) : undefined;
-    const verdict = configureGate({ phase, screenPhase });
+    const checksScreen = phase === 'idle' || phase === 'offline';
+    const screenPhase = checksScreen ? await this.screenPhase(session.id, session.terminalId) : undefined;
+    const verdict = configureGate({ phase: checksScreen ? 'offline' : phase, screenPhase });
     const isConfigBoot = verdict === 'starting' && this.bootTerminals.get(session.id) === session.terminalId;
     if (!isConfigBoot && verdict !== 'proceed') {
       this.bootTerminals.delete(session.id);
       throw configureRefusal(verdict);
     }
+    if (isConfigBoot) {
+      const bootScreen = screenPhase ?? await this.screenPhase(session.id, session.terminalId);
+      if (bootScreen === undefined || bootScreen === 'attention') throw configureRefusal('attention');
+    }
+    if (await port.dialogs.current(session.id)) throw configureRefusal('attention');
     const project = port.getProject(session.projectId);
     const model = patch.model === undefined ? session.model : await this.deps.prepareModel(patch.model, project, session);
     const modelPatch = model !== undefined && (patch.model !== undefined || model !== session.model) ? { model } : {};

@@ -12,8 +12,7 @@ enum CursorPlugin {
         ),
         "riffet.cursor/cli": PluginAgentRenderer(
             links: { AnyView(CursorCliLink(workbench: $0)) },
-            diagnostics: { await cursorDiagnostics($0) },
-            commandNeedsTerminal: cursorCommandNeedsTerminal
+            diagnostics: { await cursorDiagnostics($0) }
         ),
     ]
 }
@@ -78,90 +77,77 @@ struct CursorConnectionSheet: View {
     private var dirty: Bool { normalize(draft) != normalize(baseline) || !key.isEmpty || clearKey }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Space.sm) {
-                Text("Cursor")
-                    .font(.riffet(size: S(16), weight: .semibold))
-                    .foregroundStyle(palette.fg)
-                Spacer(minLength: Space.sm)
-                if saving { Spinner(size: .small) }
-            }
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.md)
-            Divider()
-            Form {
-                if !launchSettings {
-                    Section {
-                        SettingsFieldRow("网关地址") {
-                            TextField("使用 Cursor 默认服务", text: gatewayBinding)
-                                .font(.riffet(size: S(13), design: .monospaced))
-                                .formField()
-                        }
-                        SettingsFieldRow("API Key") {
-                            HStack(spacing: Space.sm) {
-                                SecureField(clearKey ? String(localized: "保存后清除") : (hasKey ? String(localized: "已配置") : String(localized: "未配置")), text: $key)
+        SheetScaffold(
+            "Cursor",
+            surface: .grouped,
+            primary: SheetAction("保存", isEnabled: dirty && !saving) { Task { await save() } },
+            onCancel: { if dirty { confirmDiscard = true } else { dismiss() } },
+            busy: saving,
+            content: {
+                Form {
+                    if !launchSettings {
+                        Section {
+                            SettingsFieldRow("网关地址") {
+                                TextField("使用 Cursor 默认服务", text: gatewayBinding)
                                     .font(.riffet(size: S(13), design: .monospaced))
                                     .formField()
-                                    .onChange(of: key) { _, value in if !value.isEmpty { clearKey = false } }
-                                if hasKey {
-                                    Button(clearKey ? "取消清除" : "清除") {
-                                        key = ""
-                                        clearKey.toggle()
+                            }
+                            SettingsFieldRow("API Key") {
+                                HStack(spacing: Space.sm) {
+                                    SecureField(clearKey ? String(localized: "保存后清除") : (hasKey ? String(localized: "已配置") : String(localized: "未配置")), text: $key)
+                                        .font(.riffet(size: S(13), design: .monospaced))
+                                        .formField()
+                                        .onChange(of: key) { _, value in if !value.isEmpty { clearKey = false } }
+                                    if hasKey {
+                                        Button(clearKey ? "取消清除" : "清除") {
+                                            key = ""
+                                            clearKey.toggle()
+                                        }
+                                        .buttonStyle(SolidButtonStyle(kind: .secondary))
+                                        .controlSize(.small)
                                     }
                                 }
                             }
                         }
                     }
-                }
-                if launchSettings {
-                    SettingsBlock("高级启动配置") {
-                        SettingsFieldRow("CLI 入口") {
-                            TextField("cursor-agent", text: $draft.executable)
-                                .font(.riffet(size: S(13), design: .monospaced))
-                                .formField()
-                        }
-                        SettingsFieldRow("配置目录") {
-                            TextField("~/.cursor", text: $draft.configDir)
-                                .font(.riffet(size: S(13), design: .monospaced))
-                                .formField()
-                        }
-                        Toggle("单独设置 Agent 端点", isOn: separateBinding)
-                        if draft.separateAgent {
-                            SettingsFieldRow("Agent 端点") {
-                                TextField("使用 Cursor 默认端点", text: $draft.agentEndpoint)
+                    if launchSettings {
+                        SettingsBlock("高级启动配置") {
+                            SettingsFieldRow("CLI 入口") {
+                                TextField("cursor-agent", text: $draft.executable)
                                     .font(.riffet(size: S(13), design: .monospaced))
                                     .formField()
                             }
+                            SettingsFieldRow("配置目录") {
+                                TextField("~/.cursor", text: $draft.configDir)
+                                    .font(.riffet(size: S(13), design: .monospaced))
+                                    .formField()
+                            }
+                            Toggle("单独设置 Agent 端点", isOn: separateBinding)
+                            if draft.separateAgent {
+                                SettingsFieldRow("Agent 端点") {
+                                    TextField("使用 Cursor 默认端点", text: $draft.agentEndpoint)
+                                        .font(.riffet(size: S(13), design: .monospaced))
+                                        .formField()
+                                }
+                            }
+                            Toggle("关闭自动更新", isOn: $draft.disableAutoUpdate)
                         }
-                        Toggle("关闭自动更新", isOn: $draft.disableAutoUpdate)
+                    }
+                    if let error {
+                        SettingsCallout(.danger, message: error)
                     }
                 }
-                if let error {
-                    SettingsCallout(.danger, message: error)
-                }
-            }
-            .riffetForm()
-            .disabled(saving)
-            Divider()
-            HStack(spacing: Space.sm) {
+                .riffetForm()
+                .disabled(saving)
+                .frame(minHeight: 280)
+            },
+            leading: {
                 SettingsHint("重启 Riffet 后生效。")
-                Spacer(minLength: Space.sm)
-                Button("取消") { if dirty { confirmDiscard = true } else { dismiss() } }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(saving)
-                SettingsActionButton("保存", kind: .primary) { Task { await save() } }
-                    .disabled(!dirty || saving)
+                if saving { Spinner(size: .small) }
             }
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.md)
-        }
-        .frame(minWidth: 560, idealWidth: 620, minHeight: 420, idealHeight: 520)
-        .background(palette.bg)
+        )
         .interactiveDismissDisabled(dirty)
-        .confirmationDialog("放弃未保存的更改？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("放弃更改", role: .destructive) { dismiss() }
-            Button("继续编辑", role: .cancel) {}
-        }
+        .confirmSheet("放弃未保存的更改？", isPresented: $confirmDiscard, action: SheetAction("放弃更改", kind: .danger) { dismiss() }, cancelTitle: "继续编辑")
     }
 
     private var gatewayBinding: Binding<String> {

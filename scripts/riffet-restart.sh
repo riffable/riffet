@@ -16,7 +16,7 @@
 #
 # Waiting for idle asks the daemon what a restart would actually end
 # (GET /api/service/restartable) instead of "any session running": turns of
-# Claude, Cursor, Codex and Traex live in tmux or a detached app-server, survive
+# Claude, Cursor, Codex and Traex live in riffet-mux or a detached app-server, survive
 # the restart and are picked up again after it, so they do not block. Writes
 # still being confirmed, and turns or background tasks of Droid, Pi, DSH and chat,
 # do. While waiting the daemon is drained (POST /api/service/drain): new messages
@@ -167,7 +167,6 @@ case $HOST in
 esac
 
 DAEMON_JSON="$STATE_DIR/daemon.json"
-SOCK="$STATE_DIR/tmux.sock"
 
 # The quoting helpers below assume a bash-compatible login shell. It is used to
 # ask the user's own shell what PATH it has, and never to run the daemon: a
@@ -196,7 +195,7 @@ esac
 # So: scrub the leak-prone names, then take PATH from the user's own shell with
 # fallbacks. Deprecated RIFFET_* names are still honoured by the served CLI.
 LEAKED_PREFIXES=(ANTHROPIC_ CLAUDE_ CLAUDE_CODE_ CURSOR_ MIRAGE_ SSH_ RIFFET_RESTART_)
-LEAKED_KEYS=(TMUX TMUX_PANE OLDPWD SHLVL _ PROMPT_COMMAND)
+LEAKED_KEYS=(TMUX TMUX_PANE OLDPWD SHLVL _ PROMPT_COMMAND COLORFGBG TERM_PROGRAM TERM_PROGRAM_VERSION TERM_SESSION_ID)
 if [[ -n ${RIFFET_ENV_DROP:-} ]]; then
   # shellcheck disable=SC2206
   LEAKED_PREFIXES+=(${RIFFET_ENV_DROP})
@@ -449,10 +448,76 @@ health_ok() {
   fi
 }
 
-terminal_count() {
-  command -v tmux >/dev/null 2>&1 || { printf '0\n'; return 0; }
-  [[ -S $SOCK ]] || { printf '0\n'; return 0; }
-  tmux -S "$SOCK" ls 2>/dev/null | wc -l | tr -d ' '
+mux_terminal_count() {
+  local real_state=$STATE_DIR
+  if [[ -d $STATE_DIR ]]; then
+    real_state=$(cd -- "$STATE_DIR" 2>/dev/null && pwd -P || printf '%s' "$STATE_DIR")
+  fi
+  ps -Aww -o args= 2>/dev/null | awk -v s1="$STATE_DIR" -v s2="$real_state" '
+    /(^|[[:space:]\/])riffet-mux(-[^[:space:]\/]+)?([[:space:]]|$)/ && index($0, "--terminal-id") > 0 {
+      line = $0 " "
+      if (index(line, "--state-dir " s1 " ") > 0 || index(line, "--state-dir=" s1 " ") > 0 ||
+          index(line, "--state-dir " s2 " ") > 0 || index(line, "--state-dir=" s2 " ") > 0) {
+        c++
+      }
+    }
+    END { print c + 0 }
+  '
+}
+
+# Inspect running riffet-mux daemons for $STATE_DIR: sum RSS, flag any daemon
+# at or above 256 MiB (262144 KB), and on Linux flag daemons whose /proc/<pid>/exe
+# resolves to a deleted binary (rebuilt or replaced after the daemon started).
+mux_daemon_health() {
+  local real_state=$STATE_DIR
+  if [[ -d $STATE_DIR ]]; then
+    real_state=$(cd -- "$STATE_DIR" 2>/dev/null && pwd -P || printf '%s' "$STATE_DIR")
+  fi
+  local rows pid rss_kb total_kb=0 count=0 high_count=0 old_count=0
+  local high_list='' old_list='' exe_target='' rss_mb=0
+  rows=$(ps -Aww -o pid=,rss=,args= 2>/dev/null | awk -v s1="$STATE_DIR" -v s2="$real_state" '
+    {
+      pid = $1; rss = $2
+      line = $0
+      sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+/, "", line)
+      args = " " line " "
+      if (args ~ /(^|[[:space:]\/])riffet-mux(-[^[:space:]\/]+)?([[:space:]]|$)/ && index(args, "--terminal-id") > 0) {
+        if (index(args, "--state-dir " s1 " ") > 0 || index(args, "--state-dir=" s1 " ") > 0 ||
+            index(args, "--state-dir " s2 " ") > 0 || index(args, "--state-dir=" s2 " ") > 0) {
+          print pid, rss
+        }
+      }
+    }
+  ' || true)
+  [[ -n $rows ]] || return 0
+
+  while read -r pid rss_kb; do
+    [[ $pid =~ ^[0-9]+$ && $rss_kb =~ ^[0-9]+$ ]] || continue
+    count=$(( count + 1 ))
+    total_kb=$(( total_kb + rss_kb ))
+    rss_mb=$(( (rss_kb + 512) / 1024 ))
+    if (( rss_kb >= 262144 )); then
+      high_count=$(( high_count + 1 ))
+      high_list+="${high_list:+, }pid ${pid} (${rss_mb} MiB)"
+    fi
+    if [[ -L /proc/$pid/exe ]]; then
+      exe_target=$(readlink -- "/proc/$pid/exe" 2>/dev/null || true)
+      if [[ $exe_target == *" (deleted)" ]]; then
+        old_count=$(( old_count + 1 ))
+        old_list+="${old_list:+, }pid ${pid} (${rss_mb} MiB)"
+      fi
+    fi
+  done <<<"$rows"
+
+  (( count > 0 )) || return 0
+  local total_mb=$(( (total_kb + 512) / 1024 ))
+  log "riffet-mux 守护进程：${count} 个 · 合计 ${total_mb} MiB RSS"
+  if (( high_count > 0 )); then
+    warn "检测到 ${high_count} 个高内存 riffet-mux 守护进程（>= 256 MiB）：${high_list}（关闭对应终端或停掉空闲会话后将用新进程重建）"
+  fi
+  if (( old_count > 0 )); then
+    warn "检测到 ${old_count} 个运行在旧版二进制上的 riffet-mux 守护进程：${old_list}（重启服务会保留持久终端，重建对应会话/终端后才会切到新二进制）"
+  fi
 }
 
 # Sessions with a turn in flight, asked of the daemon at $1.
@@ -661,10 +726,14 @@ report_environment() {
 # Report the deployment's state. Returns non-zero only when it is unhealthy;
 # a loopback-only bind or an unclean environment is a warning, not a failure.
 report_state() {
-  local url lan busy count titles token='' healthy=0
+  local url lan busy count titles token='' healthy=0 mux_count
   read_daemon
   log "数据目录：$STATE_DIR"
-  log "持久终端：$(terminal_count) 个（存放在 ${SOCK}，重启服务不影响）"
+  mux_count=$(mux_terminal_count)
+  log "持久终端：${mux_count} 个（riffet-mux，重启服务不影响）"
+  if (( mux_count > 0 )); then
+    mux_daemon_health
+  fi
   if [[ -z $DAEMON_PID ]] || ! pid_alive "$DAEMON_PID"; then
     log "服务状态：已停止"
     return 1

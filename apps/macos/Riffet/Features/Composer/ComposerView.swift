@@ -38,7 +38,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     @State private var pickingLater = false
     @State private var laterDate = Date.now
     /// The draft this view last showed: a change of draft (another conversation's) is not animated.
-    @State private var shownDraft: ObjectIdentifier?
+    @State private var shownDraft: ComposerModel?
     @State private var highlight = 0
     @State private var dismissed: (text: String, caret: Int)?
     @State private var files: [FileEntry] = []
@@ -72,7 +72,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
 
     /// How the card's own size changes animate; nothing while it switches drafts or under Reduce Motion.
     private var motion: Animation? {
-        reduceMotion || shownDraft != ObjectIdentifier(model) ? nil : ComposerMotion.resize
+        reduceMotion || shownDraft !== model ? nil : ComposerMotion.resize
     }
 
     /// What changes the card's height besides the text: the attachment row and the status line.
@@ -102,9 +102,10 @@ struct ComposerView<Controls: View, Trailing: View>: View {
 
     private var slashItems: [NativeSlashItem] { slashGroups.flatMap(\.items) }
 
-    /// A typed leading command the catalog does not list is still sendable as text (`Composer.tsx`).
+    /// Only offer forwarding when the provider accepts unlisted commands.
     private var unknownCommand: String? {
-        guard case let .slash(query, _, leading)? = trigger, features.slash != nil, leading, !query.isEmpty, !slashItems.contains(where: { $0.name == query }) else { return nil }
+        guard case let .slash(query, _, leading)? = trigger, let catalog = features.slash, catalog.slashPolicy?.unknown != "reject",
+              leading, !query.isEmpty, !slashItems.contains(where: { $0.name == query }) else { return nil }
         return query
     }
 
@@ -133,13 +134,14 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         box
             .frame(maxHeight: isFullscreen ? .infinity : nil)
             .animation(motion, value: LayoutKey(items: model.items.map(\.id), references: features.references.map { $0.sessionId ?? $0.path }, status: statusMessage))
-            // A conversation kept under the home page or a page takes the keyboard only once it is back.
-            .onAppear {
-                shownDraft = ObjectIdentifier(model)
-                if !covered { model.focus() }
+            // Opening the new-session page or a conversation leaves the keyboard where it was: the
+            // composer takes it on a click, or when a keyboard command asks (⌘N, ↩ in the sidebar).
+            .onAppear { shownDraft = model }
+            .onChange(of: ObjectIdentifier(model)) { _, _ in
+                shownDraft?.cancelUploads()
+                shownDraft = model
             }
-            .onChange(of: ObjectIdentifier(model)) { _, draft in shownDraft = draft }
-            .onChange(of: covered) { _, covered in if !covered { model.focus() } }
+            .onDisappear { shownDraft?.cancelUploads() }
             .onReceive(NotificationCenter.default.publisher(for: .riffetFocusComposer)) { note in
                 if note.targets(scope), !covered { model.focus() }
             }
@@ -164,7 +166,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                                 .transition(.opacity)
                         }
                         ForEach(model.items) { item in
-                            AttachmentChip(item: item) { model.remove(item.id) }
+                            AttachmentChip(item: item, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
                                 .transition(.opacity)
                         }
                     }
@@ -187,6 +189,9 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     height: $textHeight,
                     caret: $model.caret,
                     focusToken: model.focusToken,
+                    focusAnswered: model.focusAnswered,
+                    focusOwner: ObjectIdentifier(model),
+                    onFocusAnswered: { [model] in model.focusAnswered = $0 },
                     caretRequest: model.caretRequest,
                     enterSends: features.enterSends,
                     fontSize: S(14),
@@ -233,7 +238,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         .frame(maxHeight: isFullscreen ? .infinity : nil)
         // The user bubble's radius: what is typed and what was sent share one shape.
         .background(
-            ComposerBoundaryProbe { focusBoundary.card = $0 }
+            ComposerBoundaryProbe(slot: focusBoundary.card)
                 .allowsHitTesting(false)
         )
         .background(
@@ -262,10 +267,9 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     choose: choose, hover: { highlight = $0 }
                 )
                 .background(
-                    ComposerBoundaryProbe { focusBoundary.menu = $0 }
+                    ComposerBoundaryProbe(slot: focusBoundary.menu)
                         .allowsHitTesting(false)
                 )
-                .onDisappear { focusBoundary.menu = nil }
                 .frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { menuHeight = $0 }
@@ -292,13 +296,11 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             }
             .buttonStyle(IconButtonStyle(size: 28))
             .disabled(!sendEnabled || !model.canSend || model.schedulingLater)
-            .help("稍后发送")
+            .tip("稍后发送")
             .accessibilityLabel("稍后发送")
             .stylePopover(isPresented: $pickingLater, arrowEdge: .top) {
                 VStack(alignment: .trailing, spacing: Space.md) {
-                    DatePicker("", selection: $laterDate, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
-                        .labelsHidden()
-                        .datePickerStyle(.graphical)
+                    RiffetDateField(selection: $laterDate, minimum: .now, components: [.date, .hourAndMinute])
                     Button("安排") { pickingLater = false; sendLater(laterDate) }
                         .buttonStyle(SolidButtonStyle(kind: .primary))
                 }
@@ -325,7 +327,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         }
         .buttonStyle(IconButtonStyle(size: 28))
         .background(MenuAnchorView(anchor: attachAnchor))
-        .help("添加附件（也可以拖入或粘贴）")
+        .tip("添加附件（也可以拖入或粘贴）")
     }
 
     /// Types an @ at the caret (after a space when it would join a word), which opens the mention menu.
@@ -344,7 +346,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 .font(.riffet(size: S(11)))
         }
         .buttonStyle(IconButtonStyle(size: fullscreenButtonSize))
-        .help(isFullscreen ? "退出全屏编辑 (esc)" : "全屏编辑")
+        .tip(isFullscreen ? "退出全屏编辑 (esc)" : "全屏编辑")
         .accessibilityLabel(isFullscreen ? "退出全屏编辑 (esc)" : "全屏编辑")
     }
 
@@ -476,7 +478,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     /// circle stays (docs/design/macos-native.md 1.3).
     private var actionButton: some View {
         let interrupting = sendState?.interrupting == true
-        let stopping = onStop != nil && (interrupting || (working || background > 0) && !hasText)
+        let stopping = onStop != nil && (interrupting || !hasText || sendState?.sending == true)
         return Button { if stopping { onStop?() } else { onSend(false) } } label: {
             ZStack {
                 Group {
@@ -494,20 +496,22 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         }
         .buttonStyle(ComposerActionButtonStyle())
         .disabled(stopping
-            ? sendState?.sending == true || interrupting
+            ? interrupting
             : !sendEnabled || !model.canSend || model.schedulingLater || sendState?.sending == true || interrupting)
-        .help(stopping
-            ? (interrupting ? String(localized: "停止中") : working ? String(localized: "停止当前任务 (⌘.)") : String(localized: "停止后台任务 (⌘.)"))
+        .tip(stopping
+            ? (interrupting ? String(localized: "停止中") : working || background == 0 ? String(localized: "停止当前任务 (⌘.)") : String(localized: "停止后台任务 (⌘.)"))
             : working && onStop != nil ? String(localized: "\(features.steersWhileRunning ? String(localized: "补充到当前任务") : String(localized: "排队发送")) (\(sendKey))；⇧⌘↩ 停止并发送") : String(localized: "发送 (\(sendKey))"))
         .accessibilityLabel(stopping
-            ? (interrupting ? String(localized: "停止中") : working ? String(localized: "停止当前任务") : String(localized: "停止后台任务"))
+            ? (interrupting ? String(localized: "停止中") : working || background == 0 ? String(localized: "停止当前任务") : String(localized: "停止后台任务"))
             : working ? (features.steersWhileRunning ? String(localized: "补充到当前任务") : String(localized: "加入发送队列")) : String(localized: "发送消息"))
         .contextMenu {
-            if !stopping, working {
+            if !stopping {
                 if let enqueue = features.enqueue { Button("加入队列", action: enqueue).disabled(!sendEnabled || !model.canSend) }
                 if let onStop {
-                    Button("停止当前任务", action: onStop).disabled(sendState?.sending == true || interrupting)
-                    Button("停止并发送") { onSend(true) }.disabled(!model.canSend || sendState?.sending == true || interrupting)
+                    Button("停止当前任务", action: onStop).disabled(interrupting)
+                    if working {
+                        Button("停止并发送") { onSend(true) }.disabled(!model.canSend || sendState?.sending == true || interrupting)
+                    }
                 }
             }
         }
@@ -583,6 +587,7 @@ extension ComposerView where Trailing == EmptyView {
 
 struct AttachmentChip: View {
     let item: ComposerModel.Item
+    let retry: () -> Void
     let remove: () -> Void
     @Environment(\.palette) private var palette
     @State private var hovering = false
@@ -611,16 +616,24 @@ struct AttachmentChip: View {
             .opacity(previewHidden ? 0 : 1)
             .contentShape(Rectangle())
             .onTapGesture { preview() }
-            .help(isImage ? String(localized: "预览") : item.file.name)
+            .tip(isImage ? String(localized: "预览") : item.file.name)
             VStack(alignment: .leading, spacing: 1) {
                 Text(displayName).font(.riffet(size: S(12))).foregroundStyle(palette.fg).lineLimit(1)
                 Group {
                     switch item.state {
-                    case .uploading: Text("上传中…")
+                    case .queued: Text("等待上传")
+                    case .uploading:
+                        if let source = item.file.source, source.size > 0 {
+                            Text(Double(item.file.progress.sent) / Double(source.size), format: .percent.precision(.fractionLength(0)))
+                        } else { Text("上传中…") }
                     case let .uploaded(attachment):
                         let byteCount = Int64(item.file.bytes.size) > 0 ? Int64(item.file.bytes.size) : attachment.size
                         Text(ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file))
-                    case let .failed(message): Text(message).foregroundStyle(palette.danger)
+                    case let .failed(message):
+                        HStack(spacing: Space.xs) {
+                            Text(message).foregroundStyle(palette.danger)
+                            Button("重试", action: retry).buttonStyle(.plain).foregroundStyle(palette.accent).fixedSize()
+                        }
                     }
                 }
                 .font(.riffet(size: S(11)))
@@ -641,6 +654,7 @@ struct AttachmentChip: View {
                     .background(Circle().fill(palette.fg3))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("移除")
             .offset(x: 5, y: -5)
             .opacity(hovering ? 1 : 0)
         }
@@ -716,7 +730,7 @@ struct SessionControls: View {
                         Task { await workbench.setApproval(value, for: session.id) }
                     }
                     .equatable()
-                    .help("权限模式")
+                    .tip("权限模式")
                     .transition(.opacity)
                 }
                 if session.agentID != AgentDirectory.quickChat, session.archivedAt == nil {
@@ -838,7 +852,7 @@ struct ContextMeter: View {
             .frame(width: S(13), height: S(13))
         }
         .buttonStyle(ChipButtonStyle())
-        .help(hint)
+        .tip(hint)
         .accessibilityLabel(title)
         .accessibilityValue(Text(verbatim: "\(percent)%"))
         .stylePopover(isPresented: $open, arrowEdge: .top) {
@@ -1228,7 +1242,7 @@ struct OptionMenu: View, Equatable {
         .buttonStyle(ChipButtonStyle())
         .background(MenuAnchorView(anchor: anchor))
         .fixedSize()
-        .help("\(title)：\(value)")
+        .tip("\(title)：\(value)")
         .accessibilityLabel(title)
         .accessibilityValue(value)
     }

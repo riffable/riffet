@@ -99,6 +99,23 @@ describe('RunMetricsTracker', () => {
     expect(steps).toHaveLength(2);
   });
 
+  it('publishes a throttled update when its window closes', () => {
+    vi.useFakeTimers();
+    try {
+      const { runs, report } = recorder();
+      const tracker = new RunMetricsTracker(report, { throttleMs: 500 });
+      // One read settles a response and opens the next; then nothing arrives while a tool runs.
+      tracker.update({ stepId: 'a', outputTokens: 752, startedAt: 0, endedAt: 1_000, window: 'transcript', live: false }, true);
+      tracker.update({ stepId: 'b', outputTokens: 629, startedAt: 1_000, endedAt: 2_000, window: 'transcript', live: true });
+      expect(runs.at(-1)?.outputTokens).toBe(752);
+      vi.advanceTimersByTime(500);
+      expect(runs.at(-1)).toMatchObject({ outputTokens: 1_381, steps: 2 });
+      expect(runs).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('counts a growing live stream without rescanning it from the start', () => {
     const { report } = recorder();
     const tracker = new RunMetricsTracker(report, { throttleMs: 0 });

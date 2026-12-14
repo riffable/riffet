@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { runProcess } from '@riffet/plugin-api/kit';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
+import { AppError } from '../../errors.js';
 import { readProbe, type AppServerProbe, type CodexFlavor } from './flavors.js';
+import { appServerCredentialDir } from '../shared/app-server-daemons.js';
 import { resolveCliExecutable } from '../shared/cli-resolve.js';
 import { versionAtLeast } from '../shared/cli-version.js';
 import type { NativeBackendProfileConfig } from '../types.js';
@@ -43,7 +45,7 @@ const CODEX_PERMISSIONS: Record<CodexPermissionId, { approvalPolicy: 'on-request
 export function normalizePermission(value: string | undefined, flavor: CodexFlavor['id'] = 'codex'): PermissionId {
   if (flavor === 'traex' && value === 'auto-review') return value;
   if (value === 'read-only' || value === 'danger-full-access') return value;
-  if (value === 'dontAsk' && flavor === 'codex') return value;
+  if (value === 'dontAsk') return value;
   if (value === 'unrestricted') return 'danger-full-access';
   return 'on-request';
 }
@@ -51,12 +53,28 @@ export function normalizePermission(value: string | undefined, flavor: CodexFlav
 export function permissionOf(value: string | undefined, flavor: CodexFlavor['id'] = 'codex'): Permission {
   const id = normalizePermission(value, flavor);
   const permission = CODEX_PERMISSIONS[id === 'auto-review' ? 'on-request' : id];
-  if (flavor !== 'traex') return { ...permission, id };
+  // Eligible OpenAI sessions in Codex 0.177+ default `approvalsReviewer` to `auto_review`;
+  // Riffet's Codex presets all route approvals to the user unless a custom reviewer is chosen.
+  if (flavor !== 'traex') return { ...permission, id, approvalsReviewer: 'user' };
   // TRAE's native workspace profile includes network access. Its Auto Mode uses that same
   // profile with Guardian review; always name the reviewer so leaving Auto Mode clears it.
   return { ...permission, id, approvalsReviewer: id === 'auto-review' ? 'auto_review' : 'user', permissions: {
     type: 'profile', id: id === 'read-only' ? ':read-only' : id === 'danger-full-access' ? ':danger-full-access' : ':workspace',
   } };
+}
+
+/** Read Codex's effective settings without changing the user's saved preset. Incomplete replies carry no verdict. */
+export function reportedCodexPermission(settings: Record<string, unknown> | undefined): CodexPermissionId | 'custom' | undefined {
+  const sandbox = asRecord(settings?.sandboxPolicy ?? settings?.sandbox);
+  if (!sandbox?.type || !settings?.approvalPolicy || !settings.approvalsReviewer) return undefined;
+  const profile = asRecord(settings.activePermissionProfile ?? settings.permissionProfile);
+  if (settings.approvalsReviewer !== 'user' || (profile && (!Array.isArray(profile.modifications) || profile.modifications.length))) return 'custom';
+  for (const [id, preset] of Object.entries(CODEX_PERMISSIONS)) {
+    const profileId = preset.sandbox === 'workspace-write' ? ':workspace' : ':' + preset.sandbox;
+    if (profile && profile.id !== profileId) continue;
+    if (settings.approvalPolicy === preset.approvalPolicy && isDeepStrictEqual(sandbox, sandboxPolicyOf(preset.sandbox))) return id as CodexPermissionId;
+  }
+  return 'custom';
 }
 
 /** Recognize the native presets only; custom profiles must not be relabelled as a built-in. */
@@ -148,17 +166,24 @@ export function providerEnv(profile: NativeBackendProfileConfig, flavor: CodexFl
 
 /** Where loopback app-servers keep their token files: private to this user, outside any project. */
 export function credentialDirFor(flavor: Pick<CodexFlavor, 'id'>): string {
-  return join(homedir(), '.riffet', flavor.id, 'endpoints');
+  return appServerCredentialDir(flavor.id);
 }
 
-/** Every flavor's credential directory, for code that looks for app-servers of any flavor. */
-export function appServerCredentialDirs(): string[] {
-  return (['codex', 'traex'] as const).map(id => credentialDirFor({ id }));
+/** Check both the installed CLI (picker) and the attached process (writes). They can differ after an upgrade. */
+export function supportsCollaborationMode(flavor: CodexFlavor, version: string | undefined): boolean {
+  return !flavor.minModeVersion || supportsFlavorVersion(version, flavor.id, flavor.minModeVersion);
 }
 
-/** The CLI's own collaboration mode for a stored mode id, or undefined for one it does not have. */
-export function collaborationModeOf(mode: string | undefined): 'default' | 'plan' | undefined {
-  return mode === 'plan' || mode === 'default' ? mode : undefined;
+/** A collaboration mode overrides the top-level model and effort on both settings updates and turns. */
+export function collaborationModeOf(flavor: CodexFlavor, version: string | undefined, selected: string | undefined, model: string | undefined, effort: string | undefined) {
+  if (!selected || !flavor.modes.some(option => option.id === selected)) return undefined;
+  if (!model || !supportsCollaborationMode(flavor, version)) {
+    if (selected === 'plan') {
+      throw new AppError('NATIVE_MODE_UNSUPPORTED', `Cannot start Plan mode on the current ${flavor.label} thread.`, 409);
+    }
+    return undefined;
+  }
+  return { mode: selected === 'agent' ? 'default' : selected, settings: { model, reasoning_effort: effort === 'default' ? null : effort ?? null } };
 }
 
 /** Verified steering floors; TRAE correlates steer inputs through persisted text elements. */
@@ -166,9 +191,17 @@ export const STEER_MIN_VERSIONS: Record<CodexFlavor['id'], string> = { codex: '0
 
 /** Only the flavor's own `--version` line or app-server user agent counts, never any other number. */
 export function supportsSteerVersion(version: string | undefined, flavor: CodexFlavor['id'] = 'codex'): boolean {
+  return supportsFlavorVersion(version, flavor, STEER_MIN_VERSIONS[flavor]);
+}
+
+export function supportsTraeMember(version: string | undefined): boolean {
+  return supportsFlavorVersion(version, 'traex', '0.217.0');
+}
+
+function supportsFlavorVersion(version: string | undefined, flavor: CodexFlavor['id'], minimum: string): boolean {
   const prefix = flavor === 'codex' ? 'codex(?:-cli)?' : '(?:traecli|traex)';
   const match = version?.trim().match(new RegExp(`^(?:(?:${prefix})\\s+|(?:Codex Desktop|riffet)/)?(v?\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?)(?:\\s+\\([^\\r\\n]*\\))?$`));
-  return Boolean(match && versionAtLeast(match[1], STEER_MIN_VERSIONS[flavor]));
+  return Boolean(match && versionAtLeast(match[1], minimum));
 }
 
 async function probeCliCommand(executable: string, args: string[], maxBuffer: number) {
@@ -248,7 +281,8 @@ export const RIFFET_MCP_EXPOSURE = {
 export function permissionParamsOf(permission: Permission, sandboxField: 'sandbox' | 'sandboxPolicy'): Record<string, unknown> {
   return {
     approvalPolicy: permission.approvalPolicy,
-    ...(permission.permissions ? { permissions: permission.permissions, approvalsReviewer: permission.approvalsReviewer }
+    ...(permission.approvalsReviewer ? { approvalsReviewer: permission.approvalsReviewer } : {}),
+    ...(permission.permissions ? { permissions: permission.permissions }
       : { [sandboxField]: sandboxField === 'sandbox' ? permission.sandbox : sandboxPolicyOf(permission.sandbox) }),
   };
 }

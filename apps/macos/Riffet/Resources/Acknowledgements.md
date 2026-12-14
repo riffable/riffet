@@ -38,10 +38,28 @@ Package.resolved or RiffetKit's Kotlin dependencies contain a library this file 
 | Inter (variable) | `Fonts/InterVariable.ttf` | 4.1 | OFL-1.1 | https://github.com/rsms/inter | `Licenses/Inter.txt` |
 | JetBrains Mono (variable) | `Fonts/JetBrainsMono-Variable.ttf` | 2.304 | OFL-1.1 | https://github.com/JetBrains/JetBrainsMono | `Licenses/JetBrainsMono.txt` |
 | Lucide icons, in `Icons.xcassets` | `lucide-react` | package.json | ISC | https://github.com/lucide-icons/lucide | `Licenses/lucide.txt` |
-| Phosphor Icons, in `Icons.xcassets` | `@phosphor-icons/react` | package.json | MIT | https://github.com/phosphor-icons/react | `Licenses/phosphor.txt` |
-| Tabler Icons, in `Icons.xcassets/tabler` | `tabler-icons` | 3.35.0 | MIT | https://github.com/tabler/tabler-icons | `Licenses/tabler.txt` |
-| Material Symbols, in `Icons.xcassets/material-symbols` | `material-symbols` | apps/mobile/shared/NOTICE | Apache-2.0 | https://github.com/google/material-design-icons | `Licenses/material-symbols.txt` |
-| Fluent System Icons, in `Icons.xcassets/fluent` | `@fluentui/svg-icons` | 1.1.345 | MIT | https://github.com/microsoft/fluentui-system-icons | `Licenses/fluent.txt` |
-| Octicons, in `Icons.xcassets/octicons` | `@primer/octicons` | 19.42.0 | MIT | https://github.com/primer/octicons | `Licenses/octicons.txt` |
-| Material Design Icons, in `Icons.xcassets/mdi` | `@mdi/svg` | 7.4.47 | Pictogrammers Free License (Apache-2.0) | https://github.com/Templarian/MaterialDesign | `Licenses/mdi.txt` |
-| Remix Icon, in `Icons.xcassets/remix` | `remixicon` | 4.6.0 | Apache-2.0 | https://github.com/Remix-Design/RemixIcon | `Licenses/remix.txt` |
+| libghostty-vt (bundled in `riffet-mux`) | `libghostty-vt` | 1.0.2 | MIT | https://github.com/ghostty-org/ghostty | `server/bin/MUX-LICENSES/libghostty-vt.txt` |
+| uucode (bundled in `riffet-mux` via libghostty-vt) | `uucode` | 0.2.0 | MIT AND Unicode-3.0 | https://github.com/jacobsandlund/uucode | `server/bin/MUX-LICENSES/uucode.txt` |
+| libc (statically linked in `riffet-mux`, `riffet-process`, and `riffet-index`) | `libc` | 0.2.191 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc | `server/bin/THIRD_PARTY_NOTICES.md` |
+| serde (statically linked in `riffet-mux`, `riffet-process`, and `riffet-index`) | `serde` | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | `server/bin/THIRD_PARTY_NOTICES.md` |
+| serde_json (statically linked in `riffet-mux`, `riffet-process`, and `riffet-index`) | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json | `server/bin/THIRD_PARTY_NOTICES.md` |
+| encoding_rs (statically linked in `riffet-index` via grep-searcher) | `encoding_rs` | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | https://github.com/hsivonen/encoding_rs | `server/bin/THIRD_PARTY_NOTICES.md` |
+| tree-sitter (statically linked in `riffet-index`) | `tree-sitter` | 0.25.10 | MIT | https://github.com/tree-sitter/tree-sitter | `server/bin/THIRD_PARTY_NOTICES.md` |
+| tree-sitter-kotlin-ng (statically linked in `riffet-index`) | `tree-sitter-kotlin-ng` | 1.1.0 | MIT | https://github.com/tree-sitter-grammars/tree-sitter-kotlin | `server/bin/THIRD_PARTY_NOTICES.md` |
+| tree-sitter-java (statically linked in `riffet-index`) | `tree-sitter-java` | 0.23.5 | MIT | https://github.com/tree-sitter/tree-sitter-java | `server/bin/THIRD_PARTY_NOTICES.md` |
+| tree-sitter-typescript (statically linked in `riffet-index`) | `tree-sitter-typescript` | 0.23.2 | MIT | https://github.com/tree-sitter/tree-sitter-typescript | `server/bin/THIRD_PARTY_NOTICES.md` |
+| tree-sitter-javascript (statically linked in `riffet-index`) | `tree-sitter-javascript` | 0.25.0 | MIT | https://github.com/tree-sitter/tree-sitter-javascript | `server/bin/THIRD_PARTY_NOTICES.md` |
+| tree-sitter-rust (statically linked in `riffet-index`) | `tree-sitter-rust` | 0.24.2 | MIT | https://github.com/tree-sitter/tree-sitter-rust | `server/bin/THIRD_PARTY_NOTICES.md` |
+| tree-sitter-python (statically linked in `riffet-index`) | `tree-sitter-python` | 0.25.0 | MIT | https://github.com/tree-sitter/tree-sitter-python | `server/bin/THIRD_PARTY_NOTICES.md` |
+| tree-sitter-go (statically linked in `riffet-index`) | `tree-sitter-go` | 0.25.0 | MIT | https://github.com/tree-sitter/tree-sitter-go | `server/bin/THIRD_PARTY_NOTICES.md` |
+| ignore (statically linked in `riffet-index`) | `ignore` | 0.4.35 | Unlicense OR MIT | https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore | `server/bin/THIRD_PARTY_NOTICES.md` |
+| grep-searcher (statically linked in `riffet-index`) | `grep-searcher` | 0.1.18 | Unlicense OR MIT | https://github.com/BurntSushi/ripgrep/tree/master/crates/searcher | `server/bin/THIRD_PARTY_NOTICES.md` |
+| grep-regex (statically linked in `riffet-index`) | `grep-regex` | 0.1.15 | Unlicense OR MIT | https://github.com/BurntSushi/ripgrep/tree/master/crates/regex | `server/bin/THIRD_PARTY_NOTICES.md` |
+| grep-matcher (statically linked in `riffet-index`) | `grep-matcher` | 0.1.10 | Unlicense OR MIT | https://github.com/BurntSushi/ripgrep/tree/master/crates/matcher | `server/bin/THIRD_PARTY_NOTICES.md` |
+| regex (statically linked in `riffet-index`) | `regex` | 1.13.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex | `server/bin/THIRD_PARTY_NOTICES.md` |
+| regex-syntax (statically linked in `riffet-index`) | `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex | `server/bin/THIRD_PARTY_NOTICES.md` |
+| roaring (statically linked in `riffet-index`) | `roaring` | 0.10.12 | MIT OR Apache-2.0 | https://github.com/RoaringBitmap/roaring-rs | `server/bin/THIRD_PARTY_NOTICES.md` |
+| rayon (statically linked in `riffet-index`) | `rayon` | 1.12.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/rayon | `server/bin/THIRD_PARTY_NOTICES.md` |
+| memmap2 (statically linked in `riffet-index`) | `memmap2` | 0.9.12 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/memmap2-rs | `server/bin/THIRD_PARTY_NOTICES.md` |
+| sha2 (statically linked in `riffet-index`) | `sha2` | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes | `server/bin/THIRD_PARTY_NOTICES.md` |
+| miniz_oxide (statically linked in `riffet-index`) | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide | `server/bin/THIRD_PARTY_NOTICES.md` |

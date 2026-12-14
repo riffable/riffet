@@ -13,7 +13,7 @@ export type { PluginGroup };
 const GROUP_LOCATIONS: Partial<Record<PluginGroup, readonly ViewLocation[]>> = { pages: ['main', 'navigation'], panels: ['sidebar', 'panel', 'file'], sessions: ['session-view'] };
 
 function Frame({ children }: { children: ReactNode }) {
-  return <span className="flex size-8 items-center justify-center rounded-md bg-muted text-sm font-medium text-fg-2 [&_svg]:size-4.5">{children}</span>;
+  return <span className="flex size-8 items-center justify-center rounded-control bg-muted text-sm font-medium text-fg-2 [&_svg]:size-4.5">{children}</span>;
 }
 
 /**
@@ -33,14 +33,14 @@ export function PluginMark({ plugin, name }: { plugin: PluginDescriptor; name: s
   const locations = GROUP_LOCATIONS[group];
   const view = locations && declared?.views?.find(item => item.locations.some(location => locations.includes(location)));
   const known = view && knownViewIcon(view.id);
-  if (view && (known || view.icon?.svg)) { const Icon = viewIcon({ id: view.id, icon: known ?? 'square-terminal', iconSvg: !known && Boolean(view.icon?.svg) }); return <Frame><Icon /></Frame>; }
+  if (view && (known || view.icon?.svg)) { const Icon = viewIcon({ id: view.id, icon: known ?? 'wrench', iconSvg: !known && Boolean(view.icon?.svg) }); return <Frame><Icon /></Frame>; }
   const command = group === 'sessions' ? declared?.commands?.find(item => item.menus?.length && item.icon) : undefined;
   if (command) { const Icon = commandIcon(command.icon); return <Frame><Icon /></Frame>; }
   return <NameMark name={name} />;
 }
 
 /** By its static declarations, so a plugin that is off stays in its place. */
-export const installedGroup = (plugin: PluginDescriptor): PluginGroup => pluginGroupOf(plugin.declared);
+export const installedGroup = (plugin: PluginDescriptor): PluginGroup => plugin.group ?? pluginGroupOf(plugin.declared);
 
 export function useGroupTitles(): Record<PluginGroup, string> {
   const { t } = useLingui();

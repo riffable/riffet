@@ -50,6 +50,8 @@ export interface LaneWriter {
   /** Whether an upgrade still refers to the same live message occurrence, rather than a retired or replaced entity. */
   canReproject(event: NativeWorkbenchEvent): boolean;
   commit(batch: LaneBatch): void;
+  /** The input fence's position in this exact lane, including an import that is not serving yet. */
+  inputSent(runId: string, commandId: string, at: string): { generation: string; seq: number };
   /** G3: every turn, also one typed into the CLI directly. Writing it again writes nothing; a `runId` once recorded is kept. */
   turnStarted(turnId: string, at: string, runId?: string): void;
   /**
@@ -95,11 +97,11 @@ export interface LaneWriter {
   rebuild(reason: 'identity-changed'): void;
   /**
    * G4: the scratch log serving this lane's tail while its history is imported into this one, oldest
-   * first. It serves from its first commit until {@link promote}; a lane that has been read already
-   * cannot open one, because it would change the generation twice.
+   * first. It serves from its first commit until {@link promote}. Catch-up may also temporarily
+   * serve a tail beside a preserved main generation after a long period offline.
    */
   readonly scratch: LaneWriter | undefined;
-  openScratch(): LaneWriter;
+  openScratch(options?: { catchUp?: boolean }): LaneWriter;
   /** The import has caught up: the scratch log goes and this one serves, the lane's one generation change. */
   promote(): void;
 }
@@ -125,6 +127,12 @@ export interface TranscriptSource {
   /** The native conversation being read (a thread or transcript id); a change starts the lane over (G8). */
   identity(): string | undefined;
   pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }>;
+  /** Advance independently bound child lanes off the main writer queue. */
+  preparePull?(w: LaneWriter, signal: AbortSignal): Promise<void>;
+  /** Invalidate in-flight child reads before rebinding the main writer. */
+  cancelBackground?(): void;
+  /** Advance the serving main lane without importing history or reading children. */
+  pullMainTail?(w: LaneWriter, signal?: AbortSignal): Promise<void>;
   /** Calls `wake` when the native data may have changed; returns how to stop. */
   watch?(w: LaneWriter, wake: () => void): () => void;
   /** Reads everything already on disk into the log that serves; called before a turn is ended from outside the transcript (G6). */
@@ -228,18 +236,21 @@ export class JournalLaneWriter implements LaneWriter {
     return this.scratchWriter;
   }
 
-  openScratch(): LaneWriter {
+  openScratch(options?: { catchUp?: boolean }): LaneWriter {
     if (this.owner) throw new Error('A scratch log has no scratch log of its own');
     const open = this.scratch;
     if (open) return open;
-    if (this.cursor !== null) throw new Error(`Lane ${this.lane} has been read already and continues from its cursor`);
+    if (this.cursor !== null && !options?.catchUp) throw new Error(`Lane ${this.lane} has been read already and continues from its cursor`);
     return this.scratchWriter = new JournalLaneWriter(this.lanes, this.lane, scratchKeyOf(this.key), this);
   }
 
   promote(): void {
     if (this.owner) return;
     const key = scratchKeyOf(this.key);
-    if (this.journal.peek(key)) this.journal.drop(key);
+    if (this.journal.peek(key)) {
+      this.journal.drop(key);
+      if (this.lane === 'main') this.rebuilt = true;
+    }
     this.scratchWriter?.ledger?.clear();
     this.scratchWriter = undefined;
   }
@@ -331,12 +342,16 @@ export class JournalLaneWriter implements LaneWriter {
    * the same place. The place holds only for this generation of that log.
    */
   inputSent(runId: string, commandId: string, at: string): { generation: string; seq: number } {
-    const target = (this.scratch as JournalLaneWriter | undefined) ?? this;
     const nativeId = inputMetaId(runId);
-    const known = target.journal.locate(target.key, nativeId);
-    if (known) return { generation: target.generation, seq: known.identity };
-    const { head, rows } = target.journal.append(target.key, [{ kind: INPUT_SENT, nativeId, at, payload: { runId, commandId } }]);
+    const known = this.journal.locate(this.key, nativeId);
+    if (known) return { generation: this.generation, seq: known.identity };
+    const { head, rows } = this.journal.append(this.key, [{ kind: INPUT_SENT, nativeId, at, payload: { runId, commandId } }]);
     return { generation: head.generation, seq: rows[0]!.identity };
+  }
+
+  inputPosition(runId: string): ReturnType<LaneWriter['inputSent']> | undefined {
+    const row = this.journal.locate(this.key, inputMetaId(runId));
+    return row?.kind === INPUT_SENT ? { generation: this.generation, seq: row.identity } : undefined;
   }
 
   turnEnded(turnId: string, status: TurnEndStatus, at: string, error?: string): void {

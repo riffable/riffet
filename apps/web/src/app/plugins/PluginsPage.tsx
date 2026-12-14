@@ -13,7 +13,7 @@ import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { api } from '@/lib/api';
 import { syncAppearance } from '@/lib/appearance';
-import { invalidateModelUsage } from '@/lib/catalog-cache';
+import { invalidateModelUsage } from '@/lib/usage-store';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { HttpError } from '@/lib/errors';
 import { localizedText, loadPlugins, refreshPlugins, reloadPlugins, replacePlugin, replacePlugins, usePlugins, usePluginRecovery } from '@/lib/plugins';
@@ -36,6 +36,7 @@ import { AddPluginSourceDialog, EnablePluginSource, PluginSourceMenu } from './P
 import { PLUGIN_GROUPS, PluginMark, installedGroup, useGroupTitles } from './PluginMark';
 import { ALL_SOURCES, PluginsAside, PluginsScopeMenu, sourceScope, type PluginScope } from './PluginsNav';
 import { PluginPageView } from './PluginPageView';
+import { PluginClientPreview } from './PluginClientPreview';
 import type { SettingsSection } from '../settings/settingsSections';
 import { PluginAgentBackendsBlock, hasAgentBackendsBlock } from './PluginAgentBackendsBlock';
 import { PluginChannelsBlock, hasChannelsBlock } from './PluginChannelsBlock';
@@ -163,6 +164,10 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const settingsViews = selected?.declared?.views?.filter(view => view.locations.includes('settings') && view.clients.includes('web')) ?? [];
   const pageTitle = (p: PluginDescriptor) => localizedText(p.declared?.page?.title, [i18n.locale]) ?? t({ message: '设置', context: 'plugin-detail-tab' });
   const selectedHasModelSources = Boolean(selected && pluginModelSources(selected).length > 0);
+  const onPluginPageChanged = () => {
+    if (selectedHasModelSources) invalidateModelUsage({ serverId: '' });
+    void reloadPlugins().catch(() => undefined);
+  };
   const selectedHasStatus = Boolean(selected && hasPluginStatus(selected));
   // Host-drawn blocks for the plugin's extension points (docs/design/system/plugins.md §6.3).
   const selectedHasHostBlock = Boolean(selected && hasHostBlock(selected));
@@ -193,12 +198,18 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     catch (e) { failed(e); }
     finally { operation.current = false; if (alive.current) setBusy(false); }
   };
+  const updatePlugin = async (plugin: PluginDescriptor, patch: PluginUpdate) => {
+    const saved = await api.updatePlugin(plugin.id, patch);
+    replacePlugin(saved);
+    if (pluginModelSources(plugin).length || pluginModelSources(saved).length) invalidateModelUsage({ serverId: '' });
+    return saved;
+  };
   // A row's switch is that plugin's own change: it waits on its row alone, not on the page (the server orders changes per plugin).
   const [switching, setSwitching] = useState<ReadonlyMap<string, boolean>>(new Map());
   const switchPlugin = async (plugin: PluginDescriptor, enabled: boolean) => {
     const key = keyOf(plugin);
     setSwitching(current => new Map(current).set(key, enabled)); setError('');
-    try { replacePlugin(await api.updatePlugin(plugin.id, { enablement: enabled ? 'on' : 'off' })); await changed(); }
+    try { await updatePlugin(plugin, { enablement: enabled ? 'on' : 'off' }); await changed(); }
     catch (e) { failed(e); }
     finally { if (alive.current) setSwitching(current => { const next = new Map(current); next.delete(key); return next; }); }
   };
@@ -217,7 +228,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     nav.setPluginSubpage(modelSourceSubpage?.kind === 'models' && modelSourceSubpage.from === 'all-providers'
       ? { kind: 'all-providers' } : undefined);
   });
-  const update = (patch: PluginUpdate, target = selected) => target && list?.some(plugin => keyOf(plugin) === keyOf(target) && !plugin.rejected) && run(async () => { replacePlugin(await api.updatePlugin(target.id, patch)); });
+  const update = (patch: PluginUpdate, target = selected) => target && list?.some(plugin => keyOf(plugin) === keyOf(target) && !plugin.rejected) && run(() => updatePlugin(target, patch));
   const install = async (source: InstallSource, capabilities?: string[], trusted = false) => {
     if (operation.current || customBusy) return;
     const intent = nav.beginNavigationIntent();
@@ -284,9 +295,8 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     });
   };
   const save = () => selected && baseline && !unavailable && run(async () => {
-    const saved = await api.updatePlugin(selected.id, { settings: draft, ...(baseline.configRevision ? { configRevision: baseline.configRevision } : {}) });
-    replacePlugin(saved); setBaseline(saved); setDraft({});
-    if (pluginModelSources(saved).length > 0) invalidateModelUsage();
+    const saved = await updatePlugin(selected, { settings: draft, ...(baseline.configRevision ? { configRevision: baseline.configRevision } : {}) });
+    setBaseline(saved); setDraft({});
   });
   const [logs, setLogs] = useState<PluginLogEntry[]>([]);
   useEffect(() => setLogs([]), [selected?.id]);
@@ -405,7 +415,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         )}
 
         {!modelSourceSubpage && selected.declared?.page && (showPluginPage
-          ? <PluginPageView key={selected.id} pluginId={selected.id} {...(pageElsewhere ? { elsewhere: pageElsewhere } : {})} refreshKey={pageRevision} disabled={working || !reachable} onChanged={() => { void reloadPlugins().catch(() => undefined); }} footer={remainingFlowActions} />
+          ? <PluginPageView key={selected.id} pluginId={selected.id} {...(pageElsewhere ? { elsewhere: pageElsewhere } : {})} refreshKey={pageRevision} disabled={working || !reachable} onChanged={onPluginPageChanged} footer={remainingFlowActions} />
           : <div className="flex flex-col items-start gap-3 text-sm text-fg-3"><p><Trans>启用插件后可用</Trans></p>{!missing && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable || selected.rejected || Boolean(selected.stopping)} onClick={() => void update({ enablement: 'on' })}><Trans>启用插件</Trans></Button>}</div>)}
 
         {!modelSourceSubpage && !selected.declared?.page && selected.settings.length > 0 && (
@@ -500,7 +510,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         <Button className="self-start" size="sm" variant="secondary" disabled={working || unavailable || !reachable} onClick={() => void run(async () => { setDiagnostics(await api.pluginDiagnostics(selected.id)); })}><Trans>运行诊断</Trans></Button>
         <Button className="self-start" size="sm" variant="secondary" disabled={working || unavailable || !reachable} onClick={() => void run(async () => { setLogs((await api.pluginLogs(selected.id)).logs); })}><Trans>日志</Trans></Button>
         {logs.length > 0 && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-fg-3">{logs.map(log => `${log.at} ${log.version ?? ''} #${log.generation} ${log.level} ${log.phase} ${log.message}`).join('\n')}</pre>}
-        {diagnostics.map((check, index) => <div key={check.id + index} className="rounded-lg border border-line p-3"><p className="font-medium">{check.label}</p><p className="break-words text-fg-3">{check.detail}</p>{check.fix && <p className="mt-1 break-words text-fg-3">{check.fix}</p>}</div>)}
+        {diagnostics.length > 0 && <SettingsGroup>{diagnostics.map((check, index) => <div key={check.id + index} className="py-3"><p className="font-medium">{check.label}</p><p className="break-words text-fg-3">{check.detail}</p>{check.fix && <p className="mt-1 break-words text-fg-3">{check.fix}</p>}</div>)}</SettingsGroup>}
         {selected.compatibility?.server?.ok === false && <p><Trans>服务器版本不兼容</Trans></p>}
         {selected.compatibility?.web && !satisfiesHostApi(PLUGIN_WEB_API_VERSION, selected.compatibility.web.range) && <p><Trans>当前客户端版本不兼容</Trans></p>}
         {selected.requires?.map(dependency => <Button key={dependency.id} size="sm" className="self-start" variant="quiet" onClick={() => { const target = list?.find(p => p.id === dependency.id); if (target) void select(target); }}>{dependency.id}</Button>)}
@@ -509,7 +519,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       </div>
   </section>;
   // Management and diagnostics are both rare: one tab, diagnostics below.
-  const management = selected && <div className="flex min-w-0 flex-col gap-6">{managementContent}{diagnosticContent}</div>;
+  const management = selected && <div className="flex min-w-0 flex-col gap-6">{managementContent}{diagnosticContent}{selected.source === 'development' && selected.enabled && <PluginClientPreview plugin={selected} />}</div>;
   const pageShown = Boolean(selected && hasPage(selected));
   const shownTab: PluginDetailTab = detailTab === 'page' && !pageShown ? 'overview' : detailTab;
   const detailTabs: Array<{ value: PluginDetailTab; label: string }> = [
@@ -551,7 +561,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   };
   return (
     <PageScaffold
-      title={<Trans>插件</Trans>}
+      title={<Trans>插件中心</Trans>}
       meta={<>
         <span className="min-w-0 truncate text-xs text-fg-4 max-lg:hidden">{window.location.host}</span>
         <PluginsScopeMenu {...navProps} />
@@ -593,13 +603,16 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       </>}
       <p className="text-xs text-fg-3"><Trans>安装和启停影响连接这台服务器的所有客户端</Trans></p>
       <Dialog open={Boolean(selected)} routeManaged onOpenChange={open => { if (!open) closeDetail(); }}>
-        <DialogContent mobileFullscreen size="workspace" className="h-[min(52rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
+        <DialogContent mobileFullscreen size="workspace" className="overflow-hidden h-[min(52rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
+      {/* The details are a settings surface: the grouped floor under their cards, as in Settings. */}
+      <div className="flex min-h-0 flex-1 flex-col bg-grouped">
       <DialogHeader><div className="flex min-w-0 items-center gap-3">{selected && <PluginMark plugin={selected} name={label(selected)} />}<div className="min-w-0"><DialogTitle>{selected && label(selected)}</DialogTitle>{selected && <p className="mt-1 text-xs text-fg-3">{[selected.version && 'v' + selected.version, source(selected), status(selected)].filter(Boolean).join(' · ')}</p>}</div></div></DialogHeader>
       <UnderlineTabs className="mx-5 h-10 shrink-0 overflow-x-auto border-b border-line" value={shownTab} onChange={value => { if (value !== shownTab) void nav.navigate(() => { nav.set({ pluginDetailTab: value }); nav.setPluginSubpage(undefined); }, { history: 'replace', state: listState }); }} ariaLabel={t({ message: '插件' })} options={detailTabs.map(tab => ({ ...tab, panelId: 'plugin-detail-panel', disabled: working }))} />
       <DialogBody key={shownTab} id="plugin-detail-panel" className="flex flex-1 flex-col gap-5 py-5" role="tabpanel" aria-label={detailTabs.find(tab => tab.value === shownTab)?.label}>{errorNotice}{(missing || (dirty || working) && unavailable || keepPage && configurationUnavailable) && <p role="status" className="text-sm text-fg-3"><Trans>插件已不可用，当前内容会保留到关闭</Trans></p>}{shownTab === 'overview' ? overview : shownTab === 'page' ? configuration : management}</DialogBody>
+      </div>
         </DialogContent>
         <PluginVersionsDialog plugin={versions ? selected : undefined} onClose={() => setVersions(false)} onChanged={() => { void changed(); }} />
-        <PluginFlowDialog pluginId={flow?.pluginId} action={flow?.action} open={Boolean(flow)} onOpenChange={open => { if (!open) { setFlow(undefined); void changed(); setPageRevision(value => value + 1); } }} onDone={() => { invalidateModelUsage(); setPageRevision(value => value + 1); }} />
+        <PluginFlowDialog pluginId={flow?.pluginId} action={flow?.action} open={Boolean(flow)} onOpenChange={open => { if (!open) { setFlow(undefined); void changed(); setPageRevision(value => value + 1); } }} onDone={() => { invalidateModelUsage({ serverId: '' }); setPageRevision(value => value + 1); }} />
       </Dialog>
       <input ref={fileInput} className="sr-only" type="file" accept=".tgz,.tar.gz,.tar,.zip,application/gzip,application/x-tar,application/zip" tabIndex={-1} aria-hidden onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void install({ file }); }} />
       <AddPluginSourceDialog open={addingSource} knownIds={(sources ?? []).map(value => value.id)} onOpenChange={setAddingSource} onAdded={(next, added) => { applyMarket(next); if (added) chooseScope(sourceScope(added.id)); }} />

@@ -1,3 +1,4 @@
+import { samePathSync } from '@riffet/plugin-api/kit';
 import { sameInput } from './composer.js';
 import { composerInput, type AgyRecord } from './protocol.js';
 import { userBoundary, type Runtime } from './runtime.js';
@@ -24,7 +25,9 @@ export async function receipts(runtime: Runtime) {
     }
     if (
       boundary.version !== 1 ||
-      boundary.root !== runtime.launch.geminiDir ||
+      typeof boundary.root !== 'string' ||
+      !boundary.root ||
+      !samePathSync(boundary.root, runtime.launch.geminiDir) ||
       !Array.isArray(boundary.users) ||
       (boundary.id && boundary.id !== snapshot.conversationId)
     ) {

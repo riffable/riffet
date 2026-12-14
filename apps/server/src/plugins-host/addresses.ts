@@ -1,13 +1,10 @@
-import type { LookupAddress } from 'node:dns';
-import { lookup } from 'node:dns/promises';
-import { addAbortListener } from 'node:events';
 import { BlockList, isIP } from 'node:net';
-import { PLUGIN_EGRESS_BUDGET as budget } from '@riffet/contracts';
 import type { PluginManifest, SourceOverrides } from '@riffet/plugin-api';
-import { gatewayRootUrl } from '../backends/shared/gateway-models.js';
-import { localGatewayUrl, loopbackHosts } from '../backends/shared/local-gateway-catalog.js';
-import { normalizeConnectionHost } from '../connection-addresses.js';
+import { configuredGatewayUrl, fetchConfiguredGateway, resolveConfiguredHosts } from '../backends/shared/configured-gateway.js';
+import { AddressRefused, lookupHost } from '../backends/shared/network-dial.js';
 import { hostMatchesDeclared } from '../plugins/declarations.js';
+
+export { AddressLookupBusy, AddressRefused } from '../backends/shared/network-dial.js';
 
 // Where an installed package's model traffic may go. A source that declares `contributes.modelSources[].hosts`
 // reaches those hosts and the addresses the user typed: the profile's own endpoint for the call, and the package's
@@ -61,46 +58,9 @@ function publiclyRoutable(address: string): boolean {
   }
 }
 
-export class AddressRefused extends Error {}
-export class AddressLookupBusy extends Error {}
-
-let runningLookups = 0;
-const queuedLookups = new Set<() => Promise<void>>();
-
-async function lookupHost(name: string, signal: AbortSignal): Promise<LookupAddress[]> {
-  signal.throwIfAborted();
-  if (queuedLookups.size >= budget.dnsQueue) throw new AddressLookupBusy('Too many plugin DNS requests');
-  return new Promise((resolve, reject) => {
-    const abort = addAbortListener(signal, () => {
-      queuedLookups.delete(start);
-      abort[Symbol.dispose]();
-      reject(signal.reason);
-    });
-    async function start() {
-      queuedLookups.delete(start);
-      runningLookups++;
-      try {
-        resolve(await lookup(name, { all: true }));
-      } catch (error) {
-        reject(error);
-      } finally {
-        // getaddrinfo can outlive an aborted caller. Keep its slot until it actually completes.
-        abort[Symbol.dispose]();
-        runningLookups--;
-        void queuedLookups.values().next().value?.();
-      }
-    }
-    if (runningLookups < budget.dnsLookups) void start();
-    else queuedLookups.add(start);
-  });
-}
-
 export class SourceAddresses {
   /** Endpoints of the profile overrides of the calls now running: the user's choice, which a catalog fetch made for that call may follow. */
   private readonly active = new Map<string, { holders: number; connections?: AbortController }>();
-  /** Loopback gateway roots authorized only for host-mediated read-only calls (`host.gateway.fetchText`) during `duringLocal`. */
-  private readonly localActive = new Map<string, number>();
-  private localSettingsGrants = 0;
 
   constructor(
     private readonly manifest: Pick<PluginManifest, 'contributes' | 'settings'>,
@@ -121,10 +81,8 @@ export class SourceAddresses {
 
   /** `host:port` of what the user typed: this call's profile endpoint, and the package's own text settings that are addresses. */
   private entered(overrides?: SourceOverrides): string[] {
-    const values = this.settings();
-    const typed = (this.manifest.settings ?? []).filter(field => field.kind === 'text').map(field => values[field.key]);
-    // `active` already holds `host:port`; the rest are addresses as the user typed them.
-    return [...this.active.keys(), ...[...(overrides ? [overrides.apiEndpoint] : []), ...typed].flatMap(value => { const url = httpUrl(value); return url ? [endpointOf(url)] : []; })];
+    const override = httpUrl(overrides?.apiEndpoint);
+    return [...this.active.keys(), ...this.settingUrls().map(endpointOf), ...(override ? [endpointOf(override)] : [])];
   }
 
   private permitted(url: URL, declared: readonly string[], overrides?: SourceOverrides): boolean {
@@ -160,61 +118,26 @@ export class SourceAddresses {
     }
   }
 
-  /** Runs a host-controlled `usage` call, authorizing only the user-configured loopback gateway root (never `egress`). */
-  async duringLocal<T>(overrides: SourceOverrides, run: () => Promise<T>): Promise<T> {
-    const raw = overrides.apiEndpoint?.trim();
-    if (!raw) {
-      this.localSettingsGrants++;
-      try { return await run(); } finally { this.localSettingsGrants--; }
-    }
-    const url = localGatewayUrl(raw);
-    if (!url || url.username || url.password || url.href.includes('?') || url.href.includes('#')) return run();
-    const root = gatewayRootUrl(url.href);
-    this.localActive.set(root, (this.localActive.get(root) ?? 0) + 1);
-    try { return await run(); } finally {
-      const remaining = (this.localActive.get(root) ?? 1) - 1;
-      if (remaining <= 0) this.localActive.delete(root);
-      else this.localActive.set(root, remaining);
-    }
+  /** User-entered plugin defaults. A package cannot edit its own text settings. */
+  private settingUrls(): URL[] {
+    const values = this.settings();
+    return (this.manifest.settings ?? []).flatMap(field => {
+      const url = field.kind === 'text' ? httpUrl(values[field.key]) : undefined;
+      return url && !url.username && !url.password && url.port !== '0' ? [url] : [];
+    });
   }
 
-  /**
-   * Returns numeric loopback targets when `url` is a loopback address authorized for `host.gateway.fetchText`,
-   * throws `AddressRefused` if it is a loopback address without a grant or targets this server, or returns `undefined`
-   * when `url` is not a loopback address (so callers fall through to `resolveEgress`).
-   */
-  resolveLocalFetch(url: URL): readonly string[] | undefined {
-    const local = localGatewayUrl(url.href);
-    if (!local) return undefined;
-    const port = Number(url.port || DEFAULT_PORT[url.protocol]);
-    if (!port || !DEFAULT_PORT[url.protocol]) throw new AddressRefused('the address must use HTTP or HTTPS and a nonzero port');
-    if (url.username || url.password || url.hash) throw new AddressRefused('a gateway URL cannot contain credentials or fragment');
-    if (this.serverPorts().includes(port)) throw new AddressRefused('the port belongs to this server');
+  configuredSettings(): URL[] {
+    return this.settingUrls().filter(url => configuredGatewayUrl(url.href));
+  }
 
-    const candidates = [...this.localActive.keys()];
-    if (this.localSettingsGrants > 0) {
-      const values = this.settings();
-      for (const field of this.manifest.settings ?? []) {
-        if (field.kind !== 'text') continue;
-        const settingUrl = localGatewayUrl((values[field.key] ?? '').trim());
-        if (settingUrl && !settingUrl.username && !settingUrl.password && !settingUrl.href.includes('?') && !settingUrl.href.includes('#')) {
-          candidates.push(gatewayRootUrl(settingUrl.href));
-        }
-      }
-    }
-    const targetHost = normalizeConnectionHost(url.hostname);
-    const allowed = candidates.some(root => {
-      const granted = URL.parse(root);
-      if (!granted) return false;
-      const grantedPort = Number(granted.port || DEFAULT_PORT[granted.protocol]);
-      const rootPath = granted.pathname.replace(/\/+$/, '');
-      return url.protocol === granted.protocol
-        && targetHost === normalizeConnectionHost(granted.hostname)
-        && port === grantedPort
-        && (url.pathname === rootPath || url.pathname.startsWith(`${rootPath}/`));
-    });
-    if (!allowed) throw new AddressRefused('the address is not public');
-    return loopbackHosts(url);
+  private hasConfiguredService(url: URL): boolean {
+    // An HTTP proxy can check the authority of CONNECT, including for clients tunnelling plain HTTP.
+    return this.settingUrls().some(saved => endpointOf(saved) === endpointOf(url));
+  }
+
+  fetchConfigured(endpoint: URL, url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+    return fetchConfiguredGateway(endpoint, url, headers, signal, this.serverPorts);
   }
 
   /** Connections opened under a profile grant stop when its last caller leaves, unless a persistent grant covers the endpoint. */
@@ -225,7 +148,7 @@ export class SourceAddresses {
   }
 
   /** Check the destination before resolving it, including public address policy for IP literals. */
-  checkFetch(url: URL): void {
+  private checkPublicFetch(url: URL): void {
     const port = Number(url.port || DEFAULT_PORT[url.protocol]);
     if (!port || !DEFAULT_PORT[url.protocol]) throw new AddressRefused('the address must use HTTP or HTTPS and a nonzero port');
     if (this.serverPorts().includes(port)) throw new AddressRefused('the port belongs to this server');
@@ -241,15 +164,23 @@ export class SourceAddresses {
     }
   }
 
-  /** Resolve once and return the numeric addresses to dial. Every answer must be public. */
+  /** A saved plugin setting grants this service. Other destinations follow the public egress policy. */
+  async resolveProxyTarget(url: URL, signal: AbortSignal): Promise<readonly string[]> {
+    if (!this.hasConfiguredService(url)) return this.resolveEgress(url, signal);
+    const hosts = await resolveConfiguredHosts(url, signal, this.serverPorts);
+    if (!this.hasConfiguredService(url)) throw new AddressRefused('the configured service address changed');
+    return hosts;
+  }
+
+  /** Resolve a plugin-selected destination once and dial only its verified public IPs. */
   async resolveEgress(url: URL, signal: AbortSignal): Promise<readonly string[]> {
     signal.throwIfAborted();
-    this.checkFetch(url);
+    this.checkPublicFetch(url);
     const name = url.hostname.replace(/^\[|\]$/g, '');
     if (isIP(name)) return [name];
     const records = await lookupHost(name, signal);
     signal.throwIfAborted();
-    this.checkFetch(url);
+    this.checkPublicFetch(url);
     if (!records.length || records.some(record => !publiclyRoutable(record.address))) throw new AddressRefused('the address is not public');
     return [...new Set(records.map(record => record.address))];
   }

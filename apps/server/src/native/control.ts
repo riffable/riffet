@@ -1,5 +1,6 @@
 import type { ActiveTurnState, InboxAction, InboxEntry, SessionControlSnapshot } from '../../../../packages/contracts/src/control.js';
-import type { NativeQueue, NativeRunDetails, NativeStatus, Run, Session } from '../../../../packages/contracts/src/index.js';
+import { standingOf, type NativeQueue, type NativeRunDetails, type NativeStatus, type Run, type Session } from '../../../../packages/contracts/src/index.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 
 /**
  * The control snapshot clients render (docs/DISPATCH-ARCHITECTURE.md §4.2). Pure: the dispatcher
@@ -11,11 +12,14 @@ export interface ControlSnapshotInput {
   status: NativeStatus;
   /** `NativeDispatcher.queue` for this status. */
   queue: NativeQueue;
-  /** Unfinished runs, plus any recent failure that may still need a decision. */
+  blockage?: SessionControlSnapshot['blockage'];
+  /** Active and reconcilable runs, plus any recent failure that may still need a decision. */
   runs: readonly Run[];
   capabilities?: { supportsInterrupt?: boolean; supportsTargetedStop?: boolean; supportsSteer?: boolean };
   /** `NativeDispatcher.taken`: the queued run a worker has taken up and not moved on yet. */
   taken?: string;
+  stops?: SessionControlSnapshot['stops'];
+  terminalBinding?: SessionControlSnapshot['terminalBinding'];
 }
 
 const OPEN_DELIVERY = new Set<NativeRunDetails['delivery']>(['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain']);
@@ -81,7 +85,7 @@ function sent(native: NativeRunDetails): boolean {
 }
 
 /** A failure that never left the server, or an uncertain run with no evidence it was written. */
-function canRestore(run: Run): boolean {
+export function canRestore(run: Run): boolean {
   const native = run.native;
   if (!native || native.queueReleasedAt || sent(native) || (native.stage !== undefined && MAYBE_SENT.has(native.stage))) return false;
   if (native.delivery === 'uncertain') return true;
@@ -200,9 +204,10 @@ function inboxOf(input: ControlSnapshotInput, active: ActiveTurnState | null, fo
         ...(native.contextSnapshots ? { contextSnapshots: native.contextSnapshots } : {}),
         createdAt: run.createdAt,
         updatedAt: run.updatedAt,
-        ...(run.error ? { error: run.error } : {}),
+        ...(run.error ? { error: run.error, ...(run.errorRef ? { errorRef: run.errorRef } : {}) } : {}),
         ...(native.diagnostic ? { diagnostic: native.diagnostic } : {}),
         actions: actionsOf(run, placement, entryStatusValue, active, input),
+        standing: native.standing ?? standingOf(lifecycleOf(run)!),
       };
     });
 }
@@ -216,8 +221,11 @@ export function buildSessionControlSnapshot(input: ControlSnapshotInput): Sessio
     revision,
     runtime: runtimeOf(status),
     activeTurn,
+    ...(input.stops ? { stops: input.stops } : {}),
+    ...(input.terminalBinding ? { terminalBinding: input.terminalBinding } : {}),
     inbox,
     ...(queue.held ? { held: queue.held } : {}),
+    ...(input.blockage !== undefined ? { blockage: input.blockage } : {}),
     capabilities: {
       canStop: activeTurn?.canStop ?? false,
       canSteer: activeTurn?.canSteer ?? false,
@@ -233,8 +241,11 @@ export function buildSessionControlSnapshot(input: ControlSnapshotInput): Sessio
     ...(status.notice !== undefined ? { notice: status.notice } : {}),
     ...(status.noticeLevel ? { noticeLevel: status.noticeLevel } : {}),
     ...(status.model !== undefined ? { model: status.model } : {}),
+    ...(status.modeFallback ? { modeFallback: status.modeFallback } : {}),
+    ...(status.modelFallback ? { modelFallback: status.modelFallback } : {}),
     ...(status.permission !== undefined ? { permission: status.permission } : {}),
     ...(status.approval !== undefined ? { approval: status.approval } : {}),
+    ...(status.approvalWarning ? { approvalWarning: status.approvalWarning } : {}),
     ...(status.profilePending !== undefined ? { profilePending: status.profilePending } : {}),
     ...(status.transcript ? { transcript: status.transcript } : {}),
   };

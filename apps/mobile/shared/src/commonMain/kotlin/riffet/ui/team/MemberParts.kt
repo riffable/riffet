@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +17,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,7 +51,14 @@ internal val LocalMemberAvatarUrl = compositionLocalOf<(AgentMember) -> String?>
  * the row, not a disc. No outer ring.
  */
 @Composable
-internal fun MemberAvatar(member: AgentMember, size: Dp, modifier: Modifier = Modifier) {
+internal fun MemberAvatar(
+    member: AgentMember,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    background: Color? = null,
+    /** Moves the emoji, glyph or letter sideways inside the disc (a picture stays put): the 团队 bar's stack. */
+    faceOffset: Dp = 0.dp,
+) {
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
     val imageUrl = LocalMemberAvatarUrl.current(member)
@@ -57,15 +66,16 @@ internal fun MemberAvatar(member: AgentMember, size: Dp, modifier: Modifier = Mo
     val loaded = painter?.state?.collectAsState()?.value is AsyncImagePainter.State.Success
     val emoji = member.avatar?.takeIf { it.kind == "emoji" }?.value?.takeIf { it.isNotBlank() }
     Box(
-        modifier.size(size).clip(CircleShape).then(if (loaded) Modifier else Modifier.background(colors.bgActive)),
+        modifier.size(size).clip(CircleShape).then(if (loaded) Modifier else Modifier.background(background ?: colors.bgActive)),
         contentAlignment = Alignment.Center,
     ) {
         when {
             loaded && painter != null -> Image(painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            emoji != null -> Text(emoji, style = type.headline.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.6f).sp), maxLines = 1, overflow = TextOverflow.Clip)
-            member.isDefault || member.name.isBlank() -> Icon(RiffetIcons.Bot, null, Modifier.size(size * 0.5f), colors.fg2)
+            emoji != null -> Text(emoji, Modifier.offset(x = faceOffset), style = type.headline.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.6f).sp), maxLines = 1, overflow = TextOverflow.Clip)
+            member.isDefault || member.name.isBlank() -> Icon(RiffetIcons.Bot, null, Modifier.offset(x = faceOffset).size(size * 0.5f), colors.fg2)
             else -> Text(
                 member.name.trim().take(1).uppercase(),
+                Modifier.offset(x = faceOffset),
                 style = type.headline.copy(fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Medium),
                 color = colors.fg2, maxLines = 1, overflow = TextOverflow.Clip,
             )

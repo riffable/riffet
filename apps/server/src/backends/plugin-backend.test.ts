@@ -3,8 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Plugin } from '@riffet/plugin-api';
-import { AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentEvent, type AgentHost, type AgentTraits } from '@riffet/plugin-api/experimental/agent';
+import { AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentDispatchHold, type AgentEvent, type AgentHost, type AgentInterruptOutcome, type AgentTraits } from '@riffet/plugin-api/experimental/agent';
+import { decodeSurfaceGrid, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeWorkbenchEvent, Run } from '../../../../packages/contracts/src/index.js';
+import * as compat from '../compat-signals.js';
+import * as processes from '../process/index.js';
 import { SessionLock } from '../agent-host/session-lock.js';
 import { PluginRegistry } from '../plugins/registry.js';
 import { laneKey } from '../journal/journal.js';
@@ -18,6 +21,7 @@ import { NativeBackendRegistry } from './registry.js';
 import { NativeBackendService } from './service.js';
 import type { NativeBackendHost } from './types.js';
 import { provideModelSources } from './shared/model-source.js';
+import { seedNativeRun } from '../store/testing.js';
 
 /**
  * An Agent backend from a plugin, driven through the real adapter, registry, service and journal: the
@@ -100,6 +104,103 @@ async function build(plugin: Plugin, workspace: object = {}) {
 }
 
 describe('an Agent backend from a plugin', () => {
+  it('queries one session without granting extension toggles or disclosing private MCP data', async () => {
+    const plugin = memoryPlugin();
+    const read = vi.fn<NonNullable<AgentBackend['sessionMcp']>>();
+    plugin.backend.sessionMcp = read;
+    const { plugins, service, store, session } = await build(plugin.plugin);
+    await plugins.update('test.agent', { enablement: 'on' });
+    const caps = await service.catalog.capabilitiesFor('test.agent');
+    expect(caps.supportsMcpQuery).toBe(true);
+    expect(caps.extensionToggles).toBeUndefined();
+    const project = store.getProject(session.projectId);
+    const query = () => service.catalog.loadedExtensions('test.agent', project, 'default', session);
+    const rows = [
+      { name: 'visible', state: 'loaded' as const, tools: 2, config: { private: 'not public' } },
+      { name: 'riffet', state: 'loaded' as const },
+      { name: 'other', state: 'loaded' as const, sessionId: 'elsewhere' },
+    ];
+    read.mockResolvedValueOnce(rows);
+    const report = await query();
+    expect(read).toHaveBeenCalledExactlyOnceWith({ id: session.id, projectId: project.id, backendProfileId: 'default', nativeSessionId: session.nativeSessionId });
+    expect(report.runtimeMcp).toEqual([{ name: 'visible', state: 'loaded', tools: 2 }]);
+    expect(report.mcp).toEqual([{ name: 'visible', tools: 2 }]);
+    await expect(service.catalog.loadedExtensions('test.agent', { ...project, id: 'other' }, 'default', session))
+      .rejects.toMatchObject({ code: 'NATIVE_BACKEND_MISMATCH' });
+    expect(read).toHaveBeenCalledOnce();
+    await expect(query()).rejects.toMatchObject({ code: 'MCP_QUERY_UNAVAILABLE', statusCode: 409 });
+    read.mockImplementationOnce(async () => {
+      store.updateSession(session.id, { nativeSessionId: 'another-thread' });
+      return rows;
+    });
+    await expect(query()).rejects.toMatchObject({ code: 'MCP_QUERY_UNAVAILABLE', statusCode: 409 });
+  });
+
+  it('forwards confirmed interrupt evidence through the plugin boundary and accepts legacy stops', async () => {
+    const plugin = memoryPlugin({ statusFromJournalTurns: true });
+    const { plugins, service, session } = await build(plugin.plugin);
+    await plugins.update('test.agent', { enablement: 'on' });
+    expect(service.catalog.traits('test.agent').statusFromJournalTurns).toBe(true);
+    const target = { turnId: 'turn', nativeSessionId: 'chat' };
+    const outcomes: AgentInterruptOutcome[] = [
+      { kind: 'interrupted', ...target },
+      { kind: 'already_ended', ...target, status: 'failed', error: 'Provider error' },
+      { kind: 'input_retracted', ...target },
+    ];
+    const onConfirmed = vi.fn();
+    for (const outcome of outcomes) {
+      onConfirmed.mockClear();
+      plugin.backend.interrupt = async (_host, _context, options) => {
+        const evidence = { ...outcome, journaled: true, commandId: 'private' };
+        options?.onConfirmed?.(evidence);
+        expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
+        return evidence;
+      };
+      await expect(service.interrupt(session.id, { onConfirmed })).resolves.toStrictEqual(outcome);
+    }
+
+    onConfirmed.mockClear();
+    plugin.backend.interrupt = async () => {};
+    await expect(service.interrupt(session.id, { onConfirmed })).resolves.toBeUndefined();
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('reads the plugin dispatch hold synchronously and falls back when evidence is unavailable', async () => {
+    const plugin = memoryPlugin();
+    const { plugins, registry, service, session } = await build(plugin.plugin);
+    let hold: AgentDispatchHold;
+    const dispatchHold = vi.fn<NonNullable<AgentBackend['dispatchHold']>>(() => hold);
+    plugin.backend.dispatchHold = dispatchHold;
+    expect(service.dispatchHold(session)).toBeUndefined();
+    await plugins.update('test.agent', { enablement: 'on' });
+    const driver = registry.require('test.agent');
+
+    for (const value of ['attention', 'turn_running', null, undefined] as const) {
+      hold = value;
+      expect(service.dispatchHold(session)).toBe(value);
+    }
+    expect(dispatchHold).toHaveBeenLastCalledWith(expect.objectContaining({ view: expect.any(Object) }), {
+      session: expect.objectContaining({ id: session.id }),
+      project: expect.objectContaining({ id: session.projectId, cwd: '/tmp/riffet-plugin-backend' }),
+      profile: expect.objectContaining({ id: 'default', config: {} }),
+    });
+
+    dispatchHold.mockClear();
+    expect(service.dispatchHold({ ...session, backendProfileId: 'missing' })).toBeUndefined();
+    expect(service.dispatchHold({ ...session, projectId: 'missing' })).toBeUndefined();
+    expect(dispatchHold).not.toHaveBeenCalled();
+    dispatchHold.mockImplementationOnce(() => { throw new Error('plugin evidence unavailable'); });
+    expect(service.dispatchHold(session)).toBeUndefined();
+
+    dispatchHold.mockClear();
+    await plugins.update('test.agent', { enablement: 'off' });
+    expect(driver.dispatchHold?.(session, service.host)).toBeUndefined();
+    expect(dispatchHold).not.toHaveBeenCalled();
+
+    const unimplemented = new PluginBackendDriver(memoryPlugin().backend, 'test.agent');
+    expect(unimplemented.dispatchHold(session, service.host)).toBeUndefined();
+  });
+
   it('releases its sessions at shutdown without stopping their CLI', async () => {
     // `stop` ends the native process; a CLI kept in tmux must outlive a restart (docs/DELIVERY.md §8).
     const plugin = memoryPlugin({ survivesRestart: true });
@@ -172,7 +273,7 @@ describe('an Agent backend from a plugin', () => {
     const control = service.watchControl(session.id, () => undefined);
     expect(control.status()).toMatchObject({ phase: 'idle', model: 'memory' });
     const run = store.acceptNativeRun(session.id, 'cmd-1', { text: 'hello', attachmentIds: [], context: [] }, { mode: 'agent' });
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'preparing' });
     await service.sendRun(store.getSession(session.id), run, binding => service.commitDispatchFence(run.id, binding));
     expect(store.getRun(run.id).native).toMatchObject({ delivery: 'dispatching', renderedText: 'hello', nativeSessionId: 'native-1' });
     expect(received).toContainEqual(expect.objectContaining({ type: 'native_input_receipt', runId: run.id, data: expect.objectContaining({ commandId: 'cmd-1' }) }));
@@ -259,9 +360,44 @@ describe('an Agent backend from a plugin', () => {
     await expect(modelSources.resolve('cursor-profile', 'openai-responses')).rejects.toMatchObject({ code: 'AGENT_PROFILE_FOREIGN', statusCode: 403 });
   });
 
+  it('reveals only the ports of a unique, still-linked launch', async () => {
+    const plugin = memoryPlugin();
+    const { store, plugins, service, session } = await build(plugin.plugin);
+    await plugins.update('test.agent', { enablement: 'on' });
+    await service.ensure(session);
+    const terminalId = 'owned';
+    const launch = { command: 'example', args: ['--id=one'], launchMarker: 'a'.repeat(64) };
+    const terminal = { projectId: session.projectId, title: 't', persistent: true, epoch: 0, cols: 80, rows: 24, createdAt: at, state: 'running' as const };
+    const foreign = store.createSession({ projectId: session.projectId, kind: 'native', backendId: 'codex', mode: 'agent' });
+    store.saveTerminal({ ...terminal, id: terminalId, kind: 'native', sessionId: session.id });
+    store.saveTerminal({ ...terminal, id: 'foreign', kind: 'native', sessionId: foreign.id });
+    store.updateSession(session.id, { terminalId });
+    const argv = ['/usr/bin/example', '--id=one'];
+    service.host.terminal.inspectPane = async (_id, _session, { select }) =>
+      select(argv, launch.launchMarker) ? [{ pid: 42, start: 'instance', argv }] : [];
+    const read = plugin.hosts[0]!.terminals.loopbackPorts!;
+    const ports = vi.spyOn(processes, 'loopbackPorts').mockResolvedValue([8080]);
+    try {
+      await expect(read('foreign', launch)).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+      await expect(read(terminalId, { ...launch, args: ['--id=two'] })).resolves.toBeUndefined();
+      expect(ports).not.toHaveBeenCalled();
+      await expect(read(terminalId, launch)).resolves.toEqual({ pid: 42, ports: [8080] });
+      expect(ports).toHaveBeenCalledExactlyOnceWith(42, 'instance');
+      ports.mockImplementationOnce(async () => {
+        store.updateTerminal(terminalId, { epoch: 1 });
+        return [8080];
+      });
+      await expect(read(terminalId, launch)).resolves.toBeUndefined();
+    } finally {
+      ports.mockRestore();
+    }
+  });
+
   it('gives a plugin its own records only, and the session run state only when it keeps it', async () => {
     const plugin = memoryPlugin();
     const { store, plugins, service, session } = await build(plugin.plugin);
+    const capture = vi.fn<NonNullable<NativeBackendHost['terminal']['surfaceFrame']>>(async () => undefined);
+    service.host.terminal.surfaceFrame = capture;
     await plugins.update('test.agent', { enablement: 'on' });
     await service.ensure(session);
     const host = plugin.hosts[0]!;
@@ -283,6 +419,42 @@ describe('an Agent backend from a plugin', () => {
     await expect(host.terminals.get('foreign-terminal')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
     expect(() => host.terminals.observe('foreign-terminal', () => undefined)).toThrow(expect.objectContaining({ code: 'AGENT_SESSION_FOREIGN' }));
     await expect(host.terminals.interact('foreign-reservation', async () => undefined)).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+
+    // A failed atomic capture stays unavailable, even when a string capture succeeds.
+    service.host.terminal.screen = vi.fn(async () => 'hello');
+    await expect(host.terminals.screen('own-terminal', { fresh: true })).resolves.toBe('hello');
+    await expect(host.terminals.surfaceFrame!('own-terminal')).resolves.toBeUndefined();
+    const frame: TerminalSurfaceFrame = {
+      terminalId: 'own-terminal', paneId: '%1', epoch: 0, frameId: 1, capturedAt: 1,
+      coverage: 'detached', cols: 80, rows: 24, cursorX: 5, cursorY: 0, cursorVisible: true,
+      alternateScreen: false, paneInMode: false, paneDead: false,
+      grid: decodeSurfaceGrid(['hello'], { cols: 80, rows: 24, styled: true, maxCells: 1920 }),
+    };
+    capture.mockClear().mockResolvedValue(frame);
+    service.host.terminal.withInteraction = async (_id, task) => task({
+      screen: async () => '\u001b[1mhello',
+      surfaceFrame: async () => frame,
+      keys: async () => {},
+      paste: async () => {},
+    });
+    await expect(host.terminals.surfaceFrame!('own-terminal', { fresh: true })).resolves.toBe(frame);
+    await expect(host.terminals.surfaceFrame!('foreign-terminal')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN', statusCode: 403 });
+    expect(capture).toHaveBeenCalledExactlyOnceWith('own-terminal', { fresh: true });
+    await expect(host.terminals.interact('own-terminal', control => control.surfaceFrame!())).resolves.toBe(frame);
+    await expect(host.terminals.interact('own-terminal', control => control.screen({ styled: true }))).resolves.toBe('\u001b[1mhello');
+
+    const report = vi.spyOn(compat, 'recordSurfaceUnknown').mockImplementation(() => {});
+    try {
+      const reading: SurfaceReading = { keyboard: 'unknown', draft: 'unknown', foreground: 'unknown', background: 'unknown',
+        zones: {}, reason: 'missing_composer', escalationReady: true };
+      host.reportSurfaceDrift!(frame, { ...reading, escalationReady: false });
+      host.reportSurfaceDrift!({ ...frame, epoch: frame.epoch + 1 }, reading);
+      expect(() => host.reportSurfaceDrift!({ ...frame, terminalId: 'foreign-terminal' }, reading)).toThrow(expect.objectContaining({ code: 'AGENT_SESSION_FOREIGN' }));
+      host.reportSurfaceDrift!(frame, reading);
+      expect(report).toHaveBeenCalledExactlyOnceWith(frame, reading, { backendId: 'test.agent', profileId: 'test.agent' });
+    } finally {
+      report.mockRestore();
+    }
 
     // A reservation is reachable by its own agent only; the list is narrowed the same way.
     await expect(host.terminals.releaseReservation('foreign-reservation', 'owner')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
@@ -342,11 +514,12 @@ describe('an Agent backend from a plugin', () => {
   it('refuses every call of a turned-off plugin once it was released, and a plugin the runs and attachments of other agents', async () => {
     const plugin = memoryPlugin();
     const attachment = { id: 'att-1', name: 'a.txt', mimeType: 'text/plain', size: 1, path: '/tmp/a.txt' };
-    const { store, plugins, service, session } = await build(plugin.plugin, { readAttachment: async () => ({ attachment, data: Buffer.from('x') }) });
+    const { store, plugins, service, session } = await build(plugin.plugin, { readAttachmentMetadata: async () => attachment, readAttachment: async () => ({ attachment, data: Buffer.from('x') }) });
     const reads: unknown[] = [];
     const send = plugin.backend.send.bind(plugin.backend);
     plugin.backend.send = async (host, request) => {
       reads.push(await host.readAttachment('att-1'), await host.readAttachment('att-2').catch((error: unknown) => error));
+      reads.push(await host.readAttachmentMetadata!('att-1'), await host.readAttachmentMetadata!('att-2').catch((error: unknown) => error));
       return send(host, request);
     };
     await plugins.update('test.agent', { enablement: 'on' });
@@ -363,10 +536,13 @@ describe('an Agent backend from a plugin', () => {
     expect(await host.isRunCancelled(own.id)).toBe(false);
     // Only the attachments of the input being delivered can be named, and only while it is.
     await expect(host.readAttachment('att-1')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
-    store.transitionNativeRun(own.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, own.id, ['queued'], { delivery: 'preparing' });
     await service.sendRun(store.getSession(session.id), own, binding => service.commitDispatchFence(own.id, binding));
     expect(reads[0]).toMatchObject({ attachment: { id: 'att-1' } });
     expect(reads[1]).toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+    expect(reads[2]).toEqual(attachment);
+    expect(reads[3]).toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+    await expect(host.readAttachmentMetadata!('att-1')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
 
     // Turned off, and released: what a timer of that activation still holds writes and reads nothing.
     await plugins.update('test.agent', { enablement: 'off' });
@@ -531,7 +707,7 @@ describe('an Agent backend from a plugin', () => {
     ]);
     expect(seenProjectIds).toEqual(['p-1']);
     await expect(driver.external!.holder!(host, profile as never, 'ext-1')).resolves.toEqual({ pid: 4242, ours: false });
-    expect(driver.external!.resumeCommand!(session as never, profile as never)).toEqual({ argv: ['mem-cli', '--resume', 'ext-1'], env: {} });
+    expect(driver.external!.resumeCommand!(session as never, profile as never, project)).toEqual({ argv: ['mem-cli', '--resume', 'ext-1'], env: {} });
     await expect(driver.external!.terminalLaunch!(host, session as never, project as never, profile as never)).resolves.toEqual({
       spec: { command: 'mem-cli', args: ['--resume', 'ext-1'], cwd: '/repo' },
     });
@@ -539,5 +715,71 @@ describe('an Agent backend from a plugin', () => {
     expect(followed).toBe(true);
     stop();
     expect(disposed).toBe(true);
+  });
+
+  it('keeps tracked state when terminateRuntime fails and isolates runIdOfMessage / hasCompletedLater by session', async () => {
+    let failTerminate = true;
+    let capturedHost: AgentHost | undefined;
+    const backend = {
+      id: 'test.agent',
+      label: 'Memory agent',
+      observe: (host: AgentHost) => {
+        capturedHost = host;
+        host.emit('s-1', { type: 'status', status: { phase: 'busy' } });
+        return () => undefined;
+      },
+      terminateRuntime: async () => {
+        if (failTerminate) throw new Error('kill failed');
+      },
+    } as unknown as AgentBackend;
+
+    const driver = new PluginBackendDriver(backend, 'test.agent');
+    const session = { id: 's-1', projectId: 'p-1', kind: 'native', backendId: 'test.agent', mode: 'agent', state: 'running', nativeSessionId: 'ns-1' };
+    const foreign = { id: 's-other', projectId: 'p-1', kind: 'native', backendId: 'claude', mode: 'agent', state: 'idle', nativeSessionId: 'ns-2' };
+    const project = { id: 'p-1', name: 'Repo', cwd: '/repo', createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+    const profile = { id: 'default', backendId: 'test.agent', name: 'Memory', isDefault: true, config: {} };
+    const r1 = {
+      id: 'r-1', sessionId: 's-1', commandId: 'c-1', state: 'running', createdAt: '2026-01-01T00:00:00.000Z',
+      native: { backendId: 'test.agent', nativeSessionId: 'ns-1', timings: { dispatchAt: 1_000 } },
+    } as unknown as Run;
+    const r2 = {
+      id: 'r-2', sessionId: 's-1', commandId: 'c-2', state: 'completed', createdAt: '2026-01-01T00:00:02.000Z',
+      native: { backendId: 'test.agent', nativeSessionId: 'ns-1', timings: { dispatchAt: 2_000 } },
+    } as unknown as Run;
+    const rForeign = {
+      id: 'r-other', sessionId: 's-other', commandId: 'c-other', state: 'running', createdAt: '2026-01-01T00:00:00.000Z',
+      native: { backendId: 'claude', nativeSessionId: 'ns-2', timings: { dispatchAt: 1_000 } },
+    } as unknown as Run;
+    const host = {
+      getSession: (id: string) => (id === 's-1' ? session : foreign),
+      getProject: () => project,
+      emit: () => undefined,
+      findRunIdByNativeMessage: (id: string, msgId: string) => (id === 's-1' && msgId === 'msg-1' ? 'r-1' : 'r-other'),
+      getRun: (id: string) => (id === 'r-1' ? r1 : id === 'r-2' ? r2 : rForeign),
+      listRuns: (id: string) => (id === 's-1' ? [r1, r2] : [rForeign]),
+      terminal: {},
+      withSessionLock: <T>(_id: string, operation: () => Promise<T>) => operation(),
+    } as unknown as NativeBackendHost;
+
+    const unsubscribe = driver.subscribe(host, session as never, profile as never, () => undefined);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(driver.status(host, session as never, profile as never)).toEqual({ phase: 'busy' });
+
+    // Cross-session isolation for view.runIdOfMessage and runs.hasCompletedLater.
+    expect(capturedHost!.view.runIdOfMessage?.('s-1', 'msg-1')).toBe('r-1');
+    expect(capturedHost!.view.runIdOfMessage?.('s-other', 'msg-1')).toBeUndefined();
+    await expect(capturedHost!.runs.hasCompletedLater?.('s-1', 'r-1')).resolves.toBe(true);
+    await expect(capturedHost!.runs.hasCompletedLater?.('s-1', 'r-other')).resolves.toBe(false);
+    await expect(capturedHost!.runs.hasCompletedLater?.('s-other', 'r-other')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+
+    // Failed terminateRuntime must preserve tracked driver status; successful terminateRuntime clears it.
+    await expect(driver.terminateRuntime!(host, session as never)).rejects.toThrow('kill failed');
+    expect(driver.status(host, session as never, profile as never)).toEqual({ phase: 'busy' });
+
+    failTerminate = false;
+    await driver.terminateRuntime!(host, session as never);
+    expect(driver.status(host, session as never, profile as never)).toEqual({ phase: 'offline' });
+    unsubscribe();
   });
 });

@@ -46,4 +46,18 @@ describe('queryDirectory', () => {
     await symlink(target, directory, 'dir');
     await expect(queryDirectory(undefined, profile)).rejects.toMatchObject({ code: 'NATIVE_QUERY_DIRECTORY_UNAVAILABLE' });
   });
+
+  it('succeeds when homedir() itself lives behind an OS-level symlink', async () => {
+    const physicalHome = join(root, 'data00', 'home', 'alice');
+    const logicalHome = join(root, 'home', 'alice');
+    await mkdir(physicalHome, { recursive: true });
+    await mkdir(dirname(logicalHome), { recursive: true });
+    await symlink(physicalHome, logicalHome, 'dir');
+    vi.mocked(homedir).mockReturnValue(logicalHome);
+
+    const directory = await queryDirectory(undefined, profile);
+    const expectedCache = process.platform === 'darwin' ? join(physicalHome, 'Library', 'Caches') : join(physicalHome, '.cache');
+    expect(directory).toBe(await realpath(directory));
+    expect(dirname(dirname(directory))).toBe(await realpath(join(expectedCache, 'riffet')));
+  });
 });

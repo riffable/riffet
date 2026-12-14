@@ -140,3 +140,15 @@ internal fun resolveDesign(style: InterfaceStyle, design: ThemeDesign?, dark: Bo
     return ResolvedDesign(DesignMetrics(dimensions.toMap(), layers.flatMap { it.dimensions.keys }.toSet()),
         variants, preset, typography.toMap(), colors.toMap(), motion.toMap())
 }
+
+/**
+ * One light of the 雾面 colour field (`MOBILE_MIST_GLOW` in `packages/contracts/src/mobile-styles.ts`): its centre as
+ * fractions of the page's width and the field's height, its size in dp, the colour as an OKLCH recipe on the theme
+ * accent's hue (resolved by `riffet.ui.theme.mistGlow`), motion in seconds.
+ */
+@Immutable
+internal class MistGlowRecipe(
+    val x: Float, val y: Float, val radius: Float, val blur: Float, val scaleX: Float, val scaleY: Float, val rotation: Float,
+    val lightness: Float, val chroma: Float, val hueShift: Float, val opacity: Float,
+    val driftX: Float, val driftY: Float, val driftPeriodX: Float, val driftPeriodY: Float, val breathPeriod: Float,
+)

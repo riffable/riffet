@@ -97,7 +97,7 @@ struct LaunchTargetPicker: View {
                     if choice.model != nil {
                         Button { choice.model = nil } label: { Image(icon: "xmark.circle.fill").font(.riffet(size: S(11))) }
                             .buttonStyle(IconButtonStyle(size: 20))
-                            .help("使用默认模型")
+                            .tip("使用默认模型")
                     }
                 }
             }

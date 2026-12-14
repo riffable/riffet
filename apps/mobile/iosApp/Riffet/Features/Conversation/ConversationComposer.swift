@@ -15,6 +15,7 @@ struct ConversationComposer: View {
     var focusRequest = 0
     /// The `/` or `@` token being typed; the page docks its menu above this composer.
     @Binding var menu: ComposerMenuToken?
+    let slash: NativeSlashCatalog?
     let onSent: () -> Void
     @State private var files = false
     @State private var photos = false
@@ -25,6 +26,7 @@ struct ConversationComposer: View {
     @State private var expandedEditor = false
     @FocusState private var focused: Bool
     @State private var voice = ComposerVoice()
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.palette) private var palette
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var textSize
@@ -35,9 +37,10 @@ struct ConversationComposer: View {
     private var handsFree: Bool { voice.handsFree }
     private var holdInFooter: Bool { voiceActive && !textEmpty }
     private var archived: Bool { session.archivedAt != nil }
-    private var quickChat: Bool { session.backendId == .chat }
+    private var quickChat: Bool { session.agentID == AgentID.chat }
     private var busy: Bool { workbench.sendState.sending || workbench.sendState.interrupting }
-    private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() }
+    private var submission: SlashSubmission { slashSubmission(text: draft.text, catalog: slash, capabilities: catalog?.capabilities) }
+    private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() && submission == .message }
     private var sendLabel: String { defaultSendSteers ? String(localized: "补充到当前任务", bundle: .riffet) : workbench.working ? String(localized: "加入发送队列", bundle: .riffet) : String(localized: "发送消息", bundle: .riffet) }
     private var modelName: String { NativeConfigurationSummary.shortModel(catalog: catalog, selection: session.model) }
     /// How full the context window is, once the agent has reported it for this session.
@@ -52,21 +55,26 @@ struct ConversationComposer: View {
     }
     private var hasContent: Bool { !draft.text.isEmpty || !draft.attachments.isEmpty || !draft.references.isEmpty || !draft.pendingFiles.isEmpty }
     /// Focused or holding a draft the card grows its footer; otherwise it stays one line.
-    private var expanded: Bool { focused || voice.hasContent(hasContent) || handsFree }
-    /// A control snapshot is the only stop permission. Without one, the catalog and a live background task still offer it.
+    private var expanded: Bool { focused || voice.hasContent(hasContent) || handsFree || padLayout.isTablet || modelPanel }
     private var canStopTurn: Bool {
-        if let control = workbench.control { return workbench.isConnected && control.activeTurn?.canStop == true }
-        return supportsInterrupt
+        workbench.canStopStartingRun || (workbench.control.map { $0.activeTurn?.canStop == true } ?? (supportsInterrupt && workbench.working))
+    }
+    private var stopAvailable: Bool { canStopTurn || supportsInterrupt && workbench.backgroundSubagents > 0 }
+    private var canStop: Bool {
+        !archived && session.terminalHold == nil && workbench.isConnected &&
+            workbench.serverBadge(for: session.id)?.offline != true &&
+            stopAvailable && !workbench.sendState.interrupting &&
+            (!workbench.sendState.sending || workbench.control?.stops != nil)
     }
     private var showsStop: Bool {
-        if workbench.control != nil {
-            let canStopBackground = supportsInterrupt && workbench.backgroundSubagents > 0
-            return workbench.sendState.interrupting || ((canStopTurn || canStopBackground) && !draft.canSend)
-        }
-        return supportsInterrupt && (workbench.sendState.interrupting || (workbench.working || workbench.backgroundSubagents > 0) && !draft.canSend)
+        workbench.sendState.interrupting || (stopAvailable && (!draft.canSend || workbench.sendState.sending && canStop))
     }
-    private var placeholder: LocalizedStringKey {
-        draft.text.isEmpty && !draft.attachments.isEmpty ? "为附件补充说明…" : defaultSendSteers ? "补充当前任务…" : workbench.working ? "输入下一条消息…" : session.backendId == .chat ? "发送消息…" : "给 Agent 发送消息"
+    private var placeholder: String {
+        if draft.text.isEmpty && !draft.attachments.isEmpty { return String(localized: "为附件补充说明…", bundle: .riffet) }
+        if defaultSendSteers { return String(localized: "补充当前任务…", bundle: .riffet) }
+        if workbench.working { return String(localized: "输入下一条消息…", bundle: .riffet) }
+        if session.agentID == AgentID.chat { return String(localized: "发送消息…", bundle: .riffet) }
+        return String(localized: "给 Agent 发送消息", bundle: .riffet)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -76,23 +84,19 @@ struct ConversationComposer: View {
                 HStack { Text("会话已归档").foregroundStyle(palette.fg3); Spacer(); Button("恢复会话") { Task { await workbench.update(session, archived: false) } }.tint(palette.accent) }
                     .riffetFont(.label).padding(.horizontal, 16).frame(minHeight: ConversationComposer.barHeight).riffetComposerSurface()
             } else if session.terminalHold != nil {
-                TerminalHoldBar(workbench: workbench, sessionID: session.id)
+                if workbench.control?.blockage == nil { TerminalHoldBar(workbench: workbench, sessionID: session.id) }
             } else {
                 card
             }
         }.padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 6)
         .riffetAnimation(RiffetMotion.spatial, value: expanded)
         // No 完成 bar over the keyboard: dragging the transcript down puts it away (`keyboardDismissMode`).
-        .sheet(isPresented: $files) { DocumentAttachmentPicker { picked($0); files = false } }
-        .sheet(isPresented: $photos) { PhotoAttachmentPicker { picked($0); photos = false } }
-        .attachmentDrop(enabled: !archived && !draft.uploading, picked)
-        .riffetPanelSheet(isPresented: $modelPanel, onDismiss: onOptionsClosed) {
-            SessionModelPanel(workbench: workbench, session: session, catalog: catalog,
-                              more: { AnyView(SessionOptionsView(workbench: workbench, session: session, focus: .settings)) }, close: { modelPanel = false })
-        }
+        .sheet(isPresented: $files) { DocumentAttachmentPicker(allowLargeFiles: !quickChat) { [picked] in picked($0); files = false } }
+        .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: !quickChat) { [picked] in picked($0); photos = false } }
+        .attachmentDrop(enabled: !archived && !draft.uploading, allowLargeFiles: !quickChat, picked)
         .sheet(isPresented: $expandedEditor) {
             NavigationStack {
-                TextEditor(text: $draft.text).riffetFont(.body).padding(12).scrollContentBackground(.hidden)
+                TextEditor(text: $draft.text).modifier(ConversationReadingFont()).padding(12).scrollContentBackground(.hidden)
                     .accessibilityIdentifier("expandedMessageComposer")
                     .navigationTitle(String(localized: "编辑消息", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -101,6 +105,10 @@ struct ConversationComposer: View {
                     }
             }.presentationDetents([.large])
         }
+        .focusedSceneValue(\.workbenchSend,
+            canSend ? { send(interrupt: false) } : nil)
+        .focusedSceneValue(\.workbenchInterrupt,
+            canStop ? stop : nil)
         .onChange(of: draft.text) { old, value in draft.trimMention(from: old, to: value); updateMenu(value) }
         .onChange(of: focused) { _, now in if !now { draft.dropBlankText() } }
         .onAppear { draft.dropBlankText() }
@@ -114,7 +122,7 @@ struct ConversationComposer: View {
         .onChange(of: scenePhase) { _, phase in
             voice.scenePhaseChanged(phase)
         }
-        .onDisappear { voice.teardown() }
+        .onDisappear { draft.cancelUploads(); voice.teardown() }
     }
     private var voiceToggle: some View {
         ComposerVoiceToggle(voice: voice, keyboard: { Task { focused = true } }) { toolGlyph($0) }
@@ -123,9 +131,9 @@ struct ConversationComposer: View {
         ComposerHoldBar(voice: voice, draft: draft, host: workbench.host, hasContent: hasContent, height: height, unfocus: { focused = false })
     }
     private var supportsSessionReferences: Bool { catalog?.capabilities.supportsSessionReferences == true }
-    /// A quick chat has no project files to cite and no commands or skills; it can still cite sessions.
+    /// Command availability comes from the server. File and session references have their own rules.
     private func updateMenu(_ value: String) {
-        guard let token = ComposerMenuToken.detect(in: value), token.kind == .slash ? !quickChat : (!quickChat || supportsSessionReferences) else {
+        guard let token = ComposerMenuToken.detect(in: value), token.kind == .slash || !quickChat || supportsSessionReferences else {
             dismissedMenu = nil
             if menu != nil { menu = nil }
             return
@@ -152,8 +160,9 @@ struct ConversationComposer: View {
                         .padding(.top, expanded ? RiffetMetrics.groupInset : 0).padding(.bottom, expanded ? RiffetMetrics.groupInset - Self.sendInset : 0)
                 } else {
                 ComposerFieldLayout(key: focused ? nil : [AnyHashable(draft.text), AnyHashable(textSize)]) {
-                    TextField(placeholder, text: $draft.text, selection: voice.selectionBinding(draft), axis: .vertical)
-                        .riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1...6).focused($focused)
+                    TextField(placeholder, text: $draft.text, selection: voice.selectionBinding(draft),
+                              prompt: Text(verbatim: placeholder).foregroundStyle(palette.fg3), axis: .vertical)
+                        .modifier(ConversationReadingFont()).foregroundStyle(palette.fg).lineLimit(1...6).focused($focused)
                 }
                     .padding(.leading, expanded ? 16 : 0).padding(.vertical, expanded ? 14 : 0)
                     .frame(minHeight: RiffetMetrics.hitTarget)
@@ -201,40 +210,55 @@ struct ConversationComposer: View {
     static let barHeight: CGFloat = RiffetMetrics.sendButton + 2 * sendEdge
     private static let toolWidth: CGFloat = 40
     private static let glyphSize: CGFloat = 20
+    private var canSend: Bool { acceptsMessages && draft.canSend && !draft.uploading && !busy && !voice.dictating }
     private var tools: some View {
         HStack(spacing: 0) {
             plusMenu
             if voiceInput { voiceToggle }
-            if holdInFooter { holdBar(height: RiffetMetrics.sendButton).padding(.horizontal, RiffetMetrics.floatingGap) } else { Spacer(minLength: 8) }
+            if holdInFooter { holdBar(height: RiffetMetrics.sendButton).padding(.horizontal, RiffetMetrics.floatingGap) } else if !padLayout.isTablet { Spacer(minLength: RiffetMetrics.floatingGap) }
             if !holdInFooter { RiffetModelLabel(title: modelName, context: contextRatio, loading: catalogLoading, failed: catalogError != nil) { modelPanel = true }
                 .accessibilityLabel(String(localized: "模型：\(modelName)", bundle: .riffet))
                 .accessibilityValue(catalogLoading ? String(localized: "正在加载", bundle: .riffet) : catalogError ?? contextRatio.map { String(localized: "上下文已用 \($0.formatted(.percent.precision(.fractionLength(0))))", bundle: .riffet) } ?? "")
                 .accessibilityHint("查看模型、参数、模式与权限").accessibilityIdentifier("modelPicker")
-                .layoutPriority(1) }
+                .layoutPriority(1)
+                .riffetAdaptivePicker(isPresented: $modelPanel, modelPanel: true, onDismiss: onOptionsClosed) {
+                    SessionModelPanel(workbench: workbench, session: session, catalog: catalog,
+                                      more: { AnyView(SessionOptionsView(workbench: workbench, session: session, focus: .settings)) },
+                                      close: { modelPanel = false })
+                }
+            }
+            if padLayout.isTablet && !holdInFooter { Spacer(minLength: RiffetMetrics.floatingGap) }
             if draft.uploading { ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget) }
             else if showsStop { stopButton }
             else {
-                RiffetSendButton(enabled: acceptsMessages && draft.canSend && !busy && !voice.dictating) { send(interrupt: false) }
+                RiffetSendButton(enabled: canSend) { send(interrupt: false) }
                     .accessibilityLabel(sendLabel).accessibilityIdentifier("sendMessage")
                     .contextMenu {
                         if defaultSendSteers { Button("加入队列") { send(interrupt: false, enqueue: true) }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating) }
+                        if canStopTurn { Button("停止当前任务", action: stop).disabled(!canStop) }
                         if workbench.working && canStopTurn {
-                            Button("停止当前任务") { Task { await workbench.perform { _ = try await workbench.store.interrupt() } } }.disabled(busy)
                             Button("停止并发送") { send(interrupt: true) }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating)
                         }
                     }
             }
         }
     }
+    private func stop() {
+        Task { await workbench.interrupt(sessionID: session.id) }
+    }
+
     private var stopButton: some View {
         Group {
             if workbench.sendState.interrupting { ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget) }
             else {
-                RiffetSendButton(enabled: false, stop: true) { Task { await workbench.perform { _ = try await workbench.store.interrupt() } } }
-                    .disabled(busy)
+                RiffetSendButton(enabled: canStop, stop: true, action: stop)
+                    .disabled(!canStop)
             }
         }
-        .accessibilityLabel(workbench.sendState.interrupting ? "停止中" : workbench.working ? "停止当前任务" : "停止后台任务").accessibilityIdentifier("stopTask")
+        .accessibilityLabel(workbench.sendState.interrupting ? String(localized: "停止中", bundle: .riffet)
+                            : canStopTurn ? String(localized: "停止当前任务", bundle: .riffet)
+                            : String(localized: "停止后台任务", bundle: .riffet))
+        .accessibilityIdentifier("stopTask")
     }
     /// A footer tool's symbol: the plus and the mic.
     private func toolGlyph(_ name: String) -> some View {
@@ -250,7 +274,7 @@ struct ConversationComposer: View {
             if catalog?.capabilities.supportsSessionReferences == true {
                 Button("引用会话", systemImage: "text.bubble") { insertTrigger("@") }
             }
-            if !quickChat { Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") } }
+            Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") }
         } label: {
             toolGlyph("plus")
         }.disabled(draft.uploading).accessibilityLabel("添加附件、引用或命令")
@@ -264,7 +288,7 @@ struct ConversationComposer: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(draft.pendingFiles) { file in
-                        Menu { Button("重试上传") { Task { await draft.retry(workbench: workbench, projectID: session.projectId) } }; Button("移除", role: .destructive) { draft.removePending(file.id) } } label: { Label(file.name, systemImage: draft.uploading ? "arrow.up.doc" : "exclamationmark.circle").lineLimit(1).riffetFont(.caption).padding(8).background(palette.press, in: Capsule()) }
+                        PendingAttachmentChip(file: file, draft: draft, workbench: workbench, projectID: session.projectId)
                     }
                     ForEach(Array(draft.references.enumerated()), id: \.offset) { _, reference in
                         HStack(spacing: 4) {
@@ -288,14 +312,18 @@ struct ConversationComposer: View {
             }.scrollIndicators(.hidden)
         }
     }
-    private func picked(_ result: Result<[ImportedAttachment], Error>) {
-        switch result {
-        case let .success(files): Task { await draft.add(files: files, workbench: workbench, projectID: session.projectId) }
-        case let .failure(error): draft.error = error.riffetMessage
-        }
+    private var picked: (Result<[ImportedAttachment], Error>) -> Void {
+        draft.attachmentReceiver(workbench: workbench, projectID: session.projectId)
     }
     private func send(interrupt: Bool, enqueue: Bool = false) {
         guard acceptsMessages else { return }
+        let action = submission
+        guard action != .reject else {
+            draft.error = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "")
+            return
+        }
+        draft.error = nil
+        let queue = enqueue || (!interrupt && action != .message)
         let text = draft.text, attachments = draft.attachments, references = draft.references, revision = draft.textRevision
         draft.save()
         let mentioned = draft.liveMentions()
@@ -308,9 +336,9 @@ struct ConversationComposer: View {
         }
         Task {
             if mentioned.isEmpty {
-                _ = await workbench.send(text, attachments: attachments, interrupt: interrupt, context: references, enqueue: enqueue, onStored: stored)
+                _ = await workbench.send(text, attachments: attachments, interrupt: interrupt, context: references, enqueue: queue, onStored: stored)
             } else {
-                _ = await workbench.sendMentioning(text, attachments: attachments, context: references, agents: mentioned, interrupt: interrupt, enqueue: enqueue, onStored: stored)
+                _ = await workbench.sendMentioning(text, attachments: attachments, context: references, agents: mentioned, interrupt: interrupt, enqueue: queue, onStored: stored)
             }
         }
     }
@@ -429,6 +457,39 @@ private struct TerminalHoldBar: View {
                 if !force, let http = ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException), http.code == "TERMINAL_STILL_RUNNING" { confirming = true }
                 else { self.error = error.riffetMessage }
             }
+        }
+    }
+}
+
+/// Pending files share the same menu on the conversation and new-task composers.
+struct PendingAttachmentChip: View {
+    let file: ImportedAttachment
+    let draft: MessageDraft
+    let workbench: Workbench
+    let projectID: String?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let active = draft.activeFile == file.id
+        Menu {
+            if !draft.uploading, let projectID {
+                Button(String(localized: "重试上传", bundle: .riffet)) {
+                    Task { await draft.retry(file, workbench: workbench, projectID: projectID) }
+                }
+            }
+            Button(String(localized: "移除", bundle: .riffet), role: .destructive) { draft.removePending(file.id) }
+        } label: {
+            HStack {
+                Label(file.name, systemImage: draft.uploading ? "arrow.up.doc" : "exclamationmark.circle").lineLimit(1)
+                if active, file.byteCount > 0, !file.mimeType.hasPrefix("image/") {
+                    Text(Double(draft.progress.sent) / Double(file.byteCount), format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit().fixedSize()
+                }
+            }
+            .riffetFont(.caption).foregroundStyle(draft.uploading ? palette.fg : palette.danger)
+            .padding(.horizontal, RiffetMetrics.groupInset)
+            .frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
+            .background { Capsule().fill(palette.press).frame(height: RiffetMetrics.chipHeight - 4) }
         }
     }
 }

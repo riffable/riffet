@@ -94,17 +94,11 @@ final class ThemeStore {
 
     private static func builtinName(_ id: String) -> String {
         switch id {
-        case "solarized": "Solarized"
-        case "catppuccin": "Catppuccin"
-        case "rose-pine": "Rosé Pine"
         case "kiln": "Kiln"
-        case "everforest": "Everforest"
-        case "ink": "Ink"
         case "sepia": "Sepia"
         case "moss": "Moss"
         case "slate": "Slate"
         case "pencil": "Pencil"
-        case "celadon": "Celadon"
         default: "Riffet"
         }
     }

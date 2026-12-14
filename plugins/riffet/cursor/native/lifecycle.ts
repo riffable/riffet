@@ -1,10 +1,9 @@
 import type { Session } from '@contracts';
 import type { AgentSessionView } from '@riffet/plugin-api/experimental/agent';
-import { CURSOR_AGENT_READY_PATTERN } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
 import type { CursorConfigSwitch } from './config-switch.js';
 import { adoptableApproval } from './configure-gate.js';
-import { parseScreen } from './screen.js';
+import { captureCursorPane, cursorComposerEmpty, inspectCursorSurface } from './screen.js';
 import { stateForPhase, subviewPhase, type Watch, type WatchMessage } from './watch.js';
 
 export interface LifecycleDeps {
@@ -38,8 +37,8 @@ export async function sweepUnwatched(deps: LifecycleDeps): Promise<void> {
       if (session.state === 'waiting' && (!info || info.kind === 'cursor')) await recoverOfflineWaiting(deps, session);
       continue;
     }
-    const screen = await port.terminals.screen(info.id);
-    if (screen === undefined) continue;
+    const frame = await captureCursorPane(port.terminals, info);
+    if (!frame) continue;
     if (configs.restarting(session.id) || deps.watched(session.id)) continue;
     let currentSession: AgentSessionView;
     try { currentSession = port.getSession(session.id); } catch { continue; }
@@ -49,7 +48,8 @@ export async function sweepUnwatched(deps: LifecycleDeps): Promise<void> {
       if (!latestTerminal || latestTerminal.state === 'exited') configs.endBoot(session.id);
       continue;
     }
-    const { footer, subview, ...parsed } = parseScreen(screen);
+    const surface = inspectCursorSurface(frame);
+    const { footer, subview, ...parsed } = surface.state;
     const configBoot = configs.booting(session.id, info.id);
     if (subview) {
       if (configBoot) configs.endBoot(session.id);
@@ -57,9 +57,12 @@ export async function sweepUnwatched(deps: LifecycleDeps): Promise<void> {
       if (state && state !== currentSession.state) port.updateSession(session.id, { state });
       continue;
     }
-    if (!footer) continue;
+    if (!footer || parsed.phase === 'attention') {
+      deps.watchPassively(session.id);
+      continue;
+    }
     if (configBoot) {
-      if (parsed.phase !== 'idle' || !CURSOR_AGENT_READY_PATTERN.test(screen)) continue;
+      if (parsed.phase !== 'idle' || !cursorComposerEmpty(surface)) continue;
       configs.endBoot(session.id);
     }
     const state = stateForPhase(parsed.phase);

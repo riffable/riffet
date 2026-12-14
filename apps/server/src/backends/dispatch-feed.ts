@@ -1,8 +1,11 @@
+import { AppError } from '../errors.js';
 import type { NativeWorkbenchEvent, Session } from '../../../../packages/contracts/src/index.js';
 import { latestEvents, type FeedBatch, type JournalFeed, type TurnMark } from '../journal/feed.js';
 import { hasTurnEnded, servingKey, turnMetaId } from '../journal/ingest.js';
 import type { DispatchObservation, DispatchSnapshot, NativeDispatcherBackend } from '../native/dispatch.js';
 import type { Store } from '../store.js';
+import { agree } from '../store/run-lifecycle.js';
+import { queueReleasedOf } from './input-release.js';
 import type { NativeBackendService } from './service.js';
 
 /*
@@ -51,20 +54,36 @@ export class DispatchFeed {
       subscribe: (sessionId, listener) => this.subscribe(sessionId, listener),
       subscribeCorrections: listener => this.subscribeCorrections(listener),
       snapshot: async sessionId => this.snapshot(sessionId),
+      turnEndEvents: (sessionId, turnIds) => {
+        const chat = this.deps.store.getSession(sessionId).nativeSessionId;
+        return turnIds.flatMap(turnId => {
+          const mark = this.deps.feed.turnEnd(sessionId, turnId);
+          return mark?.edge === 'ended' ? this.outcome(sessionId, mark, this.startedRun(sessionId, turnId), chat) : [];
+        });
+      },
       reconcile: async sessionId => { await service.drainTranscript(sessionId); await this.deps.feed.delivered(); },
       canReleaseAfterLaterTurn: (session, run) => service.canReleaseAfterLaterTurn(session, run),
       canReleaseInput: (session, run) => service.canReleaseInput(session, run),
+      withdrawUnconfirmedInput: (session, run, beforeWrite) => service.withdrawUnconfirmedInput(session, run, beforeWrite),
       status: sessionId => service.status(sessionId),
+      dispatchHold: session => service.dispatchHold(session),
+      configWait: session => service.configWait(session),
       settleBeforeLaunch: (session, run, fence) => service.settleBeforeLaunch(session, run, fence),
       sendRun: (session, run, fence, options) => service.sendRun(session, run, fence, options),
       supportsSteer: session => service.supportsSteer(session),
-      steerRun: (session, run, fence) => service.steerRun(session, run, fence),
+      steerRun: (session, run, fence, beforeWrite) => service.steerRun(session, run, fence, beforeWrite),
       supportsInitialPromptArgs: session => service.supportsInitialPromptArgs(session),
       supportsSendNow: session => service.supportsSendNow(session),
       commitDispatchFence: (runId, binding) => service.commitDispatchFence(runId, binding),
       requestInterrupt: sessionId => service.requestInterrupt(sessionId),
+      terminateRuntime: session => service.terminateRuntime(session),
       interrupt: (session, options) => service.interrupt(typeof session === 'string' ? session : session.id, options),
-      endTurn: (sessionId, turnId, status, at) => service.endTurn(sessionId, turnId, status, at),
+      endTurn: async (sessionId, turnId, status, at, error) => {
+        await service.endTurn(sessionId, turnId, status, at, error);
+        if (this.deps.feed.turnEnd(sessionId, turnId)?.edge !== 'ended') {
+          throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The Journal did not record the confirmed turn end', 409);
+        }
+      },
     };
   }
 
@@ -72,8 +91,10 @@ export class DispatchFeed {
   private subscribeCorrections(listener: (sessionId: string, message: DispatchObservation) => void): () => void {
     const { feed, store, service } = this.deps;
     let closed = false;
-    const releasedReceipt = (event: NativeWorkbenchEvent) => taggedReceipt(event)
-      && Boolean(store.findRunByCommand(event.sessionId, event.data.commandId)?.native?.queueReleasedAt);
+    const releasedReceipt = (event: NativeWorkbenchEvent) => taggedReceipt(event) && (() => {
+      const run = store.findRunByCommand(event.sessionId, event.data.commandId);
+      return agree('dispatch-feed.releasedReceipt', Boolean(run?.native?.queueReleasedAt), queueReleasedOf(run));
+    })();
     const deliver = (batch: FeedBatch) => {
       if (closed) return;
       const events = this.events(batch, new Map());
@@ -119,7 +140,8 @@ export class DispatchFeed {
     });
     const offReceipts = service.watchEvents(undefined, event => {
       if (typeof event.data.commandId !== 'string' || !(taggedReceipt(event) || ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) return;
-      if (store.findRunByCommand(event.sessionId, event.data.commandId)?.native?.queueReleasedAt) {
+      const run = store.findRunByCommand(event.sessionId, event.data.commandId);
+      if (agree('dispatch-feed.watchEvents', Boolean(run?.native?.queueReleasedAt), queueReleasedOf(run))) {
         listener(event.sessionId, { type: 'events', events: [event] });
       }
     });
@@ -144,7 +166,7 @@ export class DispatchFeed {
       statuses = statuses.then(async () => {
         if (moved) await this.readEnd(sessionId, left, () => closed);
         deliver(message);
-      });
+      }).catch(() => undefined);
     });
     const offEvents = service.watchEvents(sessionId, event => deliver({ type: 'events', events: [event] }));
     const offFeed = feed.subscribe((id, lane) => id === sessionId && lane === 'main', batch => {
@@ -164,7 +186,7 @@ export class DispatchFeed {
     const { service, feed, store: { journal } } = this.deps;
     const deadline = Date.now() + TURN_END_WAIT_MS;
     for (;;) {
-      await service.drainTranscript(sessionId);
+      await service.drainTranscript(sessionId).catch(() => undefined);
       await feed.delivered();
       const { key } = servingKey(journal, sessionId, 'main');
       const open = turnId !== undefined && journal.locate(key, turnMetaId(turnId, 'started')) !== undefined && !hasTurnEnded(journal, key, turnId);
@@ -232,7 +254,8 @@ export class DispatchFeed {
     const base = { sequence: mark.seq, sessionId, type, nativeId: turnMetaId(mark.turnId, 'ended'), nativeTurnId: mark.turnId, createdAt: mark.at };
     const events: NativeWorkbenchEvent[] = [];
     const commandId = runId ? this.commandOf(runId) : undefined;
-    const data = { ...(chat ? { nativeSessionId: chat } : {}), outcomeRevision: mark.revision, ...detail };
+    const data = { ...(chat ? { nativeSessionId: chat } : {}), outcomeRevision: mark.revision,
+      ...(mark.status === 'interrupted' ? { turnEndStatus: mark.status } : {}), ...detail };
     if (commandId) events.push({ ...base, runId: runId!, data: { commandId, ...data } });
     if (chat) events.push({ ...base, data });
     return events;

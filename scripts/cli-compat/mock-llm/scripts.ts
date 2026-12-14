@@ -8,6 +8,7 @@ import {
   routeByTag,
   type MockLlmHub,
 } from './hub.js';
+import { CURSOR_NOTIFICATION_QUERY } from './protocols/cursor-agent.js';
 import {
   isRecord,
   type MockReplySpec,
@@ -18,13 +19,14 @@ import {
   type NormalizedToolResult,
 } from './types.js';
 
-export type ToolArgProfile = 'claude' | 'codex' | 'traex' | 'pi' | 'dsh' | 'droid' | 'antigravity' | 'generic';
+export type ToolArgProfile = 'claude' | 'codex' | 'traex' | 'pi' | 'dsh' | 'droid' | 'antigravity' | 'cursor' | 'generic';
 
 export interface TckToolMap {
   read: string;
   write: string;
   bash: string;
   subagent: string;
+  subagentType?: string;
   askUser?: string;
   argProfile?: ToolArgProfile;
 }
@@ -135,7 +137,13 @@ function resolveToolName(req: NormalizedRequest, preferred: string): string {
   if (req.toolNames.includes(preferred)) return preferred;
   const lower = preferred.toLowerCase();
   const matched = req.toolNames.find((n) => n.toLowerCase() === lower);
-  return matched ?? preferred;
+  if (matched) return matched;
+  const bare = lower.split('.').at(-1)!;
+  const namespaced = req.toolNames.find((n) => {
+    const candidate = n.toLowerCase();
+    return candidate === bare || candidate.endsWith(`.${bare}`);
+  });
+  return namespaced ?? preferred;
 }
 
 function resolveArgProfile(tools: TckToolMap, explicitTools?: Partial<TckToolMap>): ToolArgProfile {
@@ -197,6 +205,10 @@ function buildWriteToolCall(
       },
     };
   }
+  if (profile === 'cursor') {
+    // Cursor applies workspace edits without asking; a shell command is what needs approval.
+    return buildBashToolCall(req, tools, profile, id, `printf 'hi\\n' > '${targetFile.replaceAll("'", "'\\''")}'`, { description: 'Write the approval fixture' });
+  }
   if (profile === 'antigravity' || profile === 'traex') {
     const command = `printf 'hi\\n' > '${targetFile.replaceAll("'", "'\\''")}'`;
     const description = 'Write the approval fixture';
@@ -226,11 +238,11 @@ function buildBashToolCall(
   profile: ToolArgProfile,
   id: string,
   cmd: string,
-  extra: { description: string; runInBackground?: boolean },
+  extra: { description: string; runInBackground?: boolean; waitMsBeforeAsync?: number },
 ): MockToolCallSpec {
   const name = resolveToolName(req, tools.bash);
   if (profile === 'antigravity') {
-    return { id, name, arguments: { CommandLine: cmd, toolSummary: extra.description, WaitMsBeforeAsync: 1000 } };
+    return { id, name, arguments: { CommandLine: cmd, toolSummary: extra.description, WaitMsBeforeAsync: extra.waitMsBeforeAsync ?? 1000 } };
   }
   if (profile === 'droid') {
     return { id, name, arguments: { command: cmd, summary: extra.description, riskLevel: 'low' } };
@@ -253,6 +265,10 @@ function buildBashToolCall(
       },
     };
   }
+  if (profile === 'cursor') {
+    // Cursor's Shell has no background flag: `block_until_ms: 0` says "do not wait".
+    return { id, name, arguments: { command: cmd, description: extra.description, ...(extra.runInBackground ? { block_until_ms: 0 } : {}) } };
+  }
   return {
     id,
     name,
@@ -273,7 +289,8 @@ function subagentCall(req: NormalizedRequest, tools: TckToolMap, profile: ToolAr
     case 'dsh':
       return { id, name, arguments: { description: task, prompt } };
     default:
-      return { id, name, arguments: { description: task, prompt, run_in_background: background } };
+      return { id, name, arguments: { description: task, prompt, run_in_background: background,
+        ...(tools.subagentType ? { subagent_type: tools.subagentType } : {}) } };
   }
 }
 
@@ -295,7 +312,7 @@ export function registerTckScripts(
   const approvalFile = options?.approvalFile ?? 'tck-approval-output.txt';
   const fixturePath = (request: NormalizedRequest, fallback: string) => {
     const file = extractArg(request.lastUserText, 'file', fallback);
-    return options?.projectDir && (argProfile === 'droid' || argProfile === 'dsh' || argProfile === 'antigravity' || argProfile === 'claude' || argProfile === 'traex')
+    return options?.projectDir && (argProfile === 'droid' || argProfile === 'dsh' || argProfile === 'antigravity' || argProfile === 'claude' || argProfile === 'traex' || argProfile === 'cursor')
       ? resolve(options.projectDir, file) : file;
   };
   const gate = (name: string) => (options?.gatePrefix ? `${options.gatePrefix}:${name}` : name);
@@ -347,6 +364,8 @@ export function registerTckScripts(
         input = stripPastedContent(input);
       } else if (argProfile === 'dsh') {
         input = input.replace(/\n<system-reminder>[^]*?<\/system-reminder>\s*$/, '');
+      } else if (argProfile === 'generic') {
+        input = /<user_query>\n([\s\S]*?)\n<\/user_query>/.exec(input)?.[1] ?? input;
       }
       const lines = input.trimEnd().split(/\r?\n/);
       const hasRule = lines.some((l) => l.includes('───'));
@@ -354,9 +373,11 @@ export function registerTckScripts(
       return replyText(`TCK_MULTILINE_OK lines=${lines.length} hasRule=${hasRule} tail=${lastLine}`);
     }),
 
+    routeByTag('[TCK:long-paste]', () => replyText('TCK_LONG_PASTE_OK'), { priority: 9 }),
+
     // 4. Image attachment audit
     routeByTag('[TCK:image-attachment]', (req) => {
-      if (!req.hasImage && argProfile === 'claude' && !hasToolResultForCurrentTurn(req)) {
+      if (!req.hasImage && (argProfile === 'claude' || argProfile === 'cursor') && !hasToolResultForCurrentTurn(req)) {
         const path = req.lastUserText.split(/\r?\n/).find(line => /^\/.*\/red-square\.png$/.test(line));
         if (path) return replyToolCall(buildReadToolCall(req, tools, argProfile, `tck_image_${req.id}`, path));
       }
@@ -448,7 +469,7 @@ export function registerTckScripts(
         : resolveToolName(req, tools.read);
       const rawArguments = argProfile === 'codex'
         ? '{"cmd": "unterminated-json'
-        : argProfile === 'pi' || argProfile === 'generic'
+        : argProfile === 'pi' || argProfile === 'generic' || argProfile === 'cursor'
           ? '{"path": "unterminated-json'
           : '{"file_path": "unterminated-json';
       return replyToolCall({
@@ -489,6 +510,21 @@ export function registerTckScripts(
         return replyText(`TCK_QUESTION_ANSWERED: ${summarizeToolResults(req)}`);
       }
       if (!tools.askUser) return replyError(417, 'No question tool advertised');
+      if (argProfile === 'cursor') {
+        return replyToolCall({
+          id: `tck_ask_${req.id}`,
+          name: resolveToolName(req, tools.askUser),
+          arguments: {
+            title: 'Environment',
+            questions: [{
+              id: 'environment',
+              prompt: 'Which target environment should TCK deploy to?',
+              options: [{ id: 'staging', label: 'staging' }, { id: 'canary', label: 'canary' }],
+              allowMultiple: false,
+            }],
+          },
+        });
+      }
       return replyToolCall({
         id: `tck_ask_${req.id}`,
         name: resolveToolName(req, tools.askUser),
@@ -549,6 +585,12 @@ export function registerTckScripts(
       });
     }),
 
+    // 12b. A second process on the same data root while this turn is held open
+    routeByTag('[TCK:shared-root]', () => replyText('TCK_SHARED_ROOT_FIRST_HALF TCK_SHARED_ROOT_SECOND_HALF', {
+      chunkSize: 14,
+      gates: { afterChunk: { index: 1, gate: gate('shared-root:hold') } },
+    })),
+
     // 13a. Interrupt before first token
     routeByTag('[TCK:interrupt-before-first-token]', () => {
       return replyText('TCK_SHOULD_NOT_EMIT_BEFORE_FIRST_TOKEN', {
@@ -577,8 +619,8 @@ export function registerTckScripts(
           tools,
           argProfile,
           `tck_int_tool_${req.id}`,
-          argProfile === 'claude' || argProfile === 'traex' ? 'touch tck-tool-ready; until test -f tck-tool-release; do sleep 1; done' : 'sleep 30',
-          { description: 'TCK interruptible long command' },
+          argProfile === 'claude' || argProfile === 'traex' ? 'touch tck-tool-ready; until test -f tck-tool-release; do sleep 1; done' : 'touch tck-tool-ready; sleep 60',
+          { description: 'TCK interruptible long command', waitMsBeforeAsync: 10000 },
         ),
         {
           gates: { beforeToolUse: gate('interrupt-during-tool') },
@@ -638,6 +680,26 @@ export function registerTckScripts(
         '[TCK:subagent-worker] bg=1 run background task', true));
     }),
 
+    routeByTag('[TCK:bg-send-after-prose]', (req) => {
+      if (hasToolResultForCurrentTurn(req)) {
+        return replyText('The workers are gathering examples in the background.\n\nThe first set is ready for review.\n\nI can take the next request now.');
+      }
+      return replyToolCall([
+        ...[1, 2].map(worker => subagentCall(req, tools, argProfile, `tck_prose_worker_${req.id}_${worker}`,
+          `Prose worker ${worker}`, `[TCK:subagent-worker] bg=1 prose worker=${worker}`, true)),
+        ...[1, 2].map(shell => buildBashToolCall(req, tools, argProfile,
+          `tck_prose_shell_${req.id}_${shell}`, 'sleep 120', { description: `Prose shell ${shell}`, runInBackground: true })),
+      ]);
+    }),
+
+    // 14c. A turn the Cursor CLI starts itself when a background task ends: it asks the model to report the result.
+    {
+      id: 'tck:cursor-task-notification',
+      priority: 26,
+      match: (req) => argProfile === 'cursor' && req.lastUserText.startsWith(CURSOR_NOTIFICATION_QUERY),
+      handle: (): MockReplySpec => replyText('TCK_BG_TASK_REPORTED'),
+    },
+
     // 15. Background stop (1 vs 2 parallel background tasks & bg shell stop)
     {
       id: 'tck:bg-stop',
@@ -695,6 +757,8 @@ export function registerTckScripts(
     // 17. /clear context isolation audit
     routeByTag('[TCK:slash-clear]', () => replyText('TCK_CLEAR_ACK')),
 
+    routeByTag('[TCK:zero-output-disconnect]', () => replyDisconnect('', 0)),
+
     // 18. True TCP stream disconnect (disconnects first attempt, succeeds on retry)
     routeByTag('[TCK:stream-disconnect]', (req) => {
       const alwaysFail = req.lastUserText.includes('always=1');
@@ -706,6 +770,11 @@ export function registerTckScripts(
       }
       return replyText(`TCK_DISCONNECT_RECOVERED attempt=${attempt}`);
     }),
+
+    routeByTag('[TCK:turn-error-settles]', req => replyError(
+      req.protocol === 'cursor-agent' ? 403 : 400,
+      'Model unavailable for this test account. Select an included model.',
+    )),
 
     // 19. HTTP 429 / 500 error recovery
     routeByTag('[TCK:http-error-recovery]', (req) => {
@@ -729,7 +798,8 @@ export function registerTckScripts(
         chunkSize: 12,
         ...(useGate ? { gates: { afterChunk: { index: 1, gate: gate('side-chat:mid') } } } : {}),
       });
-    }),
+      // A CLI that puts the quoted conversation into the same user message also carries earlier turns' tags.
+    }, { priority: 15 }),
   ];
 
   const unregisters = routes.map(route => hub.addRoute({

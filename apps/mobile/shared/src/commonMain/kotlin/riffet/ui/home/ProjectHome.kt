@@ -1,38 +1,40 @@
 package riffet.ui.home
 
+import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.theme.appearancePageBackground
 
-import riffet.ui.app.LocalTabContentBottomPadding
+import riffet.ui.page.LocalTabContentBottomPadding
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import kotlinx.coroutines.delay
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetPageMotion
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.ui.unit.Dp
-import riffet.ui.app.TabTopBar
+import riffet.ui.page.TabTopBar
+import riffet.ui.sessionlist.isRunningSession
+import riffet_mobile.shared.generated.resources.onboarding_brand
 import riffet.ui.assistant.AssistantEntries
 import riffet.ui.assistant.AssistantSheet
-import riffet.shared.ASSISTANT_BACKENDS
+import riffet.contracts.AppSettings
+import riffet.shared.isStandingMemberBackend
 import riffet.shared.assistantSettings
 import riffet.shared.withAssistantChoice
 import riffet_mobile.shared.generated.resources.assistant_title
 import riffet_mobile.shared.generated.resources.assistant_memory
 import riffet_mobile.shared.generated.resources.assistant_rules
 import riffet_mobile.shared.generated.resources.assistant_abilities
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.RiffetPageScaffold
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
-import riffet_mobile.shared.generated.resources.session_tab_new
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.heightIn
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +61,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import riffet.ui.composer.ComposerDraft
 import riffet.ui.composer.LocalComposerDrafts
+import riffet.ui.composer.LocalCreationScope
 import riffet.ui.composer.rememberComposerDictation
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -66,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,7 +78,7 @@ import androidx.compose.runtime.IntState
 import androidx.compose.ui.graphics.vector.ImageVector
 import riffet.shared.createShellTerminal
 import riffet.shared.PrewarmBody
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.shared.terminals
 import riffet.contracts.TerminalState
 import riffet.contracts.TerminalKind
@@ -93,6 +97,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import riffet.shared.RiffetHttpException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -106,6 +115,8 @@ import riffet.contracts.NativeBackendId
 import androidx.compose.foundation.layout.RowScope
 import riffet.contracts.NativeBackendProfile
 import riffet.contracts.NativeSlashCatalog
+import riffet.ui.composer.SlashSubmission
+import riffet.ui.composer.slashSubmission
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.contracts.SessionState
@@ -116,10 +127,8 @@ import riffet.shared.ToolGroups
 import riffet.shared.RiffetApi
 import riffet.shared.sessionReference
 import riffet.ui.composer.ComposerCard
-import riffet.ui.composer.AttachmentIntakeError
-import riffet.ui.composer.attachmentIntakeError
-import riffet.ui.composer.rememberAttachmentPicker
-import riffet.ui.icons.AgentMarks
+import riffet.ui.composer.rememberComposerUploads
+import riffet.ui.composer.MAX_ATTACHMENT_BYTES
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.ApprovalPickerPage
 import riffet.ui.pickers.ModePickerPage
@@ -128,6 +137,9 @@ import riffet.ui.pickers.ModelPickerPages
 import riffet.ui.pickers.ModelPanelAgents
 import riffet.ui.design.ChipItem
 import riffet.ui.pickers.PickerSheet
+import riffet.ui.pickers.PickerAnchor
+import riffet.ui.pickers.pickerAnchor
+import riffet.ui.page.LocalTabletPanes
 import riffet.ui.pickers.SendSettingRow
 import riffet.ui.pickers.ToolsPickerPage
 import riffet.ui.pickers.extensionsPick
@@ -144,51 +156,47 @@ import androidx.compose.ui.text.style.TextOverflow
 import riffet.ui.pickers.modelLabel
 import riffet.ui.pickers.modelSelectionSummary
 import riffet.ui.pickers.optionLabelOf
-import riffet.ui.session.backendName
 import riffet.ui.sessionlist.compareSessions
 import riffet.ui.sessionlist.relativeTimeLabel
+import riffet.ui.state.SessionListState
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.shared.backendCatalog
-import riffet.shared.backendUsage
+import riffet.shared.agentCatalog
+import riffet.shared.agentUsage
+import riffet.shared.agentSlashCatalog
+import riffet.contracts.AgentIds
 import riffet.shared.updateSettings
 import riffet.shared.settings as fetchServerSettings
 import riffet.shared.backends
 import riffet.shared.isAssistant
-import riffet.shared.slashCatalog
 import riffet.i18n.L10n
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.pickers_catalog_failed
 import riffet_mobile.shared.generated.resources.pickers_retry
-import riffet_mobile.shared.generated.resources.composer_attachment_too_large
-import riffet_mobile.shared.generated.resources.composer_attachments_limit
 import riffet_mobile.shared.generated.resources.app_operation_failed
 import riffet_mobile.shared.generated.resources.composer_placeholder_online
+import riffet_mobile.shared.generated.resources.composer_chat_attachment_limit
 import riffet_mobile.shared.generated.resources.pickers_approval_title
 import riffet_mobile.shared.generated.resources.pickers_tools_title
 import riffet_mobile.shared.generated.resources.session_add_directory
-import riffet_mobile.shared.generated.resources.session_attachment_upload_failed
-import riffet_mobile.shared.generated.resources.session_attachment_uploading
 import riffet_mobile.shared.generated.resources.session_cannot_use_directory
 import riffet_mobile.shared.generated.resources.session_catalog_read_failed
 import riffet_mobile.shared.generated.resources.session_create_session_failed
 import riffet_mobile.shared.generated.resources.session_default_model
-import riffet_mobile.shared.generated.resources.session_loading_projects
 import riffet_mobile.shared.generated.resources.session_mode
 import riffet_mobile.shared.generated.resources.session_model
 import riffet_mobile.shared.generated.resources.session_new_session
+import riffet_mobile.shared.generated.resources.session_load_projects_failed
 import riffet_mobile.shared.generated.resources.session_no_directory
 import riffet_mobile.shared.generated.resources.session_permission
+import riffet_mobile.shared.generated.resources.session_projectless_task
 import riffet_mobile.shared.generated.resources.session_provider_not_read
 import riffet_mobile.shared.generated.resources.session_provider_unavailable
 import riffet_mobile.shared.generated.resources.session_refresh
 import riffet_mobile.shared.generated.resources.session_remove
-import riffet_mobile.shared.generated.resources.external_import_action
-import riffet_mobile.shared.generated.resources.session_terminal
-import riffet_mobile.shared.generated.resources.session_switch_project
 import riffet_mobile.shared.generated.resources.session_task_placeholder
 import riffet_mobile.shared.generated.resources.session_reference_limit
 import riffet.ui.design.agentMarkTint
@@ -224,7 +232,7 @@ fun rememberHomeConfigs(api: RiffetApi?, preferences: AppPreferences? = null): H
     return remember(api, preferences, catalogReadFailed, providerNotRead) {
         HomeConfigs(
             task = HomeConfig(api, scope, catalogReadFailed, providerNotRead, preferences = preferences, remembersPicks = true),
-            assistant = HomeConfig(api, scope, catalogReadFailed, providerNotRead, offers = { it in ASSISTANT_BACKENDS }),
+            assistant = HomeConfig(api, scope, catalogReadFailed, providerNotRead, membersOnly = true),
         )
     }
 }
@@ -247,7 +255,8 @@ fun ProjectHome(
     modifier: Modifier = Modifier,
 ) {
     val pageMotion = LocalRiffetPageMotion.current
-    val list by store.list.collectAsState()
+    val listState = store.list.collectAsStateWhileShown()
+    val list by listState
     val scope = rememberCoroutineScope()
 
     // The picker is owned here rather than inside `HomeContent`, because the empty state needs the
@@ -255,6 +264,8 @@ fun ProjectHome(
     // one. This mirrors the web, where `Workbench` owns the picker for both callers.
     var pickerOpen by remember { mutableStateOf(false) }
     var projectSheet by remember { mutableStateOf(false) }
+    var projectless by rememberSaveable { mutableStateOf(false) }
+    var projectAnchor by remember { mutableStateOf<PickerAnchor?>(null) }
     var serverSheet by remember { mutableStateOf(false) }
     var pickedServerId by rememberSaveable { mutableStateOf("") }
     var binding by remember { mutableStateOf(false) }
@@ -281,10 +292,6 @@ fun ProjectHome(
         }
     }
     val activeServer = homeServerOptions.firstOrNull { it.id == activeServerId } ?: homeServerOptions.firstOrNull()
-    val scopedProjects = remember(list.projects, list.objectServers, activeServerId, homeServerOptions.isNotEmpty()) {
-        if (homeServerOptions.isNotEmpty()) projectsForServer(list.projects, list.objectServers, activeServerId)
-        else list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
-    }
     val activeProject = if (homeServerOptions.isEmpty() || (project != null && (list.objectServers[project.id].orEmpty()) == activeServerId)) {
         project
     } else {
@@ -334,10 +341,59 @@ fun ProjectHome(
 
     // The configuration follows the server's settings while the page is up; an unchanged key reads
     // nothing, so coming back to the tab costs no request.
-    LaunchedEffect(configs, activeProject?.id, list.settings, list.backendRevision, activeServerId) {
-        if (activeProject != null || activeServerId.isNotEmpty()) {
-            configs.task.sync(activeProject?.id, list.settings, list.backendRevision, activeServerId)
+    val pageActive = LocalPageActive.current
+    LaunchedEffect(pageActive, configs, activeProject?.id, activeProject?.system, projectless) {
+        if (!pageActive) return@LaunchedEffect
+        configs.task.useServerScope(
+            if (projectless) ToolGroups.PROJECTLESS_SCOPE
+            else activeProject?.let { if (it.system == "task-workspace") ToolGroups.PROJECTLESS_SCOPE else it.id },
+        )
+    }
+    LaunchedEffect(pageActive, configs, activeProject?.id, list.settings, list.backendRevision, activeServerId, projectless) {
+        if (!pageActive) return@LaunchedEffect
+        if (projectless || activeProject != null || activeServerId.isNotEmpty()) {
+            androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame yield before task config sync
+            configs.task.sync(if (projectless) null else activeProject?.id, list.settings, list.backendRevision, activeServerId)
         }
+    }
+
+    // The place the scene and the folded top bar show (mobile.md §9.13).
+    val serverName = activeServer?.name ?: selfServerName(list) ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/')
+    val serverOnline = activeServer?.takeIf { !it.self }?.online ?: !list.unreachable
+    val running = remember(list.sessions, activeProject?.id) {
+        val projectId = activeProject?.id
+        if (projectId == null) 0 else list.sessions.count {
+            it.projectId == projectId && it.archivedAt == null && isRunningSession(it)
+        }
+    }
+    val openServers: (() -> Unit)? = if (homeServerOptions.isNotEmpty()) ({ serverSheet = true }) else null
+    val openPicker: (() -> Unit)? = if (api != null) ({ bindError = null; pickerOpen = true }) else null
+    // What the composer was last showing: while it fades out after the project is gone, it still has something to draw.
+    val last = remember { arrayOfNulls<Project>(1) }
+    activeProject?.let { last[0] = it }
+    val shown = when {
+        projectless || activeProject != null || needsRemoteDirectory -> HomeShown.Composer
+        !list.loaded -> HomeShown.Loading
+        list.error != null -> HomeShown.Failed
+        else -> HomeShown.Setup
+    }
+    val brand = stringResource(Res.string.onboarding_brand)
+    val projectlessTitle = stringResource(Res.string.session_projectless_task)
+    val place = when (shown) {
+        HomeShown.Composer -> if (projectless) NewSessionPlace(
+            title = projectlessTitle,
+            onTitle = { anchor -> projectAnchor = anchor; projectSheet = true },
+            server = serverName, online = serverOnline, running = 0, onServer = openServers,
+        ) else if (needsRemoteDirectory) NewSessionPlace(
+            title = stringResource(Res.string.session_add_directory), onTitle = openPicker?.let { open -> { _ -> open() } },
+            server = serverName, online = serverOnline, onServer = openServers,
+        ) else NewSessionPlace(
+            title = (activeProject ?: last[0])?.name,
+            onTitle = { anchor -> projectAnchor = anchor; projectSheet = true },
+            server = serverName, online = serverOnline, running = running, onServer = openServers,
+        )
+        HomeShown.Loading -> NewSessionPlace(title = null, onTitle = null, server = null, online = false)
+        HomeShown.Failed, HomeShown.Setup -> NewSessionPlace(title = brand, onTitle = null, server = serverName, online = serverOnline, onServer = openServers)
     }
 
     // A Box, so the sheets emitted after the page cover the header too.
@@ -345,91 +401,47 @@ fun ProjectHome(
         modifier = modifier
             .fillMaxSize()
             .appearancePageBackground(LocalRiffetSurfaces.current.page)
-            // The hero composer's ring goes away the way the session screen's does: a tap on the
-            // page ends its focus, a tap on the composer card is its own (`keepsFocusOnTap`).
+            // The composer's ring goes away the way the session screen's does: a tap on the page ends its focus, a
+            // tap on the composer card is its own (`keepsFocusOnTap`).
             .blurOnTap(),
     ) {
-        RiffetPageScaffold(
-            modifier = Modifier.fillMaxSize(),
-            topBar = { TabTopBar(title = stringResource(Res.string.session_tab_new), onOpenMenu = onOpenMenu) },
-        ) { contentInsets ->
-            Box(Modifier.fillMaxSize()) {
-                // What the composer was last showing: while it fades out after the project is gone,
-                // it still has something to draw.
-                val last = remember { arrayOfNulls<Project>(1) }
-                activeProject?.let { last[0] = it }
-                val shown = when {
-                    activeProject != null || needsRemoteDirectory -> HomeShown.Composer
-                    !list.loaded -> HomeShown.Loading
-                    list.error != null -> HomeShown.Failed
-                    else -> HomeShown.Setup
-                }
-                AnimatedContent(
-                    targetState = shown,
-                    transitionSpec = { pageMotion.transition() using null },
-                    label = "homeContent",
-                ) { state ->
-                    if (state != HomeShown.Composer) {
-                        // Reading the projects (or failing to) keeps its own state; once they are known the
-                        // steps still missing sit in the composer's place.
-                        if (state == HomeShown.Loading) {
-                            var slow by remember { mutableStateOf(false) }
-                            LaunchedEffect(Unit) { delay(SLOW_LOAD_MILLIS); slow = true }
-                            AnimatedVisibility(visible = slow, enter = fadeIn(LocalRiffetMotion.current.effects())) {
-                                HomeEmptyState(loaded = false, error = null, canAdd = false, onAdd = {}, onRefresh = {}, contentPadding = contentInsets)
-                            }
-                        } else if (state == HomeShown.Failed) HomeEmptyState(
-                            loaded = true,
-                            error = list.error,
-                            canAdd = api != null,
-                            onAdd = {
-                                bindError = null
-                                pickerOpen = true
-                            },
-                            onRefresh = { store.refresh() },
-                            contentPadding = contentInsets,
-                        ) else riffet.ui.onboarding.HomeSetupPage(
-                            api = api,
-                            projects = list.projects,
-                            contentPadding = contentInsets,
-                            onSelectProject = onSelectProject,
-                            onAddDirectory = if (api != null) ({
-                                bindError = null
-                                pickerOpen = true
-                            }) else null,
-                        )
-                    } else {
-                        val shownTarget = if (needsRemoteDirectory) null else (activeProject ?: last[0])
-                        HomeContent(
-                            store = store,
-                            api = api,
-                            target = shownTarget,
-                            config = configs.task,
-                            slot = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().height(SlotHeight),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (homeServerOptions.isNotEmpty() && activeServer != null) {
-                                        ServerContextPill(server = activeServer, onClick = { serverSheet = true })
-                                    }
-                                    if (needsRemoteDirectory) {
-                                        ChooseDirectoryPill(onClick = { bindError = null; pickerOpen = true })
-                                    } else if (activeProject != null) {
-                                        ProjectContext(activeProject, onClick = { projectSheet = true }, modifier = Modifier.weight(1f, fill = false))
-                                    }
-                                }
-                            },
-                            onOpenSession = onOpenSession,
-                            onImport = if (api != null && activeServerId.isEmpty()) onImportSession else null,
-                            onOpenTerminal = onOpenTerminal,
-                            contentPadding = contentInsets,
-                            activeServerId = activeServerId,
-                            activeServerName = activeServer?.takeIf { !it.self }?.name,
-                            serverUnavailableReason = serverUnavailableReason,
-                        )
-                    }
+        NewSessionPage(place = place, onOpenMenu = onOpenMenu) {
+            AnimatedContent(
+                targetState = shown,
+                transitionSpec = { pageMotion.revealTransition() using null },
+                label = "homeContent",
+            ) { state ->
+                when (state) {
+                    // The scene already shows the mark; nothing is docked until the projects are known.
+                    HomeShown.Loading -> Box(Modifier)
+                    HomeShown.Failed -> HomeEmptyState(
+                        error = list.error,
+                        canAdd = api != null,
+                        onAdd = { openPicker?.invoke() },
+                        onRefresh = { store.refresh() },
+                    )
+                    HomeShown.Setup -> riffet.ui.onboarding.HomeSetupCard(
+                        api = api,
+                        projects = list.projects,
+                        onSelectProject = onSelectProject,
+                        onAddDirectory = openPicker,
+                    )
+                    HomeShown.Composer -> HomeContent(
+                        store = store,
+                        listState = listState,
+                        api = api,
+                        target = if (projectless || needsRemoteDirectory) null else (activeProject ?: last[0]),
+                        projectless = projectless,
+                        config = configs.task,
+                        slot = {},
+                        onOpenSession = onOpenSession,
+                        onImport = if (api != null && activeServerId.isEmpty()) onImportSession else null,
+                        onOpenTerminal = onOpenTerminal,
+                        activeServerId = activeServerId,
+                        activeServerName = activeServer?.takeIf { !it.self }?.name,
+                        serverUnavailableReason = serverUnavailableReason,
+                        newSession = NewSessionDock(serverName = serverName),
+                    )
                 }
             }
         }
@@ -443,13 +455,24 @@ fun ProjectHome(
             )
         }
 
-        if (projectSheet && activeProject != null) {
+        if (projectSheet && (activeProject != null || projectless)) {
+            val scopedProjects = remember(list.projects, list.objectServers, activeServerId, homeServerOptions.isNotEmpty()) {
+                if (homeServerOptions.isNotEmpty()) projectsForServer(list.projects, list.objectServers, activeServerId)
+                else list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
+            }
             ProjectPickerSheet(
                 projects = scopedProjects,
-                selectedId = activeProject.id,
-                onSelect = { picked -> if (picked != null && picked.id != activeProject.id) onSelectProject(picked) },
+                selectedId = if (projectless) null else activeProject?.id,
+                onSelect = { picked ->
+                    projectless = false
+                    if (picked != null && picked.id != activeProject?.id) onSelectProject(picked)
+                },
+                onSelectProjectless = { projectless = true },
+                projectlessSelected = projectless,
                 onDismiss = { projectSheet = false },
+                anchor = projectAnchor,
                 onChooseDirectory = if (api != null) ({
+                    projectless = false
                     bindError = null
                     pickerOpen = true
                 }) else null,
@@ -471,75 +494,27 @@ fun ProjectHome(
     }
 }
 
-/** The slot above the composer: a fixed line, so the composer does not move when the project loads. */
-private val SlotHeight = 48.dp
-
-/**
- * Where the task starts, as the line the composer hangs from: the directory's name, where it lives,
- * and a chevron to the project sheet. Text, not a chip: it is context first and a control second.
- */
+/** The projects could not be read: why, and the ways on, docked where the composer goes. */
 @Composable
-private fun ProjectContext(project: Project, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .height(metrics.controlHeight)
-                .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                .clickable(onClickLabel = stringResource(Res.string.session_switch_project), role = Role.Button, onClick = onClick)
-                .padding(horizontal = metrics.controlInset),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
-        ) {
-            Icon(RiffetIcons.Folder, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.smallIconSize))
-            Text(project.name, style = typography.headline, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false))
-        }
-    }
-}
-
-@Composable
-private fun ChooseDirectoryPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    Row(
-        modifier = modifier
-            .height(metrics.controlHeight)
-            .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = metrics.controlInset),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
-    ) {
-        Icon(RiffetIcons.FolderPlus, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.smallIconSize))
-        Text(
-            text = stringResource(Res.string.session_add_directory),
-            style = typography.headline,
-            color = colors.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** No project yet: the way to the first one. */
-@Composable
-private fun HomeEmptyState(loaded: Boolean, error: String?, canAdd: Boolean, onAdd: () -> Unit, onRefresh: () -> Unit, contentPadding: PaddingValues = PaddingValues()) {
+private fun HomeEmptyState(error: String?, canAdd: Boolean, onAdd: () -> Unit, onRefresh: () -> Unit) {
     riffet.ui.design.EmptyState(
-        message = error.takeIf { loaded },
-        modifier = Modifier.padding(contentPadding),
-        icon = RiffetIcons.Folder,
-        title = if (loaded) stringResource(Res.string.session_no_directory) else stringResource(Res.string.session_loading_projects),
-        actions = if (loaded) {
-            {
-                riffet.ui.design.RiffetButton(stringResource(Res.string.session_add_directory), onAdd, enabled = canAdd, primary = true)
+        message = error,
+        icon = if (error != null) RiffetIcons.Refresh else RiffetIcons.Folder,
+        title = stringResource(if (error != null) Res.string.session_load_projects_failed else Res.string.session_no_directory),
+        fill = false,
+        actions = {
+            riffet.ui.design.RiffetButton(
+                stringResource(if (error != null) Res.string.session_refresh else Res.string.session_add_directory),
+                if (error != null) onRefresh else onAdd,
+                enabled = error != null || canAdd,
+                primary = true,
+            )
+            if (error != null && canAdd) {
+                riffet.ui.design.RiffetButton(stringResource(Res.string.session_add_directory), onAdd)
+            } else if (error == null) {
                 riffet.ui.design.RiffetButton(stringResource(Res.string.session_refresh), onRefresh)
             }
-        } else null,
+        },
     )
 }
 
@@ -634,9 +609,11 @@ internal fun HomeBands(
 @Composable
 private fun HomeContent(
     store: SessionStore,
+    listState: State<SessionListState>,
     api: RiffetApi?,
-    /** The project the next session starts in; null while a newly picked linked server has no project yet. */
+    /** The project the next session starts in; null while a newly picked linked server has no project yet or for projectless tasks. */
     target: Project?,
+    projectless: Boolean = false,
     config: HomeConfig,
     /** Above the composer: where the session starts. */
     slot: @Composable () -> Unit,
@@ -651,34 +628,48 @@ private fun HomeContent(
     activeServerId: String = "",
     activeServerName: String? = null,
     serverUnavailableReason: String? = null,
+    /** The 新会话 tab's composer: docked by [NewSessionPage], its `+` opening the panel with the terminal entries. */
+    newSession: NewSessionDock? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val dictation = rememberComposerDictation(store)
-    val list by store.list.collectAsState()
+    val list by listState
     val scope = rememberCoroutineScope()
     val pageActive = LocalPageActive.current
     val docked = assistant?.docked
+    val modelAnchor = if (LocalTabletPanes.current != null) remember { PickerAnchor() } else null
     val targetApi = remember(api, activeServerId) { api?.forServer(activeServerId.ifEmpty { null }) }
     val remoteServer = activeServerId.isNotEmpty()
 
     val draftId = assistant?.member?.let { "member:${it.id}" } ?: if (assistant != null) ASSISTANT_DRAFT_ID else HOME_DRAFT_ID
     val drafts = LocalComposerDrafts.current
-    val draft = remember(drafts) { drafts?.draftFor(draftId) ?: ComposerDraft() }
+    val draft = remember(drafts, draftId) { drafts?.draftFor(draftId) ?: ComposerDraft() }
+    val visit = remember(store, draft, target?.id, activeServerId, pageActive) { Any() }
+    val currentVisit by rememberUpdatedState(visit)
     var text by draft.text
     var attachments by draft.attachments
     var references by draft.references
     SideEffect { drafts?.save(draftId, draft) }
-    DisposableEffect(drafts) {
+    DisposableEffect(drafts, draftId) {
         onDispose { drafts?.save(draftId, draft) }
     }
     val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val focusRequest = riffet.ui.composer.LocalComposerFocusRequest.current
+    val focusAsked = focusRequest?.pending == true
+    LaunchedEffect(focusAsked) {
+        if (!focusAsked) return@LaunchedEffect
+        focusRequest?.pending = false
+        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame focus yield
+        composerFocus.requestFocus()
+    }
     var thumbnails by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
-    var uploading by remember { mutableStateOf(false) }
-    var creating by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val creationScope = LocalCreationScope.current ?: scope
+    var creating by draft.creating
+    var creationError by draft.creationError
+    var error by remember(draft) { mutableStateOf<String?>(null) }
     // The project's running shell if it has one, as the iPhone's terminal page opens; otherwise a new one.
     fun openShell() {
         val client = targetApi ?: return
@@ -694,6 +685,7 @@ private fun HomeContent(
     // One sheet for the settings → agent / model / mode / tools hop: the scrim and the sheet stay up
     // and only the page changes, so the pickers never tear down and remount.
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
+    var plusOpen by remember { mutableStateOf(false) }
     val catalogReady = config.capabilities != null
     // Regular conversations start from the last pick on this device; a team member (including the
     // default assistant) starts from its own configured defaults (`member.toolGroups`) without
@@ -717,7 +709,7 @@ private fun HomeContent(
     }
     // Phone, plugin and linked-server tools belong to the entry server only (`docs/SERVER-LINKS.md §3`);
     // calling other Agents / messaging conversations is offered wherever the backend takes Riffet tools.
-    val offersTools = config.backendId != NativeBackendId.CHAT && config.capabilities?.supportsRiffetTools == true
+    val offersTools = config.agent != "chat" && config.capabilities?.supportsRiffetTools == true
     val localToolsSupported = !remoteServer && offersTools
     val callsOffered = offersTools
     val allowServers = localToolsSupported
@@ -746,120 +738,143 @@ private fun HomeContent(
         allowServers = allowServers,
     )
     // MCP servers and Skills switched off for this conversation only; a new one starts with everything on.
-    var extensionsOff by remember(config.backendId, config.profileId, target?.id, activeServerId) { mutableStateOf(emptyList<String>()) }
+    var extensionsOff by remember(config.agent, config.profileId, target?.id, activeServerId) { mutableStateOf(emptyList<String>()) }
     val extensions = extensionsPick(
-        targetApi, allowed = target != null, capabilities = config.capabilities, backendId = config.backendId, profileId = config.profileId,
+        targetApi, allowed = target != null, capabilities = config.capabilities, agent = config.agent, profileId = config.profileId,
         projectId = target?.id, off = extensionsOff, onChange = { extensionsOff = ExtensionsOff.clean(it) },
     )
     // Nothing to switch, nothing to show: the row waits only on a list it cannot read yet.
     val extensionsListed = rememberExtensionsListed(extensions)
     val toolsShown = phonesShown || (extensions != null && extensionsListed != false)
-    LaunchedEffect(config, target?.id, config.backendId, config.profileId, catalogReady, activeServerId) {
-        if (catalogReady) config.loadSlash(target?.id, activeServerId)
+    LaunchedEffect(pageActive, config, target?.id, config.agent, config.profileId, catalogReady, activeServerId) {
+        if (pageActive && catalogReady) config.loadSlash(target?.id, activeServerId)
     }
 
-    val attachmentUploadingNotice = stringResource(Res.string.session_attachment_uploading)
-    val picker = rememberAttachmentPicker(onError = { error = it }) { picked ->
-        if (picked.isEmpty()) return@rememberAttachmentPicker
-        if (uploading) { error = attachmentUploadingNotice; return@rememberAttachmentPicker }
-        attachmentIntakeError(picked, attachments.size)?.let { failure ->
-            scope.launch {
-                error = when (failure) {
-                    is AttachmentIntakeError.TooMany -> getString(Res.string.composer_attachments_limit, failure.limit)
-                    is AttachmentIntakeError.TooLarge -> getString(Res.string.composer_attachment_too_large, failure.name)
-                }
-            }
-            return@rememberAttachmentPicker
-        }
-        val uploadProject = target?.id ?: return@rememberAttachmentPicker
-        scope.launch {
-            uploading = true
-            error = null
-            try {
-                val uploaded = picked.map { store.uploadAttachment(it, uploadProject) }
-                attachments = attachments + uploaded
-                picked.zip(uploaded).forEach { (item, attachment) ->
-                    item.thumbnail?.let { thumbnails = thumbnails + (attachment.id to it) }
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (failure: Throwable) {
-                error = failure.message ?: getString(Res.string.session_attachment_upload_failed)
-            } finally {
-                drafts?.save(draftId, draft)
-                uploading = false
-            }
-        }
+    val (picker, upload) = rememberComposerUploads(
+        store, draft, target?.id, activeServerId,
+        enabled = target != null || (projectless && activeServerId.isEmpty()),
+        inlineOnly = config.agent == "chat",
+        onError = { error = it },
+    ) {
+        thumbnails = thumbnails + it
+        drafts?.save(draftId, draft)
     }
+    val uploading = upload != null
 
     // While the page shows an Agent that keeps a warm CLI (`supportsPrewarm`), one is held for its choice;
     // skipped on linked servers (`ProjectHome.tsx:436`).
     val prewarm = remember { PrewarmLease() }
+    val prewarmHeld = remember { booleanArrayOf(false) }
     val prewarmBody = if (!remoteServer && target != null && pageActive && assistant == null && config.capabilities?.supportsPrewarm == true) PrewarmBody(
         projectId = target.id, backendId = config.backendId, backendProfileId = config.profileId,
         model = config.model.takeIf { it.isNotBlank() }, mode = config.mode, approval = config.approval,
+        agentId = config.agent.takeIf { config.backendId == null },
     ) else null
-    LaunchedEffect(api, prewarmBody) { prewarm.hold(api, prewarmBody) }
-    DisposableEffect(prewarm) { onDispose { prewarm.close() } }
+    LaunchedEffect(api, prewarmBody) {
+        if (prewarmBody != null) {
+            prewarmHeld[0] = true
+            prewarm.hold(api, prewarmBody)
+        } else if (prewarmHeld[0]) {
+            prewarmHeld[0] = false
+            prewarm.close()
+        }
+    }
+    DisposableEffect(prewarm) {
+        onDispose {
+            if (prewarmHeld[0]) {
+                prewarmHeld[0] = false
+                prewarm.close()
+            }
+        }
+    }
 
+    val inlineLimit = stringResource(Res.string.composer_chat_attachment_limit)
     fun create() {
-        val project = target ?: return
+        val project = target
+        if (project == null && !projectless) return
         val prompt = text.trim()
         if (prompt.isEmpty() || creating || uploading || serverUnavailableReason != null) return
+        if (config.agent == "chat" && attachments.any { it.size > MAX_ATTACHMENT_BYTES }) {
+            creationError = inlineLimit
+            return
+        }
+        if (slashSubmission(prompt, config.slashFor(project?.id, activeServerId), config.capabilities) == SlashSubmission.REJECT) {
+            creationError = L10n.errorText("COMMAND_UNAVAILABLE")
+            return
+        }
         creating = true
+        creationError = null
         error = null
         prewarm.sent()
-        scope.launch {
+        val unchanged = draft.captureRevision()
+        val submittedText = text
+        val submittedFiles = attachments
+        val submittedReferences = if (project == null) references.filter { it.kind == "session" } else references
+        val agent = config.agent
+        val profile = config.profileId
+        val model = config.model
+        // Freeze picks and input before dispatch. Repeating this submission after restart uses the
+        // saved session and command ids. A new prompt or a different project owns a different request.
+        fun stillHere() = scope.isActive && pageActive && visit === currentVisit
+        creationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val member = assistant?.member
-                // For a member / assistant composer, omit `toolGroups` unless the user edited them here so
-                // the server authoritatively applies the member's configured defaults.
-                val submitToolGroups = when {
-                    !phonesShown -> null
-                    isMemberComposer -> pickedTools.takeIf { memberToolGroupsEdited }
-                    else -> pickedTools
-                }
-                val session = if (member != null) store.createMemberSession(
-                    agentMemberId = member.id,
-                    projectId = project.id,
+                drafts?.save(draftId, draft)
+                val request = store.prepareDraftCreation(
+                    draftId = if (drafts?.temporary == true) "external:$draftId" else draftId,
+                    serverId = activeServerId,
+                    agentMemberId = member?.id,
+                    projectId = project?.id,
                     prompt = prompt,
-                    attachments = attachments,
+                    attachments = submittedFiles,
                     backendId = config.backendId,
-                    backendProfileId = config.profileId,
-                    model = config.model,
+                    backendProfileId = profile,
+                    model = model,
                     mode = config.mode,
                     approval = config.approval,
-                    context = references,
-                    agentId = null,
-                    toolGroups = submitToolGroups,
-                    extensionsOff = extensionsOff.takeIf { extensions != null && it.isNotEmpty() },
-                ) else store.createSession(
-                    projectId = project.id,
-                    prompt = prompt,
-                    attachments = attachments,
-                    backendId = config.backendId,
-                    backendProfileId = config.profileId,
-                    model = config.model,
-                    mode = config.mode,
-                    approval = config.approval,
-                    context = references,
-                    agentId = null,
-                    toolGroups = submitToolGroups,
+                    context = submittedReferences,
+                    agentId = agent,
+                    toolGroups = pickedTools.takeIf { phonesShown && (!isMemberComposer || memberToolGroupsEdited) },
                     extensionsOff = extensionsOff.takeIf { extensions != null && it.isNotEmpty() },
                 )
-                text = ""
-                attachments = emptyList()
-                references = emptyList()
-                thumbnails = emptyMap()
+                val session = try {
+                    store.createPreparedSession(request)
+                } catch (failure: RiffetHttpException) {
+                    if (failure.creationRejectedBeforeAcceptance) store.finishDraftCreation(request)
+                    throw failure
+                }
+                val clear = unchanged()
+                if (clear) {
+                    text = ""
+                    attachments = emptyList()
+                    references = emptyList()
+                }
+                val settled = draft.captureRevision()
                 drafts?.save(draftId, draft)
-                if (!isMemberComposer) config.clearServerToolGroups()
-                assistant?.onStarted?.invoke(config.backendId, config.profileId, config.model)
-                onOpenSession(session)
+                if (drafts?.flush() == false) {
+                    // The receipt exists but its request must survive until the draft is durable.
+                    // Restore the original input for an idempotent retry unless the user has typed.
+                    if (clear && settled()) {
+                        text = submittedText
+                        attachments = submittedFiles
+                        references = submittedReferences
+                        drafts.save(draftId, draft)
+                    }
+                    error(getString(Res.string.session_create_session_failed))
+                }
+                store.finishDraftCreation(request)
+                if (stillHere() && clear && settled()) {
+                    thumbnails = emptyMap()
+                    config.clearTransientPicks()
+                    assistant?.onStarted?.invoke(agent, profile, model)
+                    onOpenSession(session)
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Throwable) {
-                prewarm.sendFailed()
-                error = failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.session_create_session_failed)
+                if (stillHere()) prewarm.sendFailed()
+                if (unchanged() || stillHere()) {
+                    creationError = failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.session_create_session_failed)
+                }
             } finally {
                 creating = false
             }
@@ -868,46 +883,30 @@ private fun HomeContent(
 
     val currentModelLabel = modelLabel(config.catalog, config.model).ifEmpty { config.model.ifEmpty { stringResource(Res.string.session_default_model) } }
     val referenceLimitText = stringResource(Res.string.session_reference_limit)
-    val providerGroups = config.providerGroups()
     val caps = config.capabilities
     val controlsEnabled = api != null && !creating && serverUnavailableReason == null
-    // What the model panel's 更多设置 opens: the settings the panel leaves out.
-    val rows = buildList {
-        caps?.modes?.takeIf { it.size > 1 }?.let { modes ->
-            add(SendSettingRow(label = stringResource(Res.string.session_mode), value = optionLabelOf(modes, config.mode, stringResource(Res.string.session_mode))) { sheet = HomeSheet.Mode })
-        }
-        caps?.permissions?.takeIf { it.isNotEmpty() }?.let { permissions ->
-            add(SendSettingRow(label = stringResource(Res.string.session_permission), value = optionLabelOf(permissions, config.approval, stringResource(Res.string.pickers_approval_title))) { sheet = HomeSheet.Approval })
-        }
-        if (toolsShown) {
-            add(SendSettingRow(label = stringResource(Res.string.pickers_tools_title), value = toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null), icon = RiffetIcons.Puzzle) { sheet = HomeSheet.Tools })
-        }
-    }
-    val agents = ModelPanelAgents(
-        items = config.backends.map { entry ->
-            val mark = entry.backendId.name.lowercase()
-            ChipItem(entry.backendId.name, entry.label.ifBlank { backendName(entry.backendId) }, icon = AgentMarks.vector(mark),
-                iconTint = colors.agentMarkTint(mark), enabled = entry.available)
-        },
-        selected = config.backendId.name,
-        onSelect = { name ->
-            config.backends.firstOrNull { it.backendId.name == name && it.available }?.let { config.selectBackend(it.backendId, target?.id, list.settings, activeServerId) }
-        },
-    )
-    val agentMark = config.backendId.name.lowercase()
-    val noticeText = error
+    val roster = riffet.ui.agents.LocalAgentRoster.current
+    val agentName = config.backends.firstOrNull { it.agent == config.agent }?.label?.takeIf { it.isNotBlank() } ?: roster.label(config.agent)
+    val agentIcon = riffet.ui.agents.rememberAgentVector(config.agent, activeServerId)
+    val composerError = error ?: creationError
+    val noticeText = composerError
         ?: serverUnavailableReason?.let { activeServerName?.let { name -> "$name · $it" } ?: it }
         ?: if (target == null && activeServerName != null) L10n.uiText("servers.needDirectory", activeServerName) else null
-    val noticeColor = if (error != null || serverUnavailableReason != null) colors.danger else colors.fg3
-    val sameServerSessions = remember(list.sessions, list.objectServers, activeServerId) {
-        list.sessions.filter { (list.objectServers[it.id].orEmpty()) == activeServerId }
+    val noticeColor = if (composerError != null || serverUnavailableReason != null) colors.danger else colors.fg3
+    // Local objects have no locator entry. Reuse the published list on a standalone server.
+    val sameServerSessions = when {
+        caps?.supportsSessionReferences != true -> emptyList()
+        !remoteServer && list.objectServers.isEmpty() -> list.sessions
+        else -> remember(list.sessions, list.objectServers, activeServerId) {
+            list.sessions.filter { list.objectServers[it.id].orEmpty() == activeServerId }
+        }
     }
 
     // The viewport's height, written by the layout above the scroll and read only while the bands
     // inside it measure: a new height remeasures them, and composition never reads it.
     val viewport = remember { mutableIntStateOf(0) }
     val topPadding = contentPadding.calculateTopPadding()
-    val bottomPadding = contentPadding.calculateBottomPadding() + LocalTabContentBottomPadding.current
+    val bottomPadding = if (newSession == null) contentPadding.calculateBottomPadding() + LocalTabContentBottomPadding.current else 0.dp
     val toolsSlot: @Composable () -> Unit = {
                 Column {
                     Spacer(Modifier.height(10.dp))
@@ -923,53 +922,56 @@ private fun HomeContent(
                     }
                     if (assistant != null) {
                         Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { assistant.cards(this) }
-                    } else if (target != null && (onImport != null || targetApi != null)) {
-                        Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HomeToolCard(RiffetIcons.Terminal, stringResource(Res.string.session_terminal), ::openShell, Modifier.weight(1f))
-                            if (onImport != null) {
-                                HomeToolCard(RiffetIcons.Clock, stringResource(Res.string.external_import_action), onImport, Modifier.weight(1f))
-                            }
-                        }
                     }
                 }
     }
     val formSlot: @Composable () -> Unit = {
                 Column {
-                    slot()
-                    Spacer(Modifier.height(metrics.controlInset / 2))
+                    if (newSession == null) {
+                        slot()
+                        Spacer(Modifier.height(metrics.controlInset / 2))
+                    }
                     ComposerCard(
                         text = text,
                         onTextChange = { text = it },
                         placeholder = if (assistant != null) stringResource(Res.string.composer_placeholder_online) else stringResource(Res.string.session_task_placeholder),
                         attachments = attachments,
                         thumbnails = thumbnails,
-                        uploading = uploading,
+                        upload = upload,
                         onRemoveAttachment = { id ->
                             attachments = attachments.filterNot { it.id == id }
                             thumbnails = thumbnails - id
                         },
-                        onAttach = if (picker.available && target != null) ({ picker.launch() }) else null,
+                        onAttach = when {
+                            target == null && !(projectless && activeServerId.isEmpty()) && newSession == null -> null
+                            // The 新会话 tab's `+` opens the panel: attachments, then the terminal entries.
+                            newSession != null -> ({ plusOpen = true })
+                            picker.available -> ({ picker.launch() })
+                            else -> null
+                        },
                         settings = ComposerSettings(
                             label = currentModelLabel,
-                            icon = AgentMarks.vector(agentMark) ?: RiffetIcons.Bot,
-                            iconTint = colors.agentMarkTint(agentMark),
+                            agent = if (newSession != null) agentName else null,
+                            icon = agentIcon,
+                            iconTint = colors.agentMarkTint(config.agent) ?: colors.fg2.takeIf { config.backendId == null },
                             enabled = controlsEnabled,
                             onOpen = { sheet = HomeSheet.Model },
                             loading = config.catalogLoading,
                             error = config.catalogError != null,
+                            anchorModifier = Modifier.pickerAnchor(modelAnchor),
                         ),
-                        sendEnabled = api != null && target != null && serverUnavailableReason == null && text.isNotBlank() && !uploading && !creating && !config.catalogLoading,
+                        sendEnabled = api != null && (target != null || projectless) && serverUnavailableReason == null && text.isNotBlank() && !uploading && !creating && !config.catalogLoading,
                         sendBusy = creating,
                         onSend = ::create,
                         dictation = dictation,
                         hero = true,
-                        heroMinLines = if (docked != null) 1 else 4,
-                        slash = config.slash,
-                        sessionCandidates = if (config.capabilities?.supportsSessionReferences == true) sameServerSessions else emptyList(),
+                        heroMinLines = if (docked != null || newSession != null) 1 else 4,
+                        slash = config.slashFor(target?.id, activeServerId),
+                        sessionCandidates = sameServerSessions,
                         sessionProjects = list.projects,
                         referenceProjectId = target?.id,
                         sessionReferences = references.filter { it.kind == "session" },
-                        onReferenceSession = if (config.capabilities?.supportsSessionReferences == true) ({ selected ->
+                        onReferenceSession = if (caps?.supportsSessionReferences == true) ({ selected ->
                             if (references.count { it.kind == "session" } >= 5) error = referenceLimitText
                             else if (references.none { it.sessionId == selected.id }) references = references + sessionReference(selected)
                         }) else null,
@@ -982,15 +984,28 @@ private fun HomeContent(
                     )
                 }
     }
-    if (docked != null) {
+    if (newSession != null) {
+        // The 新会话 tab: the page docks this column above the tab bar; the scene above it is the page's.
+        Column(Modifier.fillMaxWidth()) {
+            val shownError = remember { arrayOfNulls<String>(1) }
+            if (noticeText != null) shownError[0] = noticeText
+            AnimatedVisibility(visible = noticeText != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                Text(text = shownError[0].orEmpty(), style = typography.caption, color = noticeColor,
+                    modifier = Modifier.padding(horizontal = metrics.inputInset, vertical = metrics.controlInset / 2))
+            }
+            formSlot()
+        }
+    } else if (docked != null) {
         // A member's own page: its conversations above, the composer docked below them.
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { docked(PaddingValues(top = topPadding)) }
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset)
-                    .padding(top = metrics.controlInset / 2, bottom = contentPadding.calculateBottomPadding() + metrics.controlInset / 2),
+                    // Above the tab bar too, now that a member's page is the 团队 tab's root.
+                    // In the 团队 tab's dock the card itself runs on behind the bar, so it stands right on it.
+                    .padding(top = metrics.controlInset / 2, bottom = bottomPadding + if (riffet.ui.page.LocalTabDockMerge.current != null) 0.dp else metrics.controlInset / 2),
             ) {
-                if (error != null) Text(text = error.orEmpty(), style = typography.caption, color = colors.danger,
+                if (composerError != null) Text(text = composerError, style = typography.caption, color = colors.danger,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
                 formSlot()
             }
@@ -1013,11 +1028,52 @@ private fun HomeContent(
         )
     }
 
+    // Quick Chat requires a project (`SessionStore.prepareDraftCreation`), so switch away from it in projectless mode.
+    LaunchedEffect(projectless, config.backendId, config.backends) {
+        if (projectless && config.backendId == NativeBackendId.CHAT) {
+            config.backends.firstOrNull { it.available && it.backendId != NativeBackendId.CHAT }?.let {
+                config.selectAgent(it.agent, target?.id, list.settings, activeServerId)
+            }
+        }
+    }
+
+    val canAttach = target != null || (projectless && activeServerId.isEmpty())
+    if (plusOpen && newSession != null) HomePlusSheet(
+        title = member?.name ?: target?.name ?: stringResource(Res.string.session_projectless_task),
+        onDismiss = { plusOpen = false },
+        onPhotos = if (picker.available && canAttach) picker::launchMedia else null,
+        onFiles = if (picker.available && canAttach) picker::launch else null,
+        uploading = uploading,
+        onTerminal = if (newSession.allowTerminal && targetApi != null && target != null) ::openShell else null,
+        terminalServer = newSession.serverName,
+        onImport = if (newSession.allowTerminal) onImport else null,
+    )
+
     sheet?.let { page ->
+        // What the model panel's 更多设置 opens: the settings the panel leaves out.
+        val rows = buildList {
+            caps?.modes?.takeIf { it.size > 1 }?.let { modes ->
+                add(SendSettingRow(label = stringResource(Res.string.session_mode), value = optionLabelOf(modes, config.mode, stringResource(Res.string.session_mode))) { sheet = HomeSheet.Mode })
+            }
+            caps?.permissions?.takeIf { it.isNotEmpty() }?.let { permissions ->
+                add(SendSettingRow(label = stringResource(Res.string.session_permission), value = optionLabelOf(permissions, config.approval, stringResource(Res.string.pickers_approval_title))) { sheet = HomeSheet.Approval })
+            }
+            if (toolsShown) {
+                add(SendSettingRow(label = stringResource(Res.string.pickers_tools_title), value = toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null), icon = RiffetIcons.Puzzle) { sheet = HomeSheet.Tools })
+            }
+        }
+        val selectableBackends = if (projectless) config.backends.filterNot { it.backendId == NativeBackendId.CHAT } else config.backends
+        val agents = ModelPanelAgents(
+            items = agentChips(selectableBackends, activeServerId),
+            selected = config.agent,
+            onSelect = { name ->
+                selectableBackends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, target?.id, list.settings, activeServerId) }
+            },
+        )
         // A pick applies its choice first and the sheet then slides away on its own
         // (`PickerHost.dismiss`), so nothing below closes the sheet by hand.
         // The model panel is the root; 更多设置 opens the rest a level down, and each of those a level further.
-        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }) { shown ->
+        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }, anchor = modelAnchor) { shown ->
             val back = { sheet = HomeSheet.Settings }
             when (shown) {
                 HomeSheet.Settings -> SendSettingsPage(
@@ -1027,26 +1083,31 @@ private fun HomeContent(
                     rows = rows,
                     onBack = { sheet = HomeSheet.Model },
                 )
-                HomeSheet.Model -> ModelPickerPages(
-                    catalog = config.catalog,
-                    catalogLoading = config.catalogLoading,
-                    catalogError = config.catalogError,
-                    selection = config.model,
-                    disabledReason = serverUnavailableReason,
-                    onSelect = { config.model = it; config.rememberPick(store::applySavedSettings) },
-                    onParamChange = { config.model = it; config.rememberPick(store::applySavedSettings) },
-                    onRetryCatalog = { config.load(target?.id, list.settings, force = true, serverId = activeServerId) },
-                    loadUsage = config.usageLoader(target?.id),
-                    remembered = config.rememberedModels,
-                    groups = providerGroups,
-                    activeProfileId = config.profileId,
-                    usageScopeKey = "$activeServerId|${config.backendId}|${target?.id.orEmpty()}|${config.profileId ?: ""}",
-                    onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection); config.rememberPick(store::applySavedSettings) },
-                    onRetryGroup = { profileId -> config.retryProviderCatalog(target?.id, profileId) },
-                    agents = agents,
-                    onMore = if (rows.isNotEmpty()) ({ sheet = HomeSheet.Settings }) else null,
-                    sourceLabel = activeServerName?.let { L10n.uiText("servers.fromServer", it) },
-                )
+                HomeSheet.Model -> {
+                    LaunchedEffect(config, target?.id, activeServerId, config.agent, config.catalogLoading, config.knownProfiles, config.providerCatalogsLoaded) {
+                        config.ensureProviderCatalogsLoaded(target?.id, activeServerId)
+                    }
+                    ModelPickerPages(
+                        catalog = config.catalog,
+                        catalogLoading = config.catalogLoading,
+                        catalogError = config.catalogError,
+                        selection = config.model,
+                        disabledReason = serverUnavailableReason,
+                        onSelect = { config.model = it; config.rememberPick(store::applySavedSettings) },
+                        onParamChange = { config.model = it; config.rememberPick(store::applySavedSettings) },
+                        onRetryCatalog = { config.load(target?.id, list.settings, force = true, serverId = activeServerId) },
+                        loadUsage = config.usageLoader(target?.id),
+                        remembered = config.rememberedModels,
+                        groups = config.providerGroups(),
+                        activeProfileId = config.profileId,
+                        usageScopeKey = "$activeServerId|${config.agent}|${target?.id.orEmpty()}|${config.profileId ?: ""}",
+                        onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection); config.rememberPick(store::applySavedSettings) },
+                        onRetryGroup = { profileId -> config.retryProviderCatalog(target?.id, profileId) },
+                        agents = agents,
+                        onMore = if (rows.isNotEmpty()) ({ sheet = HomeSheet.Settings }) else null,
+                        sourceLabel = activeServerName?.let { L10n.uiText("servers.fromServer", it) },
+                    )
+                }
                 HomeSheet.Mode -> caps?.let {
                     ModePickerPage(
                         options = it.modes,
@@ -1076,7 +1137,10 @@ private fun HomeContent(
                         value = config.approval,
                         currentLabel = optionLabelOf(it.permissions, config.approval, stringResource(Res.string.pickers_approval_title)),
                         disabledReason = null,
-                        onSelect = { approval -> config.approval = approval },
+                        onSelect = { approval ->
+                            config.approval = approval
+                            config.rememberApproval(approval, store::applySavedSettings)
+                        },
                         onBack = back,
                     )
                 }
@@ -1085,19 +1149,20 @@ private fun HomeContent(
     }
 }
 
-/** How long the projects may take to read before the page says it is loading them. */
-private const val SLOW_LOAD_MILLIS = 400L
-
 /** What the new-session page shows: the projects being read, failing to be, the setup steps, or the composer. */
 private enum class HomeShown { Loading, Failed, Setup, Composer }
 
 /** The pages of the composer's one sheet, by depth: the model panel, its 更多设置, and what those rows open. */
 private enum class HomeSheet { Model, Settings, Mode, Approval, Tools }
 
+/** The 新会话 / 成员 tab's bottom-docked composer: [serverName] is where 打开终端 opens its shell. */
+internal class NewSessionDock(val serverName: String?, val allowTerminal: Boolean = true)
+
 /** What the assistant's page adds to the home composer: the setup cards under it, and what to do once the first message is sent. */
 internal class AssistantHomeParts(
     val cards: @Composable RowScope.() -> Unit,
-    val onStarted: ((NativeBackendId, String?, String) -> Unit)?,
+    /** The Agent (raw id), provider and model the first message went out with. */
+    val onStarted: ((String, String?, String) -> Unit)?,
     val packs: List<riffet.contracts.AssistantPack> = emptyList(),
     /** A team member's page: its conversations start as this member's. */
     val member: riffet.contracts.AgentMember? = null,
@@ -1119,20 +1184,26 @@ internal fun AssistantHome(
     entries: AssistantEntries,
     onOpenMenu: () -> Unit,
     onOpenSession: (Session) -> Unit,
-    onStarted: (NativeBackendId, String?, String) -> Unit,
+    onStarted: (String, String?, String) -> Unit,
 ) {
-    val list by store.list.collectAsState()
+    val listState = store.list.collectAsStateWhileShown()
+    val list by listState
     val config = configs.assistant
     val defaultMember = remember(list.teamMembers) { list.teamMembers?.firstOrNull { it.isDefault } }
-    val settings = remember(list.settings, config.backends) { assistantSettings(list.settings, config.backends) }
-    LaunchedEffect(configs, project.id, settings, list.backendRevision) { config.sync(project.id, settings, list.backendRevision) }
+    val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
+    val pageActive = LocalPageActive.current
+    LaunchedEffect(pageActive, configs, project.id, settings, list.backendRevision) {
+        if (!pageActive) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame yield before assistant config sync
+        config.sync(project.id, settings, list.backendRevision)
+    }
     Box(Modifier.fillMaxSize().appearancePageBackground(LocalRiffetSurfaces.current.page).blurOnTap()) {
         RiffetPageScaffold(
             modifier = Modifier.fillMaxSize(),
             topBar = { TabTopBar(title = stringResource(Res.string.assistant_title), onOpenMenu = onOpenMenu) },
         ) { contentInsets ->
             HomeContent(
-                store = store, api = api, target = project, config = config, slot = {},
+                store = store, listState = listState, api = api, target = project, config = config, slot = {},
                 onOpenSession = onOpenSession, onImport = null, onOpenTerminal = { _, _ -> },
                 contentPadding = contentInsets,
                 assistant = AssistantHomeParts(
@@ -1157,19 +1228,23 @@ internal fun rememberMemberConfig(api: RiffetApi?, key: Any?): HomeConfig {
     val catalogReadFailed = stringResource(Res.string.session_catalog_read_failed)
     val providerNotRead = stringResource(Res.string.session_provider_not_read)
     return remember(api, key, catalogReadFailed, providerNotRead) {
-        HomeConfig(api, scope, catalogReadFailed, providerNotRead, offers = { it in ASSISTANT_BACKENDS })
+        HomeConfig(api, scope, catalogReadFailed, providerNotRead, membersOnly = true)
     }
 }
 
 /** The settings a member's composer opens from: its own Agent, provider and model where it names an offered one, else the assistant's. */
-internal fun memberSettings(settings: riffet.contracts.AppSettings?, member: riffet.contracts.AgentMember, backends: List<riffet.contracts.NativeBackendCatalogEntry>): riffet.contracts.AppSettings? {
-    val base = assistantSettings(settings, backends) ?: return null
-    val target = member.target ?: return base
-    val backend = target.backendId?.let { riffet.contracts.AgentIds.builtin(it) }?.takeIf { it in ASSISTANT_BACKENDS } ?: return base
-    return base.withAssistantChoice(riffet.shared.AssistantChoice(backend, target.profileId, target.model))
+internal fun memberSettings(settings: riffet.contracts.AppSettings?, member: riffet.contracts.AgentMember, defaultMember: riffet.contracts.AgentMember?, backends: List<riffet.contracts.NativeBackendCatalogEntry>): riffet.contracts.AppSettings? {
+    val target = member.target
+    if (target?.backendId == "traex") return (settings ?: AppSettings()).withAssistantChoice(
+        riffet.shared.AssistantChoice(NativeBackendId.TRAEX, target.profileId, target.model),
+    )
+    val base = assistantSettings(settings, backends, defaultMember) ?: return null
+    target ?: return base
+    val backend = backends.firstOrNull { it.agent == target.backendId && isStandingMemberBackend(it) }?.agent ?: return base
+    return base.withAssistantChoice(riffet.shared.AssistantChoice.of(backend, target.profileId, target.model))
 }
 
-/** A member's composer: the home composer started in the member's project, its conversations kept to that member. */
+/** A member's composer: isomorphic with the new-session composer, started in the member's project. */
 @Composable
 internal fun MemberComposer(
     store: SessionStore,
@@ -1181,9 +1256,10 @@ internal fun MemberComposer(
     contentPadding: PaddingValues,
 ) {
     HomeContent(
-        store = store, api = api, target = project, config = config, slot = {},
+        store = store, listState = store.list.collectAsStateWhileShown(), api = api, target = project, config = config, slot = {},
         onOpenSession = onOpenSession, onImport = null, onOpenTerminal = { _, _ -> },
         contentPadding = contentPadding, assistant = parts,
+        newSession = NewSessionDock(serverName = null, allowTerminal = false),
     )
 }
 
@@ -1195,16 +1271,14 @@ internal fun homeConfigSummary(config: HomeConfig): String =
 /** The Agent and model panel for [config] alone, without the settings behind 更多设置: what a page that only picks them opens. */
 @Composable
 internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, settings: riffet.contracts.AppSettings?, onDismiss: () -> Unit) {
-    val colors = LocalRiffetColors.current
+    LaunchedEffect(config, projectId, config.agent, config.catalogLoading, config.knownProfiles, config.providerCatalogsLoaded) {
+        config.ensureProviderCatalogsLoaded(projectId)
+    }
     val agents = ModelPanelAgents(
-        items = config.backends.map { entry ->
-            val mark = entry.backendId.name.lowercase()
-            ChipItem(entry.backendId.name, entry.label.ifBlank { backendName(entry.backendId) }, icon = AgentMarks.vector(mark),
-                iconTint = colors.agentMarkTint(mark), enabled = entry.available)
-        },
-        selected = config.backendId.name,
+        items = agentChips(config.backends),
+        selected = config.agent,
         onSelect = { name ->
-            config.backends.firstOrNull { it.backendId.name == name && it.available }?.let { config.selectBackend(it.backendId, projectId, settings) }
+            config.backends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, projectId, settings) }
         },
     )
     PickerSheet(page = HomeSheet.Model, onDismiss = onDismiss, depth = { it.ordinal }) {
@@ -1221,7 +1295,7 @@ internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, setting
             remembered = config.rememberedModels,
             groups = config.providerGroups(),
             activeProfileId = config.profileId,
-            usageScopeKey = "${config.backendId}|$projectId|${config.profileId ?: ""}",
+            usageScopeKey = "${config.agent}|$projectId|${config.profileId ?: ""}",
             onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection) },
             onRetryGroup = { profileId -> config.retryProviderCatalog(projectId, profileId) },
             agents = agents,
@@ -1267,27 +1341,42 @@ internal class HomeConfig(
     /** Keeps the last tool pick, so the next new conversation starts from it. */
     private val preferences: AppPreferences? = null,
     /** The agents this composer offers; the assistant's are only those that isolate it. */
-    private val offers: (NativeBackendId) -> Boolean = { true },
+    private val membersOnly: Boolean = false,
     /** Saves a pick as the agent's default so the next conversation starts on it; only the task composer does. */
     private val remembersPicks: Boolean = false,
 ) {
+    private var serverScope: String? = null
+
     /** The phones the next session may control: what the last one on this device was given, read before the first frame. */
     var toolGroups by mutableStateOf(ToolGroups.decode(preferences?.string(PreferenceKeys.TOOL_GROUPS)))
         private set
 
+    /** The composer's project changed: the linked servers last picked there replace the previous project's. */
+    fun useServerScope(next: String?) {
+        if (preferences == null || next == serverScope) return
+        serverScope = next
+        toolGroups = ToolGroups.picks(
+            toolGroups.filterNot { it.startsWith(ToolGroups.SERVER_PREFIX) } +
+                ToolGroups.decodeServers(preferences.string(PreferenceKeys.TOOL_SERVERS), next),
+        )
+    }
+
     fun pickToolGroups(groups: List<String>) {
         toolGroups = ToolGroups.picks(groups)
         preferences?.setString(PreferenceKeys.TOOL_GROUPS, ToolGroups.encode(groups))
-    }
-
-    /** Clears one-shot `server:*` grants kept in memory after a regular conversation is created. */
-    fun clearServerToolGroups() {
-        val next = toolGroups.filterNot { it.startsWith(ToolGroups.SERVER_PREFIX) }
-        if (next.size != toolGroups.size) toolGroups = next
+        serverScope?.let { scope ->
+            preferences?.setString(PreferenceKeys.TOOL_SERVERS, ToolGroups.encodeServers(preferences.string(PreferenceKeys.TOOL_SERVERS), scope, groups))
+        }
     }
 
     var backends by mutableStateOf<List<NativeBackendCatalogEntry>>(emptyList())
-    var backendId by mutableStateOf(NativeBackendId.CLAUDE)
+
+    /** The Agent the next conversation starts on, as its raw id: built-in or a plugin's (plugin-clients.md §5.2). */
+    var agent by mutableStateOf("claude")
+        private set
+
+    /** [agent] when it is a built-in one; null for a plugin's Agent, which the typed APIs cannot name. */
+    val backendId: NativeBackendId? get() = AgentIds.builtin(agent)
     var catalog by mutableStateOf<List<ModelInfo>>(emptyList())
     var capabilities by mutableStateOf<NativeBackendCapabilities?>(null)
     var catalogLoading by mutableStateOf(false)
@@ -1295,7 +1384,7 @@ internal class HomeConfig(
 
     /** The reader's own picks; the defaults are never written into them, see [NewSessionDraft]. */
     private var picks by mutableStateOf(NewSessionDraft())
-    private var picksBackend: NativeBackendId? = null
+    private var picksBackend: String? = null
     private var choice by mutableStateOf(NewSessionChoice(null, "", null, null))
     private var source: NativeBackendCatalogEntry? = null
     private var listed: NativeBackendCatalogEntry? = null
@@ -1319,7 +1408,7 @@ internal class HomeConfig(
 
     /** The last selection picked on each provider of this agent (`""` for an agent without providers). */
     val rememberedModels: Map<String, String>
-        get() = settings?.nativeBackendDefaults?.get(backendId)?.profileModels.orEmpty()
+        get() = settings?.defaultsFor(agent)?.profileModels.orEmpty()
 
     private val remoteHome = preferences?.let(::RemoteHomeStore)
     private var activeServerId: String = ""
@@ -1339,19 +1428,17 @@ internal class HomeConfig(
     fun rememberPick(onSaved: (riffet.contracts.AppSettings) -> Unit) {
         if (!remembersPicks) return
         if (activeServerId.isNotEmpty()) {
-            remoteHome?.set(activeServerId, backendId, choice.profileId)
+            remoteHome?.set(activeServerId, agent, choice.profileId)
             return
         }
         val api = api ?: return
-        val backend = backendId
+        val backend = agent
         val profile = choice.profileId
         val model = choice.model
         if (model.isBlank()) return
-        val previous = settings?.nativeBackendDefaults?.get(backend)
+        val previous = settings?.defaultsFor(backend)
         if (previous?.model == model && previous.profileId == profile) return
-        val update = riffet.contracts.AppSettingsUpdate(
-            nativeBackendDefaults = settings?.nativeBackendDefaults.orEmpty() + (backend to (previous ?: riffet.contracts.NativeBackendDefaults()).copy(profileId = profile, model = model, profileModels = null)),
-        )
+        val update = withAgentDefaults(settings, backend, (previous ?: riffet.contracts.NativeBackendDefaults()).copy(profileId = profile, model = model, profileModels = null))
         scope.launch {
             try { onSaved(api.updateSettings(update)) }
             catch (cancellation: CancellationException) { throw cancellation }
@@ -1359,22 +1446,67 @@ internal class HomeConfig(
         }
     }
 
+    private var approvalWriteVersion = 0
+    private var approvalWritesPending = 0
+
+    /**
+     * Saves the permission mode picked on the new-session page as the agent's default so Settings
+     * and future new sessions share one source of truth; linked servers and member composers stay local.
+     */
+    fun rememberApproval(approval: String, onSaved: (riffet.contracts.AppSettings) -> Unit) {
+        if (!remembersPicks || activeServerId.isNotEmpty() || approval.isBlank()) return
+        val api = api ?: return
+        val backend = agent
+        val previous = settings?.defaultsFor(backend)
+        if (previous?.approval == approval && approvalWritesPending == 0) {
+            if (picks.approval == approval) pick(picks.copy(approval = null))
+            return
+        }
+        val version = ++approvalWriteVersion
+        approvalWritesPending += 1
+        val update = withAgentDefaults(settings, backend, (previous ?: riffet.contracts.NativeBackendDefaults()).copy(approval = approval, profileModels = null))
+        scope.launch {
+            try {
+                val saved = api.updateSettings(update)
+                if (version != approvalWriteVersion) return@launch
+                if (activeServerId.isEmpty()) {
+                    // Invalidate the old defaults even if the next settings update restores them.
+                    loadedKey = null
+                    settings = saved
+                    if (agent == backend && picks.approval == approval) pick(picks.copy(approval = null))
+                }
+                onSaved(saved)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+            } finally {
+                approvalWritesPending -= 1
+            }
+        }
+    }
+
+    /** Clears per-session composer overrides after starting a conversation so the next one follows saved defaults. */
+    fun clearTransientPicks() {
+        if (picks.mode != null || picks.approval != null) pick(picks.copy(mode = null, approval = null))
+    }
+
     /** Resolves the picks against the loaded catalog: a pick it still offers stays, the rest follow the defaults. */
     private fun settle() {
         val catalog = source
-        choice = if (catalog != null) picks.resolve(catalog, settings?.nativeBackendDefaults?.get(catalog.backendId), settings?.defaultModel, listed)
+        choice = if (catalog != null) picks.resolve(catalog, settings?.defaultsFor(catalog.agent), settings?.defaultModel, listed)
         else NewSessionChoice(picks.profileId, picks.model.orEmpty(), picks.mode, picks.approval)
     }
 
     private var loadedKey: String? = null
 
     /** What one successful read left on screen, kept per key so coming back to it applies at once. */
-    private class LoadedConfig(
+    private data class LoadedConfig(
         val backends: List<NativeBackendCatalogEntry>,
         val catalog: NativeBackendCatalogEntry,
         val listed: NativeBackendCatalogEntry?,
         val profiles: List<NativeBackendProfile>,
         val providerCatalogs: List<ProviderCatalog>,
+        val providerCatalogsLoaded: Boolean,
     )
     private val loadedConfigs = mutableMapOf<String, LoadedConfig>()
 
@@ -1382,7 +1514,7 @@ internal class HomeConfig(
     private fun cacheKey(key: String) = "$key|${picks.profileId.orEmpty()}"
 
     /** Shows a remembered read in the same pass; the caller still reads again without a loading state. */
-    private fun apply(cached: LoadedConfig, settings: riffet.contracts.AppSettings?) {
+    private fun apply(cached: LoadedConfig, settings: riffet.contracts.AppSettings?, serverId: String, projectId: String?) {
         backends = cached.backends
         catalog = cached.catalog.models
         capabilities = cached.catalog.capabilities
@@ -1393,15 +1525,23 @@ internal class HomeConfig(
         settle()
         knownProfiles = cached.profiles
         providerCatalogs = cached.providerCatalogs
+        providerCatalogsLoaded = cached.providerCatalogsLoaded
+        loadedBackend = cached.catalog.agent
+        loadedServerId = serverId
+        loadedProjectId = projectId
     }
-    private var loadedBackend: NativeBackendId? = null
+    private var loadedBackend: String? = null
+    private var loadedProjectId: String? = null
     private var userChoseBackend = false
-    private var defaultBackendId: NativeBackendId? = null
+    private var defaultAgent: String? = null
     private var requestVersion = 0L
     private var providerFetch = 0L
-    private var knownProfiles by mutableStateOf<List<NativeBackendProfile>>(emptyList())
+    internal var knownProfiles by mutableStateOf<List<NativeBackendProfile>>(emptyList())
+        private set
     private var providerCatalogs by mutableStateOf<List<ProviderCatalog>>(emptyList())
     private var providerCatalogsLoading by mutableStateOf(false)
+    internal var providerCatalogsLoaded by mutableStateOf(false)
+        private set
 
     /** Headings for the model sheet. Empty when this agent has fewer than two providers. */
     fun providerGroups(): List<ModelPickerGroup> {
@@ -1430,8 +1570,8 @@ internal class HomeConfig(
                     profileId = profile.id,
                     name = profile.name.ifBlank { profile.id },
                     models = emptyList(),
-                    loading = providerCatalogsLoading,
-                    error = if (providerCatalogsLoading) null else providerNotRead,
+                    loading = providerCatalogsLoading || !providerCatalogsLoaded,
+                    error = if (providerCatalogsLoading || !providerCatalogsLoaded) null else providerNotRead,
                 )
             }
         }
@@ -1466,7 +1606,7 @@ internal class HomeConfig(
         val profile = knownProfiles.firstOrNull { it.id == profileId } ?: return
         val fetch = ++providerFetch
         val version = requestVersion
-        val backend = backendId
+        val backend = agent
         scope.launch {
             providerCatalogsLoading = true
             providerCatalogs = providerCatalogs.map { current ->
@@ -1474,7 +1614,7 @@ internal class HomeConfig(
             }
             try {
                 val result = readProviderCatalog(targetApi, backend, projectId, profile, catalogReadFailed)
-                if (fetch != providerFetch || version != requestVersion || backend != backendId) return@launch
+                if (fetch != providerFetch || version != requestVersion || backend != agent) return@launch
                 providerCatalogs = knownProfiles.map { known ->
                     when (known.id) {
                         profileId -> result
@@ -1496,9 +1636,9 @@ internal class HomeConfig(
     /** Reads quota and load for the backend and profile this composer is on, or null without an API. */
     fun usageLoader(projectId: String?): (suspend () -> riffet.contracts.NativeBackendUsage)? {
         val targetApi = serverApi() ?: return null
-        val backend = backendId
+        val backend = agent
         val profile = profileId
-        return { targetApi.backendUsage(backend, projectId = projectId, profileId = profile, global = projectId == null) }
+        return { targetApi.agentUsage(backend, projectId = projectId, profileId = profile, global = projectId == null) }
     }
 
     private var seenRevision: Long? = null
@@ -1510,34 +1650,42 @@ internal class HomeConfig(
     fun sync(projectId: String?, settings: riffet.contracts.AppSettings?, backendRevision: Long, serverId: String = "") {
         val providersChanged = seenRevision != null && seenRevision != backendRevision
         seenRevision = backendRevision
-        load(projectId, settings, force = providersChanged, serverId = serverId)
+        load(projectId, settings, force = providersChanged, serverId = serverId, includeSecondaryProviders = false)
     }
 
     /** The slash commands for the current backend and profile in the last project asked for. */
-    var slash by mutableStateOf<NativeSlashCatalog?>(null)
-        private set
-    private var slashKey: String? = null
+    private var slash by mutableStateOf<Pair<String, NativeSlashCatalog>?>(null)
+
+    private fun slashScope(projectId: String?, serverId: String) = "$serverId|${projectId.orEmpty()}|$agent|${profileId.orEmpty()}"
+
+    fun slashFor(projectId: String?, serverId: String): NativeSlashCatalog? =
+        slash?.takeIf { it.first == slashScope(projectId, serverId) }?.second
 
     suspend fun loadSlash(projectId: String?, serverId: String = activeServerId) {
         val targetApi = serverApi(serverId) ?: return
-        val backend = backendId
+        val backend = agent
         val profile = profileId
-        val key = "$serverId|${projectId.orEmpty()}|$backend|${profile.orEmpty()}"
-        if (key == slashKey) return
-        slashKey = key
+        val key = slashScope(projectId, serverId)
+        if (key == slash?.first) return
         slash = null
-        slash = try {
-            targetApi.slashCatalog(backend, projectId = projectId, profileId = profile, global = projectId == null)
+        val loaded = try {
+            targetApi.agentSlashCatalog(backend, projectId = projectId, profileId = profile, global = projectId == null)
         } catch (cancellation: CancellationException) {
-            slashKey = null
             throw cancellation
         } catch (_: Throwable) {
-            slashKey = null
-            null
+            return
         }
+        currentCoroutineContext().ensureActive()
+        slash = key to loaded
     }
 
-    fun load(projectId: String?, settings: riffet.contracts.AppSettings?, force: Boolean = false, serverId: String = activeServerId) {
+    fun load(
+        projectId: String?,
+        settings: riffet.contracts.AppSettings?,
+        force: Boolean = false,
+        serverId: String = activeServerId,
+        includeSecondaryProviders: Boolean = true,
+    ) {
         val targetApi = serverApi(serverId) ?: return
         val serverSwitched = serverId != activeServerId
         activeServerId = serverId
@@ -1545,50 +1693,56 @@ internal class HomeConfig(
             userChoseBackend = false
             picks = NewSessionDraft()
             picksBackend = null
-            slashKey = null
             slash = null
         }
         val effectiveSettings = if (serverId.isNotEmpty()) remoteSettings[serverId] else settings
         val rememberedRemote = if (serverId.isNotEmpty()) remoteHome?.get(serverId) else null
         if (serverId.isEmpty()) {
-            if (defaultBackendId != effectiveSettings?.defaultBackendId) userChoseBackend = false
-            defaultBackendId = effectiveSettings?.defaultBackendId
+            if (defaultAgent != effectiveSettings?.defaultAgent) userChoseBackend = false
+            defaultAgent = effectiveSettings?.defaultAgent
             if (!userChoseBackend) {
-                backendId = effectiveSettings?.defaultBackendId ?: localBackends.firstOrNull { it.available }?.backendId ?: NativeBackendId.CLAUDE
+                agent = effectiveSettings?.defaultAgent ?: localBackends.firstOrNull { it.available }?.agent ?: "claude"
             }
         } else if (!userChoseBackend) {
             val cachedRemoteBackends = remoteBackends[serverId].orEmpty()
             val validRemembered = rememberedRemote?.takeIf { choice ->
-                cachedRemoteBackends.isEmpty() || cachedRemoteBackends.any { it.backendId == choice.backendId }
+                cachedRemoteBackends.isEmpty() || cachedRemoteBackends.any { it.agent == choice.agent }
             }
             val initial = validRemembered ?: initialRemoteHomeChoice(cachedRemoteBackends, effectiveSettings)
             if (initial != null) {
-                backendId = initial.backendId
+                agent = initial.agent
                 if (initial.profileId != null && picks.profileId == null) picks = picks.copy(profileId = initial.profileId)
             }
         }
         // Another backend has other providers, models and permissions: its picks start over.
-        if (backendId != picksBackend) {
+        if (agent != picksBackend) {
             picks = NewSessionDraft()
-            if (serverId.isNotEmpty() && rememberedRemote?.backendId == backendId && rememberedRemote.profileId != null) {
+            if (serverId.isNotEmpty() && rememberedRemote?.agent == agent && rememberedRemote.profileId != null) {
                 picks = picks.copy(profileId = rememberedRemote.profileId)
             }
-            picksBackend = backendId
+            picksBackend = agent
         }
-        val key = "$serverId@${projectId.orEmpty()}:$backendId:${effectiveSettings?.nativeBackendDefaults?.get(backendId)}:${if (backendId == NativeBackendId.CURSOR) effectiveSettings?.defaultModel else null}"
+        val key = "$serverId@${projectId.orEmpty()}:$agent:${effectiveSettings?.defaultsFor(agent)}:${if (agent == "cursor") effectiveSettings?.defaultModel else null}"
         if (!force && loadedKey == key) return
         loadedKey = key
         val version = ++requestVersion
         val fetch = ++providerFetch
-        var requestedBackend = backendId
-        if (force) loadedConfigs.clear()
+        var requestedBackend = agent
+        if (force) {
+            loadedConfigs.clear()
+            providerCatalogsLoaded = false
+        }
         val cached = loadedConfigs[cacheKey(key)]
-        if (cached != null) apply(cached, effectiveSettings)
+        if (cached != null) apply(cached, effectiveSettings, serverId, projectId)
         else if (loadedBackend != requestedBackend || loadedServerId != serverId) {
             knownProfiles = emptyList()
             providerCatalogs = emptyList()
+            providerCatalogsLoaded = false
             catalog = emptyList()
             catalogLoading = true
+        } else if (loadedProjectId != projectId) {
+            providerCatalogs = emptyList()
+            providerCatalogsLoaded = false
         }
         scope.launch {
             if (version != requestVersion) return@launch
@@ -1600,7 +1754,7 @@ internal class HomeConfig(
                 val choices = if (serverId.isNotEmpty()) {
                     val existing = remoteBackends[serverId]
                     if (existing == null || force) {
-                        val fetchedBackends = targetApi.backends().filter { offers(it.backendId) }
+                        val fetchedBackends = targetApi.backends().filter { !membersOnly || isStandingMemberBackend(it) }
                         val fetchedSettings = runCatching { targetApi.fetchServerSettings() }.getOrNull()
                         if (version != requestVersion) return@launch
                         remoteBackends[serverId] = fetchedBackends
@@ -1609,12 +1763,12 @@ internal class HomeConfig(
                             resolvedSettings = fetchedSettings
                         }
                         if (!userChoseBackend) {
-                            val saved = remoteHome?.get(serverId)?.takeIf { choice -> fetchedBackends.any { it.backendId == choice.backendId } }
+                            val saved = remoteHome?.get(serverId)?.takeIf { choice -> fetchedBackends.any { it.agent == choice.agent } }
                             val initial = saved ?: initialRemoteHomeChoice(fetchedBackends, resolvedSettings)
                             if (initial != null) {
-                                requestedBackend = initial.backendId
-                                backendId = initial.backendId
-                                picksBackend = initial.backendId
+                                requestedBackend = initial.agent
+                                agent = requestedBackend
+                                picksBackend = requestedBackend
                                 if (initial.profileId != null) picks = picks.copy(profileId = initial.profileId)
                             }
                         }
@@ -1623,7 +1777,7 @@ internal class HomeConfig(
                 } else {
                     if (localBackends.isEmpty() || force) {
                         try {
-                            targetApi.backends().filter { offers(it.backendId) }.also {
+                            targetApi.backends().filter { !membersOnly || isStandingMemberBackend(it) }.also {
                                 localBackends.clear()
                                 localBackends.addAll(it)
                             }
@@ -1634,9 +1788,11 @@ internal class HomeConfig(
                         }
                     } else localBackends.toList()
                 }
-                if (choices.isEmpty()) {
+                val keepSelected = membersOnly && requestedBackend == "traex"
+                val entry = choices.firstOrNull { it.agent == requestedBackend } ?: choices.firstOrNull()?.takeUnless { keepSelected }
+                if (entry == null) {
                     if (version != requestVersion) return@launch
-                    backends = emptyList()
+                    backends = choices
                     catalog = emptyList()
                     capabilities = null
                     source = null
@@ -1644,18 +1800,18 @@ internal class HomeConfig(
                     this@HomeConfig.settings = resolvedSettings
                     loadedBackend = requestedBackend
                     loadedServerId = serverId
+                    loadedProjectId = projectId
                     return@launch
                 }
-                val defaults = resolvedSettings?.nativeBackendDefaults?.get(requestedBackend)
-                val entry = choices.firstOrNull { it.backendId == requestedBackend } ?: choices.first()
-                if (entry.backendId != requestedBackend) {
-                    requestedBackend = entry.backendId
-                    backendId = entry.backendId
-                    picksBackend = entry.backendId
+                if (entry.agent != requestedBackend) {
+                    requestedBackend = entry.agent
+                    agent = entry.agent
+                    picksBackend = entry.agent
                 }
+                val defaults = resolvedSettings?.defaultsFor(requestedBackend)
                 val requestedProfile = picks.requestedProfile(entry, defaults)
-                val loaded = targetApi.backendCatalog(
-                    backendId = requestedBackend,
+                val loaded = targetApi.agentCatalog(
+                    agentId = requestedBackend,
                     profileId = requestedProfile,
                     projectId = projectId,
                     global = projectId == null,
@@ -1672,15 +1828,30 @@ internal class HomeConfig(
                 knownProfiles = profiles
                 if (profiles.size < 2) {
                     providerCatalogs = emptyList()
+                    providerCatalogsLoaded = true
                 } else {
                     val activeProfile = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull { it.isDefault == true }
                     val active = activeProfile?.let { ProviderCatalog(it, loaded.models, loaded.available, loaded.reason, null, loaded) }
-                    loadProviderCatalogs(targetApi, requestedBackend, projectId, profiles, active, version, fetch)
+                    if (includeSecondaryProviders) {
+                        loadProviderCatalogs(targetApi, requestedBackend, projectId, profiles, active, version, fetch)
+                        if (version == requestVersion && fetch == providerFetch) providerCatalogsLoaded = true
+                    } else {
+                        val sameScope = loadedBackend == requestedBackend && loadedServerId == serverId && loadedProjectId == projectId
+                        val preserved = if (force || !sameScope) emptyList() else providerCatalogs.filter { prev ->
+                            profiles.any { it.id == prev.profile.id } && prev.profile.id != activeProfile?.id
+                        }
+                        providerCatalogs = profiles.mapNotNull { profile ->
+                            if (profile.id == activeProfile?.id) active else preserved.firstOrNull { it.profile.id == profile.id }
+                        }
+                        val secondaryCount = profiles.count { it.id != activeProfile?.id }
+                        providerCatalogsLoaded = !force && sameScope && providerCatalogsLoaded && preserved.size == secondaryCount
+                    }
                 }
                 if (version == requestVersion) {
                     loadedBackend = requestedBackend
                     loadedServerId = serverId
-                    loadedConfigs[cacheKey(key)] = LoadedConfig(choices, loaded, entry, profiles, providerCatalogs)
+                    loadedProjectId = projectId
+                    loadedConfigs[cacheKey(key)] = LoadedConfig(choices, loaded, entry, profiles, providerCatalogs, providerCatalogsLoaded)
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -1695,20 +1866,56 @@ internal class HomeConfig(
         }
     }
 
-    fun selectBackend(id: NativeBackendId, projectId: String?, settings: riffet.contracts.AppSettings?, serverId: String = activeServerId) {
-        if (id == backendId && serverId == activeServerId) return
+    /** Lazily loads secondary provider catalogs when the model picker opens; reuses cached results once loaded. */
+    fun ensureProviderCatalogsLoaded(projectId: String?, serverId: String = activeServerId) {
+        if (catalogLoading || catalogError != null || loadedKey == null || providerCatalogsLoaded || providerCatalogsLoading) return
+        if (serverId != activeServerId) return
+        val profiles = knownProfiles
+        if (profiles.size < 2) {
+            providerCatalogsLoaded = true
+            return
+        }
+        val targetApi = serverApi(serverId) ?: return
+        val backend = agent
+        val version = requestVersion
+        val fetch = ++providerFetch
+        val loadedEntry = source
+        val activeProfile = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull { it.isDefault == true }
+        val active = if (activeProfile != null && loadedEntry != null) {
+            ProviderCatalog(activeProfile, loadedEntry.models, loadedEntry.available, loadedEntry.reason, null, loadedEntry)
+        } else null
+        val cacheEntryKey = loadedKey?.let(::cacheKey)
+        scope.launch {
+            loadProviderCatalogs(targetApi, backend, projectId, profiles, active, version, fetch)
+            if (version == requestVersion && fetch == providerFetch) {
+                providerCatalogsLoaded = true
+                if (cacheEntryKey != null) {
+                    loadedConfigs[cacheEntryKey]?.let { existing ->
+                        loadedConfigs[cacheEntryKey] = existing.copy(providerCatalogs = providerCatalogs, providerCatalogsLoaded = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectBackend(id: NativeBackendId, projectId: String?, settings: riffet.contracts.AppSettings?, serverId: String = activeServerId) =
+        selectAgent(AgentIds.wire(id), projectId, settings, serverId)
+
+    /** Starts the next conversation on [id], a built-in or a plugin's Agent. */
+    fun selectAgent(id: String, projectId: String?, settings: riffet.contracts.AppSettings?, serverId: String = activeServerId) {
+        if (id == agent && serverId == activeServerId) return
         userChoseBackend = true
-        backendId = id
+        agent = id
         if (serverId.isNotEmpty()) {
-            val savedProfile = remoteSettings[serverId]?.nativeBackendDefaults?.get(id)?.profileId
+            val savedProfile = remoteSettings[serverId]?.defaultsFor(id)?.profileId
             remoteHome?.set(serverId, id, savedProfile)
         }
-        load(projectId, settings, serverId = serverId)
+        load(projectId, settings, serverId = serverId, includeSecondaryProviders = false)
     }
 
     private suspend fun loadProviderCatalogs(
         api: RiffetApi,
-        backend: NativeBackendId,
+        backend: String,
         projectId: String?,
         profiles: List<NativeBackendProfile>,
         active: ProviderCatalog?,
@@ -1740,15 +1947,42 @@ internal class HomeConfig(
 
 private suspend fun readProviderCatalog(
     api: RiffetApi,
-    backend: NativeBackendId,
+    backend: String,
     projectId: String?,
     profile: NativeBackendProfile,
     readFailed: String,
 ): ProviderCatalog = try {
-    val entry = api.backendCatalog(backendId = backend, profileId = profile.id, projectId = projectId, global = projectId == null)
+    val entry = api.agentCatalog(agentId = backend, profileId = profile.id, projectId = projectId, global = projectId == null)
     ProviderCatalog(profile, entry.models, entry.available, entry.reason, null, entry)
 } catch (cancellation: CancellationException) {
     throw cancellation
 } catch (failure: Throwable) {
     ProviderCatalog(profile, emptyList(), false, null, failure.message ?: readFailed)
+}
+
+/**
+ * A settings write that saves [defaults] for [agent], keeping what every other Agent has saved: the server replaces
+ * the map it is sent, and a plugin's entry travels in the sidecar map that the request layer folds back into it.
+ */
+internal fun withAgentDefaults(settings: riffet.contracts.AppSettings?, agent: String, defaults: riffet.contracts.NativeBackendDefaults): riffet.contracts.AppSettingsUpdate {
+    val builtin = AgentIds.builtin(agent)
+    val builtins = settings?.nativeBackendDefaults.orEmpty().let { if (builtin != null) it + (builtin to defaults) else it }
+    val plugins = settings?.agentDefaults.orEmpty().let { if (builtin == null) it + (agent to defaults) else it }
+    return riffet.contracts.AppSettingsUpdate(nativeBackendDefaults = builtins, agentDefaults = plugins.takeIf { it.isNotEmpty() })
+}
+
+/**
+ * One chip per Agent [backends] offers, keyed by raw id: the catalog's name (the roster's for a plugin's Agent that
+ * names none) and its mark, a plugin's icon included (plugin-clients.md §5.2).
+ */
+@Composable
+internal fun agentChips(backends: List<NativeBackendCatalogEntry>, serverId: String = ""): List<ChipItem> {
+    val colors = LocalRiffetColors.current
+    val roster = riffet.ui.agents.LocalAgentRoster.current
+    return backends.map { entry ->
+        val id = entry.agent
+        val icon = androidx.compose.runtime.key(id) { riffet.ui.agents.rememberAgentVector(id, serverId) }
+        ChipItem(id, entry.label.ifBlank { roster.label(id) }, icon = icon,
+            iconTint = colors.agentMarkTint(id) ?: colors.fg2.takeIf { AgentIds.builtin(id) == null }, enabled = entry.available)
+    }
 }

@@ -8,25 +8,91 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const sources = ['apps/mobile/shared/src', 'apps/mobile/client/src', 'apps/mobile/terminal/src'].map(path => join(root, path));
+const sources = ['shared', 'client', 'terminal', 'contracts', 'core', 'androidApp'].map(name => join(root, 'apps/mobile', name, 'src'));
 
 // Values that change at most with the theme, the window or the host: invalidating the whole subtree
 // is the intended cost. Anything that flips with navigation, scrolling or motion is
 // `compositionLocalOf`, so only its readers recompose.
 const staticLocals = new Set([
+  // Host locale changes must refresh plain L10n strings even in subtrees that never read LocalConfiguration.
+  'LocalDisplayLanguage',
   'LocalAppearanceResources', 'LocalComposerDrafts', 'LocalDialogAction', 'LocalFileAccess', 'LocalFocusCoordinator',
   'LocalInteractionDrafts', 'LocalInterfaceStyle', 'LocalMarkActions', 'LocalMaterial', 'LocalNativeFeatures',
-  'LocalPageBack', 'LocalPageBackDispatcher', 'LocalPageChromeInsets', 'LocalPageDepth', 'LocalPickerHost',
+  'LocalPageBack', 'LocalPageBackDispatcher', 'LocalPageChromeInsets', 'LocalPageCoversBars', 'LocalPageDepth', 'LocalPickerHost',
   'LocalPickerNavigationPanel', 'LocalQuote', 'LocalRestoreNativeRun', 'LocalRunRecoveryStore',
   'LocalSessionReferenceOpen', 'LocalSessionReferenceStore', 'LocalSettingsSearchTarget', 'LocalSubagentOpen',
-  'LocalTabChrome', 'LocalTabContentBottomPadding', 'LocalTabMenu', 'LocalTerminalOpen', 'LocalVisualHostResumed',
+  'LocalTabChrome', 'LocalTabMenu', 'LocalTerminalOpen',
   'LocalRiffetMotion', 'LocalRiffetSnackbar', 'LocalRiffetSurfaces', 'LocalRiffetWindowInfo', 'LocalRiffetColors',
   'LocalRiffetCodeColors', 'LocalRiffetTypography', 'LocalRiffetDarkTheme', 'LocalRiffetThemeEntry',
   // Holders whose instance is fixed per list or per session; readers observe the State inside.
   'LocalListSettled', 'LocalTruncatedRows',
 ]);
 
+const foundation = /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/(?:design|theme)\//;
+const outsideWorkbench = /\/apps\/mobile\/shared\/src\/(\w+Main\/kotlin\/riffet\/(?!ui\/app\/).*)$/;
+// These are the remaining callers of workbench contracts. Keep the page primitives independent.
+const workbenchSymbols = new Map([
+  ['commonMain/kotlin/riffet/ui/composer/Composer.kt', ['AndroidShortcut', 'AndroidShortcutAction']],
+  ['commonMain/kotlin/riffet/ui/icons/IconPackState.kt', ['Tempo']],
+  ['commonMain/kotlin/riffet/ui/settings/SettingsNavigation.kt', ['title', 'LocalHasTeam', 'HomeTab', 'homeTabKey']],
+]);
+
 const rules = [
+  {
+    name: 'workbench dependency outside ui/app',
+    files: outsideWorkbench,
+    test: (_, _lines, index, codeLines, path) => {
+      for (const [, symbol] of codeLines[index].matchAll(/\briffet\s*\.\s*ui\s*\.\s*app\s*\.\s*(\w+|\*)/g)) {
+        if (!workbenchSymbols.get(path.match(outsideWorkbench)[1])?.includes(symbol)) return true;
+      }
+      return false;
+    },
+    hint: 'use ui/page for shared page controls and bind workbench actions in ui/app',
+  },
+  {
+    name: 'business screen imported by a foundation component',
+    files: foundation,
+    test: line => /^\s*import\s+riffet\.ui\.(?:timeline|settings)\./.test(line),
+    hint: 'receive window and playback state from the host, or move the feature into its own package',
+  },
+  // Keep the KMP logic consumable by Swift and the Compose UI behind the client boundary.
+  // See docs/guide/android-architecture.md. Test engines and the existing Coil adapter use Ktor directly.
+  {
+    name: 'Compose in a UI-independent module',
+    files: /\/apps\/mobile\/(?:client|contracts|core|terminal)\/src\/\w+Main\//,
+    test: line => /^\s*import\s+(?:androidx|org\.jetbrains)\.compose\./.test(line),
+    hint: 'move Compose code to :shared and expose plain Kotlin state',
+  },
+  {
+    name: 'HTTP client in the Android UI or host',
+    files: /\/apps\/mobile\/(?:shared|androidApp)\/src\/(?:main|\w+Main)\/(?!kotlin\/riffet\/ui\/platform\/RiffetImages\.kt$)/,
+    test: line => /^\s*import\s+io\.ktor\.client\./.test(line),
+    hint: 'put transport in :client and pass state and actions to the UI',
+  },
+  {
+    // Check identifiers as well as imports. Shared wildcard imports can hide API use.
+    name: 'session or API dependency in a foundation component',
+    files: foundation,
+    test: (_, _lines, index, codeLines) => /\b(?:RiffetApi|SessionStore)\b/.test(codeLines[index]),
+    hint: 'pass values and callbacks to the component and bind it in the workbench',
+  },
+  {
+    // ColorOS draws a requested 600 in the system sans as 400: section titles and emphasised actions
+    // came out as body text on a real phone (docs/design/DECISIONS.md 2026-12-05).
+    name: 'semibold font weight',
+    files: /\/apps\/mobile\/shared\/(?!.*\/ui\/theme\/RiffetTheme\.kt$)/,
+    test: line => /\bFontWeight\.(SemiBold|W600)\b|\bFontWeight\(\s*600\s*\)/.test(line),
+    hint: 'use riffet.ui.theme.EmphasisWeight',
+  },
+  {
+    // Compose blends colour and alpha separately, so an opaque fill fading to faint ink (selected →
+    // press, a fill → Transparent) passes through dark grey: chips and sheet rows flashed after a
+    // sheet closed, twice (bf4005b fixed one call site; 2026-12-06 moved every fade to one helper).
+    name: 'straight-alpha colour animation',
+    files: /\/apps\/mobile\/shared\/(?!.*\/ui\/theme\/Motion\.kt$)/,
+    test: line => /\banimateColorAsState\s*\(|\.animateColor\s*\(/.test(line),
+    hint: 'use riffet.ui.theme.animatePremultipliedColorAsState',
+  },
   {
     name: 'ungated Material progress indicator',
     files: /\/apps\/mobile\/shared\/(?!.*\/ui\/design\/Progress\.kt$)/,
@@ -103,6 +169,29 @@ const rules = [
     },
     hint: 'use compositionLocalOf unless it only changes with the theme, window or host; then add it to the allowlist',
   },
+  {
+    // Unthrottled `withFrameNanos` / `withFrameMillis` loops drive Compose at display refresh rate
+    // (120 Hz on modern Android phones) and burn CPU/battery while the screen looks idle.
+    name: 'raw frame loop in Compose',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\//,
+    test: line => /\bwithFrame(?:Nanos|Millis)\s*[({]/.test(line),
+    hint: 'avoid unthrottled 120 Hz frame loops (use rememberSteppedTurn or settle to 0 Hz); add compose-pitfalls: allow <reason> only for finite transitions',
+  },
+  {
+    // Reading `ChromeInsets` during composition ties the caller to every composer/IME height change.
+    name: 'composition-phase ChromeInsets read',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\/(?!.*\/ui\/page\/RiffetPageScaffold\.kt$)/,
+    test: line => /\b(?:chromeInsets|insets)\.calculate(?:Top|Bottom|Start|End)Padding\s*\(/.test(line),
+    hint: 'use insets.plus(...) so LazyColumn and pages do not recompose when chrome insets change',
+  },
+  {
+    // Feature screens kept alive in hidden tabs must gate collection so background updates do not
+    // recompose off-screen tabs.
+    name: 'ungated store.list collectAsState in feature screen',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/(?!app\/)/,
+    test: line => /\bstore\.(?:list|listPresentation)\.collectAsState\s*\(/.test(line),
+    hint: 'use store.listPresentation.collectAsStateWhileShown() so hidden tabs stop recomposing',
+  },
 ];
 
 function* kotlinFiles(directory) {
@@ -117,15 +206,22 @@ function* kotlinFiles(directory) {
 const problems = [];
 for (const source of sources) {
   for (const file of kotlinFiles(source)) {
-    const lines = readFileSync(file, 'utf8').split('\n');
+    const sourcePath = file.replaceAll('\\', '/');
+    const text = readFileSync(file, 'utf8');
+    const lines = text.split('\n');
+    // Check type names outside comments and literals while preserving line numbers. KDoc often names the source of a value.
+    const codeLines = outsideWorkbench.test(sourcePath)
+      ? text.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+        token => token.replace(/[^\n]/g, ' ')).split('\n')
+      : null;
     lines.forEach((line, index) => {
       const code = line.replace(/\/\/.*$/, '');
       if (line.includes('compose-pitfalls: allow') || code.trim().startsWith('*')) return;
       // A declaration split after `=` keeps its initializer on the next line.
       const joined = /=\s*$/.test(code) ? code + (lines[index + 1] ?? '') : code;
       for (const rule of rules) {
-        if (rule.files && !rule.files.test(file)) continue;
-        if (rule.test(joined, lines, index)) problems.push(`${relative(root, file)}:${index + 1}: ${rule.name} — ${rule.hint}`);
+        if (rule.files && !rule.files.test(sourcePath)) continue;
+        if (rule.test(joined, lines, index, codeLines, sourcePath)) problems.push(`${relative(root, file)}:${index + 1}: ${rule.name} — ${rule.hint}`);
       }
     });
   }

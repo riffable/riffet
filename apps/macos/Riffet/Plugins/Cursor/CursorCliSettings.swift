@@ -8,22 +8,18 @@ struct CursorCliSheet: View {
     @State private var busy = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Space.sm) {
-                Text("Cursor CLI")
-                    .font(.riffet(size: S(16), weight: .semibold))
-                Spacer(minLength: Space.sm)
-                Button("完成") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(busy)
-            }
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.md)
-            Divider()
+        SheetScaffold(
+            "Cursor CLI",
+            width: .content,
+            surface: .grouped,
+            primary: SheetAction("完成", isEnabled: !busy) { dismiss() },
+            cancelTitle: nil,
+            busy: busy
+        ) {
             CursorCliPage(onBusyChange: { busy = $0 })
+                // Shorter than the settings window's minimum, so the sheet never overhangs it.
+                .frame(minHeight: 320, idealHeight: 440)
         }
-        // Shorter than the settings window's minimum, so the sheet never overhangs it.
-        .frame(minWidth: 640, idealWidth: 720, minHeight: 480, idealHeight: 560)
         .interactiveDismissDisabled(busy)
     }
 }
@@ -117,14 +113,18 @@ struct CursorCliPage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 DisclosureGroup("手动运行命令", isExpanded: $showAdvanced) {
-                    Picker("范围", selection: $projectId) {
+                    FormPicker("范围", selection: $projectId) {
                         Text("用户").tag("")
                         ForEach(workbench.projects, id: \.id) { Text($0.name).tag($0.id) }
                     }
-                    TextField("命令", text: $operation)
-                        .formField()
-                    TextField("参数（空格分隔，或以 JSON 字符串数组）", text: $args)
-                        .formField()
+                    SettingsRow("命令") {
+                        TextField("", text: $operation)
+                            .formField()
+                    }
+                    SettingsRow("参数（空格分隔，或以 JSON 字符串数组）") {
+                        TextField("", text: $args)
+                            .formField()
+                    }
                     HStack(spacing: Space.sm) {
                         SettingsActionButton("运行", symbol: "play.fill") { Task { await run(workbench) } }
                             .disabled(running || operation.trimmingCharacters(in: .whitespaces).isEmpty)

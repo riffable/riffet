@@ -77,10 +77,10 @@ it('binds a Web setting only to the proven workbench of that run and waits for i
     await expect(channel.apply('some-project', run.id, {})).rejects.toMatchObject({ code: 'WORKBENCH_UNAVAILABLE' });
 
     const command = next(source.socket);
-    const changed = channel.apply(run.sessionId, run.id, { themeId: 'solarized' });
+    const changed = channel.apply(run.sessionId, run.id, { themeId: 'kiln' });
     const sent = await command;
-    expect(sent.change).toEqual({ themeId: 'solarized' });
-    const result = { themeId: 'solarized', mode: 'system', themes: [{ id: 'solarized', name: 'Solarized' }] };
+    expect(sent.change).toEqual({ themeId: 'kiln' });
+    const result = { themeId: 'kiln', mode: 'system', themes: [{ id: 'kiln', name: 'Kiln' }] };
     otherTab.socket.send(JSON.stringify({ callId: sent.callId, error: 'unsupported' }));
     source.socket.send(JSON.stringify({ callId: sent.callId, result }));
     await expect(changed).resolves.toEqual(result);
@@ -90,6 +90,21 @@ it('binds a Web setting only to the proven workbench of that run and waits for i
     const unchangedReceipt = expect(unchanged).rejects.toMatchObject({ code: 'WORKBENCH_RESULT_UNKNOWN' });
     source.socket.send(JSON.stringify({ callId: (await nextChange).callId, result }));
     await unchangedReceipt;
+
+    const legacyCommand = next(source.socket);
+    const legacyRead = channel.apply(run.sessionId, run.id, {});
+    const legacyResult = {
+      ...result,
+      display: { textSize: 'standard', density: 'standard', terminalFontSize: 12.5, terminalPaddingHorizontal: 24, terminalPaddingVertical: 8, codeTheme: 'auto' },
+    };
+    source.socket.send(JSON.stringify({ callId: (await legacyCommand).callId, result: legacyResult }));
+    await expect(legacyRead).resolves.toEqual(legacyResult);
+
+    const missingCornerCommand = next(source.socket);
+    const missingCorner = channel.apply(run.sessionId, run.id, { cornerStyle: 'sharp' });
+    const missingCornerReceipt = expect(missingCorner).rejects.toMatchObject({ code: 'WORKBENCH_RESULT_UNKNOWN' });
+    source.socket.send(JSON.stringify({ callId: (await missingCornerCommand).callId, result: legacyResult }));
+    await missingCornerReceipt;
 
     const pendingCommand = next(source.socket);
     const pending = channel.apply(run.sessionId, run.id, { mode: 'dark' });

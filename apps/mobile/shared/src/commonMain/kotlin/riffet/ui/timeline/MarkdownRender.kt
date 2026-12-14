@@ -32,8 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlinx.coroutines.isActive
 import com.mikepenz.markdown.annotator.AnnotatorSettings
 import com.mikepenz.markdown.annotator.annotatorSettings
 import com.mikepenz.markdown.annotator.buildMarkdownAnnotatedString
@@ -60,7 +59,7 @@ import org.intellij.markdown.parser.MarkdownParser
 import org.jetbrains.compose.resources.stringResource
 import riffet.theme.RiffetColors
 import riffet.theme.RiffetRadius
-import riffet.ui.files.htmlPreviewSupported
+import riffet.ui.preview.htmlPreviewSupported
 import riffet_mobile.shared.generated.resources.*
 
 /*
@@ -106,8 +105,7 @@ internal fun MarkdownBody(
     var prepared by remember(text) { mutableStateOf(cachedPreparedMarkdown(text)) }
     LaunchedEffect(text) {
         if (prepared != null) return@LaunchedEffect
-        val next = withContext(Dispatchers.Default) { prepareMarkdown(text) } // compose-pitfalls: allow — a miss of the presenter's warmup
-        rememberParses(next)
+        val next = withContext(Dispatchers.Default) { MarkdownCache.prepare(text, active = { isActive }).prepared } // compose-pitfalls: allow — a miss of the presenter's warmup
         prepared = next
     }
     if (prepared != null) PreparedMarkdownBody(prepared!!, color, style, codeStyle, modifier)
@@ -115,11 +113,17 @@ internal fun MarkdownBody(
 }
 
 /** A document ready to draw: fences closed, standalone images split out, every text part parsed. */
-internal class PreparedMarkdown(val source: String, val segments: List<PreparedSegment>)
+internal class PreparedMarkdown(
+    val source: String,
+    val segments: List<PreparedSegment>,
+    val independentParagraphs: Boolean = false,
+)
 
 internal sealed interface PreparedSegment {
     /** [state] is null when the parser refused [text]; it is then drawn by the plain renderer. */
-    class Text(val text: String, val state: State?) : PreparedSegment
+    class Text(val text: String, val state: State?) : PreparedSegment {
+        val weight = 128L + text.length * 2L + treeWeight(state)
+    }
     class Image(val alt: String, val src: String) : PreparedSegment
     class Math(val tex: String, val display: Boolean) : PreparedSegment
     class Visualization(val path: String, val title: String?) : PreparedSegment
@@ -159,35 +163,7 @@ internal fun prepareMarkdown(source: String, parse: (String) -> State? = ::parse
     )
 }
 
-/** Hands a background parse to the shared cache, so the row scrolling back in reuses it. */
-internal fun rememberParses(prepared: PreparedMarkdown) = rememberParses(listOf(prepared))
-
-/**
- * Publishes [batch] in one swap, last entry newest. The map is never mutated once published, so
- * the UI thread reads it without a lock while the presenter's warmup ([prepareTranscriptMarkdown])
- * and a row's own fallback parse add to it from their threads.
- */
-@OptIn(ExperimentalAtomicApi::class)
-internal fun rememberParses(batch: List<PreparedMarkdown>) {
-    if (batch.isEmpty()) return
-    while (true) {
-        val current = preparedCache.load()
-        val next = LinkedHashMap<String, PreparedMarkdown>(current)
-        for (prepared in batch) {
-            next.remove(prepared.source)
-            next[prepared.source] = prepared
-        }
-        while (next.size > PARSE_CACHE_SIZE) next.remove(next.keys.first())
-        if (preparedCache.compareAndSet(current, next)) return
-    }
-}
-
-@OptIn(ExperimentalAtomicApi::class)
-private val preparedCache = AtomicReference<Map<String, PreparedMarkdown>>(emptyMap())
-private const val PARSE_CACHE_SIZE = 256
-
-@OptIn(ExperimentalAtomicApi::class)
-internal fun cachedPreparedMarkdown(source: String): PreparedMarkdown? = preparedCache.load()[source]
+internal fun cachedPreparedMarkdown(source: String): PreparedMarkdown? = MarkdownCache.get(source)?.prepared
 
 @Composable
 internal fun PreparedMarkdownBody(
@@ -319,7 +295,8 @@ private fun MarkdownDocument(
     // `success` hands them over before any text is annotated.
     val settings = remember { arrayOfNulls<AnnotatorSettings>(1) }
     val findMark = colors.warningSoft
-    val annotator = remember(marks, findMark, linkifyCode) {
+    val citedCode = remember(prose) { prose.code.toSpanStyle().copy(color = Color.Unspecified) }
+    val annotator = remember(marks, findMark, linkifyCode, citedCode) {
         markdownAnnotator { content, child ->
             if (child.type == MarkdownTokenTypes.HTML_TAG) {
                 val breaks = safeBreakNewlines(child.getTextInNode(content).toString())
@@ -342,9 +319,10 @@ private fun MarkdownDocument(
                     .joinToString("") { it.getTextInNode(content) }
                 val target = codeFileMention(code)
                 if (target != null) {
+                    // A cited file is a link: the accent marks it, in the code face.
                     val url = encodeFileLinkUrl(target.path, target.line)
                     withLink(LinkAnnotation.Url(url, current.linkTextSpanStyle, current.linkInteractionListener)) {
-                        withStyle(current.codeSpanStyle) { append(code) }
+                        withStyle(citedCode) { append(code) }
                     }
                     return@markdownAnnotator true
                 }
@@ -454,7 +432,7 @@ internal fun safeBreakNewlines(rawHtml: String): String? {
 }
 
 /** Each background job owns its parser instance; no parser state crosses workers. */
-private fun parseOffMainThread(document: String): State? =
+internal fun parseOffMainThread(document: String): State? =
     runCatching { parseMarkdown(document, MarkdownParser(TranscriptMarkdownFlavour())) }.getOrNull()
 
 private fun parseMarkdown(content: String, parser: MarkdownParser): State = State.Success(
@@ -467,6 +445,9 @@ private fun parseMarkdown(content: String, parser: MarkdownParser): State = Stat
     referenceLinkHandler = ReferenceLinkHandlerImpl(),
 )
 
+/** How much of the ink step an inline-code chip keeps: enough to back the code, too little to box it. */
+private const val InlineCodeChip = 0.55f
+
 /**
  * The palette half of the theme. Code, inline-code, link and table text take their colour from the
  * matching `MarkdownTypography` style below, not from here.
@@ -474,9 +455,11 @@ private fun parseMarkdown(content: String, parser: MarkdownParser): State = Stat
 private fun markdownColors(colors: RiffetColors, text: Color, chip: Color): MarkdownColors = DefaultMarkdownColors(
     text = text,
     codeBackground = chip,
-    // The web's `.md :not(pre) > code` and the Mac scale: the quiet chip, so a path-dense
-    // paragraph does not read as a row of buttons.
-    inlineCodeBackground = chip,
+    // The web's `.md :not(pre) > code`, a step quieter: the chip only backs the code, so a path-dense
+    // paragraph (a long path wrapping, one piece of chip per line) does not read as a row of buttons.
+    // It stays because the code face alone is not enough: where the system's monospace is a
+    // proportional face (some OEM fonts), the chip is what tells code from the sentence.
+    inlineCodeBackground = chip.copy(alpha = chip.alpha * InlineCodeChip),
     dividerColor = colors.line,
     tableBackground = chip,
 )
@@ -505,9 +488,9 @@ private fun markdownTypography(
     h6 = heading(prose.h4, colors.fg),
     text = base,
     code = prose.code.copy(color = colors.fg2),
-    // The web's `.md :not(pre) > code { background: bg-subtle; color: fg; font-size: 12.5px }`; the
-    // chip itself is drawn by the rounded span painter.
-    inlineCode = prose.code.copy(color = colors.fg),
+    // In `fg-2` (surfaces.md §1.2), a step lighter than the sentence around it; the chip is drawn by the
+    // rounded span painter.
+    inlineCode = prose.code.copy(color = colors.fg2),
     // Only the quote *bar* would be drawn from this style; `ProseQuote` draws its own.
     quote = base.copy(color = colors.lineStrong),
     paragraph = base,

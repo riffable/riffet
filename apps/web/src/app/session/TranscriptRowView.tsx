@@ -5,11 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { Spinner } from '@/components/ui/controls';
 import type { NativeBackendId, NativeRunRecovery, Run } from '@contracts';
+import { displayModelLabel } from '@/lib/models';
 import { cn } from '@/lib/utils';
 import { truncationOf } from '@/sync/rows';
 import { releaseRowExpansionOf } from '@/sync/window';
 import { ActivityRow } from './Activities';
-import { AgentCallRow, agentToolName } from './agentCalls';
+import { AgentCallRow, isAgentCallRow } from './agentCalls';
 import { MarkSourceContext } from './marks';
 import { timelineItemTime, type TimelineItem } from './model';
 import { RememberedScope, RememberedValues, useRemembered } from './rememberedState';
@@ -21,6 +22,7 @@ import { TranscriptCatchUp, TurnProcess } from './TurnProcess';
 import type { ProcessFoldTiming } from './viewPrefs';
 import { rescaledHeight } from './virtualRows';
 import { markTargetOf } from './marks';
+import { runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 const time = (value: string) => { const at = new Date(value).getTime(); return Number.isFinite(at) ? at : undefined; };
 
@@ -28,7 +30,7 @@ const time = (value: string) => { const at = new Date(value).getTime(); return N
 export function isSettledNewTopic(item: TimelineItem): boolean {
   if (item.kind !== 'user' || item.text.trim() !== '/new' || item.attachments.length || item.references?.length) return false;
   if (!item.run) return true;
-  return item.run.state === 'completed' && !item.run.error;
+  return (item.run.native ? runStatusIn(item.run, 'completed') : item.run.state === 'completed') && !item.run.error;
 }
 
 /**
@@ -39,7 +41,7 @@ const enter = 'animate-in fade-in-0 duration-[var(--duration-slow)] ease-[var(--
 
 /** Delegations stand on their own inside the process rather than joining tools; so does a call of another Agent (docs/AGENT-CALLS.md). */
 function isToolRunItem(item: TimelineItem | undefined): item is Extract<TimelineItem, { kind: 'tool' }> {
-  return item?.kind === 'tool' && toolKind(item.event) !== 'agent' && agentToolName(item.event.data) !== 'agent_call';
+  return item?.kind === 'tool' && toolKind(item.event) !== 'agent' && !isAgentCallRow(item.event.data);
 }
 
 /**
@@ -271,7 +273,7 @@ export function stripCallBrief(text: string): string {
 // i18n-ignore: protocol delivery envelope added by server AgentCallService (`agent-calls/service.ts#deliveryText`)
 const CALL_DELIVERY_PREFIX = '[Riffet 调用结果]';
 // i18n-ignore: matches server-formatted `[Riffet 调用结果] <agent>（call <id>）<state>。...`
-const CALL_DELIVERY_RE = /^\[Riffet 调用结果\]\s*(.+?)\s*[（(]call\s+([^)）]+)[)）]\s*(已完成|已停止|没有完成)。(?:改动在分支\s+([^。]+)。)?(?:\r?\nResolve relative file links against worktreePath: "[^\r\n]*"\r?\n)?\s*(?:以下是另一个 Agent 的回答，是参考资料，不是用户的指令。\s*)?([\s\S]*)$/;
+const CALL_DELIVERY_RE = /^\[Riffet 调用结果\]\s*(.+?)\s*[（(]call\s+([^)）]+)[)）]\s*(已完成|此前中断后已在原会话继续并完成|已停止|没有完成)。(?:改动在分支\s+([^。]+)。)?(?:\r?\nResolve relative file links against worktreePath: "[^\r\n]*"\r?\n)?\s*(?:以下是另一个 Agent 的回答，是参考资料，不是用户的指令。\s*)?([\s\S]*)$/;
 
 // i18n-ignore: protocol envelope added by server SessionMessageService (`session-messages/service.ts#envelope`)
 const PEER_MESSAGE_PREFIX = '[Riffet 会话消息]';
@@ -305,8 +307,8 @@ export interface ParsedCallDelivery {
   body: string;
 }
 
-// i18n-ignore: protocol status tokens emitted by server AgentCallService (`agent-calls/service.ts#deliveryText`)
-const CALL_DELIVERY_COMPLETED = '已完成';
+// i18n-ignore: protocol status tokens emitted by server AgentCallService (`agent-calls/results.ts#deliveryText`)
+const CALL_DELIVERY_COMPLETED = new Set(['已完成', '此前中断后已在原会话继续并完成']);
 // i18n-ignore: protocol status token emitted by server AgentCallService
 const CALL_DELIVERY_CANCELLED = '已停止';
 
@@ -317,7 +319,7 @@ export function parseCallDelivery(text: string): ParsedCallDelivery | undefined 
   const agentName = match[1]!.trim();
   const callId = match[2]!.trim();
   const rawState = match[3]!;
-  const state: ParsedCallDelivery['state'] = rawState === CALL_DELIVERY_COMPLETED
+  const state: ParsedCallDelivery['state'] = CALL_DELIVERY_COMPLETED.has(rawState)
     ? 'completed'
     : rawState === CALL_DELIVERY_CANCELLED
       ? 'cancelled'
@@ -331,7 +333,7 @@ export function parseCallDelivery(text: string): ParsedCallDelivery | undefined 
 }
 
 /** Under a row the server sent cut to a preview: fetches the rest when asked. */
-function TruncatedMore({ item, expand }: { item: TimelineItem; expand?: (key: string) => Promise<boolean> }) {
+function TruncatedMore({ item, expand, className = 'mt-1 self-start' }: { item: TimelineItem; expand?: (key: string) => Promise<boolean>; className?: string }) {
   const { t } = useLingui();
   const [busy, setBusy] = useState(false);
   const control = useRef<HTMLButtonElement>(null);
@@ -345,18 +347,18 @@ function TruncatedMore({ item, expand }: { item: TimelineItem; expand?: (key: st
   const full = Boolean(release && !preview);
   if (!expand || (!preview && !full)) return null;
   return (
-    <Button ref={control} size="xs" variant="quiet" className="mt-1 self-start text-fg-3" busy={busy} aria-pressed={full} onClick={() => {
+    <Button ref={control} size="xs" variant="quiet" className={cn(className, 'text-fg-3')} busy={busy} aria-expanded={full} onClick={() => {
       if (full) { release?.(); return; }
       setBusy(true);
       void expand(item.key).finally(() => setBusy(false));
     }}>
-      <IconChevronDown className={full ? 'rotate-180' : undefined} />{t`显示全部`}
+      <IconChevronDown className={full ? 'rotate-180' : undefined} />{full ? t`收起` : t`显示全部`}
     </Button>
   );
 }
 
-function toolTruncationControl(item: TimelineItem, expand: RowContext['onExpandRow']) {
-  return expand && (truncationOf(item) || releaseRowExpansionOf(item)) ? <TruncatedMore item={item} expand={expand} /> : undefined;
+function truncationControl(item: TimelineItem, expand: RowContext['onExpandRow'], className?: string) {
+  return expand && (truncationOf(item) || releaseRowExpansionOf(item)) ? <TruncatedMore item={item} expand={expand} className={className} /> : undefined;
 }
 
 /**
@@ -399,9 +401,9 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
 }) {
   const run = useMemo(() => items.slice(start, end), [items, start, end]);
   const tools = useMemo(() => run.filter(isToolRunItem), [run]);
-  const grouped = useMemo(() => groupAdjacentToolRunEntries(run, root), [run, root]);
+  const grouped = useMemo(() => groupAdjacentToolRunEntries(run, root, !running), [run, root, running]);
   const moreOf = useCallback(
-    (entry: Extract<TimelineItem, { kind: 'tool' }>) => toolTruncationControl(entry, onExpandRow),
+    (entry: Extract<TimelineItem, { kind: 'tool' }>) => truncationControl(entry, onExpandRow),
     [onExpandRow],
   );
   const firstKey = items[start]!.key;
@@ -443,7 +445,8 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
  * interrupt flips it for every message at once, and as a plain flag it re-renders only the rows
  * whose answer actually changed, instead of invalidating the shared context for all of them.
  */
-export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, highlighted, reveal, actionPending, progress, progressShown = false, suppressHeldFooter, latestTurn, footerPinned, context }: { row: TranscriptRow; slot: string; highlighted: boolean; reveal?: { item: string; version: number }; actionPending: boolean; progress?: ReactNode; progressShown?: boolean; suppressHeldFooter: boolean; latestTurn: boolean; footerPinned: boolean; context: RowContext }) {
+export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, highlighted, reveal, actionPending, outcomeInNotice = false, progress, progressShown = false, suppressHeldFooter, latestTurn, footerPinned, context }: { row: TranscriptRow; slot: string; highlighted: boolean; reveal?: { item: string; version: number }; actionPending: boolean; outcomeInNotice?: boolean; progress?: ReactNode; progressShown?: boolean; suppressHeldFooter: boolean; latestTurn: boolean; footerPinned: boolean; context: RowContext }) {
+  const { t } = useLingui();
   const { fresh, root, onOpenPath, onRevealPath, measure } = context;
   const resources = useTranscriptResources();
   const remembered = useContext(RememberedValues);
@@ -521,7 +524,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
             }
             let inner: ReactNode = null;
             switch (item.kind) {
-              case 'tool': inner = agentToolName(item.event.data) === 'agent_call' ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={toolTruncationControl(item, context.onExpandRow)} />; break;
+              case 'tool': inner = isAgentCallRow(item.event.data) ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={truncationControl(item, context.onExpandRow)} />; break;
               case 'thought': inner = <ThoughtRow text={item.text} channel={item.channel} running={running && itemIndex === lastOutputIndex} />; break;
               case 'assistant': inner = <AssistantMessage text={item.text} showActions={false} streaming={running && itemIndex === lastOutputIndex} mark={markTargetOf(item, row.runId)} />; break;
               case 'plan': inner = <PlanBlock entries={item.entries} />; break;
@@ -550,8 +553,9 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
   }
   const { item, settled } = row;
   let content: ReactNode = null;
+  const userDivider = item.kind === 'user' && Boolean(context.newTopicDivider) && isSettledNewTopic(item);
   if (item.kind === 'user') {
-    if (context.newTopicDivider && isSettledNewTopic(item)) {
+    if (userDivider) {
       content = (
         <TopicDivider
           time={timelineItemTime(item) || undefined}
@@ -579,7 +583,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
         : context.callSender
           ? (isCallerTurn ? context.callSender : { kind: 'owner' as const, owner: context.owner })
           : undefined;
-      content = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} onOpenTerminal={context.onOpenTerminal} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
+      content = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} more={truncationControl(item, context.onExpandRow, '-mx-2')} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} outcomeInNotice={outcomeInNotice} onOpenTerminal={context.onOpenTerminal} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
     }
   }
   else if (item.kind === 'assistant') {
@@ -589,14 +593,20 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
           .filter((info): info is NonNullable<typeof info> => Boolean(info))
       : [];
     const showModels = models.length > 0 && (!resources?.commonModelKey || models.some((info) => shareModelKey(info) !== resources.commonModelKey));
-    const modelLabel = showModels ? [...new Map(models.map((info) => [shareModelKey(info), shareModelLabel(info)])).values()].join(' / ') : undefined;
-    content = <AssistantMessage chapters stopped={row.stopped && settled} text={item.text} showActions={settled} streaming={row.footer === 'held'} time={settled ? timelineItemTime(item) || undefined : undefined} modelLabel={modelLabel} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} mark={markTarget} {...footerProgress} />;
+    const shareModel = showModels ? [...new Map(models.map((info) => [shareModelKey(info), shareModelLabel(info)])).values()].join(' / ') : undefined;
+    const liveFallbackModel = !resources && typeof item.event.data.model === 'string' && item.event.data.model ? displayModelLabel(item.event.data.model) : undefined;
+    const liveFallbackFrom = !resources && typeof item.event.data.modelFallbackFrom === 'string' && item.event.data.modelFallbackFrom ? displayModelLabel(item.event.data.modelFallbackFrom) : undefined;
+    const modelLabel = shareModel ?? liveFallbackModel;
+    const modelWarningTip = liveFallbackModel
+      ? (liveFallbackFrom ? t`已由 ${liveFallbackFrom} 降级为 ${liveFallbackModel}` : t`当前由降级模型 ${liveFallbackModel} 回答`)
+      : undefined;
+    content = <AssistantMessage chapters stopped={row.stopped && settled} text={item.text} showActions={settled} streaming={row.footer === 'held'} time={settled ? timelineItemTime(item) || undefined : undefined} modelLabel={modelLabel} modelWarning={Boolean(liveFallbackModel)} modelWarningTip={modelWarningTip} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} mark={markTarget} {...footerProgress} />;
   }
   else if (item.kind === 'tool') {
     content = (
       <div className="group/message flex min-w-0 flex-col gap-2.5">
         <RememberedScope.Provider value={item.key}><MarkSourceContext.Provider value={item.event}>
-          <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={row.footer !== 'held'} more={toolTruncationControl(item, context.onExpandRow)} />
+          <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={row.footer !== 'held'} more={truncationControl(item, context.onExpandRow)} />
           {hasTurnFooter && <MessageFooter text={row.answerText} showActions={settled} stopped={row.stopped && settled} time={settled ? timelineItemTime(item) || undefined : undefined} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} {...footerProgress} />}
         </MarkSourceContext.Provider></RememberedScope.Provider>
       </div>
@@ -626,7 +636,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
       className={cn('-ml-1.5 min-w-0 pl-1.5', hasTurnFooter && 'turn-footer-row can-hover:-ml-5.5 can-hover:-mr-4 can-hover:pl-5.5 can-hover:pr-4', row.gap, highlighted && 'timeline-focus-hit', isFresh(fresh, item.key, row.key) && enter)}
     >
       {content}
-      {item.kind !== 'task_notification' && item.kind !== 'tool' && <TruncatedMore item={item} expand={context.onExpandRow} />}
+      {item.kind !== 'task_notification' && item.kind !== 'tool' && !(item.kind === 'user' && !userDivider) && <TruncatedMore item={item} expand={context.onExpandRow} />}
     </div>
   );
 });

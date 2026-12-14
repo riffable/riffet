@@ -28,6 +28,8 @@
     'property', 'namespace', 'tag', 'attribute', 'annotation', 'escape', 'heading'
   ];
   var LIBRARY_KEY = 'riffet.theme.library.v1';
+  // Keep the first frame in sync with WEB_BUILTIN_THEMES in packages/contracts/src/theme.ts.
+  var BUILTIN_THEMES = ['riffet', 'kiln', 'sepia', 'moss', 'slate', 'pencil'];
   // Stored ids from before a rename; keep the first frame on the same palette as the runtime.
   var LEGACY_THEMES = { claude: 'kiln' };
   var STYLE_ID = 'riffet-custom-themes';
@@ -237,14 +239,10 @@
   var customThemes = readCustomThemes();
   var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   if (dark) root.classList.add('dark');
-  if (theme) {
-    // A custom id whose palette is not in the (validated) cache matches no block, so setting the
-    // attribute would only move the app from `:root`'s defaults to the same values via no rule at
-    // all. Leave it off; the runtime sets it once the library actually contains the palette.
-    var isCustom = theme.indexOf('custom-') === 0;
-    var resolved = !isCustom || customThemes.some(function (entry) { return entry.id === theme; });
-    if (resolved) root.setAttribute('data-theme', theme);
+  if (BUILTIN_THEMES.indexOf(theme) === -1 && !customThemes.some(function (entry) { return entry.id === theme; })) {
+    theme = BUILTIN_THEMES[0];
   }
+  root.setAttribute('data-theme', theme);
   injectCustomThemes(customThemes, STYLE_ID);
   // A plugin palette in effect is painted over the chosen theme, as the runtime does once it loads.
   var pluginPalette = readPluginPalette();
@@ -253,8 +251,9 @@
     root.setAttribute('data-theme', pluginPalette.id);
   }
   var CODE_THEMES = ['intellij', 'github', 'vitesse', 'one', 'catppuccin', 'solarized', 'rose-pine', 'everforest', 'monochrome'];
-  var UI_CODE_MAP = { solarized: 'solarized', catppuccin: 'catppuccin', 'rose-pine': 'rose-pine', everforest: 'everforest', pencil: 'monochrome' };
+  var CORNER_STYLES = ['square', 'sharp', 'compact', 'standard', 'soft'];
   var codeTheme = 'intellij';
+  var cornerStyle = 'compact';
   var hasCustomSyntax = function (id) {
     for (var i = 0; i < customThemes.length; i++) {
       if (customThemes[i].id === id && customThemes[i].syntax) return true;
@@ -269,13 +268,18 @@
       codeTheme = choice;
     } else if (pluginPalette && pluginPalette.syntax) {
       codeTheme = pluginPalette.id;
-    } else if (!pluginPalette && theme && hasCustomSyntax(theme)) {
+    } else if (!pluginPalette && hasCustomSyntax(theme)) {
       codeTheme = theme;
-    } else if (!pluginPalette && theme && Object.prototype.hasOwnProperty.call(UI_CODE_MAP, theme)) {
-      codeTheme = UI_CODE_MAP[theme];
+    } else if (!pluginPalette && theme === 'pencil') {
+      codeTheme = 'monochrome';
+    }
+    var corner = displayParsed && displayParsed.cornerStyle;
+    if (typeof corner === 'string' && CORNER_STYLES.indexOf(corner) !== -1) {
+      cornerStyle = corner;
     }
   } catch (_) { /* unreadable display settings: default to intellij */ }
   root.setAttribute('data-code-theme', codeTheme);
+  root.setAttribute('data-corner-style', cornerStyle);
 
   /*
    * The browser chrome colour is read back from the applied `--bg` rather than carried here as a

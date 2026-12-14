@@ -32,26 +32,19 @@ enum class ThemeMode {
  */
 enum class ThemeId(val id: String, val label: String) {
     RIFFET("riffet", "Riffet"),
-    SOLARIZED("solarized", "Solarized"),
-    CATPPUCCIN("catppuccin", "Catppuccin"),
-    ROSE_PINE("rose-pine", "Rosé Pine"),
-    EVERFOREST("everforest", "Everforest"),
     KILN("kiln", "Kiln"),
-    INK("ink", "Ink"),
     SEPIA("sepia", "Sepia"),
     MOSS("moss", "Moss"),
     SLATE("slate", "Slate"),
-    PENCIL("pencil", "Pencil"),
-    CELADON("celadon", "Celadon");
+    PENCIL("pencil", "Pencil");
 
     companion object {
         val DEFAULT = RIFFET
 
-        /** Stored ids that predate a rename keep the reader's choice; unknown ids are left alone. */
-        fun stored(id: String?): String = when (id) {
-            null -> DEFAULT.id
-            "claude" -> KILN.id
-            else -> id
+        /** Keep custom ids while their library loads and fall back for retired built-ins. */
+        fun stored(id: String?): String {
+            val renamed = if (id == "claude") KILN.id else id ?: return DEFAULT.id
+            return renamed.takeIf { it.startsWith("custom-") || entries.any { theme -> theme.id == it } } ?: DEFAULT.id
         }
     }
 }
@@ -68,6 +61,9 @@ interface AppPreferences {
     /** A plain string slot; `null` removes the key. */
     fun string(key: String): String?
     fun setString(key: String, value: String?)
+
+    /** Wait for pending draft writes before acknowledging a durable session creation. */
+    suspend fun flush(): Boolean = true
 }
 
 /** The web's `KEYS.project` / `KEYS.session`: the workbench reopens where the reader left it. */
@@ -80,8 +76,12 @@ object PreferenceKeys {
     const val THEME_ID = "theme-id"
     /** The phones the last new conversation was given; device ids belong to one server, so this key is per server. */
     const val TOOL_GROUPS = "tool-groups-last"
+    /** The linked servers last picked per project (`ToolGroups.encodeServers`); project ids belong to one server too. */
+    const val TOOL_SERVERS = "tool-groups-servers"
     /** `voice` while the composer is in voice mode on this device; see [riffet.ui.composer.ComposerVoiceMode]. */
     const val COMPOSER_INPUT_MODE = "composer-input-mode"
+    /** The member the 团队 tab rests on; member ids belong to one server, so this key is per server. */
+    const val TEAM_MEMBER = "team-member"
 }
 
 expect fun createAppPreferences(): AppPreferences

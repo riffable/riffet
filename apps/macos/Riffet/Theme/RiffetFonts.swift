@@ -32,10 +32,18 @@ enum RiffetFace {
     /// The font in the first source that has one at this size, or nil for the system font.
     /// Safe on any thread: layout queues pass the values they captured on the main thread.
     nonisolated static func nsFont(size: CGFloat, weight: NSFont.Weight = .regular, mono: Bool, plugin: AppearanceFonts, style: StyleSpec.Fonts) -> NSFont? {
-        if let font = (mono ? plugin.mono : plugin.ui)?.nsFont(size: size, weight: weight) { return font }
         let name = mono ? style.mono : style.ui
-        guard name != "system" else { return nil }
-        return BundledFonts.faces[name]?.nsFont(size: size, weight: weight)
+        let faces = [mono ? plugin.mono : plugin.ui, name == "system" ? nil : BundledFonts.faces[name]]
+        for case let face? in faces {
+            guard let font = face.nsFont(size: size, weight: weight) else { continue }
+            guard mono else { return font }
+            // Code shows what was typed: contextual alternates are JetBrains Mono's ligatures (`!=` as `≠`).
+            return FontMemo.shared.get("c|\(face.identity)|\(face.family)|\(size)|\(weight.rawValue)") {
+                let feature: [NSFontDescriptor.FeatureKey: Int] = [.typeIdentifier: kContextualAlternatesType, .selectorIdentifier: kContextualAlternatesOffSelector]
+                return NSFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [feature]]), size: size) ?? font
+            }
+        }
+        return nil
     }
 }
 

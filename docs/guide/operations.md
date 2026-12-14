@@ -4,7 +4,7 @@
 
 ## 启动
 
-需要 Node.js 24.19 或更高版本、pnpm，以及至少一个已经在本机完成登录或 API 配置的原生 CLI。使用 Cursor 或 CLI 终端视图时还需要 tmux。Cursor 安装见 [官方文档](https://cursor.com/docs/cli/installation)；Codex 需要支持 Unix socket App Server 和 `--remote` 的版本；DSH 桥按 `@deepseek-ai/dsh@0.2.0-rc.2` 的接口实现并验证，旧的 `0.1.x` 不兼容。工作台沿用 CLI 自己的认证方式，也可在「设置 → Agent 与模型」为独立配置填写入口、目录和只写入服务端的 API Key。
+需要 Node.js 22.21 或更高版本、pnpm，以及至少一个已经在本机完成登录或 API 配置的原生 CLI。终端与 Cursor / CLI 终端视图由随包内置的 `riffet-mux` 宿主持有，无需单独安装 tmux。Cursor 安装见 [官方文档](https://cursor.com/docs/cli/installation)；Codex 需要支持 Unix socket App Server 和 `--remote` 的版本；DSH 桥按 `@deepseek-ai/dsh@0.2.0-rc.2` 的接口实现并验证，旧的 `0.1.x` 不兼容。工作台沿用 CLI 自己的认证方式，也可在「设置 → Agent 与模型」为独立配置填写入口、目录和只写入服务端的 API Key。
 
 安装快捷命令 `riffet`（见下文）后，可以在任意目录运行：
 
@@ -29,7 +29,7 @@ riffet service install # 登录时自动启动；另有 service status、service
 riffet update          # 检查并安装新版本；--check 只检查
 riffet completion zsh  # 命令补全；在终端运行会提示要加进 rc 文件的一行
 riffet -v              # 版本号
-riffet doctor          # 逐项检查 Node、tmux、各后端 CLI、端口和数据目录
+riffet doctor          # 逐项检查 Node、riffet-mux/riffet-process、各后端 CLI、端口和数据目录
 riffet doctor --json   # 输出完整的环境与能力报告
 riffet serve           # 前台运行，Ctrl+C 关闭 Web 服务
 riffet --help          # 查看全部用法
@@ -39,7 +39,7 @@ riffet --help          # 查看全部用法
 
 可用 `--state-dir`、`--port`、`--host`、`--cli`、`--workspace`、`--allow-host`、`--trust-network` 覆盖参数，或设置 `RIFFET_STATE_DIR`、`RIFFET_PORT`、`RIFFET_HOST`、`RIFFET_CLI` 环境变量；`--state-dir` 是全局选项，可写在子命令之前或之后。成功监听后，启动参数原子保存到 `<数据目录>/server-config.json`；`daemon.json` 只记录运行实例。`stop` 保留启动配置，之后 `start` 和 `restart` 都会恢复它。显式参数与环境变量覆盖保存值，例如 `riffet restart --host 0.0.0.0 --auth`。首次启动监听 127.0.0.1 且不要求令牌；任何非回环 `--host` 自动要求令牌，`--auth` / `--no-auth` 可覆盖，`--no-auth` 仅允许回环地址。非法端口、局域网免认证或不存在的 workspace 会在停止前被拒绝。`start`、`status` 和 `serve` 不显示令牌或登录链接；需要令牌时用 `riffet token`（只向标准输出打印令牌本身，可直接接 `pbcopy`），或用 `riffet url --login` 取得带令牌的登录链接。有新版本时，`status` 和启动输出会附一行提示；后台最多每天检查一次，`RIFFET_NO_UPDATE_NOTIFIER=1` 关闭。令牌读自 `<数据目录>/access-token`，服务停止时也能读取。
 
-`riffet doctor` 默认按 Runtime / Agents / Server / Plugins 分组输出逐项清单：✓ 正常、! 可用但需留意、✗ 必须处理，每个非 ✓ 项后面附修复提示。检查项包括 Node 版本是否满足 `package.json` 的 `engines`、tmux、六个后端 CLI 能否解析（含「设置 → Agent 与模型」里各配置填写的入口；Cursor 还会检查登录状态）、目标端口是否空闲（已被本工作台占用视为正常）以及数据目录是否只有当前用户可访问。存在 ✗ 时退出码为 1，可用于脚本。`--json` 输出完整的环境与能力报告，并附带同一份检查结果，每项带 `group` 字段。`--compact` 压缩数据库（`workbench.db`、`journal.db`、`derived.db`）并去重存量 checkpoints，要求 Riffet 已停止。
+`riffet doctor` 默认按 Runtime / Agents / Server / Plugins 分组输出逐项清单：✓ 正常、! 可用但需留意、✗ 必须处理，每个非 ✓ 项后面附修复提示。检查项包括 Node 版本是否满足 `package.json` 的 `engines`、内置终端宿主 `riffet-mux` 与原生进程模块 `riffet-process`（含二进制新鲜度）、六个后端 CLI 能否解析（含「设置 → Agent 与模型」里各配置填写的入口；Cursor 还会检查登录状态）、目标端口是否空闲（已被本工作台占用视为正常）以及数据目录是否只有当前用户可访问。存在 ✗ 时退出码为 1，可用于脚本。`--json` 输出完整的环境与能力报告，并附带同一份检查结果，每项带 `group` 字段。`--compact` 压缩数据库（`workbench.db`、`journal.db`、`derived.db`）并去重存量 checkpoints，要求 Riffet 已停止。
 
 命令实现在 `apps/server/src/cli/`；`scripts/riffet.mjs` 只是运行 `dist/cli.js` 的薄转发，本机通过 `~/.local/bin/riffet` 符号链接安装。移动项目后需要重新创建该链接。在其他 Mac 安装时，构建项目后执行（并确保 `~/.local/bin` 在 PATH 中）：
 
@@ -71,11 +71,11 @@ node dist/cli.js doctor --json
 
 ## 后台运行与恢复
 
-`start` 启动后台服务，`stop` 停止 Web 服务并分离 tmux 客户端。原生 Cursor 和 Shell 由 tmux 持有，下一次启动可重新附着。Claude TUI 也由 tmux 持有；服务恢复后只读确认原终端状态，仍在运行或状态不明时继续把该会话视为占用中。重新打开会话时，工作台在确认原终端空闲后重启它并恢复同一原生会话，使 hooks 重新连接。Codex 会保存 App Server 的实际 Unix socket 地址；停止 Web 服务时只断开客户端，保留原生任务、子 Agent 和终端，下次启动复用同一个写入实例并恢复事件与审批订阅。只有保存的 socket 已不存在或拒绝连接时，才启动替代实例并按原 thread ID 恢复；仍存活的实例报错时不会再创建另一个写入者。DSH bridge 随 Web 服务关闭，之后按原生会话 ID 恢复。首次向后端写入前会持久化投递边界，网页断线和服务重启都不会自动重新发送结果不明的提示；未提交的排队任务需核对后继续。
+`start` 启动后台服务，`stop` 停止 Web 服务，但不终止各终端的 `riffet-mux` 宿主。原生 Cursor 和 Shell 由独立的 `riffet-mux` 进程持有（`setsid` 脱离服务进程组，每个终端一个 Unix socket），服务停止期间继续运行，下一次启动经同一 socket 重新接管。Claude TUI 也由 `riffet-mux` 持有；服务恢复后只读确认原终端状态，仍在运行或状态不明时继续把该会话视为占用中。重新打开会话时，工作台在确认原终端空闲后重启它并恢复同一原生会话，使 hooks 重新连接。Codex 会保存 App Server 的实际 Unix socket 地址；停止 Web 服务时只断开客户端，保留原生任务、子 Agent 和终端，下次启动复用同一个写入实例并恢复事件与审批订阅。只有保存的 socket 已不存在或拒绝连接时，才启动替代实例并按原 thread ID 恢复；仍存活的实例报错时不会再创建另一个写入者。DSH bridge 随 Web 服务关闭，之后按原生会话 ID 恢复。首次向后端写入前会持久化投递边界，网页断线和服务重启都不会自动重新发送结果不明的提示；未提交的排队任务需核对后继续。
 
 数据库表结构升级到 v2 时会清除已移除的 ACP 后端留下的会话、运行记录与事件，并删除只服务于 ACP 的 `interactions` 表；原生会话、项目和设置不受影响。迁移只执行一次，失败时保留旧版本号，下次启动重试。
 
-机器重启后 tmux 进程不再存在。工作台会将这些终端标记为退出，用户可以打开新终端或通过原生历史选择器恢复会话。电脑休眠和网络中断可能影响模型请求，恢复后应先查看任务状态。
+机器重启后 `riffet-mux` 宿主进程不再存在。工作台会将这些终端标记为退出，用户可以打开新终端或通过原生历史选择器恢复会话。电脑休眠和网络中断可能影响模型请求，恢复后应先查看任务状态。
 
 通过原生历史选择器恢复会话时，会话标题会从「Untitled」自动回填：`plugins/riffet/cursor/title-watcher.ts` 只监听该终端输出，用其中的 `session id:` 之类标注推断你选中了哪个远端会话 id，并取一行保守的文本作为标题兜底。用户手动改过的标题永远不会被覆盖，观察窗口上限 2 分钟。CLI 的会话存储是私有格式且不带标题，所以这里的标题始终是文本推断的结果，不会声称来自结构化列表。
 
@@ -123,7 +123,7 @@ Web 仍支持 `riffet token` / `riffet url --login` 的原有管理员登录方�
 
 局域网 HTTP 不提供传输加密。跨网络使用可信私有网络、SSH 转发或 HTTPS 反向代理；将域名加入 `--allow-host`，反代保留实际 Host 并转发 WebSocket Upgrade。经已允许的 HTTPS 前门生成的配对信息会使用该域名、scheme 和端口，不把反代端口套到 LAN 地址。
 
-正常 `riffet restart` 只重启服务进程。Cursor 的 tmux 会话与原进程继续执行；正在投递而尚未收到回执的消息会保留 journal，恢复时不会自动重复发送。这里不把所有 `running` Cursor 会话视为重启障碍，其他后端的恢复边界见上一节。启动入口已统一清洗调用方 Agent 的环境并解析用户 toolchain PATH。
+正常 `riffet restart` 只重启服务进程。Cursor 的 `riffet-mux` 宿主与原进程继续执行；正在投递而尚未收到回执的消息会保留 journal，恢复时不会自动重复发送。这里不把所有 `running` Cursor 会话视为重启障碍，其他后端的恢复边界见上一节。启动入口已统一清洗调用方 Agent 的环境并解析用户 toolchain PATH。
 
 `scripts/riffet-restart.sh` 是保留的运维辅助脚本：额外等待所有 running 会话、校验 LAN 健康，并维护自己的 host/port 默认值。它的等待比 server 生命周期本身更保守，并非普通重启所必需；日常使用 `riffet restart` 即可。
 
@@ -131,7 +131,7 @@ Web 仍支持 `riffet token` / `riffet url --login` 的原有管理员登录方�
 
 设置中的“创建备份”保存在线 SQLite 快照、附件、Checkpoint、工作台设置、原生后端配置、访问令牌、独立 Cookie 签名密钥和配置备份，并为每个文件生成校验和。备份目录具有私有权限；它可能包含历史代码和配置中的敏感值。
 
-备份不包含项目完整工作树、各 CLI 自己的认证与原生会话存储、运行中的进程或 tmux socket。项目和原生历史仍由各自原有位置管理。
+备份不包含项目完整工作树、各 CLI 自己的认证与原生会话存储、运行中的进程或 `riffet-mux` socket。项目和原生历史仍由各自原有位置管理。
 
 恢复必须使用一个空状态目录：
 
@@ -172,7 +172,7 @@ pnpm release:prepare 0.8.0       # 预检、改版本、定稿变更记录、提
 git push origin main v0.8.0      # 触发发布工作流
 ```
 
-变更记录分为 `CHANGELOG.md`（英文）和 `CHANGELOG.zh-CN.md`（中文），开发期间同步写在各自的未发布节。推送 tag 后，`.github/workflows/release.yml` 依次构建 npm 包、APK 和 macOS DMG，创建草稿 Release，执行冒烟测试，再发布（stable 需人工批准）。版本升级规则、渠道、各端产物、签名材料与回滚方式见[版本、发布与分发](../RELEASE.md)。
+变更记录分为 `CHANGELOG.md`（英文）和 `CHANGELOG.zh-CN.md`（中文），开发期间同步写在各自的未发布节。推送 tag 后，`.github/workflows/release.yml` 先经 `build-mux` 构建四平台 `riffet-mux`/`riffet-task`/`riffet-process` 原生二进制，再构建 npm 包、APK 和 macOS DMG，创建草稿 Release，执行冒烟测试，再发布（stable 需人工批准）。版本升级规则、渠道、各端产物、签名材料与回滚方式见[版本、发布与分发](../RELEASE.md)。
 
 发布后的 tag 保持不可变。源码修正应升版本并创建新 tag。同一版本只修打包问题、重新出包时，只执行 `pnpm version:bump` 换构建号，不移动原 tag；这种重新打包不构成 Git 源码渠道的新版本。
 

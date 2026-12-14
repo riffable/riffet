@@ -425,7 +425,7 @@ TRAE CLI 的 Max 是同一模型的后端变体，不是新模型，也不是 Co
 
 选择 Agent/Plan 时，`collaborationMode.settings.reasoning_effort` 与顶层 `effort` 一起传递；原生模式设置会覆盖顶层思考强度，省略此字段会把已选的强度清空。真实 CLI 0.210.1 的隔离 runtime 验证已确认 Max 创建、Standard / Max / 无 Max 模型切换、思考强度设置与清除、Plan 及只读权限均正确生效；该验证没有发起模型回合。
 
-思考强度仍使用目录现有的 `supportedReasoningEfforts` / `defaultReasoningEffort`。本次实测的九个 Max 模型，两种变体的思考选项相同；协议允许按变体分别声明选项，若后续出现差异，需要再扩展按变体切换思考目录的逻辑。
+思考强度仍使用目录现有的 `supportedReasoningEfforts` / `defaultReasoningEffort`。有档位时发布可选 ladder；档位为空但声明了 `defaultReasoningEffort` 时（2026-12 实测 Seed-Code、Seed-Code-UltraFast、Seed-2.1-Pro/Turbo、Seed-Evolving 均为 `supported_reasoning_levels: []` + 默认 `high`，Seed-Code 连默认也没有），Riffet 发布只含该默认值的固定 Effort 项，各端把单值 effort 作为只读档位显示；两者都没有时不发布 Effort。本次实测的九个 Max 模型，两种变体的思考选项相同；协议允许按变体分别声明选项，若后续出现差异，需要再扩展按变体切换思考目录的逻辑。
 
 ## 13. 运行时钩子（2026-10-22）
 
@@ -622,3 +622,13 @@ POST 返回成功，独立只读 CLI 在查询结束后关闭，原凭据文件�
 该版本通过回环模型服务录制回复和 Bash 场景，并从 0.213.1 的持久历史续聊，原生线程、首轮及条目 id 保留。
 鉴权 WebSocket、Plan 切换和当前回合的严格追加均通过。追加到过期回合会被拒绝，接受的追加仍可从历史读回输入标记。
 额度仍以用户实际使用的 TRAE 模型源验证。
+
+## 团队成员
+
+TRAE CLI 0.217.0 起可作为团队成员的后端。直接打开成员、点名咨询、运行后台委托和开始新话题共用现有成员入口。后端按提供商探测 CLI 版本。
+
+成员的 app-server 和连接它的 TUI 使用单独的 `TRAE_HOME`。登录和历史仍由原来的 `TRAECLI_HOME` 管理。自定义模型提供商的地址和认证信息从原 `traecli.toml` 读取，在线程创建和恢复时经已鉴权的 app-server 连接传入。派生配置只保存该提供商的标识。用户的全局 `AGENTS.md` 会被 CLI 自动读取，必须从配置目录隔开。每次新建或恢复线程都重新装入成员职责、记忆、技能和 MCP。项目型成员还读取所绑定仓库的指令。
+
+成员的文件保护写入原生命名权限配置。后台运行使用 `never`，点名咨询使用只读模式。公开聊天只装入岗位职责，文件工具可访问当前聊天的记忆目录。成员私人记忆、用户资料和其他聊天的记忆受文件权限保护。通过 Riffet 的会话终端继续工作可保留这些设置。
+
+本机验证可运行 `node --import tsx scripts/probe-traex-member.ts`。探针使用真实 CLI、临时目录和回环模型服务，检查实际模型输入、成员工具调用和文件操作。

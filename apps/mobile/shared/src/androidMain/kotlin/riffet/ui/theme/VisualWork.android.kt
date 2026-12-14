@@ -1,6 +1,7 @@
 package riffet.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +11,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 @Composable
 internal actual fun rememberVisualHostResumed(): Boolean {
@@ -21,4 +23,12 @@ internal actual fun rememberVisualHostResumed(): Boolean {
         onDispose { lifecycle?.removeObserver(observer) }
     }
     return resumed
+}
+
+@Composable
+internal actual fun WindowStartedEffect(source: Any, shown: Boolean, block: suspend () -> Unit) {
+    val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    LaunchedEffect(lifecycle, source, shown) {
+        if (lifecycle == null) block() else lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { block() }
+    }
 }

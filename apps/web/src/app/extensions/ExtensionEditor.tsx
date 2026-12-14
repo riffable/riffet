@@ -27,7 +27,7 @@ export default function ExtensionEditor({ value, original, preview, readOnly, on
     })] : []),
   ], [preview, original]);
 
-  return <div className="extensions-editor cm-host min-w-0 overflow-hidden rounded-lg border border-line">
+  return <div className="extensions-editor cm-host min-w-0 overflow-hidden rounded-container border border-line">
     <CodeMirror
       className="h-full min-h-0"
       aria-label={preview ? t`扩展文件保存预览` : t`扩展文件内容`}

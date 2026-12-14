@@ -1,5 +1,7 @@
 package riffet.ui.timeline
 
+import riffet.ui.theme.motionDuration
+import riffet.ui.theme.rememberReducedMotion
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.theme.LocalRiffetMotion
 import androidx.compose.animation.AnimatedVisibility

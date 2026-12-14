@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { ASSISTANT_BUDGET, DEFAULT_AGENT_MEMBER_ID } from '../../../../packages/contracts/src/index.js';
-import type { AssistantDelegation, AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, SessionWorkItemRequest, WorkItemAnswer, WorkItemBrief, WorkItemCreate, WorkItemList, WorkItemPatch, WorkItemRework } from '../../../../packages/contracts/src/index.js';
+import type { AssistantDelegation, AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, SessionWorkItemRequest, WorkItemAnswer, WorkItemBrief, WorkItem, WorkItemCreate, WorkItemList, WorkItemPatch, WorkItemRework } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { projectVisibleToClient, requireSessionVisibleToClient } from '../native/client-features.js';
 import { createReadStream, constants, openSync } from 'node:fs';
@@ -23,8 +23,14 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
     const projects=new Map(store.listProjects().map(project=>[project.id,project]));
     return {items:workItems.list().filter(item=>{const project=item.projectId?projects.get(item.projectId):undefined;return !project||projectVisibleToClient(request.headers,project);})};
   }));
-  app.post<{Body:WorkItemCreate}>('/api/work-items',async(request)=>workItems.create(request.body));
+  // Team members are local to their server (docs/guide/multi-server.md): a linked one neither assigns nor starts work as one.
+  const memberLocal=(headers:Record<string,unknown>,body:Partial<WorkItemCreate>|undefined,startsAs?:WorkItem['assignee'])=>{
+    if(!headers['x-riffet-link'])return;
+    if(body?.assignee?.kind==='member'||body?.supervisorMemberId!==undefined||startsAs?.kind==='member')throw new AppError('LINK_FORBIDDEN','Team members are local to their server',403);
+  };
+  app.post<{Body:WorkItemCreate}>('/api/work-items',async(request)=>{memberLocal(request.headers,request.body);return workItems.create(request.body);});
   app.patch<{Params:{id:string};Body:WorkItemPatch}>('/api/work-items/:id',async(request)=>{
+    memberLocal(request.headers,request.body as Partial<WorkItemCreate>);
     const before=workItems.get(request.params.id);
     const updated=workItems.patch(request.params.id,request.body);
     if(before.watch?.delegationId&&before.watch.delegationId!==updated.watch?.delegationId)endLinkedDelegation(before.watch.delegationId);
@@ -47,7 +53,7 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
   app.get<{Params:{id:string}}>('/api/work-items/:id/brief',async(request):Promise<WorkItemBrief>=>({text:workItems.brief(request.params.id)}));
   app.post<{Params:{id:string;questionId:string};Body:Partial<WorkItemAnswer>}>('/api/work-items/:id/questions/:questionId/answer',async(request)=>workItems.answer(request.params.id,request.params.questionId,request.body?.text,request.body?.commandId));
   /** 开始 done by the server, as the 助理 does it; the board starts a task from the client (docs/TASK-BOARD.md §5). */
-  app.post<{Params:{id:string}}>('/api/work-items/:id/start',async(request)=>workItems.start(request.params.id));
+  app.post<{Params:{id:string}}>('/api/work-items/:id/start',async(request)=>{memberLocal(request.headers,undefined,workItems.get(request.params.id).assignee);return workItems.start(request.params.id);});
   // The 助理's AGENTS.md; a new conversation reads it, one already running keeps what it read.
   app.get('/api/assistant/instructions',async():Promise<AssistantInstructions>=>assistantInstructionsFile(store,deps.stateDir));
   app.put<{Body:{text?:unknown}}>('/api/assistant/instructions',async(request):Promise<AssistantInstructions>=>{

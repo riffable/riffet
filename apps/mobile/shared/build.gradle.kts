@@ -37,8 +37,7 @@ kotlin {
             api(project(":core"))
             // `api`: TerminalCanvas takes the engine's TerminalEmulator.
             api(project(":terminal"))
-            // `api`: RiffetColors (riffet.theme) exposes Compose Color/TextUnit types, and
-            // RiffetApi exposes HttpClient, so both must be visible to host modules.
+            // RiffetColors exposes Compose Color/TextUnit types.
             api(libs.compose.runtime)
             api(libs.compose.ui)
             // `api`: the UI screens are part of this module, and the Android host renders them.
@@ -49,14 +48,14 @@ kotlin {
             implementation(libs.haze.blur)
             implementation(libs.haze.glass)
             implementation(libs.compose.ui.backhandler)
-            api(libs.ktor.client.core)
+            implementation(libs.ktor.client.core)
             // `implementation`: the markdown renderer is an internal detail of
             // riffet/ui/timeline/. Nothing outside this module names its types — the transcript's
             // entry points still take Strings — so host modules must not see it on their compile
             // classpath. It also needs kotlinx-coroutines-core at runtime (its own metadata
             // declares coroutines as compileOnly); that is already a dependency below.
             implementation(libs.markdown.renderer)
-            // The only image loader in the app (riffet/ui/timeline/TimelineImages.kt). `coil-compose`
+            // The only image loader in the app (riffet/ui/platform/RiffetImages.kt). `coil-compose`
             // is the Compose API; `coil-network-ktor3` is the Ktor 3 fetch component, so image
             // requests run on the same Ktor stack as every other request and can carry the device
             // token. Both cover Android + iOS + jvm from commonMain.
@@ -85,6 +84,7 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.androidx.appcompat)
+            implementation(libs.androidx.webkit)
             implementation(libs.androidx.core.ktx)
             implementation(libs.androidx.lifecycle.runtime.ktx)
             implementation(libs.woff2.decoder)

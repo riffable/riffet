@@ -163,6 +163,42 @@ function fastConfigOption(model: Record<string, unknown>, tierId: string): Model
   };
 }
 
+/**
+ * The reasoning-effort control for one catalog entry. A non-empty ladder is authoritative.
+ * When the provider publishes no selectable levels but names a fixed default (TRAE's Seed-Code
+ * family reports an empty `supportedReasoningEfforts` with `defaultReasoningEffort: "high"`),
+ * the picker still shows that level as the model's only effort value; with neither, the
+ * dimension is absent.
+ */
+export function effortConfigOption(model: Record<string, unknown>): ModelConfigOption | undefined {
+  const efforts = asArray<Record<string, unknown>>(model.supportedReasoningEfforts).flatMap(effort => {
+    const id = str(effort.reasoningEffort);
+    return id ? [{ value: id, name: str(effort.description) ?? titleCase(id) }] : [];
+  });
+  const defaultEffort = str(model.defaultReasoningEffort);
+  if (efforts.length) {
+    return {
+      id: 'effort',
+      name: 'Reasoning effort',
+      category: 'thought_level',
+      type: 'select',
+      currentValue: defaultEffort ?? efforts[0]!.value,
+      options: efforts,
+    };
+  }
+  if (defaultEffort) {
+    return {
+      id: 'effort',
+      name: 'Reasoning effort',
+      category: 'thought_level',
+      type: 'select',
+      currentValue: defaultEffort,
+      options: [{ value: defaultEffort, name: titleCase(defaultEffort) }],
+    };
+  }
+  return undefined;
+}
+
 export async function listModels(transport: CodexAppServerClient, flavor: CodexFlavor): Promise<ModelInfo[]> {
   const models: ModelInfo[] = [];
   const entries: CatalogEntry[] = [];
@@ -174,19 +210,9 @@ export async function listModels(transport: CodexAppServerClient, flavor: CodexF
       if (!value) continue;
       const modelAliases = flavor.id === 'traex' ? aliasValues(model, value) : [];
       entries.push({ value, aliases: modelAliases });
-      const efforts = asArray<Record<string, unknown>>(model.supportedReasoningEfforts).flatMap(effort => {
-        const id = str(effort.reasoningEffort);
-        return id ? [{ value: id, name: str(effort.description) ?? titleCase(id) }] : [];
-      });
-      const defaultEffort = str(model.defaultReasoningEffort);
-      const configOptions: ModelConfigOption[] = efforts.length ? [{
-        id: 'effort',
-        name: 'Reasoning effort',
-        category: 'thought_level',
-        type: 'select' as const,
-        currentValue: defaultEffort ?? efforts[0]!.value,
-        options: efforts,
-      }] : [];
+      const configOptions: ModelConfigOption[] = [];
+      const effortOption = effortConfigOption(model);
+      if (effortOption) configOptions.push(effortOption);
       // Fast is the same switch the UI already renders for Cursor: an `id: 'fast'` boolean
       // select. Publishing it here is the whole server-side contract the picker needs.
       const fastTier = fastTierIdOf(model);

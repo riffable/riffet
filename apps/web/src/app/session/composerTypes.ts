@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import type { Attachment, NativeBackendUsage, Session } from '@contracts';
+import type { Attachment, Session } from '@contracts';
 import type { ProjectRecord, PromptContextReference } from '@/lib/api';
 import type { ModelParam } from '@/lib/models';
+import type { UsageTarget } from '@/lib/usage-store';
 import type { AgentMentionSource } from './agentMentions';
 import type { PendingUpload } from './composerAttachmentIntake';
 import type { Choice, ContextUsage, SlashCommand } from './model';
@@ -44,17 +45,18 @@ export interface ComposerProps {
   /** Embedded conversations only receive file drops in their own pane. */
   windowDrop?: boolean;
   attachmentsAllowed?: boolean;
+  /** Direct models read entire attachments instead of receiving a path. */
+  inlineAttachmentsOnly?: boolean;
   models?: Choice[];
   modelsLoading?: boolean;
   /** Why the model catalog could not be read; the picker carries it and its retry. */
   modelsError?: string;
+  /** Active fallback/downgrade warning shown on the mobile settings button. */
+  modelsWarning?: string;
   onRetryModels?: () => void;
-  /** Reads account quota and per-model load for the model list, keyed by choice id. */
-  loadModelUsage?: (signal: AbortSignal) => Promise<NativeBackendUsage>;
+  modelUsageTarget?: UsageTarget;
   /** Re-reads the model catalog as the list opens, so membership cannot stay stale all day. */
   refreshCatalog?: (signal: AbortSignal) => Promise<void> | void;
-  /** The agent, provider and session behind [loadModelUsage], so a same-id provider switch drops the old figures. */
-  usageScopeKey?: string;
   model?: string;
   onModelChange?: (id: string) => void;
   /** Every provider the new session may draw models from; absent for an open session, whose provider is fixed. */
@@ -110,6 +112,10 @@ export interface ComposerProps {
   onTranscriptWheel?: (deltaY: number, deltaMode: number) => boolean;
   /** Shown next to a typed slash command that is not in `commands`. */
   unknownCommandHint?: string;
+  /** Only offer raw submission to backends which accept unlisted commands. */
+  allowUnknownCommand?: (name: string) => boolean;
+  /** An explicit request to reveal the composer's settings, even on a narrow screen. */
+  pickerRequest?: { picker: 'model' | 'permissions' };
   modelParams?: ModelParam[];
   onModelParamChange?: (id: string, value: string) => void;
   /** Context-window usage reported by the agent; omit to render no meter. */
@@ -148,15 +154,23 @@ export interface ComposerProps {
   running?: boolean;
   onStop?: () => void;
   stopping?: boolean;
+  stopStatusInDock?: boolean;
+  stopWhileSubmitting?: boolean;
   stopDisabled?: boolean;
   /** Background agents still working while the main turn is idle. */
   backgroundCount?: number;
-  /** Puts a message (e.g. one taken back from the queue) into the draft; a new `nonce` applies it again. */
+  /** Puts a message (e.g. one taken back from the queue) into the draft; applied at most once per object. */
   restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; onPersisted?: () => void; nonce: number };
-  /** Adds a quote taken from the transcript to the draft; a new `nonce` adds it again. */
+  /** Called once `restoreDraft` has been applied to the draft so the host can release it. */
+  onRestoreDraftConsumed?: (draft: NonNullable<ComposerProps['restoreDraft']>) => void;
+  /** Adds a quote taken from the transcript to the draft; applied at most once per object. */
   quote?: { text: string; nonce: number };
+  /** Called once `quote` has been applied to the draft so the host can release it. */
+  onQuoteConsumed?: (quote: NonNullable<ComposerProps['quote']>) => void;
   /** Dock cards rendered directly above the input card (todos, outgoing queue). */
   dock?: ReactNode;
+  /** A new deferred selection dismisses the mobile settings sheet to reveal its feedback. */
+  settingsDismissRevision?: number;
   /** Delivery and other blocking feedback must remain reachable in fullscreen editing. */
   feedback?: ReactNode;
   /** Whether the last dock card is attached to the input card and squares off its top edge. */

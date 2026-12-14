@@ -1,6 +1,9 @@
 package riffet.shared
 
+import kotlinx.serialization.json.JsonPrimitive
+import riffet.contracts.AgentMember
 import riffet.contracts.AppSettings
+import riffet.contracts.DEFAULT_AGENT_MEMBER_ID
 import riffet.contracts.AssistantDelegation
 import riffet.contracts.AssistantDelegations
 import riffet.contracts.AssistantInstructions
@@ -39,14 +42,10 @@ suspend fun RiffetApi.assistantDelegations(): List<AssistantDelegation> =
 suspend fun RiffetApi.endAssistantDelegation(id: String): AssistantDelegation =
     post("/api/assistant/delegations/$id/end").decode()
 
-/** The agent and model the 助理's composer started a conversation with, saved so every device opens on them. */
+/** The agent and model the 助理's composer started a conversation with: the `default` member's target, so every device opens on them. */
 @Throws(Exception::class)
-suspend fun RiffetApi.rememberAssistant(backendId: NativeBackendId, profileId: String?, model: String?): AppSettings =
-    patchAssistant(AssistantSettingsUpdate(
-        backendId = backendId,
-        profileId = AssistantSettingsUpdate.clearable(profileId),
-        model = AssistantSettingsUpdate.clearable(model?.takeIf { it.isNotBlank() }),
-    ))
+suspend fun RiffetApi.rememberAssistant(agentId: String, profileId: String?, model: String?): AgentMember =
+    rememberMemberTarget(DEFAULT_AGENT_MEMBER_ID, agentId, profileId, model)
 
 /** Tells the server the owner's time zone, which the 助理 is told the time in. */
 @Throws(Exception::class)
@@ -69,22 +68,6 @@ suspend fun RiffetApi.addAssistantPack(id: String): List<AssistantPack> = put("/
 @Throws(Exception::class)
 suspend fun RiffetApi.removeAssistantPack(id: String): List<AssistantPack> = delete("/api/assistant/packs/$id").decode<AssistantPacks>().packs
 
-/** 跟进任务 (docs/ASSISTANT.md §7.6). */
-@Throws(Exception::class)
-suspend fun RiffetApi.setAssistantSupervision(on: Boolean): AppSettings = patchAssistant(AssistantSettingsUpdate(supervision = on))
-
-/** 记忆整理. */
-@Throws(Exception::class)
-suspend fun RiffetApi.setAssistantConsolidation(on: Boolean): AppSettings = patchAssistant(AssistantSettingsUpdate(consolidation = on))
-
-/** 开始任务前: `edits` or `all`. */
-@Throws(Exception::class)
-suspend fun RiffetApi.setAssistantDispatch(value: String): AppSettings = patchAssistant(AssistantSettingsUpdate(dispatch = value))
-
-/** 24 小时内最多. */
-@Throws(Exception::class)
-suspend fun RiffetApi.setAssistantDailyRuns(count: Int): AppSettings = patchAssistant(AssistantSettingsUpdate(dailyRuns = count))
-
 private suspend fun RiffetApi.patchAssistant(update: AssistantSettingsUpdate): AppSettings =
     patch("/api/settings", wireBody(AssistantSettingsPatch(update))).decode()
 
@@ -100,6 +83,21 @@ suspend fun RiffetApi.setWorkItemAgent(backendId: NativeBackendId?, profileId: S
         profileId = AssistantSettingsUpdate.clearable(if (backendId == null) null else profileId),
         model = AssistantSettingsUpdate.clearable(if (backendId == null) null else model?.takeIf { it.isNotBlank() }),
     ))
+
+/**
+ * [setWorkItemAgent] for any Agent id, built-in or a plugin's: a null [agentId] clears all three. A plugin's id rides in
+ * `agentId`, which the request folds back into `backendId` (see [AgentWire]).
+ */
+@Throws(Exception::class)
+suspend fun RiffetApi.setWorkItemAgentId(agentId: String?, profileId: String?, model: String?): AppSettings {
+    if (agentId == null) return setWorkItemAgent(null, null, null)
+    AgentIds.builtin(agentId)?.let { return setWorkItemAgent(it, profileId, model) }
+    return patchWorkItems(WorkItemSettingsUpdate(
+        agentId = JsonPrimitive(agentId),
+        profileId = AssistantSettingsUpdate.clearable(profileId),
+        model = AssistantSettingsUpdate.clearable(model?.takeIf { it.isNotBlank() }),
+    ))
+}
 
 private suspend fun RiffetApi.patchWorkItems(update: WorkItemSettingsUpdate): AppSettings =
     patch("/api/settings", wireBody(WorkItemSettingsPatch(update))).decode()

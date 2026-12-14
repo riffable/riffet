@@ -1,8 +1,10 @@
 import type {
   NativeContext, NativeJob, NativeStatus, NativeStreamMessage, NativeWorkbenchEvent, RunMetrics, Session, SessionState,
 } from '@contracts';
-import type { StatsSink } from '@riffet/plugin-api/kit';
+import type { AgentDispatchHold } from '@riffet/plugin-api/experimental/agent';
+import { SurfaceTracker, type StatsSink } from '@riffet/plugin-api/kit';
 import { CursorTranscriptMeter } from './cursor-metrics.js';
+import { CURSOR_SURFACE_PROFILE } from './screen.js';
 import type { ChatMeta } from './chat-store.js';
 import type { Transcript } from './transcript.js';
 
@@ -83,6 +85,8 @@ export class Watch {
   chat: Transcript | undefined;
   context: NativeContext | undefined;
   status: NativeStatus = { phase: 'offline' };
+  /** Admission evidence from the last pane capture, scoped to its chat and terminal lease. */
+  paneDispatch: { terminalId: string; epoch: number; nativeSessionId?: string; hold: AgentDispatchHold; steerEmpty: boolean } | undefined;
   /** Last moment the pane itself accounted for the CLI's work: it showed busy, or a stop settled. */
   paneBusyAt = 0;
   /**
@@ -90,16 +94,28 @@ export class Watch {
    * through later turns, including one whose busy frames fell between captures.
    */
   cliError: { text: string; paneBusyAt: number; chatId?: string; turn?: string } | undefined;
+  clearedFailedDraft?: string;
+  /** Last empty-composer write under a terminal transaction. A new write replaces it; watch disposal releases it. */
+  submittedInput?: { runId: string; terminalId: string; epoch: number; nativeSessionId: string; text: string };
+  failedDraftBlocked?: string;
   /** The same turn's normal prompt and store root must stay idle together before they can settle it. */
   idleTurn: { nativeSessionId: string; terminalId: string; rootId: string; activeTurnId?: string; error?: string; since: number } | undefined;
+  /** When this conversation wrote `/clear` to its CLI; only then may a chat with no store yet be taken as its own. */
+  clearedAt: number | undefined;
   /** Terminal whose CLI has drawn its footer at least once; before that it is still booting. */
   booted: string | undefined;
   booting: { terminalId: string; epoch: number; since: number; login?: boolean } | undefined;
-  /**
-   * Since when the booted pane has shown neither its prompt bar nor a dialog we know, and whether
-   * that pane was logged. A redraw passes through such frames, so only a lasting one is attention.
-   */
-  unrecognized: { since: number; logged: boolean } | undefined;
+  readonly surface = new SurfaceTracker(CURSOR_SURFACE_PROFILE);
+  /** The deadline and diagnostic edge of the current unresolved surface. */
+  surfaceUnknownSince: number | undefined;
+  surfaceDriftReported = false;
+  /** Event-driven surface watch unsubscribe handle and the terminal it is bound to. */
+  surfaceUnwatch?: () => void;
+  surfaceTerminalId?: string;
+  /** A surface change arrived while a tick was already running, so schedule a throttled follow-up tick. */
+  surfaceDirty = false;
+  /** True while `timer` holds an early surface-triggered wake instead of the full poll interval. */
+  surfaceWakeScheduled = false;
   /** Whether the followed chat store decoded. */
   transcript: 'ok' | 'unavailable' | 'unparsed' | undefined;
   readonly subagents = new Map<string, SubagentWatch>();
@@ -167,9 +183,19 @@ export class Watch {
     }
   }
 
+  detachSurfaceWatch(): void {
+    const unwatch = this.surfaceUnwatch;
+    this.surfaceUnwatch = undefined;
+    this.surfaceTerminalId = undefined;
+    this.surfaceDirty = false;
+    this.surfaceWakeScheduled = false;
+    try { unwatch?.(); } catch { /* best-effort unsubscribe */ }
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.detachSurfaceWatch();
     if (this.timer) clearTimeout(this.timer);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.chat?.close();

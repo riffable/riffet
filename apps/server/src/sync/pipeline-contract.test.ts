@@ -7,9 +7,8 @@ import type { NativeWorkbenchEvent } from '../../../../packages/contracts/src/in
 import { ClaudeTranscriptSource } from '../backends/claude/transcript-source.js';
 import { CodexTranscriptSource, type CodexThreadReader, type CodexTurnsRequest } from '../backends/codex/transcript-source.js';
 import type { RpcTurn } from '../backends/codex/types.js';
-import { DroidTranscriptSource } from '../backends/droid/transcript.js';
 import { PiTranscriptSource } from '../backends/pi/transcript.js';
-import { PluginLaneSource } from '../backends/plugin-backend.js';
+import { PluginLaneSource } from '../backends/plugin-transcript.js';
 import { runReadPipelineContract, type ReadPipelineFixture } from './pipeline-contract.js';
 
 const ts = (offsetSec: number) => new Date(Date.UTC(2026, 9, 24, 10, 0, 0) + offsetSec * 1000).toISOString();
@@ -42,43 +41,6 @@ const claudeFixture: ReadPipelineFixture = {
             { type: 'assistant', uuid: 'a-2', message: { id: 'm-2', role: 'assistant', content: [{ type: 'text', text: 'done on turn two' }], stop_reason: 'end_turn' } },
             { type: 'system', subtype: 'turn_duration', uuid: 'd-2', durationMs: 500 },
           );
-        },
-      },
-      cleanup() { rmSync(dir, { recursive: true, force: true }); },
-    };
-  },
-};
-
-const droidFixture: ReadPipelineFixture = {
-  name: 'droid',
-  prepare() {
-    const dir = mkdtempSync(join(tmpdir(), 'riffet-pipe-droid-'));
-    const file = join(dir, 'droid-1.jsonl');
-    let seq = 0;
-    let leaf: string | undefined;
-    writeFileSync(file, `${JSON.stringify({ type: 'session_start', id: 'droid-1', title: 'Pipeline', cwd: '/repo' })}\n`);
-    const msg = (id: string, role: string, content: unknown[]) => {
-      const parentId = leaf;
-      leaf = id;
-      appendFileSync(file, `${JSON.stringify({ type: 'message', id, ...(parentId ? { parentId } : {}), seq: seq++, timestamp: ts(seq), message: { role, content } })}\n`);
-    };
-    const outcome = (turnId: string, reason = 'completed') => {
-      appendFileSync(file, `${JSON.stringify({ type: 'agent_turn_outcome', turnId, reason })}\n`);
-    };
-    return {
-      sessionId: 'pipe-droid',
-      source: () => new DroidTranscriptSource({ sessionId: 'pipe-droid', nativeSessionId: () => 'droid-1', locate: async () => file }),
-      stopLifecycle: {
-        async startMidTurn(ctx) {
-          msg('u1', 'user', [{ type: 'text', text: 'run droid task' }]);
-          msg('a1', 'assistant', [{ type: 'text', text: 'droid working step' }]);
-          await ctx.pull();
-          return { turnId: 'u1', mustPreserveText: 'droid working step', stopAt: ts(++seq) };
-        },
-        appendNextTurn() {
-          msg('u2', 'user', [{ type: 'text', text: 'next droid turn' }]);
-          msg('a2', 'assistant', [{ type: 'text', text: 'droid turn two answer' }]);
-          outcome('u2', 'completed');
         },
       },
       cleanup() { rmSync(dir, { recursive: true, force: true }); },
@@ -282,7 +244,7 @@ const pluginDelayedFlushFixture = (mode: 'interrupted' | 'failed'): ReadPipeline
 });
 
 describe('session read-pipeline contract (P1–P6)', () => {
-  for (const fixture of [claudeFixture, droidFixture, codexFixture, piFixture, pluginDelayedFlushFixture('interrupted'), pluginDelayedFlushFixture('failed')]) {
+  for (const fixture of [claudeFixture, codexFixture, piFixture, pluginDelayedFlushFixture('interrupted'), pluginDelayedFlushFixture('failed')]) {
     it(`${fixture.name} holds P1–P6 across Journal, TranscriptIngest, JournalFeed, and TimelineService`, async () => {
       await runReadPipelineContract(fixture);
     });

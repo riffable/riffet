@@ -23,7 +23,7 @@ struct AssistantEntries: View {
                         ForEach(shown, id: \.0.id) { pack, entry in
                             Button(pack.title) { pick(entry) }
                                 .buttonStyle(SolidButtonStyle(kind: .secondary))
-                                .help(pack.description_ ?? "")
+                                .tip(pack.description_ ?? "")
                         }
                     }
                 }

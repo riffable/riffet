@@ -142,6 +142,10 @@ describe('native choice dialog parser', () => {
       '3. No, and ask again next time',
       '4. Yes, but ask again next time',
     ]);
+    // Blocking future reads and asking next time must remain distinct, even in compact clients.
+    expect(parsed?.interaction.actions.map(action => action.shortLabel ?? action.label))
+      .toEqual(parsed?.interaction.options.map(option => option.label));
+    expect(parsed?.interaction.actions.some(action => action.tone)).toBe(false);
     expect(parsed?.focus).toBe(0);
     expect(parsed?.interaction.message).toContain('Read(/tmp/tw-shot/beliefs_crop.png)');
   });
@@ -368,6 +372,26 @@ describe('hint-closed startup dialogs', () => {
       "3. Continue without trusting (hooks won't run)",
     ]);
     expect(parsed?.interaction.message).toContain('14 hooks are new or changed.');
+  });
+
+  it('lifts the Codex Folder access startup prompt when workspace trust is disabled', () => {
+    const parsed = parse([
+      '  Folder access',
+      '  /tmp/new-project',
+      '',
+      '  Trust this folder? Codex can read, edit, and run files here.',
+      '',
+      '› 1. Trust and continue',
+      '  2. Back to Agent Command Center',
+      '',
+      '  enter continue · esc back',
+    ]);
+    expect(parsed?.interaction).toMatchObject({ kind: 'confirmation', title: 'Folder access' });
+    expect(parsed?.interaction.options.map(option => option.label)).toEqual([
+      '1. Trust and continue',
+      '2. Back to Agent Command Center',
+    ]);
+    expect(parsed?.focus).toBe(0);
   });
 
   it('lifts the TRAE CLI hook review, whose focus glyph and footer differ from Codex', () => {

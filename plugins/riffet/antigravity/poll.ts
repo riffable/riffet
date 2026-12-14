@@ -1,7 +1,8 @@
-import { runProcess } from '@riffet/plugin-api/kit';
+import { SERVER_BUDGET, type NativeStatus } from '@contracts';
+import { launchRejectedAuto } from './bridge.js';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { agyToolPermission } from './config.js';
-import { emptyComposer, onboardingScreen } from './composer.js';
+import { editableComposer, onboardingScreen, readyComposer } from './composer.js';
 import { queueConfiguration } from './config-queue.js';
 import { launchProfile, nativeModels } from './models.js';
 import { AGY_ID, agyRecord, applyAgyUpdate, type AgyRecord } from './protocol.js';
@@ -16,6 +17,7 @@ import {
   cascadeIdle,
   changed,
   detach,
+  expectedLaunch,
   foregroundIdle,
   idle,
   latestTurn,
@@ -28,32 +30,124 @@ import {
 import { mapLiveSnapshot } from './transcript.js';
 
 type Session = NonNullable<ReturnType<AgentHost['view']['session']>>;
+type Surface = Awaited<ReturnType<Runtime['surface']['read']>>;
 
-async function connect(runtime: Runtime, pid: number): Promise<AgyRpc> {
-  const result = await runProcess('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], {
-    cwd: runtime.context.project.cwd,
-    timeoutMs: 3000,
-    maxOutputBytes: 16384,
-  });
-  const ports = [...new Set([...result.stdout.matchAll(/^n(?:127\.0\.0\.1|\[::1\]):(\d+)$/gm)].map(match => Number(match[1])))];
+const TERMINAL_ACTION = { reason: 'terminal', target: 'terminal' } as const;
+
+function resetTerminalSurface(runtime: Runtime): void {
+  runtime.terminalBlocked = false;
+  runtime.surfaceEscalationSince = undefined;
+  runtime.surface.reset();
+}
+
+/** Only a continuing unknown reading can produce a structural drift report. */
+function terminalWait(runtime: Runtime, { frame, reading }: Surface): Pick<NativeStatus, 'phase' | 'requiredAction'> {
+  const knownBlocker = reading.keyboard === 'dialog' || (editableComposer(reading) && reading.draft === 'foreignDraft');
+  const ready = readyComposer(reading);
+  if (ready) runtime.terminalBlocked = false;
+  else if (knownBlocker || reading.escalationReady) runtime.terminalBlocked = true;
+
+  if (knownBlocker) runtime.surface.reset();
+  if (!reading.escalationReady || knownBlocker) runtime.surfaceEscalationSince = undefined;
+  else if (frame && runtime.surfaceEscalationSince !== reading.unknownSince) {
+    runtime.surfaceEscalationSince = reading.unknownSince;
+    runtime.host.reportSurfaceDrift?.(frame, reading);
+  }
+
+  if (runtime.terminalBlocked) return { phase: 'attention', requiredAction: TERMINAL_ACTION };
+  if (!frame && runtime.status.phase === 'idle') return { phase: 'idle' };
+  return { phase: ready ? 'idle' : 'starting' };
+}
+
+function awaitingSetup(hub: Hub, runtime: Runtime, { frame, reading }: Surface): boolean {
+  const waiting = runtime.status.requiredAction?.reason === 'setup';
+  if (!readyComposer(reading) && (waiting || onboardingScreen(frame?.grid.plainText()))) {
+    // A blank redraw or another wizard page does not change what the queue is waiting for.
+    resetTerminalSurface(runtime);
+    if (!waiting) {
+      runtime.status = { phase: 'attention', requiredAction: { reason: 'setup', target: 'terminal' } };
+      changed(hub, runtime);
+    }
+    return true;
+  }
+  if (waiting) {
+    runtime.status = { phase: 'starting', connection: { state: 'reconnecting' } };
+    changed(hub, runtime);
+  }
+  return false;
+}
+
+async function connect(runtime: Runtime): Promise<AgyRpc> {
+  const launch = runtime.launch;
+  const listener = await runtime.host.terminals.loopbackPorts?.(launch.terminalId, expectedLaunch(launch));
+  if (!listener) {
+    // Only a complete ownership check can count a miss. An inaccessible
+    // listener alone is a transient connection failure.
+    await owned(runtime);
+    throw new Error('Antigravity local protocol is unavailable');
+  }
+  const { pid, ports } = listener;
   for (const port of ports) {
-    const rpc = new AgyRpc({ port, token: runtime.launch.token });
+    if (runtime.stopped || runtime.cancelling || runtime.launch !== launch) break;
+    const rpc = new AgyRpc({ port, token: launch.token });
     try {
       await rpc.call('Heartbeat', {}, AbortSignal.timeout(1000));
-      await owned(runtime);
-      return rpc;
     } catch {
-      /* only the authenticated HTTP listener of this verified process is accepted */
+      rpc.close();
+      continue;
     }
+    try {
+      if (await owned(runtime) === pid && !runtime.stopped && !runtime.cancelling && runtime.launch === launch) return rpc;
+    } catch (error) {
+      rpc.close();
+      throw error;
+    }
+    rpc.close();
+    break;
   }
   throw new Error('Antigravity local protocol is unavailable');
 }
 
 const ACTIVE_POLL_MS = 750;
 const IDLE_POLL_MS = 3000;
+const SURFACE_WAKE_MS = 25;
+
+function wakeFromSurface(hub: Hub, runtime: Runtime): void {
+  if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling) return;
+  if (runtime.tick) {
+    runtime.surfaceWakePending = true;
+    return;
+  }
+  if (runtime.surfaceWake) return;
+  runtime.surfaceWake = setTimeout(() => {
+    runtime.surfaceWake = undefined;
+    if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling) return;
+    if (runtime.tick) {
+      runtime.surfaceWakePending = true;
+      return;
+    }
+    clearTimeout(runtime.timer);
+    runtime.timer = undefined;
+    void refresh(hub, runtime).finally(() => schedule(hub, runtime));
+  }, SURFACE_WAKE_MS);
+  runtime.surfaceWake.unref?.();
+}
+
+function ensureSurfaceWatch(hub: Hub, runtime: Runtime): void {
+  if (runtime.surfaceUnwatch || !runtime.host.terminals.watchSurface) return;
+  try {
+    runtime.surfaceUnwatch = runtime.surface.watch(
+      () => wakeFromSurface(hub, runtime),
+      { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true },
+    );
+  } catch {
+    // Terminal unavailable or rejected watch; periodic timer remains active.
+  }
+}
 
 export function schedule(hub: Hub, runtime: Runtime): void {
   if (runtime.stopped || hub.closed || runtime.failure) return;
+  ensureSurfaceWatch(hub, runtime);
   // One loop per runtime: a recovery that reschedules while a tick is still finishing replaces it.
   clearTimeout(runtime.timer);
   const quiet =
@@ -61,6 +155,7 @@ export function schedule(hub: Hub, runtime: Runtime): void {
     !(runtime.status.activity?.background) &&
     runtime.status.connection?.state === 'connected' &&
     Boolean(runtime.stream && !runtime.stream.signal.aborted) &&
+    !runtime.appearancePending &&
     !runtime.host.view.session(runtime.context.session.id)?.configPending;
   runtime.timer = setTimeout(() => {
     void refresh(hub, runtime).finally(() => schedule(hub, runtime));
@@ -68,22 +163,50 @@ export function schedule(hub: Hub, runtime: Runtime): void {
   runtime.timer.unref();
 }
 
+/** Surfaces a non-empty or modal-occupied idle terminal so the dispatcher holds the queue instead of retrying every 1.5 s. */
+export function blockOnTerminal(hub: Hub, runtime: Runtime): void {
+  runtime.terminalBlocked = true;
+  runtime.status = {
+    ...runtime.status,
+    phase: 'attention',
+    requiredAction: TERMINAL_ACTION,
+  };
+  changed(hub, runtime);
+  schedule(hub, runtime);
+}
+
 /** The poll failed: record why the pane is unreachable, and end the turns of a terminal that has exited. */
-async function pollFailed(hub: Hub, runtime: Runtime): Promise<void> {
-  if (runtime.stopped) return;
+async function pollFailed(hub: Hub, runtime: Runtime, surface?: Surface): Promise<void> {
+  if (runtime.stopped || hub.closed || runtime.cancelling) return;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
+  (runtime.rpc as { close?: () => void } | undefined)?.close?.();
   runtime.rpc = undefined;
   runtime.stream?.abort();
   const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+  if (runtime.stopped || hub.closed || runtime.cancelling) return;
   const exited = terminal?.state === 'exited';
   if (exited) await endOpenTurns(runtime);
   if (!exited && (runtime.ownershipMisses ?? 0) >= OWNERSHIP_MISSES) runtime.failure = OWNERSHIP_FAILED;
+  if (runtime.failure) {
+    runtime.surfaceWakePending = false;
+    clearTimeout(runtime.surfaceWake);
+    runtime.surfaceWake = undefined;
+    runtime.surfaceUnwatch?.();
+    runtime.surfaceUnwatch = undefined;
+  }
   if (!exited && !runtime.failure && runtime.status.requiredAction?.reason === 'setup') return;
+  if (exited || runtime.failure) resetTerminalSurface(runtime);
+  const { requiredAction: previousAction, ...previousStatus } = runtime.status;
+  const currentSurface = surface && (!surface.frame || surface.frame.epoch === terminal?.epoch) ? surface : undefined;
+  const requiredAction = !exited && !runtime.failure
+    ? (currentSurface ? terminalWait(runtime, currentSurface).requiredAction : previousAction)
+    : undefined;
   runtime.status = runtime.failure
     ? { phase: 'offline', notice: runtime.failure, noticeLevel: 'error', connection: { state: 'failed', message: runtime.failure } }
     : {
-        ...(exited ? {} : runtime.status),
-        phase: exited ? 'offline' : 'starting',
+        ...(exited ? {} : previousStatus),
+        phase: exited ? 'offline' : requiredAction?.reason === 'terminal' ? 'attention' : 'starting',
+        ...(requiredAction ? { requiredAction } : {}),
         connection: { state: exited ? 'disconnected' : 'reconnecting', message: 'Antigravity connection is unavailable' },
       };
   changed(hub, runtime);
@@ -113,6 +236,10 @@ export function refresh(hub: Hub, runtime: Runtime): Promise<void> {
     .catch(() => pollFailed(hub, runtime))
     .finally(() => {
       if (runtime.tick === tick) runtime.tick = undefined;
+      if (runtime.surfaceWakePending && !runtime.stopped && !hub.closed && !runtime.failure && !runtime.cancelling) {
+        runtime.surfaceWakePending = false;
+        wakeFromSurface(hub, runtime);
+      }
     });
   runtime.tick = tick;
   return tick;
@@ -181,7 +308,7 @@ const STREAM_RETRY_MS = 5000;
 /** The stream has no keepalive. A run with no frame for this long gets one fresh read; a long tool call may just be quiet. */
 const STREAM_SILENT_MS = 30_000;
 
-function derivePhase(runtime: Runtime, status: AgyRecord) {
+function derivePhase(runtime: Runtime, status: AgyRecord): NativeStatus['phase'] {
   if (waiting(runtime.snapshot) || status.tool_confirmation_pending) return 'attention';
   if (foregroundIdle(runtime, status)) return 'idle';
   if (status.agent_state === 'working' || runtime.snapshot?.status === 'CASCADE_RUN_STATUS_RUNNING') return 'busy';
@@ -221,6 +348,27 @@ function deriveActivity(runtime: Runtime, status: AgyRecord, sessionId: string) 
   return compacting || background > 0 ? { compacting, background } : undefined;
 }
 
+function observedMode(status: AgyRecord): string | undefined {
+  if (status.cycle_mode === '') return 'agent';
+  return ['plan', 'accept-edits', 'auto', 'agent'].includes(status.cycle_mode) ? status.cycle_mode : undefined;
+}
+
+async function modeFallback(runtime: Runtime, status: AgyRecord, session: Session): Promise<NativeStatus['modeFallback']> {
+  if (runtime.launch.config?.mode !== 'auto' || ['initializing', 'authenticating'].includes(status.agent_state)) return;
+  const observed = status.cycle_mode;
+  const switchedInTerminal = typeof observed === 'string' && observed !== '' && observed !== 'agent';
+  if (switchedInTerminal || (!session.configPending && session.mode && !['auto', 'agent'].includes(session.mode))) {
+    runtime.autoModeRejected = false;
+    return;
+  }
+  if (runtime.autoModeRejected === undefined) {
+    const rejected = await launchRejectedAuto(runtime.launch);
+    // The first bridge callback may win the race with agy's startup log. Stop probing after startup.
+    if (rejected || Date.now() - runtime.launch.startedAt >= SERVER_BUDGET.agentStartupNoticeMs) runtime.autoModeRejected = rejected;
+  }
+  if (runtime.autoModeRejected) return { requestedMode: 'auto', actualMode: 'agent' };
+}
+
 /**
  * Mirror the model, mode and permission the terminal reports back into the session. agy running the model its launch
  * asked for keeps that launch's selection (its effort, a gateway id); another one - a pick in agy's `/model`, or the
@@ -240,12 +388,8 @@ async function adoptObservedConfig(runtime: Runtime, session: Session, status: A
   if (label && requested && !asked && session.model === selected)
     runtime.modelFallback = `Antigravity could not use ${requested.id}; running ${label} instead.`;
   const model = !label ? undefined : asked ? selected : runtime.models?.find(item => item.name === label)?.value;
-  const mode =
-    typeof status.cycle_mode === 'string' && status.cycle_mode === ''
-      ? 'agent'
-      : typeof status.cycle_mode === 'string' && ['plan', 'accept-edits', 'auto', 'agent'].includes(status.cycle_mode)
-        ? status.cycle_mode
-        : runtime.launch.config?.mode ?? session.mode;
+  // A confirmed fallback describes this process only. Keep the saved choice for the next launch.
+  const mode = runtime.status.modeFallback?.actualMode ?? observedMode(status) ?? session.mode ?? runtime.launch.config?.mode;
   const rawApproval = status.tool_permission ?? status.toolPermission ?? status.approval;
   let observedApproval: string | undefined;
   if (typeof rawApproval === 'string' && rawApproval) {
@@ -256,42 +400,80 @@ async function adoptObservedConfig(runtime: Runtime, session: Session, status: A
     }
   }
   const approval = session.approval === 'dontAsk' ? 'dontAsk' : (observedApproval ?? runtime.launch.config?.approval);
-  const patch = { ...(model ? { model } : {}), mode, ...(approval ? { approval } : {}) };
-  runtime.status = { ...runtime.status, ...patch };
+  const observed = { ...(model ? { model } : {}), mode, ...(approval ? { approval } : {}) };
+  runtime.status = { ...runtime.status, ...observed };
+  // A default-mode callback can precede the startup diagnostic. Keep Auto until that check settles.
+  const keepAuto = runtime.launch.config?.mode === 'auto' && mode === 'agent' && runtime.autoModeRejected !== false;
+  const patch = keepAuto ? { ...observed, mode: session.mode } : observed;
   if (Object.entries(patch).some(([key, value]) => session[key as keyof typeof session] !== value)) {
     await runtime.host.updateSession(session.id, patch);
   }
 }
 
+const VERIFY_ACTIVE_MS = 5_000;
+const VERIFY_IDLE_MS = 30_000;
+
+function isCliBusy(error: unknown): boolean {
+  return (error as { code?: unknown } | undefined)?.code === 'CLI_BUSY';
+}
+
 export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
-  if (runtime.stopped || runtime.cancelling) return;
+  if (runtime.stopped || runtime.cancelling || runtime.failure || hub.closed) return;
   const waitingForSetup = runtime.status.requiredAction?.reason === 'setup';
-  const pid = !runtime.rpc || !runtime.verifiedAt || Date.now() - runtime.verifiedAt > 5000 ? await owned(runtime) : undefined;
-  if (!runtime.rpc || runtime.status.phase === 'starting' || waitingForSetup) {
-    const screen = await runtime.host.terminals.screen(runtime.launch.terminalId).catch(() => undefined);
-    if (runtime.stopped || hub.closed || runtime.cancelling) return;
-    if (!emptyComposer(screen) && (waitingForSetup || onboardingScreen(screen))) {
-      // A blank redraw or another wizard page does not change what the queue is waiting for.
-      if (!waitingForSetup) {
-        runtime.status = { phase: 'attention', requiredAction: { reason: 'setup', target: 'terminal' } };
-        changed(hub, runtime);
-      }
-      return;
-    }
-    if (waitingForSetup) {
-      runtime.status = { phase: 'starting', connection: { state: 'reconnecting' } };
-      changed(hub, runtime);
+  const verifyInterval = runtime.status.phase === 'idle' && !runtime.status.activity?.background ? VERIFY_IDLE_MS : VERIFY_ACTIVE_MS;
+  if (runtime.rpc && (!runtime.verifiedAt || Date.now() - runtime.verifiedAt > verifyInterval)) {
+    try {
+      await owned(runtime);
+    } catch (error) {
+      if (!isCliBusy(error)) throw error;
+      const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+      if (runtime.stopped || hub.closed || runtime.cancelling) return;
+      if (!terminal || terminal.state === 'exited') throw error;
+      // An incomplete OS process lookup on a live terminal is transient: keep the healthy RPC/stream
+      // intact instead of tearing down and flipping an idle session to `starting`, and leave
+      // `verifiedAt` stale so a later tick re-verifies ownership.
     }
   }
-  if (!runtime.rpc) runtime.rpc = await connect(runtime, pid ?? await owned(runtime));
+  let surface: Surface | undefined;
+  if (!runtime.rpc || runtime.status.phase === 'starting' || waitingForSetup) {
+    surface = await runtime.surface.read({ observe: true });
+    if (runtime.stopped || hub.closed || runtime.cancelling) return;
+    if (awaitingSetup(hub, runtime, surface)) return;
+  }
+  if (!runtime.rpc) {
+    try {
+      runtime.rpc = await connect(runtime);
+    } catch {
+      await pollFailed(hub, runtime, surface);
+      return;
+    }
+  }
   const status = await nativeStatus(runtime);
   if (runtime.stopped || hub.closed || runtime.cancelling) return;
   if (!status) {
+    if (runtime.failure || runtime.conflict) return;
     const interaction = await runtime.host.dialogs.current?.(runtime.context.session.id).catch(() => null);
+    if (runtime.stopped || hub.closed || runtime.cancelling) return;
     if (interaction) {
+      resetTerminalSurface(runtime);
       runtime.status = { phase: 'attention', interaction, connection: { state: 'connected' } };
-      changed(hub, runtime);
+    } else {
+      const current = surface ?? await runtime.surface.read({ observe: true });
+      if (runtime.stopped || hub.closed || runtime.cancelling) return;
+      if (awaitingSetup(hub, runtime, current)) return;
+      const { requiredAction } = terminalWait(runtime, current);
+      const previous = runtime.status;
+      if (requiredAction || previous.requiredAction?.reason === 'terminal' || previous.phase === 'starting' || previous.phase === 'idle') {
+        runtime.status = {
+          ...previous,
+          phase: requiredAction ? 'attention' : 'starting',
+          requiredAction,
+          interaction: undefined,
+          connection: { state: 'connected' },
+        };
+      }
     }
+    changed(hub, runtime);
     return;
   }
   // Once per launch: a failed list is not cached by `nativeModels`, and this runs on every tick.
@@ -334,7 +516,16 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   if (!interaction && (status.tool_confirmation_pending || waiting(runtime.snapshot) || !runtime.snapshot)) {
     interaction = (await runtime.host.dialogs.current?.(session.id).catch(() => null)) ?? undefined;
   }
-  const phase = derivePhase(runtime, status);
+  let phase: NativeStatus['phase'] = derivePhase(runtime, status);
+  let requiredAction: NativeStatus['requiredAction'];
+  if (phase === 'idle') {
+    const current = surface ?? await runtime.surface.read({ observe: true });
+    if (runtime.stopped || hub.closed || runtime.cancelling) return;
+    if (awaitingSetup(hub, runtime, current)) return;
+    ({ phase, requiredAction } = terminalWait(runtime, current));
+  } else {
+    resetTerminalSurface(runtime);
+  }
   const latest = latestTurn(runtime.snapshot, session.id);
   const turn = latest?.status || cascadeIdle(runtime.snapshot) ? undefined : latest;
   const owner = turn && id ? runtime.host.view.runsOfTurn?.(session.id, id, turn.id).find(run => run.intent !== 'steer') : undefined;
@@ -345,8 +536,12 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   if (turn && id && (phase === 'attention' || phase === 'busy')) {
     runtime.lastActiveTurn = { nativeSessionId: id, turnId: turn.id };
   }
+  const fallback = await modeFallback(runtime, status, session);
+  if (runtime.stopped || hub.closed || runtime.cancelling) return;
   runtime.status = {
     phase,
+    ...(fallback ? { modeFallback: fallback } : {}),
+    ...(requiredAction ? { requiredAction } : {}),
     ...(turn && id ? { activeTurnId: turn.id, activeTurn: {
       nativeSessionId: id, turnId: turn.id, ...(owner ? { ownerRunId: owner.id } : {}),
     } } : {}),
@@ -355,16 +550,13 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
     ...(interaction ? { interaction } : {}),
     ...(activity ? { activity } : {}),
     // A model agy would not start with is said for as long as this launch runs: the first message usually rides on it.
-    // Answering agy's trust gate changes what runs in this directory without review, so it is never silent either;
-    // said once, on the launch that recorded it, until the conversation's first input.
-    ...(runtime.modelFallback
-      ? { notice: runtime.modelFallback, noticeLevel: 'warning' as const }
-      : runtime.launch.trustAdded && !runtime.snapshot?.steps.some(step => step.userInput)
-        ? { notice: `Trusted ${runtime.context.project.cwd} for this Antigravity conversation.`, noticeLevel: 'info' as const }
-        : {}),
+    ...(runtime.modelFallback ? { notice: runtime.modelFallback, noticeLevel: 'warning' as const } : {}),
   };
   if (runtime.snapshot) syncSteering(runtime, await receipts(runtime));
-  if (idle(runtime, status) && session.configPending) await settleConfiguration(hub, runtime, session);
+  if (idle(runtime, status)) {
+    if (session.configPending) await settleConfiguration(hub, runtime, session);
+    else if (runtime.appearancePending) queueConfiguration(hub, runtime);
+  }
   if (!runtime.host.view.session(session.id)?.configPending) await adoptObservedConfig(runtime, session, status);
   const meter = status.context_window;
   if (Number.isFinite(meter?.context_window_size) && meter.context_window_size > 0) {

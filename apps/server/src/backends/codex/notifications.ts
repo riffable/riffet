@@ -31,7 +31,7 @@ type Params = Record<string, unknown>;
 
 /** A native command waiting for the turn it starts; the notifications tell it which turns began (`dispatch.ts`). */
 export interface NotifiedCommand {
-  readonly type: 'compact' | 'review';
+  readonly receiptItem?: string;
   readonly previousTurns: ReadonlySet<string>;
   readonly startedTurns: Set<string>;
   readonly userTurns: Set<string>;
@@ -176,7 +176,7 @@ export class CodexNotifications {
     ctx.rootTurnStarted(id);
     const command = ctx.nativeCommand();
     if (id) {
-      if (command?.type === 'compact' && !command.previousTurns.has(id)) {
+      if (command?.receiptItem && !command.previousTurns.has(id)) {
         command.startedTurns.add(id);
         if (asArray<RpcItem>(turn?.items).some(item => item.type === 'userMessage')) command.userTurns.add(id);
       }
@@ -248,10 +248,10 @@ export class CodexNotifications {
     ctx.observation?.release(ctx.threadId());
     ctx.thread.clearStandingWrites();
     const command = ctx.nativeCommand();
-    if (turnId && command?.type === 'compact') {
+    if (turnId && command?.receiptItem) {
       const items = asArray<RpcItem>(turn?.items);
       if (items.some(item => item.type === 'userMessage')) command.userTurns.add(turnId);
-      if (items.some(item => item.type === 'contextCompaction')) ctx.confirmNativeCommand(turnId);
+      if (items.some(item => item.type === command.receiptItem)) ctx.confirmNativeCommand(turnId);
     }
     if (turn && turnId) {
       for (const item of asArray<RpcItem>(turn.items)) {
@@ -387,16 +387,16 @@ export class CodexNotifications {
     const completed = method === 'item/completed';
     const progressItem = itemId && ctx.turns.noteProgressItem(turnId, itemId, completed);
     const command = ctx.nativeCommand();
-    if (item.type === 'userMessage' && command?.type === 'compact') command.userTurns.add(turnId);
-    if (item.type === 'fileChange' && typeof item.id === 'string' && ctx.thread.isStanding()) {
+    if (item.type === 'userMessage' && command?.receiptItem) command.userTurns.add(turnId);
+    if (item.type === 'fileChange' && typeof item.id === 'string' && ctx.thread.standingLaunch()) {
       ctx.thread.noteStandingWrites(item.id, method === 'item/started'
         ? asArray<Record<string, unknown>>(item.changes).flatMap(change => [str(change.path), str(asRecord(change.kind)?.move_path)]).filter((path): path is string => Boolean(path))
         : undefined);
     }
+    if (command?.receiptItem && item.type === command.receiptItem) ctx.confirmNativeCommand(turnId);
     if (item.type === 'contextCompaction') {
       if (progressItem) this.turnActivity(turnId);
-      if (command?.type === 'compact') ctx.confirmNativeCommand(turnId);
-      if (ctx.thread.isStanding() && method === 'item/started') {
+      if (ctx.thread.standingLaunch() && method === 'item/started') {
         try { ctx.host.standing?.compacting?.(ctx.sessionId); } catch { /* a standing host's trouble is not the turn's */ }
       }
       if (method === 'item/started') ctx.activities.compactionStarted(item, turnId, Number(params.startedAtMs));

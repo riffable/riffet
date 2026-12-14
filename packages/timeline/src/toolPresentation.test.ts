@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compactDisplayPath, compactSearchQuery, describeJobRow, describeToolRow } from './toolPresentation.js';
+import { stripRoot } from './toolTitle.js';
 
 const ROOT = '/Users/dev/workspace/riffet';
 
@@ -292,5 +293,31 @@ describe('describeToolRow', () => {
       title: 'Phase 1 · Design',
     }, 'Tool', ROOT);
     expect(planWithDot).toMatchObject({ icon: 'plan', verb: 'Plan', primary: 'Phase 1 · Design' });
+  });
+});
+
+describe('stripRoot', () => {
+  const memberRoot = '/home/alice/.local/share/riffet/team/d7581bcf-034b-45f2-bcbf-e0da28f6abf3';
+
+  it('strips project roots only at path token boundaries without corrupting symlink-prefixed or sibling paths', () => {
+    expect(stripRoot(`${memberRoot}/files/bench/cases.json`, memberRoot)).toBe('files/bench/cases.json');
+    expect(stripRoot(memberRoot, memberRoot)).toBe('.');
+    expect(stripRoot(`${memberRoot}/`, memberRoot)).toBe('.');
+    expect(stripRoot(`cd ${memberRoot}/ && ls`, memberRoot)).toBe('cd . && ls');
+    expect(stripRoot(`rg foo '${memberRoot}/src/[id]/page.tsx'`, memberRoot)).toBe("rg foo 'src/[id]/page.tsx'");
+    expect(stripRoot(`--cwd=${memberRoot}`, memberRoot)).toBe('--cwd=.');
+
+    // Canonical path with a symlink target prefix (e.g. /home/alice -> /data00/home/alice) must stay intact.
+    const canonicalPath = `/data00${memberRoot}/files/bench/cases.json`;
+    expect(stripRoot(canonicalPath, memberRoot)).toBe(canonicalPath);
+
+    // Sibling directories sharing the root prefix and file:// URIs must stay intact.
+    expect(stripRoot(`${memberRoot}-other/files/cases.json`, memberRoot)).toBe(`${memberRoot}-other/files/cases.json`);
+    expect(stripRoot(`file://${memberRoot}/files/cases.json`, memberRoot)).toBe(`file://${memberRoot}/files/cases.json`);
+
+    // macOS /private aliases still strip cleanly.
+    expect(stripRoot('/private/var/folders/x/a.ts', '/var/folders/x')).toBe('a.ts');
+    expect(stripRoot('/var/folders/x/a.ts', '/private/var/folders/x')).toBe('a.ts');
+    expect(stripRoot('/a/b', '/')).toBe('/a/b');
   });
 });

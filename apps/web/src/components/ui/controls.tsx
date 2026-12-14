@@ -1,12 +1,12 @@
 import * as React from 'react';
 import { Switch as SwitchPrimitive } from 'radix-ui';
-import { IconChevronDown, IconLoaderCircle } from '@/components/icons';
+import { IconChevronDown, IconLoaderCircle, IconX } from '@/components/icons';
 import { playLoop } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './dropdown-menu';
 import { Tip } from './tooltip';
 
-export const fieldClass = 'w-full min-w-0 rounded-md border border-line-strong bg-elevated px-2.5 text-sm text-fg outline-none transition-[border-color,box-shadow] placeholder:text-fg-4 hover:border-fg-4/60 focus:border-accent focus:ring-3 focus:ring-accent/15 disabled:opacity-50';
+export const fieldClass = 'w-full min-w-0 rounded-control border border-line-strong bg-elevated px-2.5 text-sm text-fg outline-none transition-[border-color,box-shadow] placeholder:text-fg-4 hover:border-fg-4/60 focus:border-accent focus:ring-3 focus:ring-accent/15 disabled:opacity-50';
 
 export function Input({ className, ...props }: React.ComponentProps<'input'>) {
   return <input className={cn(fieldClass, 'h-8 no-hover:min-h-11', className)} {...props} />;
@@ -42,8 +42,8 @@ export function Select<T extends string>({ id, name, label, value, options, onCh
       id={id} aria-label={label} aria-describedby={valueId} disabled={disabled}
       className={cn(
         appearance === 'heading'
-          ? '-mx-2 inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-md px-2 text-left text-base font-medium text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover max-md:h-11 [&_svg:not([class*=size-])]:size-4'
-          : cn(fieldClass, 'flex h-8 items-center gap-2 text-left max-md:h-11 max-md:rounded-xl max-md:px-3 max-md:text-base data-[state=open]:border-accent data-[state=open]:ring-3 data-[state=open]:ring-accent/15'),
+          ? '-mx-2 inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-control px-2 text-left text-base font-medium text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover max-md:h-11 [&_svg:not([class*=size-])]:size-4'
+          : cn(fieldClass, 'flex h-8 items-center gap-2 text-left max-md:h-11 max-md:px-3 max-md:text-base data-[state=open]:border-accent data-[state=open]:ring-3 data-[state=open]:ring-accent/15'),
         className,
       )}
     >
@@ -117,7 +117,7 @@ export function Switch({ className, ...props }: React.ComponentProps<typeof Swit
 }
 
 export function Kbd({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <kbd className={cn('inline-flex h-5 min-w-5 items-center justify-center rounded bg-muted px-1 font-sans text-2xs font-medium text-fg-3', className)}>{children}</kbd>;
+  return <kbd className={cn('inline-flex h-5 min-w-5 items-center justify-center rounded-piece bg-muted px-1 font-sans text-2xs font-medium text-fg-3', className)}>{children}</kbd>;
 }
 
 const spin = { keyframes: [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], duration: 1000 };
@@ -163,6 +163,8 @@ export interface SegmentOption<T extends string> {
   value: T; label: React.ReactNode; icon?: React.ReactNode; disabled?: boolean;
   /** `UnderlineTabs` only: the id of the panel this tab shows, set as `aria-controls`. */
   panelId?: string;
+  /** `UnderlineTabs` with `onClose` only: the full name in a tooltip, where the label is cut short. */
+  tooltip?: string;
 }
 
 /**
@@ -179,7 +181,8 @@ export function useRoving<T extends string>(options: Array<Pick<SegmentOption<T>
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const enabled = options.map((option, index) => ({ option, index })).filter(entry => !entry.option.disabled);
     if (enabled.length === 0 || event.altKey || event.ctrlKey || event.metaKey) return;
-    const buttons = [...(group.current?.querySelectorAll<HTMLElement>('button') ?? [])];
+    // A tab's own close button is not an option.
+    const buttons = [...(group.current?.querySelectorAll<HTMLElement>('button:not([data-roving-skip])') ?? [])];
     // From the focused option, so a group with nothing selected still steps one at a time.
     const focused = buttons.indexOf(document.activeElement as HTMLElement);
     const current = enabled.findIndex(entry => entry.index === focused);
@@ -195,8 +198,20 @@ export function useRoving<T extends string>(options: Array<Pick<SegmentOption<T>
   return { group, tabIndexOf, onKeyDown };
 }
 
-/** Top-level view tabs: plain labels with an underline, so nested `Segmented` controls read as a sub-level. */
-export function UnderlineTabs<T extends string>({ value, options, onChange, className, ariaLabel, scrollable = false }: { value: T; options: SegmentOption<T>[]; onChange: (value: T) => void; className?: string; ariaLabel?: string; scrollable?: boolean }) {
+/**
+ * Top-level view tabs: plain labels with an underline, so nested `Segmented` controls read as a sub-level.
+ * With `onClose` the tabs are things the reader opened: each has a close button, faint until its tab
+ * is selected or under the pointer, so every tab has the same spacing (a touch screen shows it on
+ * the selected tab only, at 44); a middle click closes a tab too. Tabs narrow down to 80 before the
+ * strip scrolls, as a browser's do.
+ */
+export function UnderlineTabs<T extends string>({ value, options, onChange, onClose, closeLabel, className, ariaLabel, scrollable = false }: {
+  value: T; options: SegmentOption<T>[]; onChange: (value: T) => void;
+  onClose?: (value: T) => void;
+  /** The close button's accessible name for a tab, e.g. 「关闭 变更」. */
+  closeLabel?: (option: SegmentOption<T>) => string;
+  className?: string; ariaLabel?: string; scrollable?: boolean;
+}) {
   const roving = useRoving(options, value);
   // Only scroll this strip; scrollIntoView would also move the surrounding settings form.
   const reveal = React.useCallback((tab: HTMLElement | null) => {
@@ -211,38 +226,85 @@ export function UnderlineTabs<T extends string>({ value, options, onChange, clas
   React.useLayoutEffect(() => {
     const strip = roving.group.current;
     if (!scrollable || !strip) return;
-    const showSelected = () => reveal(strip.querySelector<HTMLElement>('[aria-selected="true"]'));
+    // A closable tab is revealed with its close button.
+    const showSelected = () => { const tab = strip.querySelector<HTMLElement>('[aria-selected="true"]'); reveal(tab?.closest<HTMLElement>('[data-selected]') ?? tab); };
     showSelected();
     const resize = new ResizeObserver(showSelected);
     resize.observe(strip);
     for (const child of strip.children) resize.observe(child);
     return () => resize.disconnect();
   }, [value, keys, scrollable, reveal, roving.group]);
+  // A closed tab takes keyboard focus with it; the tab shown next gets it once the closed one has
+  // left, which may be after a confirmation or a request, so the reader stays in the strip.
+  const refocus = React.useRef<T | undefined>(undefined);
+  const close = (closed: T) => {
+    if (roving.group.current?.contains(document.activeElement)) refocus.current = closed;
+    onClose?.(closed);
+  };
+  React.useEffect(() => {
+    const closed = refocus.current;
+    if (closed === undefined || options.some((option) => option.value === closed)) return;
+    refocus.current = undefined;
+    const strip = roving.group.current;
+    if (document.activeElement === document.body || strip?.contains(document.activeElement)) strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }, [keys, value, options, roving.group]);
   return (
     <div ref={roving.group} role="tablist" aria-label={ariaLabel} onKeyDown={roving.onKeyDown}
-      onFocusCapture={(event) => reveal((event.target as HTMLElement).closest<HTMLElement>('[role="tab"]'))}
-      className={cn('flex h-full min-w-0 items-stretch gap-1', scrollable && 'max-w-full overflow-x-auto', className)}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          role="tab"
-          type="button"
-          aria-selected={value === option.value}
-          aria-controls={option.panelId}
-          tabIndex={roving.tabIndexOf(option)}
-          disabled={option.disabled}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            'relative inline-flex items-center gap-1.5 whitespace-nowrap px-2 text-sm font-medium text-fg-3 outline-none transition-colors hover:text-fg focus-visible:text-fg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 max-md:px-3 max-md:text-base [&_svg]:size-3.5',
-            scrollable && 'shrink-0',
-            'after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-transparent after:transition-colors max-md:after:inset-x-3',
-            value === option.value && 'text-fg after:bg-primary',
-          )}
-        >
-          {option.icon}
-          {option.label}
-        </button>
-      ))}
+      onFocusCapture={(event) => { const tab = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]'); reveal(tab?.closest<HTMLElement>('[data-selected]') ?? tab); }}
+      className={cn('flex h-full min-w-0 items-stretch gap-1', scrollable && 'max-w-full overflow-x-auto scrollbar-none', className)}>
+      {options.map((option) => {
+        const selected = value === option.value;
+        // `.ui-underline-tab` turns on the selected tab: the button's aria-selected, or a closable tab's data-selected.
+        const underline = 'ui-underline-tab after:bg-primary max-md:after:inset-x-3';
+        const tab = (
+          <button
+            key={onClose ? undefined : option.value}
+            role="tab"
+            type="button"
+            aria-selected={selected}
+            aria-controls={option.panelId}
+            tabIndex={roving.tabIndexOf(option)}
+            disabled={option.disabled}
+            onClick={() => onChange(option.value)}
+            // The close button stays out of the Tab order; Delete (Backspace on a Mac keyboard) closes the focused tab instead.
+            aria-keyshortcuts={onClose ? 'Delete Backspace' : undefined}
+            onKeyDown={onClose ? (event) => { if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); close(option.value); } } : undefined}
+            className={cn(
+              'relative inline-flex items-center gap-1.5 whitespace-nowrap px-2 text-sm font-medium text-fg-3 outline-none transition-colors hover:text-fg focus-visible:text-fg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 max-md:px-3 max-md:text-base [&_svg]:size-3.5 [&_svg]:shrink-0',
+              scrollable && !onClose && 'shrink-0',
+              onClose ? 'min-w-0 flex-1 pr-1 max-md:pr-1' : underline,
+              selected && 'text-fg',
+            )}
+          >
+            {option.icon}
+            {onClose ? <span className="min-w-0 truncate">{option.label}</span> : option.label}
+          </button>
+        );
+        if (!onClose) return tab;
+        return (
+          <div
+            key={option.value}
+            data-selected={selected}
+            onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
+            onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); close(option.value); } }}
+            className={cn('group/tab relative flex min-w-20 max-w-48 shrink items-stretch', underline)}
+          >
+            {option.tooltip ? <Tip label={option.tooltip}>{tab}</Tip> : tab}
+            <span className="mr-1 grid w-5 shrink-0 place-items-center no-hover:mr-0 no-hover:w-auto">
+              <button
+                type="button"
+                data-roving-skip
+                tabIndex={-1}
+                aria-label={closeLabel?.(option)}
+                onClick={() => close(option.value)}
+                className="grid size-5 place-items-center rounded-small text-fg-4 outline-none hover:bg-active hover:text-fg focus-visible:ring-2 focus-visible:ring-focus group-hover/tab:text-fg-3 group-data-[selected=true]/tab:text-fg-3 no-hover:hidden no-hover:size-11 no-hover:group-data-[selected=true]/tab:grid [&_svg]:size-3"
+              >
+                <IconX />
+              </button>
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -294,12 +356,12 @@ export function Segmented<T extends string>({ value, options, onChange, size = '
     <div
       ref={track}
       role="radiogroup" aria-label={ariaLabel} onKeyDown={roving.onKeyDown}
-      className={cn('relative min-w-0 max-w-full overflow-x-auto scrollbar-none rounded-md bg-muted p-0.5', fill ? 'grid w-full auto-cols-[minmax(max-content,1fr)] grid-flow-col' : 'inline-flex w-fit items-center', className)}
+      className={cn('relative min-w-0 max-w-full overflow-x-auto scrollbar-none rounded-control bg-muted p-0.5', fill ? 'grid w-full auto-cols-[minmax(max-content,1fr)] grid-flow-col' : 'inline-flex w-fit items-center', className)}
     >
       <span
         ref={thumb}
         aria-hidden
-        className="pointer-events-none absolute left-0 top-0 rounded-sm bg-elevated shadow-soft ring-[0.5px] ring-line-strong transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-standard)] dark:bg-fg/[0.12]"
+        className="pointer-events-none absolute left-0 top-0 rounded-segment-thumb bg-elevated shadow-soft ring-[0.5px] ring-line-strong transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-standard)] dark:bg-fg/[0.12]"
       />
       {options.map((option) => (
         <button
@@ -312,7 +374,7 @@ export function Segmented<T extends string>({ value, options, onChange, size = '
           onClick={() => onChange(option.value)}
           className={cn(
             // Labels never shrink: a narrow track scrolls instead of squeezing the longest one.
-            'relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-sm text-fg-2 outline-none transition-colors duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 no-hover:min-h-11 no-hover:min-w-11 [&_svg]:size-3.5',
+            'relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-segment-thumb text-fg-2 outline-none transition-colors duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 no-hover:min-h-11 no-hover:min-w-11 [&_svg]:size-3.5',
             !fill && 'flex-none',
             size === 'xs' ? 'h-6 px-2.5 text-xs' : 'h-7 px-3 text-sm',
             value === option.value && 'font-medium text-fg',
@@ -351,7 +413,7 @@ export function StatusDot({ tone, pulse, shape = 'dot', label, className }: { to
 }
 
 type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
-const badgeClass = 'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-2xs font-medium [&_svg]:size-3';
+const badgeClass = 'inline-flex h-5 shrink-0 items-center gap-1 rounded-piece px-1.5 text-2xs font-medium [&_svg]:size-3';
 const badgeTones: Record<BadgeTone, string> = {
   neutral: 'bg-muted text-fg-2',
   accent: 'bg-accent-soft text-accent',
@@ -404,7 +466,7 @@ export function StatusPill({ tone = 'neutral', label, actionLabel, onAction, dis
         {actionable && <span className="col-start-1 row-start-1 flex opacity-0 transition-opacity can-hover:group-hover/pill:opacity-100 group-focus-visible/pill:opacity-100 no-hover:opacity-100">{actionIcon ?? icon}</span>}
       </span>
     );
-    const glyphClass = cn("inline-flex size-5 shrink-0 items-center justify-center rounded text-fg-3 [&_svg:not([class*='size-'])]:size-3.5", className);
+    const glyphClass = cn("inline-flex size-5 shrink-0 items-center justify-center rounded-piece text-fg-3 [&_svg:not([class*='size-'])]:size-3.5", className);
     if (!actions) return <Tip label={title ?? label}><span role="img" aria-label={label} className={glyphClass}>{glyphs}</span></Tip>;
     return (
       <Tip label={title ?? (actionable ? actionLabel : label)}>
@@ -458,7 +520,7 @@ export function StatusPill({ tone = 'neutral', label, actionLabel, onAction, dis
 export function EmptyState({ icon, title, description, children, className }: { icon?: React.ReactNode; title: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode; className?: string }) {
   return (
     <div className={cn('flex flex-col items-center justify-center gap-3 px-6 py-10 text-center', className)}>
-      {icon && <div className="grid size-10 place-items-center rounded-xl bg-muted text-fg-3 [&_svg]:size-5">{icon}</div>}
+      {icon && <div className="grid size-10 place-items-center rounded-card bg-muted text-fg-3 [&_svg]:size-5">{icon}</div>}
       <div className="flex max-w-sm flex-col gap-1">
         <p className="text-base font-medium text-fg">{title}</p>
         {description && <p className="text-sm text-fg-3">{description}</p>}

@@ -337,19 +337,19 @@ struct ConversationCode: View {
             HStack(spacing: 0) {
                 if let cited {
                     Text("\(cited.path) · L\(cited.start)–\(cited.end)")
-                        .riffetFont(.monoSmall)
+                        .riffetFont(.monoMeta)
                         .foregroundStyle(palette.fg3)
                         .lineLimit(1)
                         .truncationMode(.head)
                 } else {
-                    Text((language?.isEmpty == false ? language! : "text").uppercased()).riffetFont(.monoSmall).tracking(0.8).foregroundStyle(palette.fg3).lineLimit(1)
+                    Text(verbatim: ConversationCodeLanguage.label(language)).riffetFont(.meta).foregroundStyle(palette.fg3).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if canPreview {
                     Button { readAction(); isPreviewing.toggle() } label: { Image(systemName: isPreviewing ? "chevron.left.forwardslash.chevron.right" : "eye").riffetFont(.caption).frame(width: 44, height: Self.headerHeight) }.accessibilityLabel(isPreviewing ? "显示源码" : "预览")
                 }
                 RiffetCopyButton(text: text, label: String(localized: "复制代码", bundle: .riffet), height: Self.headerHeight)
-            }.padding(.leading, 12).foregroundStyle(palette.fg3).frame(height: Self.headerHeight).background(palette.press)
+            }.padding(.leading, RiffetTranscript.codePadding).foregroundStyle(palette.fg3).frame(height: Self.headerHeight)
             if isPreviewing, let workbench, let projectID {
                 if isDiagram || ["html", "htm", "svg"].contains(language?.lowercased() ?? "") {
                     ConversationCodePreview(source: text, language: language ?? "mermaid", workbench: workbench)
@@ -400,7 +400,7 @@ struct ConversationCode: View {
             } catch { }
         }
     }
-    private static let headerHeight: CGFloat = 36
+    private static let headerHeight = RiffetTranscript.codeLabel
     private func code(_ displayed: AttributedString) -> some View {
         // Tool output stays a notch smaller than code the reply itself shows.
         Text(displayed)

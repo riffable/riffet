@@ -5,13 +5,14 @@ import type { ModelChatConfigPatch, SessionKind, SessionListDelta, WorkbenchEven
 import { SYNC_BUDGET } from '../../../../packages/contracts/src/sync.js';
 import { recordTerminalAppearance } from '../terminal/appearance.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
-import { requestedNativeSessionId, startsWithBareTerminal, type IdentifiedSession, type RequestedNativeSession } from '../session-identity.js';
+import { backendIdOf, requestedNativeSessionId, startsWithBareTerminal, type IdentifiedSession, type RequestedNativeSession } from '../session-identity.js';
 import { revisionedList, sequence, tags } from './params.js';
 import type { RouteDeps, NativeMessageBody } from './deps.js';
 import { withoutQuickChats } from '../chat/quick-chat.js';
 import { clientSupportsFeature, requireBackendVisibleToClient, projectVisibleToClient, requireSessionVisibleToClient, sessionVisibleToClient, visibleSessionsForClient } from '../native/client-features.js';
 import { assertTaskWorkspaceAvailable, taskWorkspaceRequestDigest } from '../task-workspaces/index.js';
 import { requirePairedDevices, toolGroupList } from '../riffet-mcp/groups.js';
+import { launchExtensionsOff } from '../../../../packages/contracts/src/index.js';
 import { applicableExtensionsOff, extensionsOffList } from '../extensions/toggles.js';
 import type { PreparedSessionReference } from '../context-references/service.js';
 import { registerDiscussionRoutes } from '../chat/discussions.js';
@@ -19,7 +20,7 @@ import { assertNoOtherConversation, claimMainConversation } from '../assistant/s
 import { guardWebSocket } from '../safe-boundary.js';
 
 /** `toolGroups` overrides the conversation's snapshot; a running CLI keeps the tools it was launched with until its next launch. */
-export interface SessionPatch { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; toolGroups?: unknown; extensionsOff?: unknown }
+export interface SessionPatch { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: unknown; extensionsOff?: unknown }
 
 /** A durable creation receipt is the only authority for releasing a pending submission. */
 function creationRejection(error: unknown, store: RouteDeps['store'], clientSessionId: unknown): unknown {
@@ -272,8 +273,9 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       const session=recordTerminalAppearance(store,id,request.headers),project=store.getProject(session.projectId);
       await assertTaskWorkspaceAvailable(project);
       if(session.archivedAt)throw new AppError('ARCHIVED_SESSION','Restore this conversation before running it',409);
-      if(restartFingerprint&&(session.backendId!=='codex'&&session.backendId!=='traex'))throw new AppError('NATIVE_LAUNCH_ABORTED','This backend does not support applying launch settings',409);
-      const opened=await nativeBackends.ensure(session,{restartFingerprint,restartAddress});
+      if(restartFingerprint&&!nativeBackends.catalog.traits(backendIdOf(session)).appliesLaunchBinding)throw new AppError('NATIVE_LAUNCH_ABORTED','This backend does not support applying launch settings',409);
+      const hadLiveTerminal=Boolean(session.terminalId&&store.findTerminal(session.terminalId)?.state!=='exited');
+      const opened=await nativeBackends.ensure(session,{restartFingerprint,restartAddress,attachTerminal:!restartFingerprint||hadLiveTerminal});
       if(startsWithBareTerminal(session.backendId)&&opened.terminal)return opened.terminal;
       return {session:opened.session,status:opened.status,...(opened.nativeSessionId?{nativeSessionId:opened.nativeSessionId}:{}),...(opened.terminal?{terminal:opened.terminal}:{})};
     });}finally{releaseSessionStart();}
@@ -284,17 +286,21 @@ const LIST_CHANGE_DEBOUNCE_MS = 250;
 type ListEvent = 'changed' | 'notice' | 'inbox' | 'task' | 'integrations' | 'plugin-data' | 'owner' | 'devices' | 'channels' | 'plugin-approvals' | 'servers' | 'council' | 'team' | 'security';
 
 /** Both transports notify clients of the same revisions and changes. */
-function subscribeLists({ store, notices, questions, tasks, plugins, owner, devices, channels, pluginApprovals, links, council, team, securityAudit }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
+function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagrams, owner, devices, channels, pluginApprovals, links, council, team, securityAudit }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
   const emit = (event: ListEvent, data: unknown) => write(event, JSON.stringify(data));
   // A connected client compares these revisions with its own and reads only what moved.
-  const changed = () => emit('changed', {
+  const changed = (initial = false) => emit('changed', {
+    ...(initial ? { diagrams: diagrams.availability() } : {}),
     revision: store.listRevision, terminals: store.terminalsRevision, projects: store.projectRevision,
     marks: store.marksRevision, workItems: store.workItemsRevision, favorites: store.favoritesRevision,
   });
-  changed();
+  changed(true);
   let pending: NodeJS.Timeout | undefined;
+  // A paired app or browser holding its lists open is online, whether or not it takes device calls.
+  const deviceId = auth.authenticate(request).deviceId;
   const unsubscribe = [
     unwatch,
+    ...(deviceId ? [devices.attend(deviceId)] : []),
     store.onListsChanged(() => {
       if (pending) return;
       pending = setTimeout(() => { pending = undefined; changed(); }, LIST_CHANGE_DEBOUNCE_MS);
@@ -311,7 +317,7 @@ function subscribeLists({ store, notices, questions, tasks, plugins, owner, devi
       } catch { return; }
       emit('task', task);
     }),
-    plugins.onChange(() => emit('integrations', {})),
+    plugins.onChange(() => emit('integrations', { diagrams: diagrams.availability() })),
     plugins.onViewData(event => emit('plugin-data', event)),
     owner.subscribe(record => emit('owner', record)),
     devices.onChange(() => emit('devices', {})),
@@ -365,9 +371,11 @@ export function setPinOrder(deps: RouteDeps, sessionIds: unknown): { sessions: R
 export async function patchSession(deps: RouteDeps, id: string, body: SessionPatch) {
   const {store,terminal,sessionLock,nativeBackends,dispatch,sessionCommands,renameNative}=deps;
   const patch:Record<string,unknown>={};
-  store.getSession(id);
+  const session=store.getSession(id);
   if(body.archived!==undefined&&typeof body.archived!=='boolean')throw new AppError('INVALID_ARCHIVED','archived must be a boolean');
   if(body.pinned!==undefined&&typeof body.pinned!=='boolean')throw new AppError('INVALID_PINNED','pinned must be a boolean');
+  if(body.listed!==undefined&&typeof body.listed!=='boolean')throw new AppError('INVALID_LISTED','listed must be a boolean');
+  if(body.listed!==undefined)patch.listed=session.origin?.kind==='plugin'?body.listed:body.listed||undefined;
   if(body.title!==undefined){patch.title=requireString(body.title,'title',200);patch.titleSource='user';}
   if(body.tags!==undefined)patch.tags=tags(body.tags);
   if(body.toolGroups!==undefined){
@@ -383,19 +391,27 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     const target=store.getSession(id);
     if(off.length&&target.backendId==='chat')throw new AppError('INVALID_EXTENSIONS_OFF','A quick chat has no extensions to switch off');
     // Kinds the backend cannot switch off are dropped, so the stored list is what a launch applies.
-    const applicable=off.length?applicableExtensionsOff(off,(await nativeBackends.catalog.capabilitiesFor(target.backendId??'cursor',target.backendProfileId)).extensionToggles):[];
+    const applicable=off.length?applicableExtensionsOff(off,(await nativeBackends.catalog.capabilitiesFor(backendIdOf(target),target.backendProfileId)).extensionToggles):[];
     patch.extensionsOff=applicable.length?applicable:undefined;
   }
   // The tools and extensions of a conversation are read when its CLI launches. A backend that relaunches an idle CLI for a
   // pending launch change (as for a model switch) is told there is one; a running turn is never interrupted.
   const launched=store.getSession(id) as unknown as Record<string,unknown>;
-  const launchChanged=['toolGroups','extensionsOff'].some(key=>key in patch&&JSON.stringify(patch[key]??[])!==JSON.stringify(launched[key]??[]));
-  if(launchChanged&&launched.terminalId&&nativeBackends.registry.require(store.getSession(id).backendId??'cursor').traits?.relaunchesForPendingConfig)patch.configPending=true;
+  const launchChanged=['toolGroups','extensionsOff'].some(key=>{
+    const nextValue=key==='extensionsOff'?launchExtensionsOff(patch.extensionsOff as readonly string[]|undefined):patch[key];
+    const prevValue=key==='extensionsOff'?launchExtensionsOff(launched.extensionsOff as readonly string[]|undefined):launched[key];
+    return key in patch&&JSON.stringify(nextValue??[])!==JSON.stringify(prevValue??[]);
+  });
+  const relaunchesItself=Boolean(nativeBackends.registry.require(backendIdOf(store.getSession(id))).traits?.relaunchesForPendingConfig);
+  if(launchChanged&&launched.terminalId&&relaunchesItself)patch.configPending=true;
+  // Any other backend keeps its running CLI, and an app-server keeps the thread loaded with the tools it was
+  // given, so the CLI is stopped once it rests and the next message starts it again with the new pick.
+  const restartAfterPatch=launchChanged&&Boolean(launched.terminalId)&&!relaunchesItself;
   // Fence new submissions and cancel uncommitted inputs before waiting for a startup worker.
   const archived=body.archived?sessionCommands.beginArchive(id):undefined;
   try{
   if(body.archived){
-    for(const run of store.listUnfinishedNativeRuns(id))if(['queued','preparing'].includes(run.native!.delivery))dispatch.cancel(id,run.id);
+    for(const run of store.listActiveRuns(id))if(['queued','preparing'].includes(run.native!.delivery))dispatch.cancel(id,run.id);
   }
   return await sessionLock.withSession(id,async()=>{
     if(body.pinned!==undefined){
@@ -410,7 +426,7 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     if(body.archived!==undefined){
       if(body.archived){
         const session=store.getSession(id);
-        const activeRuns=store.listUnfinishedNativeRuns(id).some(run=>!run.native?.queueReleasedAt&&!['queued','preparing'].includes(run.native!.delivery));
+        const activeRuns=store.listActiveRuns(id).some(run=>!['queued','preparing'].includes(run.native!.delivery));
         if(activeRuns)await dispatch.interrupt(id);
         await nativeBackends.dispose(id);
         if(session.terminalId)await terminal.stop(session.terminalId);
@@ -423,6 +439,7 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     // An archived conversation keeps no Riffet MCP credential.
     if(session.archivedAt)deps.riffetMcp.revoke(id);
     if(body.title!==undefined&&!session.archivedAt)renameNative(session);
+    if(restartAfterPatch&&!session.archivedAt)deps.restartWhenRested?.(id);
     return session;
   });}finally{archived?.();}
 }

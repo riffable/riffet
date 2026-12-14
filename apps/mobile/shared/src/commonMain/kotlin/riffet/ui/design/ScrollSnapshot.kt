@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import riffet.ui.theme.LocalTabSwitching
 
 @Composable
 internal fun rememberListSettled(listState: LazyListState): State<Boolean> =
@@ -34,13 +35,14 @@ internal fun <T> rememberScrollSnapshot(
     publishWhileScrolling: (shown: T, next: T) -> Boolean,
 ): State<T> {
     val settled by rememberListSettled(listState)
+    val tabSwitching by rememberUpdatedState(LocalTabSwitching.current)
     val read by rememberUpdatedState(latest)
     val priority by rememberUpdatedState(publishWhileScrolling)
     val shown = remember(listState, scopeKey) {
         mutableStateOf(Snapshot.withoutReadObservation { latest() }, referentialEqualityPolicy())
     }
     LaunchedEffect(shown) {
-        snapshotFlow { scrollSnapshot(shown.value, read(), settled, priority) }
+        snapshotFlow { scrollSnapshot(shown.value, read(), settled && !tabSwitching(), priority) }
             .collect { shown.value = it }
     }
     return shown

@@ -552,42 +552,12 @@ private struct LiveBrandProbe: NSViewRepresentable {
     func updateNSView(_ view: LiveBrandProbeView, context: Context) {}
 }
 
-/// The Dock icon choices (`scripts/gen-brand.ts`): one dark tile, a different accent on the mane.
-/// The default is the bundle's own icon; the others are the `AppIcon-<id>` image sets.
-struct AppIconVariant: Identifiable {
-    let id: String
-    let name: String
-    let accent: Color
-
-    static let defaultId = "blue"
-    static let tile = rgb(0x15171A)
-
-    static let all: [AppIconVariant] = [
-        AppIconVariant(id: defaultId, name: String(localized: "蓝色"), accent: rgb(0x5B8CFF)),
-        AppIconVariant(id: "purple", name: String(localized: "紫色"), accent: rgb(0xA78BFA)),
-        AppIconVariant(id: "magenta", name: String(localized: "品红"), accent: rgb(0xE879F9)),
-        AppIconVariant(id: "pink", name: String(localized: "粉色"), accent: rgb(0xF472B6)),
-        AppIconVariant(id: "red", name: String(localized: "红色"), accent: rgb(0xF87171)),
-        AppIconVariant(id: "orange", name: String(localized: "橙色"), accent: rgb(0xF5A142)),
-        AppIconVariant(id: "yellow", name: String(localized: "黄色"), accent: rgb(0xFACC15)),
-        AppIconVariant(id: "lime", name: String(localized: "青柠"), accent: rgb(0xA3E635)),
-        AppIconVariant(id: "green", name: String(localized: "绿色"), accent: rgb(0x3FCF8E)),
-        AppIconVariant(id: "cyan", name: String(localized: "青色"), accent: rgb(0x22D3EE)),
-        AppIconVariant(id: "graphite", name: String(localized: "石墨"), accent: rgb(0x9AA0A8)),
-        AppIconVariant(id: "white", name: String(localized: "白色"), accent: rgb(0xF4F4F2)),
-    ]
-
+extension AppIconVariant {
     /// The variant with this id; an unknown id reads as the default.
     static func named(_ id: String) -> AppIconVariant {
         all.first { $0.id == id } ?? all[0]
     }
 
-    var isDefault: Bool { id == Self.defaultId }
-
     /// The image to put in the Dock, or nil for the bundle's icon.
-    var image: NSImage? { isDefault ? nil : NSImage(named: "AppIcon-\(id)") }
-
-    private static func rgb(_ value: UInt32) -> Color {
-        Color(.sRGB, red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
-    }
+    var image: NSImage? { assetName.flatMap { NSImage(named: $0) } }
 }

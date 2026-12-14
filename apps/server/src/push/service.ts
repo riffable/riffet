@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CLIENT_FEATURES_HEADER, type DevicePlatform, type DevicePushRegistration, type DevicePushRoute, type NativeInteraction, type Session, type SessionState } from '../../../../packages/contracts/src/index.js';
-import { isDoneUnseen, isRunningSession, needsYou } from '../../../../packages/contracts/src/session-attention.js';
+import { isDoneUnseen, isRunningSession, isUnlistedPluginSession, needsYou } from '../../../../packages/contracts/src/session-attention.js';
 import type { Auth } from '../auth.js';
 import { withoutQuickChats } from '../chat/quick-chat.js';
 import { sessionVisibleToClient } from '../native/client-features.js';
@@ -66,8 +66,9 @@ export function interactionCategory(interaction: NativeInteraction | undefined):
   const submit = interaction.actions.find(action => SELECTING.has(action.id));
   const plain = (action: { id: string } | undefined): PushAnswer | undefined => action && { action: action.id };
   if (interaction.kind === 'permission' && !selecting) {
-    const allow = interaction.actions.find(action => action.tone === 'primary') ?? interaction.actions.find(action => action.tone !== 'danger');
-    const deny = interaction.actions.find(action => action.tone === 'danger');
+    // A neutral row can grant persistent access or block future calls. Neither fits a one-tap Allow.
+    const allow = interaction.actions.find(action => action.tone === 'primary' && !action.detail);
+    const deny = interaction.actions.find(action => action.tone === 'danger' && !action.detail);
     if (allow && deny && allow !== deny) return { category: 'riffet.permission', answers: { 'riffet.allow': plain(allow)!, 'riffet.deny': plain(deny)! } };
   }
   if (interaction.kind === 'plan') {
@@ -233,7 +234,7 @@ export class PushService {
     const getProject = (id: string) => this.deps.store.getProject(id);
     // The 助理's background runs are its own work, not the owner's conversations (docs/ASSISTANT.md §7.1).
     return withoutQuickChats(sessions, request).filter(session => {
-      if (session.origin?.kind === 'assistant' || session.origin?.kind === 'council') return false;
+      if (isUnlistedPluginSession(session) || session.origin?.kind === 'assistant' || session.origin?.kind === 'council') return false;
       try { return sessionVisibleToClient(request.headers, session, getProject); } catch { return false; }
     });
   }

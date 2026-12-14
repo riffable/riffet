@@ -19,8 +19,8 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.ExtensionActionRequest
 import riffet.contracts.ExtensionRuntimeReport
 import riffet.shared.extensionRuntime
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.PageBarProgress
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageBarProgress
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
@@ -67,7 +67,7 @@ internal fun ExtensionRuntimePage(controller: ExtensionsController, onBack: () -
         (runner.error ?: error)?.let { PageBanner(it, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry), retry.takeIf { error != null }) }
         if (current == null) { if (loading) CenteredSpinner(); return@SettingsPage }
         if (current.entries.isEmpty() && current.diagnostics.isEmpty()) {
-            Text(stringResource(Res.string.ext_runtime_empty), style = typography.body, color = colors.fg3, modifier = Modifier.padding(metrics.pageInset))
+            Text(stringResource(Res.string.ext_runtime_empty), style = typography.row, color = colors.fg3, modifier = Modifier.padding(metrics.pageInset))
         }
         if (current.entries.isNotEmpty()) SettingsGroup("") {
             current.entries.forEach { entry ->

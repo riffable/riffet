@@ -27,8 +27,28 @@ const CLAUDE_EFFORTS = [
   { value: 'max', name: 'Max' },
 ];
 
-function claudeModelBase(model: string): string {
+const CLAUDE_ALIAS_IDS = new Set(['default', 'opus', 'sonnet', 'haiku', 'fable', 'opusplan', 'best']);
+
+export function claudeModelBase(model: string): string {
   return model.trim().replace(/(?:\[1m\])+$/i, '');
+}
+
+export function isClaudeModelAlias(model: string): boolean {
+  return CLAUDE_ALIAS_IDS.has(claudeModelBase(parseNativeModelSelection(model).model).toLowerCase());
+}
+
+function canonicalClaudeIdentity(model: string): string {
+  const base = claudeModelBase(parseNativeModelSelection(model).model).toLowerCase();
+  const withoutNamespace = base.includes('/') ? base.slice(base.lastIndexOf('/') + 1) : base;
+  return withoutNamespace.replace(/-\d{8}$/, '');
+}
+
+/** Whether two non-alias Claude model strings name the same concrete model (ignoring namespaces, parameters and date snapshots). */
+export function sameConcreteClaudeModel(expected: string, actual: string): boolean {
+  const left = canonicalClaudeIdentity(expected);
+  const right = canonicalClaudeIdentity(actual);
+  if (!left || !right || CLAUDE_ALIAS_IDS.has(left) || CLAUDE_ALIAS_IDS.has(right)) return false;
+  return left === right;
 }
 
 /** Preserve native long-context intent in the same parameter form used by every client. */
@@ -40,7 +60,7 @@ export function normalizeClaudeModel(value: string): string {
   return entries.length ? `${model}[${entries.map(([key, option]) => `${key}=${option}`).join(',')}]` : model;
 }
 
-function claudeModelName(model: string): string {
+export function claudeModelName(model: string): string {
   const match = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/i.exec(model);
   if (!match) return model;
   const family = match[1]!.toLowerCase();
@@ -62,9 +82,9 @@ function claudeNativeModel(model: string): boolean {
 function claudeLongContextModel(model: string, probe?: ClaudeCliProbe, contextWindow?: number, longContext = false): boolean {
   if (!probe || !versionAtLeast(probe.parsed, MODEL_OPTIONS_MIN_VERSION)) return false;
   const base = claudeModelBase(model).toLowerCase();
-  // A discovered gateway id that already carries Claude Code's `[1m]` suffix is the provider saying
-  // this model is its long-context variant; the gateway need not declare a token limit for that.
-  return (!claudeNativeModel(base) && (longContext || (contextWindow !== undefined && contextWindow >= 1_000_000)))
+  // A discovered gateway id that already carries Claude Code's `[1m]` suffix, or a window of at least
+  // 1M declared by the gateway catalog or profile override, qualifies for 1M context.
+  return longContext || (contextWindow !== undefined && contextWindow >= 1_000_000)
     || base === 'opus' || base === 'sonnet'
     || ['opus-4-6', 'opus-4-7', 'opus-4-8', 'opus-5', 'sonnet-4-5', 'sonnet-4-6', 'sonnet-5'].some(id => base.includes(id));
 }
@@ -147,31 +167,29 @@ function gatewayModelWindow(model: string, catalog: ModelInfo[] | undefined): nu
   return catalog?.find(item => claudeModelBase(item.value) === claudeModelBase(model))?.contextWindow;
 }
 
-/** Teach Claude the declared window of an otherwise unknown model without changing its identity. */
-export async function gatewayContextEnv(profile: NativeBackendProfileConfig, value: string | undefined): Promise<Record<string, string>> {
-  const model = claudeModelBase(parseNativeModelSelection(value).model);
-  if (claudeNativeModel(model) || selectedContext(value) === '1m') return {};
-  const contextWindow = declaredContextWindows(profile).get(model)
-    ?? gatewayModelWindow(model, await claudeGatewayModels(profile).catch(() => undefined));
-  return contextWindow === undefined ? {} : { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(contextWindow) };
-}
-
-/** A `claude-` id the profile declares at 1M: the case `CLAUDE_CODE_MAX_CONTEXT_TOKENS` cannot reach. */
-function declaresLongContext(profile: NativeBackendProfileConfig, model: string): boolean {
+function catalogDeclaresLongSuffix(model: string, catalog: ModelInfo[] | undefined): boolean {
   const base = claudeModelBase(model);
-  return claudeNativeModel(base) && (declaredContextWindows(profile).get(base) ?? 0) >= 1_000_000;
+  return catalog?.some(item => claudeModelBase(item.value) === base && /(?:\[1m\])+$/i.test(item.value)) ?? false;
 }
 
-/**
- * Claude Code sizes a bare `claude-` id from its own model table and ignores the declared-window
- * variable for it, so a model newer than the installed CLI runs at 200K. `[1m]` is the one statement
- * of a window the CLI accepts for such an id, and leaves the window alone where the table already
- * says 1M — so a profile that declares 1M launches with it.
- */
-export async function declaredLongContext(profile: NativeBackendProfileConfig, value: string | undefined): Promise<boolean> {
-  if (!declaresLongContext(profile, parseNativeModelSelection(value).model)) return false;
+function hasGatewayCatalog(profile: NativeBackendProfileConfig): boolean {
+  return modelSourceOf(profile.config) !== undefined || Boolean(string(profile.config.apiEndpoint)?.trim());
+}
+
+/** Resolve one launch once, even if the catalog request fails. Claude ids need the
+ * native [1m] suffix. Other ids can use an exact numeric window in the overlay. */
+export async function launchContext(profile: NativeBackendProfileConfig, value: string | undefined): Promise<{ maxTokens?: number; long?: boolean }> {
+  if (!value || selectedContext(value) === '1m') return {};
+  const base = claudeModelBase(parseNativeModelSelection(value).model);
+  if (!base) return {};
+  const override = declaredContextWindows(profile).get(base);
+  const catalog = override === undefined && hasGatewayCatalog(profile)
+    ? await claudeGatewayModels(profile).catch(() => undefined) : undefined;
+  const window = override ?? gatewayModelWindow(base, catalog);
+  if (window !== undefined && !claudeNativeModel(base)) return { maxTokens: window };
+  if (window === undefined ? !catalogDeclaresLongSuffix(base, catalog) : window < 1_000_000) return {};
   const probe = await runHelp(executableOf(profile)).catch(() => undefined);
-  return probe !== undefined && versionAtLeast(probe.parsed, MODEL_OPTIONS_MIN_VERSION);
+  return { long: probe !== undefined && versionAtLeast(probe.parsed, MODEL_OPTIONS_MIN_VERSION) };
 }
 
 export function claudeModels(configured?: string, catalog?: ModelInfo[], probe?: ClaudeCliProbe, namedSource = false, profile?: NativeBackendProfileConfig): ModelInfo[] {
@@ -181,14 +199,17 @@ export function claudeModels(configured?: string, catalog?: ModelInfo[], probe?:
   const currentContext = selection.params.context ?? (/\[1m\]$/i.test(selection.model) ? '1m' : 'default');
   // Named sources own their model membership; an empty directory must not invent native aliases.
   const listed = namedSource ? catalog ?? [] : catalog?.length ? catalog : CLAUDE_MODELS;
+  const overrides = profile && declaredContextWindows(profile);
   const models = [...new Map(listed.map(model => {
     const value = claudeModelBase(model.value);
     // The suffix the gateway listed the model under is its own declaration of the long-context variant.
-    const longContext = /(?:\[1m\])+$/i.test(model.value);
+    const longContext = !overrides?.has(value) && /(?:\[1m\])+$/i.test(model.value);
     return [value, { ...model, value, longContext, name: model.name === model.value ? claudeModelName(value) : model.name.replace(/\s*\[1m\]$/i, '') }];
   })).values()];
   if (currentModel && !models.some(model => model.value === currentModel)) models.unshift({ value: currentModel, name: currentModel, longContext: false, configOptions: [] });
   return models.map(model => {
+    const window = overrides?.get(model.value) ?? model.contextWindow;
+    const providerDefault = model.longContext || (window !== undefined && (!claudeNativeModel(model.value) || window >= 1_000_000));
     const declared = model.configOptions.filter(option => option.id === 'effort');
     // A source may list native Claude ids without capability metadata. Missing metadata must not
     // hide the CLI's effort control; explicit source levels still win, and unknown ids need them.
@@ -207,10 +228,10 @@ export function claudeModels(configured?: string, catalog?: ModelInfo[], probe?:
         currentValue: model.value === currentModel ? selection.params.fast ?? 'default' : 'default',
         description: 'Default follows Claude Code. On requests Fast; whether it applies depends on the model, account, organization policy and upstream service. Fast may cost more; a change applies once the session is idle.',
         options: [{ value: 'default', name: 'Default' }, { value: 'true', name: 'On' }, { value: 'false', name: 'Off' }],
-      }] : []), ...(claudeLongContextModel(model.value, probe, model.contextWindow, model.longContext) ? [{
+      }] : []), ...(claudeLongContextModel(model.value, probe, window, model.longContext) ? [{
         id: 'context', name: 'Context', category: 'model_config', type: 'select' as const,
         currentValue: model.value === currentModel ? currentContext : 'default',
-        description: `Requests a 1M context window; whether it applies depends on the account, organization policy and upstream model, and it may cost more. ${(!claudeNativeModel(model.value) && model.contextWindow !== undefined) || (profile && declaresLongContext(profile, model.value)) ? 'Default uses the window the provider declares' : 'Default follows Claude Code'}; a change applies once the session is idle.`,
+        description: `Requests a 1M context window; whether it applies depends on the account, organization policy and upstream model, and it may cost more. ${providerDefault ? 'Default uses the window the provider declares' : 'Default follows Claude Code'}; a change applies once the session is idle.`,
         options: [{ value: 'default', name: 'Default' }, { value: '1m', name: '1M' }],
       }] : [])],
     };
@@ -253,12 +274,12 @@ export async function validateModelSelection(profile: NativeBackendProfileConfig
     // A window the profile declares answers for the model without asking the gateway.
     const declared = declaredContextWindows(profile).get(claudeModelBase(model));
     if (declared !== undefined) catalog = [{ value: claudeModelBase(model), name: model, configOptions: [], contextWindow: declared }];
-    else if (!claudeNativeModel(model)) {
+    else if (hasGatewayCatalog(profile)) {
       try { catalog = await claudeGatewayModels(profile); }
       catch (error) { throw new AppError('NATIVE_MODEL_CATALOG_UNAVAILABLE', `Claude could not verify this gateway model's context limit (${error instanceof Error ? error.message : String(error)}).`, 503); }
     }
-    const declaredLongContext = catalog?.some(item => claudeModelBase(item.value) === claudeModelBase(model) && /(?:\[1m\])+$/i.test(item.value)) ?? false;
-    if (!claudeLongContextModel(model, probe, gatewayModelWindow(model, catalog), declaredLongContext)) {
+    const declaredLong = catalogDeclaresLongSuffix(model, catalog);
+    if (!claudeLongContextModel(model, probe, gatewayModelWindow(model, catalog), declaredLong)) {
       throw new AppError('INVALID_MODEL_PARAMETER', 'This model has no declared 1M context support; choose a supported model or reset Context to default.');
     }
   }

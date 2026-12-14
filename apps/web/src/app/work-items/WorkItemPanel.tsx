@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { WORK_ITEM_LIMITS, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type NativeBackendCatalogEntry, type WorkItem, type WorkItemCommand, type WorkItemEvent, type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
@@ -12,14 +12,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { Notice } from '@/components/ui/notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
-import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconEllipsis, IconEye, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
+import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconCirclePause, IconEllipsis, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
 import { api } from '@/lib/api';
-import { agentMarkStyle, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { confirmDialog, promptDialog } from '@/lib/dialogs';
 import { formatDateTime, relativeTime } from '@/lib/i18n/format';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage, newId } from '@/lib/utils';
-import { useStores } from '../state/stores';
+import { MemberAvatar } from '../team/MemberAvatar';
+import { useLists, useSettings, useStores } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
 import { Markdown } from '../session/Markdown';
 import { isComposingKey } from '../session/composerKeyboard';
@@ -51,6 +52,11 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
   const liveLabel = useLiveLabel();
   const assigneeLabel = useAssigneeLabel();
   const { item, sessions, title, live, latestFailed, watchDue } = view;
+  const teamMembers = useLists((state) => state.teamMembers);
+  const boardSupervisor = useSettings((value) => value.workItems?.supervisor);
+  const assignees = useMemo(() => assigneeChoices(backends, teamMembers), [backends, teamMembers]);
+  // 跟进 (docs/TASK-BOARD.md §5.2): the member that planned it, else the board's, while it may orchestrate.
+  const supervisor = teamMembers.find((member) => member.id === (item.supervisorMemberId ?? boardSupervisor) && !member.archivedAt && member.capabilities.orchestrate);
   const update = (patch: Parameters<typeof workItems.update>[1]) => void workItems.update(item.id, patch);
   const children = views.filter((entry) => entry.item.parentId === item.id);
   const parent = item.parentId ? views.find((entry) => entry.item.id === item.parentId) : undefined;
@@ -97,7 +103,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
         ref={panel}
         tabIndex={-1}
         aria-label={t`任务详情`}
-        className="absolute inset-y-4 right-4 z-(--z-panel) flex w-[440px] max-w-[calc(100%-32px)] flex-col rounded-xl bg-bg shadow-peek outline-none animate-in fade-in-0 slide-in-from-right-3 duration-[var(--duration-medium)] ease-[var(--ease-decelerate)] max-md:inset-0 max-md:w-auto max-md:max-w-none max-md:rounded-none"
+        className="absolute inset-y-4 right-4 z-(--z-panel) flex w-[440px] max-w-[calc(100%-32px)] flex-col rounded-card bg-bg shadow-peek outline-none animate-in fade-in-0 slide-in-from-right-3 duration-[var(--duration-medium)] ease-[var(--ease-decelerate)] max-md:inset-0 max-md:w-auto max-md:max-w-none max-md:rounded-none"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 pl-4 pr-3 edge-b">
           <StatusIcon status={item.status} />
@@ -108,7 +114,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
               <Tip label={t`更多操作`}><DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger></Tip>
               <DropdownMenuContent align="end">
                 {!item.parentId && onNewChild && <DropdownMenuItem onSelect={() => onNewChild?.(item)}><IconListTodo /><Trans>新建子任务</Trans></DropdownMenuItem>}
-                {item.status !== 'cancelled' && <DropdownMenuItem onSelect={() => update({ status: 'cancelled' })}><IconSlash /><Trans>无需关注</Trans></DropdownMenuItem>}
+                {item.status !== 'cancelled' && <DropdownMenuItem onSelect={() => update({ status: 'cancelled' })}><IconSlash /><Trans>取消任务</Trans></DropdownMenuItem>}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="danger" onSelect={() => void remove()}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
               </DropdownMenuContent>
@@ -125,7 +131,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             <dd className="flex min-h-7 items-center gap-2">
               <ValueMenu label={<><StatusIcon status={item.status} />{statusLabel(item.status)}</>}>
                 <DropdownMenuRadioGroup value={item.status} onValueChange={(value) => update({ status: value as WorkItemStatus })}>
-                  {WORK_ITEM_STATUSES.map((status) => <DropdownMenuRadioItem key={status} value={status}><StatusIcon status={status} />{statusLabel(status)}</DropdownMenuRadioItem>)}
+                  {WORK_ITEM_STATUSES.map((status) => <Fragment key={status}>{status === 'watching' && <DropdownMenuSeparator />}<DropdownMenuRadioItem value={status}><StatusIcon status={status} />{statusLabel(status)}</DropdownMenuRadioItem></Fragment>)}
                 </DropdownMenuRadioGroup>
               </ValueMenu>
               {live && <span className="inline-flex items-center gap-1.5 text-xs text-fg-3"><LiveMark live={live} words={false} />{liveLabel(live)}</span>}
@@ -133,11 +139,15 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             <dt className="text-fg-3"><Trans>执行者</Trans></dt>
             <dd className="flex min-h-7 items-center">
               <ValueMenu label={<><AssigneeMark assignee={item.assignee} />{assigneeLabel(item.assignee)}</>}>
-                <DropdownMenuRadioGroup value={assigneeValue(item.assignee)} onValueChange={(value) => { const next = assigneeChoices(backends).find((choice) => assigneeValue(choice) === value); if (next && !(next.kind === 'agent' && item.assignee.kind === 'agent' && next.backendId === item.assignee.backendId)) update({ assignee: next }); }}>
-                  {assigneeChoices(backends).map((choice) => <DropdownMenuRadioItem key={assigneeValue(choice)} value={assigneeValue(choice)}><AssigneeMark assignee={choice} size={16} />{assigneeLabel(choice)}</DropdownMenuRadioItem>)}
+                <DropdownMenuRadioGroup value={assigneeValue(item.assignee)} onValueChange={(value) => { const next = assignees.find((choice) => assigneeValue(choice) === value); if (next && assigneeValue(next) !== assigneeValue(item.assignee)) update({ assignee: next }); }}>
+                  {assignees.map((choice) => <DropdownMenuRadioItem key={assigneeValue(choice)} value={assigneeValue(choice)}><AssigneeMark assignee={choice} size={16} />{assigneeLabel(choice)}</DropdownMenuRadioItem>)}
                 </DropdownMenuRadioGroup>
               </ValueMenu>
             </dd>
+            {supervisor && <>
+              <dt className="text-fg-3"><Trans>跟进</Trans></dt>
+              <dd className="flex min-h-7 items-center gap-2"><MemberAvatar member={supervisor} size={14} />{supervisor.name}</dd>
+            </>}
             <dt className="text-fg-3"><Trans>项目</Trans></dt>
             <dd className="flex min-h-7 items-center">
               <ValueMenu label={project?.name ?? <span className="text-fg-3"><Trans>无项目</Trans></span>}>
@@ -231,7 +241,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
                 const own = liveOf([session]).live;
                 return (
                   <button key={session.id} type="button" onClick={() => onOpenSession(session.id)} className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-sm text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
-                    <AgentLogo backend={sessionBackend(session)} size={14} style={agentMarkStyle(sessionBackend(session))} />
+                    <AgentLogo backend={sessionBackend(session)} size={14} />
                     <span className="min-w-0 flex-1 truncate">{session.title}</span>
                     {own === 'waiting'
                       ? <span className="shrink-0 text-2xs text-warning">{liveLabel('waiting')}</span>
@@ -279,6 +289,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
   onAccepted: (item: WorkItem) => void;
 }) {
   const { t } = useLingui();
+  const statusLabel = useStatusLabel();
   const [note, setNote] = useState(item.watch?.note ?? '');
   const [delegation, setDelegation] = useState<AssistantDelegation>();
   const [addingTrack, setAddingTrack] = useState(false);
@@ -356,10 +367,10 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
   };
 
   return (
-    <section className="mb-4 rounded-xl bg-subtle p-3 shadow-[inset_0_0_0_1px_var(--line)]">
+    <section className="mb-4 rounded-card bg-subtle p-3 shadow-[inset_0_0_0_1px_var(--line)]">
       <div className="mb-2 flex items-center gap-2 text-xs text-fg-3">
-        <IconEye className="size-3.5 shrink-0" />
-        <span className="font-medium text-fg-2"><Trans>观测设置</Trans></span>
+        <IconCirclePause className="size-3.5 shrink-0" />
+        <span className="font-medium text-fg-2">{statusLabel('watching')}</span>
         {item.watch?.until && (
           <span className={cn('ml-auto inline-flex items-center gap-1 tabular-nums', watchDue ? 'text-warning' : 'text-fg-3')}>
             <IconCalendarClock className="size-3" />
@@ -369,8 +380,8 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
       </div>
 
       <Input
-        aria-label={t`观测备注`}
-        placeholder={t`记录在等什么，或要观测的指标…`}
+        aria-label={t`暂缓备注`}
+        placeholder={t`在等什么…`}
         value={note}
         maxLength={WORK_ITEM_LIMITS.watchNote}
         onChange={(event) => setNote(event.target.value)}
@@ -392,7 +403,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
       </div>
 
       {delegation && delegation.state === 'active' ? (
-        <div className="flex items-start gap-2 rounded-lg bg-bg px-2.5 py-2 text-xs shadow-[inset_0_0_0_1px_var(--line)]">
+        <div className="flex items-start gap-2 rounded-container bg-bg px-2.5 py-2 text-xs shadow-[inset_0_0_0_1px_var(--line)]">
           <div className="min-w-0 flex-1">
             <div className="font-medium text-fg">{describeTrigger(delegation.trigger)}</div>
             <div className="mt-0.5 truncate text-fg-3">{delegation.attention}</div>
@@ -400,7 +411,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
           <Button size="xs" variant="quiet" busy={endingTrack} onClick={() => void endTracking()}><Trans>结束追踪</Trans></Button>
         </div>
       ) : addingTrack ? (
-        <div className="flex flex-col gap-2 rounded-lg bg-bg p-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
+        <div className="flex flex-col gap-2 rounded-container bg-bg p-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
           <div className="flex items-center gap-2">
             <Select
               label={t`追踪方式`}
@@ -627,7 +638,7 @@ function CommandLine({ command }: { command: WorkItemCommand }) {
   );
 }
 
-/** 开始 / 观测中 / 完成 / 返工 / 无需关注 / 再开一个会话. Only the owner marks an item done. */
+/** 开始 / 暂缓 / 完成 / 返工 / 取消任务 / 再开一个会话. Only the owner marks an item done. */
 function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDone, onDismiss, onRework }: {
   item: WorkItem;
   hasSessions: boolean;
@@ -645,8 +656,8 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
   const wrap = (node: ReactNode) => <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>{node}</OfflineActionTip>;
   return (
     <div className="mb-5 flex flex-wrap items-center gap-2">
-      {item.status === 'todo' && agent && wrap(<Button size="sm" variant="primary" disabled={server.offline} busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>)}
-      {item.status === 'watching' && wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onResume}><IconPlay /><Trans>恢复进行中</Trans></Button>)}
+      {item.status === 'todo' && item.assignee.kind !== 'owner' && wrap(<Button size="sm" variant="primary" disabled={server.offline} busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>)}
+      {item.status === 'watching' && wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onResume}><IconPlay /><Trans>继续</Trans></Button>)}
       {item.status === 'review' && <>
         {wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
         {hasSessions && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onRework}><IconRotateCcw /><Trans>返工</Trans></Button>)}
@@ -654,9 +665,9 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
       {item.status === 'doing' && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
       {item.status === 'watching' && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
       {!closed && item.status !== 'watching' && wrap(
-        <Button size="sm" variant={item.status === 'doing' ? 'secondary' : 'ghost'} disabled={server.offline} onClick={onWatch}><IconEye /><Trans>观测中</Trans></Button>,
+        <Button size="sm" variant={item.status === 'doing' ? 'secondary' : 'ghost'} disabled={server.offline} onClick={onWatch}><IconCirclePause /><Trans>暂缓</Trans></Button>,
       )}
-      {!closed && wrap(<Button size="sm" variant="ghost" disabled={server.offline} onClick={onDismiss}><IconSlash /><Trans>无需关注</Trans></Button>)}
+      {!closed && wrap(<Button size="sm" variant="ghost" disabled={server.offline} onClick={onDismiss}><IconSlash /><Trans>取消任务</Trans></Button>)}
       {closed && wrap(<Button size="sm" variant="secondary" disabled={server.offline} onClick={onResume}><IconRotateCcw /><Trans>重新打开</Trans></Button>)}
       {(item.status === 'doing' || item.status === 'review' || item.status === 'watching') && agent && wrap(
         <Button size="sm" variant="ghost" disabled={server.offline} busy={starting} onClick={onStart}><IconPlus /><Trans>再开一个会话</Trans></Button>,
@@ -700,7 +711,7 @@ function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
       case 'session': return event.detached ? t`移出会话「${sessionTitle(event.sessionId) ?? '…'}」` : t`加入会话「${sessionTitle(event.sessionId) ?? '…'}」`;
       case 'comment': return <span className="whitespace-pre-wrap break-words text-fg select-text">{event.text}</span>;
       case 'question': return <span className="whitespace-pre-wrap break-words select-text">{t`提问：${event.question.text}`}</span>;
-      case 'answer': return <span className="whitespace-pre-wrap break-words select-text">{t`回答：${event.text}`}</span>;
+      case 'answer': return <span className="whitespace-pre-wrap break-words select-text">{event.by === 'assistant' ? t`跟进：${event.text}` : t`回答：${event.text}`}</span>;
       case 'submit': return t`交付`;
       case 'rework': return <span className="whitespace-pre-wrap break-words select-text">{event.by === 'assistant' ? t`跟进返工：${event.text}` : t`返工：${event.text}`}</span>;
       case 'nudge': return <span className="whitespace-pre-wrap break-words select-text">{t`跟进：${event.text}`}</span>;
@@ -719,7 +730,7 @@ function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
           <span className="shrink-0 pt-px text-xs tabular-nums text-fg-4">{relativeTime(event.at)}</span>
         </div>
       ))}
-      <div className="mt-3 rounded-xl bg-subtle shadow-[inset_0_0_0_1px_var(--line)]">
+      <div className="mt-3 rounded-card bg-subtle shadow-[inset_0_0_0_1px_var(--line)]">
         <textarea
           aria-label={t`评论`}
           placeholder={t`写评论…`}
@@ -780,7 +791,7 @@ function Verification({ verification, onOpenSession }: { verification: WorkItemV
     <section className="mb-5">
       <SectionHeading count={relativeTime(verification.endedAt ?? verification.at)}><Trans>核验</Trans></SectionHeading>
       <div className="flex min-h-8 items-center gap-2 px-1 text-sm">
-        {running ? <Spinner className="size-3.5 text-fg-3" /> : <AgentLogo backend={verification.backendId} size={14} style={agentMarkStyle(verification.backendId)} />}
+        {running ? <Spinner className="size-3.5 text-fg-3" /> : <AgentLogo backend={verification.backendId} size={14} />}
         <span className={cn('shrink-0 font-medium', label.against ? 'text-danger' : 'text-fg')}>{label.label}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{backendLabel(verification.backendId)}{verification.model ? ` · ${verification.model}` : ''}</span>
         {verification.sessionId && <Button size="xs" variant="ghost" onClick={() => onOpenSession(verification.sessionId!)}><Trans>打开会话</Trans></Button>}

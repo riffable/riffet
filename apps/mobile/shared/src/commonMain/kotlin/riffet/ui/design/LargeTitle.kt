@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import riffet.ui.theme.LocalRiffetColors
@@ -93,12 +94,14 @@ internal fun LargeTitleBar(
     state: LargeTitleState,
     background: Color,
     modifier: Modifier = Modifier,
+    /** Overrides the bar title's style (a prominent tab root); null keeps `barTitle`. */
+    titleStyle: TextStyle? = null,
     navigation: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     StyleTopBar(
         title = {
-            Text(title, style = LocalRiffetTypography.current.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(title, style = titleStyle ?: LocalRiffetTypography.current.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.graphicsLayer { alpha = ((state.collapse - 0.45f) / 0.55f).coerceIn(0f, 1f) })
         },
         navigation = navigation, actions = actions, background = background, modifier = modifier,

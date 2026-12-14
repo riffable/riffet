@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import type { NativeTurnTarget, Run } from '@riffet/contracts';
 import type { AgentHost, AgentRunRef, AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
-import { DeferredSteerInputs, materializeNativeInput, slashTokens, versionAtLeast } from '@riffet/plugin-api/kit';
+import { DeferredSteerInputs, materializeNativeInput, samePathSync, slashTokens, versionAtLeast } from '@riffet/plugin-api/kit';
 import { isAgyHookProcess } from './steer-hooks.js';
 import { AGY_ID, AGY_STEER_MIN_VERSION, type AgyRecord, type AgySnapshot } from './protocol.js';
 import { matchesLaunchWorkspace, nativeStatus, owned, waiting, type Hub, type Runtime } from './runtime.js';
@@ -56,12 +56,7 @@ export async function steer(hub: Hub, host: AgentHost, request: AgentSendRequest
   if ((input.references?.length || input.agents?.length) && (sourceText === undefined || sourceText === input.text)) {
     throw host.error('STEER_REJECTED', 'The reference or mention could not be included in the steer message', 409);
   }
-  const { text } = await materializeNativeInput({
-    readAttachment: async id => {
-      const file = await host.readAttachment(id);
-      return { ...file, data: Buffer.from(file.data) };
-    },
-  }, input);
+  const { text } = await materializeNativeInput(host, input);
   const sessionId = request.context.session.id;
   const runtime = hub.runtimes.get(sessionId);
   const turn = runtime && writableTurn(runtime);
@@ -137,7 +132,8 @@ export async function claimAgySteer(hub: Hub, sessionId: string, nonce: string, 
       || (payload.hookEventName !== 'PreInvocation' && payload.hookEventName !== 'PostInvocation')
       || !Number.isSafeInteger(payload.invocationNum) || payload.invocationNum < 0
       || typeof payload.artifactDirectoryPath !== 'string'
-      || resolve(payload.artifactDirectoryPath) !== resolve(runtime.launch.geminiDir, 'antigravity-cli', 'brain', active.nativeSessionId)) return;
+      || !payload.artifactDirectoryPath
+      || !samePathSync(payload.artifactDirectoryPath, resolve(runtime.launch.geminiDir, 'antigravity-cli', 'brain', active.nativeSessionId))) return;
     if (!(await matchesLaunchWorkspace(runtime, payload))) return;
     if (!await isAgyHookProcess(payload.hookPid, await owned(runtime), signal)) return;
     const status = await nativeStatus(runtime);

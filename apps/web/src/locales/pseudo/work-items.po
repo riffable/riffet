@@ -29,10 +29,6 @@ msgid "{0} 有变化"
 msgstr ""
 
 #: src/app/work-items/AssistantSetup.tsx
-msgid "{abilities} 项"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
 msgid "{openDelegations} 项进行中"
 msgstr ""
 
@@ -124,14 +120,6 @@ msgstr ""
 msgid "会话会保留，只是不再属于它。删除后无法恢复。"
 msgstr ""
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "保存"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "保存为 AGENTS.md，下次启动时生效"
-msgstr ""
-
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "停下待处理"
 msgstr ""
@@ -146,10 +134,6 @@ msgstr ""
 
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "全部项目"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "关于你"
 msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx
@@ -242,10 +226,15 @@ msgstr ""
 msgid "发送回答"
 msgstr ""
 
-#: src/app/work-items/AssistantSetup.tsx
 #: src/app/work-items/NewWorkItemDialog.tsx
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "取消"
+msgstr ""
+
+#: src/app/work-items/WorkItemCard.tsx
+#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "取消任务"
 msgstr ""
 
 #: src/app/work-items/QuestionCard.tsx
@@ -264,6 +253,10 @@ msgstr ""
 #. placeholder {0}: file.path
 #: src/app/work-items/AssistantSetup.tsx
 msgid "在 Finder 中显示 {0}"
+msgstr ""
+
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "在等什么…"
 msgstr ""
 
 #: src/app/work-items/parts.tsx
@@ -319,13 +312,14 @@ msgstr ""
 msgid "展开"
 msgstr ""
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "已修改"
-msgstr ""
-
 #: src/app/work-items/WorkItemPanel.tsx
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "已到期"
+msgstr ""
+
+#: src/app/work-items/parts.tsx
+msgctxt "work-item-status"
+msgid "已取消"
 msgstr ""
 
 #: src/app/work-items/AssistantSetup.tsx
@@ -380,29 +374,13 @@ msgctxt "work-item-status"
 msgid "待验收"
 msgstr ""
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉「{title}」"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉「{title}」？"
-msgstr ""
-
-#: src/app/work-items/WorkItemPanel.tsx
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "恢复进行中"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "恢复默认"
-msgstr ""
-
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "成功"
+msgstr ""
+
+#: src/app/work-items/parts.tsx
+msgctxt "work-item-assignee"
+msgid "成员"
 msgstr ""
 
 #: src/app/work-items/InboxAlertDock.tsx
@@ -434,11 +412,7 @@ msgid "执行者"
 msgstr ""
 
 #: src/app/work-items/WorkItemsPage.tsx
-msgid "拖到这里转入观测中"
-msgstr ""
-
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "持续观测"
+msgid "拖到这里暂缓"
 msgstr ""
 
 #. placeholder {0}: event.note
@@ -518,14 +492,6 @@ msgstr ""
 msgid "新建子任务"
 msgstr ""
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法保存"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法删除"
-msgstr ""
-
 #: src/app/work-items/parts.tsx
 msgid "无法判断"
 msgstr ""
@@ -558,23 +524,8 @@ msgstr ""
 msgid "无法结束追踪"
 msgstr ""
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法读取记忆"
-msgstr ""
-
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "无法返工"
-msgstr ""
-
-#: src/app/work-items/WorkItemCard.tsx
-#: src/app/work-items/WorkItemPanel.tsx
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "无需关注"
-msgstr ""
-
-#: src/app/work-items/parts.tsx
-msgctxt "work-item-status"
-msgid "无需关注"
 msgstr ""
 
 #: src/app/work-items/NewWorkItemDialog.tsx
@@ -587,7 +538,25 @@ msgid "明天 9:00"
 msgstr ""
 
 #: src/app/work-items/WorkItemsPage.tsx
-msgid "显示其余 {hiddenDone} 项"
+msgid "显示其余 {hidden} 项"
+msgstr ""
+
+#: src/app/work-items/WorkItemCard.tsx
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "暂缓"
+msgstr ""
+
+#: src/app/work-items/parts.tsx
+msgctxt "work-item-status"
+msgid "暂缓"
+msgstr ""
+
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "暂缓到期"
+msgstr ""
+
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "暂缓备注"
 msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx
@@ -604,6 +573,10 @@ msgstr ""
 
 #: src/app/work-items/InboxPage.tsx
 msgid "未处理 ({unreadTotal})"
+msgstr ""
+
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "未设提醒"
 msgstr ""
 
 #: src/app/work-items/InboxPage.tsx
@@ -780,6 +753,11 @@ msgid "结果未知"
 msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/WorkItemsPage.tsx
+msgid "继续"
+msgstr ""
+
+#: src/app/work-items/WorkItemPanel.tsx
 msgid "编辑描述"
 msgstr ""
 
@@ -788,6 +766,12 @@ msgid "网页变化"
 msgstr ""
 
 #: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
+msgid "职责"
+msgstr ""
+
+#: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
 msgid "能力"
 msgstr ""
 
@@ -803,14 +787,6 @@ msgstr ""
 msgid "要做什么"
 msgstr ""
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "要增加或更正，直接告诉「{memberName}」"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "要增加或更正，直接告诉个人助理"
-msgstr ""
-
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "要改什么"
 msgstr ""
@@ -819,41 +795,8 @@ msgstr ""
 msgid "要新增或修改，直接告诉个人助理"
 msgstr ""
 
-#: src/app/work-items/WorkItemPanel.tsx
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "观测中"
-msgstr ""
-
-#: src/app/work-items/parts.tsx
-msgctxt "work-item-status"
-msgid "观测中"
-msgstr ""
-
-#: src/app/work-items/WorkItemsPage.tsx
-msgid "观测到期"
-msgstr ""
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "观测备注"
-msgstr ""
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "观测设置"
-msgstr ""
-
 #: src/app/work-items/AssistantSetup.tsx
-msgid "规则"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "记下的事"
-msgstr ""
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "记录在等什么，或要观测的指标…"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
 msgid "记忆"
 msgstr ""
 
@@ -865,6 +808,10 @@ msgstr ""
 msgid "评论"
 msgstr ""
 
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "跟进"
+msgstr ""
+
 #. placeholder {0}: event.text
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "跟进：{0}"
@@ -873,10 +820,6 @@ msgstr ""
 #. placeholder {0}: event.text
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "跟进返工：{0}"
-msgstr ""
-
-#: src/app/work-items/WorkItemCard.tsx
-msgid "转入观测"
 msgstr ""
 
 #: src/app/work-items/parts.tsx
@@ -931,10 +874,6 @@ msgstr ""
 msgid "还没有文件"
 msgstr ""
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "还没有记忆"
-msgstr ""
-
 #: src/app/work-items/parts.tsx
 msgctxt "work-item-status"
 msgid "进行中"
@@ -974,10 +913,6 @@ msgstr ""
 #. placeholder {0}: index + 1
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "验收标准 {0}"
-msgstr ""
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "默认"
 msgstr ""
 
 #: src/app/work-items/NewWorkItemDialog.tsx

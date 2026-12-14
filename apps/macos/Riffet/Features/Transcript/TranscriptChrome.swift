@@ -140,7 +140,7 @@ final class ChapterNavigationView: NSView {
             for (index, title) in titles.enumerated() {
                 if buttons.indices.contains(index) {
                     buttons[index].title = title
-                    buttons[index].toolTip = title
+                    buttons[index].setTip(title)
                     buttons[index].setAccessibilityLabel(title)
                     continue
                 }
@@ -149,7 +149,7 @@ final class ChapterNavigationView: NSView {
                 button.isBordered = false
                 button.setButtonType(.momentaryChange)
                 button.focusRingType = .none
-                button.toolTip = title
+                button.setTip(title)
                 button.setAccessibilityLabel(title)
                 button.onFocus = { [weak self, weak button] in
                     guard let self, let button else { return }
@@ -542,7 +542,7 @@ final class BackToBottomView: NSView {
         image.imageScaling = .scaleNone
         addSubview(image)
         applyElevation()
-        toolTip = String(localized: "回到底部 (⌘↓)")
+        setTip(String(localized: "回到底部 (⌘↓)"))
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(String(localized: "回到底部"))
@@ -611,7 +611,7 @@ final class WidthHandleView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        toolTip = String(localized: "拖动调整正文宽度，双击恢复默认")
+        setTip(String(localized: "拖动调整正文宽度，双击恢复默认"))
     }
 
     required init?(coder: NSCoder) { fatalError() }

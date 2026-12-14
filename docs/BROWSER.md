@@ -25,7 +25,7 @@ Agent CLI ─stdio─▶ riffet MCP shim ─HTTP─▶ 服务端 riffet-mcp：�
 
 ## 2. 插件形态
 
-`plugins/riffet/browser/`，`defaultEnabled: true`，形态同画布：manifest 声明，服务端实现，Web 和 Mac 各自绘制。关闭插件后，「技能与工具」里不再有这一项，已选它的会话调用时得 `TOOL_NOT_AVAILABLE`（原因写明插件已关闭），面板也从各端消失。浏览器进程随停用一起关掉。资料目录保留，重新开启后登录状态还在。
+`plugins/riffet/browser/`，`defaultEnabled: false`（默认关闭，按需在插件中心启用），形态同画布：manifest 声明，服务端实现，Web 和 Mac 各自绘制。关闭插件后，「技能与工具」里不再有这一项，已选它的会话调用时得 `TOOL_NOT_AVAILABLE`（原因写明插件已关闭），面板也从各端消失。浏览器进程随停用一起关掉。资料目录保留，重新开启后登录状态还在。
 
 ```
 plugins/riffet/browser/

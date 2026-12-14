@@ -8,7 +8,7 @@
 
 | 后端 | 原生执行与会话来源 | 终端视图 |
 | --- | --- | --- |
-| Cursor | 保留现有 tmux CLI、只读 chat store 和屏幕交互实现 | 完整 Cursor TUI |
+| Cursor | 保留现有 `riffet-mux` 终端中的 CLI、只读 chat store 和屏幕交互实现 | 完整 Cursor TUI |
 | Codex | Unix socket WebSocket App Server；使用官方 thread/turn、审批与输入请求（子 Agent 是独立 thread，按 `receiverThreadIds` 跟随） | `codex --remote` 附着同一个 App Server |
 | Claude Code | 原生 CLI、hooks 与 CLI 写入的 JSONL 历史（子 Agent 是 `subagents/agent-*.jsonl`）；网页操作经原生 hook/终端确认 | 完整 Claude TUI |
 | DeepSeek Harness | 自定义 profile 加载官方 base bundle 与小型 bridge 插件，直接调用原生 agent、会话、模型、审批和提问服务 | 网页直接使用协议交互 |
@@ -44,7 +44,7 @@ Antigravity 新会话的对话写在 agy 自己的 `~/.gemini/antigravity-cli/co
 
 发送后的图片显示缩略图，点击可在页面内放大预览；普通附件可打开预览并下载。旧原生消息也会从已保存的附件信息恢复文件名和图片类型。消息的发送状态、操作和时间戳放在同一行，窄屏按需换行；Web 用户消息的复制按钮位于发送时间后面。
 
-输入框里的图片附件同样是缩略图：发送前就能看清截的是哪一屏，点开在原图预览里看，右上角的 ✕ 逐张移除（移除后焦点落到相邻那张，不回到页面顶部）。从剪贴板粘贴时文件与文字一起收下——复制一段带图的网页内容不会只剩图、也不会有字没图；拖动文件到窗口任意位置都能收，整页会显示落点提示。上限与服务端一致：单个附件 24 MiB、单条消息 20 个；超了整批拒绝并说明是哪个文件超了，不会悄悄只收一半。同一张图重复拖入只算一个。
+输入框里的图片附件同样是缩略图：发送前就能看清截的是哪一屏，点开在原图预览里看，右上角的 ✕ 逐张移除（移除后焦点落到相邻那张，不回到页面顶部）。从剪贴板粘贴时文件与文字一起收下——复制一段带图的网页内容不会只剩图、也不会有字没图；拖动文件到窗口任意位置都能收，整页会显示落点提示。上限与服务端一致：Agent 会话的普通文件和视频每个 1 GiB、图片每个 24 MiB、单条消息 20 个；超了整批拒绝并说明是哪个文件超了，不会悄悄只收一半。同一张图重复拖入只算一个。
 
 桌面端输入文字后，模式选择右侧会出现一个无边框的四角展开图标：草稿在居中的面板里铺开写，附件轨、模式/模型/权限、待办与排队卡片都跟着进去，Esc 或关闭按钮退出；关闭后光标和滚动位置还在原处。它刻意没有快捷键——全屏是看得见的状态切换，不值得再占一个组合键。全屏时对话内容仍可见、可用滚轮继续读，但已从 Tab 顺序和点击范围里移出，编辑面只剩眼前这一个。
 
@@ -62,9 +62,9 @@ Web 桌面布局和 macOS 的章节导航附着在当前阅读回答的左侧，
 
 同一轮的上下文压缩记录与相邻的思考、工具调用归入同一个处理分组，最终回答单独展示。Web 中被打断的处理过程和引导消息之前的输出保持展开，手动展开或收起的选择优先。
 
-- **代码围栏有语法高亮**，与文件预览共用 `apps/web/src/lib/highlight.ts` 的 refractor 管线，45 种语言（ts/tsx/js/jsx/json/json5/yaml/toml/ini/sh/powershell/py/go/rs/java/kt/swift/c/cpp/cs/rb/php/dart/scala/lua/r/perl/objc/elixir/haskell/clojure/graphql/protobuf/docker/makefile/nginx/diff/regex/html/css/scss/md/sql 等）各自 `import()` 成独立 chunk。围栏进入视口才高亮，且 80ms 去抖——流式回答每帧都在改文字，只有稳定下来才值得分词；产出的 HTML 绑定它对应的那段源码，旧 token 不会贴到新代码上。围栏头部是独立于代码底色的一条工具条。
+- **代码围栏有语法高亮**，与文件预览共用 `apps/web/src/lib/highlight.ts` 的 Shiki 管线，55 种语言各自 `import()` 成独立 chunk。围栏进入视口才高亮，且 80ms 去抖——流式回答每帧都在改文字，只有稳定下来才值得分词；产出的 HTML 绑定它对应的那段源码，旧 token 不会贴到新代码上。围栏头部是独立于代码底色的一条工具条。
 - **围栏工具条**提供自动换行、复制源码，以及 Markdown、图表、HTML、SVG 的「源码 ⇄ 渲染」切换。
-- **图表**：Web、macOS、iOS 和 Android 可渲染 Mermaid、DOT/Graphviz、PlantUML、D2、Vega 和 Vega-Lite。图表随明暗外观与当前配色重新渲染；中文标签和 `<br/>` 换行沿用各引擎语法。引擎在本机提供，消息图表源码只放在 URL 片段中，不发送给服务端；图表中的外部数据、远程图片和未内置的 PlantUML 标准库不加载。Web 可打开图片预览；macOS 在流式回复结束后渲染，分享图片复用同一图表缓存。语法不完整、超出快照限制或渲染失败时保留源码。
+- **图表**：核心内置 Mermaid（`mermaid` 和 `mmd`），其他图表语言（如 D2、PlantUML、Graphviz、Vega）可通过声明 `contributes.diagrams` 的插件扩展，未安装对应插件时显示为普通代码块。图表随明暗外观与当前配色重新渲染；中文标签和 `<br/>` 换行沿用对应引擎语法。引擎在本机提供，消息图表源码只放在 URL 片段中，不发送给服务端；图表中的外部数据与远程图片不加载。Web 可打开图片预览；macOS 在流式回复结束后渲染，分享图片复用同一图表缓存。语法不完整、超出快照限制或渲染失败时保留源码。
 - **HTML / SVG** 围栏可在隔离页面预览，HTML 仅使用内联脚本、样式和内嵌资源；页面不能访问工作台存储、登录态或 API。JSX、TSX、MDX 组件不作为应用执行。
 - **数学公式**走 KaTeX（`remark-math` + `rehype-katex`）：`$…$`、`$$…$$`、` ```math ` 都渲染；`throwOnError:false`、`trust:false`，KaTeX 拒绝的内容回退成原文（流式里的半截公式保持原文）。超长公式在正文栏内横向滚动，不撑宽对话。
 - **行内代码里的文件路径可点**：形如 `src/app.ts:42` 的整段 inline code 变成能打开右侧预览的按钮；`npm run build` 这类不像路径的保持原样。
@@ -83,7 +83,7 @@ Claude Code 的运行状态结合原生 hooks、输入框上方的工作状态�
 
 Claude Code 的已验证 Opus 模型在模型参数里提供 Fast：默认继承原生配置，开启或关闭仅通过本次 CLI 的 `--settings` 覆盖文件传入，并随 Riffet 会话保存，不修改用户全局设置，也不改变 effort。当前接入要求 Claude Code 2.1.252 及以上，按该 CLI 的能力识别 Opus 别名、Opus 4.8 和 Opus 5 系列，保留网关前缀及日期后缀。运行中的回合及后台任务保持原配置，下次空闲启动或发送时应用新选择。该选项表示请求 Fast，实际速度仍受原生托管设置、账户、模型及上游服务限制，Fast 也可能增加费用。显式选择开启且 Riffet profile 使用自定义服务地址和 bearer 凭据时，仅为该进程加入官方文档要求的 `CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1`，处理网关凭据无法完成 Anthropic 客户端可用性预检查的情况；服务端仍可拒绝并降级。详见 [Claude Code Fast 文档](https://code.claude.com/docs/en/fast-mode)。
 
-Claude Code 的已验证 Opus／Sonnet 型号，以及网关明确声明窗口至少为 1,000,000 token 的自定义模型，提供「上下文：默认／1M」。网关目录中的 `runtime.max_input_tokens`、`max_input_tokens`、`context_window`、`context_length` 按此顺序取有效的正整数；模型没有声明时不按名称猜测窗口。默认模式会将所选未知自定义模型的精确窗口传给原生 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`，例如 DeepSeek 的 `1048576` 原样保留；切换模型会重新读取，不沿用上一模型的值。`claude-` 开头的型号由 CLI 按自带型号表判断，不接受这个变量：提供商里为这类型号声明 1M 时，改以原生 `[1m]` 启动，早于该型号发布的 CLI 也按 1M 运行；声明小于 1M 不改变 CLI 的判断。选择 1M 会传入原生 `[1m]` 模型选项，并与 Fast、推理强度独立保存；恢复默认会移除这一覆盖。已有原生 `[1m]` 会话也能还原菜单选择。Mac、Android 和 Web 复用 Cursor 的模型选择器，Fast 使用开关并保留默认入口，开启时在输入框旁显示闪电，选择 1M 时显示 1M 标签。实际窗口受 CLI、模型、账户及服务端能力约束；窗口未声明的自定义模型和 Haiku 不提供强制 1M 选项。详见 [Claude Code 模型配置](https://code.claude.com/docs/en/model-config)。
+Claude Code 的已验证 Opus／Sonnet 型号，以及网关目录或提供商配置明确声明窗口至少为 1,000,000 token（或带 `[1m]` 后缀）的模型，提供「上下文：默认／1M」。网关目录中的 `runtime.max_input_tokens`、`max_input_tokens`、`context_window`、`context_length` 按此顺序取有效的正整数；模型没有声明时不按名称猜测窗口。默认模式会将所选未知自定义模型的精确窗口传给原生 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`，例如 DeepSeek 的 `1048576` 原样保留（仅带 `[1m]` 后缀而无数字窗口时保留 `[1m]`）；切换模型会重新读取，不沿用上一模型的值。`claude-` 开头的型号由 CLI 按自带型号表判断，不接受这个变量：提供商覆写或网关目录为这类型号声明 1M（或带 `[1m]` 后缀）时，改以原生 `[1m]` 启动，早于该型号发布的 CLI 或第三方网关也能按 1M 运行；在提供商配置中覆写为小于 1M 的窗口优先于网关目录，不加 `[1m]`。选择 1M 会传入原生 `[1m]` 模型选项，并与 Fast、推理强度独立保存；恢复默认会移除这一覆盖。已有原生 `[1m]` 会话也能还原菜单选择。Mac、Android 和 Web 复用 Cursor 的模型选择器，Fast 使用开关并保留默认入口，开启时在输入框旁显示闪电，选择 1M 时显示 1M 标签。实际窗口受 CLI、模型、账户及服务端能力约束；窗口未声明的自定义模型和 Haiku 不提供强制 1M 选项。详见 [Claude Code 模型配置](https://code.claude.com/docs/en/model-config)。
 
 Riffet profile 明确配置凭据时，Claude Code 的认证限于该配置，包括未单独指定服务地址的配置：会话覆盖文件清空继承的 `ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_API_KEY`，通过进程内的 `apiKeyHelper` 读取该配置的独立环境变量。原生客户端在首次构建请求头前等待 helper，使 `Authorization` 与 `X-Api-Key` 使用同一凭据，避免首次请求只有 bearer，或混入 macOS Keychain 中另一个账户的 Console key，导致网关返回 401。helper 命令本身不含明文凭据，也不依赖服务退出时会删除的临时文件。官方 Anthropic 模型目录使用原生 `x-api-key` 认证，其他网关沿用 bearer。未配置凭据的本地原生账户继续沿用 CLI 登录。详见 [Claude Code 网关认证](https://code.claude.com/docs/en/llm-gateway-connect)。
 
@@ -94,6 +94,8 @@ Droid 的内置非 Auto 模型在模型参数里提供「上下文预算」：�
 Droid 的设置请求必须由对应 `requestId` 的 `settings_updated` 确认；空 RPC 应答不视为模型、推理强度或权限已经生效。无法确认时在发送用户消息前停止，不把期望值记成实际值。运行中，旧回合的设置回报不能覆盖用户已保存的下一轮选择。
 
 Droid 标准额度耗尽时，原生超额使用策略可能把 Opus 等标准模型切到 Droid Core，例如 Kimi。Riffet 会显示原生 `user_only` 系统通知；若明确选定的主模型发生未请求的变化，会尽快停止该轮、报告期望和实际模型，并保留原选择。Auto 的 `routedModelId` 和 Spec 的独立模型不当作主模型变更。额度路由发生在原生 CLI 内，收到通知后停止仍有传输和调度延迟，不能保证备用模型已经产生的请求或费用为零。用户可在 Droid `/limits` 检查额度与超额偏好，Riffet 不自动启用付费超额或修改全局偏好。详见 [Factory CLI Reference](https://docs.factory.com/droid-cli/cli-reference)。
+
+Web 会话的权限菜单会勾选 Agent 回报的实际权限。Codex 或 TRAE CLI 使用自定义权限时，菜单显示「自定义」并保留原选项供重选。Claude Code 报告某个提供商无法自动检查操作时，该提供商的 Auto 显示警示；保持 Auto 后，需要检查的操作仍可能逐次询问。权限信息随会话从所属服务器同步。Mac：W 类，本次更新 Web 会话。
 
 上下文用量显示在输入框的模型选择器右侧（环形进度 + 百分比）。计量及对应上限**必须由 provider 给出**（CLI 存储、协议帧，或它自己写的 rollout）才会画这个环；分项只有 CLI 提供分解时才列出，没有分项时点开只有比例条——工作台不会用事件日志去估算一个数字冒充模型用量。低于 75% 为蓝色、75% 起橙色、90% 起红色。
 
@@ -117,7 +119,7 @@ Codex 会话的环来自 app-server 的 `thread/tokenUsage/updated`：占用取�
 
 展开布局对齐规则：**内容与自己的行头左对齐**——顶层展开不加左缩进、不加竖线（缩进只留给工具组和工具行的二级展开那种真正的嵌套细节）。间距按相邻两项决定，组件自身不额外留白：回合之间最宽，用户消息到回答次之，一行行的工具调用彼此紧挨，正文与工具行之间留出与段落间距相同的距离。
 
-输入控制按浏览器连接分配。另一个设备可以观察终端，选择接管后，旧设备的输入和尺寸调整会因过期的控制编号被拒绝。断开浏览器不会停止 tmux 中的程序。
+输入控制按浏览器连接分配。另一个设备可以观察终端，选择接管后，旧设备的输入和尺寸调整会因过期的控制编号被拒绝。断开浏览器不会停止 `riffet-mux` 宿主中的程序。
 
 ## 模型输出速度（tok/s）
 
@@ -142,7 +144,7 @@ Agent 已交付最终答复、仍在等待本轮结束时，工作行在 10 秒�
 
 指标同时携带 Riffet run 或原生用户消息的身份，终端直接发送的回合也能显示速度。已完成测量写入统计账本，重连后按原生消息恢复；Claude 的历史 transcript 可按精确消息身份补录。Cursor 缺少原生精细时间戳，未观测的历史及工具响应仍可能无法测量；旧 Codex 回合若仅有 token 总量而没有生成计时，也不会用整轮运行时长填一个 TPS。
 
-各后端能拿到的数据差别很大，界面如实区分（TRAE CLI 与 Codex 共用驱动，口径相同；Droid 的口径见 `apps/server/src/backends/droid/runtime.ts`）：
+各后端能拿到的数据差别很大，界面如实区分（TRAE CLI 与 Codex 共用驱动，口径相同；Droid 的口径见 `plugins/riffet/droid/runtime.ts`）：
 
 | 后端 | token 数 | 时间窗口 |
 | --- | --- | --- |

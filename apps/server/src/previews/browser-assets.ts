@@ -1,4 +1,4 @@
-import { readFile, mkdir, readdir } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,6 @@ import type { Metafile } from 'esbuild';
 const development = import.meta.url.endsWith('.ts');
 const root = development ? resolve(fileURLToPath(new URL('../../../../', import.meta.url))) : undefined;
 const require = createRequire(import.meta.url);
-const pdfRoot = dirname(require.resolve('pdfjs-dist/package.json'));
 
 export async function buildPreviewAssets(directory: string): Promise<Metafile> {
   const { build } = await import('esbuild');
@@ -15,8 +14,6 @@ export async function buildPreviewAssets(directory: string): Promise<Metafile> {
   await mkdir(directory, { recursive: true });
   const { metafile } = await build({
     entryPoints: {
-      pdf: join(source, 'apps/server/src/previews/browser-pdf.ts'),
-      model: join(source, 'apps/server/src/previews/browser-model.ts'),
       structured: join(source, 'apps/server/src/previews/browser-structured.ts'),
     },
     outdir: directory, bundle: true, platform: 'browser', format: 'iife', target: ['chrome110', 'safari16.4'],
@@ -26,26 +23,13 @@ export async function buildPreviewAssets(directory: string): Promise<Metafile> {
 }
 
 let building: Promise<Metafile> | undefined;
-const browserScripts = new Map<string, Promise<string>>();
-export function browserScript(kind: 'pdf' | 'model' | 'structured'): Promise<string> {
-  let pending = browserScripts.get(kind);
-  if (!pending) {
-    pending = (async () => {
-      const directory = development ? join(root!, '.riffet/preview-assets') : fileURLToPath(new URL('./preview-assets/', import.meta.url));
-      if (development) await (building ??= buildPreviewAssets(directory).catch(error => { building = undefined; throw error; }));
-      return readFile(join(directory, `${kind}.js`), 'utf8');
-    })().catch(error => { browserScripts.delete(kind); throw error; });
-    browserScripts.set(kind, pending);
-  }
-  return pending;
-}
-
-let fonts: Promise<{ cmaps: Record<string, string>; standardFonts: Record<string, string> }> | undefined;
-export function pdfFonts(): NonNullable<typeof fonts> {
-  return fonts ??= Promise.all(['cmaps', 'standard_fonts'].map(async directory => {
-    const names = (await readdir(join(pdfRoot, directory))).filter(name => /\.(?:bcmap|pfb|ttf)$/i.test(name));
-    return Object.fromEntries(await Promise.all(names.map(async name => [name, (await readFile(join(pdfRoot, directory, name))).toString('base64')])));
-  })).then(([cmaps, standardFonts]) => ({ cmaps, standardFonts }));
+let script: Promise<string> | undefined;
+export function browserScript(): Promise<string> {
+  return script ??= (async () => {
+    const directory = development ? join(root!, '.riffet/preview-assets') : fileURLToPath(new URL('./preview-assets/', import.meta.url));
+    if (development) await (building ??= buildPreviewAssets(directory).catch(error => { building = undefined; throw error; }));
+    return readFile(join(directory, 'structured.js'), 'utf8');
+  })().catch(error => { script = undefined; throw error; });
 }
 
 let mathCss: Promise<string> | undefined;

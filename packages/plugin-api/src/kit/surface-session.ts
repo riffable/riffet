@@ -1,0 +1,485 @@
+import type { AwakeClock } from './awake-clock.js';
+import { AppError } from './errors.js';
+import type { TerminalSurfaceFrame } from './surface-grid.js';
+import {
+  SurfaceTracker,
+  surfaceFrameFromString,
+  type SurfaceObservationContext,
+  type SurfaceReading,
+  type TuiSurfaceProfile,
+} from './surface.js';
+import { waitFor } from './wait-for.js';
+
+export interface SurfaceWatchOptions {
+  readonly mode?: 'sync_or_quiet' | 'sync_only' | 'quiet_only';
+  readonly quietMs?: number;
+  readonly maxIntervalMs?: number;
+  readonly deltaOnly?: boolean;
+  readonly overscanAbove?: number;
+  readonly overscanBelow?: number;
+  readonly watchRowsFromBottom?: number;
+}
+
+/** Minimal structural terminal port accepted by both core `TerminalService` and plugin `AgentTerminals`. */
+export interface SurfaceTerminalPort {
+  surfaceFrame?(
+    terminalId: string,
+    options?: { fresh?: boolean; overscanAbove?: number; overscanBelow?: number },
+  ): Promise<TerminalSurfaceFrame | undefined>;
+  watchSurface?(
+    terminalId: string,
+    listener: (frame: TerminalSurfaceFrame, reason?: string) => void,
+    options?: SurfaceWatchOptions,
+  ): () => void;
+  /** True when `watchSurface` for this terminal is backed by real host pushes. */
+  supportsSurfaceWatch?(terminalId: string): boolean;
+  screen?(terminalId: string, options?: { fresh?: boolean; styled?: boolean }): Promise<string | undefined>;
+}
+
+/** Minimal lock-held terminal control port accepted by both core and plugin interaction callbacks. */
+export interface SurfaceControlPort {
+  surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
+  screen(options?: { styled?: boolean }): Promise<string | undefined>;
+}
+
+export interface SurfaceBinding {
+  readonly id: string;
+  readonly epoch: number;
+  readonly paneId?: string;
+  readonly streamId?: string;
+}
+
+export interface SurfaceCaptureOptions {
+  readonly fresh?: boolean;
+  readonly overscanAbove?: number;
+  readonly overscanBelow?: number;
+  readonly control?: SurfaceControlPort;
+  readonly throwOnStale?: boolean;
+}
+
+export interface SurfaceResolveOptions {
+  readonly observe?: boolean;
+  readonly nativeTurnOpen?: boolean;
+  readonly expectedOwnedText?: string;
+  readonly allowPlainPlaceholder?: boolean;
+}
+
+export type SurfaceReadOptions = SurfaceCaptureOptions & SurfaceResolveOptions;
+
+export interface SurfaceWatchSubscriptionOptions extends SurfaceWatchOptions {
+  readonly fallbackPollMs?: number;
+  readonly getBinding?: () => Promise<SurfaceBinding | undefined> | SurfaceBinding | undefined;
+}
+
+export interface SurfaceWaitForFrameOptions {
+  readonly control?: SurfaceControlPort;
+  readonly timeoutMs: number;
+  readonly fallbackIntervalMs?: number;
+  readonly afterFrameId?: number;
+  readonly afterRevision?: number;
+  readonly stableMs?: number;
+  readonly observe?: boolean;
+  readonly context?: SurfaceObservationContext;
+  readonly signal?: AbortSignal;
+  readonly watchOptions?: SurfaceWatchOptions;
+  readonly overscanAbove?: number;
+  readonly overscanBelow?: number;
+  readonly throwOnStale?: boolean;
+}
+
+export interface SurfaceSessionOptions {
+  readonly unknownEscalationMs?: number;
+  readonly clock?: Pick<AwakeClock, 'elapsedSince'>;
+  readonly allowPlainPlaceholder?: boolean;
+  readonly staleError?: (binding: SurfaceBinding, frame: TerminalSurfaceFrame) => Error;
+}
+
+const ANSI_SGR = /\x1b\[[0-9:;]*m/;
+const WAIT_ABORT = Symbol('surface wait abort');
+
+function matchesBinding(frame: TerminalSurfaceFrame, binding: SurfaceBinding): boolean {
+  if (frame.terminalId !== binding.id || frame.epoch !== binding.epoch) return false;
+  if (binding.paneId !== undefined && frame.paneId !== binding.paneId) return false;
+  if (binding.streamId !== undefined && frame.streamId !== binding.streamId) return false;
+  return true;
+}
+
+function staleReading(): SurfaceReading {
+  return {
+    zones: {},
+    keyboard: 'unknown',
+    foreground: 'unknown',
+    background: 'unknown',
+    draft: 'unknown',
+    reason: 'stale_frame',
+    escalationReady: false,
+  };
+}
+
+function missingReading(): SurfaceReading {
+  return {
+    zones: {},
+    keyboard: 'unknown',
+    foreground: 'unknown',
+    background: 'unknown',
+    draft: 'unknown',
+    reason: 'missing_composer',
+    escalationReady: false,
+  };
+}
+
+function extractWatchOptions(options: SurfaceWatchOptions): SurfaceWatchOptions | undefined {
+  const out: {
+    mode?: SurfaceWatchOptions['mode'];
+    quietMs?: number;
+    maxIntervalMs?: number;
+    deltaOnly?: boolean;
+    overscanAbove?: number;
+    overscanBelow?: number;
+    watchRowsFromBottom?: number;
+  } = {};
+  if (options.mode !== undefined) out.mode = options.mode;
+  if (options.quietMs !== undefined) out.quietMs = options.quietMs;
+  if (options.maxIntervalMs !== undefined) out.maxIntervalMs = options.maxIntervalMs;
+  if (options.deltaOnly !== undefined) out.deltaOnly = options.deltaOnly;
+  if (options.overscanAbove !== undefined) out.overscanAbove = options.overscanAbove;
+  if (options.overscanBelow !== undefined) out.overscanBelow = options.overscanBelow;
+  if (options.watchRowsFromBottom !== undefined) out.watchRowsFromBottom = options.watchRowsFromBottom;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Per-binding surface coordinator owning a `SurfaceTracker`, monotonic fallback frame ids,
+ * binding-safe captures, and optional `watchSurface` subscriptions / wake helpers.
+ */
+export class SurfaceSession {
+  private readonly tracker: SurfaceTracker;
+  private readonly watchers = new Set<() => void>();
+  private fallbackFrameId = 0;
+
+  constructor(
+    private readonly port: SurfaceTerminalPort,
+    profile: TuiSurfaceProfile,
+    private readonly options: SurfaceSessionOptions = {},
+  ) {
+    this.tracker = new SurfaceTracker(profile, options.unknownEscalationMs, options.clock);
+  }
+
+  private staleError(binding: SurfaceBinding, frame: TerminalSurfaceFrame): Error {
+    return this.options.staleError?.(binding, frame)
+      ?? new AppError('TERMINAL_INTERACTION_STALE', 'The terminal binding changed during surface capture', 409);
+  }
+
+  private fallbackFrame(raw: string, binding: SurfaceBinding): TerminalSurfaceFrame {
+    const frame = surfaceFrameFromString(raw, {
+      styleAvailable: ANSI_SGR.test(raw),
+      terminalId: binding.id,
+      paneId: binding.paneId ?? binding.id,
+      epoch: binding.epoch,
+      frameId: ++this.fallbackFrameId,
+      capturedAt: Date.now(),
+    });
+    return binding.streamId !== undefined ? { ...frame, streamId: binding.streamId } : frame;
+  }
+
+  async capture(
+    binding: SurfaceBinding,
+    options: SurfaceCaptureOptions = {},
+  ): Promise<TerminalSurfaceFrame | undefined> {
+    const { fresh = true, overscanAbove, overscanBelow, control, throwOnStale = false } = options;
+    const overscan = overscanAbove !== undefined || overscanBelow !== undefined
+      ? {
+          ...(overscanAbove !== undefined ? { overscanAbove } : {}),
+          ...(overscanBelow !== undefined ? { overscanBelow } : {}),
+        }
+      : undefined;
+
+    if (control?.surfaceFrame) {
+      const frame = overscan ? await control.surfaceFrame(overscan) : await control.surfaceFrame();
+      if (!frame) return undefined;
+      if (!matchesBinding(frame, binding)) {
+        if (throwOnStale) throw this.staleError(binding, frame);
+        return undefined;
+      }
+      return frame;
+    }
+
+    if (!control && this.port.surfaceFrame) {
+      const frame = await this.port.surfaceFrame(binding.id, { fresh, ...overscan });
+      if (!frame) return undefined;
+      if (!matchesBinding(frame, binding)) {
+        if (throwOnStale) throw this.staleError(binding, frame);
+        return undefined;
+      }
+      return frame;
+    }
+
+    const raw = control
+      ? await control.screen({ styled: true })
+      : await this.port.screen?.(binding.id, { fresh, styled: true });
+    return raw === undefined ? undefined : this.fallbackFrame(raw, binding);
+  }
+
+  resolve(
+    frame: TerminalSurfaceFrame,
+    binding: SurfaceBinding,
+    options: SurfaceResolveOptions = {},
+  ): { frame: TerminalSurfaceFrame; reading: SurfaceReading } {
+    if (!matchesBinding(frame, binding)) {
+      return { frame, reading: staleReading() };
+    }
+    const allowPlain = options.allowPlainPlaceholder ?? this.options.allowPlainPlaceholder;
+    const context: SurfaceObservationContext = {
+      nativeTurnOpen: options.nativeTurnOpen ?? false,
+      ...(options.expectedOwnedText !== undefined ? { expectedOwnedText: options.expectedOwnedText } : {}),
+      ...(allowPlain ? { allowPlainPlaceholder: true } : {}),
+    };
+    const reading = options.observe
+      ? this.tracker.observe(frame, context)
+      : this.tracker.readCurrent(frame, context);
+    return { frame, reading };
+  }
+
+  async read(
+    binding: SurfaceBinding,
+    options: SurfaceReadOptions = {},
+  ): Promise<{ frame?: TerminalSurfaceFrame; reading: SurfaceReading }> {
+    const frame = await this.capture(binding, options);
+    if (frame) return this.resolve(frame, binding, options);
+    const reading = options.observe
+      ? this.tracker.observeMissing(binding.id, binding.epoch, Date.now())
+      : missingReading();
+    return { reading };
+  }
+
+  private canPushWatch(terminalId: string): boolean {
+    if (!this.port.watchSurface) return false;
+    return this.port.supportsSurfaceWatch ? this.port.supportsSurfaceWatch(terminalId) : true;
+  }
+
+  watch(
+    terminalId: string,
+    onFrame: (frame: TerminalSurfaceFrame, reason?: string) => void,
+    options: SurfaceWatchSubscriptionOptions = {},
+  ): () => void {
+    const watchOpts = extractWatchOptions(options);
+    if (this.canPushWatch(terminalId)) {
+      let active = true;
+      const unsubscribe = this.port.watchSurface!(terminalId, (frame, reason) => {
+        if (active) onFrame(frame, reason);
+      }, watchOpts);
+      const stop = () => {
+        if (!active) return;
+        active = false;
+        this.watchers.delete(stop);
+        unsubscribe();
+      };
+      this.watchers.add(stop);
+      return stop;
+    }
+
+    const { fallbackPollMs, getBinding } = options;
+    if (!fallbackPollMs || fallbackPollMs <= 0 || !getBinding) return () => {};
+
+    let active = true;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (!active) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void tick();
+      }, fallbackPollMs);
+      timer.unref?.();
+    };
+    const tick = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      try {
+        const binding = await getBinding();
+        if (!active || !binding || binding.id !== terminalId) return;
+        const frame = await this.capture(binding, {
+          fresh: true,
+          overscanAbove: watchOpts?.overscanAbove,
+          overscanBelow: watchOpts?.overscanBelow,
+        });
+        if (active && frame) onFrame(frame, 'poll');
+      } catch {
+        // Best-effort fallback poll; next tick retries unless disposed.
+      } finally {
+        inFlight = false;
+        if (active) schedule();
+      }
+    };
+    schedule();
+    const stop = () => {
+      if (!active) return;
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      this.watchers.delete(stop);
+    };
+    this.watchers.add(stop);
+    return stop;
+  }
+
+  /** Returns a `waitFor`-compatible wake function backed by `port.watchSurface`, or `undefined` when unavailable. */
+  createWake(terminalId: string, options?: SurfaceWatchOptions): ((notify: () => void) => () => void) | undefined {
+    if (!this.canPushWatch(terminalId)) return undefined;
+    const watchOpts = options ? extractWatchOptions(options) : undefined;
+    return notify => {
+      let active = true;
+      const unsubscribe = this.port.watchSurface!(terminalId, () => {
+        if (active) notify();
+      }, watchOpts);
+      const stop = () => {
+        if (!active) return;
+        active = false;
+        this.watchers.delete(stop);
+        unsubscribe();
+      };
+      this.watchers.add(stop);
+      return stop;
+    };
+  }
+
+  async waitForFrame<T>(
+    binding: SurfaceBinding,
+    predicate: (frame: TerminalSurfaceFrame, reading: SurfaceReading) => T | false | undefined,
+    options: SurfaceWaitForFrameOptions,
+  ): Promise<{ value: T; frame: TerminalSurfaceFrame; reading: SurfaceReading } | undefined> {
+    const {
+      control,
+      timeoutMs,
+      afterFrameId,
+      afterRevision,
+      stableMs,
+      observe = false,
+      context,
+      signal,
+      watchOptions,
+      overscanAbove,
+      overscanBelow,
+      throwOnStale = false,
+    } = options;
+    const pushSupported = this.canPushWatch(binding.id);
+    const fallbackIntervalMs = options.fallbackIntervalMs ?? (pushSupported ? 250 : 80);
+
+    let pushedFrame: TerminalSurfaceFrame | undefined;
+    let fatalError: unknown;
+    let stableSinceWall: number | undefined;
+    let stableSinceFrame: number | undefined;
+    const disposeController = new AbortController();
+    const cancelOnDispose = () => disposeController.abort();
+    this.watchers.add(cancelOnDispose);
+    const combinedSignal = signal
+      ? AbortSignal.any([signal, disposeController.signal])
+      : disposeController.signal;
+
+    const mergedWatchOpts = extractWatchOptions({
+      ...watchOptions,
+      ...(overscanAbove !== undefined ? { overscanAbove } : {}),
+      ...(overscanBelow !== undefined ? { overscanBelow } : {}),
+    });
+    const wantedAbove = overscanAbove ?? watchOptions?.overscanAbove ?? 0;
+    const wantedBelow = overscanBelow ?? watchOptions?.overscanBelow ?? 0;
+
+    const wake = pushSupported
+      ? (notify: () => void) => {
+          let active = true;
+          const unsubscribe = this.port.watchSurface!(binding.id, frame => {
+            if (!active) return;
+            if (!control) {
+              if (!matchesBinding(frame, binding)) {
+                if (throwOnStale) fatalError = this.staleError(binding, frame);
+              } else if ((frame.overscanAbove ?? 0) >= wantedAbove && (frame.overscanBelow ?? 0) >= wantedBelow) {
+                pushedFrame = frame;
+              }
+            }
+            notify();
+          }, mergedWatchOpts);
+          const stop = () => {
+            if (!active) return;
+            active = false;
+            this.watchers.delete(stop);
+            unsubscribe();
+          };
+          this.watchers.add(stop);
+          return stop;
+        }
+      : undefined;
+
+    try {
+      const result = await waitFor<{ value: T; frame: TerminalSurfaceFrame; reading: SurfaceReading } | typeof WAIT_ABORT>(
+        async () => {
+          if (fatalError !== undefined || disposeController.signal.aborted) return WAIT_ABORT;
+          let frame: TerminalSurfaceFrame | undefined;
+          if (pushedFrame !== undefined) {
+            frame = pushedFrame;
+            pushedFrame = undefined;
+          } else {
+            try {
+              frame = await this.capture(binding, {
+                fresh: true,
+                control,
+                overscanAbove,
+                overscanBelow,
+                throwOnStale,
+              });
+            } catch (error) {
+              fatalError = error;
+              return WAIT_ABORT;
+            }
+          }
+          if (!frame) return false;
+          if (afterFrameId !== undefined && frame.frameId <= afterFrameId) return false;
+          if (afterRevision !== undefined && (frame.outputRevision === undefined || frame.outputRevision <= afterRevision)) {
+            return false;
+          }
+          if (frame.syncActive === true) return false;
+
+          const resolvedContext: SurfaceObservationContext = context ?? {
+            nativeTurnOpen: false,
+            ...(this.options.allowPlainPlaceholder ? { allowPlainPlaceholder: true } : {}),
+          };
+          const reading = observe
+            ? this.tracker.observe(frame, resolvedContext)
+            : this.tracker.readCurrent(frame, resolvedContext);
+          const value = predicate(frame, reading);
+          if (value === false || value === undefined) {
+            stableSinceWall = undefined;
+            stableSinceFrame = undefined;
+            return false;
+          }
+          if (!stableMs || stableMs <= 0) return { value, frame, reading };
+          if (frame.coverage === 'continuous' && frame.quietMs !== undefined && frame.quietMs >= stableMs) {
+            return { value, frame, reading };
+          }
+          const now = Date.now();
+          stableSinceWall ??= now;
+          stableSinceFrame ??= frame.capturedAt;
+          if (Math.max(now - stableSinceWall, frame.capturedAt - stableSinceFrame) >= stableMs) {
+            return { value, frame, reading };
+          }
+          return false;
+        },
+        { timeoutMs, intervalMs: fallbackIntervalMs, wake, signal: combinedSignal },
+      );
+
+      if (fatalError !== undefined) throw fatalError;
+      return result === WAIT_ABORT ? undefined : result;
+    } finally {
+      this.watchers.delete(cancelOnDispose);
+    }
+  }
+
+  reset(): void {
+    this.tracker.reset();
+  }
+
+  /** Unsubscribes all active `watch` / `createWake` registrations owned by this session. */
+  dispose(): void {
+    for (const stop of [...this.watchers]) stop();
+    this.watchers.clear();
+  }
+}

@@ -127,10 +127,10 @@ function StorageSkeleton() {
   const { t } = useLingui();
   return (
     <div className="flex flex-col gap-6" aria-busy aria-label={t`正在读取存储空间`}>
-      <Skeleton className="h-5 w-56 rounded" />
-      <Skeleton className="h-[132px] rounded-xl" />
-      <Skeleton className="h-[280px] rounded-xl" />
-      <Skeleton className="h-[220px] rounded-xl" />
+      <Skeleton className="h-5 w-56 rounded-piece" />
+      <Skeleton className="h-[132px] rounded-card" />
+      <Skeleton className="h-[280px] rounded-card" />
+      <Skeleton className="h-[220px] rounded-card" />
     </div>
   );
 }
@@ -164,7 +164,7 @@ function Overview({ data }: { data: StorageReport }) {
         <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
           <div className="flex min-w-0 flex-col gap-0.5">
             <p className="text-2xl font-semibold leading-7 tracking-tight text-fg tabular-nums">
-              {!waiting(data, 'folders') ? formatBytes(total) : <Skeleton className="inline-block h-6 w-24 rounded-sm align-middle" />}
+              {!waiting(data, 'folders') ? formatBytes(total) : <Skeleton className="inline-block h-6 w-24 rounded-small align-middle" />}
             </p>
             <Tip label={data.directory}><p className="truncate font-mono text-2xs text-fg-4">{data.directory}</p></Tip>
           </div>

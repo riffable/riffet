@@ -166,6 +166,94 @@ describe('StatsQuery', () => {
     expect(percentiles([])).toBeNull();
     expect(percentiles([1, 2, 3, 4])).toEqual({ p50: 2.5, p90: 3.7, p99: 3.9699999999999998, samples: 4 });
   });
+
+  it('returns deduplicated edited paths per session ordered by latest edit descending', () => {
+    const { store, project, session, query } = seed();
+    const otherSession = store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', title: 'Other' });
+    const insertTool = store.db.prepare(
+      'INSERT INTO tool_calls(session_id,tool_call_id,run_id,backend_id,tool_name,failed,at,kind,target_path) VALUES(?,?,?,?,?,?,?,?,?)',
+    );
+    insertTool.run(session.id, 't1', 'r1', 'claude', 'Edit', 0, T0 + 100, 'edit', '/repo/a.ts');
+    insertTool.run(session.id, 't2', 'r1', 'claude', 'Write', 0, T0 + 200, 'edit', '/repo/b.ts');
+    insertTool.run(session.id, 't3', 'r1', 'claude', 'Read', 0, T0 + 250, 'read', '/repo/read-only.ts');
+    insertTool.run(session.id, 't4', 'r1', 'claude', 'Edit', 0, T0 + 300, 'edit', '/repo/a.ts');
+    insertTool.run(session.id, 't5', 'r1', 'claude', 'Edit', 0, T0 + 350, 'edit', null);
+    insertTool.run(otherSession.id, 't6', 'r2', 'claude', 'Edit', 0, T0 + 400, 'edit', '/repo/other.ts');
+
+    expect(query.sessionEditedPaths(session.id)).toEqual(['/repo/a.ts', '/repo/b.ts']);
+    expect(query.sessionEditedPaths(otherSession.id)).toEqual(['/repo/other.ts']);
+    expect(query.sessionEditedPaths('missing-session')).toEqual([]);
+  });
+
+  it('computes AIF tool metrics including calls before first edit and optional project filter', () => {
+    const { store, project, session, query } = seed();
+    const otherProject = store.createProject('/tmp/other', 'Other project');
+    const otherSession = store.createSession({ projectId: otherProject.id, kind: 'native', backendId: 'claude', title: 'Other' });
+    const insertTool = store.db.prepare(
+      'INSERT INTO tool_calls(session_id,tool_call_id,run_id,backend_id,tool_name,failed,at,kind,target_path) VALUES(?,?,?,?,?,?,?,?,?)',
+    );
+
+    // Run 1 (project): 2 calls before first edit, then 1 edit, then 1 execute
+    insertTool.run(session.id, 'r1-1', 'r1', 'claude', 'Read', 0, T0 + 10, 'read', '/repo/a.ts');
+    insertTool.run(session.id, 'r1-2', 'r1', 'claude', 'Grep', 0, T0 + 20, 'search', null);
+    insertTool.run(session.id, 'r1-3', 'r1', 'claude', 'Edit', 0, T0 + 30, 'edit', '/repo/a.ts');
+    insertTool.run(session.id, 'r1-4', 'r1', 'claude', 'Bash', 0, T0 + 40, 'execute', null);
+
+    // Run 2 (project): 0 calls before first edit (starts with edit, then second edit)
+    insertTool.run(session.id, 'r2-1', 'r2', 'claude', 'Write', 0, T0 + 100, 'edit', '/repo/b.ts');
+    insertTool.run(session.id, 'r2-2', 'r2', 'claude', 'Edit', 0, T0 + 110, 'edit', '/repo/b.ts');
+
+    // Run 3 (project): 4 calls before first edit (including 1 failed), then 1 edit
+    insertTool.run(session.id, 'r3-1', 'r3', 'claude', 'Read', 0, T0 + 200, 'read', '/repo/c.ts');
+    insertTool.run(session.id, 'r3-2', 'r3', 'claude', 'Read', 1, T0 + 210, 'read', '/repo/missing.ts');
+    insertTool.run(session.id, 'r3-3', 'r3', 'claude', 'Glob', 0, T0 + 220, 'search', null);
+    insertTool.run(session.id, 'r3-4', 'r3', 'claude', 'Bash', 0, T0 + 230, 'execute', null);
+    insertTool.run(session.id, 'r3-5', 'r3', 'claude', 'Edit', 0, T0 + 240, 'edit', '/repo/c.ts');
+
+    // Run 4 (project): read-only run with no edits
+    insertTool.run(session.id, 'r4-1', 'r4', 'claude', 'Read', 0, T0 + 300, 'read', '/repo/d.ts');
+
+    // Run-less call (project): counted in totals/failures, excluded from per-run metrics
+    insertTool.run(session.id, 'orphan', null, 'claude', 'Edit', 1, T0 + 350, 'edit', '/repo/orphan.ts');
+
+    // Out-of-window calls: excluded
+    insertTool.run(session.id, 'early', 'r0', 'claude', 'Edit', 0, T0 - 1, 'edit', '/repo/early.ts');
+    insertTool.run(session.id, 'late', 'r9', 'claude', 'Edit', 0, T0 + 1000, 'edit', '/repo/late.ts');
+
+    // Second project: 1 call before edit
+    insertTool.run(otherSession.id, 'o1-1', 'ro1', 'claude', 'Read', 0, T0 + 400, 'read', '/other/x.ts');
+    insertTool.run(otherSession.id, 'o1-2', 'ro1', 'claude', 'Edit', 0, T0 + 410, 'edit', '/other/x.ts');
+
+    // Project-scoped: runsWithEdits=3 ([2, 0, 4] -> median=2, avg=2), totalCalls=13, failedCalls=2, callsWithPath=9
+    expect(query.aifToolMetrics(T0, T0 + 1000, project.id)).toEqual({
+      runsWithEdits: 3,
+      medianCallsBeforeEdit: 2,
+      avgCallsBeforeEdit: 2,
+      totalCalls: 13,
+      failedCalls: 2,
+      callsWithPath: 9,
+    });
+
+    // Global across both projects: runsWithEdits=4 ([0, 1, 2, 4] -> p50=1.5, avg=1.75), totalCalls=15, failedCalls=2, callsWithPath=11
+    expect(query.aifToolMetrics(T0, T0 + 1000)).toEqual({
+      runsWithEdits: 4,
+      medianCallsBeforeEdit: 1.5,
+      avgCallsBeforeEdit: 1.75,
+      totalCalls: 15,
+      failedCalls: 2,
+      callsWithPath: 11,
+    });
+
+    // Empty window / no edits
+    expect(query.aifToolMetrics(T0 + 5000, T0 + 6000)).toEqual({
+      runsWithEdits: 0,
+      medianCallsBeforeEdit: null,
+      avgCallsBeforeEdit: null,
+      totalCalls: 0,
+      failedCalls: 0,
+      callsWithPath: 0,
+    });
+  });
 });
 
 

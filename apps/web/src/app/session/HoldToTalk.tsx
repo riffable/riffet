@@ -49,7 +49,7 @@ export function HoldToTalkBar({ pressed, disabled, busy, tall, onPress, onZone, 
       type="button"
       disabled={disabled}
       className={cn(
-        'flex w-full min-w-0 select-none items-center justify-center rounded-xl text-base font-medium text-fg-2 outline-none transition-colors touch-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50',
+        'flex w-full min-w-0 select-none items-center justify-center rounded-control text-base font-medium text-fg-2 outline-none transition-colors touch-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50',
         tall ? 'min-h-11' : 'h-9',
         busy && 'disabled:opacity-100',
         pressed ? 'bg-active' : 'bg-subtle',
@@ -164,7 +164,7 @@ export function HoldBubble({ view, cancelling }: { view: DictationView; cancelli
   const space = view.written && view.live && needsSpace(view.written, view.live) ? ' ' : '';
   return (
     // The cancel tint lies over the elevated surface: on its own it is translucent, and the page would show through.
-    <div className={cn('relative flex flex-col gap-3 rounded-2xl bg-popover p-4 shadow-pop before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:bg-danger-soft before:transition-opacity *:relative', cancelling ? 'before:opacity-100' : 'before:opacity-0')}>
+    <div className={cn('relative flex flex-col gap-3 rounded-floating bg-popover p-4 shadow-pop before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:bg-danger-soft before:transition-opacity *:relative', cancelling ? 'before:opacity-100' : 'before:opacity-0')}>
       {view.phase === 'failed'
         ? <p role="alert" className="flex items-start gap-1.5 text-base text-danger"><IconCircleAlert className="mt-1 size-4 shrink-0" />{failure}</p>
         : (view.written || view.live) && <p className={cn('line-clamp-8 text-base', cancelling ? 'text-danger' : 'text-fg')} aria-live="polite">

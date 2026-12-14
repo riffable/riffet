@@ -1,5 +1,6 @@
 import type { Run } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 import type { TranscriptIngest } from './ingest.js';
 
 /**
@@ -14,11 +15,14 @@ export function journalSentInputs(store: Store, ingest: TranscriptIngest): () =>
   const offRebuilt = ingest.onRebuilt(sessionId => rejournal(store, ingest, sessionId));
   const offRuns = store.onRunChanged(run => {
     const native = run.native;
-    if (!native || native.delivery !== 'dispatching' || native.inputEntry) return;
+    const life = native && lifecycleOf(run);
+    if (!native || agree('sync/sent-input.journalSentInputs', native.delivery !== 'dispatching',
+      life ? !(life.ingress.kind === 'fenced' && life.ingress.phase === 'writing') : native.delivery !== 'dispatching') || native.inputEntry) return;
     let entry: NonNullable<NonNullable<Run['native']>['inputEntry']>;
     try {
       // The record itself is written now, before the CLI is: the place is taken here.
-      entry = ingest.writer(run.sessionId).inputSent(run.id, run.commandId, fencedAt(run));
+      const writer = ingest.writer(run.sessionId);
+      entry = (writer.scratch ?? writer).inputSent(run.id, run.commandId, fencedAt(run));
     } catch (error) {
       console.warn(`[riffet] recording the sent input of ${run.sessionId}/${run.id} failed`, error);
       return;
@@ -28,27 +32,43 @@ export function journalSentInputs(store: Store, ingest: TranscriptIngest): () =>
     queueMicrotask(() => {
       try {
         const current = store.getRun(run.id).native;
-        if (current && !current.inputEntry) store.transitionNativeRun(run.id, [current.delivery], { inputEntry: entry });
+        if (current && !current.inputEntry) store.annotateNativeRun(run.id, { inputEntry: entry });
       } catch { /* the run is gone */ }
     });
   });
   return () => { offRebuilt(); offRuns(); };
 }
 
+const awaitingEcho = (run: Run): boolean => {
+  const native = run.native;
+  const legacy = Boolean(
+    native
+    && !native.queueReleasedAt
+    && (run.state === 'queued' || run.state === 'running')
+    && (native.delivery === 'dispatching' || native.delivery === 'input_sent'),
+  );
+  const life = lifecycleOf(run);
+  return agree('sync/sent-input.awaitingEcho', legacy, life ? life.ingress.kind === 'fenced' : legacy);
+};
+
 /**
  * T10: the session's log started over (`identity-changed`) and has been read up to the present again. A message
  * still in flight lost its place with the old log, so it is recorded again: after the history the reread wrote,
- * which is where a message the CLI has not echoed yet belongs. A finished one keeps the older placement.
+ * which is where a message the CLI has not echoed yet belongs. Historical uncertain/released and already-observed
+ * runs keep the older placement (or a source-reconstructed position) so they never jump below newer turns.
  */
 function rejournal(store: Store, ingest: TranscriptIngest, sessionId: string): void {
-  let generation: string;
-  try { generation = ingest.writer(sessionId).generation; } catch { return; }
-  for (const run of store.listUnfinishedNativeRuns(sessionId)) {
-    const native = run.native!;
-    if (!native.inputEntry || native.inputEntry.generation === generation) continue;
+  let writer: ReturnType<TranscriptIngest['writer']>;
+  try { writer = ingest.writer(sessionId); } catch { return; }
+  for (const run of store.listRuns(sessionId)) {
+    const native = run.native;
+    if (!native?.inputEntry || native.inputEntry.generation === writer.generation) continue;
     try {
-      const entry = ingest.writer(sessionId).inputSent(run.id, run.commandId, fencedAt(run));
-      store.transitionNativeRun(run.id, [native.delivery], { inputEntry: entry });
+      // A source can reconstruct the original byte-fence position while importing. If it cannot,
+      // only an input still in flight awaiting echo belongs after the newly imported history.
+      const entry = writer.inputPosition(run.id)
+        ?? (awaitingEcho(run) ? writer.inputSent(run.id, run.commandId, fencedAt(run)) : undefined);
+      if (entry) store.annotateNativeRun(run.id, { inputEntry: entry });
     } catch (error) {
       console.warn(`[riffet] recording the sent input of ${sessionId}/${run.id} again failed`, error);
     }

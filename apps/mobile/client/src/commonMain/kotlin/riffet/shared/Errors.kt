@@ -12,13 +12,23 @@ import riffet.i18n.L10n
 sealed class RiffetException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
- * The device token was missing, revoked, or wrong. Distinct from [RiffetHttpException] because the
- * only correct response is to forget the stored token and pair again, not to retry the request.
+ * The request was refused with 401. A linked route may carry a refusal from either server,
+ * so that response alone cannot establish that this device's token was revoked.
  *
  * [code] carries the server's own code (`UNAUTHENTICATED`, `INVALID_PAIRING_CODE`) so the pairing
  * screen can tell "this code expired" from "this device was revoked".
  */
-class RiffetUnauthenticatedException(val code: String?, message: String) : RiffetException(message)
+class RiffetUnauthenticatedException(val code: String?, message: String) : RiffetException(message) {
+    // The object locator can change while the response is in flight. Retain only the route kind.
+    internal var viaLink = false
+        private set
+
+    internal constructor(code: String?, message: String, requestPath: String) : this(code, message) {
+        viaLink = isLinkedServerPath(requestPath)
+    }
+}
+
+internal fun Throwable.rejectsDevice(): Boolean = this is RiffetUnauthenticatedException && !viaLink
 
 /**
  * Any other non-2xx response, carrying the server's typed error body when there was one. [message]

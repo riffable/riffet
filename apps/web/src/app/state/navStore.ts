@@ -20,9 +20,11 @@ export const STORAGE_KEYS = {
   session: 'riffet.selectedSessionId',
   memberSessions: 'riffet.memberSessions.v1',
   sidebar: 'riffet.sidebarCollapsed',
-  dock: 'riffet.dockHeight',
+  panelHeight: 'riffet.panelHeight',
   sidebarWidth: 'riffet.sidebarWidth.v1',
   panelWidth: 'riffet.panelWidth',
+  subagentWidth: 'riffet.subagentWidth',
+  subagentPage: 'riffet.subagentPage',
   backend: 'riffet.selectedBackend',
   settingsSection: 'riffet.settingsSection.v1',
   councilDiscussion: 'riffet.councilDiscussion.v1',
@@ -57,7 +59,7 @@ export interface VisitState {
   transcript?: { sessionId: string; messageId?: string; offset?: number; following: boolean };
   search?: { query: string; mode: 'title' | 'content'; scope?: string; serverFilter?: string; selectedKey?: string };
   inbox?: { query: string; filter: 'unread' | 'all'; scrollTop?: number };
-  taskBoard?: { query: string; projectId: string; filters: string[]; view: 'board' | 'list'; scrollTop: number; panelScrollTop?: number; doneExpanded: boolean };
+  taskBoard?: { query: string; projectId: string; filters: string[]; view: 'board' | 'list'; scrollTop: number; panelScrollTop?: number; /** Sections showing past their first rows: `inbox`, `watching`, `board:<status>`, `list:<status>`. */ expanded: string[] };
   settingsQuery?: string;
   settingsProviderBackend?: NativeBackendId;
   pluginsQuery?: string;

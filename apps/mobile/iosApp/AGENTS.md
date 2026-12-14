@@ -27,12 +27,19 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 
 ## 外部行为
 
+- 会话阻塞由 `control.blockage` 描述，在输入框上方显示原因与出路；缺少该字段时沿用运行时通知。破坏性出路先确认，动作由 `SessionStore` 核对目标和版本。
 - 最低 iOS 18.0；设备令牌存 Keychain，只发给签发源。
 - 后台通知由服务端直接经 APNs 发送，不经中继；未配置密钥时只有前台提醒。
 - 构建、真机安装与验收见 `README.md` 与 `docs/IOS.md`。
 
 ## 排障
 
-- 会话列表或长转录卡顿：用 `pnpm perf:ios` 量，不在挂着 XCTest 时量；诊断入口在 `Riffet/Platform/PerfProbe.swift`。
+- 会话列表或长转录卡顿：用 `pnpm perf:ios` 量，不在挂着 XCTest 时量；诊断入口在 `Riffet/Platform/PerfProbe.swift`。真机上先跑 `pnpm perf:ios trace 45 ConversationView.body.getter`，它会挂到手机上已经在运行的 App 上。
+- Agent 回合越长，会话页越卡，每次更新卡几十毫秒：渲染计划每轮都要为展开的过程里的每个调用取一次工具行展示。一旦回到全局有界缓存里取，调用数超过缓存上限后每轮都会全部重算。计划只经页面持有的 `ConversationToolPresentationMemo` 取（ios-performance.md §2.4）。
 - 切换服务器后出现旧数据：检查是否有操作持有了旧的 `Workbench.api`。
+- 切换标签时选中动画播两次、目标页 `onAppear` → `onDisappear` → `onAppear`：`TabView` 的选中值不能只放在 `@SceneStorage`，同一次更新里读回的是旧值，标签栏会先退回原标签。选中值用 `@State`，`@SceneStorage` 只做恢复（`Riffet/Features/Home/HomeView.swift`）。真机上用 `devicectl device process launch --console` 加 `OS_ACTIVITY_DT_MODE=1` 读日志和 `StallMonitor`（启动参数 `-riffet.perf.stallMs 17`）。
+- 头像、附件、图片在 iPhone 上都不显示，Android 正常，`devicectl --console` 里请求发往配对时的地址并超时：原生加载资源（`Riffet/App/ResourceClient.swift`）不经共享客户端的 `ServerRouting`，地址要用 `transportUrl` 换成服务器当前的路由（`ServerRoutes`），凭据仍按配对的源取。项目 HTML 站点（`siteURL`）载入 WebView 的地址还没走路由。
 - 推送不到：确认 `Riffet/Platform/RiffetPush.swift` 的注册与服务端密钥配置。
+- 展开或收起后某一行停在原处、动画结束才跳走：`TranscriptLayout` 为原地变高（`adopt`）时移进、移出可视区的行给出起止位置（`reflowedFrames`），不能退回 `super` 的默认值。用 `simctl io recordVideo` 录屏逐帧看，不只看最终截图。
+- 行内代码前的全角标点被挤成半角、代码后空出一截：文字系统挤压与代码相邻的全角标点，把省下的宽度加给代码末字。`ConversationFormulaText.attributed` 给这些标点单独设 `.kern: 0`，不要给整段正文设字距。
+- 首次按住说话授权后加载圈转不停且全屏点不动：未定麦克风权限（`.undetermined`）须在开浮层前单独请求；`ComposerVoice.scenePhaseChanged` 只在 `.background` 收尾录音（系统授权弹窗只会触发 `.inactive`）；`RiffetVoiceHold.finishing` 仅匹配 `.finishing`，`release()` 不得隐藏 `.failed` 浮层且 `window.isUserInteractionEnabled` 只在失败浮层可见时为真。

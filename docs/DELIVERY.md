@@ -1,6 +1,6 @@
 # 消息投递：主流程契约与可靠性设计
 
-日期：2026-11-12。状态：阶段 0 实施中。
+日期：2026-11-12。状态：核心机制已落地——`RunLifecycle` 双状态机（`IngressState` + `TurnExecution`，`packages/contracts/src/run-lifecycle.ts`）、`SessionActor` / `apps/server/src/native/session-machine.ts` 调度核心，以及 `SessionControlSnapshot` / `SessionBlockage`（含独立 `config_pending` 与 `DISCARD_PENDING_CONFIG_ACTION`）均已上线。
 
 一条消息从输入框到 CLI 的完整路径：排队、准备、写入终端、确认送达、回合运行、回合结束。本文为这条路径定义状态、推进方、时间预算和失败去向，作为服务端、各后端和客户端共同遵守的契约。具体后端的协议细节见 [STEER.md](STEER.md)、[TERMINAL.md](TERMINAL.md)、[SESSION-JOURNAL.md](SESSION-JOURNAL.md)。
 
@@ -34,15 +34,15 @@
 | --- | --- | --- | --- | --- | --- |
 | `queued` | 调度器 | 放行规则无阻塞 | 阻塞期间不计时，阻塞原因必须可见（第 4 节） | — | 排队中，附阻塞原因 |
 | `preparing` | 调度器 + 后端 | 运行时就绪，写入栅栏提交 | CLI 拒收（`CLI_BUSY`）累计 3 min；等后台任务结束不计入 | `failed`：终端未就绪 | 发送中 |
-| `dispatching` / `input_sent` | 后端 | 转录回显，或 hook 带上命令 ID | 后端回执窗口（Claude 90 s）；CLI 忙时不计时 | `uncertain`，后端继续在迟到窗口内收回执 | 发送中 |
-| `observed` | 后端 | 回合结束记录 | 无。空闲状态持续 15 s / 60 s 后由空闲收敛关闭 | 关闭为结果未知 | 运行中 |
-| `uncertain` | 后端、调度器、用户 | 迟到回执、后端提供的放行证据，或用户执行“检查状态”/“继续” | 迟到回执窗口（Claude 30 s、120 s 两次复查） | 缺少证据时保留队列阻塞和人工恢复入口 | 暂时无法确认是否已发送，附操作 |
+| `dispatching` / `input_sent` | 后端 | 转录回显，或 hook 带上命令 ID | 分别等待提交和回执。Claude 粘贴后约 5 s 内确认可按 Enter；调度器默认回执确认窗口 `INPUT_CONFIRMATION_MS` 为 30 s（`apps/server/src/native/actor-observations.ts`），普通发送在 CLI `busy`/`attention` 时不因到期超时，但未获确认的 hook steer 即使宿主回合忙碌也会按窗口超时（`apps/server/src/native/lane.ts`）；Claude 内部回执/重绑等待上限 `RECEIPT_TIMEOUT_MS` 为 90 s（`apps/server/src/backends/claude/sends.ts`） | `uncertain`，后端继续匹配迟到回执 | 发送中 |
+| `observed` | 后端 | 回合结束记录 | 无。空闲状态持续单档 60 s（`IDLE_RECONCILE_MS = 60_000`，`apps/server/src/native/session-machine.ts`）后由空闲收敛关闭 | 关闭为结果未知 | 运行中 |
+| `uncertain` | 后端、调度器、用户 | 迟到回执、后端提供的放行证据，或用户执行“检查状态”/“继续” | 无固定复查档位：迟到回执随转录、hook 与画面更新持续匹配；后续独立回合的自动放行探测按 `SERVER_BUDGET.deliveryReleaseRetryMs`（2 s）最多重试 `deliveryReleaseMaxRetries`（2 次） | 缺少证据时保留队列阻塞和人工恢复入口 | 暂时无法确认是否已发送，附操作 |
 | `failed` / `cancelled` | — | 终态 | — | — | 发送失败 / 已取消 |
 
 规则：
 
-1. **写入后的阶段内部有子阶段**。以 Claude 为例：粘贴、输入框显示本条、按回车、回执。子阶段超时只把工作交给下一个子阶段，不退出 `input_sent`。比如粘贴后输入框迟迟不显示，就交给回执阶段继续观察输入框，显示出本条时再按回车。
-2. **只有两种情况进入 `uncertain`**：回执窗口耗尽，或写入过程中 CLI 退出。进入后后端仍在迟到窗口内接收回执，收到就自动转为 `observed`。
+1. **写入后分别确认提交和回执**。Claude 粘贴后在写租约内等 2 秒。仍无法确认时释放租约，最多再检查 3 秒。能核对完整草稿时，在写租约内重新确认后按 Enter。
+2. **提交或回执窗口耗尽、写入过程中 CLI 退出时进入 `uncertain`**。后端仍可认领迟到回执并转为 `observed`。草稿留在输入框时继续阻塞队列。
 3. **停止与发送的竞争**：用户在本条消息结果未定时停止，停止意图要保留到这次发送有结果为止。回执到达且回合已经开始，就中断这个回合，不让停止被静默吞掉。
 4. **让出队列与确认送达分别记录**。若后端能确认后续独立回合已经结束且终端已空闲，调度器可写入 `queueReleasedAt`。Claude 收到主线程的 `SessionStart(source=clear)` 时，先读取旧会话回执，再放行旧 ID 下尚未认领的 `uncertain` 消息。两条路径都保留原投递状态和结果，只派发后续消息。
 
@@ -54,7 +54,7 @@ Agent 在启动或重连时需要用户操作，由适配器根据协议事件�
 
 Mac：W，在会话里显示待操作状态，配置类入口遵循现有设置页分工。
 
-`NativeStatus.queue.held.reason` 是客户端与调度器共用的唯一判定。
+`NativeStatus.queue.held.reason` 与控制快照 `SessionControlSnapshot`（`held` / `blockage: SessionBlockage`，见 `packages/contracts/src/control.ts`）是客户端与调度器共用的阻塞判定与动作来源：前者表达队列门控原因，后者承载结构化阻塞对象（含 `config_pending`、`send_waiting_for_config`、`input_unconfirmed` 等）与服务端签发的可执行操作。
 
 | 原因 | 解除条件 | 上限 | 用户操作 |
 | --- | --- | --- | --- |
@@ -65,11 +65,11 @@ Mac：W，在会话里显示待操作状态，配置类入口遵循现有设置�
 | `stopping` / `recovering` / `workspace` | 对应操作完成 | 各自操作的预算 | — |
 | `retrying` | 重试时间到 | `CLI_BUSY` 累计 3 min | — |
 
-阶段 0 的补充：会话有待生效的配置切换（`configPending`，需要重启 CLI），而 CLI 还在运行回合或后台任务时，按 `turn_running` 阻塞，不再进入"放行、拒收、退回"的重试循环。阶段 1 把它拆成独立原因，并提供操作：停止后台任务并切换、本条不切换直接发送。
+待生效配置切换（`configPending` / `profilePending`，需要重启 CLI）：当 CLI 仍在运行回合或后台任务时，队列门控按 `turn_running` 暂停派发，不再进入“放行、拒收、退回”的重试循环；同时 `SessionActor` 通过 `SessionControlSnapshot.blockage`（`apps/server/src/native/actor-blockage.ts#buildConfigBlockage`）暴露独立的 `config_pending` / `send_waiting_for_config` 阻塞原因及动作（`apply-config`、`restart-backend`、`DISCARD_PENDING_CONFIG_ACTION` 取消切换、`open-terminal`）。
 
 ## 5. 等待原语
 
-`apps/server/src/backends/shared/wait-for.ts` 提供 `waitFor(probe, options)`，所有等待外部进程的条件判断都用它：
+`packages/plugin-api/src/kit/wait-for.ts`（服务端经 `apps/server/src/backends/shared/wait-for.ts` 重导出）提供 `waitFor(probe, options)`，所有等待外部进程的条件判断都用它：
 
 - **终检**：截止后再执行一次探测。事件循环阻塞期间到达的 I/O，会在到期计时器之后才被处理；没有终检的等待会把"已经发生"误判成"超时"。
 - **阻塞补偿**：一次轮询比预定间隔晚醒的部分计入补偿，截止时间相应后移，默认补偿上限等于窗口本身。
@@ -84,7 +84,7 @@ Mac：W，在会话里显示待操作状态，配置类入口遵循现有设置�
 
 | 事实 | 首选来源 | 收敛来源 | 收敛条件 |
 | --- | --- | --- | --- |
-| 进程存活 | 进程与 tmux | — | 不推断 |
+| 进程存活 | 进程与终端宿主（默认 `riffet-mux`，兼容 `tmux`） | — | 不推断 |
 | 回合进行中 | hook、转录的开始和结束记录 | 画面：空闲输入框、无忙碌指示 | 已有空闲收敛（`IDLE_RECONCILE_MS`） |
 | 后台任务 | 转录的启动和结束报告、子 agent 元数据 | 画面：底部无任务入口、无 agent 列表 | 回合空闲、无发送和交互进行中、CLI 版本已验证，且连续 ≥ 5 s、≥ 2 次读屏一致 |
 | CLI 自身队列 | 转录的 `queue-operation` 行 | 画面：空闲输入框、无忙碌指示 | 同上。空闲的 CLI 会立即处理队列，空闲且队列非空不是有效状态 |
@@ -102,8 +102,8 @@ Mac：W，在会话里显示待操作状态，配置类入口遵循现有设置�
 会话状态由四条正交轴组成，分别回答不同问题，互不覆盖：
 
 1. **进程与连接（Runtime）**：`offline | starting | ready | conflict | failed`（CLI 或 app-server 是否存活并已建立控制连接）。
-2. **消息投递（Delivery，按 `Run`）**：`submitting → queued → preparing → dispatching → input_sent → observed | uncertain | failed | cancelled`（用户消息是否已送达 CLI）。
-3. **前台主回合（Foreground Turn）**：`idle | busy | compacting | attention | stopping`（主 Agent 当前是否在执行本轮任务）。
+2. **消息投递（Delivery，按 `Run`）**：`queued → preparing → dispatching → input_sent → observed | uncertain | failed | cancelled`（`NativeDeliveryState`，用户消息是否已送达 CLI；服务端另以 `RunLifecycle` 的 `IngressState` + `TurnExecution` 表达完整双状态机）。
+3. **前台主回合（Foreground Turn）**：`NativeStatus.phase` 为 `offline | starting | busy | idle | attention`（`packages/contracts/src/native.ts`），控制快照 `SessionControlSnapshot.activeTurn` 在存在活跃回合时以 `ActiveTurnState.phase` 细分为 `starting | running | stopping | attention`（`null` 表示空闲，`packages/contracts/src/control.ts`）；上下文压缩 `compacting` 归属 `activity`（`{ compacting, background }`），不作为独立 `phase`。
 4. **后台委派（Background）**：主回合结束后仍在运行的子 Agent、工作流与后台 shell，独立于前台回合结算。
 
 为避免跨通道（`status`、`run`、`rows`）异步到达时出现「Agent 输出已上屏但状态仍为空闲/已处理」或「气泡仍显示发送中而回答已流式输出」的逆序现象，服务端与四端共同遵守三条**因果单调性（Causal Monotonicity）**不变量：
@@ -146,16 +146,17 @@ Mac：W，在会话里显示待操作状态，配置类入口遵循现有设置�
 - 一次性命令经 `exec.ts` 在 worker 线程里执行，创建和杀进程不再占用事件循环。终端服务的 `tmux`、`pgrep`、`ps`、`lsof` 都走这里；新增这类调用时不要直接用 `execFile`。
 - WAL 检查点由 `wal-checkpoint.ts` 的 worker 线程用自己的连接做（PASSIVE，不等待读写方）；服务连接的自动检查点上限调到 20000 页作为兜底，worker 退出时恢复默认值。
 - 阻塞 profile 的采样间隔改为 4 ms。
+- `store.listSessions()` 已加内存缓存 `Store.sessionCache`（`apps/server/src/store.ts`），写入时失效，不再每次全量解析会话 JSON。
 
-未处理：`store.listSessions()` 每次解析全部会话；折叠与转录解析仍在主线程。部署上面三项后以 `loop-health` 的数字决定是否需要把它们移出主线程。
+未处理：折叠与转录解析仍在主线程。以 `loop-health` 的数字决定是否需要把它们移出主线程。
 
 ## 8. 重启
 
-服务重启只结束随服务一起退出的进程。Claude、Cursor、Antigravity 跑在 Riffet 自己的 tmux 里，Codex、Traex 跑在脱离服务的 app-server 守护进程里，重启后回合照常进行（后端特征 `survivesRestart`）；Droid、Pi、DSH（子进程、桥接）和 chat（进程内）随服务结束。停服不是会话的结束：服务只调用各驱动的 `close`，插件驱动先对每个会话 `detach`，从不 `dispose` 或调用插件的 `stop`（后者结束原生进程，只用于归档、删除、关闭终端）。
+服务重启只结束随服务一起退出的进程。Claude、Cursor、`riffet.grok`、Antigravity 与 Pi 跑在 Riffet 管理的脱离服务终端宿主里（默认 `riffet-mux`，兼容私有 `tmux`），Codex、Traex 跑在脱离服务的 app-server 守护进程里，重启后回合照常进行（后端特征 `survivesRestart: true`）；Droid、DSH（子进程、桥接）和 chat（进程内）随服务结束。停服不是会话的结束：服务只调用各驱动的 `close`，插件驱动先对每个会话 `detach`，从不 `dispose` 或调用插件的 `stop`（后者结束原生进程，只用于归档、删除、关闭终端）。
 
 - **能否重启**：`GET /api/service/restartable` 返回能否重启及阻塞的会话（会话、标题、后端、原因）。有消息处于 `preparing`、`dispatching`、`input_sent` 时不能重启，否则重启后这些消息会变成 `uncertain`。不随服务存活的后端有回合在跑、会话处于运行或等待状态、或有后台任务时，也不能重启。存活后端的 `observed` 回合不阻塞重启。
 - **暂停派发**：`POST /api/service/drain {on, holder}`（`holder` 是调用方每次重启尝试自生成的 ID，各持各的租约，解除只撤销自己的；缺省为共用的旧持有者，服务只要还有未过期的租约就保持暂停）。暂停期间新消息照常接收并以 `queued` 持久化，但不派发，所以等待一定会结束；重启后自动发出。引导同样保持排队：解除暂停而没有重启时，照常投给它的回合；重启后转为下一条消息（与重启前未写入的引导相同）。这样引导在工具边界上的等待不会拖住重启。暂停只存在内存里，是一份 30 s 的租约，等待方每次轮询都会续期：重启会清除它，等待方中途退出时它也会在 30 s 内自行失效。
-- **重启后收回**（`store.recoverInterruptedRuns`，按 `restartObservation` 冻结的后端清单）：`queued`/`preparing` 保持排队；`dispatching`/`input_sent` 记为 `uncertain`，不重发（S1）。Claude、Cursor 等待回合结束 hook 的 `observed` 回合继续观察：hook 在停机期间丢失时，Claude 由转录里的结束记录（`stop_hook_summary`、`turn_duration`）补上，否则空闲后关闭为结果未知。Codex、Traex 带回合 ID 的 `observed` 回合继续观察：调度器为每个未结束的回合打开观察，读回线程即得到停机期间结束的回合；读不到结果的同样按空闲收敛关闭。Cursor 正在流式输出的那一步草稿不保留，这一步写完后照常出现。
+- **重启后收回**（`store.recoverInterruptedRuns`，按 `apps/server/src/session-identity.ts#restartObservation` 冻结的后端清单）：`queued`/`preparing` 保持排队；`dispatching`/`input_sent` 记为 `uncertain`，不重发（S1）。`hook` 类（Claude、Cursor、`riffet.grok`）等待回合结束 hook 的 `observed` 回合继续观察：hook 在停机期间丢失时，Claude 由转录里的结束记录（`stop_hook_summary`、`turn_duration`）补上，否则空闲后关闭为结果未知。`daemon` 类（Codex、Traex、Antigravity、Pi）带回合 ID 的 `observed` 回合继续观察：调度器为每个未结束的回合打开观察，读回线程或扩展状态即得到停机期间结束的回合；读不到结果的同样按空闲收敛关闭。Cursor 正在流式输出的那一步草稿不保留，这一步写完后照常出现。
 - **调用方**：`scripts/riffet-restart.sh`、`riffet restart` 与 `riffet update`（CLI、launchd、systemd 托管）先暂停派发，等到可以重启再停服；超时则解除暂停，列出阻塞的会话并按原样退出（脚本退出码 4）。脚本、`riffet restart` 与 `riffet update` 的 `--force`、`--wait-idle 0` 不等待直接重启；Mac App 的重启（设置与版本提示）每 2 s 轮询一次，列出阻塞的会话并可「仍然重启」或「取消」（解除暂停），3 分钟仍未就绪则解除暂停并报出这些会话。不支持这两个接口的旧服务退回原来的检查（`riffet update` 在有会话运行时拒绝更新）。
 
 ## 9. 故障模型与验证

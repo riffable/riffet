@@ -4,6 +4,7 @@ import { chmod, copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { NativeHookServer } from '../shared/hook-server.js';
 import { workspaceObserver, type WorkspaceObserver } from '../shared/workspace-observer.js';
@@ -43,6 +44,32 @@ const MATCHER = '^Bash$';
 
 /** Whether observation is working: `unsupported` (this CLI has no hooks), `inactive` (not in the running server), `untrusted` (awaiting confirmation), or `active`. */
 export type CodexObservationState = 'unsupported' | 'inactive' | 'untrusted' | 'active';
+
+/** A non-Riffet hook reported by `hooks/list` that still needs user confirmation before it can run. */
+export interface CodexUntrustedHook {
+  key: string;
+  currentHash: string;
+  eventName: string;
+  command: string;
+  source: string;
+  sourcePath?: string;
+  matcher?: string;
+}
+
+/** Records user confirmation for hooks through Codex's own `config/batchWrite` trust store. */
+export async function trustCodexHooks(
+  transport: CodexAppServerClient,
+  hooks: readonly Pick<CodexUntrustedHook, 'key' | 'currentHash'>[],
+): Promise<void> {
+  if (!hooks.length) return;
+  await transport.request('config/batchWrite', {
+    edits: hooks.map(hook => ({
+      keyPath: 'hooks.state',
+      value: { [hook.key]: { trusted_hash: hook.currentHash } },
+      mergeStrategy: 'upsert',
+    })),
+  });
+}
 
 interface Window { threadId: string; settled: boolean; failed?: boolean; done: Promise<void>; settle(): void }
 interface Route { sessionId: string; threadId(): string | undefined }
@@ -101,36 +128,64 @@ export class CodexObservation {
   /** Reads back whether the connected server runs the hooks, which is what the user's confirmation decides. */
   async probe(transport: CodexAppServerClient, cwd: string): Promise<CodexObservationState> {
     try {
-      const mine = await this.listed(transport, cwd);
-      return !mine.length ? 'inactive' : mine.every(hook => hook.trustStatus === 'trusted') ? 'active' : 'untrusted';
+      const { own } = await this.listHooks(transport, cwd);
+      return !own.length ? 'inactive' : own.every(hook => hook.trustStatus === 'trusted') ? 'active' : 'untrusted';
     } catch { return 'unsupported'; }
   }
 
   /**
-   * Confirms these hooks the way the CLI's own review does, on a server started with them. Each
-   * conversation's server does this before its TUI attaches, so the TUI never asks: the confirmation
-   * in `config.toml` is not relied on to survive, since it has been seen to go missing from that file.
+   * Confirms Riffet's own hooks the way the CLI's own review does, on a server started with them.
+   * When `onExternalUntrusted` is provided, any other enabled untrusted hooks reported by the same
+   * `hooks/list` response are surfaced so the runtime can present a protocol-level review card
+   * without launching a TUI.
    */
-  async trust(transport: CodexAppServerClient, cwd: string): Promise<CodexObservationState> {
-    const pending = (await this.listed(transport, cwd)).filter(hook => hook.trustStatus !== 'trusted');
-    if (pending.length) {
-      await transport.request('config/batchWrite', {
-        edits: pending.map(hook => ({ keyPath: 'hooks.state', value: { [hook.key]: { trusted_hash: hook.currentHash } }, mergeStrategy: 'upsert' })),
-      });
-    }
+  async trust(
+    transport: CodexAppServerClient,
+    cwd: string,
+    onExternalUntrusted?: (hooks: CodexUntrustedHook[]) => void,
+  ): Promise<CodexObservationState> {
+    const { own, externalUntrusted } = await this.listHooks(transport, cwd);
+    onExternalUntrusted?.(externalUntrusted);
+    const pending = own.filter(hook => hook.trustStatus !== 'trusted');
+    if (pending.length) await trustCodexHooks(transport, pending);
     return await this.probe(transport, cwd);
   }
 
-  private async listed(transport: CodexAppServerClient, cwd: string): Promise<Array<{ key: string; currentHash: string; trustStatus: string }>> {
+  private async listHooks(transport: CodexAppServerClient, cwd: string): Promise<{
+    own: Array<{ key: string; currentHash: string; trustStatus: string }>;
+    externalUntrusted: CodexUntrustedHook[];
+  }> {
     const answer = asRecord(await transport.request('hooks/list', { cwds: [cwd] }, 10_000));
     const entry = asArray<Record<string, unknown>>(answer?.data)[0];
-    const marker = join(this.scriptDir, 'hook-cli.mjs');
-    return asArray<Record<string, unknown>>(entry?.hooks)
-      .filter(hook => hook.source === 'sessionFlags' && str(hook.command)?.includes(marker))
-      .flatMap(hook => {
-        const key = str(hook.key); const currentHash = str(hook.currentHash);
-        return key && currentHash ? [{ key, currentHash, trustStatus: String(hook.trustStatus) }] : [];
-      });
+    const logicalMarker = join(this.scriptDir, 'hook-cli.mjs');
+    const canonicalMarker = canonicalPathSync(logicalMarker);
+    const markers = canonicalMarker === logicalMarker ? [logicalMarker] : [logicalMarker, canonicalMarker];
+    const own: Array<{ key: string; currentHash: string; trustStatus: string }> = [];
+    const externalUntrusted: CodexUntrustedHook[] = [];
+    for (const hook of asArray<Record<string, unknown>>(entry?.hooks)) {
+      const key = str(hook.key);
+      const currentHash = str(hook.currentHash);
+      if (!key || !currentHash) continue;
+      const command = str(hook.command) ?? '';
+      const trustStatus = String(hook.trustStatus ?? '');
+      const isOwn = hook.source === 'sessionFlags' && Boolean(command && markers.some(marker => command.includes(marker)));
+      if (isOwn) {
+        own.push({ key, currentHash, trustStatus });
+      } else if (hook.enabled !== false && trustStatus !== 'trusted') {
+        const sourcePath = str(hook.sourcePath);
+        const matcher = str(hook.matcher);
+        externalUntrusted.push({
+          key,
+          currentHash,
+          eventName: str(hook.eventName) ?? 'hook',
+          command: command || '(unnamed hook)',
+          source: str(hook.source) ?? 'config',
+          ...(sourcePath ? { sourcePath } : {}),
+          ...(matcher ? { matcher } : {}),
+        });
+      }
+    }
+    return { own, externalUntrusted };
   }
 
   /** What a command changed, as its transcript row carries it; read back from the conversation's log, so a re-import repeats it. */
@@ -156,7 +211,7 @@ export class CodexObservation {
       for (const change of changes) {
         const path = str(change.path);
         if (!path) continue;
-        const editKey = itemId ? `codex:${threadId}\0${itemId}\0${resolve(path)}` : undefined;
+        const editKey = itemId ? `codex:${threadId}\0${itemId}\0${canonicalPathSync(path)}` : undefined;
         if (method === 'item/started') {
           this.observer.beginEdit(path, editKey);
           if (editKey) {

@@ -49,9 +49,5 @@
 | --- | --- |
 | 服务端、Web 和内置插件共用根 `package.json`。飞书插件的 `@larksuiteoapi/node-sdk` 和浏览器插件的 `playwright-core` 仍随服务端安装。DiceBear 已由外部插件 `riffet.avatars-dicebear` 提供。 | 按实际独立安装和发布的边界拆分 workspace，把可选插件的依赖随插件交付。 |
 | 插件 CLI 打包和开发态预览、图表资源的按需构建会加载 `esbuild`，所以服务端安装清单包含它。 | 将插件打包移入工具链，并在开发入口加载资源构建器，再移出运行时清单。 |
-| Web 同时使用 refractor 和 Shiki。 | 对照两条路径的语法覆盖和大文件耗时，再统一高亮实现。 |
-| 图表引擎在 `dist/diagram-assets` 合计约 27 MB（未压缩）。 | 按图表格式拆分可选分发，保留离线渲染。 |
-| `xlsx` 固定到 SheetJS CDN 的 0.20.3 tarball，锁文件记录完整性，服务端构建内联该包。 | 有等价的官方 registry 发行或替代实现后迁移，删除门禁中的 URL 特例。 |
 | macOS 和 iOS 的 XcodeGen 清单已用 `exactVersion`。仓库尚未跟踪 `Package.resolved`。 | 为生成的 Xcode 工程提供可跟踪的锁文件，并在 CI 校验解析结果。 |
 | Android 的 WOFF2 解码器固定在 0.0.3，仅用于外观字体。 | 升级前核对维护状态、ABI 和字体样本，平台解码覆盖现有设备后再移除。 |
-| TIFF 预览保留 UTIF。sharp 0.35.5 能逐页解码多页 TIFF，但其 libvips 8.18.7 无法读取 LibTIFF 的 10、12 和 24 位 RGB 样本。 | 升级解码器后重跑多页、像素预算和 [LibTIFF 位深样本](https://gitlab.com/libtiff/libtiff-pics/-/tree/master/depth)，再移除 UTIF。 |

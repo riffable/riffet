@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,22 +19,24 @@ import { JournalFeed } from '../journal/feed.js';
 import { buildSessionControlSnapshot } from '../native/control.js';
 import { NativeDispatcher } from '../native/dispatch.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
+import { readStopReceipt } from '../native/stop-receipt.js';
 import { PluginRegistry } from '../plugins/registry.js';
 import { RiffetMcpService } from '../riffet-mcp/service.js';
 import { restartObservation } from '../session-identity.js';
 import { Store } from '../store.js';
+import { TranscriptIngest } from '../sync/ingest.js';
 import { ChatBackendAdapter } from './chat/index.js';
 import { ClaudeBackendAdapter } from './claude/index.js';
 import { traexFlavor } from './codex/flavors.js';
 import { CodexBackendAdapter } from './codex/index.js';
 import { DispatchFeed } from './dispatch-feed.js';
-import { DroidBackendAdapter } from './droid/index.js';
 import { DshBackendAdapter } from './dsh/index.js';
 import { PiBackendAdapter } from './pi/index.js';
 import { PluginBackends } from './plugin-backends.js';
 import { isNativeBackendId, NativeBackendRegistry } from './registry.js';
 import { NativeBackendService } from './service.js';
 import type { NativeBackendDriver, NativeBackendProfileConfig, NativeControlMessage } from './types.js';
+import { seedNativeRun } from '../store/testing.js';
 
 /**
  * Cross-backend conformance suite pinning invariants shared by every registered core and built-in
@@ -42,8 +44,8 @@ import type { NativeBackendDriver, NativeBackendProfileConfig, NativeControlMess
  * + `PluginBackends` to honor `pnpm check:plugins` boundaries without spawning external CLIs.
  */
 
-const CORE_BACKEND_IDS: readonly NativeBackendId[] = ['claude', 'codex', 'traex', 'dsh', 'droid', 'pi', 'chat'];
-const EXPECTED_PLUGIN_BACKEND_IDS: readonly NativeBackendId[] = ['cursor', 'antigravity'];
+const CORE_BACKEND_IDS: readonly NativeBackendId[] = ['claude', 'codex', 'traex', 'dsh', 'pi', 'chat'];
+const EXPECTED_PLUGIN_BACKEND_IDS: readonly NativeBackendId[] = ['cursor', 'antigravity', 'riffet.grok', 'droid'];
 const ALL_EXPECTED_BACKEND_IDS: readonly NativeBackendId[] = [...CORE_BACKEND_IDS, ...EXPECTED_PLUGIN_BACKEND_IDS];
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
@@ -61,13 +63,19 @@ const safeExecutableConfig = (backendId: NativeBackendId): Record<string, unknow
       return { executable: '/nonexistent/cursor-agent' };
     case 'antigravity':
       return { executable: '/nonexistent/agy' };
+    case 'droid':
+      return { executable: '/nonexistent/droid' };
+    case 'riffet.grok':
+      return { executable: '/nonexistent/grok' };
     default:
       return {};
   }
 };
 
-async function createFullBackendHarness() {
+async function createFullBackendHarness(options: { traeVersion?: string } = {}) {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-backend-conformance-'));
+  const traeExecutable = join(stateDir, 'traex');
+  if (options.traeVersion) await writeFile(traeExecutable, `#!/bin/sh\necho "traecli ${options.traeVersion}"\n`, { mode: 0o700 });
   const store = new Store(':memory:');
   const registry = new NativeBackendRegistry();
   const plugins = new PluginRegistry({
@@ -81,7 +89,6 @@ async function createFullBackendHarness() {
     .register(new CodexBackendAdapter(undefined, undefined, plugins, { stateDir }))
     .register(new ClaudeBackendAdapter({ stateDir }))
     .register(new DshBackendAdapter())
-    .register(new DroidBackendAdapter())
     .register(new PiBackendAdapter({ stateDir }))
     .register(new CodexBackendAdapter(undefined, traexFlavor, plugins))
     .register(new ChatBackendAdapter({
@@ -106,7 +113,7 @@ async function createFullBackendHarness() {
     registry,
     profiles: {
       get: () => ({ profiles: [] }),
-      getConfig: (backendId) => safeExecutableConfig(backendId),
+      getConfig: (backendId) => backendId === 'traex' && options.traeVersion ? { executable: traeExecutable } : safeExecutableConfig(backendId),
     },
   });
 
@@ -258,8 +265,18 @@ describe('backend conformance suite', () => {
     }
   });
 
+  it('keeps older TRAE profiles available for ordinary sessions only', async () => {
+    const { store, service } = await createFullBackendHarness({ traeVersion: '0.216.0' });
+    const deps = { store, settings: { getSettings: () => ({}) } as never, nativeBackends: service };
+    const project = store.createProject('/tmp/riffet-conformance-trae-version', 'TRAE version');
+    const body = { projectId: project.id, backendId: 'traex' };
+    expect((await resolveNativeSessionInput(deps, body)).backendId).toBe('traex');
+    store.updateProject(project.id, { system: 'assistant' });
+    await expect(resolveNativeSessionInput(deps, body)).rejects.toMatchObject({ code: 'ASSISTANT_BACKEND_UNSUPPORTED' });
+  });
+
   it('enforces team-member invariants (riffetTools, ASSISTANT_BACKENDS, and dontAsk approval)', async () => {
-    const { store, registry, service } = await createFullBackendHarness();
+    const { store, registry, service } = await createFullBackendHarness({ traeVersion: '0.217.0' });
     const project = store.createProject('/tmp/riffet-conformance-member', 'Member Conformance');
     const memberDrivers = registry.list().filter(driver => driver.traits?.startsNewTopic === true);
 
@@ -337,6 +354,8 @@ describe('backend conformance suite', () => {
       registry,
     });
     const journalFeed = new JournalFeed(store.journal);
+    const ingest = new TranscriptIngest({ journal: store.journal, source: id => service.transcriptSource(id) });
+    service.attachIngest(ingest, journalFeed);
     const dispatchBackend = {
       ...new DispatchFeed({ service, feed: journalFeed, store }).backend(),
       supportsTargetedStop: (session: Session) => service.supportsTargetedStop(session),
@@ -353,6 +372,8 @@ describe('backend conformance suite', () => {
 
     cleanups.push(async () => {
       await dispatcher.close();
+      ingest.close();
+      journalFeed.close();
       await service.closeAll();
       store.close();
     });
@@ -384,7 +405,7 @@ describe('backend conformance suite', () => {
       await service.ensure(bound);
 
       const activeRun = store.acceptNativeRun(bound.id, `active-${backendId}`, { text: 'running turn', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(activeRun.id, ['queued'], {
+      seedNativeRun(store, activeRun.id, ['queued'], {
         delivery: 'observed',
         nativeSessionId,
         nativeTurnId: turnId,
@@ -481,7 +502,7 @@ describe('backend conformance suite', () => {
     ).rejects.toMatchObject({ code: 'TARGETED_STOP_UNSUPPORTED' });
 
     expect(classA.interruptCalls).toHaveLength(0);
-    expect(store.getSetting<Record<string, unknown>>(`native-stops:${caseA2.session.id}`, {})).toEqual({});
+    expect(readStopReceipt(store, caseA2.session.id, targetedStop)).toBeUndefined();
     expect(store.findRunByCommand(caseA2.session.id, 'replacement-cmd')).toBeUndefined();
 
     const settledAfterRejection = await dispatcher.interrupt(caseA2.session.id, targetedStop);

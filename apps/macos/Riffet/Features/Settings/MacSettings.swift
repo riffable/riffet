@@ -48,7 +48,7 @@ struct ConnectionSettings: View {
                                 set: { value in Task { await setNetworkAccess(value) } }
                             ))
                             .labelsHidden()
-                            .toggleStyle(.switch)
+                            .toggleStyle(.riffetSwitch)
                             .disabled(networkBusy)
                         }
                     }
@@ -65,7 +65,7 @@ struct ConnectionSettings: View {
                             set: { enabled in Task { await setAppearanceAllowed(enabled) } }
                         ))
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                         .disabled(appearanceAllowed == nil || savingAppearance)
                     }
                     SettingsRow("允许 Agent 操作这台 Mac", detail: "仅对当前连接的服务器生效。") {
@@ -74,7 +74,7 @@ struct ConnectionSettings: View {
                             set: { enabled in Task { await setControlAllowed(enabled) } }
                         ))
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                         .disabled(controlAllowed == nil || savingControl)
                     }
                     if controlAllowed == true, !captureGranted {
@@ -90,7 +90,7 @@ struct ConnectionSettings: View {
                     Text(tokenStorage)
                         .font(.riffet(size: S(12)))
                         .foregroundStyle(palette.fg2)
-                        .help(AppSecrets.shared.storageDescription)
+                        .tip(AppSecrets.shared.storageDescription)
                 }
                 HStack(spacing: Space.sm) {
                     SettingsActionButton("连接服务器…", symbol: "plus.rectangle.on.rectangle") {
@@ -109,7 +109,7 @@ struct ConnectionSettings: View {
                         SettingsRow(device.name, detail: status(device)) {
                             SettingsActionButton("撤销", kind: .secondary) { revokeId = device.id }
                                 .controlSize(.small)
-                                .help("撤销这台设备")
+                                .tip("撤销这台设备")
                         }
                     }
                     if !idleDevices.isEmpty {
@@ -160,34 +160,27 @@ struct ConnectionSettings: View {
             pushKey.reset()
             Task { await load() }
         }
-        .confirmationDialog("忘记这台服务器？", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible) {
-            Button("忘记", role: .destructive) {
-                if let server = forgetting { model.forget(server) }
-                forgetting = nil
-            }
-            Button("取消", role: .cancel) { forgetting = nil }
-        } message: {
-            Text("本机保存的设备令牌会被删除。")
-        }
-        .confirmationDialog("撤销这台设备？", isPresented: Binding(get: { revokeId != nil }, set: { if !$0 { revokeId = nil } }), titleVisibility: .visible) {
-            Button("撤销", role: .destructive) {
-                let id = revokeId
-                revokeId = nil
-                if let id { Task { await revoke(id) } }
-            }
-            Button("取消", role: .cancel) { revokeId = nil }
-        } message: {
-            Text("该设备需要重新配对。")
-        }
-        .confirmationDialog("撤销 \(idleDevices.count) 台设备？", isPresented: $confirmIdle, titleVisibility: .visible) {
-            Button("撤销", role: .destructive) {
+        .confirmSheet(
+            item: $forgetting,
+            title: { _ in Text("忘记这台服务器？") },
+            message: { _ in Text("本机保存的设备令牌会被删除。") },
+            action: { server in SheetAction("忘记", kind: .danger) { model.forget(server) } }
+        )
+        .confirmSheet(
+            item: $revokeId,
+            title: { _ in Text("撤销这台设备？") },
+            message: { _ in Text("该设备需要重新配对。") },
+            action: { id in SheetAction("撤销", kind: .danger) { Task { await revoke(id) } } }
+        )
+        .confirmSheet(
+            Text("撤销 \(idleDevices.count) 台设备？"),
+            isPresented: $confirmIdle,
+            message: Text("设备需要重新配对。"),
+            action: SheetAction("撤销", kind: .danger) {
                 let ids = idleDevices.map(\.id)
                 Task { for id in ids { await revoke(id) } }
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("设备需要重新配对。")
-        }
+        )
     }
 
     @ViewBuilder
@@ -527,7 +520,7 @@ struct ServerSettings: View {
                         .truncationMode(.middle)
                         .textSelection(.enabled)
                         .frame(maxWidth: 320, alignment: .trailing)
-                        .help(server.stateDirectory.path)
+                        .tip(server.stateDirectory.path)
                 }
                 if model.workbench != nil {
                     SettingsRow("资源占用") {
@@ -541,56 +534,61 @@ struct ServerSettings: View {
             }
 
             SettingsBlock("管理") {
-                HStack(spacing: Space.sm) {
-                    if server.state.running == nil {
-                        SettingsActionButton(
-                            server.hasLoginService ? "启动登录服务" : "由 Riffet 托管并启动",
-                            symbol: "play.fill",
-                            kind: .primary
-                        ) {
-                            run { await model.startServer() }
+                // Each kind of action is a row with its buttons at the trailing edge, one size, as the
+                // controls of every other row.
+                SettingsRow("运行") {
+                    HStack(spacing: Space.sm) {
+                        if busy { Spinner(size: .small) }
+                        if server.hasLoginService, server.canHostServer {
+                            SettingsActionButton("改由 Riffet 管理") {
+                                run { try await server.migrateLoginServiceToApp(); await model.connectLocal() }
+                            }
                         }
-                    } else {
-                        // Waits for the turns a restart would end first. A daemon started in a terminal is then
-                        // restarted through the CLI, which replays its own arguments; the App only kickstarts
-                        // what it launched itself.
-                        SettingsActionButton("重启", symbol: "arrow.clockwise") {
-                            run { try await server.restartWhenIdle() }
-                        }
-                        .disabled(server.maintenance?.running == true || server.restartBlockers != nil)
-                        if let manager = server.state.running?.manager, manager != .loginService {
-                            SettingsActionButton("停止", symbol: "stop.fill", kind: .danger) {
-                                confirmStop = true
+                        if server.state.running == nil {
+                            SettingsActionButton(
+                                server.hasLoginService ? "启动登录服务" : "由 Riffet 托管并启动",
+                                symbol: "play.fill",
+                                kind: .primary
+                            ) {
+                                run { await model.startServer() }
+                            }
+                        } else {
+                            // Waits for the turns a restart would end first. A daemon started in a terminal is then
+                            // restarted through the CLI, which replays its own arguments; the App only kickstarts
+                            // what it launched itself.
+                            SettingsActionButton("重启", symbol: "arrow.clockwise") {
+                                run { try await server.restartWhenIdle() }
+                            }
+                            .disabled(server.maintenance?.running == true || server.restartBlockers != nil)
+                            if let manager = server.state.running?.manager, manager != .loginService {
+                                SettingsActionButton("停止", symbol: "stop.fill", kind: .danger) {
+                                    confirmStop = true
+                                }
                             }
                         }
                     }
-                    if server.hasLoginService, server.canHostServer {
-                        SettingsActionButton("改由 Riffet 管理") {
-                            run { try await server.migrateLoginServiceToApp(); await model.connectLocal() }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if busy { Spinner(size: .small) }
+                    .controlSize(.small)
                 }
                 RestartBlockersView(server: server)
-                HStack(spacing: Space.sm) {
-                    SettingsActionButton("查看日志", symbol: "doc.text.magnifyingglass") {
-                        server.openLog()
-                    }
-                    SettingsActionButton("诊断", symbol: "stethoscope") {
-                        Task { doctor = await server.doctorReport() }
-                    }
-                    // Rebuilding `dist/` only means something to an App built from a checkout.
-                    if AppBuildRecord.fromCheckout {
-                        SettingsActionButton("构建服务器", symbol: "hammer") {
-                            server.buildServer()
+                SettingsRow("排查") {
+                    HStack(spacing: Space.sm) {
+                        SettingsActionButton("查看日志", symbol: "doc.text.magnifyingglass") {
+                            server.openLog()
                         }
-                        .disabled(server.maintenance?.running == true)
-                        .help("构建后需重启生效。")
+                        SettingsActionButton("诊断", symbol: "stethoscope") {
+                            Task { doctor = await server.doctorReport() }
+                        }
+                        // Rebuilding `dist/` only means something to an App built from a checkout.
+                        if AppBuildRecord.fromCheckout {
+                            SettingsActionButton("构建服务器", symbol: "hammer") {
+                                server.buildServer()
+                            }
+                            .disabled(server.maintenance?.running == true)
+                            .tip("构建后需重启生效。")
+                        }
                     }
-                    Spacer(minLength: 0)
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
                 SettingsErrorText(message: error)
             }
 
@@ -607,21 +605,19 @@ struct ServerSettings: View {
         .sheet(item: Binding(get: { server.maintenance }, set: { if $0 == nil { server.dismissMaintenance() } })) { _ in
             ServerMaintenanceSheet(server: server) { server.dismissMaintenance() }
         }
-        .confirmationDialog("停止本机服务器？", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("停止", role: .destructive) {
+        .confirmSheet(
+            "停止本机服务器？",
+            isPresented: $confirmStop,
+            message: model.server.state.running?.manager == .cli
+                ? Text("停止后所有设备都无法连接，直到再次启动。")
+                : Text("停止后所有设备都无法连接，登录时也不再自动启动。"),
+            action: SheetAction("停止", kind: .danger) {
                 if model.server.state.running?.manager == .cli { run { await model.server.stopCliDaemon() } }
                 else { run { try await model.server.stopAppManaged() } }
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            if model.server.state.running?.manager == .cli {
-                Text("停止后所有设备都无法连接，直到再次启动。")
-            } else {
-                Text("停止后所有设备都无法连接，登录时也不再自动启动。")
-            }
-        }
+        )
         .sheet(item: Binding(get: { doctor.map(DoctorReport.init) }, set: { doctor = $0?.text })) { report in
-            ServerOutputSheet(title: String(localized: "诊断"), text: report.text, width: 560, height: 420) {
+            ServerOutputSheet(title: String(localized: "诊断"), text: report.text, width: .form, height: 340) {
                 doctor = nil
             }
         }
@@ -692,8 +688,8 @@ private struct ServerMaintenanceSheet: View {
         ServerOutputSheet(
             title: entry?.title ?? String(localized: "本机服务器"),
             text: entry?.output.isEmpty == false ? entry!.output : "…",
-            width: 640,
-            height: 460,
+            width: .content,
+            height: 360,
             follows: true,
             closable: entry?.running != true,
             dismiss: dismiss
@@ -713,7 +709,8 @@ private struct ServerMaintenanceSheet: View {
 private struct ServerOutputSheet<Status: View>: View {
     let title: String
     let text: String
-    let width: CGFloat
+    let width: SheetWidth
+    /// The text area's height; the sheet adds its head and footer.
     let height: CGFloat
     /// Keeps the end in view while the text grows.
     var follows = false
@@ -723,39 +720,34 @@ private struct ServerOutputSheet<Status: View>: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            HStack(spacing: Space.sm) {
-                Text(title)
-                    .font(RiffetFont.dialogTitle)
-                    .foregroundStyle(palette.fg)
-                Spacer(minLength: Space.sm)
-                status
-            }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Text(text)
-                        .font(.riffet(size: S(11), design: .monospaced))
-                        .foregroundStyle(palette.fg2)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .id("end")
+        SheetScaffold(
+            Text(verbatim: title),
+            width: width,
+            scrolls: false,
+            primary: SheetAction("关闭", isEnabled: closable) { dismiss() },
+            cancelTitle: nil,
+            busy: !closable,
+            content: {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        Text(text)
+                            .font(.riffet(size: S(11), design: .monospaced))
+                            .foregroundStyle(palette.fg2)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id("end")
+                    }
+                    .onChange(of: text) { _, _ in if follows { proxy.scrollTo("end", anchor: .bottom) } }
                 }
-                .onChange(of: text) { _, _ in if follows { proxy.scrollTo("end", anchor: .bottom) } }
-            }
-            HStack {
-                Spacer()
-                Button("关闭") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(!closable)
-            }
-        }
-        .padding(Space.lg)
-        .frame(width: width, height: height)
+                .frame(height: height)
+            },
+            leading: { status }
+        )
     }
 }
 
 extension ServerOutputSheet where Status == EmptyView {
-    init(title: String, text: String, width: CGFloat, height: CGFloat, dismiss: @escaping () -> Void) {
+    init(title: String, text: String, width: SheetWidth, height: CGFloat, dismiss: @escaping () -> Void) {
         self.init(title: title, text: text, width: width, height: height, dismiss: dismiss) { EmptyView() }
     }
 }
@@ -835,7 +827,7 @@ struct AboutSettings: View {
                     set: { receivesBeta = $0; Updater.shared.receivesBeta = $0 }
                 ))
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.riffetSwitch)
             }
         }
 

@@ -18,8 +18,6 @@
     <string name="session_relative_months">%1$d mo</string>
     <string name="session_relative_years">%1$d yr</string>
     <string name="session_relative_ago">%1$s ago</string>
-    <string name="session_activity_just_now">Active just now</string>
-    <string name="session_activity_ago">Active %1$s ago</string>
 
     <!-- Session screen -->
     <string name="session_connection_failed">Connection failed</string>
@@ -57,21 +55,30 @@
     <string name="session_history_sync_failed">History sync failed</string>
     <string name="session_older_failed">Failed to load older messages</string>
     <string name="session_working">Working</string>
+    <string name="session_resuming">Resuming</string>
+    <string name="session_sending">Sending</string>
+    <string name="session_projectless_task">No project</string>
+    <string name="session_outputs">Changed files</string>
+    <string name="session_outputs_more">View all %1$d files</string>
+    <string name="session_marks">Marks</string>
+    <string name="session_context">Context</string>
+    <string name="session_model_fallback">Model fell back to %1$s</string>
+    <string name="session_retry_turn">Retry</string>
     <plurals name="session_delegated_agents">
-        <item quantity="one">%d subagent running</item>
-        <item quantity="other">%d subagents running</item>
+        <item quantity="one">%1$d subagent running</item>
+        <item quantity="other">%1$d subagents running</item>
     </plurals>
     <plurals name="session_delegated_workflows">
-        <item quantity="one">%d workflow running</item>
-        <item quantity="other">%d workflows running</item>
+        <item quantity="one">%1$d workflow running</item>
+        <item quantity="other">%1$d workflows running</item>
     </plurals>
     <plurals name="session_delegated_agents_part">
-        <item quantity="one">%d subagent</item>
-        <item quantity="other">%d subagents</item>
+        <item quantity="one">%1$d subagent</item>
+        <item quantity="other">%1$d subagents</item>
     </plurals>
     <plurals name="session_delegated_workflows_part">
-        <item quantity="one">%d workflow</item>
-        <item quantity="other">%d workflows</item>
+        <item quantity="one">%1$d workflow</item>
+        <item quantity="other">%1$d workflows</item>
     </plurals>
     <string name="session_delegated_both">%1$s and %2$s running</string>
 
@@ -86,14 +93,9 @@
     <string name="session_files">Files</string>
     <string name="session_terminal">Terminal</string>
     <string name="session_last_change_failed">Last change failed: %1$s</string>
-    <string name="session_project">Project</string>
     <string name="session_project_with_worktree">%1$s (Worktree)</string>
     <string name="session_tag_separator">,</string>
-    <string name="session_directory">Directory</string>
-    <string name="session_branch">Branch</string>
     <string name="session_tags">Tags</string>
-    <string name="session_created">Created</string>
-    <string name="session_recent_activity">Last activity</string>
     <string name="session_details">Details</string>
     <string name="session_rename">Rename</string>
     <string name="session_unpin">Unpin</string>
@@ -109,6 +111,9 @@
     <string name="session_state_cancelling">Stopping</string>
     <string name="session_state_interrupted">Interrupted</string>
     <string name="session_state_idle">Idle</string>
+    <string name="task_status_done">Done</string>
+    <string name="session_running_for">Running %1$s</string>
+    <string name="session_running_just_started">Just started</string>
 
     <!-- Session list -->
     <string name="session_theme_system">Follow system</string>
@@ -144,6 +149,7 @@
     <string name="session_new_session_in">New session in %1$s</string>
     <string name="session_band_pinned">Pinned</string>
     <string name="session_band_active">In progress</string>
+    <string name="session_band_running">Running</string>
     <string name="session_band_today">Today</string>
     <string name="session_band_yesterday">Yesterday</string>
     <string name="session_band_last_7_days">Last 7 days</string>
@@ -157,6 +163,9 @@
     <string name="session_search_placeholder">Search sessions, projects and messages</string>
     <string name="session_clear_search">Clear search</string>
     <string name="session_search_projects">Search projects</string>
+    <string name="session_projects_recent">Recent</string>
+    <string name="session_projects_every">All</string>
+    <string name="session_projects_running">%1$d running</string>
     <string name="session_messages_count">Messages · %1$s</string>
     <string name="session_hit_user">You</string>
     <string name="session_hit_tool">Tool</string>
@@ -164,7 +173,7 @@
     <string name="session_no_match">No matching sessions</string>
     <string name="session_list_empty">No sessions</string>
     <string name="session_tab_new">New</string>
-    <string name="session_tab_tasks">Tasks</string>
+    <string name="session_tab_sessions">Sessions</string>
 
     <!-- Home and directory picker -->
     <string name="session_no_directory">No directories yet</string>
@@ -176,7 +185,7 @@
     <string name="session_attachment_upload_failed">Could not upload the attachment</string>
     <string name="session_create_session_failed">Could not create the session</string>
     <string name="session_default_model">Default model</string>
-    <string name="session_task_placeholder">Describe the task</string>
+    <string name="session_task_placeholder">Describe the task…</string>
     <string name="session_recent_sessions">Recent sessions</string>
     <string name="session_switch_project">Switch project</string>
     <string name="session_choose_other_directory">Choose another directory…</string>
@@ -244,4 +253,8 @@
     <string name="session_find_next">Next</string>
     <string name="session_find_close">Close find</string>
     <string name="session_find_placeholder">Find</string>
+    <string name="home_plus_photos">Photos and videos</string>
+    <string name="home_plus_open_terminal">Open terminal</string>
+    <string name="home_plus_shell_on">Shell on %1$s</string>
+    <string name="home_plus_import_hint">Take over an agent CLI running in a terminal</string>
 </resources>

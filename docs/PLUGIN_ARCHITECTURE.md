@@ -30,7 +30,7 @@ Riffet 插件可以提供模型源、分享目标、Agent 后端、视图、命�
 packages/plugin-api/src/index.ts   插件可用的全部接口（@riffet/plugin-api）
 packages/contracts/src/plugins.ts       静态声明（视图、命令）、声明 ID 规则
 plugins/index.ts                   内置插件清单，按优先级排列
-plugins/riffet/<name>/             随应用构建的插件（cursor、antigravity、canvas、browser、avatars、translate）
+plugins/riffet/<name>/             随应用构建的插件（cursor、antigravity、grok、droid、canvas、trace、code-studio、browser、avatars、translate、channel-feishu）
 examples/plugins/<name>/           最小样例与参考实现，部分发布到公共插件源
 riffable/riffet-plugins/plugins/   官方可选插件独立仓库，各自定版本发 Release 并上架到公共插件源
 <外部插件仓库>/<name>/           其他独立分发的插件，每个目录一个 manifest
@@ -58,17 +58,30 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 | `runtimeHooks` | 绑定到某个后端原生进程的附属进程，例如模型请求代理；每个后端至多一个。身份以 `{ hook: <插件 id>, id }` 存在会话的 `nativeRuntime.attachment`，服务重启后交回同一插件恢复。附件可选提供会话控件：`control({ model })` 同步返回提示（`neutral` / `progress` / `danger`，文案为 `LocalizedText`）和更多菜单里的操作，宿主加上 `owner` 作为 `NativeStatus.runtimeControl` 下发，各端照原样显示；`onChange()` 通知宿主重读。客户端经 `POST /api/sessions/:id/native/runtime-control`（`{ action, revision }`）把操作交回 `act()`；`revision` 过期时插件以 `RUNTIME_CONTROL_CHANGED` 拒绝 |
 | `taskProviders` | 项目任务：识别项目、列出操作、构造命令、解析日志。由宿主运行任务，见 [TASKS.md](TASKS.md)；`id` 须在 manifest 的 `contributes.tasks` 中声明 |
 | `agentBackends` | 实验性。Agent 后端（`AgentBackend`，见 `packages/plugin-api/src/agent.ts`）：探测、档案、会话打开与恢复、发送、停止、交互响应、历史与事件观察。插件只拿到受限的异步 `AgentHost`，没有 store、Fastify 和终端服务；commandId、排队、投递记录、journal 与会话归属留在核心。`id` 须在 `contributes.agentBackends` 声明：官方 `riffet` 插件可用内置 ID（Cursor 仍是 `cursor`），其余只能是 `<插件 ID>` 或 `<插件 ID>.<名称>`（小写、至多 64 字符，见下「Agent 身份」）。启用时注册、停用时撤销：新会话与新投递返回 503 `NATIVE_BACKEND_UNAVAILABLE` 并带原因，历史与 journal 照常可读，运行中的原生进程只断开观察、不被终止 |
+| `commands` | 命令实现：`Record<string, CommandHandler>`，键须在 `contributes.commands` 声明；经 `POST /api/integrations/:id/commands/:name` 在核对权限、作用域、`when` 与参数后执行（含命令面板、视图命令与消息/选区菜单，见下「消息菜单」）。隔离包同样支持 |
+| `queries` | 供本包视图读取结构化数据的只读查询：`Record<string, PluginQueryHandler>`，键须在 `contributes.queries` 声明；经 `POST /api/integrations/:id/queries/:name` 与消息桥 `plugin.query` 调用，响应上限 1 MB、超时 30 秒，数据变化时由 `host.views.invalidate` 通知视图重读。隔离包同样支持 |
+| `services` | 供其他插件复用的进程内服务对象：`Record<string, PluginService>`（含 semver `version` 与方法），依赖方在 `requires` 列出本插件后经 `host.services.get` 取得。只给进程内的包 |
 | `avatarStyles` | 个人资料的随机头像风格（[OWNER.md](OWNER.md)「随机头像」）：`generate({ seed, size, ink, paper, name? })` 返回 SVG，同样的参数必须得到同样的图；`id` 须在 `contributes.avatarStyles` 声明，`needsName` 的风格才会收到昵称。核心校验 SVG 后栅格化并存储，插件的输出不会原样交给客户端 |
 | `agentTools` | 经 Riffet MCP 交给 Agent 的工具组（[BROWSER.md](BROWSER.md) §2）：`{ tools, call(context, name, args) }`，键是 `contributes.agentTools` 声明的组 ID，工具名须以声明的 `toolPrefix` 开头。会话在「技能与工具」里选了这个组（`toolGroups`）才注入；插件关闭时调用得 `TOOL_NOT_AVAILABLE`。只给进程内的包 |
 | `channels` | 每个会话一条 WebSocket，`PLUGIN_CHANNEL_ROUTE(pluginId, name)?sessionId=`，键是 `contributes.channels` 声明的 ID。宿主核对登录、会话和插件开启后调用 `open(context, socket)`；插件关闭或登录被撤销时断开。只给进程内的包 |
 | `imChannels` | IM 平台（[通道方案](design/channels.md)「插件化」）：`ImChannelProvider`，键是 `contributes.imChannels` 声明的 ID，也是这个平台账号的 `ChannelKind`。核心通道层负责账号、门禁、绑定、会话跟随与持久化，调用 `connect(account, context)` 拿到连接，再经连接渲染回合卡与交互卡；插件不碰会话。插件开启时核心为它的已启用账号建连，关闭或换代时断开，账号与绑定保留。只给进程内的包 |
-| `page` | 插件自己的页（见下「插件详情」）：`read({ locale })` 返回分组和条目，`run(context, action, item?)` 处理按钮。`contributes.page` 声明它（可带页签名 `title`）。独立包也能提供：页面是数据，经子进程协议的 `page.read` / `page.run` 传回 |
+| `speechRecognizer` | 语音听写识别器（[VOICE.md](VOICE.md) §3）：`SpeechRecognizer`（`status()` 与 `open(options)`），须在 `contributes.speechRecognizer` 声明。只给进程内的包 |
+| `approvals` | 收件箱审批决策处理（`PluginApprovalHandler.decide(id, actionId, context)`，见下「收件箱审批」），处理插件通过 `host.approvals.request` 发起的写操作确认；无需清单声明。只给进程内的包 |
+| `page` | 插件自己的页（见下「插件详情」）：`read({ locale, path? })` 返回分组和条目，`run(context, action, item?)` 处理按钮，可选 `set(context, key, value)` 保存插件自有键。`contributes.page` 声明它（可带页签名 `title`）。独立包也能提供：页面是数据，经子进程协议的 `page.read` / `page.run` / `page.set` 传回 |
 | `actions` | 设置页里的操作；`device-flow` 类操作由服务端保管设备码，客户端只拿到 flowId |
 | `status`、`doctorChecks` | 设置页状态与 `riffet doctor` 检查项 |
 
 模型源还可声明 `role: "adapter"`，表示给提供商已存的 API 连接增加网关适配；未声明或 `"source"` 仍是连接与登录来源。客户端分别放在「网关类型」和「接入方式」，均复用 `modelSource`、`resolve/catalog/usage`。`usage: true` 可在 manifest 中静态声明，按需插件尚未激活时也能展示额度入口。普通 API 与 adapter 互换保留档案、连接与模型；未保存的模型探测只在地址相同且两端均为 API/adapter 时沿用已存 Key，切换独立来源、跨地址或显式清空不复用。额度读取失败与模型请求分开处理。适配器停用或卸载后，档案若有自己的地址，就按普通 API 连接继续使用，只是没有额度；连接来源仍报不可用。插件设置视图可声明 `settingsCategory: "agent" | "providers"` 来区分两个设置入口，未声明时保留旧视图的可达性。
 
-适配器可在清单的 `contributes.modelSources[]` 声明 `standardCatalog: { reasoningLevels?: boolean }`，并用 `protocols` 指定网关协议。用户在提供商中填写本机回环地址时，Riffet 宿主用该配置的 API Key 读取双方共同协议的标准目录。路径由宿主从地址和协议生成，重定向会被拒绝。插件的 `catalog` 继续处理公网目录及旧宿主的请求。读取额度时，插件可在 `usage` 内调用 `host.gateway.fetchText` 做只读 HTTP GET（公网目标走同一出口策略；当已保存档案或插件文本设置配置了本机回环地址时，宿主仅对该配置根路径开放数值回环直连，拒绝重定向与 Riffet 自身端口），并由 `MODEL_USAGE_UNAVAILABLE` 透传脱敏后的失败诊断。
+适配器声明 `standardCatalog` 和 `protocols` 后，宿主按表单或当前已保存档案读取标准模型目录。网关可部署在公网、内网或本机。模型目录允许在同一网关根路径内重定向，宿主逐跳校验目标。
+
+自定义目录和额度由适配器解释响应。隔离插件在 `catalog` 或 `usage` 调用里，通过 `host.gateway.fetchModels` 或 `fetchText` 读取档案的网关。授权绑定这一次调用的协议、主机、端口和根路径，调用结束即撤销。使用插件默认静态 Key 时，档案地址须与该 Key 的默认网关根路径一致。额度查询拒绝重定向。插件直接调用 `fetch` 时走下文的普通出网代理，内网地址取自该插件自己的设置。
+
+Web 的插件管理、提供商设置和模型菜单共用额度与读取时间。浏览器保留最近成功的读数，打开菜单时用 `wait=1` 复验，服务端仍复用 30 秒内的缓存。模型源插件的自定义页完成账号操作后，服务端清理缓存，Web 重新读取已打开入口的额度。
+
+多服务器：额度属 B 类。设置和插件管理操作发往入口服务器，模型菜单经请求层读取目标服务器。浏览器副本按服务器、后端和档案隔离，有数量和时效上限，服务器移除后清理对应副本。旧服务端忽略 `wait=1`，沿用原有缓存行为。此处复用现有路由、对象与插件扩展点。
+
+Mac：提供商和插件管理属 M 类，使用 Web 入口。已有会话的模型菜单属 W 类，本次同步只涉及 Web 内的多个入口。
 
 插件需要的核心能力只经 `PluginHost` 取得：子进程、CLI 定位、网关模型目录、私有状态目录（`<stateDir>/plugin-data/<id>/`）、密钥、刷新模型目录、`AppError`；声明了 `agentTools` 或 `channels` 的进程内插件另有 `sessions`（读会话与项目目录、往会话发一轮、发通知）。进程内插件另有 `models.complete`：做一次单轮补全，插件不保管密钥。带 `use` 时用用户为这项模型用途选的模型（见下「模型用途」），不带时用「快速对话」的默认模型（`auxiliaryModels.chat`）；都在每次调用时读取。没有可用模型时以 409 `PLUGIN_MODEL_NOT_CHOSEN` 拒绝，`maxOutputTokens` 至多 16000，超时缺省 60 秒、至多 120 秒，输出因长度截断时报错。插件交给它的文本会发给该模型的提供商；隔离安装的包没有这一项。
 
@@ -103,7 +116,7 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 - 工具包：核心与插件共用的纯函数在 `packages/plugin-api/src/kit/`，经 `@riffet/plugin-api/kit` 导出，核心旧路径只留转出；`AppError` 是同一个类。
 - 档案与配置：`describeProfile`（档案列表显示的实际启动值）、`validateProfileConfig`（保存前校验）、`projectConfigs`（项目配置文件）。`capabilityReport`、`runCommand`、`runtimeStats` 是 `/api/cursor/capabilities`、`/api/cursor/command`、`/api/native/runtime/stats` 的转发目标，没有驱动得 503，驱动没有该操作得 409。
 - 其他可选成员：`usage`、`usageTranscript`、`canReleaseInput`、`canReleaseAfterLaterTurn`、`runtimeAction`、`stopActivity`、`extendInteraction`、`relaunchForAppearance`、`rename`、`invalidateModels`、`endorsesScreenDialog`、`status`，以及扩展管理（`extensionLayout`、`extensionRuntime`、`skillStates`、`setSkillEnabled`、`reloadExtensions`、`authorizeMcp`、`manageExtension`）。
-- 登录状态：`AgentAvailability.needsLogin` 表示已安装但未登录，`/api/backends` 的条目带 `needsLogin`，客户端对任何后端显示同一个提示，不读 Agent 专有的能力报告。机器的 tmux 与 Tailscale 状态不属于某个 Agent：`GET /api/system/machine` 返回 `MachineReport`（`tmux`、`tailscale`、`warnings`、`checkedAt`），Agent 插件关闭时照常回答。
+- 登录状态：`AgentAvailability.needsLogin` 表示已安装但未登录，`/api/backends` 的条目带 `needsLogin`，客户端对任何后端显示同一个提示，不读 Agent 专有的能力报告。机器的终端宿主（`riffet-mux` / `tmux`）、Node 与 Tailscale 状态不属于某个 Agent：`GET /api/system/machine` 返回 `MachineReport`（`mux`、`muxInfo`、`tmux`、`node`、`tailscale`、`warnings`、`checkedAt`），Agent 插件关闭时照常回答。
 
 - 不可用：后端未注册（插件关闭或不在构建里）时，新会话、启动和上述转发返回 503 `NATIVE_BACKEND_UNAVAILABLE`，`details` 带 `backendId`，原因已知时带 `reason`；已排队的发送在派发时失败并写明原因；会话列表、历史和 journal 照常可读，原生进程与终端不被终止，后端回来后接着用。项目配置在没有后端保存它们时：列表为空，读、写、创建都是同一个 503（原因是哪个插件关着）。预热对关闭或不预热的后端先于工作区检查答 `skipped`/`backend_unsupported`。
 - 启动与等待：服务启动时插件可能还在评估或激活（`refreshWithin` 只等 1.5 秒），此时它声明的 Agent 记为“将到”（`PluginRegistry.agentBackendPending`，激活本身受 30 秒超时约束，未评估的受 45 秒启动宽限约束），派发器不处理这个后端的排队发送，既不失败也不丢；激活失败或超时后按原因照常失败。`AgentBackend.start(host, profile)` 在后端注册后由核心调用一次（每次激活一次），用来启动无人使用时也要运行的东西（Cursor 的状态巡检）。
@@ -125,8 +138,8 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 `NativeBackendId` 是内置 ID（`NATIVE_BACKEND_IDS`）或插件 Agent ID（`PluginAgentId`，匹配 `PLUGIN_AGENT_ID`，至多 64 字符，等于所属插件 ID 或以 `<插件 ID>.` 开头；契约包的 `isNativeBackendId`、`isPluginAgentId`、`isAgentOfPlugin`）。内置 ID 不含点，两者不会冲突，且只有官方 `riffet` 插件可声明内置 ID。格式合法与已安装分开判断：读历史只要求格式合法，新会话与新投递由注册表判断，缺失时 503。
 
 - 模型源：`AgentHost.modelSources.resolve(profileId, protocol)` 返回档案（只限本 Agent 自己的，别家的 403 `AGENT_PROFILE_FOREIGN`）所选模型源在该协议下的 `{ baseUrl, headers?, credential? }`（`sourceEndpoint` 的映射）；档案没有选源、源不可用或不提供该协议时为 `undefined`，源的凭据是命令时只给地址，不交出密钥（命令在 Riffet 之外执行）。`AgentHost.modelSources.models(profileId, protocol)` 返回同一档案在该协议下的模型目录：选了源时是源的 `catalog`，填了 `apiEndpoint` 时由宿主读该协议的标准目录，两者都没有时为 `undefined`。
-- 协商：协议特性 `plugin-agents`（`ProtocolFeature`、`PROTOCOL_INFO`）。客户端在 `X-Riffet-Features` 声明后，才会收到带插件 Agent ID 的会话、运行、目录条目、事件、统计行、搜索命中，以及设置里的 `defaultBackendId`、`nativeBackendDefaults`、`auxiliaryModels` 引用；未声明的客户端（移动端从不声明）看到的与以前一样，其中被隐藏的默认值换成可见的后端。规则与 `pi-agent` 共用 `native/client-features.ts`，按形式（带点）判断，不枚举 ID。契约快照里 `NativeBackendIdSchema` 仍是枚举，`negotiatedPattern` 记录可能额外出现的字符串，兼容检查不视为破坏。
-- 默认后端：`AppSettings.defaultBackendId` 保存用户的选择，没选过时不存；服务端返回的是生效值（`native/client-features.ts#defaultBackendForClient`）：保存的后端已注册且客户端能解码就用它，否则取标准 Agent 顺序（`NATIVE_BACKEND_IDS`：claude、codex、antigravity、cursor、pi、traex、droid、dsh，其后是插件 Agent，`chat` 最后；`NativeBackendRegistry.list()` 与后端目录都按此顺序）中第一个已安装（`BackendCatalog.availableBackendIds`，复用 30 秒的可用性缓存）且客户端能解码的，都没有时用 Claude；保存的值不变，插件回来后恢复。新会话没指定后端时用同一个值。后端不可用时保存设置不校验它的默认值（原样保留的通过，修改则 503）。
+- 协商：协议特性 `plugin-agents`（`ProtocolFeature`、`PROTOCOL_INFO`）。客户端在 `X-Riffet-Features` 声明后，才会收到带插件 Agent ID 的会话、运行、目录条目、事件、统计行、搜索命中，以及设置里的 `defaultBackendId`、`nativeBackendDefaults`、`auxiliaryModels` 引用；未声明的旧客户端看到的与以前一样（Web、macOS、iOS 与 Android 目前均已声明 `plugin-agents`，见 [插件多端适配](design/plugin-clients.md) §11），其中被隐藏的默认值换成可见的后端。规则与 `pi-agent` 共用 `native/client-features.ts`，按形式（带点）判断，不枚举 ID。契约快照里 `NativeBackendIdSchema` 仍是枚举，`negotiatedPattern` 记录可能额外出现的字符串，兼容检查不视为破坏。
+- 默认后端：`AppSettings.defaultBackendId` 保存用户的选择，没选过时不存；服务端返回的是生效值（`native/client-features.ts#defaultBackendForClient`）：保存的后端已注册且客户端能解码就用它，否则取标准 Agent 顺序（`packages/contracts/src/agent-ids.ts` 的 `NATIVE_BACKEND_IDS` 与 `compareAgentOrder`：claude、codex、antigravity、cursor、`riffet.grok`、pi、traex、droid、dsh，其后是其余插件 Agent，`chat` 最后；`NativeBackendRegistry.list()` 与后端目录都按此顺序）中第一个已安装（`BackendCatalog.availableBackendIds`，复用 30 秒的可用性缓存）且客户端能解码的，都没有时用 Claude；保存的值不变，插件回来后恢复。新会话没指定后端时用同一个值。后端不可用时保存设置不校验它的默认值（原样保留的通过，修改则 503）。
 - 名称与图标：客户端从 `GET /api/backends`（已启用）或插件描述的 `declared.agentBackends`（启用与否）取名称；`icon.svg`（包内路径，至多 64 KB）由 `GET /api/agent-icons/<ID>`（`AGENT_ICON_ROUTE`）按 Agent ID 提供，不论插件是否启用，只提供声明的那个文件，带 `ETag` 与限制脚本的 CSP，客户端只能当图片画；`icon.sfSymbol` 给 Mac。内置 ID 保持 `gen:marks` 生成的图标，未知 ID 用通用图标和中性色。
 
 ## 插件详情
@@ -143,9 +156,9 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 - 设置类：`choice`（单选，每个选项可带检测结果 `detail` 和一个按钮）、`toggle`、`text`（可为密钥）、`list`。这类条目的 `key` 必须是 manifest `settings` 里声明的键。修改即时保存到同一份设置，插件仍从 `host.settings()` 读取；`toggle` 存为 `true`/`false`，`list` 存为 JSON 数组，用 `listSetting()` 读取，它也兼容逗号分隔的旧值。
 - 展示类：`row`（只读的名称、值和说明，可带按钮）、`buttons`。按钮可带 `confirm` / `confirmDetail`，客户端先确认再执行。
 
-宿主在服务端校验每次读取：格式不对时整页报错；引用未声明的键时拒绝；密钥条目的值一律去掉，只保留 `set`。`refreshMs` 让客户端在显示期间定时重读，用于下载这类自己会变化的状态。
+宿主在服务端校验每次读取：格式不对时整页报错；未实现 `PluginPageProvider.set` 时引用未声明的键会被拒绝；密钥条目的值一律去掉，只保留 `set`（与脱敏 `secretHint`）。`refreshMs` 让客户端在显示期间定时重读，用于下载这类自己会变化的状态。
 
-条目 `meter`（有上限的量或进度，带进度条）已实现：客户端读取和修改页面时带 `?kinds=meter`，没带的客户端收到同内容的 `row`。规范已经确定、尚未实现的扩展（[插件界面](design/system/plugins.md) §6.4、§6.5）：条目 `link`（`page`、`view` 或 `url`）；`row` 的 `tone`、`badges`、`time`、`copy`、`ref`（引用项目、会话、任务、提供商或分享，宿主解析名称、检查能否访问）；区块的 `refresh`、`pending`、`error`、`empty`；按钮的 `flow`；读取时带 `path` 打开子页，`PluginPage.title` 是子页的标题。客户端读取页面时带上自己能画的条目种类，服务端把不支持的条目降级成 `row`、去掉不支持的附加项再返回，插件始终按最新的规范构建页面。
+扩展条目与子页能力（`packages/contracts/src/plugin-page.ts`）：已实现 `meter`（有上限的量或进度，带进度条）、`agent`（宿主绘制的 Agent → 提供商 → 模型选择器，可选 `includeMembers`）、`link`（跳到子页 `page` 或 `https:` `url`）；`row` 的 `tone`、`badges`、`ref`（当前支持 `{ kind: 'session', id }` 引用会话）；读取与修改带 `path` 打开/操作子页及 `PluginPage.title` 子页标题；以及 `PluginPageProvider.set`（允许保存非 manifest `settings` 的插件自有键，如子页对象配置）。客户端读取和修改页面时在 `?kinds=` 声明支持的扩展条目种类（`PLUGIN_PAGE_EXTRA_KINDS`：`meter`、`agent`、`link`），服务端把不支持的条目降级成 `row` 再返回。规范中尚未实现的其余扩展（[插件界面](design/system/plugins.md) §6.4、§6.5）：`link` 的 `view` 目标；`row` 的 `time`、`copy` 及会话以外的 `ref` 类型；区块的 `refresh`、`pending`、`error`、`empty`；按钮的 `flow`。
 
 插件要全屏页时，声明 `renderer: { kind: 'page', root }` 的 `main` 视图：它从 `root` 这个路径读插件页，详情仍从顶层读，两处按用途分开（[插件界面](design/system/plugins.md) §6.5）。
 
@@ -157,12 +170,12 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 
 - `version`：包版本（semver），不参与声明 ID。
 - `title`、`description`：`LocalizedText`（BCP-47 标签到文本）。客户端依次取完全匹配、语言前缀、`zh-Hans`、`en`、第一项，都没有则用 `name`。
-- `contributes`：`PluginDeclarations`，目前有 `views`、`commands`、`queries`、`tasks`、`agentBackends`、`avatarStyles`、`agentTools`、`channels`、`imChannels`、`page`、`modelSources`、`sharePublisher` 和 `appearance`（类型在 `packages/contracts/src/plugins.ts`；外观见 [THEMES.md](THEMES.md) §7）。声明 ID 是 `<插件 id>/<名称>`；视图声明 `locations`（`session-view`、`sidebar`、`panel`、`main`、`navigation`、`settings`、`file`；`file` 另须声明 `files.extensions`）、`clients`（`web`、`macos`）、`instances`；`when` 是结构化条件（`hasProject`、`hasSession`、`projectType`、`projectSystem`、`capability`），不是表达式。不认识的键被忽略。
+- `contributes`：`PluginDeclarations`，目前有 `views`、`commands`、`queries`、`tasks`、`agentBackends`、`avatarStyles`、`agentTools`、`channels`、`imChannels`、`page`、`modelSources`、`sharePublisher`、`speechRecognizer`、`actions`、`assistantEvents`、`assistantPack`、`diagrams`、`modelUses` 和 `appearance`（类型在 `packages/contracts/src/plugins.ts`；外观见 [THEMES.md](THEMES.md) §7）。声明 ID 是 `<插件 id>/<名称>`；视图声明 `locations`（`session-view`、`sidebar`、`panel`、`main`、`navigation`、`settings`、`file`；`file` 另须声明 `files.extensions`）、`clients`（`web`、`macos`）、`instances`；`when` 是结构化条件（`hasProject`、`hasSession`、`projectType`、`projectSystem`、`capability`），不是表达式。不认识的键被忽略。
 - `requires`：`[{ id, optional? }]`。
 
 校验分两侧，使用同一个函数 `checkManifest`，以模式区分。加载时（`load`），宿主不认识的值只跳过那一项并写一条说明：视图 `locations`、`clients` 中的未知值被去掉，去空的视图被跳过；`renderer.kind` 未知的视图被跳过；视图或命令的 `when` 含未知条件键时该视图或命令被跳过（宿主无法判断何时可见，所以保持隐藏）；`activation` 中的未知事件被去掉，都未知时插件不按启动激活，也不退回 `startup`。被跳过的项不出现在 `declared`，不占用声明 ID，不能被命令路由执行，也不触发按需激活；说明在插件的诊断和 `riffet doctor` 中以警告显示。打包与检查（`check`、`pack`）使用严格模式，未知值一律报错，因为作者时工具与 SDK 同版本，未知值只会是笔误。`capabilities` 中的未知名称在两侧都拒绝整个包：宿主无法约束的权限不能授予。已知成员的格式错误（类型、ID 格式、命名空间、重复、semver 等）也仍然拒绝。不合格的插件进入 `rejected`，在插件管理页和 doctor 中显示原因，不会激活。`PluginDescriptor` 相应增加 `version`、`title`、`description`、`source`（`builtin`、`development` 或 `installed`）、`declared`（静态声明，只含本版本认识的种类和成员）、`requires`、`rejected`（未加载的条目，没有启用控件）、`compatibility`、`installed`（独立包的版本、授权与数据）。
 
-视图位置与客户端的承载情况（`locations` 的七个值，截至当前实现）：
+视图位置与客户端的承载情况（`locations` 的七个值，截至当前实现）。手机按 [插件多端适配](design/plugin-clients.md) §4.2 的承载表逐期补齐，客户端实际能承载的位置以能力集里的 `location.*` 为准：
 
 | 位置 | Web | macOS | 移动端 |
 |---|---|---|---|
@@ -170,7 +183,8 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 | `sidebar` | 承载 | 承载 | 无 |
 | `settings` | 仅内置入口绘制 | 仅原生注册的渲染器 | 无 |
 | `file` | 承载：文件视图「更多操作」里的另一种看法，按扩展名匹配 | 无 | 无 |
-| `panel`、`main`、`navigation` | 保留，无客户端承载 | 保留，无客户端承载 | 无 |
+| `main` | `renderer: page` 的全屏页与单实例隔离视图 | 无 | `renderer: page` 的全屏页，从「设置 › 插件」进入 |
+| `panel`、`navigation` | 保留，无客户端承载 | 保留，无客户端承载 | 无 |
 
 ### 冲突规则
 
@@ -214,20 +228,39 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 - 设置页：`locations` 含 `settings` 的视图由「插件」详情弹窗里插件自己的页签承载（见上「插件详情」），仅在插件开启时加载；`BackendProfilesSection` 为所选 Agent 列出其插件（`declared.agentBackends` 含该 Agent）的设置页链接。页面用 `host.settingsPage.setDirty/setBusy` 向插件页面报告未保存与保存中，卸载时复位。
 - 访问：入口在 `defineWebPlugin` 里用 `access: { requests, settings }` 声明视图可调用的服务端路径前缀（以 `/api/` 开头）和可读写的 `/api/settings` 键；`host.request.get/post`、`host.settings.get/subscribe/update`（`useSettings()`）只放行已声明的部分，其余拒绝。内置入口是可信代码，这是安全带与清单，不是沙箱。`isUnavailable(error)` 识别插件关闭时的 503 `NATIVE_BACKEND_UNAVAILABLE`。
 
+## 离线图表
+
+`contributes.diagrams` 是静态声明。服务端安装时检查包内 IIFE，启用后由该服务器的注册表发布。单图文档沿用 Mermaid 的隔离 iframe：`sandbox allow-scripts`、SHA-256 散列授权的脚本、禁止访问 HTTP(S) 资源；启用 `wasm` 的声明加入 `'wasm-unsafe-eval'`。服务器按需要从包根目录读取脚本。同一别名由声明 ID 排序后排在第一位的插件处理，内置 Mermaid 始终优先。
+
+脚本在单图文档中从 URL fragment 读取 `source`、`language`、`id`、`scheme`、`color`、`background`、`line`、`accent`、`fontSize`，在 `#diagram` 里放入渲染结果。Web 从 iframe 的消息读取 `{ type: 'riffet-mermaid', id, status: 'ready' | 'error', svg?, width?, height? }`，成功时保留 SVG 图片。文件预览使用同一单图文档。嵌在 Markdown 或 Notebook 里的脚本从 `pre > code.language-<alias>` 读取源码，在原处写入图表，渲染失败时保留源码。可参考宿主的 `apps/server/src/previews/diagram-runtime.ts`。
+
+### 多服务器
+
+- 图表目录是 B 类服务端配置，图表处理的是 A 类会话和文件。扩展点在 `DECLARATION_SCOPES` 登记为 `object`，目录随对象的服务器读取。会话和文件继续沿用其服务器归属、合并列表、搜索和离线状态。
+- `GET /api/bootstrap` 提供轻量的 `diagrams`，列表流初始帧和 `integrations` 事件发送最新目录。Web 按对象归属走现有请求层打开 `GET /api/diagram?engine=<language>`，经链接策略为 `serve`。本地 `/diagram` 和 `/mermaid` 保持原路径。旧服务器的客户端回退到内置 Mermaid。
+- 服务端应用实例持有活跃声明、目录修订号和最近一个插件脚本及编码响应。插件启用、停用、重载、切换版本、卸载或服务器关闭时释放旧资源，旧修订号的渲染结果不进入新缓存。Web 按服务器目录的修订号区分图片，关闭链接时释放目录，图片沿用现有有界缓存。
+- 图表没有跨机对象编号、新的助理或 MCP 工具、通知或远程管理操作。安装、启用和卸载在插件所在服务器处理。
+
+Mac：W 类工作路径。Mac、iOS 和 Android 的原生会话围栏使用现有 Mermaid，走服务端渲染的文件预览可读取已启用的插件图表。
+
 ## 自定义视图
 
-非内置包（本地开发包和独立安装包）的 Web 视图不进入应用页面，在隔离的框架里运行，只经消息桥访问应用；内置包（画布、Cursor 设置页）仍用上面的应用内 SDK。包用 `entries.web` 给出一个打包好的单文件经典脚本（IIFE，不依赖任何外部加载），描述符的 `webEntry`（`{ path, integrity? }`，`integrity` 为 `sha256-<hex>`）和 `capabilities`（独立包取所选版本的授权，开发包取 manifest 所请求的，不需授权）交给客户端。
+非内置包（本地开发包和独立安装包）的 Web 视图不进入应用页面，在隔离的框架里运行，只经消息桥访问应用；内置 Web 插件（`plugins/web.ts` 中的 `canvas`、`trace`、`code-studio`、`browser`、`cursor`）仍用上面的应用内 SDK。包用 `entries.web` 给出一个打包好的单文件经典脚本（IIFE，不依赖任何外部加载），描述符的 `webEntry`（`{ path, integrity? }`，`integrity` 为 `sha256-<hex>`）和 `capabilities`（独立包取所选版本的授权，开发包取 manifest 所请求的，不需授权）交给客户端。
 
 - 入口：与其他插件视图同一套门槛：插件已启用、视图声明 `web`、`compatibility.web.ok` 不为 false；位置为 `session-view`、`sidebar`、`file` 或单实例的 `main`（`settings` 位置只能由内置入口绘制）；没有 `webEntry` 的非内置包没有 Web 视图。实例按上下文定 key，换会话、项目或（`file` 位置的）文件是新框架，旧通道随之关闭。
 - 框架：宿主用用户的会话经 `GET /api/integrations/:id/files/<path>` 取脚本（至多 8 MB），有 `integrity` 先校验，不符或写法不认识都拒绝；再经一次性通道交给加载 `/plugin-view` 的沙箱 iframe。引导页的 HTTP 响应单独设置 CSP，允许执行已校验的脚本。iframe 仅启用 `allow-scripts`，没有 `allow-same-origin`，页面的源不透明：没有 cookie、存储，读不到应用页面。`csp` 属性与页面 CSP 相同（嵌入式强制），支持它的浏览器还会拒绝框架被导航到不声明接受该策略的页面，其余浏览器忽略它。页面 CSP：`default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'`；包持有 `network` 时 `connect-src https:`。已知缺口（Web）：在不支持嵌入式强制的浏览器里，CSP 拦不住脚本把自己的框架导航到别处（实测请求照常发出），也拦不住 WebRTC；宿主只能在框架第二次加载时丢弃该视图，拦不住那次请求，也发现不了页面加载中途的导航。所以 Web 上的 `network` 不是对 `sessions.read` 的真实防线：持有 `sessions.read` 的包能读到什么就能送出什么。Mac 的 WebView 拒绝除引导页外的所有导航。
-- 基础样式（`[data-pointer-focus]:focus-visible` 一条不在 `:where()` 里，特异性高于视图自己的 `:focus-visible`，见下文焦点环策略）：引导页的 `<style>` 在颜色变量之后带一份带版本的基础样式（`packages/plugin-web/src/base-style.ts` 的 `PLUGIN_BASE_STYLE`，版本常量 `PLUGIN_BASE_STYLE_VERSION`，现为 3）。Web 的 `document.ts` 直接引用它；Mac 的 `PluginPageDocument.swift` 里是 `pnpm gen:plugin-style` 生成的同一份文本，`gen:plugin-style:check` 在 CI 中核对。内容分两层：`--riffet-*` 自定义属性（间距 4/8/12/16/24、圆角 8/10/12、界面与等宽字体栈、阅读/界面/次要三档字号与行高、控件高度 32、边框宽度 1px、焦点环），数值取自应用自己的控件与 `docs/design/riffet-style.md`；以及只针对原生元素的规则（`body`、`a`、`button`、`input`/`textarea`/`select`、`code`/`pre`/`kbd`、`hr`、`table`、`:focus-visible`、`::selection`、禁用态、细滚动条），全部包在 `:where()` 里，特异性为零，包自己的 CSS 不需要 `!important` 即可覆盖。没有类名组件和工具类。唯一的脚本是焦点环策略 `PLUGIN_FOCUS_SCRIPT`（同文件），与应用的 `lib/focus-ring.ts` 同一规则：两端都在视图脚本之前运行它，Mac 的那份由 `gen:plugin-style` 生成为 `focusScript`；CSP 不变（内联 `<style>` 已被 `style-src 'unsafe-inline'` 允许）。`BRIDGE_VERSION` 不变，`host.info` 暂不报告样式版本。
+- 基础样式（`[data-pointer-focus]:focus-visible` 一条不在 `:where()` 里，特异性高于视图自己的 `:focus-visible`，见下文焦点环策略）：引导页的 `<style>` 在颜色变量之后带一份带版本的基础样式（`packages/plugin-web/src/base-style.ts` 的 `PLUGIN_BASE_STYLE`，版本常量 `PLUGIN_BASE_STYLE_VERSION`，现为 3）。Web 的 `document.ts` 直接引用它；Mac 的 `PluginPageDocument.swift` 里是 `pnpm gen:plugin-style` 生成的同一份文本，`gen:plugin-style:check` 在 CI 中核对。内容分两层：`--riffet-*` 自定义属性（间距 4/8/12/16/24、圆角 8/10/12、界面与等宽字体栈、阅读/界面/次要三档字号与行高、控件高度 32、边框宽度 1px、焦点环），数值取自应用自己的控件与 `docs/design/riffet-style.md`；以及只针对原生元素的规则（`body`、`a`、`button`、`input`/`textarea`/`select`、`code`/`pre`/`kbd`、`hr`、`table`、`:focus-visible`、`::selection`、禁用态、细滚动条），全部包在 `:where()` 里，特异性为零，包自己的 CSS 不需要 `!important` 即可覆盖。没有类名组件和工具类。唯一的脚本是焦点环策略 `PLUGIN_FOCUS_SCRIPT`（同文件），与应用的 `lib/focus-ring.ts` 同一规则：两端都在视图脚本之前运行它，Mac 的那份由 `gen:plugin-style` 生成为 `focusScript`；CSP 不变（内联 `<style>` 已被 `style-src 'unsafe-inline'` 允许）。`BRIDGE_VERSION` 不变；`BridgeHostInfo.baseStyleVersion` 已实现（`packages/plugin-web/src/bridge.ts`），Web 宿主（`apps/web/src/plugins/isolated/bridgeHost.ts`）经 `host.info` 返回当前基础样式版本（macOS 宿主暂未附带，字段为可选）。
 - 通道：请求通道的是宿主生成的引导页自己，不是视图：引导页的第一段脚本（由服务端的 `plugins/view-frame.ts` 提供）先挂上 `riffet-plugin:init` 的监听、把端口的 `Promise` 放在 `window.__riffetPort`，再向父窗口发 `riffet-plugin:ready`，此后才注入视图的脚本；`connect()` 只取这个 `Promise`，不再自己发请求，页面不是宿主生成的则以 `unsupported` 失败。宿主只回应它自己嵌入的那个窗口（以 `event.source` 为准），只回应第一次：同一窗口的消息按序到达，所以第一个请求必然是引导页发的，之后任何请求（包括框架被导航到的页面发的）都被忽略，握手也无法重置通道的限流。不以框架的第一次 `load` 为界：Chrome 实测在页面加载中发出的消息晚于 `load` 才送达（`load,message:ready`），按 `load` 判界会拒绝引导页自己的请求。宿主在框架渲染前就挂好监听（Web 用 layout effect），框架第二次 `load` 仍丢弃该视图。宿主创建 `MessageChannel`，把一个端口随 `riffet-plugin:init` 交给框架。之后所有请求都在这个端口上，包的身份、能力、项目都绑在端口上，载荷里的自报字段不读。请求 `{ id, method, params }`，回复 `{ id, result }` 或 `{ id, error: { code, message } }`，推送 `{ event, data }`。
 - 校验顺序：频率与并发、大小、方法是否已知、包是否持有该方法的能力、参数 schema（多余的键也拒绝），最后才到服务。限制：请求 64 KB、结果 1 MB、同时 16 个、令牌桶 60 个突发每秒补 30 个、文本 500 字符、时间线至多 200 行。视图卸载或上下文变化时通道关闭，未完成的请求中止，之后不再回复。
 
 | 方法 | 参数 | 结果 | 要求 |
 | --- | --- | --- | --- |
+| `host.info` | 无 | `BridgeHostInfo`（`platform`、`webApiVersion`、`bridgeVersion`、`baseStyleVersion?`、`renderers`、`methods`、`execution`） | 无 |
 | `context.get` | 无 | `serviceId`、`projectId?`、`sessionId?`、`path?`（`file` 位置的视图所看的文件）、`instanceId`、`visible`、`locale` | 无；变化时推送 `context` |
 | `theme.get` | 无 | `{ scheme, vars }`，`vars` 是 `THEME_ROLES` 的 `--<role>` 到颜色 | 无；变化时推送 `theme` |
+| `projects.list` | `{ offset?, limit? }` | `BridgePage<BridgeProject>`（`{ items, next? }`） | `projects.read`，限视图所属项目 |
+| `sessions.list` | `{ offset?, limit? }` | `BridgePage<BridgeSession>`（`{ items, next? }`） | `sessions.read`，限视图所属项目 |
+| `sessions.runs` | `{ sessionId, offset?, limit? }` | `BridgePage<BridgeRun>`（`{ items, next? }`） | `sessions.read`，限视图所属项目 |
 | `sessions.get` | `{ sessionId }` | 会话的 id、项目、标题、状态、后端、模型、模式、标签与时间 | `sessions.read`，限视图所属项目 |
 | `sessions.outline` | `{ sessionId, lane? }` | `{ turns }`（`TurnOutlineV3`） | 同上 |
 | `sessions.turnSummary` | `{ sessionId, turn }`（`turn` 为大纲里的键） | `{ summary? }`：已结束一轮的一句话结论，由「画布摘要」辅助模型首次请求时写出并保存；未选模型、该轮未结束或无答案时为空 | 同上；仅 Web 宿主 |
@@ -257,14 +290,15 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 
 ## 收件箱审批
 
-插件要用户确认一次待执行的写操作时，不自己做界面，而是请求一条审批，用户在收件箱里点按钮（目前只有 Web 的收件箱，iOS 只收到推送提醒）（[任务看板](TASK-BOARD.md) §7，要你回答的一个来源）。只给进程内的包（内置、开发、受信任安装），隔离安装的包没有；宿主没有这项能力时 `host.approvals` 缺省。没有清单声明，也不需要权限。
+插件要用户确认一次待执行的写操作时，不自己做界面，而是请求一条审批，用户在收件箱里点按钮（Web 的收件箱，以及 Android 和 iPhone 的「待处理」；手机上的按钮只在审批详情里出现，见 [插件多端适配](design/plugin-clients.md) §4.5）（[任务看板](TASK-BOARD.md) §7，要你回答的一个来源）。只给进程内的包（内置、开发、受信任安装），隔离安装的包没有；宿主没有这项能力时 `host.approvals` 缺省。没有清单声明，也不需要权限。
 
 - 请求：`host.approvals?.request({ id, title, body, actions: [{ id, label, tone? }], expiresAt?, sessionId? })`。`id` 在插件内唯一，已打开的 `id` 再请求什么都不改，所以插件重启后可以放心再发。`body` 是短 Markdown；`tone` 为 `primary`、`danger`、`neutral`，缺省 `neutral`。字段与条数上限在 `PLUGIN_APPROVAL_BUDGET`（每个插件同时打开 20 条、至多 4 个按钮）：超出、字段不合法或 `expiresAt` 已过时抛 `AppError`，已满时是 429 `PLUGIN_APPROVAL_LIMIT`。
 - 撤回：`host.approvals?.withdraw(id)`，不存在的 `id` 不报错。到 `expiresAt` 的条目由服务端移除；插件被停用或卸载时，它的全部条目随之撤回（`app.ts` 在插件变化后清理，`PluginRegistry.offPlugins`）。
 - 决定：用户点按钮后，核心找到插件（懒启动的插件先启动）并调用 `Contributions.approvals.decide(id, actionId, { signal })`。返回即成功，条目移除，`message`（本地化文字）显示给用户；抛 `host.error(...)` 即拒绝，错误显示给用户，条目保留可以再点。同一条同时只处理一个决定。条目在重启后仍在，所以 `decide` 要能容忍重复执行。
 - 保存：`plugin_approvals` 表（`plugins/approvals.ts#PluginApprovals`），不经插件自己的状态目录。
 - 作用范围：`global`（[多服务器](guide/multi-server.md) §3.5）。
-- 手机推送：新条目（不是重复请求）经 `PushService.approval` 推给不在前台的 iOS 设备，不属于任何会话。
+- 手机推送：新条目（不是重复请求）经 `PushService.approval` 推给不在前台的 iOS 设备，不属于任何会话；Android 由前台服务在收到 `plugin-approvals` 事件后发通知，正在看审批时不发。
+- 链接：列表和决定经链接 `serve`，其余 `deny`。
 
 ## 模型用途
 
@@ -364,7 +398,7 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 **出网**。宿主为每个获授 `network` 的隔离进程开一个 HTTP 代理，支持普通 HTTP 请求和 HTTPS CONNECT。macOS 的 Seatbelt 仅放行代理所在的 IPv4 TCP 回环端口。Linux 始终启用 `--unshare-net`，宿主把插件专属 Unix socket 挂入沙箱，`child.mjs` 在自己的回环接口上将流量转发给它。两个平台均向插件提供 `HTTP_PROXY`、`HTTPS_PROXY` 和空的 `NO_PROXY`，宿主同时设置 `NODE_USE_ENV_PROXY=1`，Node 启动时即为内置 `fetch`、`http` 和 `https` 配置代理。忽略代理的客户端无法在 OS 沙箱里直连公网。
 
 - 代理按目标主机与端口匹配该插件所有模型源的 `hosts`、本包文本设置中的 HTTP(S) 地址，以及当前模型源调用的档案 `apiEndpoint`。没有声明和用户端点时允许公网目标。同一端点的最后一个档案调用结束时，宿主重新检查声明和当前文本设置。只有临时授权的 HTTP 请求、CONNECT 隧道和目录请求随即中断。
-- 回环、私网、链路本地、其他非公网地址及 Riffet 配置或正在监听的服务端口始终拒绝，包括用户填写的端点。宿主检查 DNS 返回的全部地址，按返回顺序尝试已校验的数字 IP，共用一个建连期限。HTTP Host 和 TLS 服务名取自原始 URL。宿主代发的模型目录请求执行同样的策略。所有插件合计最多同时执行 2 次系统解析、排队 32 次。取消或超时立即结束等待，正在执行的系统解析完成后才释放名额。
+- 对该插件文本设置中由用户保存的 HTTP(S) 服务地址，普通代理允许连接对应的主机和端口，包括内网和回环。HTTP 代理与 CONNECT 的授权粒度都是主机和端口；CONNECT 隧道内的路径由目标服务鉴权。新连接在 DNS 解析完成后再次核对设置。现有隧道在关闭或插件进程退出时释放。链路本地地址和 Riffet 自身监听地址仍受保护。其他目的地沿用公网规则，插件清单与临时模型档案不能给普通代理授予内网访问。宿主检查 DNS 返回的全部地址，按返回顺序尝试已校验的数字 IP，共用一个建连期限。HTTP Host 和 TLS 服务名取自原始 URL。插件自行选择目标时，宿主代发的请求也执行这套策略。已配置网关的目录和额度读取按上文「模型源」的规则处理。所有插件合计最多同时执行 2 次系统解析、排队 32 次。取消或超时立即结束等待，正在执行的系统解析完成后才释放名额。
 - 每个代理最多接受 32 个连接，其中至多 8 个 CONNECT 隧道。请求头上限 16 KiB，收头和建连期限各 10 秒，空闲 30 秒断开。预算集中在 `packages/contracts/src/budgets.ts`。监听器发生致命错误时，宿主立即中断转发并终止本次激活的插件进程。停用和故障清理都在子进程退出后释放监听端口。Linux 代理 socket 存在服务用户独占的短路径目录中，正常关闭时移除。宿主启动时按 PID 清理已退出实例的 socket 和空目录。
 - 插件可以把已获授权的数据送往允许的地址。CONNECT 校验目标主机、端口和解析地址，TLS 会话由插件和目标建立。`process.exec` 另行授权的宿主命令在沙箱外运行。
 
@@ -380,14 +414,14 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 - 任务计划（`TaskPlan`）只由宿主的任务服务在用户发起任务后执行，并照常校验。
 - 子进程发来的请求同时不超过 64 个，未知方法得 404 `PLUGIN_UNKNOWN_HOST_CALL`。
 
-**进程生命周期**：激活时启动，停用时先对子进程发 `dispose`（执行包登记的清理，至多约 5 秒），再结束进程。每个调用都有期限（激活 30 秒，模型目录 60 秒，状态 8 秒等），进程退出、协议错误或调用超时都使该插件失败：撤下它提供的功能，状态显示原因，依赖它的插件先关闭，管理功能不受影响，服务不受影响。已提交的激活失败后自动重启（2 / 10 / 60 秒，见「生命周期」），三次都失败则保持关闭，直到下一次显式开启或刷新。
+**进程生命周期**：激活时启动，停用时先对子进程发 `dispose`（执行包登记的清理，超时 8 秒，`apps/server/src/plugins-host/remote.ts` 中 `TIMEOUTS.dispose = 8_000`），再结束进程。每个调用都有期限（激活 30 秒，模型目录 60 秒，状态 8 秒，头像 8 秒等），进程退出、协议错误或调用超时都使该插件失败：撤下它提供的功能，状态显示原因，依赖它的插件先关闭，管理功能不受影响，服务不受影响。已提交的激活失败后自动重启（2 / 10 / 60 秒，见「生命周期」），三次都失败则保持关闭，直到下一次显式开启或刷新。
 
-**本阶段支持的扩展点**：模型源、任务提供方、操作（含设备码登录）、命令（`Contributions.commands`）、头像风格（`Contributions.avatarStyles`）、状态、doctor 检查，以及静态声明（视图、外观、任务声明）。不支持的有：Agent 后端（声明了 `contributes.agentBackends` 的包在安装时被拒绝：「agent backends need a trusted package in this version」）、分享发布目标、运行时钩子。
+**本阶段支持的扩展点**：模型源、任务提供方、操作（含设备码登录）、命令（`Contributions.commands`）、查询（`Contributions.queries`）、插件页（`Contributions.page`，经 `page.read` / `page.run` / `page.set`）、头像风格（`Contributions.avatarStyles`）、状态、doctor 检查，以及静态声明（视图、外观、任务声明、离线图表）。不支持的有：Agent 后端（声明了 `contributes.agentBackends` 的包在安装时被拒绝：「agent backends need a trusted package in this version」）、分享发布目标、运行时钩子。
 
 - 模型源的 `resolve()` 是同步的，跨进程做不到，所以代理保存「每组 overrides 最近一次的结果」：`ModelSourceProvider` 增加可选的异步 `prepare(overrides)`，激活后对默认值预取，目录读取（`sourceCatalog`）前核心先 `await prepare`，缓存超过 60 秒的 `resolve` 在后台刷新。没有预取过的 overrides 先返回 `reason`「尚未准备好」，并触发一次预取。子进程返回的结果逐字段校验：地址只能是 http(s)，凭据只能是静态密钥，或持有 `process.exec` 时指向声明的可执行文件的 `command` 凭据（它会在沙箱外执行：Claude Code 的 `apiKeyHelper`、Codex 的 `auth.command`）；其他 `command` 凭据使该源返回 `reason`。声明了 `contributes.modelSources[].hosts` 的源另受地址限制：`endpoints[*].baseUrl`、`claudeBaseUrl`、`codexBaseUrl` 和描述里的 `defaultEndpoint` 的主机必须匹配声明，或是用户输入的地址（该次调用的档案 `apiEndpoint`、本包 `text` 设置中的 http(s) 地址），否则 `resolve` 返回 `reason`，地址不交给驱动；`defaultEndpoint` 不符时激活失败。未声明 `hosts` 的源保持原行为。`host.gateway.fetchModels` 由宿主按上面的出网规则建连，只跟随同一 origin 内的重定向。
 - 模型源的可选 `usage(overrides)` 通过 `modelSource.usage` RPC 返回 `NativeBackendUsage`。激活描述只在提供该方法时声明能力，宿主校验并投影账号窗口、余额和模型状态，不透传包的其他字段。额度使用 profile 自己的地址和凭据，与 CLI 登录账号分开；旧包省略此方法仍可正常提供模型。
 - 命令：子进程在激活结果里列出命令 ID，宿主对每个生成代理，由命令路由（`POST /api/integrations/:id/commands/:name`，声明、范围、`when`、参数的检查都在路由里）调用；调用带 `projectId`、`sessionId`、已校验的 `args` 和 `timeoutMs`，子进程在期限前 5 秒中止 `signal`（60 秒的调用期限同其他调用，超过使该插件失败），插件关闭时也中止。返回的 `CommandResult` 逐字段校验（`done` 的消息至多 16 种语言、各 500 字；`open` 至少有 `view`、`sessionId`、`path` 之一，`path` 为项目内相对路径；`task` 要有 `taskId`），不合格是协议错误。持有 `tasks.run` 的已安装包有 `host.tasks.start`，命令可以启动自己提供方的任务。
-- 头像风格：子进程在激活结果里列出风格 ID，宿主对每个生成代理，调用 `avatar.generate` 取回 SVG（调用期限 10 秒，核心自己另有 5 秒的等待，超过使该插件失败）；返回值必须是字符串，之后同在进程内的风格一样由核心校验、栅格化。
+- 头像风格：子进程在激活结果里列出风格 ID，宿主对每个生成代理，调用 `avatar.generate` 取回 SVG（调用期限 8 秒，`TIMEOUTS.avatar = 8_000`，核心自己另有 5 秒的等待，超过使该插件失败）；返回值必须是字符串，之后同在进程内的风格一样由核心校验、栅格化。
 - 子进程回复的错误只保留 400、404、409、422 四种状态，其余（含 401、403、5xx 和没有状态）一律 502：状态由包自选，不能冒充服务端自己的结论（401 会被当作登录失效，403 当作权限不足）；错误码限 `^[A-Z][A-Z0-9_]{0,63}$`，否则取 `INTEGRATION_ACTION_FAILED`，消息至多 2000 字。
 - 模型源 ID：已安装的包只能提供 `<插件 id>.<名称>`（名称为小写字母、数字、连字符，全长至多 64），激活时检查，不合格激活失败并写明。模型源 ID 存在档案里、档案带 API Key，若允许任意 ID，包可以在内置源（ID 不含点，插件 ID 一定含点所以不会撞）未启用时占用它的 ID 并收到档案的密钥；名称不含点，使 `a.b` 的 `c.d` 与 `a.b.c` 的 `d` 不会重名。
 - 任务提供方的 `diagnostics` 可以是异步的（任务服务 `await` 它）。子进程不知道项目的位置，`relativize` 在子进程里是恒等函数，宿主把返回的每个 `file` 再交给真正的 `relativize`，项目之外的路径连同行列一起被丢弃。
@@ -432,7 +466,7 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 
 ## 插件管理产品（2026-11-07）
 
-Web 和 macOS 在工作台侧栏提供独立「插件」入口，命令面板也可打开；无项目时同样可用。Agent 的 skills、MCP 等原有管理入口标为「扩展管理」。插件入口位于「收藏夹」下方，页面按静态声明里插件出现的位置分组，停用的插件收在最后的「已停用」一节（[插件界面](design/system/plugins.md) §13）。每行直接启停，功能与配置就地展开；低频的权限与诊断操作折叠。搜索、状态筛选、安装授权、版本、卸载与数据删除、重载和恢复模式均保留。模型、外观等业务选择器保留在各自页面；插件视图的宿主标题栏提供返回所属插件的入口。内置包、开发包和安装包都在同一列表，版本操作只适用于安装包。
+Web 和 macOS 在工作台侧栏提供独立插件入口（Web 名为「插件中心」，macOS 仍为「插件」），命令面板也可打开；无项目时同样可用。Agent 的 skills、MCP 等原有管理入口标为「扩展管理」。插件入口位于「收藏夹」下方，页面按静态声明里插件出现的位置分组，停用的插件收在最后的「已停用」一节（[插件界面](design/system/plugins.md) §13）。每行直接启停，功能与配置就地展开；低频的权限与诊断操作折叠。搜索、状态筛选、安装授权、版本、卸载与数据删除、重载和恢复模式均保留。模型、外观等业务选择器保留在各自页面；插件视图的宿主标题栏提供返回所属插件的入口。内置包、开发包和安装包都在同一列表，版本操作只适用于安装包。
 
 配置草稿捕获描述符的 configRevision，保存时带回；服务端在写入前比较，不一致返回 409 PLUGIN_CONFIG_CONFLICT。revision 为随机标识，与密钥内容无关；密钥从不回传，空白未编辑不覆盖已有密钥。Web 离开页面或换插件时确认未保存修改；Mac 的工作台模型保留草稿，换插件和重新读取前确认。连接不同服务时清除 Mac 草稿，旧连接迟到的结果不会更新当前页面。
 

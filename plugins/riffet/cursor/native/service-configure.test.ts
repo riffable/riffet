@@ -1,6 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { surfaceFrameFromString, UNKNOWN_ESCALATION_MS } from '@riffet/plugin-api/kit';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalMode, NativeStatus } from '@contracts';
-import type { AgentLaunchSpec, AgentSessionView, AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
+import type { AgentHost, AgentLaunchSpec, AgentSessionView, AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
+import { resolveCursorLaunchProfile } from '../cli-driver.js';
 import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
 import { adoptableApproval, approvalFromFooter, configureGate, NativeService, Transcript, type SettledCursorTurn } from './service.js';
@@ -133,15 +138,19 @@ const sentRun = { id: 'run-1', sessionId: 'session-1', commandId: 'command-1', s
  * A host with one mutable session record and a screen the test can repaint, so a subscription can
  * watch the conversation the way the browser does and a switch can land between two ticks.
  */
-function watchHarness(initialScreen: string | undefined) {
-  const screens: { value: string | undefined } = { value: initialScreen };
+function watchHarness(initialScreen: string | undefined, report?: NonNullable<AgentHost['reportSurfaceDrift']>) {
+  const screens: { value: string | undefined; afterLaunch?: string } = { value: initialScreen };
   const host = new FakeHost({ sessions: [fakeSession({ nativeSessionId: undefined })], projects: [project], terminals: [terminalRecord('terminal-1')] });
+  if (report) Object.assign(host, { reportSurfaceDrift: report });
   host.screen = () => screens.value;
-  host.onLaunch = () => ({ id: 'terminal-2', epoch: 2 });
+  host.onLaunch = () => {
+    if (screens.afterLaunch !== undefined) screens.value = screens.afterLaunch;
+    return { id: 'terminal-2', epoch: 2 };
+  };
   const lockGate = { get hold() { return host.lockGate; }, set hold(value: Promise<void> | undefined) { host.lockGate = value; } };
   const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', pollMs: 25 });
   services.push(service);
-  return { service, session: () => host.sessions.get('session-1')!, screens, stopped: host.stopped, created: host.launched, inFlight: host.unfinished, locks: host.locked, lockGate };
+  return { host, service, session: () => host.sessions.get('session-1')!, screens, stopped: host.stopped, created: host.launched, inFlight: host.unfinished, locks: host.locked, lockGate };
 }
 
 /**
@@ -180,6 +189,10 @@ function harness(screen: string | undefined) {
 
 const services: NativeService[] = [];
 afterEach(() => { while (services.length) services.pop()!.closeAll(); });
+
+// The launcher resolves against the machine's PATH, where cursor-agent may run Grok Build and swap in other flags.
+beforeEach(() => { vi.stubEnv('PATH', ''); vi.stubEnv('HOME', join(tmpdir(), 'riffet-test-no-home')); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 it('waits for a continuously idle Cursor prompt before settling the same turn', async () => {
   const { service, session, host } = harness(busyScreen);
@@ -257,6 +270,134 @@ it('waits for a continuously idle Cursor prompt before settling the same turn', 
     watch.close();
     vi.useRealTimers();
   }
+});
+
+it('uses the restored prompt to assign a pane error that appeared before the store acknowledged the turn', async () => {
+  const fixture = JSON.parse(readFileSync(new URL('../fixtures/frames/2026.12.02-5c6ebdc/turn-error-restored-draft.json', import.meta.url), 'utf8')) as { lines: string[]; submitted: string };
+  const { service, session, host } = harness(fixture.lines.join('\n'));
+  const watch = new Watch(session.id);
+  const chat = new Transcript(session.nativeSessionId!, '/tmp/riffet-test-unused/store.db', session.id);
+  chat.status = 'ok';
+  chat.rootId = 'before-echo';
+  chat.events = [{ type: 'user_message', nativeId: 'prompt', sessionId: session.id, sequence: 1, data: {}, createdAt: '' }];
+  const turn = vi.spyOn(chat, 'turnId').mockReturnValue('earlier');
+  vi.spyOn(chat, 'answered').mockReturnValue(false);
+  vi.spyOn(chat, 'awaitingReply').mockReturnValue(true);
+  watch.chat = chat;
+  const answered = vi.fn<(_session: AgentSessionView, answer: SettledCursorTurn, stillIdle: () => boolean) => void>();
+  service.useTurnObserver({ answered, activeTurn: () => undefined, offline: vi.fn() });
+  const poll = (clock: number) => {
+    vi.setSystemTime(new Date(clock));
+    return (service as unknown as { updateStatus(watch: Watch, session: AgentSessionView): Promise<void> }).updateStatus(watch, session);
+  };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    await poll(1000);
+    turn.mockReturnValue('failed-request');
+    chat.rootId = 'after-echo';
+    host.runRefs.push({ ...sentRun, delivery: 'observed', nativeSessionId: session.nativeSessionId,
+      nativeTurnId: 'failed-request', renderedText: fixture.submitted });
+    await poll(1400);
+    await poll(4400);
+    expect(watch.status).toMatchObject({ phase: 'idle' });
+    expect(watch.status.requiredAction).toBeUndefined();
+    expect(answered).toHaveBeenCalledWith(expect.objectContaining({ id: session.id }), expect.objectContaining({
+      turnId: 'failed-request', error: 'Model unavailable for this account Select an included model to continue.',
+    }), expect.any(Function));
+    expect(answered.mock.lastCall?.[2]()).toBe(true);
+
+    Object.assign(host.runRefs[0]!, { state: 'failed', delivery: 'failed', stage: 'provider_failed' });
+    const keys = vi.fn(async () => { host.screen = idleScreen; });
+    host.control = { screen: async () => typeof host.screen === 'string' ? host.screen : undefined, keys, paste: vi.fn() };
+    await poll(4600);
+    expect(keys).toHaveBeenCalledWith(['C-u']);
+    await poll(4900);
+    expect(watch.paneDispatch?.hold).toBeNull();
+  } finally {
+    watch.close();
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])('fails a zero-output broken request only with its restored empty-composer lease (clears: %s)', async clears => {
+  const input = ['Sample request', ...Array.from({ length: 136 }, (_, i) => 'Synthetic row ' + i)].join('\n');
+  const restored = idleScreen.replace('Add a follow-up', '[Pasted text #1 +137 lines]');
+  const session = fakeSession();
+  const terminal = terminalRecord('terminal-1');
+  const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminal], screen: restored });
+  let step: CursorLiveStep = { turn: 'failed-request', at: '', prompt: input, step: 'failed-request:0', sealed: true,
+    parts: [], turnEnds: true, broken: 1200 };
+  const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', live: { read: () => step } as never });
+  services.push(service);
+  const watch = new Watch(session.id);
+  const chat = new Transcript(session.nativeSessionId!, '/tmp/riffet-test-unused/store.db', session.id);
+  chat.status = 'ok'; chat.rootId = 'root';
+  chat.events = [{ type: 'user_message', nativeId: 'prompt', sessionId: session.id, sequence: 1, data: {}, createdAt: '' }];
+  vi.spyOn(chat, 'turnId').mockReturnValue('failed-request');
+  vi.spyOn(chat, 'answered').mockReturnValue(false);
+  vi.spyOn(chat, 'awaitingReply').mockReturnValue(true);
+  watch.chat = chat;
+  host.runRefs.push({ ...sentRun, delivery: 'observed', nativeSessionId: session.nativeSessionId,
+    nativeTurnId: 'failed-request', renderedText: input });
+  const answered = vi.fn<(_session: AgentSessionView, answer: SettledCursorTurn, stillIdle: () => boolean) => void>();
+  let active: NativeStatus['activeTurn'];
+  service.useTurnObserver({ answered, activeTurn: () => active, offline: vi.fn() });
+  const poll = () => (service as unknown as { updateStatus(watch: Watch, session: AgentSessionView): Promise<void> }).updateStatus(watch, session);
+  try {
+    // Same line count without the empty-composer lease gives no attribution.
+    await poll();
+    expect(answered).not.toHaveBeenCalled();
+    watch.submittedInput = { runId: sentRun.id, terminalId: terminal.id, epoch: terminal.epoch,
+      nativeSessionId: session.nativeSessionId!, text: input };
+    // A later turn, a taken terminal or any output invalidates the proof.
+    active = { nativeSessionId: session.nativeSessionId!, turnId: 'other-request' };
+    await poll(); expect(answered).not.toHaveBeenCalled();
+    active = undefined;
+    terminal.epoch += 1;
+    await poll(); expect(answered).not.toHaveBeenCalled();
+    terminal.epoch -= 1;
+    step = { ...step, parts: [{ type: 'text', text: 'partial answer' }] };
+    await poll(); expect(answered).not.toHaveBeenCalled();
+    step = { ...step, parts: [] };
+    await poll();
+    expect(answered).toHaveBeenCalledTimes(1);
+    const answer = answered.mock.lastCall!;
+    expect(answer[1]).toMatchObject({ turnId: 'failed-request', error: expect.stringContaining('before producing any output') });
+    expect(answer[2]()).toBe(true);
+    expect(watch.status.phase).toBe('idle');
+    step = { ...step, ended: 1300 };
+    expect(answer[2]()).toBe(false);
+    step = { ...step, ended: undefined };
+    Object.assign(host.runRefs[0]!, { state: 'failed', delivery: 'failed', stage: 'provider_failed' });
+    const keys = vi.fn(async () => { if (clears) host.screen = idleScreen; });
+    host.control = { screen: async () => typeof host.screen === 'string' ? host.screen : undefined, keys, paste: vi.fn() };
+    await poll();
+    expect(keys).toHaveBeenCalledWith(['C-u']);
+    await poll();
+    expect(watch.status.phase).toBe('idle');
+    expect(watch.status.activeTurn).toBeUndefined();
+    if (clears) expect(watch.paneDispatch?.hold).toBeNull();
+    else {
+      expect(watch.status.requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
+      expect(watch.paneDispatch?.hold).toBe('attention');
+      const attempts = keys.mock.calls.length;
+      await poll();
+      expect(keys).toHaveBeenCalledTimes(attempts);
+    }
+    // The 60-second unknown outcome must become idle without being upgraded to completed.
+    Object.assign(host.runRefs[0]!, { state: 'interrupted', delivery: 'cancelled', stage: 'turn_outcome_unknown' });
+    watch.submittedInput = undefined;
+    watch.failedDraftBlocked = undefined;
+    host.screen = idleScreen;
+    answered.mockClear();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const future = Date.now() + 10_000;
+    await poll();
+    vi.setSystemTime(future);
+    await poll();
+    expect(watch.status.phase).toBe('idle');
+    expect(answered).not.toHaveBeenCalled();
+  } finally { watch.close(); vi.useRealTimers(); }
 });
 
 // docs/TURN-LIFECYCLE.md §4.6: the tap's stream says when the turn the store names is over. The pane decides
@@ -448,6 +589,26 @@ describe('NativeService.configure with no watch', () => {
     expect(next.approval).toBe('unrestricted');
     expect(next.configPending).toBe(false);
   });
+
+  it('relaunches a conversation moving to another profile with that profile, leaving the record of it to the core', async () => {
+    const session = fakeSession({ backendProfileId: 'default' });
+    const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminalRecord('terminal-1')], screen: idleScreen });
+    host.onLaunch = () => ({ id: 'terminal-2' });
+    const login = resolveCursorLaunchProfile({ configDir: '/tmp/riffet-test-login' });
+    const gateway = resolveCursorLaunchProfile({ configDir: '/tmp/riffet-test-gateway', apiEndpoint: 'https://gateway.example.test' });
+    const service = new NativeService(cursorPort(host), {
+      configDir: login.configDir, cliPath: 'cursor-agent', profile: login,
+      profileFor: (item) => item.backendProfileId === 'gateway' ? gateway : login,
+    });
+    services.push(service);
+
+    await service.configure(session, { backendProfileId: 'gateway' });
+
+    expect(host.stopped).toEqual(['terminal-1']);
+    expect(host.launched[0]!.spec.env?.CURSOR_CONFIG_DIR).toBe(gateway.configDir);
+    expect(host.launched[0]!.spec.args).toEqual(expect.arrayContaining(['--resume', session.nativeSessionId!, '--endpoint', 'https://gateway.example.test']));
+    expect(host.updates).toEqual([{ terminalId: 'terminal-2', state: 'running', configPending: false }]);
+  });
 });
 
 describe('NativeService.configure with a watch', () => {
@@ -472,7 +633,7 @@ describe('NativeService.configure with a watch', () => {
     await settle(service, session().id, (phase) => phase === 'idle');
 
     // Switch 1: relaunches into a terminal that is still rendering historical scrollback (including a past busy footer).
-    screens.value = busyScreen;
+    screens.afterLaunch = busyScreen;
     const first = await service.configure(session(), { approval: 'unrestricted' });
     expect(first.configPending).toBe(false);
     expect(first.approval).toBe('unrestricted');
@@ -550,19 +711,61 @@ describe('NativeService unrecognised panes', () => {
     warn.mockRestore();
   });
 
-  it('reports a pane that stays unrecognised, and logs its bottom lines once', async () => {
+  it.each(['unrecognized layout', 'tmux copy mode'])('holds writes through %s, escalates once and recovers', async reason => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { service, session, screens } = watchHarness(idleScreen);
-    service.subscribe(session().id, () => undefined);
-    await settle(service, session().id, (phase) => phase === 'idle');
-    screens.value = unknownScreen;
-    const changedAt = Date.now();
-    await settle(service, session().id, (phase) => phase === 'attention');
-    expect(Date.now() - changedAt).toBeGreaterThanOrEqual(50);
-    await sample(service, session().id, 80);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0]![0])).toContain('Something the CLI has never asked before');
-    warn.mockRestore();
+    try {
+      const report = vi.fn();
+      const { service, session, host } = watchHarness(idleScreen, report);
+      const watch = new Watch(session().id);
+      // The real watcher uses the physical frame when both host methods exist.
+      host.terminals.screen = vi.fn(async () => { throw new Error('Unexpected legacy capture'); });
+      let raw = idleScreen;
+      let paneInMode = false;
+      let frameId = 0;
+      host.terminals.surfaceFrame = async () => surfaceFrameFromString(raw, {
+        styleAvailable: false, terminalId: session().terminalId, paneId: '%1', epoch: 1,
+        capturedAt: Date.now(), frameId: ++frameId, paneInMode,
+      });
+      const read = async (clock: number) => {
+        vi.setSystemTime(new Date(clock));
+        await (service as unknown as {
+          updateStatus(watch: Watch, session: AgentSessionView): Promise<void>;
+        }).updateStatus(watch, session());
+      };
+      try {
+        await read(1_000);
+        expect(watch.paneDispatch?.hold).toBeNull();
+        raw = reason === 'unrecognized layout' ? unknownScreen : `sk-secret https://private.invalid/token\n${idleScreen}`;
+        paneInMode = reason === 'tmux copy mode';
+        await read(2_000);
+        await read(2_000 + UNKNOWN_ESCALATION_MS - 1);
+        expect(watch.status.requiredAction).toBeUndefined();
+        expect(watch.paneDispatch?.hold).toBe('turn_running');
+        await read(2_000 + UNKNOWN_ESCALATION_MS);
+        expect(watch.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+        expect(watch.paneDispatch?.hold).toBe('attention');
+        await read(2_001 + UNKNOWN_ESCALATION_MS);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(report).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]![0])).toMatch(/Cursor surface unknown: (?:missing_composer|terminal_blocker) \d+x\d+/);
+        for (const privateText of ['Something the CLI has never asked before', 'sk-secret', 'https://private.invalid/token', '/srv/home/alice/project']) {
+          expect(String(warn.mock.calls[0]![0])).not.toContain(privateText);
+        }
+        raw = idleScreen;
+        paneInMode = false;
+        await read(2_100 + UNKNOWN_ESCALATION_MS);
+        expect(watch.status.phase).toBe('idle');
+        expect(watch.status.requiredAction).toBeUndefined();
+        expect(watch.paneDispatch?.hold).toBeNull();
+        expect(host.terminals.screen).not.toHaveBeenCalled();
+      } finally {
+        watch.close();
+      }
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -627,6 +830,27 @@ describe('NativeService deferring a switch asked for mid-turn', () => {
     await settle(service, session().id, (phase) => phase === 'idle');
     await until(() => created.length > 0, 'the relaunch once the delivery settled');
     expect(session().configPending).toBe(false);
+  });
+
+  it('applies pending settings before the admitted run writes, even if it got the session lock first', async () => {
+    const { service, session, screens, created, inFlight } = watchHarness(busyScreen);
+    await service.refreshStatus(session().id);
+    await service.configure(session(), { approval: 'unrestricted' });
+    expect(session().configPending).toBe(true);
+    inFlight.push({ ...sentRun, delivery: 'preparing' });
+    screens.value = idleScreen;
+    await service.refreshStatus(session().id);
+
+    // The new turn appeared after the idle observation and before the preparing run tried to relaunch.
+    screens.value = busyScreen;
+    await expect(service.applyConfigBeforeDispatch(session().id, sentRun.id)).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    expect(created).toEqual([]);
+
+    screens.value = idleScreen;
+    await expect(service.applyConfigBeforeDispatch(session().id, sentRun.id)).resolves.toMatchObject({
+      terminalId: 'terminal-2', approval: 'unrestricted', configPending: false,
+    });
+    expect(created).toHaveLength(1);
   });
 
   it('applies the deferred relaunch under the session lock and re-checks for a delivery that took the lock first', async () => {

@@ -94,6 +94,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
     var bottomInset = ConversationComposerHeight()
     /// What floats under the top bar (the find bar): rows rest below it, and still scroll beneath it.
     var topInset: CGFloat = 0
+    var anchorsAcrossResize = false
     /// Key of the oldest loaded timeline row for `rows`; echoed back by `onPosition` once that page has settled.
     var topKey: String? = nil
     /// Near bottom, at bottom, approval visible, and the settled `topKey` when near the top.
@@ -158,6 +159,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var lastRequestID: UUID?
         private var pendingAlignment: Alignment?
         private var readingAnchor: ReadingAnchor?
+        private var resizeAnchor: (id: String, topOffset: CGFloat)?
         /// The row the reader last tapped stays where it was while what they opened settles: rows
         /// that land or fold above it, heights corrected late, the next streamed row. Released when
         /// they scroll or jump.
@@ -236,6 +238,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             layout = TranscriptLayout()
             collection = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
             layout.identifier = { [weak self] path in self?.dataSource?.itemIdentifier(for: path) }
+            layout.willResize = { [weak self] in self?.captureResizeAnchor() }
             collection.backgroundColor = .clear
             collection.alwaysBounceVertical = true
             collection.keyboardDismissMode = .interactive
@@ -246,12 +249,12 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             collection.addGestureRecognizer(dismissTap)
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
-            // The list runs under the bars and the composer; the safe area becomes its inset, so rows
-            // scroll beneath them and the system's soft edge fades them out.
+            // The safe area reserves room for the bars and composer. The list scrolls under them.
             collection.contentInsetAdjustmentBehavior = .automatic
+            // The navigation bar's scroll edge effect stays on the top (ios.md §2.3); the composer floats on its own
+            // glass at the bottom, so the bottom one would only blur the rows around it.
             if #available(iOS 26.0, *) {
-                collection.topEdgeEffect.style = .soft
-                collection.bottomEdgeEffect.style = .soft
+                collection.bottomEdgeEffect.isHidden = true
             }
             // Hosted content that grows later (images, math, code viewports, disclosures) resizes its own cell.
             collection.selfSizingInvalidation = .enabledIncludingConstraints
@@ -580,12 +583,41 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 }
             }
             guard animatesReaderChange else { adopt(); return }
-            // A row the reader opened grows (its content hangs from the top and is clipped) while
-            // the rows below slide, instead of everything jumping in one frame.
-            UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {
+            // A row the reader opened grows (its content hangs from the top and is clipped) while the rows
+            // below slide with it, on the disclosure's curve: one motion, nothing jumps or overlaps.
+            Self.disclosure {
                 adopt()
                 self.collection.layoutIfNeeded()
             }
+        }
+
+        /// Runs `changes` on the transcript's disclosure curve (`RiffetTranscript.disclosure`).
+        private static func disclosure(_ changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
+            let animator = UIViewPropertyAnimator(duration: RiffetTranscript.motion, timingParameters: RiffetTranscript.disclosureTiming)
+            animator.isUserInteractionEnabled = true
+            animator.addAnimations(changes)
+            if let completion { animator.addCompletion { _ in completion() } }
+            animator.startAnimation()
+        }
+
+        /// Rows a fold opened fade in as the space for them opens; rows it closes fade out as the space closes.
+        /// With Reduce Motion, only a short fade in.
+        private func fadeIn(_ ids: [String]) {
+            let cells = ids.compactMap { dataSource.indexPath(for: $0).flatMap(collection.cellForItem(at:)) }
+            guard !cells.isEmpty else { return }
+            let reduced = UIAccessibility.isReduceMotionEnabled
+            for cell in cells { cell.contentView.alpha = 0 }
+            let animator = reduced ? UIViewPropertyAnimator(duration: RiffetTranscript.reducedFade, curve: .linear)
+                : UIViewPropertyAnimator(duration: RiffetTranscript.fadeIn, timingParameters: RiffetTranscript.detailInTiming)
+            animator.addAnimations { for cell in cells { cell.contentView.alpha = 1 } }
+            animator.startAnimation()
+        }
+        private func fadeOut(_ ids: [String]) {
+            let cells = ids.compactMap { dataSource.indexPath(for: $0).flatMap(collection.cellForItem(at:)) }
+            guard !cells.isEmpty else { return }
+            let animator = UIViewPropertyAnimator(duration: RiffetTranscript.fadeOut, timingParameters: RiffetTranscript.detailOutTiming)
+            animator.addAnimations { for cell in cells { cell.contentView.alpha = 0 } }
+            animator.startAnimation()
         }
 
         /// Opening a conversation shows it once, already at its reading position.
@@ -753,7 +785,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         private static func fingerprint(_ environment: EnvironmentValues) -> String {
-            "\(environment.colorScheme)|\(environment.dynamicTypeSize)|\(environment.locale.identifier)|\(environment.palette.id)|\(environment.layoutDirection)|\(String(describing: environment.legibilityWeight))|\(environment.displayScale)|\(environment.conversationFeedbackActive)"
+            "\(environment.colorScheme)|\(environment.dynamicTypeSize)|\(environment.locale.identifier)|\(environment.palette.id)|\(environment.layoutDirection)|\(String(describing: environment.legibilityWeight))|\(environment.displayScale)|\(environment.conversationFeedbackActive)|\(environment.openInlineSubagent != nil)"
         }
 
         private var isInteracting: Bool { collection != nil && (collection.isTracking || collection.isDragging || collection.isDecelerating || waitingForDeceleration) }
@@ -825,7 +857,12 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             deferredRows = false
             applyingSnapshot = true
             if identifiersChanged { queuePosition() }
-            dataSource.apply(snapshot, animatingDifferences: identifiersChanged && animatesReaderChange) { [weak self] in
+            let animated = identifiersChanged && animatesReaderChange
+            // What the reader's own tap opens or closes fades; the rows themselves unfold on the disclosure's curve.
+            let entering = identifiersChanged && readerChanging ? orderedIDs.filter { appliedRevisions[$0] == nil } : []
+            let leaving = animated ? previousIDs.filter { rowsByID[$0] == nil } : []
+            if !leaving.isEmpty { fadeOut(leaving) }
+            let apply = { [self] in dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in
                 guard let self, self.active, self.lifetime == token else { return }
                 self.appliedRevisions = revisions
                 self.appliedProse = prose
@@ -838,7 +875,9 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 self.adoptReportedHeights()
                 self.scheduleProse()
                 self.collection.setNeedsLayout()
-            }
+            } }
+            if animated { Self.disclosure(apply) } else { apply() }
+            if !entering.isEmpty { fadeIn(entering) }
         }
 
         /// Fits rows without a height at this width and revision the way their cell would, and
@@ -875,13 +914,22 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
 
         private func captureReadingAnchor() -> ReadingAnchor? {
             let visibleTop = collection.contentOffset.y + collection.adjustedContentInset.top
-            let attributes = collection.indexPathsForVisibleItems.compactMap { collection.layoutAttributesForItem(at: $0) }
+            let attributes = collection.indexPathsForVisibleItems.compactMap { layout.layoutAttributesForItem(at: $0) }
                 .filter { $0.frame.maxY > visibleTop }.sorted { $0.frame.minY < $1.frame.minY }
             for attr in attributes {
                 guard let id = dataSource.itemIdentifier(for: attr.indexPath), rowsByID[id] != nil else { continue }
                 return ReadingAnchor(id: id, distanceFromTop: attr.frame.minY - collection.contentOffset.y)
             }
             return nil
+        }
+
+        /// Capture the old visible message before UIKit invalidates positions for a new width.
+        private func captureResizeAnchor() {
+            guard configuration.anchorsAcrossResize, active, initiallyPositioned, !positioning, dataSource != nil,
+                  resizeAnchor == nil, let anchor = captureReadingAnchor() else { return }
+            detachedByUser = true
+            let top = collection.adjustedContentInset.top
+            resizeAnchor = (anchor.id, anchor.distanceFromTop - top)
         }
 
         /// Runs only after native layout. Requests have a two-stage native scroll then exact
@@ -901,6 +949,13 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             do {
                 positioning = true
                 defer { positioning = false }
+                if let resizeAnchor {
+                    self.resizeAnchor = nil
+                    heldRow = nil
+                    let anchor = ReadingAnchor(id: resizeAnchor.id, distanceFromTop: resizeAnchor.topOffset + collection.adjustedContentInset.top)
+                    restoredAnchor = restore(anchor)
+                    if restoredAnchor { readingAnchor = anchor }
+                }
                 if isInteracting, let anchor = readingAnchor {
                     readingAnchor = nil
                     restoredAnchor = restore(anchor)
@@ -926,7 +981,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     } else if !initiallyPositioned {
                         initiallyPositioned = true
                         if shouldFollow { startAlignment(Alignment(target: nil, anchor: .bottom)) }
-                    } else if shouldFollow {
+                    } else if shouldFollow && !restoredAnchor {
                         setOffset(maximumOffset)
                     } else {
                         // A shrinking viewport or snapshot must not leave a resting offset outside
@@ -1260,6 +1315,10 @@ final class TranscriptCell: UICollectionViewCell {
     var didFit: () -> Void = {}
     override init(frame: CGRect) { super.init(frame: frame); clipsToBounds = true }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        contentView.layer.removeAllAnimations(); contentView.alpha = 1; contentView.transform = .identity
+    }
 
     /// Fit the height at the layout's width; the width is never the cell's to choose.
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
@@ -1285,6 +1344,7 @@ final class TranscriptCell: UICollectionViewCell {
 @MainActor
 final class TranscriptLayout: UICollectionViewLayout {
     var identifier: (IndexPath) -> String? = { _ in nil }
+    var willResize: (() -> Void)?
     private static let estimate: CGFloat = 96
     private var heights: [String: (width: CGFloat, height: CGFloat)] = [:]
     private var frames: [UICollectionViewLayoutAttributes] = []
@@ -1297,6 +1357,9 @@ final class TranscriptLayout: UICollectionViewLayout {
     private var reflowFrom: Int?
     /// The frames before a batch update, kept until the update's animation is set up.
     private var previousFrames: [UICollectionViewLayoutAttributes] = []
+    /// The frames before the last reflow (a row changed height in place), for the rows that come into or go
+    /// out of view as it animates.
+    private var reflowedFrames: [UICollectionViewLayoutAttributes] = []
 
     override var collectionViewContentSize: CGSize { CGSize(width: boundsWidth, height: contentHeight) }
 
@@ -1309,7 +1372,11 @@ final class TranscriptLayout: UICollectionViewLayout {
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
-        if newBounds.width != boundsWidth { rebuild = true; return true }
+        if newBounds.width != boundsWidth {
+            willResize?()
+            rebuild = true
+            return true
+        }
         return false
     }
 
@@ -1323,8 +1390,8 @@ final class TranscriptLayout: UICollectionViewLayout {
         let scale = max(1, collectionView.traitCollection.displayScale)
         columnX = ((boundsWidth - width) / 2 * scale).rounded() / scale
         let start: Int
-        if rebuild { start = 0; previousFrames = frames; frames.removeAll(keepingCapacity: true) }
-        else if let from = reflowFrom, from < frames.count { start = from; frames.removeSubrange(from...) }
+        if rebuild { start = 0; previousFrames = frames; reflowedFrames = []; frames.removeAll(keepingCapacity: true) }
+        else if let from = reflowFrom, from < frames.count { start = from; reflowedFrames = frames; frames.removeSubrange(from...) }
         else { reflowFrom = nil; return }
         rebuild = false; reflowFrom = nil
         var y = start > 0 ? frames[start - 1].frame.maxY : 0
@@ -1417,11 +1484,12 @@ final class TranscriptLayout: UICollectionViewLayout {
 
     override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         let item = itemIndexPath.item
-        guard let update, itemIndexPath.section == 0, item < frames.count else { return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
+        guard let update else { return reflowed(itemIndexPath) ?? super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
+        guard itemIndexPath.section == 0, item < frames.count else { return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
         if let line = update.unfoldLines[item] {
+            // Opacity is the content's (`Controller.fadeIn`): the row itself only unfolds.
             let attributes = frames[item].copy() as! UICollectionViewLayoutAttributes
             attributes.frame = CGRect(x: attributes.frame.minX, y: line, width: attributes.frame.width, height: 0)
-            attributes.alpha = 0
             return attributes
         }
         // A row that comes in from beyond the edge slides from where it was, not in place.
@@ -1434,18 +1502,31 @@ final class TranscriptLayout: UICollectionViewLayout {
 
     override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         let item = itemIndexPath.item
-        guard let update, itemIndexPath.section == 0, item < update.previous.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
+        guard let update else {
+            // A row pushed out of view by one that grew in place slides out with the rest; left alone, it would
+            // hold still under the rows sliding over it and vanish when they stop.
+            guard itemIndexPath.section == 0, item < frames.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
+            return frames[item].copy() as? UICollectionViewLayoutAttributes
+        }
+        guard itemIndexPath.section == 0, item < update.previous.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
         let attributes = UICollectionViewLayoutAttributes(forCellWith: itemIndexPath)
         if let line = update.foldLines[item] {
             let frame = update.previous[item].frame
             attributes.frame = CGRect(x: frame.minX, y: line, width: frame.width, height: 0)
-            attributes.alpha = 0
             return attributes
         }
         // A row that leaves past the edge slides to where it now is.
         let new = update.new(forOld: item)
         guard update.deleted.firstIndex(of: item) == nil, new < frames.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
         attributes.frame = frames[new].frame
+        return attributes
+    }
+
+    /// Where a row was before the last reflow, for one that comes into view as a row above it shrinks in place.
+    private func reflowed(_ path: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard path.section == 0, path.item < reflowedFrames.count, path.item < frames.count else { return nil }
+        let attributes = frames[path.item].copy() as! UICollectionViewLayoutAttributes
+        attributes.frame = reflowedFrames[path.item].frame
         return attributes
     }
 

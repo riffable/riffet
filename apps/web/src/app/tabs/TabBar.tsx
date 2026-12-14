@@ -2,12 +2,12 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { Trans, useLingui } from '@lingui/react/macro';
 import { isDoneUnseen, needsYou, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { IconChevronDown, IconLink, IconMessageSquareText, IconPencilLine, IconPin, IconPinOff, IconPlus, IconX } from '@/components/icons';
+import { IconChevronDown, IconEyeOff, IconLink, IconList, IconMessageSquareText, IconPencilLine, IconPin, IconPinOff, IconPlus, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
-import { agentMarkStyle, sessionBackend } from '@/lib/backends';
+import { sessionBackend } from '@/lib/backends';
 import { cn } from '@/lib/utils';
 import { useLists, useStores } from '../state/stores';
 import { SessionHoverCard } from '../SessionHoverCard';
@@ -17,6 +17,7 @@ import { useTabs } from './useTabs';
 import { useZoneDrag } from './useZoneDrag';
 import { ExpandSidebarButton } from '../ExpandSidebarButton';
 import { ServerTag, useServerBadge } from '../useServerLabel';
+import { canToggleCallListed } from '../useSidebarSessions';
 import { animationsOf, cancelAnimations, exit, settled } from '@/lib/motion';
 
 export type TabBarVariant = 'inline' | 'strip';
@@ -47,7 +48,7 @@ function TabLead({ session }: { session: Session }) {
   const backend = sessionBackend(session);
   if (session.state === 'running' || session.state === 'starting') return <span className="grid size-3.5 place-items-center" role="status" aria-label={t`运行中`}><Spinner className="size-3 text-fg-3" /></span>;
   if (backend === 'chat') return <IconMessageSquareText className="size-3.5 text-fg-3" aria-hidden />;
-  return <AgentLogo backend={backend} size={14} style={agentMarkStyle(backend)} />;
+  return <AgentLogo backend={backend} size={14} />;
 }
 
 /** What needs the reader: a wait, or a failure or result they have not seen. */
@@ -117,7 +118,7 @@ function Tab({ session, preview, active, stop, pinned, variant, enter, onMenu, o
       onPointerDown={() => onHover(undefined, id)}
       className={cn(
         'group/tab relative flex shrink items-center gap-1.5 whitespace-nowrap pr-1 text-sm outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-focus',
-        strip ? 'h-9 rounded-t-lg pl-3 focus-visible:ring-inset' : 'h-7 rounded-md border pl-2',
+        strip ? 'h-9 rounded-t-container pl-3 focus-visible:ring-inset' : 'h-7 rounded-control border pl-2',
         // Like a browser's tab strip: every tab starts from the same width, which also sizes the
         // row, and gives way evenly as more arrive, the current one more slowly and never below a
         // readable width; past the minimums the row scrolls.
@@ -127,7 +128,7 @@ function Tab({ session, preview, active, stop, pinned, variant, enter, onMenu, o
         // The strip keeps its concave feet; the current surface fades into the panel beneath it.
         strip
           ? cn('isolate', active && 'session-tab-current tab-strip-current',
-            !active && 'after:absolute after:inset-[4px_2px_6px] after:-z-10 after:rounded-lg after:content-[""] hover:after:bg-hover',
+            !active && 'after:absolute after:inset-[4px_2px_6px] after:-z-10 after:rounded-control after:content-[""] hover:after:bg-hover',
             !active && preview && 'after:border after:border-dashed after:border-line-strong')
           : cn(active ? 'session-tab-current shadow-soft' : 'hover:bg-hover',
             preview ? (active ? 'border-dashed border-fg-4' : 'border-dashed border-line-strong') : 'border-transparent'),
@@ -137,7 +138,7 @@ function Tab({ session, preview, active, stop, pinned, variant, enter, onMenu, o
       <span className="min-w-0 flex-1 truncate">{session.title}</span>
       {server && (
         server.multiPeer
-          ? <span className={cn('max-w-16 shrink-0 truncate rounded bg-subtle px-1 py-px font-mono text-2xs', server.offline ? 'text-warning' : 'text-fg-4')}>{server.alias}</span>
+          ? <span className={cn('max-w-16 shrink-0 truncate rounded-piece bg-subtle px-1 py-px font-mono text-2xs', server.offline ? 'text-warning' : 'text-fg-4')}>{server.alias}</span>
           : <IconLink aria-hidden className={cn('size-3 shrink-0', server.offline ? 'text-warning' : 'text-fg-4')} />
       )}
       <span className="grid size-5 shrink-0 place-items-center">
@@ -147,7 +148,7 @@ function Tab({ session, preview, active, stop, pinned, variant, enter, onMenu, o
           tabIndex={-1}
           aria-label={t`关闭${title}`}
           onClick={(event) => { event.stopPropagation(); tabs.close(id); }}
-          className="hidden size-5 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
+          className="hidden size-5 place-items-center rounded-piece text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
         >
           <IconX className="size-3" />
         </button>
@@ -170,7 +171,7 @@ function LeavingTab({ session, width, variant, onGone }: { session: Session; wid
     return exit(node, [{ minWidth: `${width}px`, maxWidth: `${width}px`, opacity: 1 }, { minWidth: '0px', maxWidth: '0px', opacity: 0 }], TAB_MOTION, () => gone.current());
   }, [width]);
   return (
-    <div ref={ref} aria-hidden className={cn('pointer-events-none flex shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-sm text-fg-2', variant === 'strip' ? 'h-9 pl-3' : 'h-7 rounded-md border border-transparent pl-2')} style={{ width }}>
+    <div ref={ref} aria-hidden className={cn('pointer-events-none flex shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-sm text-fg-2', variant === 'strip' ? 'h-9 pl-3' : 'h-7 rounded-control border border-transparent pl-2')} style={{ width }}>
       <span className="grid size-3.5 shrink-0 place-items-center"><TabLead session={session} /></span>
       <span className="min-w-0 truncate">{session.title}</span>
     </div>
@@ -262,7 +263,7 @@ export const TabBar = memo(function TabBar({ variant, activeId, sidebarCollapsed
   const newHint = useShortcutHint('newSession');
   const closeHint = useShortcutHint('tabClose');
   const { t } = useLingui();
-  const { tabs: store, handlers } = useStores();
+  const { tabs: store, lists, handlers } = useStores();
   const entries = useTabs((state) => state.tabs);
   const ids = useMemo(() => new Set(entries.map((entry) => entry.sessionId)), [entries]);
   const sessions = useLists((state) => state.sessions.filter((session) => ids.has(session.id)), sameList);
@@ -467,6 +468,11 @@ export const TabBar = memo(function TabBar({ variant, activeId, sidebarCollapsed
             {menuSession && (
               <DropdownMenuItem onSelect={() => handlers.sessionAction(menuSession, 'pin')}>
                 {menuSession.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶会话</Trans></>}
+              </DropdownMenuItem>
+            )}
+            {menuSession && canToggleCallListed(menuSession, lists.get().sessions, lists.get().projects) && (
+              <DropdownMenuItem onSelect={() => handlers.sessionAction(menuSession, 'listed')}>
+                {menuSession.listed ? <><IconEyeOff /><Trans>移出会话列表</Trans></> : <><IconList /><Trans>加入会话列表</Trans></>}
               </DropdownMenuItem>
             )}
             {menuSession && <DropdownMenuItem onSelect={() => handlers.sessionAction(menuSession, 'rename')}><IconPencilLine /><Trans>重命名</Trans></DropdownMenuItem>}

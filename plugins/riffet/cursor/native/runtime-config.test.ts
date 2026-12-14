@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentLaunchSpec, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
@@ -25,6 +27,10 @@ function session(patch: Partial<AgentSessionView> = {}): AgentSessionView {
 
 const runtimes: NativeRuntimeManager[] = [];
 afterEach(async () => { for (const runtime of runtimes.splice(0)) await runtime.close().catch(() => undefined); });
+
+// The launcher resolves against the machine's PATH, where cursor-agent may run Grok Build and swap in other flags.
+beforeEach(() => { vi.stubEnv('PATH', ''); vi.stubEnv('HOME', join(tmpdir(), 'riffet-test-no-home')); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 function harness(patch: Partial<AgentSessionView> = {}) {
   const host = new FakeHost({ sessions: [session(patch)], projects: [project] });

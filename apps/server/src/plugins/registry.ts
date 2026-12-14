@@ -26,6 +26,7 @@ import { RESTART_DELAYS_MS, RESTART_STABLE_MS, Restarts } from './restarts.js';
 import { PluginStore } from './store.js';
 import { PluginLogs } from './logs.js';
 import type { PluginActivationState, PluginLogEntry } from '../../../../packages/contracts/src/plugin-management.js';
+import type { DiagramDeclaration } from '../../../../packages/contracts/src/plugins.js';
 import { serverIncompatibility } from '../plugins-host/compat.js';
 import { PackageStore } from '../plugins-host/packages.js';
 import { satisfies } from '../plugins-host/semver.js';
@@ -98,6 +99,7 @@ export interface PluginRegistryOptions {
   completeModel?: Parameters<typeof createPluginHost>[1]['completeModel'];
   /** `host.models.stream` of an in-process plugin, given its own declared model uses. */
   streamModel?: Parameters<typeof createPluginHost>[1]['streamModel'];
+  modelTargets?: Parameters<typeof createPluginHost>[1]['modelTargets'];
   /** `host.assistant.emit` of an in-process plugin that declares `assistantEvents`: hands the event to the 助理's delegations. */
   emitAssistantEvent?: Parameters<typeof createPluginHost>[1]['emitAssistantEvent'];
   /** `host.approvals` of an in-process plugin: the inbox's approvals, keyed by plugin. */
@@ -139,6 +141,7 @@ export class PluginRegistry {
   private readonly emitAssistantEvent?: Parameters<typeof createPluginHost>[1]['emitAssistantEvent'];
   private readonly approvals?: Parameters<typeof createPluginHost>[1]['approvals'];
   private readonly agents?: Parameters<typeof createPluginHost>[1]['agents'];
+  private readonly modelTargets?: Parameters<typeof createPluginHost>[1]['modelTargets'];
   /** Why a plugin's capability pack is not installed, by plugin id; set by whoever installs packs (`setAssistantPackProblem`). */
   private readonly packProblems = new Map<string, string>();
   /** Development and installed packages are loaded once, before anything evaluates. */
@@ -175,6 +178,7 @@ export class PluginRegistry {
     if (options.emitAssistantEvent) this.emitAssistantEvent = options.emitAssistantEvent;
     if (options.approvals) this.approvals = options.approvals;
     if (options.agents) this.agents = options.agents;
+    this.modelTargets = options.modelTargets;
     this.runningTasks = options.runningTasks ?? (() => 0);
     this.statusTimeoutMs = options.statusTimeoutMs ?? STATUS_TIMEOUT_MS;
     this.packages = new PackageStore(options.stateDir);
@@ -237,6 +241,7 @@ export class PluginRegistry {
     this.pages = new Pages({
       loading: () => this.loading, require: id => this.require(id), events: entry => this.events(entry), ensureEntry: (entry, trigger) => lifecycle.ensureEntry(this.ctx, entry, trigger),
       guarded: (entry, run, failureCode) => this.guarded(entry, run, failureCode), update: (id, input, multilineKey) => this.update(id, input, multilineKey),
+      invalidateModelCatalogs: this.invalidate,
       redact: (id, text) => this.journal.redact(id, text), item: id => this.store.item(id),
     });
     this.loading = packagesApi.loadPackages(this.ctx, options.developmentPackages ?? developmentDirectories(), options.developmentPackages === undefined);
@@ -361,8 +366,8 @@ export class PluginRegistry {
 
   // ── The plugin's page and README (docs/PLUGIN_ARCHITECTURE.md「插件页」) ──────
 
-  page(id: string, locale: string | undefined, kinds?: ReadonlySet<PluginPageExtraKind>, path?: unknown): Promise<PluginPageResponse> { return this.pages.page(id, locale, kinds, path); }
-  changePage(id: string, input: unknown, kinds?: ReadonlySet<PluginPageExtraKind>): Promise<PluginPageResponse> { return this.pages.changePage(id, input, kinds); }
+  page(id: string, locale: string | undefined, kinds?: ReadonlySet<PluginPageExtraKind>, path?: unknown, subpages?: boolean): Promise<PluginPageResponse> { return this.pages.page(id, locale, kinds, path, subpages); }
+  changePage(id: string, input: unknown, kinds?: ReadonlySet<PluginPageExtraKind>, subpages?: boolean): Promise<PluginPageResponse> { return this.pages.changePage(id, input, kinds, subpages); }
   readme(id: string, locale: string | undefined): Promise<PluginReadmeResponse> { return this.pages.readme(id, locale); }
 
   async logs(id: string): Promise<PluginLogEntry[]> { await this.loading; this.require(id); return this.journal.read(id); }
@@ -438,6 +443,14 @@ export class PluginRegistry {
     });
   }
 
+  diagramSources(): Array<{ declaration: DiagramDeclaration; root: string }> {
+    return [...this.entries.values()].flatMap(entry => {
+      const { id, contributes } = entry.plugin.manifest;
+      const root = entry.root ?? (entry.source === 'builtin' ? builtinPackageRoot(id) : undefined);
+      return entry.active && root ? (contributes?.diagrams ?? []).map(declaration => ({ declaration, root })) : [];
+    });
+  }
+
   /**
    * The appearance declarations of an enabled installed plugin's other versions that are still on disk: the asset addresses a client
    * holds from before an upgrade keep serving until their version is removed.
@@ -479,6 +492,8 @@ export class PluginRegistry {
 
   /** The display name of plugin `pluginId`, when it is in this build. */
   pluginName(pluginId: string): string | undefined { return this.entries.get(pluginId)?.plugin.manifest.name; }
+  /** The plugin's localized title as its manifest gives it; clients pick their language (`resolveLocalizedText`). */
+  pluginTitle(pluginId: string): LocalizedText | undefined { return this.entries.get(pluginId)?.plugin.manifest.title; }
 
   /** The assistant event topics the enabled plugins declare, with their plugin, for the 助理 to find (`workbench.assistant_events`). */
   assistantEvents(): Array<{ id: string; plugin: string; title: LocalizedText; description: LocalizedText }> {
@@ -794,6 +809,7 @@ export class PluginRegistry {
       invalidateViews,
       ...(this.approvals ? { approvals: this.approvals } : {}),
       ...(this.agents ? { agents: this.agents } : {}),
+      ...(this.modelTargets ? { modelTargets: this.modelTargets } : {}),
       ...(this.emitAssistantEvent ? { emitAssistantEvent: this.emitAssistantEvent, ownAssistantEvents: (manifest.contributes?.assistantEvents ?? []).map(declared => declared.id) } : {}),
       service: (pluginId, name, range) => this.serviceOf(manifest.id, pluginId, name, range),
     });

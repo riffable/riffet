@@ -40,6 +40,7 @@ export interface CursorPort {
   /** Start, read, stop, interact with and reserve panes; asynchronous as the host's own. */
   readonly terminals: AgentTerminals;
   readonly dialogs: AgentDialogs;
+  readonly reportSurfaceDrift?: AgentHost['reportSurfaceDrift'];
   /** The session lock start, configure, send and stop share. `detached` for work started from timers and events. */
   withSessionLock<T>(sessionId: string, operation: () => Promise<T>, options?: { detached?: boolean }): Promise<T>;
 
@@ -134,6 +135,7 @@ export function cursorPort(host: AgentHost): CursorPort {
     listTerminals: () => view.terminals(),
     terminals: host.terminals,
     dialogs: host.dialogs,
+    ...(host.reportSurfaceDrift ? { reportSurfaceDrift: host.reportSurfaceDrift.bind(host) } : {}),
     withSessionLock: (sessionId, operation, options) => host.withSessionLock(sessionId, operation, options),
 
     stats: {

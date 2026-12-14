@@ -1,15 +1,14 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, sep } from 'node:path';
-import { promisify } from 'node:util';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import WebSocket from 'ws';
-import { parsePsCommandLine } from '../../terminal/ps-argv.js';
+import { details, probe, loopbackListeners, loopbackPorts, snapshot, type ProcessRow } from '../../process/index.js';
 import { SERVER_VERSION } from '../../version.js';
-
-const execFileAsync = promisify(execFile);
+import { spawnAppServer, stopAppServerChild, stopVerifiedGroup, waitForProcessGroupExit, type AppServerChild } from './child-process.js';
 
 export type JsonRpcId = string | number;
 export interface JsonRpcServerRequest {
@@ -98,11 +97,11 @@ export class CodexAppServer implements CodexAppServerClient {
   readonly socketPath: string;
   readonly remoteAddress: string;
   readonly authToken?: string;
-  private readonly process?: ChildProcess;
+  private readonly launch?: AppServerChild;
   private readonly socket: WebSocket;
   private readonly directory?: string;
   private readonly ownedFile?: string;
-  private readonly ownerPid?: number;
+  private readonly owner?: ProcessRow;
   private readonly pending = new Map<JsonRpcId, PendingRequest>();
   private nextId = 1;
   private initializedServerUserAgent?: string;
@@ -112,30 +111,30 @@ export class CodexAppServer implements CodexAppServerClient {
   private disposeTask?: Promise<void>;
   private exitError?: Error;
   private checkingProcessExit = false;
-  get processId(): number | undefined { return this.process?.pid ?? this.ownerPid; }
-  get processGroup(): number | undefined { return this.processId ?? this.options.observedProcessGroup; }
+  get processId(): number | undefined { return this.launch?.child.pid ?? this.owner?.pid; }
+  get processGroup(): number | undefined { return this.launch?.child.pid ?? this.owner?.pgid ?? this.options.observedProcessGroup; }
   private constructor(
     private readonly options: CodexAppServerOptions,
     endpoint: {
       socket: WebSocket;
       remoteAddress: string;
       socketPath?: string;
-      process?: ChildProcess;
+      launch?: AppServerChild;
       /** Removed on dispose: the private socket directory, or a loopback listener's token file. */
       directory?: string;
       ownedFile?: string;
       /** A verified server this client reattached to, ended on dispose. */
-      ownerPid?: number;
+      owner?: ProcessRow;
       authToken?: string;
     },
   ) {
     this.socketPath = endpoint.socketPath ?? '';
     this.remoteAddress = endpoint.remoteAddress;
-    this.process = endpoint.process;
+    this.launch = endpoint.launch;
     this.socket = endpoint.socket;
     this.directory = endpoint.directory;
     this.ownedFile = endpoint.ownedFile;
-    this.ownerPid = endpoint.ownerPid;
+    this.owner = endpoint.owner;
     if (endpoint.authToken) this.authToken = endpoint.authToken;
     this.socket.on('message', data => this.onMessage(data.toString()));
     this.socket.on('error', error => this.fail(error));
@@ -143,12 +142,9 @@ export class CodexAppServer implements CodexAppServerClient {
       this.fail(new Error('Codex app-server connection closed'));
       this.checkProcessExit();
     });
-    this.process?.once('exit', (code, signal) => {
-      const reason = new Error(`Codex app-server exited (${code === null ? signal ?? 'unknown' : code})`);
-      this.fail(reason);
-      this.checkProcessExit();
-    });
-    this.process?.once('error', error => this.fail(error));
+    // A wrapper may exit while its child keeps serving this very connection.
+    this.launch?.child.once('exit', () => { if (this.closed) this.checkProcessExit(); });
+    this.launch?.child.once('error', error => this.fail(error));
   }
 
   static async start(options: CodexAppServerOptions): Promise<CodexAppServer> {
@@ -160,23 +156,18 @@ export class CodexAppServer implements CodexAppServerClient {
     const directory = attachedAddress ? undefined : await mkdtemp(join(tmpdir(), ownerTag ? `cw-cx-${ownerTag}-` : 'cw-cx-'));
     if (directory) await chmod(directory, 0o700);
     const socketPath = attachedAddress?.socketPath ?? join(directory!, 's');
-    const child = attachedAddress ? undefined : spawn(options.executable, [...(options.args ?? []), 'app-server', '--listen', `unix://${socketPath}`], {
-      cwd: options.cwd,
-      env: options.env ?? process.env,
-      stdio: 'ignore',
-      detached: process.platform !== 'win32',
-      windowsHide: true,
-    });
+    const launch = attachedAddress ? undefined : spawnAppServer(options, ['--listen', `unix://${socketPath}`]);
     let socket: WebSocket | undefined;
     try {
       const address = `ws+unix://${socketPath}:/`;
-      socket = await connectWebSocket(address, child, 15_000);
+      socket = await connectWebSocket(address, launch?.child, 15_000);
       const canonicalSocketPath = attachedAddress?.socketPath ?? await realpath(socketPath);
-      const server = new CodexAppServer(options, { socket, socketPath, directory, process: child, remoteAddress: `unix://${canonicalSocketPath}` });
-      return await server.initialize();
+      const server = new CodexAppServer(options, { socket, socketPath, directory, launch, remoteAddress: `unix://${canonicalSocketPath}` });
+      // initialize() owns cleanup after the connection has been handed over.
+      return server.initialize();
     } catch (error) {
       if (socket) await closeWebSocket(socket);
-      if (child) await stopProcess(child);
+      if (launch) await stopAppServerChild(launch);
       if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
       throw error;
     }
@@ -194,7 +185,7 @@ export class CodexAppServer implements CodexAppServerClient {
     const credentialDir = requireCredentialDir(options);
     await mkdir(credentialDir, { recursive: true, mode: 0o700 });
     await chmod(credentialDir, 0o700);
-    let child: ChildProcess | undefined;
+    let launch: AppServerChild | undefined;
     let socket: WebSocket | undefined;
     let tokenFile: string | undefined;
     try {
@@ -203,16 +194,16 @@ export class CodexAppServer implements CodexAppServerClient {
       let token = '';
       for (let attempt = 0; attempt < 3 && !socket; attempt += 1) {
         // A fresh token per attempt: an attempt that failed may have shown its listener to someone else.
-        if (tokenFile) await rm(tokenFile, { force: true }).catch(() => undefined);
         token = randomBytes(32).toString('hex');
         tokenFile = join(credentialDir, `${ownerTag ? `${ownerTag}-` : ''}${randomUUID()}.token`);
         await writeFile(tokenFile, token, { mode: 0o600, flag: 'wx' });
         const port = await freeLoopbackPort();
         remoteAddress = `ws://127.0.0.1:${port}`;
-        child = spawn(options.executable, [
-          ...(options.args ?? []), 'app-server', '--listen', remoteAddress,
-          '--ws-auth', 'capability-token', '--ws-token-file', tokenFile,
-        ], { cwd: options.cwd, env: options.env ?? process.env, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
+        launch = spawnAppServer(options, [
+          '--listen', remoteAddress, '--ws-auth', 'capability-token', '--ws-token-file', tokenFile,
+        ]);
+        const { child } = launch;
+        await once(child, 'spawn');
         try {
           // The port was free a moment ago, not reserved: nothing is sent to it until the process
           // listening there is shown to be the child just started.
@@ -223,23 +214,28 @@ export class CodexAppServer implements CodexAppServerClient {
           // A child that exited (another process took the port) is retried on a new port; one that
           // is still running, or a listener that cannot be checked, is a real failure.
           const exited = child.exitCode !== null || child.signalCode !== null;
-          await stopProcess(child);
-          child = undefined;
+          const failed = launch;
+          launch = undefined;
+          // Ownership of this attempt's token leaves the outer cleanup with the child.
+          const failedToken = tokenFile;
+          tokenFile = undefined;
+          await stopAppServerChild(failed);
+          await rm(failedToken, { force: true }).catch(() => undefined);
           if (!exited || (error as NodeJS.ErrnoException | undefined)?.code === 'WS_UNVERIFIED') break;
         }
       }
-      if (!socket || !child) throw lastError ?? new Error('Codex app-server did not open its loopback listener');
+      if (!socket || !launch) throw lastError ?? new Error('Codex app-server did not open its loopback listener');
       if (!await rejectsAnonymous(remoteAddress)) {
         throw Object.assign(new Error('The app-server accepted a loopback connection without its token'), { code: 'WS_AUTH_NOT_ENFORCED' });
       }
-      const server = new CodexAppServer(options, { socket, process: child, ownedFile: tokenFile, remoteAddress, authToken: token });
+      const server = new CodexAppServer(options, { socket, launch, ownedFile: tokenFile, remoteAddress, authToken: token });
       socket = undefined;
-      child = undefined;
+      launch = undefined;
       tokenFile = undefined;
       return await server.initialize();
     } catch (error) {
       if (socket) await closeWebSocket(socket);
-      if (child) await stopProcess(child);
+      if (launch) await stopAppServerChild(launch);
       if (tokenFile) await rm(tokenFile, { force: true }).catch(() => undefined);
       throw error;
     }
@@ -250,18 +246,20 @@ export class CodexAppServer implements CodexAppServerClient {
    *
    * A port is not an identity: once its server exits, any local process may bind it. So the token is
    * only read — and only sent — after the listener is shown to be this user's app-server started
-   * with a token file from `credentialDir`. Anything else is reported as nothing listening.
+   * with a token file from `credentialDir`. An incomplete lookup must not authorize a replacement.
    */
   private static async attachLoopback(options: CodexAppServerOptions, address: string): Promise<CodexAppServer> {
     const port = loopbackPort(address);
     if (port === undefined) throw new Error('Codex app-server remote address must be ws://127.0.0.1:<port>');
-    const { tokenFile, pid } = await verifiedLoopbackCredential(port, requireCredentialDir(options));
+    const { tokenFile, pid, start } = await verifiedLoopbackCredential(port, requireCredentialDir(options));
+    const owner = await probe(pid);
+    if (owner.kind !== 'found' || owner.start !== start) throw new Error('The app-server listener has changed');
     const token = (await readFile(tokenFile, 'utf8')).trim();
-    if (!token) throw unavailable(`The app-server token for port ${port} is empty`);
+    if (!token) throw unverified();
     const socket = await connectWebSocket(address, undefined, 15_000, token);
     // The verified listener is one this workbench spawned (its token is in our directory), so an
     // explicit dispose may end it like an owned one; `detach` leaves it running for the next client.
-    const server = new CodexAppServer(options, { socket, remoteAddress: `ws://127.0.0.1:${port}`, authToken: token, ownedFile: tokenFile, ownerPid: pid });
+    const server = new CodexAppServer(options, { socket, remoteAddress: `ws://127.0.0.1:${port}`, authToken: token, ownedFile: tokenFile, owner });
     return await server.initialize();
   }
 
@@ -280,7 +278,7 @@ export class CodexAppServer implements CodexAppServerClient {
     } catch (error) {
       // A connection borrowed from another workbench is not ours to end: a failed handshake detaches
       // this client and leaves the process and its token for the next one.
-      if (this.ownerPid && !this.process) await this.detach();
+      if (this.owner && !this.launch) await this.detach();
       else await this.dispose();
       throw error;
     }
@@ -326,7 +324,7 @@ export class CodexAppServer implements CodexAppServerClient {
   }
 
   get isOnline(): boolean {
-    return !this.closed && this.socket.readyState === WebSocket.OPEN && (!this.process || this.process.exitCode === null);
+    return !this.closed && this.socket.readyState === WebSocket.OPEN;
   }
 
   async detach(): Promise<void> {
@@ -334,7 +332,7 @@ export class CodexAppServer implements CodexAppServerClient {
     this.detachTask = this.closeConnection(new Error('Codex app-server detached')).then(() => {
       // The server keeps serving native turns after Riffet closes. Its child handle must not
       // keep a short-lived host process (such as a probe) alive after all work has finished.
-      this.process?.unref();
+      this.launch?.child.unref();
     });
     await this.detachTask;
   }
@@ -343,8 +341,17 @@ export class CodexAppServer implements CodexAppServerClient {
     if (this.disposeTask) return await this.disposeTask;
     this.disposeTask = (async () => {
       await this.closeConnection(new Error('Codex app-server disposed'));
-      if (this.process) await stopProcess(this.process);
-      else if (this.ownerPid && process.platform !== 'win32') await stopProcessGroup(this.ownerPid);
+      if (this.launch) await stopAppServerChild(this.launch);
+      else if (this.owner) {
+        const port = loopbackPort(this.remoteAddress);
+        if (port === undefined || !this.ownedFile) throw unverified();
+        const listener = await verifiedLoopbackCredential(port, dirname(this.ownedFile));
+        if (listener.pid !== this.owner.pid || listener.start !== this.owner.start || listener.tokenFile !== this.ownedFile) {
+          throw new Error('The app-server listener has changed');
+        }
+        const table = await snapshot();
+        if (!table || !await stopVerifiedGroup(this.owner, table)) throw new Error('The app-server group did not exit');
+      }
       if (this.directory) await rm(this.directory, { recursive: true, force: true }).catch(() => undefined);
       if (this.ownedFile) await rm(this.ownedFile, { force: true }).catch(() => undefined);
     })();
@@ -401,7 +408,7 @@ export class CodexAppServer implements CodexAppServerClient {
   private checkProcessExit(): void {
     // A launcher can exit while its native child still serves. Both a borrowed socket and
     // an owned ChildProcess need evidence that the whole verified group is gone.
-    const pid = this.process?.pid ?? this.options.observedProcessGroup;
+    const pid = this.processGroup;
     if (!pid || !this.options.onProcessExit || this.connectionCloseTask || this.checkingProcessExit || process.platform === 'win32') return;
     this.checkingProcessExit = true;
     void waitForProcessGroupExit(pid, 2_000).then(gone => {
@@ -494,80 +501,6 @@ function connectWebSocket(address: string, child: ChildProcess | undefined, time
   });
 }
 
-function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolveExit, rejectExit) => {
-    const onExit = () => { clearTimeout(timer); resolveExit(); };
-    const timer = setTimeout(() => {
-      child.off('exit', onExit);
-      rejectExit(new Error('Process did not exit before timeout'));
-    }, timeoutMs);
-    timer.unref();
-    child.once('exit', onExit);
-  });
-}
-
-async function stopProcess(child: ChildProcess): Promise<void> {
-  const pid = child.pid;
-  if (!pid) return;
-  if (process.platform !== 'win32') {
-    // `detached` in start() gives this app-server its own process group. Signal
-    // that group even when the wrapper already exited: its native child may
-    // still own the thread-writer lock and keep running as an orphan.
-    await stopProcessGroup(pid);
-    return;
-  }
-
-  // Windows does not use POSIX process groups here; retain direct-child
-  // termination behavior.
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill('SIGTERM');
-  try { await waitForExit(child, 2_000); }
-  catch {
-    child.kill('SIGKILL');
-    await waitForExit(child, 2_000);
-  }
-}
-
-/** [graceMs] first waits for a group already told to stop (a hang-up, say) to exit on its own. */
-export async function stopProcessGroup(pid: number, graceMs = 0): Promise<void> {
-  if (graceMs > 0 && await waitForProcessGroupExit(pid, graceMs)) return;
-  signalProcessGroup(pid, 'SIGTERM');
-  if (await waitForProcessGroupExit(pid, 2_000)) return;
-  signalProcessGroup(pid, 'SIGKILL');
-  if (await waitForProcessGroupExit(pid, 2_000)) return;
-  throw new Error(`Process group ${pid} did not exit after SIGKILL`);
-}
-
-function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {
-  try { process.kill(-pid, signal); }
-  catch (error) {
-    if (isErrnoException(error) && error.code === 'ESRCH') return;
-    throw error;
-  }
-}
-
-async function waitForProcessGroupExit(pid: number, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (processGroupExists(pid)) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return false;
-    await new Promise<void>(resolve => setTimeout(resolve, Math.min(25, remaining)));
-  }
-  return true;
-}
-
-function processGroupExists(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    if (isErrnoException(error) && error.code === 'ESRCH') return false;
-    if (isErrnoException(error) && error.code === 'EPERM') return true;
-    throw error;
-  }
-}
-
 function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && 'code' in error;
 }
@@ -631,6 +564,10 @@ function unavailable(message: string): Error {
   return Object.assign(new Error(message), { code: 'ECONNREFUSED' });
 }
 
+function unverified(): Error {
+  return Object.assign(new Error('The loopback listener could not be verified on this host'), { code: 'WS_UNVERIFIED' });
+}
+
 /** Port of an exact `ws://127.0.0.1:<port>` address; any other host or a path is refused. */
 export function loopbackPort(address: string): number | undefined {
   const match = /^ws:\/\/127\.0\.0\.1:(\d{1,5})\/?$/.exec(address);
@@ -660,18 +597,20 @@ export async function waitForOwnListener(port: number, child: ChildProcess, look
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     if (child.exitCode !== null || child.signalCode !== null) throw new Error('Codex app-server exited before opening its socket');
-    let listeners: Array<{ pid: number; uid: number }>;
+    let listeners: Listener[];
     try { listeners = await lookup.listeners(port); }
     catch (error) {
-      // `lsof` exits 1 when nothing listens yet; only a lookup that could not run at all is fatal.
+      // Legacy lookup adapters may report an empty result with code 1.
       if ((error as { code?: unknown } | undefined)?.code !== 1) {
-        throw Object.assign(new Error('The loopback listener could not be verified on this host'), { code: 'WS_UNVERIFIED' });
+        throw unverified();
       }
       listeners = [];
     }
     if (listeners.length) {
       for (const listener of listeners) {
-        if (listener.pid === child.pid || await lookup.processGroup(listener.pid).catch(() => undefined) === child.pid) return;
+        if (listener.pid !== child.pid && await lookup.processGroup(listener.pid, listener.start).catch(() => undefined) !== child.pid) continue;
+        if (listener.start && !(await loopbackPorts(listener.pid, listener.start))?.includes(port)) continue;
+        if (child.exitCode === null && child.signalCode === null) return;
       }
       throw new Error(`Another process is listening on 127.0.0.1:${port}`);
     }
@@ -705,55 +644,49 @@ function rejectsAnonymous(address: string): Promise<boolean> {
  * The listener's own argv names the file (`--ws-token-file`), so this works for an endpoint read
  * from a TUI's command line as well as for a saved binding, without the workbench storing secrets.
  */
-export async function verifiedLoopbackCredential(port: number, credentialDir: string, lookup: LoopbackLookup = systemLoopbackLookup): Promise<{ tokenFile: string; pid: number }> {
+export async function verifiedLoopbackCredential(port: number, credentialDir: string, lookup: LoopbackLookup = systemLoopbackLookup): Promise<{ tokenFile: string; pid: number; start?: string }> {
   const uid = process.getuid?.();
-  const listeners = await lookup.listeners(port).catch(() => []);
-  const root = await realpath(credentialDir).catch(() => undefined);
+  const listeners = await lookup.listeners(port).catch(() => { throw unverified(); });
+  const root = await realpath(credentialDir).catch(error => {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw unverified();
+    return undefined;
+  });
   if (!root) throw unavailable(`No app-server credentials exist for port ${port}`);
   for (const listener of listeners) {
     if (uid !== undefined && listener.uid !== uid) continue;
-    const argv = await lookup.argv(listener.pid).catch(() => undefined);
-    if (!argv?.includes('app-server')) continue;
+    const argv = await lookup.argv(listener.pid, listener.start).catch(() => undefined);
+    if (!argv?.length) throw unverified();
+    if (!argv.includes('app-server')) continue;
     const auth = argv.indexOf('--ws-auth');
     const file = argv.indexOf('--ws-token-file');
     if (auth < 0 || argv[auth + 1] !== 'capability-token' || file < 0 || !argv[file + 1]) continue;
-    const tokenFile = await realpath(argv[file + 1]!).catch(() => undefined);
-    if (!tokenFile || !tokenFile.startsWith(`${root}${sep}`)) continue;
-    const details = await stat(tokenFile).catch(() => undefined);
-    if (!details?.isFile() || (uid !== undefined && details.uid !== uid) || (details.mode & 0o077) !== 0) continue;
-    return { tokenFile, pid: listener.pid };
+    const tokenFile = await realpath(argv[file + 1]!).catch(() => { throw unverified(); });
+    if (!tokenFile.startsWith(`${root}${sep}`)) continue;
+    const details = await stat(tokenFile).catch(() => { throw unverified(); });
+    if (!details.isFile() || (uid !== undefined && details.uid !== uid) || (details.mode & 0o077) !== 0) continue;
+    if (listener.start && !(await loopbackPorts(listener.pid, listener.start))?.includes(port)) throw unverified();
+    return { tokenFile, pid: listener.pid, start: listener.start };
   }
   throw unavailable(`No verified app-server is listening on 127.0.0.1:${port}`);
 }
 
+interface Listener { pid: number; uid: number; start?: string }
+
 export interface LoopbackLookup {
-  listeners(port: number): Promise<Array<{ pid: number; uid: number }>>;
-  argv(pid: number): Promise<string[] | undefined>;
-  processGroup(pid: number): Promise<number | undefined>;
+  listeners(port: number): Promise<Listener[]>;
+  argv(pid: number, start?: string): Promise<string[] | undefined>;
+  processGroup(pid: number, start?: string): Promise<number | undefined>;
 }
 
 const systemLoopbackLookup: LoopbackLookup = {
-  async listeners(port) {
-    const { stdout } = await execFileAsync('lsof', ['-nP', `-iTCP@127.0.0.1:${port}`, '-sTCP:LISTEN', '-Fpu'], { timeout: 2_000, encoding: 'utf8' });
-    const found: Array<{ pid: number; uid: number }> = [];
-    let pid: number | undefined;
-    for (const line of stdout.split('\n')) {
-      if (line.startsWith('p')) pid = Number(line.slice(1));
-      else if (line.startsWith('u') && pid !== undefined) found.push({ pid, uid: Number(line.slice(1)) });
-    }
-    return found.filter(entry => Number.isSafeInteger(entry.pid) && entry.pid > 0 && Number.isSafeInteger(entry.uid));
+  listeners: loopbackListeners,
+  async argv(pid, start) {
+    const row = await probe(pid);
+    if (row.kind !== 'found' || row.start !== start) return undefined;
+    return (await details(row, ['argv']))?.argv;
   },
-  async argv(pid) {
-    if (process.platform === 'linux') {
-      const bytes = await readFile(`/proc/${pid}/cmdline`);
-      return bytes.toString('utf8').split('\0').filter(Boolean);
-    }
-    const { stdout } = await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { timeout: 2_000, encoding: 'utf8' });
-    return parsePsCommandLine(stdout);
-  },
-  async processGroup(pid) {
-    const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'pgid='], { timeout: 2_000, encoding: 'utf8' });
-    const group = Number(stdout.trim());
-    return Number.isSafeInteger(group) && group > 0 ? group : undefined;
+  async processGroup(pid, start) {
+    const row = await probe(pid);
+    return row.kind === 'found' && row.start === start ? row.pgid : undefined;
   },
 };

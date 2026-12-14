@@ -104,7 +104,7 @@ private struct ProjectChangesList: View {
             RiffetNotice.section(.error, model.error)
             if let status {
                 Section {
-                    RiffetValueRow(label: gitText("Branch"), value: status.branch, mono: true)
+                    RiffetValueRow(label: gitText("Branch"), value: status.branch)
                     if scopes.count > 1 {
                         Picker(gitText("Scope"), selection: $scope) {
                             ForEach(scopes, id: \.self) { Text(verbatim: $0.title).tag($0) }
@@ -203,7 +203,7 @@ private struct ProjectChangesList: View {
         let letter = gitLetter(staged ? entry.index : entry.worktree)
         return Group {
             if folder {
-                Label(entry.path, systemImage: "folder").riffetFont(.mono).foregroundStyle(palette.fg)
+                Label(entry.path, systemImage: "folder").riffetFont(.label, weight: .regular).foregroundStyle(palette.fg)
             } else {
                 NavigationLink {
                     ProjectDiffPage(model: model, path: entry.path, source: .worktree(staged: staged))
@@ -292,7 +292,7 @@ struct UnifiedDiffView: View {
             fallback = false
             let before = before, after = after
             let result = await Task.detached(priority: .userInitiated) {
-                lineDiff(before: before, after: after, context: 3, lineOffset: 0, trailingLines: 0)
+                lineDiff(before: before, after: after, context: 3, lineOffset: 0, trailingLines: 0, newLineOffset: 0, leading: 0)
             }.value
             guard !Task.isCancelled else { return }
             if let result { lines = result.lines } else { fallback = true }

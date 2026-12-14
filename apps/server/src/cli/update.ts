@@ -10,13 +10,14 @@ import { checkForUpdates } from '../update/git.js';
 import { OFFICIAL_NPM_REGISTRY, displayRegistry, inspectNpmUpdate, isMissingNpmTargetOutput, isNpmInstall, npmInstaller } from '../update/npm.js';
 import { writeCachedCheck } from '../update/status.js';
 import { SERVER_BUILD, SOURCE_ROOT } from '../version.js';
-import { APP_MANAGED_HINT, accessToken, active, appAgentLoaded, entry, installRoot, ownsPid, pidExists, readDaemon, serverUrl, stateDir, type DaemonRecord, type Health } from './context.js';
+import { APP_MANAGED_HINT, accessToken, active, appAgentLoaded, entry, installRoot, ownsPid, pidExists, signalCli, readDaemon, serverUrl, stateDir, type DaemonRecord, type Health } from './context.js';
 import { drainForRestart, drainWithProgress } from './drain.js';
 import { restartWaitSeconds, type RestartWaitOptions } from './launch.js';
 import { LAUNCH_AGENT_LABEL, LAUNCH_AGENT_PATH, SYSTEMD_UNIT, serviceFile, serviceRunsThis } from './service.js';
 import { ownsSupervisorPid } from './supervise.js';
 import { readAppInstallation, runSourceUpdate, shellQuote } from './source-update.js';
 import { CliError, MARK, UsageError, duration, err, fields, hint, note, out, printJson, printLines, spinner, success, tilde } from './ui.js';
+import { unsupportedNodeMessage } from '../doctor.js';
 
 export interface UpdateOptions extends RestartWaitOptions { stateDir: string; check?: boolean; json?: boolean; app?: boolean; configuration?: string }
 
@@ -129,7 +130,7 @@ async function updateNpm(options: UpdateOptions, dir: string, waitSeconds: numbe
   const target = result.latestVersion;
   // The same guards as a source update, before anything is installed.
   if (health?.managedBy === 'app') throw new CliError('This server is run by Riffet.app, which updates itself', [APP_MANAGED_HINT]);
-  if (record && !ownsPid(record)) throw new CliError('The server on this state directory comes from another installation; this one cannot update it', ['riffet status']);
+  if (record && !await ownsPid(record)) throw new CliError('The server on this state directory comes from another installation; this one cannot update it', ['riffet status']);
   if (health?.managedBy === 'launchd' && !serviceRunsThis(dir)) throw new CliError('The login service runs another installation or state directory; nothing was changed', ['riffet service status']);
 
   const installer = npmInstaller(target, undefined, inspected.registry);
@@ -160,6 +161,15 @@ async function updateNpm(options: UpdateOptions, dir: string, waitSeconds: numbe
   }
 
   if (!record) { success(`Updated to v${target} ${out.dim('· Riffet was not running')}`); return; }
+  // Guard before stopping the running server: if the newly installed package raises engines.node
+  // above this runtime, keep the old daemon alive and tell the user how to upgrade Node first.
+  try {
+    const nextManifest = JSON.parse(readFileSync(join(installer.root, 'package.json'), 'utf8')) as { engines?: { node?: string } };
+    const unsupported = nextManifest.engines?.node ? unsupportedNodeMessage(process.version, process.execPath, nextManifest.engines.node) : undefined;
+    if (unsupported) throw new CliError(`${unsupported.message}; the running server was not stopped`, [unsupported.hint, 'Then run `riffet restart`']);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+  }
   // The new files restart the server: launchd or systemd restart their own service, otherwise the new CLI does.
   if (health?.managedBy === 'launchd') {
     const release = waitSeconds > 0 ? await drainWithProgress(record, accessToken(dir), waitSeconds) : undefined;
@@ -210,10 +220,10 @@ export async function update(options: UpdateOptions): Promise<void> {
   if (entry.endsWith('.ts') || realpathSync(entry) !== realpathSync(join(root, 'dist/cli.js'))) {
     throw new CliError('Updating only works from the checkout\'s own build; this copy can only check', ['riffet update --check']);
   }
-  if (record && options.app && ownsPid(record)) throw new CliError('A server from this checkout is running', ['riffet stop', 'Quit Riffet.app, then `riffet update --app` again']);
+  if (record && options.app && await ownsPid(record)) throw new CliError('A server from this checkout is running', ['riffet stop', 'Quit Riffet.app, then `riffet update --app` again']);
   if (record && !options.app) {
     if (health?.managedBy === 'app') throw new CliError('This server is run by Riffet.app', ['riffet update --app', APP_MANAGED_HINT]);
-    if (!ownsPid(record)) throw new CliError('The server on this state directory comes from another installation; this checkout cannot update it');
+    if (!await ownsPid(record)) throw new CliError('The server on this state directory comes from another installation; this checkout cannot update it');
     if (health?.managedBy !== 'cli' && health?.managedBy !== 'launchd' && health?.managedBy !== 'watchdog') throw new CliError('Could not tell how this server was started', ['riffet stop', 'Then `riffet update` again']);
   }
   const manager = record && !options.app ? health!.managedBy : undefined;
@@ -230,7 +240,7 @@ export async function update(options: UpdateOptions): Promise<void> {
     if (running.code === 0 || running.stdout.trim() === 'activating') throw new CliError('The login service is loaded but no server answers for it', ['Stop it with `riffet service uninstall` or your service manager, then update']);
     if (running.timedOut || running.truncated || running.code === null) throw new CliError('Could not check the login service', ['riffet service status']);
   }
-  const supervisorPid = manager === 'watchdog' && record?.supervisorPid && ownsSupervisorPid(record.supervisorPid) ? record.supervisorPid : undefined;
+  const supervisorPid = manager === 'watchdog' && record?.supervisorPid && await ownsSupervisorPid(record.supervisorPid, record.supervisorStart) ? record.supervisorPid : undefined;
   const recoveryCommand = options.app
     ? 'Rebuild and open the App; it restarts its own server.'
     : manager === 'launchd'
@@ -253,8 +263,8 @@ export async function update(options: UpdateOptions): Promise<void> {
         try {
           if (waitSeconds > 0 && !release) assertIdle(dir);
           if (manager === 'launchd') await controller(process.platform === 'darwin' ? ['bootout', domain, LAUNCH_AGENT_PATH] : ['--user', 'stop', SYSTEMD_UNIT]);
-          else if (supervisorPid) process.kill(supervisorPid, 'SIGTERM');
-          else process.kill(record.pid, 'SIGTERM');
+          else if (supervisorPid) await signalCli(supervisorPid, 'supervise', 'SIGTERM', record.supervisorStart);
+          else await signalCli(record.pid, 'serve', 'SIGTERM', record.processStart);
           for (let attempt = 0; attempt < 100 && (pidExists(record.pid) || (supervisorPid !== undefined && pidExists(supervisorPid))); attempt++) await sleep(100);
           if (pidExists(record.pid) || (supervisorPid !== undefined && pidExists(supervisorPid))) throw new CliError('The server did not stop; the source was not changed', ['riffet logs']);
         } catch (error) {

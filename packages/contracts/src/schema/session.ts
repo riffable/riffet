@@ -80,6 +80,7 @@ export const SessionSchema = z.object({
   backendProfileId: z.string().optional(),
   nativeSessionId: z.string().optional(),
   previousNativeSessionIds: z.array(z.string()).optional(),
+  inheritedHistory: z.object({ nativeSessionId: z.string(), bytes: z.number().int() }).optional(),
   quickExitCount: z.number().int().optional(),
   nativeRuntime: SessionNativeRuntimeSchema.optional(),
   cursorSessionId: z.string().optional(),
@@ -100,6 +101,7 @@ export const SessionSchema = z.object({
   pinnedAt: z.string().optional(),
   /** Pin order, smaller first. */
   pinRank: z.number().int().optional(),
+  listed: z.boolean().optional(),
   origin: SessionOriginSchema.optional(),
   handedOffTo: z.string().optional(),
   /** `riffet.core` or `device:<id>`; kept as strings so a newer group never fails decoding. */

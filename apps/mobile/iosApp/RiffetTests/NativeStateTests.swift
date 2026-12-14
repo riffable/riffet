@@ -98,15 +98,20 @@ final class AppearanceSettingsTests: XCTestCase {
 
         XCTAssertNotNil(themes.applyAppearance(theme: "riffet", mode: "dark"))
         XCTAssertNil(themes.applyAppearance(theme: "unsupported", mode: "light"))
-        XCTAssertNil(themes.applyAppearance(theme: "solarized", mode: "unsupported"))
+        XCTAssertNil(themes.applyAppearance(theme: "kiln", mode: "unsupported"))
         XCTAssertEqual(themes.themeId, "riffet")
         XCTAssertEqual(defaults.string(forKey: ThemeStore.modeKey), "dark")
 
-        let changed = themes.applyAppearance(theme: "solarized", mode: nil)
-        XCTAssertEqual(changed?.themeId, "solarized")
+        let changed = themes.applyAppearance(theme: "kiln", mode: nil)
+        XCTAssertEqual(changed?.themeId, "kiln")
         XCTAssertEqual(changed?.mode, "dark")
-        XCTAssertTrue(changed?.themes.contains(where: { $0.id == "solarized" }) ?? false)
-        XCTAssertEqual(ThemeStore().themeId, "solarized")
+        XCTAssertTrue(changed?.themes.contains(where: { $0.id == "kiln" }) ?? false)
+        XCTAssertEqual(ThemeStore().themeId, "kiln")
+
+        defaults.set("solarized", forKey: themeKey)
+        XCTAssertEqual(ThemeStore().themeId, "riffet")
+        XCTAssertEqual(defaults.string(forKey: themeKey), "riffet")
+        XCTAssertEqual(defaults.string(forKey: ThemeStore.modeKey), "dark")
     }
 }
 

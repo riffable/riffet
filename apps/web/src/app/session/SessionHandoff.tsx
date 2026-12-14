@@ -13,6 +13,7 @@ import { cn, errorMessage, newId } from '@/lib/utils';
 import { useLists } from '../state/stores';
 import { AutomationEditor, type AutomationEditorState } from '../automations/AutomationEditor';
 import { LaunchTargetBar, launchTargetOf, type LaunchTargetShape } from './LaunchTargetBar';
+import { isSteerRun } from '../../../../../packages/timeline/src/standing';
 
 /**
  * Backends as cards rather than a dropdown: these launches are about *which* agent, so every choice
@@ -199,7 +200,7 @@ export function SaveAutomationDialog({ open, onOpenChange, session, backends, on
     // The opening request is what a repeat of this conversation would start from; follow-ups that
     // steered a running turn only make sense inside it. The editor opens once, with it filled in.
     void api.runs(session.id)
-      .then((runs) => runs.find((run) => run.native?.intent !== 'steer' && run.prompt.trim())?.prompt)
+      .then((runs) => runs.find((run) => !isSteerRun(run) && run.prompt.trim())?.prompt)
       .catch(() => undefined)
       .then((prompt) => { if (current) setState({ seed: { ...seed, ...(prompt ? { prompt } : {}) } }); });
     return () => { current = false; };

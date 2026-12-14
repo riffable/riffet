@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { NativeHookServer, runProcess } from '@riffet/plugin-api/kit';
+import { isDescendantProcess, NativeHookServer, runProcess } from '@riffet/plugin-api/kit';
 import { installCapture, readJson, writeJson } from './bridge.js';
 import type { PreparedAgySession } from './config.js';
 import { agyRecord, type AgyRecord } from './protocol.js';
@@ -13,7 +13,7 @@ type Launch = Pick<PreparedAgySession, 'root' | 'settingsPath'> & { nonce: strin
 export class AgySteerHookServer {
   private readonly server: NativeHookServer;
   private endpoint?: ReturnType<NativeHookServer['start']>;
-  private readonly bindings = new Map<string, { nonce: string; path: string; replyKey: string; ready: Promise<void> }>();
+  private readonly bindings = new Map<string, { nonce: string; root: string; path: string; replyKey: string; ready: Promise<void> }>();
   private readonly releasing = new Set<Promise<void>>();
   private closed = false;
 
@@ -45,9 +45,9 @@ export class AgySteerHookServer {
     const ready = this.endpoint.then(async endpoint => {
       // A CLI surviving a server update still calls the same hook script on disk.
       await installCapture(launch, launch.nonce, true);
-      await writeJson(path, { ...endpoint, sessionId, nonce: launch.nonce, replyKey });
+      await writeJson(path, { ...endpoint, sessionId, nonce: launch.nonce, replyKey }, launch.root);
     });
-    this.bindings.set(sessionId, { nonce: launch.nonce, path, replyKey, ready });
+    this.bindings.set(sessionId, { nonce: launch.nonce, root: launch.root, path, replyKey, ready });
     try { await ready; }
     catch (error) {
       this.unbind(sessionId, launch.nonce);
@@ -60,7 +60,7 @@ export class AgySteerHookServer {
     if (!binding || binding.nonce !== nonce) return;
     this.bindings.delete(sessionId);
     const release = binding.ready.then(async () => {
-      const current = await readJson(binding.path);
+      const current = await readJson(binding.path, binding.root);
       if (current?.replyKey === binding.replyKey && this.bindings.get(sessionId)?.path !== binding.path) {
         await rm(binding.path, { force: true });
       }
@@ -81,6 +81,9 @@ export class AgySteerHookServer {
 /** The stable hook script can also be invoked by an old CLI. Only the current pane's agy may consume a steer. */
 export async function isAgyHookProcess(pid: unknown, agyPid: number, signal?: AbortSignal): Promise<boolean> {
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 || pid === agyPid || agyPid <= 1) return false;
+  if (signal?.aborted) return false;
+  const native = await isDescendantProcess(pid, agyPid, 1500);
+  if (native !== undefined) return signal?.aborted ? false : native;
   const ps = await runProcess('/bin/ps', ['-A', '-o', 'pid=,ppid='], {
     cwd: '/', signal, timeoutMs: 1500, maxOutputBytes: 1024 * 1024,
   });

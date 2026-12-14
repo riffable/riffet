@@ -32,6 +32,7 @@
 - 索引行的 `type`、`status`、`name`、`text` 等取自内联列。溢出到 blob 的行，内联列是 `previewOf` 留下的摘要，所以一页索引不读 blob。
 - `cleared` 表示后台整理已把这一版本清空为 `{}`（`compactSuperseded`），时间和摘要仍在。
 - `missing` 表示存储里已没有这份 blob，详情只能给内联摘要。
+- 核心之外还有一个读者：Android 的会话详情面板在已加载的时间线窗口前面还有历史时读 `GET /trace` 的 `lanes`，补齐窗口外更早的子 Agent（[移动端页面](design/system/mobile.md) §2.7）。它不读 `steps`；改 `TraceLane` 的字段时一并核对 `apps/mobile/client` 的 `SessionLane`。
 
 上限都在 `packages/contracts/src/budgets.ts#TRACE_BUDGET`。
 

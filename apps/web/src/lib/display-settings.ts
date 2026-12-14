@@ -1,10 +1,12 @@
-import { CODE_THEME_AUTO, WEB_DISPLAY_OPTIONS, parseCodeThemeSelection, type CodeThemeSelection } from '@contracts';
+import { CODE_THEME_AUTO, CORNER_STYLE_IDS, DEFAULT_WEB_CORNER_STYLE, WEB_DISPLAY_OPTIONS, parseCodeThemeSelection, type CodeThemeSelection, type CornerStyleId } from '@contracts';
 import { createStore, useStore } from './store';
 import { readStored, writeStored } from './utils';
 
 export type TextSize = (typeof WEB_DISPLAY_OPTIONS.textSize)[number];
 export const densities = WEB_DISPLAY_OPTIONS.density;
 export type Density = (typeof densities)[number];
+export const cornerStyles = WEB_DISPLAY_OPTIONS.cornerStyle;
+export type CornerStyle = CornerStyleId;
 export type TerminalCursorStyle = 'block' | 'underline' | 'bar';
 export type TerminalBellMode = 'none' | 'visual' | 'sound';
 export type TerminalFontWeight = '300' | '400' | '500' | '600' | '700' | '800';
@@ -40,6 +42,8 @@ export interface DisplaySettings {
   textSize: TextSize;
   /** Scales the transcript's row gaps; it deliberately does not touch the touch-target sizes. */
   density: Density;
+  /** Semantic corner-radius preset for the Web workbench (`rounded-full` pills stay full). */
+  cornerStyle: CornerStyle;
   /** Optional custom monospace font family prepended to the terminal fallback stack (empty = default). */
   terminalFontFamily: string;
   /** The terminal is a fixed-pitch surface and does not follow the text scale. */
@@ -99,7 +103,7 @@ export const MAX_TERMINAL_LETTER_SPACING = 6;
 export const MIN_TERMINAL_SCROLL_SENSITIVITY = 0.5;
 export const MAX_TERMINAL_SCROLL_SENSITIVITY = 3.0;
 export const defaultDisplaySettings: DisplaySettings = {
-  textSize: 'standard', density: 'standard',   terminalFontFamily: '', terminalFontSize: 12.5,
+  textSize: 'standard', density: 'standard', cornerStyle: DEFAULT_WEB_CORNER_STYLE, terminalFontFamily: '', terminalFontSize: 12.5,
   terminalPaddingHorizontal: 24, terminalPaddingVertical: 8,
   terminalCursorStyle: 'block', terminalCursorBlink: true, terminalLineHeight: 1.3,
   terminalLetterSpacing: 0, terminalFontWeight: '400', terminalFontWeightBold: '700',
@@ -114,6 +118,7 @@ export const defaultDisplaySettings: DisplaySettings = {
 
 const VALID_MOBILE_KEYS = new Set<string>(ALL_TERMINAL_MOBILE_KEYS);
 const VALID_FONT_WEIGHTS = new Set<string>(TERMINAL_FONT_WEIGHTS);
+const VALID_CORNER_STYLES = new Set<string>(CORNER_STYLE_IDS);
 
 function parseFontWeight(value: unknown, fallback: TerminalFontWeight): TerminalFontWeight {
   return typeof value === 'string' && VALID_FONT_WEIGHTS.has(value) ? (value as TerminalFontWeight) : fallback;
@@ -153,6 +158,9 @@ export function parseDisplaySettings(raw: string): DisplaySettings {
   return {
     textSize: parsed.textSize && hasOwn(textScales, parsed.textSize) ? parsed.textSize : defaultDisplaySettings.textSize,
     density: parsed.density === 'compact' || parsed.density === 'relaxed' ? parsed.density : defaultDisplaySettings.density,
+    cornerStyle: typeof parsed.cornerStyle === 'string' && VALID_CORNER_STYLES.has(parsed.cornerStyle)
+      ? (parsed.cornerStyle as CornerStyle)
+      : defaultDisplaySettings.cornerStyle,
     terminalFontFamily: typeof parsed.terminalFontFamily === 'string' ? parsed.terminalFontFamily.trim().slice(0, 120) : defaultDisplaySettings.terminalFontFamily,
     terminalFontSize: typeof size === 'number' && Number.isFinite(size)
       ? Math.round(Math.min(MAX_TERMINAL_FONT_SIZE, Math.max(MIN_TERMINAL_FONT_SIZE, size)) * 2) / 2
@@ -208,6 +216,7 @@ function apply(): void {
   const settings = store.get();
   const root = document.documentElement;
   root.dataset.density = settings.density;
+  root.dataset.cornerStyle = settings.cornerStyle;
   root.style.setProperty('--text-scale', String(textScales[settings.textSize]));
 }
 

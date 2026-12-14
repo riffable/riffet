@@ -141,17 +141,25 @@ export async function startCodexWarm(options: {
   const { flavor, project, profile, signal } = options;
   let target: Handlers | undefined;
   let exited: Error | undefined;
-  const server = await conversationServerOptions(project, profile, flavor, options.observation, {
-    onNotification: (method, params) => target?.onNotification(method, params),
-    onServerRequest: request => target?.onServerRequest(request) ?? Promise.reject(new Error('No conversation has taken this app-server yet')),
-    onProcessExit: address => target?.onProcessExit?.(address),
-    onExit: error => { if (target) target.onExit(error); else { exited = error; options.lost(); } },
-  });
-  const { transport, terminalUnavailable } = await spawnConversationServer(options.start, flavor, server);
   const aborted = () => { if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('aborted'); };
   let mcp: ReturnType<NonNullable<NativeRiffetMcpHost['provisional']>>;
+  let transport: CodexAppServerClient | undefined;
   try {
     mcp = options.riffetMcp?.provisional?.(project.id);
+    aborted();
+    // Register the real warm key before spawning the server so a new conversation arriving at any
+    // point during startup awaits this warm start instead of falling back to a duplicate cold one.
+    options.alias(warmKey(project, profile, flavor, options.model, options.approval, mcp?.signature));
+    const server = await conversationServerOptions(project, profile, flavor, options.observation, {
+      onNotification: (method, params) => target?.onNotification(method, params),
+      onServerRequest: request => target?.onServerRequest(request) ?? Promise.reject(new Error('No conversation has taken this app-server yet')),
+      onProcessExit: address => target?.onProcessExit?.(address),
+      onExit: error => { if (target) target.onExit(error); else { exited = error; options.lost(); } },
+    });
+    aborted();
+    const spawned = await spawnConversationServer(options.start, flavor, server);
+    transport = spawned.transport;
+    const { terminalUnavailable } = spawned;
     aborted();
     await options.observation?.trust(transport, project.cwd).catch(() => undefined);
     const requested = options.model ?? str(profile.config.defaultModel);
@@ -162,7 +170,6 @@ export async function startCodexWarm(options: {
     if (!thread?.thread?.id) throw new Error(`${flavor.label} app-server did not return a thread id`);
     aborted();
     if (exited) throw exited;
-    options.alias(warmKey(project, profile, flavor, options.model, options.approval, mcp?.signature));
     return {
       transport, terminalUnavailable, thread, model: requested, approval: permissionOf(options.approval, flavor.id).id,
       attach: handlers => { target = handlers; if (exited) handlers.onExit(exited); },
@@ -170,7 +177,7 @@ export async function startCodexWarm(options: {
     };
   } catch (error) {
     mcp?.revoke();
-    await transport.dispose().catch(() => undefined);
+    await transport?.dispose().catch(() => undefined);
     throw error;
   }
 }

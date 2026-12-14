@@ -24,6 +24,8 @@ final class AppModel {
     var needsNetworkSettings = false
     var address = UserDefaults.standard.string(forKey: "riffet.ios.server") ?? ""
     var pendingSessionID: String?
+    /// A plugin approval to open, from its push: the server it is on (`""` the entry server) and its `pluginId/id`.
+    var pendingApproval: PendingApproval?
     var pendingPrompt: String?
     /// The task list, from the summary Live Activity.
     var pendingHome = false
@@ -258,6 +260,18 @@ final class AppModel {
         }
     }
     func consumeNotification() {
+        if let workbench, let approval = RiffetNotifications.shared.consumeOpenedApproval() {
+            // A linked server's approval opens on that server; the open server's own, on the entry server.
+            let linked = approval.server.flatMap { id in workbench.homeServerOptions.first { !$0.isSelf && $0.id == id }?.id }
+            let fromOpen = approval.origin.flatMap(URL.init(string:)).map { ServerAddress.sameOrigin($0, workbench.baseURL) } ?? false
+            if let serverID = linked ?? (fromOpen ? "" : nil) {
+                workbench.plugins.watchApprovals(serverID)
+                workbench.plugins.refreshApprovals(serverID: serverID)
+                pendingApproval = PendingApproval(serverID: serverID, key: approval.key)
+            } else {
+                workbench.error = String(localized: "这条提醒来自其他 Mac，请连接对应设备后查看", bundle: .riffet)
+            }
+        }
         guard let workbench, let notification = RiffetNotifications.shared.consumeOpenedSession() else { return }
         guard let origin = notification.origin, let url = URL(string: origin), ServerAddress.sameOrigin(url, workbench.baseURL) else {
             workbench.error = String(localized: "这条提醒来自其他 Mac，请连接对应设备后查看", bundle: .riffet)
@@ -272,4 +286,10 @@ final class AppModel {
         if url.host == "new" { pendingPrompt = query.first { $0.name == "prompt" }?.value ?? "" }
         if url.host == "home" { pendingHome = true }
     }
+}
+
+/// An approval a push asked to open.
+struct PendingApproval: Equatable {
+    let serverID: String
+    let key: String
 }

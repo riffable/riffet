@@ -11,11 +11,11 @@ import type {
   CommandObservation, ActionStep, BuildInfo, DeviceInfo, PushKeyInput, PushKeyStatus, LinkAuditEntry, LinkInfo, LinkInviteRequest,
   LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkUpdateRequest, ServerInfo, SecurityEventsResponse, SecretRef, SecretRevealResponse,
   CouncilContinueRequest, CouncilCreateRequest, CouncilDiscussion, CouncilExportRequest, CouncilExportResult, CouncilPatchRequest,
-  CouncilPrompts, CouncilSpeechRows, CouncilSummary, CouncilSupplementRequest, ChannelAccountInfo, ChannelAccountInput, ChannelBindCode,
+  CouncilPrompts, CouncilSpeechRows, CouncilSummary, CouncilSupplementRequest, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode,
   ChannelAccessDecision, ChannelChat, ChannelChatInput, ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState, UpdateCheck,
   ExtensionContext, ExtensionInventory, ExtensionDetail, ExtensionDocument, ExtensionManagementCapabilities, ExtensionActionRequest,
   ExtensionActionResult, ExtensionRuntimeReport, NativeBackendUsage, OwnerAvatarGenerateRequest, OwnerAvatarStyle, OwnerAvatarUpload,
-  OwnerInfo, OwnerUpdate, NativeRuntimeActionRequest, NativeTurnTarget, SessionOutputDiff, NativeStopRequest, NativeRunRecovery, AgentCall,
+  OwnerInfo, OwnerUpdate, NativeRuntimeActionRequest, NativeTurnTarget, SessionOutputDiff, NativeStopRequest, NativeRunStopRequest, NativeRunRecovery, AgentCall,
   NativeSlashCatalog, ApprovalMode, AppSettings, AppSettingsUpdate, AuxiliaryModelOption, AuxiliaryModelPurpose, AuxiliaryModelRef,
   HandoffDraft, DiscussionCreateRequest, Attachment, AttemptComparison, AttemptGroup, BranchInfo, Checkpoint, CheckpointChange, ConfigFile,
   FileEntry, FilePreview, FileVersion, FileDeletion, FolderFavorite, FolderFavoritesResponse, PluginDefaultsUpdate, PluginDescriptor,
@@ -35,11 +35,12 @@ import type {
 } from '@contracts';
 import { boundedCache } from './bounded-cache';
 import { registerBounded } from './cache-registry';
-import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_BINARY_PROTOCOL } from '@contracts';
+import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_CAPABILITIES_HEADER, PLUGIN_CLIENT_CAPABILITIES, pageCapabilitiesOf, pluginCapabilitiesValue, type PluginClientName, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_NO_REPLIES_PROTOCOL } from '@contracts';
 import { HttpError } from './errors';
 import { newId } from './utils';
 import { currentServer, locate, serverOfObject, serverPath, withServer } from './server-routing';
 import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures, workbenchPost } from './api/transport';
+import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
 import { isSteerEntry, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry, type NativeSessionCreateInput, type NativeSteerInput } from './api/native-outbox';
 
@@ -114,7 +115,13 @@ export interface ProjectRecord {
   agentMemberId?: string;
 }
 
+/** Shared diagram frame URLs also work over the owning server's authenticated link. */
+export function diagramFrameUrl(language: string, revision: string, serverId?: string): string {
+  return serverPath(`/api/diagram?${new URLSearchParams({ engine: language, v: revision })}`, serverId);
+}
+
 export interface Bootstrap {
+  diagrams?: import('@contracts').DiagramAvailability;
   projects: ProjectRecord[];
   sessions: Session[];
   terminals: TerminalInfo[];
@@ -179,13 +186,13 @@ export interface ForkSessionResult { session: Session; run?: Run; project?: Proj
 let sessionReferencesSupported: boolean | undefined;
 
 /** Replays the persisted action exactly, including after a reload or a lost HTTP response. */
-export function submitNativeSendRequest(entry: NativeSendOutboxEntry, workbenchConnectionId?: string): Promise<Run> {
+export function submitNativeSendRequest(entry: NativeSendOutboxEntry, workbenchConnectionId?: string, streamedStop = false): Promise<Run> {
   if (entry.invalidReason) return Promise.reject(new Error(entry.invalidReason));
   if (isSteerEntry(entry)) {
     const input = nativeSteerInput(entry);
     return entry.sourceRunId ? api.steerQueuedNativeRun(entry.sessionId, entry.sourceRunId, { commandId: input.commandId, target: input.target }) : api.nativeSteer(entry.sessionId, input);
   }
-  return entry.mode === 'interrupt' ? api.nativeInterruptAndSend(entry.sessionId, entry.body) : api.nativeSend(entry.sessionId, entry.body, workbenchConnectionId);
+  return entry.mode === 'interrupt' ? api.nativeInterruptAndSend(entry.sessionId, entry.body, streamedStop) : api.nativeSend(entry.sessionId, entry.body, workbenchConnectionId);
 }
 
 export interface MergeOptions { strategy?: 'merge' | 'squash'; message?: string; commitPending?: string; removeWorktree?: boolean; cleanup?: 'keep' | 'archive' | 'remove' }
@@ -295,7 +302,7 @@ export const api = {
   createNativeSession: ({ draftCleared: _draftCleared, rejected: _rejected, invalidReason, ...body }: NativeSessionCreateInput, workbenchConnectionId?: string) => invalidReason ? Promise.reject(new Error(invalidReason)) : requireReferenceProtocol(body.initialMessage).then(() => request<NativeSessionCreateResult>(serverPath('/api/sessions', serverOfObject(body.projectId)), workbenchPost({ ...body, kind: 'native' }, workbenchConnectionId))),
   sessionDeletion: (id: string) => request<SessionDeletionPreview>(`/api/sessions/${encodeURIComponent(id)}/deletion`),
   deleteSession: (id: string, sessionIds: string[]) => request<SessionDeletionReceipt>(`/api/sessions/${encodeURIComponent(id)}`, json('DELETE', { sessionIds })),
-  updateSession: (id: string, body: { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; toolGroups?: ToolGroupId[]; extensionsOff?: string[] }) => request<Session>(`/api/sessions/${encodeURIComponent(id)}`, json('PATCH', body)),
+  updateSession: (id: string, body: { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: ToolGroupId[]; extensionsOff?: string[] }) => request<Session>(`/api/sessions/${encodeURIComponent(id)}`, json('PATCH', body)),
   /** The conversation was on screen up to `activityAt`; the server keeps the latest such time for every device. */
   markSessionSeen: (id: string, activityAt: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/seen`, json('POST', { activityAt })),
   markAllSessionsSeen: () => request<{ sessionIds: string[] }>('/api/sessions/seen', json('POST', { all: true })),
@@ -312,7 +319,7 @@ export const api = {
   externalSessionDirectories: (params: { backendId?: string; nonInteractive?: boolean; refresh?: boolean } = {}, signal?: AbortSignal) => request<{ directories: ExternalSessionDirectory[]; backends?: NativeBackendId[] }>(`/api/external-sessions/directories${queryString(params)}`, { signal }),
   importExternalSession: (body: { backendId: NativeBackendId; backendProfileId?: string; nativeSessionId: string }) => request<{ session: Session; created: boolean }>('/api/external-sessions/import', json('POST', body)),
   /** Takes the conversation back from a terminal; `force` first stops the CLI still running there. */
-  releaseTerminalHold: async (sessionId: string, force = false) => (await request<{ session: Session }>(`/api/sessions/${encodeURIComponent(sessionId)}/terminal-hold${force ? '?force=1' : ''}`, json('DELETE'))).session,
+  releaseTerminalHold: async (sessionId: string, force = false, releaseToken?: string) => (await request<{ session: Session }>(`/api/sessions/${encodeURIComponent(sessionId)}/terminal-hold${queryString({ force: force ? '1' : undefined, releaseToken })}`, json('DELETE'))).session,
   sessions: () => request<Session[]>('/api/sessions'),
   sessionsIfChanged: (etag?: string) => requestList<Session[]>('/api/sessions', etag, timeout()),
   /** Only the sessions changed after [since] (docs/LIST-SYNC.md); [etag] still turns an unchanged list into a 304. */
@@ -334,14 +341,15 @@ export const api = {
   nativeSteer: (id: string, body: NativeSteerInput) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/steer`, json('POST', body))),
   nativeSend: (id: string, body: NativeMessageInput, workbenchConnectionId?: string) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/send`, workbenchPost(body, workbenchConnectionId))),
   /** Confirms a live CLI interrupt and accepts this follow-up before releasing the dispatch queue. */
-  nativeInterruptAndSend: (id: string, body: NativeMessageInput) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/interrupt-and-send`, json('POST', body))),
-  sendQueuedNativeRunNow: (id: string, runId: string, stop: NativeStopRequest) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/send-now`, json('POST', { stop })),
+  nativeInterruptAndSend: (id: string, body: NativeMessageInput, streamed = false) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/interrupt-and-send${streamed ? '?delivery=stream' : ''}`, json('POST', body))),
+  sendQueuedNativeRunNow: (id: string, runId: string, stop: NativeStopRequest, streamed = false) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/send-now${streamed ? '?delivery=stream' : ''}`, json('POST', { stop })),
   nativePrewarm: (body: { projectId: string; backendId?: NativeBackendId; backendProfileId?: string; model?: string; mode?: string; approval?: string; claimId?: string }) => request<{ state: string; reason?: string; claimId?: string }>(serverPath('/api/native/prewarm', serverOfObject(body.projectId)), json('POST', body)).then((answer) => { if (answer.claimId) locate([answer.claimId], serverOfObject(body.projectId)); return answer; }),
   // `keepalive` lets it leave with a closing page.
   nativePrewarmRelease: (body: { backendId?: NativeBackendId; claimId: string }) => request<void>(serverPath('/api/native/prewarm/release', serverOfObject(body.claimId)), { ...json('POST', body), keepalive: true }),
-  cancelNativeRun: (id: string, runId: string) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/cancel`, json('POST')),
+  cancelNativeRun: (id: string, runId: string, requestId?: string) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/cancel${requestId ? '?delivery=stream' : ''}`, json('POST', requestId ? { requestId } : undefined)),
   checkNativeRun: (id: string, runId: string) => request<NativeRunRecovery>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/check`, json('POST')),
   resolveNativeRun: (id: string, runId: string, queuedRunIds: string[]) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/resolve`, json('POST', { outcome: 'continue', queuedRunIds })),
+  endNativeRuntimeForRelease: (id: string, runId: string, token: string) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/resolve`, json('POST', { outcome: 'end-runtime', token })),
   /** Conversation search: questions from the stored runs, answers from the server's message index. */
   searchMessages: (q: string, signal?: AbortSignal, sessionId?: string) => {
     const params = new URLSearchParams({ q });
@@ -355,7 +363,7 @@ export const api = {
   nativeKeys: (id: string, keys: string[]) => request<{ ok: true }>(`/api/sessions/${encodeURIComponent(id)}/native/keys`, json('POST', { keys })),
   /** Restarts the CLI with another approval mode (`--force` / `--auto-review`), resuming the chat. */
   nativeSetApproval: (id: string, approval: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/native/approval`, json('POST', { approval })),
-  nativeRuntimeAction: (id: string, body: NativeRuntimeActionRequest) => request<{ ok: true }>(`/api/sessions/${encodeURIComponent(id)}/native/runtime-control`, json('POST', body)),
+  nativeRuntimeAction: (id: string, body: NativeRuntimeActionRequest) => request<{ ok: true; session?: Session }>(`/api/sessions/${encodeURIComponent(id)}/native/runtime-control`, json('POST', body)),
   nativeSetMode: (id: string, mode: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/native/mode`, json('POST', { mode })),
   /** The CLI's own model list (from `--list-models`), so the picker needs no terminal interaction. */
   nativeModels: (id: string) => request<Array<{ value: string; name: string }>>(`/api/sessions/${encodeURIComponent(id)}/native/models`),
@@ -363,7 +371,7 @@ export const api = {
   nativeSetModel: (id: string, model: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/native/model`, json('POST', { model })),
   /** Continues the conversation on another provider that shares its native session (`continuations`), with one of its models. */
   nativeSwitchProfile: (id: string, backendProfileId: string, model: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/native/configure`, json('POST', { backendProfileId, model })),
-  cancelSession: (id: string, body?: NativeStopRequest) => request<{ interrupted: boolean; run?: Run }>(`/api/sessions/${encodeURIComponent(id)}/cancel`, json('POST', body)),
+  cancelSession: (id: string, body?: NativeStopRequest | NativeRunStopRequest, streamed = false) => request<{ interrupted?: boolean; accepted?: boolean; run?: Run }>(`/api/sessions/${encodeURIComponent(id)}/cancel${streamed ? '?delivery=stream' : ''}`, json('POST', body)),
   deleteRun: (id: string, runId: string) => request<void>(`/api/sessions/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
   events: (id: string, after = 0) => request<WorkbenchEvent[]>(`/api/sessions/${encodeURIComponent(id)}/events?after=${after}`),
   runs: (id: string, commandId?: string) => request<Run[]>(`/api/sessions/${encodeURIComponent(id)}/runs${commandId ? `?commandId=${encodeURIComponent(commandId)}` : ''}`),
@@ -398,11 +406,12 @@ export const api = {
   openInEditor: (projectId: string, path: string, line?: number) => request<void>(`/api/projects/${encodeURIComponent(projectId)}/open`, json('POST', { path, ...(line === undefined ? {} : { line }) })),
   revealInFinder: (projectId: string, path: string) => request<{ opened: true }>(`/api/projects/${encodeURIComponent(projectId)}/reveal`, json('POST', { path })),
   finderSupport: (projectId: string) => request<{ supported: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/reveal`),
-  upload: (projectId: string, body: { name: string; mimeType: string; dataBase64: string; width?: number; height?: number }, signal?: AbortSignal) => {
-    // An attachment lives where it was uploaded; later reads of it go there too.
+  upload: (projectId: string, body: Upload, signal?: AbortSignal) => {
+    // Capture apiFor's synchronous scope before awaiting the first request, including for cleanup.
     const server = currentServer() ?? serverOfObject(projectId);
-    return request<Attachment>(projectId ? `/api/projects/${encodeURIComponent(projectId)}/attachments` : '/api/attachments', { ...json('POST', body), ...(signal ? { signal } : {}) })
-      .then((attachment) => { locate([attachment.id], server); return attachment; });
+    const path = serverPath(projectId ? `/api/projects/${encodeURIComponent(projectId)}/attachments` : '/api/attachments', server);
+    const result = 'file' in body ? uploadChunks(path, body, signal) : request<Attachment>(path, { ...json('POST', body), signal });
+    return result.then((attachment) => { locate([attachment.id], server); return attachment; });
   },
   attachmentMetadata: (id: string, ownerId?: string, signal?: AbortSignal) => located(id, ownerId, request<Attachment>(`${attachmentPath(id, ownerId)}/metadata`, { signal })),
   attachment: (id: string, ownerId?: string) => located(id, ownerId, request<Attachment>(attachmentPath(id, ownerId))),
@@ -502,6 +511,8 @@ export const api = {
   reloadPlugin: (id: string) => request<PluginDescriptor>('/api/integrations/' + encodeURIComponent(id) + '/reload', json('POST', {})),
   setPluginRecovery: (enabled: boolean) => request<PluginsResponse>('/api/integrations/recovery', json('POST', { enabled })),
   plugins: (signal?: AbortSignal) => request<PluginsResponse>('/api/integrations', { signal }),
+  /** The plugin list as another client would read it (plugin management's preview): filtered by that client's capabilities. */
+  pluginsAs: (as: PluginClientName, signal?: AbortSignal) => request<PluginsResponse>('/api/integrations', { signal, headers: { [PLUGIN_CAPABILITIES_HEADER]: pluginCapabilitiesValue(as) } }),
   /** Detects again, then lists. Only the plugins settings page asks for this. */
   refreshPlugins: (signal?: AbortSignal) => request<PluginsResponse>('/api/integrations/refresh', { ...json('POST', {}), signal }),
   /** Where new shares go; `null` leaves it to the first enabled publisher. */
@@ -509,8 +520,13 @@ export const api = {
   updatePlugin: (id: string, update: PluginUpdate) => request<PluginDescriptor>(`/api/integrations/${encodeURIComponent(id)}`, json('PATCH', update)),
   /** The plugin's own page (docs/PLUGIN_ARCHITECTURE.md「插件页」), in `locale`. */
   /** `path` is a subpage the page linked to; absent is the page itself. */
-  pluginPage: (id: string, locale: string, signal?: AbortSignal, path?: string) =>
-    request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?locale=${encodeURIComponent(locale)}&${PAGE_KINDS}${path ? `&${PLUGIN_PAGE_PATH_PARAM}=${encodeURIComponent(path)}` : ''}`, { signal }),
+  /** `as` reads the page the way another client would (plugin management's preview): that client's capabilities, not this one's. */
+  pluginPage: (id: string, locale: string, signal?: AbortSignal, path?: string, as?: PluginClientName) => {
+    const caps = as ? new Set(PLUGIN_CLIENT_CAPABILITIES[as]) : undefined;
+    const kinds = caps ? `${PLUGIN_PAGE_KINDS_PARAM}=${pageCapabilitiesOf(caps).kinds.join(',')}` : PAGE_KINDS;
+    return request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?locale=${encodeURIComponent(locale)}&${kinds}${path ? `&${PLUGIN_PAGE_PATH_PARAM}=${encodeURIComponent(path)}` : ''}`,
+      { signal, ...(as ? { headers: { [PLUGIN_CAPABILITIES_HEADER]: pluginCapabilitiesValue(as) } } : {}) });
+  },
   changePluginPage: (id: string, change: import('@contracts').PluginPageChange) =>
     request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?${PAGE_KINDS}`, json('POST', change)),
   pluginReadme: (id: string, locale: string, signal?: AbortSignal) =>
@@ -588,6 +604,7 @@ export const api = {
   updateChannelAccount: (id: string, input: Partial<ChannelAccountInput>) => request<ChannelAccountInfo>(`/api/channels/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
   deleteChannelAccount: (id: string) => request<{ ok: true }>(`/api/channels/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   channelBindCode: (accountId: string) => request<ChannelBindCode>(`/api/channels/accounts/${encodeURIComponent(accountId)}/bind-code`, { method: 'POST' }),
+  decideChannelBindCandidate: (id: string, decision: ChannelBindCandidateDecision) => request<{ ok: true }>(`/api/channels/bind-candidates/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(decision) }),
   deleteChannelIdentity: (id: string) => request<{ ok: true }>(`/api/channels/identities/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   updateChannelChat: (key: string, patch: ChannelChatInput) => request<ChannelChat>(`/api/channels/chats/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteChannelGrant: (id: string) => request<{ ok: true }>(`/api/channels/grants/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -600,10 +617,10 @@ export const api = {
   /** Forgets the chat and its conversation bindings. */
   deleteChannelChat: (key: string) => request<{ ok: true }>(`/api/channels/chats/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   /** Account quota and per-model load, read live; a session pins the profile and project it runs on. */
-  backendUsage: (backendId: NativeBackendId, scope: { projectId?: string; profileId?: string; sessionId?: string; scope?: 'global'; refresh?: boolean }, signal?: AbortSignal) => {
+  backendUsage: (backendId: NativeBackendId, scope: { projectId?: string; profileId?: string; sessionId?: string; scope?: 'global'; refresh?: boolean; wait?: boolean }, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(scope)) {
-      if (key === 'refresh') { if (value === true) query.set('refresh', '1'); }
+      if (key === 'refresh' || key === 'wait') { if (value === true) query.set(key, '1'); }
       else if (typeof value === 'string' && value) query.set(key, value);
     }
     return request<NativeBackendUsage>(`/api/backends/${encodeURIComponent(backendId)}/usage?${query}`, { signal });
@@ -616,8 +633,8 @@ export const api = {
     return request<NativeSlashCatalog>(`/api/backends/${encodeURIComponent(backendId)}/slash?${query}`, { signal: options.signal });
   },
   /** The MCP servers and skills a launch of this backend profile in the project loads; probes the CLI, so it can take seconds. */
-  loadedExtensions: (backendId: NativeBackendId, profileId: string | undefined, projectId: string, signal?: AbortSignal) => {
-    const query = new URLSearchParams({ projectId });
+  loadedExtensions: (backendId: NativeBackendId, profileId: string | undefined, target: string | { sessionId: string }, signal?: AbortSignal) => {
+    const query = new URLSearchParams(typeof target === 'string' ? { projectId: target } : target);
     if (profileId) query.set('profileId', profileId);
     return request<LoadedExtensions>(`/api/backends/${encodeURIComponent(backendId)}/loaded-extensions?${query}`, { signal });
   },
@@ -707,7 +724,7 @@ export const api = {
   maintainStorage: () => request<StorageReport>('/api/system/storage/maintain', json('POST')),
   scheduleCompaction: (scheduled: boolean) => request<StorageReport>('/api/system/storage/compaction', json('PUT', { scheduled })),
   /** SIGTERM to a process in the service's own tree; the server refuses anything without `canTerminate`. */
-  terminateServiceProcess: (pid: number) => request<{ ok: true }>(`/api/system/processes/${pid}/terminate`, json('POST')),
+  terminateServiceProcess: (pid: number, instance: string) => request<{ ok: true }>(`/api/system/processes/${pid}/terminate`, json('POST', { instance })),
   /** 收藏, newest first. Read conditionally: a list push re-reads it, and an unchanged one costs a 304. */
   marks: (query: MarkListQuery, etag?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();
@@ -730,6 +747,7 @@ export const api = {
   answerInboxQuestion: (id: string, body: { text: string; commandId: string }) => request<{ question: SessionQuestion }>(`/api/inbox/questions/${encodeURIComponent(id)}/answer`, json('POST', body)),
   markInboxNoticeRead: (id: string) => request<{ notice: RiffetNotice }>(`/api/inbox/notices/${encodeURIComponent(id)}/read`, { method: 'POST' }),
   markAllInboxNoticesRead: () => request<{ count: number }>('/api/inbox/notices/read-all', { method: 'POST' }),
+  markSessionInboxNoticesRead: (sessionId: string, includeWaiting = false) => request<{ count: number }>('/api/inbox/notices/read-session', json('POST', { sessionId, ...(includeWaiting ? { includeWaiting: true } : {}) })),
   deleteInboxNotice: (id: string) => request<{ ok: true }>(`/api/inbox/notices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Idempotent on the client-generated `id`. */
   createWorkItem: (body: WorkItemCreate) => request<WorkItem>('/api/work-items', json('POST', body)),
@@ -941,7 +959,7 @@ export function terminalSocketUrl(id: string): string {
   const url = new URL(serverPath(`/api/terminals/${encodeURIComponent(id)}/ws`), window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('features', CLIENT_FEATURES);
-  url.searchParams.set('protocol', String(TERMINAL_BINARY_PROTOCOL));
+  url.searchParams.set('protocol', String(TERMINAL_NO_REPLIES_PROTOCOL));
   return url.toString();
 }
 

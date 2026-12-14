@@ -1,18 +1,19 @@
+import { createHash } from 'node:crypto';
 import { basename, dirname } from 'node:path';
+import type { NativeModelFallback } from '../../../../../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { samePromptText } from '../../../../../packages/contracts/src/prompt-match.js';
 import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
 import { MEDIA_MAX_BYTES } from '../../timeline/media.js';
 import { INLINE_IMAGE_LIMIT } from '../shared/tool-images.js';
-import { type ClaudeSignal, type ClaudeTurnOrigin } from './session-state.js';
-import { compactedOutput, localCommandOutput, shellInputOf, shellOutputOf, taskNotification } from './activity.js';
+import { compactedOutput, localCommandOutput, shellInputOf, shellOutputOf } from './activity.js';
 
 export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export const FINAL_STOP_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal']);
 
 /** Every other type is Claude's own bookkeeping and maps to no journal event. */
-export const MAPPED_TYPES = new Set(['user', 'assistant', 'system', 'attachment', 'queue-operation']);
+export const MAPPED_TYPES = new Set(['user', 'assistant', 'system', 'attachment', 'queue-operation', 'ai-title', 'custom-title', 'api-request']);
 
 export function leadingRowType(prefix: string): string | undefined {
   return /^\s*\{\s*"type"\s*:\s*"([^"\\]+)"/.exec(prefix)?.[1];
@@ -82,6 +83,26 @@ export const STOP_HOOK_FEEDBACK = 'Stop hook feedback:';
  * check runs server-side, and a gateway that does not pass it through leaves each checked action to the user.
  */
 export const AUTO_MODE_UNCHECKED = "Auto mode can't check actions in this session";
+
+/** Parses a `system/model_refusal_fallback` row into the contract's structured fallback state. */
+export function claudeModelFallback(row: ClaudeRow): NativeModelFallback | undefined {
+  if (row.type !== 'system' || row.subtype !== 'model_refusal_fallback') return undefined;
+  const model = string(row.fallbackModel)?.trim();
+  if (!model) return undefined;
+  const originalModel = string(row.originalModel)?.trim() || undefined;
+  const trigger = string(row.trigger)?.trim() || undefined;
+  const scope = string(row.scope)?.trim() || undefined;
+  const parts = [string(row.content)?.trim(), string(row.apiRefusalExplanation)?.trim()]
+    .filter((part): part is string => Boolean(part));
+  const reason = parts.length ? clip(parts.join('\n\n'), 2048) : undefined;
+  return {
+    model,
+    ...(originalModel ? { originalModel } : {}),
+    ...(trigger ? { trigger } : {}),
+    ...(scope ? { scope } : {}),
+    ...(reason ? { reason } : {}),
+  };
+}
 
 /** How a failed turn ends when the CLI gives no words of its own. */
 export const CLAUDE_TURN_FAILED = 'Claude Code could not finish the response.';
@@ -224,10 +245,19 @@ export function claudeRowOwesStep(row: ClaudeRow): boolean | undefined {
   return !text.trimStart().startsWith(INTERRUPTED_MARKER);
 }
 
+type ClaudeTurnOrigin = 'human' | 'task-notification' | 'peer' | 'other';
+
+type ClaudeRowSignal =
+  | { type: 'prompt'; source: 'transcript'; promptId?: string; origin: ClaudeTurnOrigin; compact?: boolean; slash?: boolean; uuid?: string }
+  | { type: 'turn_end'; source: 'transcript'; reason: 'stop' | 'stop_failure' | 'duration' | 'interrupted'; promptId?: string; error?: string }
+  | { type: 'compact_boundary' | 'command_output' | 'stop_blocked' | 'auto_mode_unchecked' };
+
+export function isNotificationText(text: string): boolean {
+  return /^\s*<task-notification\b/i.test(text) || /^Background agent ".*" (?:was|has been) /.test(text.trim());
+}
+
 /**
- * What one main-thread transcript row says about the conversation's state, in the vocabulary of
- * `session-state.ts`. Only rows that open or close something produce a signal; the order they appear in
- * the file is the order they are applied.
+ * Turn boundaries and metadata from one main-thread transcript row, applied by LaneRead in file order.
  *
  * A prompt is a `user` row that carries an `origin` (human, task-notification, peer) — or the bare
  * `/compact` the CLI writes for the command itself. A peer can open a turn while its message stays
@@ -235,10 +265,9 @@ export function claudeRowOwesStep(row: ClaudeRow): boolean | undefined {
  * command's output are the same turn's furniture, not prompts. Transcript-only task reports
  * still settle background work, but open no turn. A turn is closed by the summary of its Stop hooks, by
  * `turn_duration` or by the interruption marker (which names the prompt it interrupted) — unless a Stop hook
- * blocked first, which sends the model on (`stop_blocked`); `compact_boundary` closes a
- * compaction, and `agents_killed` ends every background agent at once.
+ * blocked first, which sends the model on (`stop_blocked`); `compact_boundary` closes a compaction.
  */
-export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, activePromptId?: string): ClaudeSignal[] {
+export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, activePromptId?: string): ClaudeRowSignal[] {
   if (row.isSidechain === true || row.agentId !== undefined) return [];
   // System end records carry their parent row rather than a prompt id. A delayed duration can
   // follow the next prompt in file order while still pointing to the previous Stop summary.
@@ -253,15 +282,6 @@ export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, 
     parents.set(row.uuid, owner);
     while (parents.size > 256) parents.delete(parents.keys().next().value!);
   }
-  if (row.type === 'queue-operation') {
-    const operation = string(row.operation);
-    const text = string(row.content);
-    const reason = string(row.reason);
-    if (operation === 'enqueue' || operation === 'dequeue' || operation === 'remove') {
-      return [{ type: 'queue', operation, ...(text ? { text } : {}), ...(reason ? { reason } : {}) }];
-    }
-    return operation === 'popAll' ? [{ type: 'queue', operation: 'clear' }] : [];
-  }
   if (row.type === 'system') {
     if (row.subtype === 'turn_duration') return [{ type: 'turn_end', source: 'transcript', reason: 'duration', ...(owner ? { promptId: owner } : {}) }];
     // Written once every Stop hook has returned, which is when the CLI is done; `turn_duration` can be held back
@@ -270,7 +290,6 @@ export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, 
       return Array.isArray(row.hookAdditionalContext) && row.hookAdditionalContext.length ? [] : [{ type: 'turn_end', source: 'transcript', reason: 'stop', ...(owner ? { promptId: owner } : {}) }];
     }
     if (row.subtype === 'compact_boundary') return [{ type: 'compact_boundary' }];
-    if (row.subtype === 'agents_killed') return [{ type: 'agents_killed' }];
     if (row.subtype === 'informational' && string(row.content)?.startsWith(AUTO_MODE_UNCHECKED)) return [{ type: 'auto_mode_unchecked' }];
     return [];
   }
@@ -299,16 +318,14 @@ export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, 
   }
   if (row.isMeta !== true && shellOutputOf(text) !== undefined) return row.turnOrigin === undefined ? [{ type: 'command_output' }] : [];
   const kind = string(record(row.origin)?.kind);
-  const notice = kind === 'task-notification' ? taskNotification(content) : undefined;
-  const signals: ClaudeSignal[] = notice?.toolUseId && notice.status !== 'running' ? [{ type: 'background_done', toolUseId: notice.toolUseId }] : [];
-  if (row.isMeta === true || row.isCompactSummary === true || isTranscriptOnly(row)) return signals;
+  if (row.isMeta === true || row.isCompactSummary === true || isTranscriptOnly(row)) return [];
   const compact = /^\/compact(?:\s|$)/.test(text);
-  if (kind === undefined && !compact) return signals;
+  if (kind === undefined && !compact) return [];
   const origin: ClaudeTurnOrigin = kind === 'human' ? 'human' : kind === 'task-notification' ? 'task-notification' : kind === 'peer' ? 'peer' : compact ? 'human' : 'other';
   return [{
     type: 'prompt', source: 'transcript', origin, ...(promptId ? { promptId } : {}), ...(compact ? { compact } : {}),
     ...(text.startsWith('/') ? { slash: true } : {}), ...(string(row.uuid) ? { uuid: string(row.uuid)! } : {}),
-  }, ...signals];
+  }];
 }
 
 export function rowText(content: unknown): string {
@@ -353,6 +370,106 @@ export function stripPastedSpans(text: string, replacement: string): string {
  */
 export function claudePromptKey(text: string): string {
   return stripPastedContent(text).replace(/\r\n/g, '\n').trim().replace(/\s+/g, ' ');
+}
+
+const QUEUE_RECEIPTS = 64;
+type QueueKind = 'notification' | 'message';
+export interface QueueReceipt { nativeId: string; runId: string; commandId: string }
+interface QueuedInput {
+  key?: string;
+  kind?: QueueKind;
+  receipt?: QueueReceipt;
+  offset?: number;
+  at?: number;
+  /** Receipt scans may compare mangled text in memory. The Journal cursor only keeps hashes. */
+  scanText?: string;
+  dequeued?: 1;
+  consumed?: 1;
+  pending?: 1;
+}
+
+const hashQueueText = (text: string) => createHash('sha256').update(text).digest('hex');
+const queueKey = (text: string) => hashQueueText(claudePromptKey(text));
+const queueKind = (text: string): QueueKind => isNotificationText(text) ? 'notification' : 'message';
+
+/** The same queue is replayed from a Journal cursor or from the start of a receipt scan. */
+export class ClaudeInputQueue {
+  constructor(readonly entries: QueuedInput[] = []) { this.trim(); }
+
+  private matches(kind: QueueKind, keys: readonly string[], eligible: (input: QueuedInput, index: number) => boolean) {
+    let fallback = -1;
+    for (const [index, input] of this.entries.entries()) {
+      if (input.pending || input.consumed || !eligible(input, index)) continue;
+      // Older cursors stored only hashes. A receipt identifies a human input. For other legacy
+      // entries only an exact key identifies the class, so they cannot take a mismatched prompt.
+      const knownKind = input.kind ?? (input.receipt ? 'message' : undefined);
+      if (knownKind !== undefined && knownKind !== kind) continue;
+      if (input.key !== undefined && keys.includes(input.key)) return { index, matched: true };
+      if (fallback < 0 && knownKind === kind) fallback = index;
+    }
+    return { index: fallback, matched: false };
+  }
+
+  operation(operation: unknown, text: string | undefined,
+    observe?: (receipt?: QueueReceipt) => Pick<QueuedInput, 'receipt' | 'offset' | 'at'> | void): void {
+    const kind = text === undefined ? undefined : queueKind(text);
+    const key = text === undefined ? undefined : queueKey(text);
+    const identity = { ...(kind ? { kind } : {}), ...(key ? { key } : {}) };
+    if (operation === 'enqueue') {
+      const evidence = observe?.();
+      this.entries.push({ ...identity, ...evidence, ...(evidence?.offset !== undefined && text !== undefined ? { scanText: text } : {}) });
+    } else if (operation === 'popAll') {
+      for (let index = this.entries.length - 1; index >= 0; index -= 1) this.consume(index);
+    } else if (operation === 'dequeue' || operation === 'remove') {
+      const { index, matched } = kind && key && text !== undefined
+        ? this.matches(kind, [key, hashQueueText(text)], input => !input.dequeued) : { index: -1, matched: false };
+      // A remove with different text is insufficient evidence to settle a persisted Run.
+      observe?.(matched ? this.entries[index]?.receipt : undefined);
+      if (operation === 'remove') {
+        if (index >= 0) this.consume(index);
+      } else if (index >= 0) {
+        this.entries[index]!.dequeued = 1;
+      } else {
+        // A contentless dequeue leaves its category unknown until the prompt arrives. Its
+        // position excludes later enqueues. A scan can also start after a named dequeue's enqueue.
+        this.entries.push(kind ? { ...identity, dequeued: 1 } : { pending: 1 });
+      }
+    }
+    this.trim();
+  }
+
+  take(row: ClaudeRow, text?: string): { input?: QueuedInput; matched: boolean } | undefined {
+    const pending = this.entries.findIndex(input => input.pending);
+    if (pending < 0 && !this.entries.some(input => input.dequeued && !input.consumed)) return undefined;
+    const raw = rowText(row.message?.content);
+    const kind = record(row.origin)?.kind === 'task-notification' ? 'notification' : queueKind(raw);
+    const keys = [raw, ...(text === undefined || text === raw ? [] : [text])].flatMap(value => [queueKey(value), hashQueueText(value)]);
+    const { index, matched } = this.matches(kind, keys, (input, at) => Boolean(input.dequeued) || at < pending);
+    const input = this.entries[index];
+    if (pending >= 0 && !input?.dequeued) this.entries.splice(pending, 1);
+    if (input) this.consume(index);
+    this.trim();
+    if (!input && pending < 0) return undefined;
+    return { input, matched: matched || (input?.scanText !== undefined && text !== undefined && claudeSamePrompt(text, input.scanText)) };
+  }
+
+  private consume(index: number): void {
+    const input = this.entries[index]!;
+    if (input.receipt) input.consumed = 1;
+    else this.entries.splice(index, 1);
+  }
+
+  private trim(): void {
+    const counts = new Map<QueueKind | 'consumed' | undefined, number>();
+    for (let index = this.entries.length - 1; index >= 0; index -= 1) {
+      const input = this.entries[index]!;
+      if (input.receipt && !input.consumed) continue;
+      const group = input.consumed ? 'consumed' : input.kind;
+      const count = (counts.get(group) ?? 0) + 1;
+      if (count > QUEUE_RECEIPTS) this.entries.splice(index, 1);
+      else counts.set(group, count);
+    }
+  }
 }
 
 /**

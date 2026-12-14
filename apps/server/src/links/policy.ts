@@ -56,6 +56,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/search/messages', methods: READ, policy: 'serve-local' },
 
   // Work objects (class A): conversations, terminals, projects and what hangs off them.
+  { path: '/api/diagram', methods: READ, policy: 'serve' },
   { path: '/api/sessions/:id/device-actions', policy: 'deny' },
   { path: '/api/sessions', prefix: true, policy: 'serve' },
   { path: '/api/v3/sessions', prefix: true, policy: 'serve' },
@@ -74,6 +75,10 @@ const RULES: readonly Rule[] = [
   { path: '/api/browse', policy: 'serve' },
   { path: '/api/remote/exec', methods: ['POST'], policy: 'serve' },
   { path: '/api/remote/shell', methods: READ, policy: 'serve' },
+  { path: '/api/remote/info', methods: READ, policy: 'serve' },
+  { path: '/api/remote/jobs', prefix: true, policy: 'serve' },
+  { path: '/api/remote/files', policy: 'serve' },
+  { path: '/api/remote/sync', prefix: true, policy: 'serve' },
   { path: '/api/native/prewarm', prefix: true, policy: 'serve' },
   { path: '/api/file-sites', prefix: true, policy: 'serve' },
 
@@ -113,6 +118,9 @@ const RULES: readonly Rule[] = [
   { path: '/api/assistant', prefix: true, policy: 'deny' },
   { path: '/api/team', prefix: true, policy: 'deny' },
   { path: '/api/channels', prefix: true, policy: 'deny' },
+  // An approval is the peer's work object: listed and decided through the link, and the plugin there checks the decision again.
+  { path: '/api/plugin-approvals', methods: READ, policy: 'serve' },
+  { path: '/api/plugin-approvals/:pluginId/:id/decide', methods: ['POST'], policy: 'serve' },
   { path: '/api/plugin-approvals', prefix: true, policy: 'deny' },
   { path: '/api/inbox', prefix: true, policy: 'deny' },
   { path: '/api/dictation', prefix: true, policy: 'deny' },

@@ -1,13 +1,16 @@
 import { memo, useContext, useEffect, useState } from 'react';
+import { FILE_BUDGET } from '@contracts';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconDownload, IconImage, IconPaperclip } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
 import { ContentPreview } from '@/components/ContentPreview';
+import { PdfPreview } from '@/components/PdfPreview';
 import { startDownload } from '@/lib/files';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
-import { mayPreviewFile, usePreviewTheme } from '@/lib/content-preview';
+import { isPdfFile, mayPreviewFile, usePreviewTheme } from '@/lib/content-preview';
+import { useServerDiagrams } from '@/lib/diagram-catalog';
 import { api, attachmentPath, imageDisplayUrl, imageOriginalUrl } from '@/lib/api';
 import { MessageCommandsContext } from './messageCommands';
 import { boundedCache } from '@/lib/bounded-cache';
@@ -49,7 +52,7 @@ function declaredSize(value: { width?: unknown; height?: unknown }): { width: nu
 const metadataCache = boundedCache<string, UserAttachment>({ limit: 500 });
 registerBounded('attachment-metadata', metadataCache, 500);
 
-const attachmentChip = 'inline-flex min-h-6 min-w-0 max-w-[min(14rem,100%)] items-center gap-1 rounded-sm bg-muted px-2 text-xs text-fg-2 no-hover:min-h-11';
+const attachmentChip = 'inline-flex min-h-6 min-w-0 max-w-[min(14rem,100%)] items-center gap-1 rounded-small bg-muted px-2 text-xs text-fg-2 no-hover:min-h-11';
 
 export interface ImageBox { width: number; height: number; objectPosition: string; }
 
@@ -95,7 +98,8 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
   const printing = useContext(PrintRenderingContext);
   // The conversation the attachment was sent in, which finds the server it is on (docs/guide/multi-server.md §3.2).
   const ownerId = useContext(MessageCommandsContext)?.sessionId;
-  const previewTheme = usePreviewTheme();
+  const { diagrams } = useServerDiagrams(ownerId);
+  const previewTheme = usePreviewTheme(diagrams?.revision);
   const resources = useTranscriptResources();
   const imageSource = useImageSource();
   const frozen = attachment.id ? resources?.resources[attachment.id] : undefined;
@@ -165,7 +169,7 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
             type="button"
             aria-label={t`图片无法加载，重试：${metadata.name}`}
             onClick={() => setRetry(value => value + 1)}
-            className="grid shrink-0 place-items-center rounded-xl bg-muted text-fg-4 transition-colors hover:text-fg-3"
+            className="grid shrink-0 place-items-center rounded-card bg-muted text-fg-4 transition-colors hover:text-fg-3"
             style={{ width: box.width, height: box.height }}
           >
             <IconImage className="size-5" />
@@ -183,7 +187,7 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
             type="button"
             aria-label={t`预览图片：${name}`}
             title={name}
-            className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-xl bg-muted transition-opacity hover:opacity-90', easing && 'transition-[width,height,opacity] duration-[var(--duration-base)] ease-out-soft')}
+            className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-card bg-muted transition-opacity hover:opacity-90', easing && 'transition-[width,height,opacity] duration-[var(--duration-base)] ease-out-soft')}
             style={{ width: box.width, height: box.height }}
           >
             <img
@@ -215,7 +219,9 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
 
   const content = <><IconPaperclip className="size-3 shrink-0" /><span className="truncate">{name}</span>{metadata.size !== undefined && <span className="shrink-0 text-fg-4">{formatBytes(metadata.size)}</span>}</>;
   const previewUrl = metadata.id && resources ? frozen?.previewUrl : source ? `${source}${source.includes('?') ? '&' : '?'}render=preview&${previewTheme}` : undefined;
-  if (source && previewUrl && metadata.mimeType && mayPreviewFile(name, metadata.mimeType)) {
+  const pdf = isPdfFile(name, metadata.mimeType);
+  const canPreview = metadata.size === undefined || metadata.size <= FILE_BUDGET.inlineAttachmentBytes;
+  if (source && canPreview && (pdf || (previewUrl && mayPreviewFile(name, metadata.mimeType, diagrams)))) {
     return (
       <Dialog>
         <Tip label={name}><DialogTrigger asChild>
@@ -230,7 +236,9 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
               </Button>
             </Tip>
           </DialogHeader>
-          <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />
+          {pdf
+            ? <PdfPreview key={source} title={name} url={source} size={metadata.size} onDownload={() => startDownload(source)} />
+            : previewUrl && <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />}
         </DialogContent>
       </Dialog>
     );

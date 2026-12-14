@@ -19,6 +19,10 @@ final class PluginsStore {
     private(set) var items: [PluginDescriptor] = []
     /// Changes with `items`; what is derived from the list (a project's types) is keyed on it.
     private(set) var revision = 0
+    /// Plugin Agents' declared icons as paths (`/api/agent-icons/:id?format=paths`), only for Agents `items`
+    /// declares one for; dropped whenever the list or the server changes.
+    private(set) var agentIcons: [String: IconPaths] = [:]
+    @ObservationIgnored private var requestedIcons: Set<String> = []
 
     @ObservationIgnored private var api: RiffetApi?
     @ObservationIgnored private var attachedServer: String?
@@ -32,6 +36,7 @@ final class PluginsStore {
         if attachedServer != serverKey, !items.isEmpty {
             items = []
             revision += 1
+            dropAgentIcons()
         }
         attachedServer = serverKey
         self.api = api
@@ -44,6 +49,24 @@ final class PluginsStore {
         generation += 1
         api = nil
         attachedServer = nil
+        dropAgentIcons()
+    }
+
+    /// Reads a plugin Agent's icon once; a failed read is tried again after the list changes.
+    func loadAgentIcon(_ id: String) async {
+        guard let api, declaresIcon(id), requestedIcons.insert(id).inserted else { return }
+        let generation = self.generation
+        guard let icon = try? await api.agentIconPaths(agentId: id), generation == self.generation, declaresIcon(id) else { return }
+        agentIcons[id] = icon
+    }
+
+    private func declaresIcon(_ id: String) -> Bool {
+        items.contains { $0.declared?.agentBackends?.contains { $0.id == id && $0.icon?.svg != nil } == true }
+    }
+
+    private func dropAgentIcons() {
+        if !agentIcons.isEmpty { agentIcons = [:] }
+        requestedIcons = []
     }
 
     /// Reads the cached list (not a fresh detection) and the appearance catalog again.
@@ -82,5 +105,6 @@ final class PluginsStore {
         guard loaded != items else { return }
         items = loaded
         revision += 1
+        dropAgentIcons()
     }
 }

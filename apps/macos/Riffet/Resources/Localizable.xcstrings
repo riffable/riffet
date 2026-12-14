@@ -1,6 +1,116 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "选择目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Folder"
+          }
+        }
+      }
+    },
+    "新标签页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Tab"
+          }
+        }
+      }
+    },
+    "停靠在右侧": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock on the Right"
+          }
+        }
+      }
+    },
+    "停靠在下方": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock at the Bottom"
+          }
+        }
+      }
+    },
+    "运行中的终端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running Terminals"
+          }
+        }
+      }
+    },
+    "结束终端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Terminal"
+          }
+        }
+      }
+    },
+    "面板位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel Position"
+          }
+        }
+      }
+    },
+    "面板高度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel Height"
+          }
+        }
+      }
+    },
+    "终端在对话页中显示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shown in the conversation"
+          }
+        }
+      }
+    },
+    "最近": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent"
+          }
+        }
+      }
+    },
+    "排查": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Troubleshoot"
+          }
+        }
+      }
+    },
     "输入框": {
       "localizations": {
         "en": {
@@ -141,22 +251,12 @@
         }
       }
     },
-    "观测中": {
+    "暂缓": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Watching"
-          }
-        }
-      }
-    },
-    "无需关注": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No longer needed"
+            "value": "On hold"
           }
         }
       }
@@ -331,16 +431,6 @@
         }
       }
     },
-    "用个人助理的模型，按用量计费": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uses the assistant's model, billed by usage"
-          }
-        }
-      }
-    },
     "移除插件源？": {
       "localizations": {
         "en": {
@@ -361,43 +451,13 @@
         }
       }
     },
-    "助理 后台 跟进 记忆 委托 模型 任务 assistant background delegation": {
+    "团队 助理 能力包 委托 team assistant capability pack delegation": {
       "comment": "Search terms, space-separated",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "assistant background delegation memory follow-up model task"
-          }
-        }
-      }
-    },
-    "后台运行与任务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background runs and tasks"
-          }
-        }
-      }
-    },
-    "改代码的先问我": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask before code changes"
-          }
-        }
-      }
-    },
-    "开始任务前": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Before starting a task"
+            "value": "team assistant capability pack delegation"
           }
         }
       }
@@ -412,82 +472,12 @@
         }
       }
     },
-    "已开始 %lld 次，%lld 次在等": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld started, %2$lld waiting"
-          }
-        }
-      }
-    },
-    "已开始 %lld 次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld started"
-          }
-        }
-      }
-    },
-    "%lld 次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld runs"
-          }
-        }
-      }
-    },
-    "24 小时内最多": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Per 24 hours, at most"
-          }
-        }
-      }
-    },
     "委托": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Delegations"
-          }
-        }
-      }
-    },
-    "每晚，以及主对话压缩前": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nightly, and before the main conversation is compacted"
-          }
-        }
-      }
-    },
-    "任务的会话停下、你不在时，核对交付或推动它": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When a task's conversation stops while you're away, checks the delivery or moves it on"
-          }
-        }
-      }
-    },
-    "后台运行": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background runs"
           }
         }
       }
@@ -568,16 +558,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pinned"
-          }
-        }
-      }
-    },
-    "记忆整理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Memory consolidation"
           }
         }
       }
@@ -692,32 +672,12 @@
         }
       }
     },
-    "都先问我": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Always ask"
-          }
-        }
-      }
-    },
     "近 %lld 天 %lld 次 · %@ tokens": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "%2$lld runs in %1$lld days · %3$@ tokens"
-          }
-        }
-      }
-    },
-    "跟进任务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Follow up on tasks"
           }
         }
       }
@@ -1985,12 +1945,12 @@
         }
       }
     },
-    "下次启动时生效": {
+    "Agent 空闲时重启后生效": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Applies at next launch"
+            "value": "Applies when the agent restarts after it goes idle"
           }
         }
       }
@@ -2732,16 +2692,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skills & Tools"
-          }
-        }
-      }
-    },
-    "把事件订阅改为长连接": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch event subscription to long connection"
           }
         }
       }
@@ -5976,6 +5926,28 @@
         }
       }
     },
+    "有 %lld 项未能读取": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item couldn't be read"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items couldn't be read"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "…（已截断）": {
       "localizations": {
         "en": {
@@ -6022,6 +5994,16 @@
           "stringUnit": {
             "state": "translated",
             "value": ", "
+          }
+        }
+      }
+    },
+    "「%@」超过 1 GiB，这一批没有添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” exceeds 1 GiB and wasn't added in this batch"
           }
         }
       }
@@ -6392,16 +6374,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Discard this attempt?"
-          }
-        }
-      }
-    },
-    "中性纸底与墨水蓝。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Neutral paper and ink blue."
           }
         }
       }
@@ -7087,16 +7059,6 @@
         }
       }
     },
-    "低饱和绿色系，暖而沉稳。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Muted greens, warm and calm."
-          }
-        }
-      }
-    },
     "作为一条消息发给当前会话": {
       "localizations": {
         "en": {
@@ -7563,16 +7525,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Float"
-          }
-        }
-      }
-    },
-    "停靠到侧边": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock to Side"
           }
         }
       }
@@ -8871,12 +8823,22 @@
         }
       }
     },
-    "变更与文件 (⌥⌘I)": {
+    "打开侧板 (⌥⌘I)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Changes and Files (⌥⌘I)"
+            "value": "Open Side Panel (⌥⌘I)"
+          }
+        }
+      }
+    },
+    "收起侧板 (⌥⌘I)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Side Panel (⌥⌘I)"
           }
         }
       }
@@ -9373,6 +9335,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Revert code to before this turn?"
+          }
+        }
+      }
+    },
+    "能力包与委托": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capability packs and delegations"
           }
         }
       }
@@ -10194,16 +10166,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Failed calls"
-          }
-        }
-      }
-    },
-    "奶油纸底与墨绿黑，为长时间阅读设计。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cream paper and green-black ink, made for long reading."
           }
         }
       }
@@ -13466,26 +13428,6 @@
         }
       }
     },
-    "收起终端面板": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse terminal panel"
-          }
-        }
-      }
-    },
-    "收起终端面板（进程继续运行）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse terminal panel (process keeps running)"
-          }
-        }
-      }
-    },
     "收起这一会话的轮次": {
       "localizations": {
         "en": {
@@ -14112,6 +14054,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can't disable “Open at login”: %@"
+          }
+        }
+      }
+    },
+    "无法关闭 Shell": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't close Shell"
           }
         }
       }
@@ -14916,16 +14868,6 @@
         }
       }
     },
-    "暖紫玫瑰调，低饱和的纸感配色。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Warm purple and rose, muted like paper."
-          }
-        }
-      }
-    },
     "暖象牙底与黏土橙。": {
       "localizations": {
         "en": {
@@ -15695,16 +15637,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Build server"
-          }
-        }
-      }
-    },
-    "柔和的低对比紫调，适合暗光环境。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Soft, low-contrast purples for dim light."
           }
         }
       }
@@ -16706,16 +16638,6 @@
         }
       }
     },
-    "没有终端": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No terminal"
-          }
-        }
-      }
-    },
     "没有读到进程信息。": {
       "localizations": {
         "en": {
@@ -17442,6 +17364,16 @@
         }
       }
     },
+    "白底 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "White · %@"
+          }
+        }
+      }
+    },
     "白色": {
       "localizations": {
         "en": {
@@ -17538,6 +17470,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Graphite"
+          }
+        }
+      }
+    },
+    "确认事件订阅使用长连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm event subscription uses long connection"
           }
         }
       }
@@ -17738,6 +17680,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Turn running"
+          }
+        }
+      }
+    },
+    "等待上传": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to upload"
           }
         }
       }
@@ -18088,6 +18040,26 @@
         }
       }
     },
+    "已处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processed"
+          }
+        }
+      }
+    },
+    "已停止": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped"
+          }
+        }
+      }
+    },
     "处理中": {
       "localizations": {
         "en": {
@@ -18221,16 +18193,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Terminal colors (16 colors)"
-          }
-        }
-      }
-    },
-    "终端高度": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminal height"
           }
         }
       }
@@ -21060,16 +21022,6 @@
         }
       }
     },
-    "青瓷纸底与深青。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Celadon paper and deep teal."
-          }
-        }
-      }
-    },
     "青色": {
       "localizations": {
         "en": {
@@ -21316,6 +21268,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sans"
+          }
+        }
+      }
+    },
+    "黑底 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black · %@"
+          }
+        }
+      }
+    },
+    "黑色": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black"
           }
         }
       }
@@ -24645,6 +24617,16 @@
         }
       }
     },
+    "对话规则": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation rules"
+          }
+        }
+      }
+    },
     "标题规则": {
       "localizations": {
         "en": {
@@ -25319,6 +25301,196 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add project…"
+          }
+        }
+      }
+    },
+    "二进制文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Binary file"
+          }
+        }
+      }
+    },
+    "改动过大，未保留内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too large; content not kept"
+          }
+        }
+      }
+    },
+    "尝试完成进度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attempts completed"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "已展开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expanded"
+          }
+        }
+      }
+    },
+    "已收起": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
+          }
+        }
+      }
+    },
+    "日历": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar"
+          }
+        }
+      }
+    },
+    "Branch name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Branch name"
+          }
+        }
+      }
+    },
+    "隐藏侧栏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Sidebar"
+          }
+        }
+      }
+    },
+    "显示侧栏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Sidebar"
+          }
+        }
+      }
+    },
+    "收起侧板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Side Panel"
+          }
+        }
+      }
+    },
+    "打开侧板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Side Panel"
+          }
+        }
+      }
+    },
+    "退出侧板全屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit Side Panel Full Screen"
+          }
+        }
+      }
+    },
+    "侧板全屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side Panel Full Screen"
+          }
+        }
+      }
+    },
+    "显示变更": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Changes"
+          }
+        }
+      }
+    },
+    "显示文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Files"
+          }
+        }
+      }
+    },
+    "收起终端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Terminal"
+          }
+        }
+      }
+    },
+    "切换到对话视图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Conversation View"
+          }
+        }
+      }
+    },
+    "切换到终端视图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Terminal View"
           }
         }
       }

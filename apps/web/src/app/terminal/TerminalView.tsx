@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconCornerDownLeft, IconDownload, IconEllipsis, IconHand, IconOctagonX, IconRefreshCw, IconSearch, IconUnlock, IconX } from '@/components/icons';
+import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconCornerDownLeft, IconDownload, IconEllipsis, IconHand, IconLock, IconOctagonX, IconRefreshCw, IconSearch, IconUnlock, IconX } from '@/components/icons';
 import { Terminal, type IDisposable, type IMarker } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -14,6 +14,7 @@ import { TERMINAL_ACK_CHARS, TERMINAL_BUDGET, TERMINAL_KEPT_ROWS, type TerminalI
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot, StatusPill } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Progress } from '@/components/ui/progress';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, terminalSocketUrl } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
@@ -88,6 +89,16 @@ function disposeWebgl(addon: WebglAddon): void {
   try { addon.dispose(); } catch { /* xterm may already have disposed a lost renderer */ }
 }
 
+/**
+ * xterm.js emits DECSET ?1004 focus-in (`ESC[I`) and focus-out (`ESC[O`) reports through `onData`
+ * without `onUserInput`. Under protocol 5 the host answers terminal queries itself, so non-user
+ * `onData` drops parser replies (DA, DSR/CPR, DECRQM, OSC colour replies, etc.) and forwards only
+ * these focus reports while this client holds control.
+ */
+export function isTerminalFocusReport(data: string): boolean {
+  return data === '\x1b[I' || data === '\x1b[O';
+}
+
 /** The colours this page last asked each conversation's pane for. */
 const requestedAppearances = boundedCache<string, { key: string } | null>({ limit: REQUESTED_APPEARANCE_LIMIT });
 
@@ -151,7 +162,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const fitRef = useRef<FitAddon | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
-  /** True once the current socket receives a protocol 4 binary frame; older linked servers stay on JSON. */
+  /** True once the current socket receives a protocol 4+ binary frame; older linked servers stay on JSON. */
   const binaryProtocolRef = useRef(false);
   const pendingWriteCharsRef = useRef(0);
   const clientId = useMemo(createClientId, [terminal.id]);
@@ -217,7 +228,18 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     for (const marker of promptMarkersRef.current) marker.dispose();
     promptMarkersRef.current = [];
   }, []);
-  const [lastExitCode, setLastExitCode] = useState<number | null>(null);
+  const [lastExitCode, setLastExitCode] = useState<number | null>(() => terminal.lastExitCode ?? null);
+  const prevTerminalIdRef = useRef(terminal.id);
+  useEffect(() => {
+    if (prevTerminalIdRef.current !== terminal.id) {
+      prevTerminalIdRef.current = terminal.id;
+      setLastExitCode(terminal.lastExitCode ?? null);
+      return;
+    }
+    if (terminal.lastExitCode !== undefined) {
+      setLastExitCode(terminal.lastExitCode);
+    }
+  }, [terminal.id, terminal.lastExitCode]);
   const terminalMetaRef = useRef({ projectId: terminal.projectId, cwd: terminal.cwd });
   terminalMetaRef.current = { projectId: terminal.projectId, cwd: terminal.cwd };
   const epochRef = useRef(terminal.epoch);
@@ -325,7 +347,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const pasteAttachmentsRef = useRef<(files: File[], text: string) => Promise<void>>(async () => undefined);
   pasteAttachmentsRef.current = async (files, text) => {
     if (intakeRef.current) { onErrorRef.current(t`附件正在上传`); return; }
-    const plan = planIntake(files, 0, new Set());
+    const plan = planIntake(files, 0, new Set(), true);
     if (plan.kind === 'rejected') { onErrorRef.current(plan.reason); return; }
     if (plan.kind === 'empty') return;
     const generation = viewGenerationRef.current;
@@ -594,9 +616,10 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     });
     const syncBottom = () => setAtBottom(term.buffer.active.viewportY >= term.buffer.active.baseY);
     const scrollSubscription = term.onScroll(syncBottom);
-    // xterm 6's public onData merges parser replies with user input. Its pinned CoreService
-    // emits onUserInput synchronously immediately before user onData, including delayed IME
-    // commits. Keep this adapter narrow: DOM event timing cannot classify composition reliably.
+    // xterm 6's public onData merges parser replies and ?1004 focus reports with user input. Its
+    // pinned CoreService emits onUserInput synchronously immediately before user onData, including
+    // delayed IME commits. Under protocol 5 the host answers terminal queries itself, so non-user
+    // data forwards only focus reports while this client holds control.
     const inputSource = (term as unknown as { _core: { coreService: { onUserInput: (listener: () => void) => IDisposable } } })._core.coreService;
     let userInput = false;
     const sourceSubscription = inputSource.onUserInput(() => { userInput = true; });
@@ -604,7 +627,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       const fromUser = userInput;
       userInput = false;
       if (fromUser) sendInputRef.current(data);
-      else if (controlRef.current) send({ type: 'input', clientId, epoch: epochRef.current, data });
+      else if (controlRef.current && isTerminalFocusReport(data)) send({ type: 'input', clientId, epoch: epochRef.current, data });
     });
     const onPaste = (event: ClipboardEvent) => {
       const files = clipboardFiles(event.clipboardData);
@@ -674,6 +697,24 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   useEffect(() => {
     fitCallbackRef.current();
   }, [terminalPaddingHorizontal, terminalPaddingVertical]);
+
+  useEffect(() => {
+    const textarea = termRef.current?.textarea;
+    if (!textarea) return;
+    if (terminal.passwordInput) {
+      textarea.setAttribute('autocomplete', 'new-password');
+      textarea.setAttribute('autocorrect', 'off');
+      textarea.setAttribute('autocapitalize', 'off');
+      textarea.setAttribute('spellcheck', 'false');
+      textarea.setAttribute('data-form-type', 'other');
+    } else {
+      textarea.setAttribute('autocomplete', 'off');
+      textarea.setAttribute('autocorrect', 'off');
+      textarea.setAttribute('autocapitalize', 'off');
+      textarea.setAttribute('spellcheck', 'false');
+      textarea.removeAttribute('data-form-type');
+    }
+  }, [terminal.passwordInput, clientId, send, stores]);
 
   /**
    * Attach WebGL only while this terminal and the document are visible, and dispose it when hidden
@@ -1056,10 +1097,10 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       lastRequestedSize: lastResizeRef.current ?? null,
       lastReportedSize: remoteSizeRef.current,
     };
-    const tmux = await api.terminalGridDiagnostics(terminal.id).catch((error: unknown) => ({
+    const mux = await api.terminalGridDiagnostics(terminal.id).catch((error: unknown) => ({
       unavailable: true, httpStatus: error instanceof HttpError ? error.status : null,
     }));
-    downloadJson('riffet-terminal-grid.json', { sampledAt, receivedAt: new Date().toISOString(), browser, tmux });
+    downloadJson('riffet-terminal-grid.json', { sampledAt, receivedAt: new Date().toISOString(), browser, mux });
   };
 
   const searchOptions = useMemo(() => {
@@ -1124,6 +1165,44 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           {leading}
           <Tip label={connectionLabel}><span className="grid size-4 place-items-center"><StatusDot tone={tone} pulse={connection === 'reconnecting'} /></span></Tip>
           {uploading && <Spinner className="size-3.5" />}
+          {terminal.passwordInput && (
+            <Tip label={t`密码输入中`}>
+              <span className="inline-flex items-center text-warning" aria-label={t`密码输入中`}>
+                <IconLock className="size-3.5" />
+              </span>
+            </Tip>
+          )}
+          {terminal.progress && (
+            typeof terminal.progress.value === 'number' ? (
+              <Tip label={`${Math.round(terminal.progress.value)}%`}>
+                <span className="inline-flex items-center">
+                  <Progress
+                    value={terminal.progress.value / 100}
+                    tone={terminal.progress.state === 'error' ? 'danger' : terminal.progress.state === 'pause' ? 'warning' : 'accent'}
+                    label={t`终端进度`}
+                    className="w-16 shrink-0"
+                  />
+                </span>
+              </Tip>
+            ) : terminal.progress.state === 'error' || terminal.progress.state === 'pause' ? (
+              <Tip label={terminal.progress.state === 'error' ? t`终端进度出错` : t`终端进度已暂停`}>
+                <span className="inline-flex items-center">
+                  <Progress
+                    value={1}
+                    tone={terminal.progress.state === 'error' ? 'danger' : 'warning'}
+                    label={t`终端进度`}
+                    className="w-16 shrink-0"
+                  />
+                </span>
+              </Tip>
+            ) : (
+              <Tip label={t`运行中`}>
+                <span className="inline-flex items-center" aria-label={t`运行中`}>
+                  <Spinner className="size-3.5" />
+                </span>
+              </Tip>
+            )
+          )}
           {showTitle && <Tip label={terminal.cwd ?? displayTitle}><span className="min-w-0 truncate text-sm font-medium text-fg">{displayTitle}</span></Tip>}
           {lastExitCode !== null && lastExitCode !== 0 && (
             <Tip label={t`上一条命令退出码`}>
@@ -1211,9 +1290,18 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           </div>
         </div>
         {/* Without the toolbar, only states that need the reader's patience surface, over the grid. */}
-        {!toolbar && !searchOpen && (connection === 'reconnecting' || uploading) && (
-          <span role="status" className={cn('pointer-events-none absolute right-3 top-2 inline-flex h-7 items-center justify-center gap-1.5 rounded-full bg-elevated text-xs text-fg-2 shadow-md', connection === 'reconnecting' ? 'px-3' : 'w-7')}>
-            <Spinner className="size-3.5" />{connection === 'reconnecting' && connectionLabel}
+        {!toolbar && !searchOpen && (connection === 'reconnecting' || uploading || terminal.passwordInput) && (
+          <span
+            role="status"
+            aria-label={connection === 'reconnecting' ? connectionLabel : terminal.passwordInput && !uploading ? t`密码输入中` : undefined}
+            className={cn(
+              'pointer-events-none absolute right-3 top-2 inline-flex h-7 items-center justify-center gap-1.5 rounded-full bg-elevated text-xs text-fg-2 shadow-md',
+              connection === 'reconnecting' ? 'px-3' : uploading && terminal.passwordInput ? 'px-2' : 'w-7',
+            )}
+          >
+            {(connection === 'reconnecting' || uploading) && <Spinner className="size-3.5" />}
+            {connection === 'reconnecting' && connectionLabel}
+            {connection !== 'reconnecting' && terminal.passwordInput && <IconLock className="size-3.5 text-warning" />}
           </span>
         )}
         {!atBottom && (

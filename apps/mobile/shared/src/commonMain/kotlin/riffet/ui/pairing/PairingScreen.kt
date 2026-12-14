@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
@@ -48,15 +49,15 @@ import riffet.shared.RiffetUnauthenticatedException
 import riffet.shared.ServerDiscovery
 import riffet.shared.createQrScanner
 import riffet.shared.createServerDiscovery
-import riffet.ui.app.LocalPageBack
-import riffet.ui.app.PageBackHandler
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.PageBarProgress
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageLeaveGuard
-import riffet.ui.app.PageNavigation
-import riffet.ui.app.PageStack
-import riffet.ui.app.PageTopBar
+import riffet.ui.page.LocalPageBack
+import riffet.ui.page.PageBackHandler
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.PageBarProgress
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageLeaveGuard
+import riffet.ui.page.PageNavigation
+import riffet.ui.page.PageStack
+import riffet.ui.page.PageTopBar
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
@@ -114,8 +115,11 @@ fun PairingScreen(
     val clipboard = LocalClipboardManager.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     // The page that follows a pairing has no field: the keyboard goes with this one, not after it.
-    val paired: (RiffetApi) -> Unit = { api -> focusManager.clearFocus(force = true); onPaired(api) }
     val composedScope = rememberCoroutineScope()
+    val paired: (RiffetApi) -> Unit = { api ->
+        if (composedScope.isActive) focusManager.clearFocus(force = true)
+        onPaired(api)
+    }
     val scope = operationScope ?: composedScope
     val scannedUnreadable = stringResource(Res.string.settings_extra_pair_scanned_unreadable)
     // Read here, outside the nested host below, which provides its own.
@@ -253,21 +257,11 @@ fun PairingScreen(
                 },
             ) {
                 val failure = error
-                if (failure != null && failure.field == PairingField.PAGE) PairingBanner(failure)
+                if (failure != null && failure.field == PairingField.PAGE) {
+                    PairingBanner(failure)
+                    Spacer(Modifier.height(16.dp))
+                }
 
-                DiscoverySection(
-                    discovering = discovering,
-                    servers = discovered,
-                    selected = address,
-                    enabled = !pairing,
-                    onPick = { server ->
-                        address = formatServerAddress(server.host, server.port)
-                        serverName = server.name
-                        error = null
-                    },
-                )
-
-                Spacer(Modifier.height(16.dp))
                 RiffetTextField(
                     value = address,
                     onValueChange = {
@@ -316,6 +310,19 @@ fun PairingScreen(
                 )
                 if (failure != null && failure.field == PairingField.CODE) FieldError(failure)
                 SettingsFootnote(stringResource(Res.string.pairing_connect_hint))
+
+                Spacer(Modifier.height(16.dp))
+                DiscoverySection(
+                    discovering = discovering,
+                    servers = discovered,
+                    selected = address,
+                    enabled = !pairing,
+                    onPick = { server ->
+                        address = formatServerAddress(server.host, server.port)
+                        serverName = server.name
+                        error = null
+                    },
+                )
             }
 
             PairingRoute.Scan -> ScannerPage(
@@ -384,7 +391,7 @@ private fun DiscoverySection(
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            riffet.ui.timeline.Spinner(size = 14.dp)
+            riffet.ui.design.Spinner(size = 14.dp)
             Spacer(Modifier.width(8.dp))
             Text(text = stringResource(Res.string.pairing_discovering), style = typography.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

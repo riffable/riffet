@@ -86,7 +86,7 @@ export async function promptForUpdate(stateDir: string, options: { requireActive
   if (options.requireActive && !record) return false;
   let state: Health | undefined;
   if (record) {
-    if (!ownsPid(record)) return false;
+    if (!await ownsPid(record)) return false;
     state = await health(record);
     if (state?.managedBy === 'app') return false;
     if (state?.managedBy === 'launchd') {

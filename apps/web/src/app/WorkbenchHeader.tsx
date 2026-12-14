@@ -12,17 +12,27 @@ import { Header, type HeaderSlots } from './Header';
 import type { UiStore } from './state/uiStore';
 import { useLists, useNav, useStores, useUi } from './state/stores';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
-import { shownView, useSidebarViews } from './panels/useSidebarViews';
+import { useSidebarViews } from './panels/useSidebarViews';
+import { terminalOfTab } from './panels/panelTabs';
 import { useDeletionLoading } from './SessionDeletion';
+import { canToggleCallListed } from './useSidebarSessions';
 
 /**
- * The 变更 / 文件 toggle the header and the palette share: asking for the view already showing
- * closes the panel. `shown` is what the panel draws (`shownView`), which may not be the stored choice.
+ * The panel toggles the header, the session info and the palette share. With [tab] (变更, 文件):
+ * asking for the tab already showing closes the panel. Without: the panel button, which stands for
+ * everything but the shells (those have the terminal button) — it closes a panel showing a view or
+ * the start page, and otherwise shows the last of those.
  */
-export function togglePanelTab(ui: UiStore, tab: string, shown: string | undefined) {
-  if (ui.get().panelOpen && shown === tab) { ui.setPanelOpen(false); return; }
-  ui.set({ panelTab: tab });
-  ui.setPanelOpen(true);
+export function togglePanelTab(ui: UiStore, tab?: string) {
+  const { panelOpen, panelTab, panelTabs } = ui.get();
+  if (tab) {
+    if (panelOpen && panelTab === tab) ui.setPanelOpen(false);
+    else ui.openPanelTab(tab);
+    return;
+  }
+  if (panelOpen && !terminalOfTab(panelTab)) { ui.setPanelOpen(false); return; }
+  const last = panelTab && !terminalOfTab(panelTab) ? panelTab : [...panelTabs].reverse().find((key) => !terminalOfTab(key));
+  if (last) ui.openPanelTab(last); else ui.openStartTab();
 }
 
 /**
@@ -43,14 +53,14 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
   // Resumed in a terminal it would start without the 助理's own prompt and isolation (docs/ASSISTANT.md §4).
   // None of the 个人助理's or team members' conversations is listed, tabbed or resumed outside its launch.
   const assistantOwned = project?.system === 'assistant' || Boolean(session?.agentMemberId);
+  const canToggleListed = useLists((state) => canToggleCallListed(session, state.sessions, state.projects));
   const deletable = useLists((state) => state.sessionDelete);
   const deleting = useDeletionLoading(sessionId ?? '');
   const sidebarCollapsed = useUi((state) => state.sidebarCollapsed);
   const panelOpen = useUi((state) => state.panelOpen);
   const panelTab = useUi((state) => state.panelTab);
   const sidebarViews = useSidebarViews(project, sessionId);
-  const shownTab = shownView(sidebarViews, panelTab)?.id;
-  const dockOpen = useUi((state) => state.dockOpen);
+  const terminalShown = panelOpen && terminalOfTab(panelTab) !== undefined;
   const infoSessionId = useUi((state) => state.sessionInfoSessionId);
   const infoOpen = Boolean(sessionId && infoSessionId === sessionId);
   const selectedMemberId = useNav((state) => state.memberId);
@@ -87,16 +97,16 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
       sidebarCollapsed={desktop && sidebarCollapsed}
       onExpandSidebar={() => ui.setSidebarCollapsed(false)}
       onOpenMobileSidebar={() => ui.setMobileSidebar(true)}
-      panelTab={panelOpen ? (quickChat ? 'model-chat' : shownTab) : undefined}
+      panelTab={panelOpen && !terminalShown ? (quickChat ? 'model-chat' : panelTab) : undefined}
       panelOffered={!hidePanelToggle && (quickChat ? Boolean(session || center) : (project?.system !== 'assistant' || sidebarViews.length > 0))}
       onTogglePanel={(tab) => {
         if (quickChat) { ui.setPanelOpen(!ui.get().panelOpen); return; }
-        togglePanelTab(ui, tab, shownTab);
+        togglePanelTab(ui, tab);
       }}
-      terminalOpen={dockOpen}
+      terminalOpen={terminalShown}
       infoOpen={infoOpen}
       onInfoOpenChange={(open) => ui.setSessionInfoOpen(sessionId, open)}
-      onToggleTerminal={() => ui.setDockOpen((value) => !value)}
+      onToggleTerminal={() => handlers.toggleTerminal()}
       onOpenMemberConfig={(memberId) => handlers.openMemberConfig(memberId)}
       {...(session ? {
         // Member topics and fresh runs can be renamed; tags and pins only apply to global sidebar lists.
@@ -104,6 +114,7 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
         ...(assistantOwned ? {} : {
           onEditTags: () => handlers.sessionAction(session, 'tags'),
           onTogglePin: () => handlers.sessionAction(session, 'pin'),
+          ...(canToggleListed ? { onToggleListed: () => handlers.sessionAction(session, 'listed') } : {}),
         }),
         onToggleArchive: () => handlers.sessionAction(session, 'archive'),
         ...(deletable ? { onDelete: () => handlers.sessionAction(session, 'delete'), deleteDisabled: deleting } : {}),

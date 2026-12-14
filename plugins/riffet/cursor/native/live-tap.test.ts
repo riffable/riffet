@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import http2 from 'node:http2';
@@ -76,6 +76,29 @@ if (mode === 'h2') {
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const step of cleanup.splice(0)) step(); });
+
+it('reassembles a bracketed paste split across marker and UTF-8 byte boundaries', () => {
+  if (!CURSOR_LIVE_TAP) throw new Error('Missing Cursor live tap');
+  const dir = mkdtempSync(join(tmpdir(), 'riffet-cursor-paste-'));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const entry = join(dir, 'index.js');
+  writeFileSync(entry, String.raw`
+    const stdin = process.stdin;
+    Object.defineProperty(stdin, 'isTTY', { value: true });
+    require(process.argv[2]);
+    const seen = [];
+    stdin.on('data', chunk => seen.push(chunk.toString('utf8')));
+    const typed = Buffer.from('\x1b[200~中文\n末尾\x1b[201~');
+    for (const [start, end] of [[0, 3], [3, 8], [8, 16], [16, typed.length]]) stdin.emit('data', typed.subarray(start, end));
+    stdin.emit('data', Buffer.from('\r'));
+    process.stdout.write(JSON.stringify(seen));
+  `);
+  const result = spawnSync(process.execPath, [entry, CURSOR_LIVE_TAP], {
+    encoding: 'utf8', timeout: 5_000, env: { ...process.env, CURSOR_INVOKED_AS: 'cursor-agent', RIFFET_CURSOR_LIVE: dir },
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual(['\x1b[200~中文\n末尾\x1b[201~', '\r']);
+});
 
 /** A server that streams `before`, waits for `resume`, then streams `after`. */
 function scripted(mode: 'h1' | 'h2', before: Buffer[], after: Buffer[]) {

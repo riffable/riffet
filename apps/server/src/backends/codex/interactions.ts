@@ -4,6 +4,7 @@ import type { NativeInteraction, NativeInteractionResponse } from '../../../../.
 import type { JsonRpcServerRequest } from '../shared/codex-app-server.js';
 import { AppError } from '../../errors.js';
 import type { CodexPendingInteraction, RpcQuestion } from './types.js';
+import type { CodexUntrustedHook } from './observation.js';
 import { str, asRecord, asArray, safeJson } from './util.js';
 
 export function makePendingInteraction(request: JsonRpcServerRequest): CodexPendingInteraction | undefined {
@@ -466,4 +467,52 @@ export function modeChangeInteraction(
     ] : [],
   };
   return interaction;
+}
+
+const HOOK_REVIEW_PREVIEW_LIMIT = 20;
+
+export function isHookReviewInteractionId(id: string): boolean {
+  return /^(?:codex|traex):hooks:[a-f0-9]{24}$/.test(id);
+}
+
+/**
+ * Protocol-level confirmation card for untrusted Codex hooks reported by `hooks/list`.
+ * Answering `trust_all` writes `hooks.state` via `config/batchWrite` (the same trust record Codex's
+ * own `/hooks` review writes); `continue_untrusted` skips the prompt for this session while leaving
+ * those hooks untrusted so Codex will not execute them.
+ */
+export function hookReviewInteraction(hooks: readonly CodexUntrustedHook[], flavorId: string): NativeInteraction {
+  const ordered = [...hooks].sort((left, right) => left.key.localeCompare(right.key) || left.currentHash.localeCompare(right.currentHash));
+  const digest = createHash('sha256')
+    .update(JSON.stringify(ordered.map(hook => [hook.key, hook.currentHash])))
+    .digest('hex')
+    .slice(0, 24);
+  const count = ordered.length;
+  const shown = ordered.slice(0, HOOK_REVIEW_PREVIEW_LIMIT).map(hook => {
+    const location = hook.sourcePath ?? hook.source;
+    const matcher = hook.matcher ? ` (${hook.matcher})` : '';
+    return `• ${hook.eventName}${matcher} — ${location}\n  ${hook.command}`;
+  });
+  if (count > HOOK_REVIEW_PREVIEW_LIMIT) {
+    shown.push(`… and ${count - HOOK_REVIEW_PREVIEW_LIMIT} more`);
+  }
+  const message = [
+    `${count} ${count === 1 ? 'hook is' : 'hooks are'} new or changed.`,
+    'Hooks can run outside the sandbox after you trust them.',
+    '',
+    ...shown,
+  ].join('\n');
+  return {
+    id: `${flavorId}:hooks:${digest}`,
+    revision: `hooks:${digest}`,
+    transport: 'protocol',
+    kind: 'confirmation',
+    title: 'Hooks need review',
+    message,
+    options: [],
+    actions: [
+      { id: 'trust_all', label: 'Trust all and continue', shortLabel: 'Trust all', tone: 'primary' },
+      { id: 'continue_untrusted', label: "Continue without trusting (hooks won't run)", shortLabel: 'Continue without trusting' },
+    ],
+  };
 }

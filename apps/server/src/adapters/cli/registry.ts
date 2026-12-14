@@ -11,7 +11,7 @@ const screenMarkers: Record<CliId, TuiScreenMarkers> = {
 /**
  * Composer-ready / busy regexes for a CLI a backend puppets through a terminal. Claude Code takes
  * its argv from a generated hook settings overlay and reads its transcript through
- * `backends/claude/history.ts`, so only the screen markers are looked up by id.
+ * `backends/claude/transcript-source.ts`, so only the screen markers are looked up by id.
  */
 export function getScreenMarkers(id: CliId): TuiScreenMarkers {
   return screenMarkers[id];

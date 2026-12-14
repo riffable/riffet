@@ -1,92 +1,192 @@
 import SwiftUI
 
-/// Sidebar settings. The command palette writes `PreferenceKey.settingsSection` and then opens
-/// this window, so the selection is the stored value rather than a local default.
+/// The settings window, drawn by the app like the main window (DECISIONS 2026-12-12): a sidebar of
+/// sections on the window's canvas, and the chosen section's page on the grouped surface, its name on
+/// the row of the traffic lights. The command palette writes `PreferenceKey.settingsSection` and then
+/// opens this window, so the selection is the stored value rather than a local default.
 struct SettingsView: View {
     @AppStorage(PreferenceKey.settingsSection) private var sectionID = SettingsSection.general.rawValue
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
     @State private var query = ""
+    @FocusState private var searching: Bool
 
-    private var selection: Binding<SettingsSection> {
-        Binding(
-            get: {
-                // An earlier pane's selection or link lands on the pane that took it over; the pane
-                // reads the stored value to open or scroll to what was asked for.
-                SettingsSection(rawValue: sectionID)?.pane ?? .general
-            },
-            set: { sectionID = $0.rawValue }
-        )
+    /// The unified title bar's height: the traffic lights sit in its middle, and so do the page's name
+    /// and the sidebar's first gap.
+    private static let titleRow: CGFloat = 52 // design-rules: allow the system title bar's height, where the traffic lights are
+    private static let sidebarWidth: CGFloat = 220 // design-rules: allow the settings sidebar's column
+
+    private var selection: SettingsSection {
+        // An earlier pane's selection or link lands on the pane that took it over; the pane reads the
+        // stored value to open or scroll to what was asked for.
+        SettingsSection(rawValue: sectionID)?.pane ?? .general
     }
 
     var body: some View {
         // A constant size range: a minimum on the content made the window measure every row of the
         // section's form on each change.
-        WindowContentLayout(minimum: CGSize(width: 820, height: 600), ideal: CGSize(width: 880, height: 780)) {
+        WindowContentLayout(minimum: CGSize(width: 820, height: 600), ideal: CGSize(width: 1000, height: 820)) {
             split
         }
     }
 
     private var split: some View {
-        NavigationSplitView {
-            List(selection: selection) {
-                if visibleGroups.isEmpty {
-                    Text("没有匹配的设置")
-                        .font(RiffetFont.caption)
-                        .foregroundStyle(palette.fg3)
-                        .padding(.vertical, Space.sm)
-                }
-                ForEach(visibleGroups, id: \.group) { entry in
-                    Section {
-                        ForEach(entry.sections) { section in
-                            row(section)
-                        }
-                        ForEach(entry.webRows) { web in
-                            webRow(web)
-                        }
-                    } header: {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: Self.sidebarWidth)
+                .frame(maxHeight: .infinity)
+                .background(palette.bgSidebar)
+            page
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(palette.bgGrouped)
+        }
+        .ignoresSafeArea(.container)
+        // The system toolbar stays, empty and clear, as in the main window: it keeps the traffic lights
+        // in the middle of a 52pt title bar. Clicks outside its one item reach the drawn rows under it.
+        .toolbar {
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                .hideSharedToolbarBackground()
+        }
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // Section changes keep the columns in place. The first presentation also needs the hosting
+        // panes laid out before the window is visible (SettingsPaneController.viewWillAppear).
+        .transaction { $0.disablesAnimations = true }
+        .onChange(of: query) { _, value in
+            // Keep the highlighted row and the page in step while filtering. A blank query leaves the
+            // reader's choice alone.
+            let trimmed = value.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, let first = matches.first else { return }
+            if !matches.contains(selection) { sectionID = first.rawValue }
+        }
+    }
+
+    // MARK: Sidebar
+
+    private var sidebar: some View {
+        let style = DisplayPreferences.shared.style
+        return VStack(alignment: .leading, spacing: 0) {
+            WindowDragArea().frame(height: Self.titleRow)
+            searchField
+                .padding(.horizontal, Space.sm)
+                .padding(.bottom, Space.xs)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if visibleGroups.isEmpty {
+                        Text("没有匹配的设置")
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.fg3)
+                            .padding(.horizontal, rowInset)
+                            .padding(.vertical, Space.sm)
+                    }
+                    ForEach(visibleGroups) { entry in
                         if let title = entry.group.title {
                             Text(title)
-                                .font(RiffetFont.caption)
-                                .foregroundStyle(palette.fg3)
+                                .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+                                .foregroundStyle(palette.fg4)
+                                .padding(.leading, rowInset)
+                                .padding(.top, Space.md)
+                                .padding(.bottom, Space.xs)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        ForEach(entry.sections) { section in
+                            CustomNavRow(symbol: section.symbol, title: section.title, selected: selection == section, style: style) {
+                                sectionID = section.rawValue
+                            }
+                            .tip(section.summary)
+                        }
+                        ForEach(entry.webRows) { web in
+                            CustomNavRow(symbol: web.symbol, title: web.title, mark: AnyView(
+                                Image(icon: "arrow.up.right.square").font(RiffetFont.caption).foregroundStyle(palette.fg4)
+                            ), style: style) {
+                                if let workbench = model.workbench { WebHandoff.open(.settings(section: web.section), in: workbench) }
+                            }
+                            .tip("在 Web 中打开")
                         }
                     }
                 }
+                .padding(.horizontal, Space.sm)
+                .padding(.bottom, Space.md)
             }
-            .listStyle(.sidebar)
-            .background(SidebarListAppearance())
-            .navigationSplitViewColumnWidth(min: 200, ideal: 228, max: 270)
-            .toolbar(removing: .sidebarToggle)
-            .modifier(SettingsSearch(query: $query))
-            .onChange(of: query) { _, value in
-                // Keep the highlighted row and the detail in step while filtering. A blank query
-                // leaves the reader's choice alone.
-                let trimmed = value.trimmingCharacters(in: .whitespaces)
-                guard !trimmed.isEmpty, let first = matches.first else { return }
-                if !matches.contains(selection.wrappedValue) { sectionID = first.rawValue }
-            }
-        } detail: {
-            SettingsPanes(section: selection.wrappedValue, style: "\(palette.values.id)|\(palette.revision)") { section in
-                AnyView(detail(section).environment(model).environment(\.palette, palette).environment(\.settingsPaneScope, section.scope))
-            }
-            .navigationTitle(selection.wrappedValue.title)
-            .toolbar {
-                // Keep one toolbar item across all sections so switching between local preferences
-                // and server management panes never changes the title bar height or shifts the sidebar.
-                ToolbarItem(placement: .primaryAction) {
-                    if let web = selection.wrappedValue.webSection, let workbench = model.workbench {
-                        WebHandoffButton(page: .settings(section: web), workbench: workbench)
-                    } else {
-                        Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-                    }
+            .scrollIndicators(.automatic)
+            // Keyboard navigation reaches the list as it reaches a button; ↑ ↓ then move the selection.
+            .focusable(interactions: .activate)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { move(-1); return .handled }
+            .onKeyPress(.downArrow) { move(1); return .handled }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: Space.xs + Space.xxs) {
+            Image(icon: "magnifyingglass")
+                .font(RiffetFont.caption)
+                .foregroundStyle(palette.fg4)
+            TextField("搜索设置", text: $query)
+                .textFieldStyle(.plain)
+                .font(RiffetFont.label)
+                .focused($searching)
+                .onExitCommand { query = ""; searching = false }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(icon: "xmark.circle.fill").font(RiffetFont.caption).foregroundStyle(palette.fg4)
                 }
-                .hideSharedToolbarBackground()
+                .buttonStyle(.plain)
+                .tip("清除搜索")
+                .accessibilityLabel("清除搜索")
             }
         }
-        .navigationSplitViewStyle(.balanced)
-        // Section changes keep the split columns in place. The first presentation also needs the
-        // hosting panes laid out before the window is visible (SettingsPaneController.viewWillAppear).
-        .transaction { $0.disablesAnimations = true }
+        .padding(.horizontal, Space.sm)
+        .frame(height: Space.xl + Space.xs)
+        .background(palette.bgHover, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay {
+            if searching {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.accent, lineWidth: 1)
+            }
+        }
+        // ⌘F reaches the field, as the system's search fields do.
+        .background {
+            Button { searching = true } label: { EmptyView() }
+                .keyboardShortcut("f")
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func move(_ delta: Int) {
+        let order = visibleGroups.flatMap(\.sections)
+        guard !order.isEmpty else { return }
+        let index = order.firstIndex(of: selection).map { min(max($0 + delta, 0), order.count - 1) } ?? 0
+        sectionID = order[index].rawValue
+    }
+
+    // MARK: Page
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Space.sm) {
+                Text(selection.title)
+                    .font(RiffetFont.dialogTitle)
+                    .foregroundStyle(palette.fg)
+                    .lineLimit(1)
+                Spacer(minLength: Space.sm)
+                if let web = selection.webSection, let workbench = model.workbench {
+                    WebHandoffButton(page: .settings(section: web), workbench: workbench)
+                }
+            }
+            .padding(.horizontal, Space.xl)
+            .frame(height: Self.titleRow)
+            .background(WindowDragArea())
+            SettingsPanes(section: selection, style: "\(palette.values.id)|\(palette.revision)") { section in
+                AnyView(
+                    detail(section)
+                        .environment(model)
+                        .environment(\.palette, palette)
+                        .environment(\.settingsPaneScope, section.scope)
+                        .environment(\.onGroupedSurface, true)
+                )
+            }
+        }
     }
 
     private var matches: [SettingsSection] {
@@ -114,40 +214,11 @@ struct SettingsView: View {
         }
     }
 
-    private func row(_ section: SettingsSection) -> some View {
-        let selected = selection.wrappedValue == section
-        return rowLabel(symbol: section.symbol, title: section.title, selected: selected)
-            .tag(section)
-            .help(section.summary)
-            .listRowBackground(selected ? SidebarSelectionBackground() : nil)
-    }
-
-    private func rowLabel(symbol: String, title: String, selected: Bool = false) -> some View {
-        let color = selected ? palette.fg : palette.fg2
-        return HStack(spacing: Space.sm) {
-            Image(icon: symbol)
-                .font(RiffetFont.label)
-                .foregroundStyle(color)
-                .frame(width: Space.lg, alignment: .center)
-            Text(title)
-                .font(RiffetFont.text(RiffetTextSize.sm, weight: selected ? .medium : .regular))
-                .foregroundStyle(color)
-                .lineLimit(1)
-        }
-    }
-
     /// The Web-only sections of [group] that match the search, while a server is connected.
     private func webRows(in group: SettingsGroup) -> [WebSettingsRow] {
         guard let workbench = model.workbench, WebHandoff.isAvailable(workbench) else { return [] }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return WebSettingsRow.all.filter { $0.group == group && (needle.isEmpty || $0.title.lowercased().contains(needle)) }
-    }
-
-    /// A section only the Web has: the row opens it there instead of selecting a pane.
-    private func webRow(_ web: WebSettingsRow) -> some View {
-        SettingsWebRowButton(web: web) {
-            if let workbench = model.workbench { WebHandoff.open(.settings(section: web.section), in: workbench) }
-        }
     }
 
     @ViewBuilder
@@ -236,6 +307,16 @@ final class SettingsPaneController: NSViewController {
         if let current { panes[current]?.layoutSubtreeIfNeeded() }
     }
 
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        // Opening settings focuses nothing (as on the web): AppKit hands the first key view, the search
+        // field or a page's control, the focus and its ring.
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.view.window, window.firstResponder is NSText || window.firstResponder is NSTextView else { return }
+            window.makeFirstResponder(nil)
+        }
+    }
+
     deinit {
         if let closing { NotificationCenter.default.removeObserver(closing) }
     }
@@ -250,9 +331,8 @@ final class SettingsPaneController: NSViewController {
             let pane = NSHostingView(rootView: content(section))
             // The column's size comes from the split view; measuring the form for constraints is wasted work.
             pane.sizingOptions = []
-            // The window's title and toolbar belong to the split view (`navigationTitle` above). A
-            // pane bridging its own (empty) ones re-tiled the title bar against it as the window
-            // opened.
+            // The window's title bar belongs to `SettingsView`. A pane bridging its own (empty) title
+            // and toolbar re-tiled the title bar against it as the window opened.
             pane.sceneBridgingOptions = []
             panes[section] = pane
             return pane
@@ -303,45 +383,5 @@ final class SettingsPaneController: NSViewController {
             pane.removeFromSuperview()
             panes[key] = nil
         }
-    }
-}
-
-private struct SettingsWebRowButton: View {
-    let web: WebSettingsRow
-    let action: () -> Void
-    @Environment(\.palette) private var palette
-    @State private var hovering = false
-
-    var body: some View {
-        let color = hovering ? palette.fg : palette.fg2
-        Button(action: action) {
-            HStack(spacing: Space.sm) {
-                Image(icon: web.symbol)
-                    .font(RiffetFont.label)
-                    .foregroundStyle(color)
-                    .frame(width: Space.lg, alignment: .center)
-                Text(web.title)
-                    .font(RiffetFont.label)
-                    .foregroundStyle(color)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(icon: "arrow.up.right.square")
-                    .font(RiffetFont.caption)
-                    .foregroundStyle(hovering ? palette.fg2 : palette.fg4)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("在 Web 中打开")
-        .onHover { hovering = $0 }
-    }
-}
-
-/// The sidebar's search: the system's field.
-private struct SettingsSearch: ViewModifier {
-    @Binding var query: String
-
-    func body(content: Content) -> some View {
-        content.searchable(text: $query, placement: .sidebar, prompt: "搜索设置")
     }
 }

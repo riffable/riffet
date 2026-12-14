@@ -10,6 +10,7 @@ import { createApp } from '../app.js';
 import { ASSISTANT_QUERY_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { THEME_ANSI_KEYS, THEME_ROLES, WEB_BUILTIN_THEMES, type ThemePalette } from '../../../../packages/contracts/src/theme.js';
 import type { Run } from '../../../../packages/contracts/src/run.js';
+import { seedNativeRun, seedRun } from '../store/testing.js';
 
 it('routes assistant appearance changes from an accepted Web turn through MCP to its originating workbench', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'riffet-workbench-appearance-integration-'));
@@ -32,7 +33,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
   };
   const running = (run: Run) => {
     const turnId = `native-${run.id}`;
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed', nativeSessionId, nativeTurnId: turnId }, { state: 'running' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', nativeSessionId, nativeTurnId: turnId }, { state: 'running' });
     status.mockReturnValue({ phase: 'busy', activeTurn: { nativeSessionId, turnId, ownerRunId: run.id } });
   };
   try {
@@ -61,7 +62,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     const created = await app.inject({
       method: 'POST', url: '/api/sessions', headers: web, payload: {
         kind: 'native', projectId: project.id, backendId: 'codex', clientSessionId: 'assistant-main',
-        initialMessage: { commandId: 'first', text: '把 Riffet 工作台换成 Solarized' },
+        initialMessage: { commandId: 'first', text: '把 Riffet 工作台换成 Kiln' },
       },
     });
     expect(created.statusCode, created.body).toBe(202);
@@ -79,9 +80,9 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     const projectSession = store.createSession({ kind: 'native', projectId: store.createProject(temporary, 'Project').id, backendId: 'codex' });
     const projectRpc = await mcp(projectSession.id);
     const unavailable = { isError: true, content: [{ type: 'text', text: expect.stringContaining('WORKBENCH_UNAVAILABLE') }] };
-    expect(await rpc('workbench_appearance_set', { themeId: 'solarized' })).toMatchObject(unavailable);
+    expect(await rpc('workbench_appearance_set', { themeId: 'kiln' })).toMatchObject(unavailable);
     running(first);
-    expect(await projectRpc('workbench_appearance_set', { themeId: 'solarized' })).toMatchObject({
+    expect(await projectRpc('workbench_appearance_set', { themeId: 'kiln' })).toMatchObject({
       isError: true, content: [{ type: 'text', text: expect.stringContaining('TOOL_NOT_AVAILABLE') }],
     });
     // Discovery does not grant ordinary callers access, and an ID discovered as a read cannot name a mutation.
@@ -124,13 +125,13 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
       const reply = rpc(name, { ...change });
       const frame = await Promise.race([command, reply.then(response => { throw new Error(JSON.stringify(response)); })]);
       expect(frame.change).toEqual(change);
-      const receipt = { ...result, themes: [{ id: 'solarized', name: 'Solarized' }] };
+      const receipt = { ...result, themes: [{ id: 'kiln', name: 'Kiln' }] };
       socket!.send(JSON.stringify({ callId: frame.callId, result: receipt }));
       expect(await reply).toMatchObject({ structuredContent: receipt });
     };
     await exchange('workbench_appearance_get', {}, { themeId: 'riffet', mode: 'system', activePaletteId: 'plugin-edb0a342ef980623' });
-    await exchange('workbench_appearance_set', { themeId: 'solarized' }, { themeId: 'solarized', mode: 'system' });
-    store.updateRun(first.id, { state: 'completed' });
+    await exchange('workbench_appearance_set', { themeId: 'kiln' }, { themeId: 'kiln', mode: 'system' });
+    seedRun(store, first.id, { state: 'completed' });
     expect(await rpc('workbench_appearance_set', { mode: 'dark' })).toMatchObject(unavailable);
 
     const send = async (commandId: string, target: typeof headers, text = '把 Riffet 工作台设为深色') => {
@@ -184,13 +185,13 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
 
     const followup = await send('third', web);
     expect(await rpc('workbench_appearance_set', { mode: 'dark' })).toMatchObject(unavailable);
-    store.updateRun(unbound.id, { state: 'completed' });
+    seedRun(store, unbound.id, { state: 'completed' });
     running(followup);
-    await exchange('workbench_appearance_set', { mode: 'dark' }, { themeId: 'solarized', mode: 'dark' });
+    await exchange('workbench_appearance_set', { mode: 'dark' }, { themeId: 'kiln', mode: 'dark' });
     expect(received).toBe(3);
 
     const confirmed = await send('fourth', web, await propose());
-    store.updateRun(followup.id, { state: 'completed' });
+    seedRun(store, followup.id, { state: 'completed' });
     running(confirmed);
     const apply = () => rpc('agent_defaults_set', { action: 'apply' });
     expect(await apply()).toMatchObject({ structuredContent: { status: 'applied', changed: true } });
@@ -198,7 +199,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     expect(defaults()).toMatchObject({ model, approval: 'read-only' });
     expect(settings.getSettings().defaultBackendId).toBe('codex');
     const conflicting = await send('fifth', web, await propose(nextModel));
-    store.updateRun(confirmed.id, { state: 'completed' });
+    seedRun(store, confirmed.id, { state: 'completed' });
     running(conflicting);
     settings.setSettings({ nativeBackendDefaults: { codex: { ...defaults(), model: 'owner-concurrent-edit' } } });
     const stale = () => rpc('agent_defaults_set', { action: 'apply' });

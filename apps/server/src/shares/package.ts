@@ -15,7 +15,7 @@ import { contentPreviewPage } from '../previews/content.js';
 import { escapeHtml } from '../previews/document.js';
 import { renderFilePreview } from '../previews/index.js';
 import { previewKind } from '../previews/formats.js';
-import { isWithin } from '../workspace/scope.js';
+import { canonicalPath, isWithin, samePath } from '../workspace/scope.js';
 import { previewImageData, previewImageMimeType, readFileBounded } from '../workspace/index.js';
 import { MAX_VISUALIZATION_BYTES } from '../visualization.js';
 import { optimizeShareImage } from './images.js';
@@ -26,10 +26,6 @@ const MAX_BLOB_BYTES = 1024 * 1024;
 const MAX_IMAGE_BYTES = 24 * 1024 * 1024;
 const SHARE_PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const digest = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
-const diagramAliases: Record<string, string[]> = {
-  mermaid: ['mermaid', 'mmd'], dot: ['dot', 'graphviz', 'gv'], plantuml: ['plantuml', 'puml', 'uml', 'wsd'],
-  d2: ['d2'], vega: ['vega', 'vega-lite', 'vegalite', 'vl'],
-};
 const imageExtensions: Record<string, string> = {
   'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp',
   'image/avif': '.avif', 'image/bmp': '.bmp',
@@ -213,9 +209,11 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
   for (const id of attachmentIds) {
     try {
       const { attachment, data } = await workspace.readAttachment(id);
-      const resource = await freeze(data, { name: path.basename(attachment.name.replace(/\\/g, '/')), mimeType: attachment.mimeType,
+      const kind = previewKind(attachment.name, data);
+      const mimeType = kind === 'pdf' ? 'application/pdf' : attachment.mimeType;
+      const resource = await freeze(data, { name: path.basename(attachment.name.replace(/\\/g, '/')), mimeType,
         ...(attachment.width && attachment.height ? { width: attachment.width, height: attachment.height } : {}) });
-      if (previewKind(attachment.name, data) && !attachment.mimeType.startsWith('image/')) {
+      if (kind && kind !== 'pdf' && !attachment.mimeType.startsWith('image/')) {
         try {
           const previewUrl = `./previews/attachment-${digest(Buffer.concat([Buffer.from(attachment.name + '\0'), data]))}.html`;
           await put(previewUrl.slice(2), isolatedPage(await renderFilePreview(data, attachment.name, { scheme: snapshot.appearance?.mode === 'dark' ? 'dark' : 'light' }, async source => {
@@ -223,7 +221,7 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
             return previewImageData((await workspace.readAttachment(source.slice('attachment:'.length))).data);
           })));
           resource.previewUrl = previewUrl;
-          if (previewKind(attachment.name, data) === 'html') warnings.add('HTML 预览中的脚本不会执行');
+          if (kind === 'html') warnings.add('HTML 预览中的脚本不会执行');
         } catch (error) {
           if (error instanceof AppError && error.code === 'SHARE_TOO_LARGE') throw error;
           warnings.add('部分附件预览不可用');
@@ -258,7 +256,10 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
     visualizations.add(reference.path);
     try {
       let local = reference.path;
-      if (path.isAbsolute(local) && isWithin(path.resolve(project.cwd), path.resolve(local))) local = path.relative(project.cwd, local);
+      if (path.isAbsolute(local)) {
+        const [canonicalCwd, canonicalLocal] = await Promise.all([canonicalPath(project.cwd), canonicalPath(local)]);
+        if (isWithin(canonicalCwd, canonicalLocal)) local = path.relative(canonicalCwd, canonicalLocal);
+      }
       const target = await workspace.worktreeFile(project, local);
       const file = await workspace.rawFile(target.project, target.path, { allowOutside: options.allowOutsideRead === true });
       if (!file.contentType.startsWith('text/html')) throw new Error('Invalid visualization');
@@ -312,15 +313,18 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
             const nativeAttachmentId = path.isAbsolute(local) ? /^([0-9a-f-]{36})\.bin$/i.exec(path.basename(local))?.[1] : undefined;
             if (nativeAttachmentId) {
               const owned = await workspace.readAttachment(nativeAttachmentId).catch(() => undefined);
-              if (owned && path.resolve(owned.attachment.path) === path.resolve(local)) {
+              if (owned && await samePath(owned.attachment.path, local)) {
                 resource = await freeze(owned.data, { name: path.basename(owned.attachment.name), mimeType: owned.attachment.mimeType,
                   ...(owned.attachment.width && owned.attachment.height ? { width: owned.attachment.width, height: owned.attachment.height } : {}) });
               }
             }
             if (!resource) {
-              // macOS's /var -> /private/var alias must not turn a project-local image into
+              // macOS's /var -> /private/var or symlinked $HOME aliases must not turn a project-local image into
               // an outside read. The workspace reader still checks the canonical target.
-              if (path.isAbsolute(local) && isWithin(path.resolve(project.cwd), path.resolve(local))) local = path.relative(project.cwd, local);
+              if (path.isAbsolute(local)) {
+                const [canonicalCwd, canonicalLocal] = await Promise.all([canonicalPath(project.cwd), canonicalPath(local)]);
+                if (isWithin(canonicalCwd, canonicalLocal)) local = path.relative(canonicalCwd, canonicalLocal);
+              }
               const target = await workspace.worktreeFile(project, local);
               const { data, mimeType } = await workspace.readPreviewImage(target.project, target.path, { allowOutside: options.allowOutsideRead === true, ...(options.generatedImageHomes ? { generatedImageHomes: options.generatedImageHomes } : {}) });
               resource = await freeze(data, { name: path.basename(local), mimeType });
@@ -402,10 +406,10 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
     }
   };
   await rewrite(snapshot.events); await rewrite(snapshot.runs); await rewrite(snapshot.subagents); await rewrite(snapshot.jobs);
-  for (const [engine, aliases] of Object.entries(diagramAliases)) if (aliases.some(alias => languages.has(alias))) {
-    const url = `./previews/${engine}.html`;
-    await put(url.slice(2), isolatedPage(await renderDiagramPage(engine)));
-    for (const alias of aliases) snapshot.diagramPages[alias] = url;
+  if (languages.has('mermaid') || languages.has('mmd')) {
+    const url = './previews/mermaid.html';
+    await put(url.slice(2), isolatedPage(await renderDiagramPage()));
+    snapshot.diagramPages.mermaid = snapshot.diagramPages.mmd = url;
   }
   if (languages.has('html') || languages.has('htm') || languages.has('svg')) {
     snapshot.contentPage = './previews/content.html';

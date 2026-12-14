@@ -1,10 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PENDING_ROW_POS } from '@contracts';
+import { PENDING_ROW_POS, standingOf } from '@contracts';
+import { legacyLifecycleOf } from '../apps/server/src/store/run-lifecycle.js';
+import { run as legacyRun, WRITTEN, type Legacy } from '../apps/server/src/store/run-lifecycle-rows.js';
 import type {
   NativeActivity, NativeContext, NativeInteraction, NativeJob, NativeRunDetails, NativeStatus, RowEvent, Run, RunMetrics, Session,
-  StepMetrics, SyncFrame, TimelineChanges, TimelinePage, TimelineRow, TurnOutlineV3,
+  RunStanding, StepMetrics, SyncFrame, TimelineChanges, TimelinePage, TimelineRow, TurnOutlineV3,
 } from '@contracts';
 
 /**
@@ -20,6 +22,7 @@ import type {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const syncOut = resolve(root, 'apps/mobile/contracts/src/commonTest/kotlin/riffet/contracts/SyncContractFixtures.kt');
+const standingOut = resolve(root, 'apps/mobile/client/src/commonTest/kotlin/riffet/ui/state/RunStandingFixtures.kt');
 const checkOnly = process.argv.includes('--check');
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
@@ -59,7 +62,8 @@ const fixtureInteraction: NativeInteraction = {
 const fixtureStatus: NativeStatus = {
   phase: 'busy', activeTurnId: 'run-a', activeTurn: { nativeSessionId: 'chat-1', turnId: 't1', ownerRunId: 'run-a' },
   activity: { compacting: true, background: 2 }, connection: { state: 'reconnecting', message: 'retrying' },
-  history: { state: 'ready' }, model: 'gpt-5', approval: 'on-request', transcript: 'ok', notice: 'skipped',
+  history: { state: 'ready' }, model: 'gpt-5', modelFallback: { model: 'claude-opus-5', originalModel: 'claude-opus-5-5', trigger: 'refusal', scope: 'session', reason: 'Opus 5 is answering instead.' },
+  approval: 'on-request', transcript: 'ok', notice: 'skipped',
   outputRate: { state: 'live', windowSeconds: 30, outputTokens: 900, tokensPerSecond: 41.5, durationMs: 21000, window: 'stream', tokens: 'provider' },
   interaction: fixtureInteraction,
 };
@@ -88,10 +92,10 @@ type Min<T> = T extends unknown ? { [K in keyof T as {} extends Pick<T, K> ? nev
  */
 const sessionMax = {
   id: 'session-1', projectId: 'project-1', kind: 'native', title: '重构解析器', displayTitle: '2026-01-01 重构解析器', tags: ['parser'], state: 'running', titleSource: 'generated',
-  backendId: 'codex', backendProfileId: 'codex-default', nativeSessionId: 'chat-1', previousNativeSessionIds: ['chat-0'], quickExitCount: 1,
+  backendId: 'codex', backendProfileId: 'codex-default', nativeSessionId: 'chat-1', previousNativeSessionIds: ['chat-0'], inheritedHistory: { nativeSessionId: 'chat-1', bytes: 4096 }, quickExitCount: 1,
   nativeRuntime: { address: '127.0.0.1:4500', fingerprint: 'fp-runtime', attachment: { hook: 'acme.route', id: 'route-1' } }, cursorSessionId: 'chat-1', terminalId: 'term-1',
   resumePicker: false, model: 'gpt-5', mode: 'default', approval: 'on-request', archivedAt: at(9), error: 'exit 1', configRevision: 3, configPending: true,
-  creationFingerprint: 'fp-create', lastActivityAt: at(8), seenActivityAt: at(7), activeSince: at(7), pinnedAt: at(6), pinRank: 1,
+  creationFingerprint: 'fp-create', lastActivityAt: at(8), seenActivityAt: at(7), activeSince: at(7), pinnedAt: at(6), pinRank: 1, listed: true,
   origin: { kind: 'fork', sessionId: 'session-0', runId: 'run-0', groupId: 'group-1', templateId: 'template-1', scheduleId: 'schedule-1' },
   handedOffTo: 'session-2', toolGroups: ['riffet.core', 'device:phone-1'], extensionsOff: ['mcp:docs', 'skill:review'], terminalHold: { since: at(8), pid: 4242 },
   goal: { objective: '让解析器测试全部通过', status: 'budget_limited', reason: '还有两个用例失败', tokensUsed: 120000, tokenBudget: 100000, seconds: 900, updatedAt: at(8) }, workItemId: 'work-item-1', agentMemberId: 'default', createdAt: at(0), updatedAt: at(9),
@@ -102,6 +106,7 @@ const activityMax = {
   id: 'claude:bg-1', kind: 'background_task', status: 'completed', title: 'npm test', detail: 'ok', blobRef: 'blob-activity', toolCallId: 'bash-1',
   startedAt: at(1), endedAt: at(5), durationMs: 4000, stop: { via: 'session' }, compaction: { trigger: 'auto', preTokens: 150000, postTokens: 30000 },
   task: { kind: 'shell', command: 'npm test', exitCode: 0 }, command: { name: 'compact' },
+  modelFallback: { model: 'claude-opus-5', originalModel: 'claude-opus-5-5', trigger: 'refusal', scope: 'session', reason: 'Opus 5 is answering instead.' },
 } satisfies Required<NativeActivity>;
 const activityMin = { id: 'claude:c1', kind: 'compaction', status: 'running', title: '上下文压缩' } satisfies Min<NativeActivity>;
 
@@ -261,8 +266,47 @@ const syncSource = kotlinFile('riffet.contracts', [
 ['internal val SYNC_MIN_FIXTURES: List<Pair<String, String>>', syncEntries(syncMin)],
 ['internal val SYNC_FUTURE_FIXTURES: List<Pair<String, String>>', syncEntries(syncFuture)]);
 
+/**
+ * Native runs for the Kotlin standing parity test (`RunStandingParityTest`): every row `WRITTEN` holds, the extra rows
+ * of `tests/run-standing-parity.test.ts` (kept in step by hand), and the copies this client makes before the server
+ * answered. `native.standing` is what the server computes from the run; the older fields stay beside it until they are removed.
+ */
+function standingExtra(name: string, legacy: Legacy, patch: Partial<NativeRunDetails> & { timings?: Record<string, number> }): [string, Run] {
+  const base = legacyRun(legacy);
+  return [name, { ...base, native: { ...base.native!, ...patch, timings: { ...base.native!.timings, ...patch.timings } } }];
+}
+function localCopy(name: string, native: Partial<NativeRunDetails>, state: Run['state'], standing: RunStanding): [string, Run] {
+  const base = legacyRun({ state, delivery: 'queued' });
+  return [name, { ...base, native: { ...base.native!, fingerprint: 'client-pending', attempt: 0, ...native, standing } }];
+}
+const withStanding = ([name, run]: [string, Run]): [string, Run] => [name, { ...run, native: { ...run.native!, standing: standingOf(legacyLifecycleOf(run)!) } }];
+// The `extra:` rows mirror `extras` in tests/run-standing-parity.test.ts; keep them in step until both read one shared module.
+const standingRows: Array<[string, Run]> = [
+  ...WRITTEN.map(([name, legacy]): [string, Run] => [name, legacyRun(legacy)]),
+  standingExtra('extra: steer written, provider accepted, echo not seen', { state: 'queued', delivery: 'input_sent', stage: 'steer_confirmation', steer: true, written: true }, { timings: { providerAcceptedAt: 2 } }),
+  standingExtra('extra: steer written, echo not seen', { state: 'queued', delivery: 'input_sent', stage: 'steer_confirmation', steer: true, written: true }, {}),
+  standingExtra('extra: steer being written', { state: 'queued', delivery: 'dispatching', stage: 'input', steer: true, written: true }, {}),
+  standingExtra('extra: steer fell back, queued', { state: 'queued', delivery: 'queued', stage: 'steer_fallback' }, { timings: { fallbackAt: 3 } }),
+  standingExtra('extra: steer fell back, running', { state: 'running', delivery: 'observed', stage: 'executing', id: true, turn: true }, { timings: { fallbackAt: 3 } }),
+  standingExtra('extra: preparing, resuming the CLI', { state: 'queued', delivery: 'preparing', stage: 'resuming' }, {}),
+  standingExtra('extra: uncertain, nothing written', { state: 'interrupted', delivery: 'uncertain' }, {}),
+  standingExtra('extra: steer rejected after its dispatch', { state: 'failed', delivery: 'failed', stage: 'steer_rejected', steer: true, written: true }, {}),
+  standingExtra('extra: failed after the fence, never echoed', { state: 'failed', delivery: 'failed', stage: 'prepare', written: true }, {}),
+  standingExtra('extra: outbox failure', { state: 'failed', delivery: 'failed', stage: 'outbox_failure' }, {}),
+].map(withStanding);
+standingRows.push(
+  localCopy('local: submitting', { stage: 'http_pending' }, 'queued', { status: 'submitting', kind: 'message', input: 'unwritten', occupying: true, actions: [] }),
+  localCopy('local: submitting a steer', { stage: 'http_pending', intent: 'steer' }, 'queued', { status: 'submitting', kind: 'steer', input: 'unwritten', occupying: true, actions: [] }),
+  localCopy('local: no answer in time', { stage: 'http_unknown', delivery: 'uncertain' }, 'interrupted', { status: 'unconfirmed', kind: 'message', input: 'unwritten', occupying: true, actions: ['check', 'retry'] }),
+  localCopy('local: rejected before it was sent', { stage: 'outbox_failure', delivery: 'failed' }, 'failed', { status: 'send_failed', kind: 'message', input: 'unwritten', occupying: false, actions: ['restore'] }),
+);
+const standingSource = kotlinFile('riffet.ui.state', [
+  'One native Run per row of apps/server/src/store/run-lifecycle-rows.ts (WRITTEN), the extras of tests/run-standing-parity.test.ts',
+  'and the copies this client makes locally. `native.standing` is standingOf(legacyLifecycleOf(run)); the older fields stay beside it.',
+], ['internal val RUN_STANDING_FIXTURES: List<Pair<String, String>>', standingRows.map(([name, run]) => `${JSON.stringify(name)} to ${rawString(JSON.stringify(run))}`)]);
+
 let stale = false;
-for (const [path, generated] of [[syncOut, syncSource]] as const) {
+for (const [path, generated] of [[syncOut, syncSource], [standingOut, standingSource]] as const) {
   const name = relative(root, path);
   if (checkOnly) {
     let current = '';

@@ -1,10 +1,77 @@
 import { describe, expect, it } from 'vitest';
-import { PENDING_ROW_POS, type NativeJob, type NativeRunDetails, type NativeWorkbenchEvent, type Run, type WorkbenchEvent } from '../../contracts/src/index.js';
+import {
+  PENDING_ROW_POS, standingOf, type IngressState, type NativeJob, type NativeRunDetails, type NativeWorkbenchEvent, type Run, type RunLifecycle, type TurnExecution, type WorkbenchEvent,
+} from '../../contracts/src/index.js';
 import { buildTimeline, IncrementalTimeline } from './buildTimeline.js';
 import { appendProjectedEvents, projectEvents, projectionIndexes } from './projectEvents.js';
 import { timelineRows, type RowContent } from './rows.js';
 import { activeTurnState, analyzeTimelineTurns, timelineTurnKeys } from './timelineTurns.js';
 import type { TimelineItem } from './model.js';
+
+/*
+ * `apps/server/src/store/run-lifecycle.ts#legacyLifecycleOf` reads the older fields these fixtures still use
+ * into a `RunLifecycle`; this is the same mapping, mirrored here because `packages/` may not import `apps/`
+ * (layering). It only needs to stay in step with that function's own tests (`run-lifecycle.test.ts`), not with
+ * production reads: no production code in this package decides anything from `delivery`/`stage` any more.
+ */
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+function legacyIngressOf(run: Run, native: NativeRunDetails): IngressState {
+  const steer = native.intent === 'steer';
+  const stage = native.stage;
+  const receipt = native.nativeMessageId ? { via: 'echo' as const, nativeMessageId: native.nativeMessageId } : native.delivery === 'observed' || run.state === 'completed' ? { via: 'outcome' as const } : undefined;
+  if (run.state === 'cancelled') return { kind: 'aborted', cause: stage === 'steer_replaced' ? 'replaced_by_steer' : 'withdrawn', restorable: false };
+  if (run.state === 'completed') return { kind: 'delivered', receipt: receipt! };
+  if (run.state === 'failed' || native.delivery === 'failed') {
+    if (native.nativeMessageId) return { kind: 'delivered', receipt: receipt! };
+    const restorable = (steer && stage === 'steer_rejected') || !native.queueReleasedAt;
+    return { kind: 'aborted', cause: stage === 'provider_failed' || stage === 'steer_rejected' ? 'rejected' : 'not_sent', restorable };
+  }
+  if (native.delivery === 'cancelled') {
+    if (native.nativeMessageId) return { kind: 'delivered', receipt: receipt! };
+    return { kind: 'unconfirmed_released', cause: 'no_receipt', releasedAt: run.updatedAt, proof: 'stop_confirmed' };
+  }
+  switch (native.delivery) {
+    case 'queued': return { kind: 'queued', lane: 'ordinary' };
+    case 'preparing': return { kind: 'preparing', step: stage === 'resuming' ? 'resuming' : stage === 'steer_waiting_boundary' ? 'awaiting_boundary' : 'runtime' };
+    case 'dispatching': case 'input_sent':
+      if (native.queueReleasedAt) return { kind: 'unconfirmed_released', cause: 'no_receipt', releasedAt: native.queueReleasedAt, proof: 'user' };
+      if (run.state === 'running' && !steer) return { kind: 'delivered', receipt: { via: 'outcome' } };
+      return { kind: 'fenced', phase: native.delivery === 'dispatching' ? 'writing' : 'awaiting_echo', ...(finite(native.timings?.providerAcceptedAt) ? { providerAcceptedAt: native.timings!.providerAcceptedAt } : {}) };
+    case 'observed': return { kind: 'delivered', receipt: receipt! };
+    case 'uncertain':
+      if (native.nativeMessageId && !steer) return { kind: 'delivered', receipt: receipt! };
+      if (native.queueReleasedAt) return { kind: 'unconfirmed_released', cause: 'no_receipt', releasedAt: native.queueReleasedAt, proof: 'user' };
+      return { kind: 'unconfirmed_blocking', cause: stage === 'stop_unconfirmed' ? 'stop_unconfirmed' : 'no_receipt' };
+  }
+}
+function legacyExecutionOf(run: Run, native: NativeRunDetails, ingress: Extract<IngressState, { kind: 'fenced' | 'delivered' | 'unconfirmed_blocking' | 'unconfirmed_released' }>): TurnExecution | undefined {
+  const stage = native.stage;
+  if (run.state === 'completed') return { kind: 'settled', finality: 'authoritative', by: 'provider', outcome: 'completed' };
+  if (run.state === 'failed' || native.delivery === 'failed') return { kind: 'settled', finality: 'authoritative', by: 'provider', outcome: 'failed' };
+  if (native.delivery === 'cancelled') {
+    if (stage === 'turn_outcome_unknown') return { kind: 'settled', finality: 'inferred', outcome: 'unknown', by: 'idle' };
+    return { kind: 'settled', finality: 'authoritative', by: 'user_stop', outcome: 'stopped' };
+  }
+  if (ingress.kind !== 'delivered') return undefined;
+  if (native.delivery === 'uncertain') return { kind: 'unresolved', cause: stage === 'stop_unconfirmed' ? 'stop_unconfirmed' : 'runtime_lost' };
+  if (run.state === 'interrupted') return stage === 'interrupted' ? { kind: 'settled', finality: 'authoritative', by: 'user_stop', outcome: 'stopped' } : { kind: 'settled', finality: 'inferred', outcome: 'unknown', by: 'dropped' };
+  return { kind: 'running' };
+}
+function legacyLifecycleOfForTests(run: Run): RunLifecycle | undefined {
+  const native = run.native;
+  if (!native) return undefined;
+  const ingress = legacyIngressOf(run, native);
+  if (native.intent === 'steer') return { role: 'steer', ingress, target: { nativeSessionId: native.nativeSessionId ?? '', turnId: native.nativeTurnId ?? '' } };
+  const sentOn = finite(native.timings?.fallbackAt) ? { sentOn: true as const } : {};
+  if (ingress.kind === 'queued' || ingress.kind === 'preparing' || ingress.kind === 'aborted') return { role: 'message', ...sentOn, ingress };
+  const execution = legacyExecutionOf(run, native, ingress);
+  return execution ? { role: 'message', ...sentOn, ingress, execution } : { role: 'message', ...sentOn, ingress };
+}
+/** The standing this test's fixtures carry, derived from the same older fields they already set. */
+function standingForFixture(run: Run) {
+  const lifecycle = legacyLifecycleOfForTests(run);
+  return lifecycle ? standingOf(lifecycle) : undefined;
+}
 
 /*
  * The projection contract (docs/SYNC-V3.md, 时间线由服务端折叠): each scenario is a rule the fold could
@@ -29,13 +96,14 @@ function appRun(id: string, state: Run['state'], prompt: string, second = 0): Ru
 }
 
 function nativeRun(id: string, state: Run['state'], prompt: string, second: number, native: Partial<NativeRunDetails>): Run {
-  return {
+  const run: Run = {
     ...appRun(id, state, prompt, second),
     native: {
       input: { text: prompt, attachmentIds: [], context: [] }, config: { mode: 'default' },
       fingerprint: `fp-${id}`, delivery: 'observed', attempt: 1, configRevision: 1, ...native,
     },
   };
+  return { ...run, native: { ...run.native!, standing: standingForFixture(run) } };
 }
 
 const activity = (sequence: number, status: string, extra: Record<string, unknown> = {}) => ev(sequence, 'session/update', {
@@ -460,14 +528,15 @@ const jobsOf = (scenario: Scenario) => scenario.jobs ? new Map(Object.entries(sc
 
 describe('timeline projection contract', () => {
   it('joins an exact native queue receipt before its message id is persisted without adding another prompt', () => {
-    const sending = nativeRun('queued-input', 'running', 'follow-up', 1, { delivery: 'input_sent', stage: 'input_sent' });
+    const sending = nativeRun('queued-input', 'queued', 'follow-up', 1, { delivery: 'input_sent', stage: 'input_sent' });
     const receipt = ev(2, 'native_input_receipt', { commandId: sending.commandId, ...text('follow-up') }, {
       runId: sending.id, nativeId: 'queue-receipt',
     });
     const before = buildTimeline(projectEvents([receipt]), [sending]);
     expect(before).toHaveLength(1);
     expect(before[0]).toMatchObject({ kind: 'user', key: 'user:cmd-queued-input', run: sending });
-    const observed = { ...sending, native: { ...sending.native!, nativeMessageId: 'queue-receipt', delivery: 'observed' as const } };
+    const observedNative = { ...sending.native!, nativeMessageId: 'queue-receipt', delivery: 'observed' as const };
+    const observed = { ...sending, native: { ...observedNative, standing: standingForFixture({ ...sending, native: observedNative }) } };
     const after = buildTimeline(projectEvents([receipt]), [observed]);
     expect(after).toHaveLength(1);
     expect(after[0]).toMatchObject({ kind: 'user', key: 'user:cmd-queued-input', run: observed });
@@ -794,5 +863,71 @@ describe('timeline projection contract', () => {
       { kind: 'user', key: 'u2s', text: 'also check', attachments: [], run: steer, event: steeredProjected[1]!, turn: 'run:turn-2' },
     ];
     expect(activeTurnState(steeredItems, analyzeTimelineTurns(steeredItems, true), at(20))).toEqual({ inTimeline: true, startedAt: ms(20) });
+  });
+
+  it('keeps a later user_message_chunk with a reused native prompt alias as its own message', () => {
+    const owner = nativeRun('run-owner', 'completed', 'start five workers', 1, {
+      nativeMessageId: 'request:req-1', nativeTurnId: 'req-1', nativeSessionId: 'chat-1',
+    });
+    const events = [
+      ev(1, 'user_message_chunk', text('start five workers'), {
+        runId: 'turn:87:blob', nativeId: '87:0', nativeAliases: ['87:blob:0', 'request:req-1'], nativeTurnId: 'req-1',
+      }),
+      ev(2, 'agent_message_chunk', text('Workers launched.'), {
+        runId: 'turn:87:blob', nativeId: '101:1', nativeTurnId: 'req-1',
+      }),
+      ev(3, 'user_message_chunk', text('move charts to plugin repo'), {
+        runId: 'turn:87:blob', nativeId: '107:0', nativeAliases: ['107:blob:0', 'request:req-1'], nativeTurnId: 'req-1',
+      }),
+      ev(4, 'agent_message_chunk', text('Checking plugin repo.'), {
+        runId: 'turn:87:blob', nativeId: '108:1', nativeTurnId: 'req-1',
+      }),
+    ];
+    const items = buildTimeline(projectEvents(events), [owner], undefined, undefined, 'chat-1');
+    const users = items.filter((item): item is Extract<TimelineItem, { kind: 'user' }> => item.kind === 'user');
+    expect(users.map(u => ({ key: u.key, text: u.text, runId: u.run?.id }))).toEqual([
+      { key: 'user:cmd-run-owner', text: 'start five workers', runId: 'run-owner' },
+      { key: 'event:107:0', text: 'move charts to plugin repo', runId: undefined },
+    ]);
+    expect(timelineTurnKeys(items)).toEqual(['run:run-owner', 'run:run-owner', 'run:run-owner', 'run:run-owner']);
+
+    // Incremental and seeded (frozen earlier user row) builds match the same invariant.
+    const incremental = new IncrementalTimeline();
+    const projected = projectEvents([]);
+    const indexes = projectionIndexes(projected);
+    for (let count = 1; count <= events.length; count += 1) {
+      appendProjectedEvents(projected, [events[count - 1]!], indexes);
+      expect(incremental.build(projected, [owner], undefined, 'chat-1'))
+        .toEqual(buildTimeline(projectEvents(events.slice(0, count)), [owner], undefined, undefined, 'chat-1'));
+    }
+    const seeded = new IncrementalTimeline({ seenRunIds: ['run-owner'], claimedHumanRuns: ['run-owner'], echoedRuns: ['run-owner'] });
+    const tailUsers = seeded.build(projectEvents(events.slice(2)), [owner], undefined, 'chat-1')
+      .filter((item): item is Extract<TimelineItem, { kind: 'user' }> => item.kind === 'user');
+    expect(tailUsers.map(u => ({ key: u.key, text: u.text, runId: u.run?.id }))).toEqual([
+      { key: 'event:107:0', text: 'move charts to plugin repo', runId: undefined },
+    ]);
+  });
+
+  it('omits released uncertain runs older than the visible window while keeping unreleased queue-holding ones', () => {
+    const events = [
+      ev(10, 'user_message_chunk', text('current prompt'), { nativeId: 'msg-cur', nativeTurnId: 'turn-cur' }),
+      ev(11, 'agent_message_chunk', text('working...'), { nativeId: 'msg-cur-a', nativeTurnId: 'turn-cur' }),
+    ];
+    const runs = [
+      nativeRun('run-old-released', 'interrupted', 'old steer', 1, {
+        intent: 'steer', delivery: 'uncertain', stage: 'confirmation',
+        queueReleasedAt: at(2), inputEntry: { generation: 'stale-gen', seq: 5 },
+      }),
+      nativeRun('run-held', 'interrupted', 'unreleased steer', 3, {
+        intent: 'steer', delivery: 'uncertain', stage: 'confirmation',
+        inputEntry: { generation: 'stale-gen', seq: 6 },
+      }),
+      nativeRun('run-cur', 'running', 'current prompt', 10, {
+        nativeMessageId: 'msg-cur', nativeSessionId: 'chat-1', nativeTurnId: 'turn-cur',
+      }),
+    ];
+    const items = buildTimeline(projectEvents(events), runs, undefined, undefined, 'chat-1', { generation: 'new-gen', from: 10 });
+    const users = items.filter((item): item is Extract<TimelineItem, { kind: 'user' }> => item.kind === 'user');
+    expect(users.map(u => u.run?.id)).toEqual(['run-held', 'run-cur']);
   });
 });

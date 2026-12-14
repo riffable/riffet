@@ -36,9 +36,7 @@ struct TerminalHoldBar: View {
         )
         .overlay(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous).strokeBorder(palette.line, lineWidth: 1))
         .onChange(of: session.id) { _, _ in error = nil }
-        .confirmationDialog("结束终端中的进程？", isPresented: $confirming) {
-            Button("结束进程", role: .destructive) { Task { await release(force: true) } }
-        }
+        .confirmSheet("结束终端中的进程？", isPresented: $confirming, action: SheetAction("结束进程", kind: .danger) { Task { await release(force: true) } })
     }
 
     private func release(force: Bool) async {
@@ -72,41 +70,33 @@ struct TerminalResumeSheet: View {
     private enum Field { case id, command }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            HStack {
-                Text("在终端恢复").font(.riffet(size: S(16), weight: .semibold))
-                Spacer()
-                Button { dismiss() } label: { Image(icon: "xmark") }
-                    .buttonStyle(IconButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("关闭")
-            }
-            if let resume {
-                row("会话 ID", resume.nativeSessionId, .id) { copy(.id, resume.nativeSessionId) }
-                row("命令", resume.command, .command) { Task { await copyCommand(resume.command) } }
-                Text("复制命令时会停止 Riffet 中这个会话的进程，终端运行期间这里无法发送。")
-                    .font(.riffet(size: S(12)))
-                    .foregroundStyle(palette.fg3)
-                    .fixedSize(horizontal: false, vertical: true)
-                if resume.credentialsOmitted {
-                    Text("终端不会带上 Riffet 中配置的模型接口和密钥。")
+        SheetScaffold("在终端恢复", primary: SheetAction("关闭") { dismiss() }, cancelTitle: nil) {
+            VStack(alignment: .leading, spacing: Space.md) {
+                if let resume {
+                    row("会话 ID", resume.nativeSessionId, .id) { copy(.id, resume.nativeSessionId) }
+                    row("命令", resume.command, .command) { Task { await copyCommand(resume.command) } }
+                    Text("复制命令时会停止 Riffet 中这个会话的进程，终端运行期间这里无法发送。")
                         .font(.riffet(size: S(12)))
                         .foregroundStyle(palette.fg3)
                         .fixedSize(horizontal: false, vertical: true)
+                    if resume.credentialsOmitted {
+                        Text("终端不会带上 Riffet 中配置的模型接口和密钥。")
+                            .font(.riffet(size: S(12)))
+                            .foregroundStyle(palette.fg3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if error == nil {
+                    Spinner(size: .mini).frame(maxWidth: .infinity)
                 }
-            } else if error == nil {
-                Spinner(size: .mini).frame(maxWidth: .infinity)
-            }
-            if let error {
-                Text(error)
-                    .font(.riffet(size: S(12)))
-                    .foregroundStyle(palette.danger)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let error {
+                    Text(error)
+                        .font(.riffet(size: S(12)))
+                        .foregroundStyle(palette.danger)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .padding(Space.xl)
-        .frame(width: 460)
         .task {
             guard let api = workbench.host.api else { return }
             do { resume = try await api.resumeCommand(sessionId: session.id) }

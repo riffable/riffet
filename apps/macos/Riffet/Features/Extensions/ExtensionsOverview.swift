@@ -22,12 +22,12 @@ struct ExtensionsOverview: View {
         let kinds = ExtensionText.kindOrder.map { (kind: $0, value: stats.kinds[$0] ?? 0) }.filter { $0.value > 0 }
         let colors = chartColors(palette)
 
-        ScrollView {
+        PageScaffold(column: .board) {
             VStack(alignment: .leading, spacing: Space.lg) {
                 HStack(spacing: Space.sm) {
                     Text("\(agents.count) 个 Agent · \(sources.count) 个配置")
                     Image(icon: "info.circle")
-                        .help("按各 Agent 配置的扫描条目计数，同一文件跨配置或共享来源可能重复出现。")
+                        .tip("按各 Agent 配置的扫描条目计数，同一文件跨配置或共享来源可能重复出现。")
                 }
                 .font(.riffet(size: S(12)))
                 .foregroundStyle(palette.fg3)
@@ -52,11 +52,6 @@ struct ExtensionsOverview: View {
                         .foregroundStyle(palette.fg4)
                 }
             }
-            .padding(.horizontal, Space.lg)
-            .padding(.top, Space.md)
-            .padding(.bottom, Space.xxl)
-            .frame(maxWidth: 1180)
-            .frame(maxWidth: .infinity)
         }
     }
 
@@ -141,7 +136,7 @@ struct ExtensionsOverview: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("查看 \(backendTitle(row.id)) 的扩展")
+                        .tip("查看 \(backendTitle(row.id)) 的扩展")
                     }
                 }
                 .frame(minHeight: 180, alignment: .center)

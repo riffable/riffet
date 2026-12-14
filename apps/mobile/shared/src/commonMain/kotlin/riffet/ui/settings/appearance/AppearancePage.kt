@@ -1,5 +1,7 @@
 package riffet.ui.settings.appearance
 
+import riffet.ui.theme.EmphasisWeight
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,10 +31,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.DisplaySettings
-import riffet.shared.ThemeMode
 import riffet.theme.RiffetCodeThemes
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageStack
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageStack
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.settings.SettingsChoiceRow
 import riffet.ui.settings.SettingsFootnote
@@ -41,7 +42,6 @@ import riffet.ui.settings.SettingsNavigationRow
 import riffet.ui.settings.SettingsPage
 import riffet.ui.settings.SettingsSearchTarget
 import riffet.ui.settings.SettingsSwitchRow
-import riffet.ui.theme.AppearanceResourcesPicker
 import riffet.ui.theme.AppearanceSlot
 import riffet.ui.theme.LocalAppearanceResources
 import riffet.ui.theme.LocalRiffetColors
@@ -59,16 +59,14 @@ private sealed interface AppearanceRoute {
 }
 
 /**
- * The appearance category page (mobile.md §2.4): the theme gallery first, then colour mode and
- * AMOLED, then installed resources one level down. Refresh is the pull gesture.
+ * The theme page (mobile.md §2.4): the theme gallery first, then AMOLED and the code theme, then installed resources
+ * one level down. The colour mode and the new-session page are rows of the settings home. Refresh is the pull gesture.
  */
 @Composable
 internal fun AppearancePage(
     title: String,
     onBack: () -> Unit,
     searchTarget: SettingsSearchTarget?,
-    themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit,
     themes: List<ThemeEntry>,
     themeId: String,
     onThemeIdChange: (String) -> Unit,
@@ -88,16 +86,6 @@ internal fun AppearancePage(
                 SettingsFootnote(stringResource(Res.string.settings_theme_footnote))
                 val display = DisplaySettings.shared
                 SettingsGroup("") {
-                    SettingsChoiceRow(
-                        title = stringResource(Res.string.settings_color_mode),
-                        options = listOf(
-                            ThemeMode.SYSTEM.name to stringResource(Res.string.settings_theme_mode_system),
-                            ThemeMode.LIGHT.name to stringResource(Res.string.settings_theme_mode_light),
-                            ThemeMode.DARK.name to stringResource(Res.string.settings_theme_mode_dark),
-                        ),
-                        value = themeMode.name,
-                        onSelect = { name -> ThemeMode.entries.firstOrNull { it.name == name }?.let(onThemeModeChange) },
-                    )
                     SettingsSwitchRow(
                         title = stringResource(Res.string.settings_amoled),
                         description = stringResource(Res.string.settings_amoled_desc),
@@ -193,7 +181,7 @@ private fun ThemeCard(entry: ThemeEntry, selected: Boolean, onSelect: (String) -
             entry.name,
             style = LocalRiffetTypography.current.subhead,
             color = colors.fg,
-            fontWeight = if (selected) FontWeight.SemiBold else null,
+            fontWeight = if (selected) EmphasisWeight else null,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = ring + gap),

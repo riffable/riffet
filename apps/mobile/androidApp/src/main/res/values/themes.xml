@@ -8,7 +8,7 @@
   chance to set anything. The runtime setter still owns every later change (and the system dark
   toggle); this only removes the window between process start and the first composition.
 
-  AppCompat supplies cross-version app-language configuration; Compose owns the visible controls.
+  AppLanguages supplies localized resources to Compose and the Android host.
   See values-night/themes.xml for the dark variant.
 -->
 <resources>

@@ -1,8 +1,28 @@
 import { readdir, realpath, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { runProcess } from '../../git/exec.js';
-import { loopbackPort, stopProcessGroup } from './codex-app-server.js';
+import { canonicalPath } from '@riffet/plugin-api/kit';
+import { details, loopbackListeners, mapProcesses, probe, snapshot, type ProcessRow, type ProcessSnapshot } from '../../process/index.js';
+import { stopVerifiedGroup } from './child-process.js';
+import { loopbackPort, verifiedLoopbackCredential } from './codex-app-server.js';
+
+/** Normalizes `unix://` app-server socket endpoints through symlinks so stored addresses match `listWorkbenchAppServers`. */
+export async function canonicalAppServerAddress(address: string): Promise<string> {
+  if (!address.startsWith('unix://')) return address;
+  const socketPath = address.slice('unix://'.length);
+  if (!socketPath) return address;
+  return `unix://${await canonicalPath(socketPath)}`;
+}
+
+/** Where loopback app-servers of the Codex flavor `id` keep their token files: private to this user, outside any project. */
+export function appServerCredentialDir(id: string): string {
+  return join(homedir(), '.riffet', id, 'endpoints');
+}
+
+/** Every Codex flavor's credential directory, for code that looks for app-servers of any flavor. */
+export function appServerCredentialDirs(): string[] {
+  return ['codex', 'traex'].map(appServerCredentialDir);
+}
 
 /** A private socket directory or token file younger than this may belong to a spawn still under way. */
 const ARTIFACT_GRACE_MS = 10 * 60_000;
@@ -13,7 +33,7 @@ const SOCKET_DIR_PREFIX = 'cw-cx-';
  * process group is its own and outlives the server that started it.
  */
 export interface WorkbenchAppServer {
-  /** The process group the spawn created; signalling it also reaches the native child of a wrapper. */
+  /** The process group shared by a detached wrapper and its native child. */
   pgid: number;
   /** A live member of the group as listed: the leader may have exited while its native child serves. */
   pid: number;
@@ -27,30 +47,54 @@ export interface WorkbenchAppServer {
   owner?: string;
 }
 
-interface Row { pid: number; ppid: number; pgid: number; uid: number; command: string }
+interface Row extends ProcessRow { argv: string[] }
 
-/**
- * Lists them from `ps`. Only listeners this workbench can have started count: a Unix socket in a
- * `cw-cx-*` directory under the temp dir, or a loopback listener whose token file is in one of the
- * credential directories. An app-server the user runs themselves never matches either.
- */
-export async function listWorkbenchAppServers(credentialDirs: readonly string[]): Promise<WorkbenchAppServer[]> {
-  const table = await processTable();
-  if (!table) return [];
-  return await appServersIn(table.rows, credentialDirs);
+/** A detached wrapper leads its group. A child can own the listener before or after its parent exits. */
+async function candidates(table: ProcessSnapshot): Promise<{ rows: Row[]; complete: boolean }> {
+  const possible = [...table.rows.values()].filter(row => row.pgid > 1 && (
+    row.pid === row.pgid || row.ppid === row.pgid || row.ppid === 1 || !table.rows.has(row.pgid)
+    || row.name.startsWith('codex') || row.name.startsWith('traex')
+  ));
+  const matches = await mapProcesses(possible, async row => {
+    const argv = (await details(row, ['argv']))?.argv;
+    if (!argv) return undefined;
+    return argv.includes('app-server') && flag(argv, '--listen') ? { ...row, argv } : null;
+  });
+  return { rows: matches.filter((row): row is Row => Boolean(row)), complete: table.complete && !matches.includes(undefined) };
+}
+
+export async function listWorkbenchAppServers(credentialDirs: readonly string[], sample?: ProcessSnapshot): Promise<WorkbenchAppServer[]> {
+  const table = sample ?? await snapshot();
+  return table ? appServersIn((await candidates(table)).rows, credentialDirs) : [];
 }
 
 /**
- * Ends the app-server at a session's stored address. `dispose()` can only end what its own client
- * spawned or verified; this covers a daemon an earlier service instance left behind, which a
- * conversation that is archived or deleted before anyone reopens it still owns. A no-op when nothing
- * listens there any more.
+ * True if we stopped the owner, false if it was already gone, undefined if still unconfirmed.
+ * Replacement requires a verified stop. Idempotent retirement may also accept a known exit.
  */
-export async function stopWorkbenchAppServerAt(address: string, credentialDirs: readonly string[]): Promise<boolean> {
-  const target = (await listWorkbenchAppServers(credentialDirs)).find(server => server.address === address);
-  if (!target) return false;
-  await stopWorkbenchAppServer(target);
-  return true;
+export async function stopWorkbenchAppServerAt(
+  address: string, credentialDirs: readonly string[], expectedGroup?: number,
+): Promise<boolean | undefined> {
+  const targetAddress = await canonicalAppServerAddress(address);
+  const table = await snapshot();
+  if (!table?.complete) return undefined;
+  const scanned = await candidates(table);
+  const targets = (await appServersIn(scanned.rows, credentialDirs)).filter(server => server.address === targetAddress);
+  if (!targets.length) {
+    if (!scanned.complete || (expectedGroup && table.groups.has(expectedGroup))) return undefined;
+    // A missing socket or token alone cannot prove that the writer has stopped.
+    if (scanned.rows.some(row => flag(row.argv, '--listen') === address)) return undefined;
+    const port = loopbackPort(address);
+    if (port) return (await loopbackListeners(port).catch(() => undefined))?.length === 0 ? false : undefined;
+    if (targetAddress.startsWith('unix://')) {
+      try { await stat(targetAddress.slice('unix://'.length)); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; }
+    }
+    return undefined;
+  }
+  const target = targets[0]!;
+  if (targets.length !== 1 || (expectedGroup !== undefined && expectedGroup !== target.pgid)) return undefined;
+  return await stopWorkbenchAppServer(target, table) ? true : undefined;
 }
 
 export interface AppServerSweep {
@@ -79,60 +123,74 @@ export interface AppServerSweepScope {
  * archived conversations — since another workbench instance on this machine binds its daemons in a
  * store this one cannot read.
  */
-export async function sweepWorkbenchAppServers(scope: AppServerSweepScope, credentialDirs: readonly string[]): Promise<AppServerSweep> {
-  const table = await processTable();
-  if (!table) return { stopped: [], live: [], removedArtifacts: 0 };
-  const servers = await appServersIn(table.rows, credentialDirs);
-  const remotes = await remoteAddresses(table.rows);
-  const stopped: WorkbenchAppServer[] = [];
-  for (const server of servers) {
-    if (server.ppid !== 1) continue;
-    if (server.address && (scope.bound.has(server.address) || remotes.has(server.address))) continue;
-    const ours = (scope.owner !== undefined && server.owner === scope.owner) || Boolean(server.address && scope.archived.has(server.address));
-    if (!ours) continue;
-    try { await stopWorkbenchAppServer(server); stopped.push(server); }
-    catch { /* the next sweep retries */ }
-  }
-  const live = servers.filter(server => !stopped.includes(server));
-  // By name: the temp dir is reachable through two paths, and a command line may use either.
-  const liveDirectories = new Set(live.flatMap(server => server.directory ? [basename(server.directory)] : []));
-  const liveTokens = new Set(live.flatMap(server => server.tokenFile ? [basename(server.tokenFile)] : []));
-  let removedArtifacts = 0;
-  const remove = async (path: string, name: string, liveNames: Set<string>) => {
-    if (liveNames.has(name) || table.commands.includes(name) || !await stale(path)) return;
-    await rm(path, { recursive: true, force: true }).then(() => { removedArtifacts++; }, () => undefined);
-  };
-  const temp = tmpdir();
-  for (const name of await readdir(temp).catch(() => [] as string[])) {
-    if (name.startsWith(SOCKET_DIR_PREFIX)) await remove(join(temp, name), name, liveDirectories);
-  }
-  for (const root of await credentialRoots(credentialDirs)) {
-    for (const name of await readdir(root).catch(() => [] as string[])) {
-      if (name.endsWith('.token')) await remove(join(root, name), name, liveTokens);
+export async function sweepWorkbenchAppServers(
+  scope: AppServerSweepScope, credentialDirs: readonly string[], table: ProcessSnapshot,
+): Promise<AppServerSweep> {
+  const scanned = await candidates(table);
+  const servers = await appServersIn(scanned.rows, credentialDirs);
+  const keepAll = { stopped: [], live: servers, removedArtifacts: 0 };
+  if (!scanned.complete) return keepAll;
+  const bound = new Set(await Promise.all([...scope.bound].map(canonicalAppServerAddress)));
+  const archived = new Set(await Promise.all([...scope.archived].map(canonicalAppServerAddress)));
+  const orphans = servers.filter(server => server.ppid === 1 && !(server.address && bound.has(server.address))
+    && ((scope.owner !== undefined && server.owner === scope.owner) || (server.address && archived.has(server.address))));
+
+  // A launch in progress and an attached TUI can both refer to a socket by a different spelling.
+  const liveNames = new Set(servers.flatMap(server => [server.directory, server.tokenFile].flatMap(path => path ? [basename(path)] : [])));
+  const staleFiles = new Map<string, string>();
+  const inspect = async (dir: string, accept: (name: string) => boolean) => {
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      if (accept(name) && !liveNames.has(name) && await stale(join(dir, name))) staleFiles.set(join(dir, name), name);
     }
+  };
+  await inspect(tmpdir(), name => name.startsWith(SOCKET_DIR_PREFIX));
+  for (const root of await credentialRoots(credentialDirs)) await inspect(root, name => name.endsWith('.token'));
+  if (!orphans.length && !staleFiles.size) return keepAll;
+
+  // Only a destructive pass needs to exclude references in arbitrary command lines (including wrappers).
+  const known = new Map(scanned.rows.map(row => [row.pid, row.argv]));
+  const remotes = new Set<string>();
+  const checked = await mapProcesses([...table.rows.values()], async row => {
+    const argv = known.get(row.pid) ?? (await details(row, ['argv']))?.argv;
+    if (!argv) return (await probe(row.pid)).kind === 'gone';
+    const remote = flag(argv, '--remote');
+    if (remote) {
+      const port = loopbackPort(remote);
+      remotes.add(port === undefined ? await canonicalAppServerAddress(remote) : `ws://127.0.0.1:${port}`);
+    }
+    for (const [path, name] of staleFiles) if (argv.some(arg => arg.includes(name))) staleFiles.delete(path);
+    return true;
+  });
+  if (!checked.every(Boolean)) return keepAll;
+  const stopped: WorkbenchAppServer[] = [];
+  for (const server of orphans) {
+    if (server.address && remotes.has(server.address)) continue;
+    if (await stopWorkbenchAppServer(server, table)) stopped.push(server);
   }
-  return { stopped, live, removedArtifacts };
+  let removedArtifacts = 0;
+  for (const path of staleFiles.keys()) {
+    if (!await stale(path)) continue;
+    await rm(path, { recursive: true, force: true }).then(() => { removedArtifacts++; }, () => undefined);
+  }
+  return { stopped, live: servers.filter(server => !stopped.includes(server)), removedArtifacts };
 }
 
-async function stopWorkbenchAppServer(server: WorkbenchAppServer): Promise<void> {
-  await stopProcessGroup(server.pgid);
+async function stopWorkbenchAppServer(server: WorkbenchAppServer, table: ProcessSnapshot): Promise<boolean> {
+  let anchor = table.rows.get(server.pid);
+  if (server.tokenFile) {
+    const port = server.address && loopbackPort(server.address);
+    if (!port) return false;
+    // A launcher can advertise a port its child never obtained. Only the verified listener
+    // from this scan, using this exact token file, may authorize the stop.
+    const listener = await verifiedLoopbackCredential(port, dirname(server.tokenFile)).catch(() => undefined);
+    if (!listener || listener.tokenFile !== server.tokenFile) return false;
+    anchor = table.rows.get(listener.pid);
+    if (anchor?.start !== listener.start) return false;
+  }
+  if (!anchor || anchor.pgid !== server.pgid || !await stopVerifiedGroup(anchor, table)) return false;
   if (server.directory) await rm(server.directory, { recursive: true, force: true }).catch(() => undefined);
   if (server.tokenFile) await rm(server.tokenFile, { force: true }).catch(() => undefined);
-}
-
-async function processTable(): Promise<{ rows: Row[]; commands: string } | undefined> {
-  if (process.platform === 'win32') return undefined;
-  const result = await runProcess('ps', ['-A', '-ww', '-o', 'pid=,ppid=,pgid=,uid=,command='], { cwd: process.cwd(), timeoutMs: 3000, env: { ...process.env, LC_ALL: 'C' } });
-  if (result.code !== 0 || result.timedOut) return undefined;
-  const uid = process.getuid?.();
-  const rows: Row[] = [];
-  for (const line of result.stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (!match) continue;
-    const row = { pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), uid: Number(match[4]), command: match[5]! };
-    if (uid === undefined || row.uid === uid) rows.push(row);
-  }
-  return { rows, commands: rows.map(row => row.command).join('\n') };
+  return true;
 }
 
 async function appServersIn(rows: readonly Row[], credentialDirs: readonly string[]): Promise<WorkbenchAppServer[]> {
@@ -141,8 +199,8 @@ async function appServersIn(rows: readonly Row[], credentialDirs: readonly strin
   const found = new Map<number, WorkbenchAppServer>();
   for (const row of rows) {
     // A wrapper and its native child share the group; either may be the one still alive.
-    if (found.has(row.pgid) || row.pgid <= 1 || !/(?:^|\s)app-server(?:\s|$)/.test(row.command)) continue;
-    const listen = flag(row.command, '--listen');
+    if (found.has(row.pgid)) continue;
+    const listen = flag(row.argv, '--listen');
     if (listen?.startsWith('unix://')) {
       const socketPath = listen.slice('unix://'.length), directory = dirname(socketPath);
       if (basename(socketPath) !== 's' || !basename(directory).startsWith(SOCKET_DIR_PREFIX) || !temps.has(dirname(directory))) continue;
@@ -150,7 +208,7 @@ async function appServersIn(rows: readonly Row[], credentialDirs: readonly strin
       const owner = /^cw-cx-([0-9a-f]{12})-/.exec(basename(directory))?.[1];
       found.set(row.pgid, { pgid: row.pgid, pid: row.pid, ppid: row.ppid, directory, ...(canonical ? { address: `unix://${canonical}` } : {}), ...(owner ? { owner } : {}) });
     } else if (listen && loopbackPort(listen) !== undefined) {
-      const named = flag(row.command, '--ws-token-file');
+      const named = flag(row.argv, '--ws-token-file');
       const tokenFile = named ? await realpath(named).catch(() => undefined) : undefined;
       if (!tokenFile || !credentials.some(root => dirname(tokenFile) === root)) continue;
       const owner = /^([0-9a-f]{12})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.token$/.exec(basename(tokenFile))?.[1];
@@ -160,33 +218,16 @@ async function appServersIn(rows: readonly Row[], credentialDirs: readonly strin
   return [...found.values()];
 }
 
-/** Endpoints running TUIs are attached to, in the canonical form sessions store. */
-async function remoteAddresses(rows: readonly Row[]): Promise<Set<string>> {
-  const addresses = new Set<string>();
-  for (const row of rows) {
-    const remote = flag(row.command, '--remote');
-    if (!remote) continue;
-    if (remote.startsWith('unix://')) {
-      const canonical = await realpath(remote.slice('unix://'.length)).catch(() => undefined);
-      if (canonical) addresses.add(`unix://${canonical}`);
-    } else {
-      const port = loopbackPort(remote);
-      if (port !== undefined) addresses.add(`ws://127.0.0.1:${port}`);
-    }
-  }
-  return addresses;
-}
-
-/** The value after a flag in a `ps` command line; the paths compared here never contain spaces. */
-function flag(command: string, name: string): string | undefined {
-  const match = new RegExp(`(?:^|\\s)${name}(?:=|\\s+)(\\S+)`).exec(command);
-  return match?.[1];
+function flag(argv: readonly string[], name: string): string | undefined {
+  const i = argv.findIndex(arg => arg === name || arg.startsWith(`${name}=`));
+  if (i < 0) return undefined;
+  return argv[i] === name ? argv[i + 1] : argv[i]!.slice(name.length + 1);
 }
 
 /** `tmpdir()` as spawned (`/var/folders/…`) and resolved (`/private/var/folders/…`). */
 async function tempRoots(): Promise<string[]> {
   const root = tmpdir();
-  return [...new Set([root, await realpath(root).catch(() => root)])];
+  return [...new Set([root, await canonicalPath(root)])];
 }
 
 async function credentialRoots(credentialDirs: readonly string[]): Promise<string[]> {

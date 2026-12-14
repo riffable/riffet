@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { ChannelAccountInfo, ChannelBindCode, ChannelHealth, ChannelProviderInfo, ChannelsState } from '@contracts';
+import type { ChannelAccountInfo, ChannelBindCandidate, ChannelBindCode, ChannelHealth, ChannelProviderInfo, ChannelsState } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { IconBot, IconCircle, IconCircleAlert, IconCircleCheck, IconCopy, IconExternalLink, IconRefreshCw } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { copyWithToast } from '@/lib/files';
 import { formatTime } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
-import { cn, errorMessage } from '@/lib/utils';
+import { cn, errorMessage, timeAgo } from '@/lib/utils';
 
 export const botName = (account: ChannelAccountInfo, fallback?: string) =>
   account.botName || account.identity?.value || fallback || account.appId || account.id;
@@ -35,6 +36,7 @@ export function useChannelHealth(account: ChannelAccountInfo | undefined, interv
   const [loading, setLoading] = useState(false);
   const id = account?.id;
   const connection = account?.status.state;
+  const hasEvent = Boolean(account?.status.lastEventAt);
   const read = useCallback(async (refresh: boolean) => {
     if (!id) return;
     setLoading(true);
@@ -42,8 +44,8 @@ export function useChannelHealth(account: ChannelAccountInfo | undefined, interv
     catch { /* the last reading stays */ }
     finally { setLoading(false); }
   }, [id]);
-  // A change of connection state or of the platform's last event is worth a fresh read.
-  useEffect(() => { void read(false); }, [read, connection, account?.enabled]);
+  // A change of connection state or of the platform's first event is worth a fresh read.
+  useEffect(() => { void read(false); }, [read, connection, account?.enabled, hasEvent]);
   useVisibleInterval(() => void read(false), intervalMs ?? 0, Boolean(intervalMs));
   return { health, loading, refresh: () => read(true) };
 }
@@ -73,6 +75,29 @@ export function CheckItem({ state, title, detail, action }: { state: CheckState;
       {detail && <span className="text-xs text-fg-3">{detail}</span>}
     </div>
     {action}
+  </div>;
+}
+
+/** A private-chat sender waiting to be confirmed as the bot's first bound identity. */
+export function BindCandidateRow({ candidate, busy, onDecide }: {
+  candidate: ChannelBindCandidate;
+  busy: boolean;
+  onDecide: (decision: 'confirm' | 'dismiss') => void;
+}) {
+  const sender = candidate.name || candidate.userId;
+  return <div className="flex items-center gap-3 py-2.5 max-md:flex-col max-md:items-stretch">
+    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <Tip label={candidate.preview}><span className="truncate text-sm font-medium text-fg">{candidate.preview}</span></Tip>
+      <span className="flex min-w-0 items-baseline gap-1.5 text-xs text-fg-3">
+        <span className={cn('truncate', !candidate.name && 'font-mono')}>{sender}</span>
+        <span>·</span>
+        <span className="shrink-0">{timeAgo(candidate.at)}</span>
+      </span>
+    </div>
+    <div className="flex shrink-0 items-center gap-1.5 max-md:flex-wrap">
+      <Button size="sm" variant="primary" className="max-md:min-h-11" disabled={busy} onClick={() => onDecide('confirm')}><Trans>确认是我</Trans></Button>
+      <Button size="sm" variant="ghost" className="max-md:min-h-11" disabled={busy} onClick={() => onDecide('dismiss')}><Trans>忽略</Trans></Button>
+    </div>
   </div>;
 }
 

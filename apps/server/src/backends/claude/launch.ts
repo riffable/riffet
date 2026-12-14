@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { readSurface, type DraftKind, type SurfaceReading, type SurfaceReason, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { runCliProbe } from '../shared/cli-check.js';
-import { realpathSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { NativeBackendId, NativeInteraction, NativeStatus, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
@@ -11,7 +11,7 @@ import { describeSearch, isCliMissing, resolveCliExecutable } from '../shared/cl
 import { parseVersion, versionAtLeast, type CliVersion, type CliVersionRange } from '../shared/cli-version.js';
 import type { NativeBackendAvailability, NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import { claudeOwnedScreenInteraction, claudeTerminalBlocker, isClaudeScreenInteraction } from './screen-dialog.js';
-import { claudeComposerBounds } from '../../adapters/cli/claude-code.js';
+import { CLAUDE_SURFACE_PROFILE, claudeBackgroundScreen, claudeStringFrame, type ClaudeSurface } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { isKnownBlockingTitle } from '../../agent-host/interaction-choice.js';
 import type { ClaudeProcess } from './session-state.js';
@@ -22,7 +22,7 @@ const probes = new Map<string, Promise<ClaudeCliProbe>>();
 /**
  * The local interaction bridge needs 2.1.200. The verification record is in the module guide.
  */
-export const CLAUDE_CLI_VERSIONS: CliVersionRange = { minimum: '2.1.200', testedThrough: '2.1.335' };
+export const CLAUDE_CLI_VERSIONS: CliVersionRange = { minimum: '2.1.200', testedThrough: '2.1.346' };
 
 /**
  * What keeps a standing conversation (docs/ASSISTANT.md §4) on its own directory: the owner's settings, instructions,
@@ -267,7 +267,7 @@ interface SavedTerminalInspection {
   terminal?: TerminalInfo;
   /** `unknown` when the terminal could not be looked at: neither proof of life nor of exit. */
   process: ClaudeProcess | 'unknown';
-  screen?: ClaudeScreenState;
+  frame?: TerminalSurfaceFrame;
   notice?: string;
 }
 
@@ -308,15 +308,58 @@ export function screenDialogEndorsed(dialog: NativeInteraction, evidence: Screen
 }
 
 /** Only the owner of a recognized card can publish its id or answer it. */
-export type ClaudeScreenState =
+type ClaudeScreenRoute =
   | { kind: 'dialog'; interaction: NativeInteraction }
   | { kind: 'terminal'; requiredAction: NonNullable<NativeStatus['requiredAction']> }
   | { kind: 'shared' | 'composer' | 'unknown' };
 
-export function inspectClaudeScreen(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue = false): ClaudeScreenState {
-  // Startup pages have no composer. A transcript can quote the entire page above a live prompt.
-  const lines = screen.trimEnd().split(/\r?\n/);
-  const composer = claudeComposerBounds(lines) || /^[❯>]$/.test(lines.at(-1)?.trim() ?? '');
+export type ClaudeScreenState = ClaudeScreenRoute & ClaudeSurface & {
+  terminalId: string;
+  epoch: number;
+  draftKind: DraftKind;
+  draftText?: string;
+  reason?: SurfaceReason;
+  unknownSince?: number;
+  statusZone?: SurfaceReading['zones']['status'];
+  escalationReady: boolean;
+};
+
+export function inspectClaudeScreen(
+  capture: string | TerminalSurfaceFrame,
+  terminal: Pick<TerminalInfo, 'id' | 'epoch'>,
+  endorsed: (dialog: NativeInteraction) => boolean,
+  questionHookDue = false,
+  reading?: SurfaceReading,
+): ClaudeScreenState {
+  const frame = typeof capture === 'string' ? claudeStringFrame(capture, { terminalId: terminal.id, epoch: terminal.epoch }) : capture;
+  const surface = reading ?? readSurface(frame, CLAUDE_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
+  const { keyboard, foreground, background, reason, escalationReady, unknownSince, draftText, draft: draftKind } = surface;
+  const identity = { terminalId: terminal.id, epoch: terminal.epoch, reason, escalationReady, unknownSince, statusZone: surface.zones.status };
+  const state = { ...identity, keyboard, foreground, background, draftKind, draftText,
+    draft: draftKind === 'ownedDraft' || draftKind === 'foreignDraft' };
+  // tmux copy mode and Claude's shell composer keep input out of the main agent.
+  if (reason === 'terminal_blocker') {
+    return { ...state, kind: 'terminal', requiredAction: { reason: 'terminal', target: 'terminal' } };
+  }
+  if (reason === 'pane_dead' || reason === 'alt_screen' || reason === 'stale_frame' || reason === 'geometry_unknown') {
+    return { ...state, kind: 'unknown' };
+  }
+
+  const screen = frame.grid.plainText();
+  const route = inspectClaudeRoute(screen, frame.grid, terminal, endorsed, questionHookDue, Boolean(surface.zones.composer));
+  if (route.kind === 'composer') {
+    return { ...state, kind: keyboard === 'unknown' || keyboard === 'dialog' ? 'unknown' : 'composer' };
+  }
+  const backgroundPanel = claudeBackgroundScreen(frame.grid);
+  return {
+    ...identity, ...route, draft: false, draftKind: 'unknown', foreground: 'unknown',
+    keyboard: route.kind === 'terminal' ? 'terminal_blocker'
+      : route.kind === 'dialog' || route.kind === 'shared' || backgroundPanel || keyboard === 'dialog' ? 'dialog' : 'unknown',
+    background: backgroundPanel?.kind === 'empty' ? 'none' : backgroundPanel ? 'present' : 'unknown',
+  };
+}
+
+function inspectClaudeRoute(screen: string, grid: TerminalSurfaceFrame['grid'], terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue: boolean, composer: boolean): ClaudeScreenRoute {
   if (!composer && /^\s*Let's get started\.\s*$/m.test(screen)
     && /^\s*To change this later, run \/theme\s*$/m.test(screen)
     && /^\s*(?:❯\s*)?(?:✔\s*)?Auto \(match terminal\)\s*$/m.test(screen)
@@ -333,22 +376,25 @@ export function inspectClaudeScreen(screen: string, terminal: Pick<TerminalInfo,
   const dialog = shared?.interaction ?? claudeOwnedScreenInteraction(screen, terminal);
   if (dialog && endorsed(dialog)) return shared ? { kind: 'shared' } : { kind: 'dialog', interaction: dialog };
   if (!dialog) {
-    const blocker = claudeTerminalBlocker(screen);
+    const blocker = claudeTerminalBlocker(screen, grid);
     if (blocker && !(blocker === 'question' && questionHookDue)) {
       return { kind: 'terminal', requiredAction: { reason: 'terminal', target: 'terminal' } };
     }
   }
   // A rule followed by a focused numbered option also looks like the start of a box.
   // Dispatch and dialog completion require both edges, or a bare prompt at the end of the pane.
-  return { kind: composer ? 'composer' : 'unknown' };
+  return { kind: composer && !dialog ? 'composer' : 'unknown' };
 }
 
 /**
- * Look at a saved terminal without starting, restarting, or sending input to Claude. Whether the CLI
- * is alive is a fact about the terminal; what it is doing is not read here (that is the transcript's).
- * The screen is read only for a dialog that blocks the CLI before any record or hook can speak.
+ * Check the saved terminal binding and read its physical frame. The caller verifies that the binding
+ * still owns the pane before updating the shared surface tracker.
  */
-export async function inspectSavedTerminal(host: NativeBackendHost, session: Session, endorsed: (dialog: NativeInteraction) => boolean): Promise<SavedTerminalInspection> {
+export async function inspectSavedTerminal(
+  host: NativeBackendHost,
+  session: Session,
+  capture: (terminal: TerminalInfo) => Promise<TerminalSurfaceFrame | undefined>,
+): Promise<SavedTerminalInspection> {
   if (!session.terminalId) return { process: 'exited' };
   let terminal: TerminalInfo;
   try { terminal = await host.terminal.get(session.terminalId); }
@@ -360,9 +406,9 @@ export async function inspectSavedTerminal(host: NativeBackendHost, session: Ses
     return { terminal, process: 'unknown', notice: 'The saved Claude terminal binding could not be verified.' };
   }
   if (terminal.state === 'exited') return { terminal, process: 'exited' };
-  const screen = await host.terminal.screen(terminal.id).catch(() => undefined);
-  if (!screen?.trim()) return { terminal, process: 'alive' };
-  return { terminal, process: 'alive', screen: inspectClaudeScreen(screen, terminal, endorsed) };
+  const frame = await capture(terminal).catch(() => undefined);
+  if (!frame || frame.terminalId !== terminal.id || frame.epoch !== terminal.epoch) return { terminal, process: 'alive' };
+  return { terminal, process: frame.paneDead ? 'exited' : 'alive', frame };
 }
 
 export function permissionArgs(permission?: string): string[] {
@@ -372,13 +418,28 @@ export function permissionArgs(permission?: string): string[] {
   return ['--permission-mode', permission];
 }
 
+const BINARY_KEY_TTL_MS = 5_000;
+// perf-rules: allow one entry per executable path, expires after BINARY_KEY_TTL_MS and is capped at 16
+const binaryKeys = new Map<string, { key: string; at: number }>();
+
+/** Real path and mtime of `executable`, read off the event loop and reused for a few seconds (sends call this each time). */
+async function binaryKey(executable: string): Promise<string> {
+  const known = binaryKeys.get(executable);
+  if (known && Date.now() - known.at < BINARY_KEY_TTL_MS) return known.key;
+  let key = executable;
+  try { const real = await realpath(executable); key = `${real}@${(await stat(real)).mtimeMs}`; } catch { /* a bare command name: the path is the key */ }
+  binaryKeys.delete(executable);
+  binaryKeys.set(executable, { key, at: Date.now() });
+  while (binaryKeys.size > 16) binaryKeys.delete(binaryKeys.keys().next().value!);
+  return key;
+}
+
 /**
  * `--version` and `--help` of the CLI at `executable`. Kept per installed binary (its real path and modification time),
  * not per path: Claude Code updates itself behind the same command, and its version gates what is driven on its screen.
  */
 export async function runHelp(executable: string): Promise<ClaudeCliProbe> {
-  let key = executable;
-  try { const real = realpathSync(executable); key = `${real}@${statSync(real).mtimeMs}`; } catch { /* a bare command name: the path is the key */ }
+  const key = await binaryKey(executable);
   const cached = probes.get(key);
   if (cached) return cached;
   const runStub = async (args: string[], maxBuffer: number) => {

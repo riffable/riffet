@@ -19,8 +19,8 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendProfileSettings
 import riffet.contracts.PatchValue
-import riffet.ui.app.LocalPageBack
-import riffet.ui.app.PageBackHandler
+import riffet.ui.page.LocalPageBack
+import riffet.ui.page.PageBackHandler
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.GroupField
@@ -79,7 +79,7 @@ private fun ProviderEditor(
     var apiKeyDraft by remember(profile) { mutableStateOf("") }
     var clearKey by remember(profile) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val pages = remember { riffet.ui.app.PageStack<ProviderSub>(ProviderSub.Editor) }
+    val pages = remember { riffet.ui.page.PageStack<ProviderSub>(ProviderSub.Editor) }
     val busy = state.saving
     val isDefault = defaultProfileId(state, backendId) == profile.id
     val pageBack = LocalPageBack.current
@@ -131,7 +131,7 @@ private fun ProviderEditor(
     // On the provider's own page, not the editor inside the stack: every way out of the provider,
     // from any page beneath the editor too, asks before dropping the draft.
     UnsavedSettingsGuard(dirty = dirty, busy = busy)
-    riffet.ui.app.PageHost(pages) { page, back ->
+    riffet.ui.page.PageHost(pages) { page, back ->
         when (page) {
             ProviderSub.Editor -> ProviderEditorRoot(
                 controller, backendId, profile, draft, { draft = it }, apiKeyDraft, { apiKeyDraft = it }, clearKey, { clearKey = it },
@@ -203,14 +203,16 @@ private fun ProviderEditorRoot(
         val (sources, availableSources, sourcesLoaded) = rememberProviderSources(controller, backendId)
         val choice = connectionChoice(draft, sources)
         val entry = sources.firstOrNull { it.id == draft.modelSource }
+        val allowCustomApi = hasEndpoint(backendId)
+        val canConfigureSource = allowCustomApi || sources.any { it.role != "adapter" && it.id in availableSources } || draft.modelSource != null
         SettingsGroup("") {
-            if (hasEndpoint(backendId) && !isCursor) ProviderConnectionChoices(draft, sources, !busy && sourcesLoaded, availableSources) { next ->
+            if (canConfigureSource && !isCursor) ProviderConnectionChoices(draft, sources, !busy && sourcesLoaded, availableSources, allowCustomApi = allowCustomApi) { next ->
                 val keepConnection = isApiConnection(choice, sources) && isApiConnection(connectionChoice(next, sources), sources)
                 setDraft(next)
                 if (!keepConnection) { setApiKeyDraft(""); setClearKey(true) }
             }
             GroupField(value = draft.name, onValueChange = { setDraft(draft.copy(name = it)) }, label = stringResource(Res.string.settings_name), enabled = !busy)
-            if (hasEndpoint(backendId) && (isCursor || choice != "login" && (entry == null || "apiEndpoint" in entry.overridable))) GroupField(
+            if (canConfigureSource && (isCursor || choice != "login" && (entry == null || "apiEndpoint" in entry.overridable))) GroupField(
                 value = draft.apiEndpoint,
                 onValueChange = { setDraft(if (isCursor) updateCursorProfileGateway(draft, it) else draft.copy(apiEndpoint = it)) },
                 label = stringResource(Res.string.settings_service_address),

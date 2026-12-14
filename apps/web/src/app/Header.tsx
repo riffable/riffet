@@ -1,8 +1,8 @@
-import { Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
-import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, type Session } from '@contracts';
+import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconEyeOff, IconGitBranch, IconInfoOutline, IconList, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
+import { DEFAULT_AGENT_MEMBER_ID, type NativeModelFallback, type Session } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { AgentLogo } from '@/components/AgentLogo';
 import { ActionBarButton } from '@/components/ui/action-bar';
@@ -14,12 +14,12 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import type { ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { parseSelection } from '@/lib/models';
 import { cleanLabel, closesOverlay, cn, tildePath } from '@/lib/utils';
 import { useGitStatus, watchGitStatus } from './state/gitStatusStore';
 import { SessionInfo } from './SessionInfo';
-import { AssistantInstructions, useAssistantSetup } from './work-items/AssistantSetup';
+import { AssistantDialogs, useAssistantSetup } from './work-items/AssistantSetup';
 import { useCatalog, useLists, useNav } from './state/stores';
 import { useServerAvailability } from './state/serverAvailability';
 import { OfflineStatusPill } from '@/components/ui/server-state';
@@ -27,6 +27,8 @@ import type { ContextUsage } from './session/model';
 import { TabChromeContext } from './tabs/chrome';
 import { useShortcutHint } from './shortcuts';
 import { ExpandSidebarButton } from './ExpandSidebarButton';
+import { PLACEMENT_ICONS } from './panels/PanelChrome';
+import { PanelPlacementContext } from './panels/usePanelPlacement';
 import { useSwitchedIn } from './session/sessionFrame';
 import { useServerBadge } from './useServerLabel';
 
@@ -58,6 +60,8 @@ export interface HeaderSlots {
   views?: ReactNode;
   /** The context window the agent reported, for 会话信息. */
   usage?: ContextUsage;
+  /** Active model fallback/downgrade reported by the provider, for 会话信息. */
+  modelFallback?: NativeModelFallback;
   /** The permission mode as the backend names it; the raw mode id when it has no name. */
   approval?: string;
   /** Undefined falls back to Session.state; null explicitly reports no foreground status. */
@@ -79,7 +83,8 @@ export interface HeaderProps extends HeaderSlots {
   panelTab?: string | undefined;
   /** False where the side panel would have nothing to show: the 个人助理 page without a plugin view. */
   panelOffered?: boolean;
-  onTogglePanel: (tab: string) => void;
+  /** Shows [tab] in the panel, or puts the panel away if it shows it; without one, the panel's toggle (`togglePanelTab`). */
+  onTogglePanel: (tab?: string) => void;
   terminalOpen: boolean;
   onToggleTerminal: () => void;
   /** Whether the 会话信息 popover is open; the state lives in the ui store so a shortcut can reach it. */
@@ -88,6 +93,7 @@ export interface HeaderProps extends HeaderSlots {
   onRename?: () => void;
   onEditTags?: () => void;
   onTogglePin?: () => void;
+  onToggleListed?: () => void;
   onOpenMemberConfig?: (memberId: string) => void;
   onToggleArchive?: () => void;
   onDelete?: () => void;
@@ -110,8 +116,9 @@ function ActionMenuItem({ action, onSelect }: { action: HeaderAction; onSelect: 
   );
 }
 
-export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, approval, status, returnAction, menu = [] }: HeaderProps) {
+export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onToggleListed, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, modelFallback, approval, status, returnAction, menu = [] }: HeaderProps) {
   const { t } = useLingui();
+  const panelPlacement = useContext(PanelPlacementContext);
   const infoHint = useShortcutHint('sessionInfo');
   const label = useBackendLabel();
   const stateMeta: Partial<Record<Session['state'], { label: string; tone: 'accent' | 'warning' | 'danger' | 'idle'; pulse?: boolean }>> = {
@@ -148,15 +155,13 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
   const backends = useCatalog((state) => state.backends);
   const assistantSetup = useAssistantSetup({
     projectId: project?.id ?? '',
-    backendId: session ? sessionBackend(session) : 'chat',
-    profileId: session?.backendProfileId,
     memberId: member?.id,
-    memberName: member?.name,
     onOpenConfig: member && onOpenMemberConfig ? () => onOpenMemberConfig(member.id) : undefined,
     enabled: Boolean(session && hasMemberSetup),
   });
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsOpen = mobile && infoOpen;
+  const setDetailsOpen = onInfoOpenChange;
   // While session tabs are on (desktop only) the tab bar owns the top row and hosts this header's actions.
   const chrome = useContext(TabChromeContext);
   const tabbed = Boolean(chrome) && !mobile;
@@ -181,6 +186,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
     ...(onRename ? [{ id: 'rename', icon: <IconPencilLine />, label: t`重命名`, disabled: availability.offline, onSelect: onRename }] : []),
     ...(onEditTags ? [{ id: 'tags', icon: <IconTag />, label: t`编辑标签`, disabled: availability.offline, onSelect: onEditTags }] : []),
     ...(onTogglePin ? [{ id: 'pin', icon: session.pinnedAt ? <IconPinOff /> : <IconPin />, label: session.pinnedAt ? t`取消置顶` : t`置顶会话`, disabled: availability.offline, onSelect: onTogglePin }] : []),
+    ...(onToggleListed ? [{ id: 'listed', icon: session.listed ? <IconEyeOff /> : <IconList />, label: session.listed ? t`移出会话列表` : t`加入会话列表`, disabled: availability.offline, onSelect: onToggleListed }] : []),
   ] : [];
   const archiveAction: HeaderAction | undefined = session && onToggleArchive
     ? { id: 'archive', icon: session.archivedAt ? <IconArchiveRestore /> : <IconArchive />, label: session.archivedAt ? t({ message: '恢复会话', context: 'workbench-restore-session' }) : t`归档会话`, disabled: availability.offline, onSelect: onToggleArchive }
@@ -210,6 +216,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
       projectName={managedWorkspace ? undefined : projectName}
       model={modelLabel}
       modelDetail={modelDetail}
+      modelFallback={modelFallback}
       branch={branch}
       changes={current}
       changesVisible={changesVisible}
@@ -264,10 +271,11 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
           ? t`收起侧板`
           : quickChat
             ? (session ? t`参数、上下文与 Wire` : t`参数与上下文`)
-            : ownDirectory ? t`打开侧板` : t`变更与文件`;
+            : t`打开侧板`;
+        const PanelIcon = PLACEMENT_ICONS[panelPlacement];
         return (
           <Tip label={panelLabel} disabled={!panelReady}>
-            <Button size="icon-sm" variant="quiet" disabled={!panelReady} aria-label={panelLabel} aria-pressed={Boolean(panelTab)} className={cn('size-7', panelTab && 'bg-active text-fg')} onClick={() => onTogglePanel(panelTab ?? (changesVisible ? 'changes' : 'files'))}><IconPanelRight /></Button>
+            <Button size="icon-sm" variant="quiet" disabled={!panelReady} aria-label={panelLabel} aria-pressed={Boolean(panelTab)} className={cn('size-7', panelTab && 'bg-active text-fg')} onClick={() => onTogglePanel()}><PanelIcon /></Button>
           </Tip>
         );
       })()}
@@ -364,7 +372,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
             <>
               <Tip label={availability.offline ? availability.actionDisabledReason : title}>
                 <span className="-mx-1 inline-flex min-w-0">
-                  <button type="button" onClick={onRename} disabled={!onRename || availability.offline} className="min-w-0 truncate rounded-md px-1 py-0.5 font-medium text-fg hover:bg-hover disabled:hover:bg-transparent" aria-label={t`重命名会话`}>
+                  <button type="button" onClick={onRename} disabled={!onRename || availability.offline} className="min-w-0 truncate rounded-control px-1 py-0.5 font-medium text-fg hover:bg-hover disabled:hover:bg-transparent" aria-label={t`重命名会话`}>
                     {title}
                   </button>
                 </span>
@@ -377,8 +385,8 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
               the state label instead of sitting beside it, exactly as the phone row already does. */}
           {session && !mobile && <div className="flex min-w-0 shrink-0 items-center gap-1.5 pl-1 text-xs text-fg-3">
             {!quickChat && !isAssistantMain && <Tip label={label(sessionBackend(session))}>
-              <span role="img" aria-label={label(sessionBackend(session))} tabIndex={0} className="inline-flex shrink-0 items-center rounded-sm focus-visible:outline-2 focus-visible:outline-focus">
-                <AgentLogo backend={sessionBackend(session)} size={14} style={agentMarkStyle(sessionBackend(session))} />
+              <span role="img" aria-label={label(sessionBackend(session))} tabIndex={0} className="inline-flex shrink-0 items-center rounded-small focus-visible:outline-2 focus-visible:outline-focus">
+                <AgentLogo backend={sessionBackend(session)} size={14} />
               </span>
             </Tip>}
             {/* Running is a spinner alone, its word in the tooltip; anything else keeps its label. */}
@@ -415,7 +423,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
         </Button>
       )}
       {tabbed ? chrome?.actions && createPortal(actions, chrome.actions) : actions}
-      {hasMemberSetup && <AssistantInstructions setup={assistantSetup} />}
+      {hasMemberSetup && <AssistantDialogs setup={assistantSetup} />}
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
         <DialogContent mobileSheet>
           {/* The phone's session sheet (mobile.md §10.4): title and status, places and 更多, what runs, facts. */}

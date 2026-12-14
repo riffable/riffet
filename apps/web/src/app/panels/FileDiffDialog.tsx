@@ -319,7 +319,7 @@ export function FileDiffView({
       <div
         className={cn(
           'min-h-0 flex-1 overflow-auto',
-          embeddedInDialog && 'mx-5 mb-5 rounded-xl border border-line max-md:mx-3 max-md:mb-3',
+          embeddedInDialog && 'mx-5 mb-5 rounded-card border border-line max-md:mx-3 max-md:mb-3',
         )}
       >
         <Suspense fallback={loading}>{diff && <MergeDiff diff={diff} />}</Suspense>

@@ -2,13 +2,13 @@ import { constants } from 'node:fs';
 import { access, mkdir, realpath, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import type { NativeRunInput, NativeSessionInput, Project, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { requestedNativeSessionId } from '../session-identity.js';
 import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
-import { isSecretPath } from '../workspace/scope.js';
+import { canonicalPath, isSecretPath } from '../workspace/scope.js';
 import { matchesTaskWorkspaceIdentity as matches, writeTaskWorkspaceIdentity, type TaskWorkspaceIdentity } from './identity.js';
 export { TASK_WORKSPACE_MARKER, assertTaskWorkspaceAvailable } from './identity.js';
 
@@ -43,37 +43,33 @@ export class TaskWorkspaceService {
   /** Resolve through existing parents without creating anything; checks the actual filesystem boundary. */
   private async canonicalRoot(raw: string): Promise<string> {
     if (!isAbsolute(raw) || raw.length > 8192 || /[\0\r\n]/.test(raw)) throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'Choose an absolute task workspace directory');
-    const target = resolve(raw);
-    let parent = target;
-    while (true) {
-      try {
-        const actual = await realpath(parent);
-        if (!(await stat(actual)).isDirectory()) throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location must be a directory');
-        const canonical = resolve(actual, target.slice(parent.length).replace(/^\/+/, ''));
-        const state = await realpath(this.options.stateDir).catch(() => resolve(this.options.stateDir));
-        const denied = await Promise.all([state, ...['.codex', '.claude', '.cursor', '.factory', '.pi/agent', '.config/cursor', '.gemini'].map(name => join(homedir(), name)), ...(this.options.deniedRoots?.() ?? [])].map(async directory => {
-          const target = resolve(directory);
-          let parent = target;
-          while (true) {
-            try { return resolve(await realpath(parent), target.slice(parent.length).replace(/^\/+/, '')); }
-            catch (error) {
-              if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(parent) === parent) throw error;
-              parent = dirname(parent);
-            }
-          }
-        }));
-        if (await isSecretPath(canonical, denied, false)) throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'Task files cannot be stored with application state or credentials');
-        await access(actual, constants.W_OK | constants.X_OK);
-        return canonical;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          if (error instanceof AppError) throw error;
-          throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location is not writable');
+    try {
+      const canonical = await canonicalPath(raw, { strict: true });
+      let actual = canonical;
+      while (true) {
+        try {
+          if (!(await stat(actual)).isDirectory()) throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location must be a directory');
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'ENOTDIR') throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location must be a directory');
+          if (code !== 'ENOENT') throw error;
+          const next = dirname(actual);
+          if (next === actual) throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location is unavailable');
+          actual = next;
         }
-        const next = dirname(parent);
-        if (next === parent) throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location is unavailable');
-        parent = next;
       }
+      const denied = await Promise.all([
+        this.options.stateDir,
+        ...['.codex', '.claude', '.cursor', '.factory', '.pi/agent', '.config/cursor', '.gemini'].map(name => join(homedir(), name)),
+        ...(this.options.deniedRoots?.() ?? []),
+      ].map(directory => canonicalPath(directory, { strict: true })));
+      if (await isSecretPath(canonical, denied, false)) throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'Task files cannot be stored with application state or credentials');
+      await access(actual, constants.W_OK | constants.X_OK);
+      return canonical;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location is not writable');
     }
   }
   async location(): Promise<{ path: string; source: 'custom' | 'default'; available: boolean; error?: string }> {

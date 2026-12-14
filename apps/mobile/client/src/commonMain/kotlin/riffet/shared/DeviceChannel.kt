@@ -1,5 +1,6 @@
 package riffet.shared
 
+import io.ktor.util.sha256
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -13,6 +14,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
@@ -51,6 +54,95 @@ interface DeviceLeaseScheduler {
     fun schedule(lease: DeviceLease)
     fun cancel(id: String)
     fun held(): Set<String>
+}
+
+/**
+ * One persisted set of leases. The host serializes calls on its main dispatcher. A channel gets
+ * only its own view, so its first heartbeat can never cancel another pairing's alarms.
+ */
+class DeviceLeaseBook(
+    private val preferences: AppPreferences,
+    private val arm: (String, DeviceLease, Long) -> Unit,
+    private val disarm: (String, DeviceLease) -> Unit,
+    private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+) {
+    private val serializer = MapSerializer(String.serializer(), ListSerializer(DeviceLease.serializer()))
+    private val leases = runCatching {
+        preferences.string(KEY)?.let { RiffetJson.instance.decodeFromString(serializer, it) }
+    }.getOrNull().orEmpty().toMutableMap()
+
+    private fun persist(binding: String, next: List<DeviceLease>) {
+        if (next.isEmpty()) leases.remove(binding) else leases[binding] = next
+        preferences.setString(KEY, if (leases.isEmpty()) null else RiffetJson.instance.encodeToString(serializer, leases))
+    }
+
+    private fun due(lease: DeviceLease) = runCatching { Instant.parse(lease.at).toEpochMilliseconds() }.getOrNull()
+
+    fun forBinding(binding: String, current: () -> Boolean): DeviceLeaseScheduler = object : DeviceLeaseScheduler {
+        override fun schedule(lease: DeviceLease) {
+            if (!current()) return
+            val at = due(lease) ?: return
+            if (at <= now()) return
+            val saved = leases[binding].orEmpty()
+            saved.firstOrNull { it.id == lease.id && it.at != lease.at }?.let { disarm(binding, it) }
+            persist(binding, saved.filter { it.id != lease.id } + lease)
+            arm(binding, lease, at)
+        }
+
+        override fun cancel(id: String) {
+            if (!current()) return
+            val saved = leases[binding].orEmpty()
+            val match = saved.firstOrNull { it.id == id } ?: return
+            persist(binding, saved - match)
+            disarm(binding, match)
+        }
+
+        override fun held(): Set<String> = leases[binding].orEmpty().map { it.id }.toSet()
+    }
+
+    fun restore(binding: String) {
+        val time = now()
+        val saved = leases[binding].orEmpty()
+        val ahead = saved.filter { lease ->
+            val at = due(lease) ?: return@filter false
+            if (at <= time) return@filter false
+            arm(binding, lease, at)
+            true
+        }
+        if (saved.size != ahead.size) persist(binding, ahead)
+    }
+
+    /** Switching pairings pauses the old alarms. Forgetting the pairing deletes its records too. */
+    fun pause(binding: String) = leases[binding].orEmpty().forEach { disarm(binding, it) }
+
+    fun forget(binding: String) {
+        pause(binding)
+        persist(binding, emptyList())
+    }
+
+    fun retainBindings(saved: Set<String>) {
+        (leases.keys - saved).forEach(::forget)
+    }
+
+    fun clear() {
+        leases.keys.forEach(::pause)
+        leases.clear()
+        preferences.setString(KEY, null)
+    }
+
+    /** A cancel, reschedule or duplicate broadcast can race an already dispatched alarm. */
+    fun consume(binding: String, id: String, scheduledAt: String): Boolean {
+        val saved = leases[binding].orEmpty()
+        val lease = saved.firstOrNull { it.id == id && it.at == scheduledAt } ?: return false
+        persist(binding, saved - lease)
+        // An inexact alarm may arrive after the scheduled time. It authorizes reconnecting
+        // once, never executing a call. Only the server can supply a still-live call.
+        return true
+    }
+
+    private companion object {
+        const val KEY = "device.leases.by-pairing"
+    }
 }
 
 /** Runtime permissions a capability may be waiting on; [EXACT_ALARM] is the leases' own, [ACCESSIBILITY] the T1 service. */
@@ -137,23 +229,66 @@ object DeviceControl {
     val apps: DeviceAppPolicies by lazy { DeviceAppPolicies(preferences) }
 }
 
+/** Stable across process restarts and route changes. Old pairings lack the server-issued device id. */
+internal fun PairedCredential.deviceBinding(): String {
+    val identity = deviceId?.takeIf { it.isNotBlank() }?.let { "id:$it" } ?: "legacy:$token"
+    return hex(sha256("riffet-device-v1\u0000$origin\u0000$identity".encodeToByteArray()))
+}
+
+/** A wakeup has no installed API yet. Verify its owner against the same sealed selection as restore(). */
+@Throws(Exception::class)
+suspend fun DeviceTokenStore.activeDeviceBinding(expectedOrigin: String?): String? = pairingChanges.withLock {
+    val state = pairings()
+    if (expectedOrigin != null && state.activeOrigin != expectedOrigin) return@withLock null
+    state.servers.firstOrNull { it.origin == state.activeOrigin }?.deviceBinding()
+}
+
 /** A finished call's outcome, kept so a replayed call is answered again instead of run twice. */
 @Serializable
-private data class JournalEntry(val callId: String, val at: Long, val outcome: DeviceCallOutcome)
+private data class JournalEntry(val callId: String, val at: Long, val outcome: DeviceCallOutcome, val binding: String? = null)
 
-/** The last [LIMIT] finished calls, in [AppPreferences]; a day is far past any call's deadline. */
-class DeviceCallJournal(private val preferences: AppPreferences, private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }) {
-    private val serializer = ListSerializer(JournalEntry.serializer())
-    private var entries: List<JournalEntry> = runCatching {
-        preferences.string(KEY)?.let { RiffetJson.instance.decodeFromString(serializer, it) }
-    }.getOrNull().orEmpty()
+/** All pairings share the retention budget. A gate only sees the immutable binding it opened with. */
+class DeviceCallJournal private constructor(private val log: Log, private val binding: String?) {
+    constructor(preferences: AppPreferences, now: () -> Long = { Clock.System.now().toEpochMilliseconds() }) :
+        this(Log(preferences, now), null)
 
-    fun outcome(callId: String): DeviceCallOutcome? = entries.firstOrNull { it.callId == callId }?.outcome
+    private class Log(val preferences: AppPreferences, val now: () -> Long) {
+        private val serializer = ListSerializer(JournalEntry.serializer())
+        var entries: List<JournalEntry> = runCatching {
+            preferences.string(KEY)?.let { RiffetJson.instance.decodeFromString(serializer, it) }
+        }.getOrNull().orEmpty()
+            set(value) {
+                field = value
+                preferences.setString(KEY, RiffetJson.instance.encodeToString(serializer, value))
+            }
+    }
+
+    fun forBinding(key: String): DeviceCallJournal = DeviceCallJournal(log, key)
+
+    fun forgetBinding(key: String) {
+        if (log.entries.any { it.binding == key }) log.entries = log.entries.filterNot { it.binding == key }
+    }
+
+    fun retainBindings(saved: Set<String>) {
+        // Legacy entries are tombstones: keep refusing unverified replays until they expire.
+        val kept = log.entries.filter { it.binding == null || it.binding in saved }
+        if (kept.size != log.entries.size) log.entries = kept
+    }
+
+    fun outcome(callId: String): DeviceCallOutcome? {
+        val oldest = log.now() - RETAIN_MILLIS
+        log.entries.firstOrNull { it.binding == binding && it.callId == callId && it.at > oldest }?.let { return it.outcome }
+        // An unscoped result cannot safely be sent to any server or executed a second time.
+        if (binding != null && log.entries.any { it.binding == null && it.callId == callId && it.at > oldest }) {
+            return DeviceCallOutcome.failure(DeviceErrorCode.NOT_ALLOWED, "The original device pairing cannot be verified")
+        }
+        return null
+    }
 
     fun record(callId: String, outcome: DeviceCallOutcome) {
-        val at = now()
-        entries = (entries.filter { it.callId != callId && at - it.at < RETAIN_MILLIS } + JournalEntry(callId, at, outcome)).takeLast(LIMIT)
-        preferences.setString(KEY, RiffetJson.instance.encodeToString(serializer, entries))
+        val at = log.now()
+        val retained = log.entries.filter { (it.callId != callId || it.binding != binding) && at - it.at < RETAIN_MILLIS }
+        log.entries = (retained + JournalEntry(callId, at, outcome, binding)).takeLast(LIMIT)
     }
 
     private companion object {

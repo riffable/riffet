@@ -34,12 +34,12 @@ struct PairingView: View {
     var body: some View {
         RiffetForm {
             Section {
-                RiffetField(label: String(localized: "服务器地址", bundle: .riffet), prompt: "http://Mac.local:4337", text: $address, mono: true)
+                RiffetField(label: String(localized: "服务器地址", bundle: .riffet), prompt: "http://Mac.local:4337", text: $address)
                     .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .submitLabel(.next)
                     .accessibilityIdentifier("serverAddress")
                 HStack(spacing: 8) {
-                    RiffetField(label: String(localized: "配对码", bundle: .riffet), prompt: String(localized: "一次性配对码", bundle: .riffet), text: $code, mono: true)
+                    RiffetField(label: String(localized: "配对码", bundle: .riffet), prompt: String(localized: "一次性配对码", bundle: .riffet), text: $code)
                         .textContentType(.oneTimeCode).textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .submitLabel(.go).onSubmit(pair)
                         .accessibilityIdentifier("pairingCode")

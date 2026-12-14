@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -97,6 +97,29 @@ it.skipIf(!existsSync('/bin/zsh'))('loads the shell launcher in the owner home a
     });
     expect(result.code).toBe(0);
     expect(result.stdout.trim()).toBe([process.env.HOME, discussionHome, 'selected-model'].join(' '));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.skipIf(process.platform==='win32')('launches the Cursor CLI left beside Grok Build when cursor-agent runs Grok Build', () => {
+  const home=temporary();
+  const executable=(path:string)=>{mkdirSync(join(path,'..'),{recursive:true});writeFileSync(path,'#!/bin/sh\n',{mode:0o755});return path;};
+  const grok=executable(join(home,'.grok/downloads/agent-host-2.0.15-macos-aarch64'));
+  mkdirSync(join(home,'.local/bin'),{recursive:true});
+  symlinkSync(grok,join(home,'.local/bin/cursor-agent'));
+  executable(join(home,'.local/share/cursor-agent/versions/2026.11.22-e9042b2/cursor-agent'));
+  const newest=executable(join(home,'.local/share/cursor-agent/versions/2026.12.02-5c6ebdc/cursor-agent'));
+  vi.stubEnv('HOME',home);
+  vi.stubEnv('PATH',join(home,'.local/bin'));
+  try {
+    const profile=resolveCursorLaunchProfile({executable:'cursor-agent',configDir:join(home,'.cursor')});
+    const spec=cursorCommand(profile,['--resume','chat-1']);
+    expect(spec.command).toBe(newest);
+    // The Cursor CLI would otherwise update itself into Grok Build.
+    expect(spec.args).toEqual(['--disable-auto-update','--resume','chat-1']);
+    rmSync(join(home,'.local/share/cursor-agent'),{recursive:true});
+    expect(()=>cursorCommand(profile,[])).toThrow(expect.objectContaining({code:'CURSOR_CLI_REPLACED'}));
   } finally {
     vi.unstubAllEnvs();
   }

@@ -60,12 +60,12 @@ struct SharesSettings: View {
             guard note.object as? String == SettingsSection.shares.rawValue, app.workbench != nil else { return }
             Task { await load() }
         }
-        .confirmationDialog("取消分享？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { share in
-            Button("取消分享", role: .destructive) { act(share, .remove) }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("链接将失效。")
-        }
+        .confirmSheet(
+            item: $removing,
+            title: { _ in Text("取消分享？") },
+            message: { _ in Text("链接将失效。") },
+            action: { share in SheetAction("取消分享", kind: .danger) { act(share, .remove) } }
+        )
     }
 
     private var polling: Bool {
@@ -83,7 +83,7 @@ struct SharesSettings: View {
             }
             if let capability, let current = capability.publisher, let publishers = capability.publishers, publishers.count > 1 {
                 SettingsRow("发布到") {
-                    Picker("发布到", selection: Binding(get: { current.id }, set: { choosePublisher($0) })) {
+                    FormPicker("发布到", selection: Binding(get: { current.id }, set: { choosePublisher($0) })) {
                         ForEach(publishers, id: \.id) { Text($0.label).tag($0.id) }
                     }
                     .labelsHidden()
@@ -144,10 +144,10 @@ struct SharesSettings: View {
                     Button("重试") { act(share, .retry) }.disabled(disabled)
                 }
                 if share.operation == nil || share.operation == "uncertain", share.url != nil || share.previewId != nil {
-                    Button("取消分享", role: .destructive) { removing = share }.disabled(disabled)
+                    Button("取消分享") { removing = share }.disabled(disabled)
                 }
             }
-            .buttonStyle(.link)
+            .buttonStyle(.riffetLink)
             .font(.riffet(size: S(12.5)))
         }
     }

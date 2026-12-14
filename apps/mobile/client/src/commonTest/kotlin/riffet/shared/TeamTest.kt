@@ -21,17 +21,19 @@ class TeamTest {
     )
 
     @Test
-    fun `member calls stay out of the main list when selected or when the caller is archived`() {
+    fun `member calls stay out of the main list and ordinary calls require listed or pinned while caller is live`() {
         val memberCaller = session("member-caller").copy(agentMemberId = member.id)
         val legacyCaller = session("legacy-caller").copy(projectId = assistantProject.id, archivedAt = time)
         val ordinaryCaller = session("ordinary-caller")
         val memberCall = call("member-call", memberCaller)
         val legacyCall = call("legacy-call", legacyCaller)
         val ordinaryCall = call("ordinary-call", ordinaryCaller)
-        val sessions = listOf(memberCaller, legacyCaller, ordinaryCaller, memberCall, legacyCall, ordinaryCall)
+        val listedCall = call("listed-call", ordinaryCaller).copy(listed = true)
+        val pinnedCall = call("pinned-call", ordinaryCaller).copy(pinnedAt = time)
+        val sessions = listOf(memberCaller, legacyCaller, ordinaryCaller, memberCall, legacyCall, ordinaryCall, listedCall, pinnedCall)
 
         assertEquals(setOf(memberCall.id, legacyCall.id, ordinaryCall.id), unlistedSessionIds(sessions, memberCall.id, listOf(assistantProject)))
-        assertEquals(setOf(memberCall.id, legacyCall.id), unlistedSessionIds(sessions, ordinaryCall.id, listOf(assistantProject)))
+        assertEquals(setOf(memberCall.id, legacyCall.id, ordinaryCall.id), unlistedSessionIds(sessions, ordinaryCall.id, listOf(assistantProject)))
     }
 
     @Test

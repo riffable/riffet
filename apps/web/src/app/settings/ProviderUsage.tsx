@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { NativeBackendId, NativeBackendUsage, UsageWindow } from '@contracts';
+import type { NativeBackendUsage, UsageWindow } from '@contracts';
 import { IconRefreshCw } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/controls';
 import { Progress, type ProgressTone } from '@/components/ui/progress';
 import { Tip } from '@/components/ui/tooltip';
-import { api } from '@/lib/api';
-import { providerUsageScope, readLiveUsage, useUsageRevision, writeLiveUsage } from '@/lib/catalog-cache';
+import { useUsage, type UsageTarget } from '@/lib/usage-store';
 import { formatDate, formatDateTime, formatNumber, formatTime, isJustNow, timeAgo } from '@/lib/i18n/format';
 import { formatQuotaAmount } from '@/lib/usage';
 import { cleanLabel, cn, errorMessage } from '@/lib/utils';
@@ -257,62 +256,17 @@ export function QuotaDetails({ usage, maxModelMeters, showPlan = false }: {
  * Shows any cached reading immediately, refreshes once in the background, and retains the previous
  * reading while refreshing or on failure.
  */
-export function useProviderUsage(backendId: NativeBackendId, profileId: string, options: { projectId?: string; enabled?: boolean } = {}) {
+export function useProviderUsage(target?: UsageTarget) {
   const { t } = useLingui();
-  const enabled = options.enabled ?? true;
-  const scope = providerUsageScope(backendId, profileId, options.projectId);
-  const revision = useUsageRevision();
-  const [usage, setUsage] = useState<NativeBackendUsage | undefined>(() => enabled ? readLiveUsage(scope) : undefined);
-  const [loading, setLoading] = useState(enabled);
-  const [error, setError] = useState('');
-  const [manualTick, setManualTick] = useState(0);
-  const lastScopeRef = useRef({ scope, revision });
-  const completedManualTickRef = useRef(0);
-
-  useEffect(() => {
-    if (!enabled) {
-      setUsage(undefined);
-      setLoading(false);
-      setError('');
-      return;
-    }
-    const scopeChanged = lastScopeRef.current.scope !== scope || lastScopeRef.current.revision !== revision;
-    lastScopeRef.current = { scope, revision };
-    const cached = readLiveUsage(scope);
-    setUsage((prev) => scopeChanged ? cached : cached ?? prev);
-    const controller = new AbortController();
-    const force = manualTick > 0 && manualTick !== completedManualTickRef.current;
-    setLoading(true);
-    setError('');
-    void api.backendUsage(backendId, { profileId, ...(options.projectId ? { projectId: options.projectId } : { scope: 'global' as const }), ...(force ? { refresh: true } : {}) }, controller.signal)
-      .then((next) => {
-        if (controller.signal.aborted) return;
-        writeLiveUsage(scope, next);
-        setUsage(next);
-      })
-      .catch((failure) => {
-        if (!controller.signal.aborted) setError(errorMessage(failure, t`额度读取失败`));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          completedManualTickRef.current = manualTick;
-          setLoading(false);
-        }
-      });
-    return () => controller.abort();
-  }, [backendId, profileId, options.projectId, scope, enabled, revision, manualTick]);
-
-  const refresh = useCallback(() => {
-    setManualTick((value) => value + 1);
-  }, []);
-
-  return { usage, loading, error, refresh };
+  const { usage, loading, error, reload } = useUsage(target);
+  const refresh = useCallback(() => reload(true), [reload]);
+  return { usage, loading, error: error === undefined ? '' : errorMessage(error, t`额度读取失败`), refresh };
 }
 
 /** Mounted for one saved connection inside 设置 › 模型提供商; shares cache and meters with the plugin page. */
-export function ProviderUsage({ backendId, profileId, projectId, hideWhenEmpty = false }: { backendId: NativeBackendId; profileId: string; projectId?: string; hideWhenEmpty?: boolean }) {
+export function ProviderUsage({ target, hideWhenEmpty = false }: { target: UsageTarget; hideWhenEmpty?: boolean }) {
   const { t } = useLingui();
-  const { usage, loading, error, refresh } = useProviderUsage(backendId, profileId, { projectId });
+  const { usage, loading, error, refresh } = useProviderUsage(target);
   if (hideWhenEmpty && !error && !hasUsageContent(usage, true)) return null;
   const fetched = formatFetchedLabel(usage?.fetchedAt);
   return (

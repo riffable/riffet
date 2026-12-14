@@ -5,7 +5,9 @@ import android.content.Intent
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import riffet.contracts.CLIENT_WORK_BUDGET_LAUNCHER_SHORTCUTS
 import riffet.contracts.Session
+import riffet.ui.sessionlist.recentSessions
 import riffet.shared.AppLog
 
 /**
@@ -15,18 +17,18 @@ import riffet.shared.AppLog
  * the same way.
  */
 internal object RiffetShortcuts {
-    private const val LIMIT = 3
     private const val ID_PREFIX = "session:"
 
     /** What a shortcut shows; published only when this changes. */
     data class Entry(val id: String, val title: String)
 
-    fun recent(sessions: List<Session>): List<Entry> = sessions
-        .filter { it.archivedAt == null && it.handedOffTo == null }
-        // ISO-8601 UTC from one server, so the strings sort as the instants do.
-        .sortedByDescending { it.lastActivityAt ?: it.createdAt }
-        .take(LIMIT)
-        .map { Entry(it.id, it.shownTitle.ifBlank { "Riffet" }) }
+    fun recent(sessions: List<Session>): List<Entry> {
+        val recent = recentSessions(sessions, CLIENT_WORK_BUDGET_LAUNCHER_SHORTCUTS) { session ->
+            if (session.archivedAt != null || session.handedOffTo != null) null
+            else session.lastActivityAt ?: session.createdAt
+        }
+        return recent.map { Entry(it.id, it.shownTitle.ifBlank { "Riffet" }) }
+    }
 
     /** False when the launcher's rate limit refused the update; the caller tries again later. */
     fun publish(context: Context, entries: List<Entry>, origin: String): Boolean {

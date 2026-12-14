@@ -4,7 +4,7 @@ import { Dialog as Primitive } from 'radix-ui';
 import { IconX } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY } from '@/lib/use-media-query';
-import { OverlayOpenContext, OverlayScopeContext, useClosingSnapshot, useOverlayState } from '@/lib/overlay-navigation';
+import { ModalDialogContext, OverlayOpenContext, OverlayScopeContext, useClosingSnapshot, useOverlayState } from '@/lib/overlay-navigation';
 import { keepTypingFocus } from './focus-return';
 
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [role="button"], [role="menuitem"], [role="option"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"]';
@@ -24,8 +24,6 @@ function isTextField(element: HTMLElement): boolean {
   return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement || element.getAttribute('contenteditable') === 'true';
 }
 
-/** Whether a descendant sits inside a mounted modal `DialogContent`, whose `RemoveScroll` blocks scrolling in portalled non-modal popovers. */
-export const ModalDialogContext = React.createContext(false);
 const DialogModalPropContext = React.createContext(true);
 
 export function Dialog({ open, defaultOpen, onOpenChange, onBack, modal = true, routeManaged, ...props }: React.ComponentProps<typeof Primitive.Root> & { onBack?: () => void; routeManaged?: boolean }) {
@@ -85,7 +83,7 @@ export function DialogContent({ className, overlayClassName, children, size = 'f
       <Primitive.Content
         ref={attachContent}
         className={cn(
-          'ui-dialog-content fixed left-1/2 top-[calc(var(--app-top,0px)+var(--app-height,100dvh)/2)] z-(--z-dialog) flex max-h-[calc(var(--app-height,100dvh)-32px)] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl bg-elevated text-fg shadow-pop outline-none animate-in fill-mode-both fade-in-0 zoom-in-[var(--enter-scale)] duration-[var(--duration-fast)] ease-[var(--ease-decelerate)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[var(--enter-scale)] data-[state=closed]:duration-[var(--duration-exit-fast)] data-[state=closed]:ease-[var(--ease-accelerate)]',
+          'ui-dialog-content fixed left-1/2 top-[calc(var(--app-top,0px)+var(--app-height,100dvh)/2)] z-(--z-dialog) flex max-h-[calc(var(--app-height,100dvh)-32px)] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-floating bg-elevated text-fg shadow-pop outline-none animate-in fill-mode-both fade-in-0 zoom-in-[var(--enter-scale)] duration-[var(--duration-fast)] ease-[var(--ease-decelerate)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[var(--enter-scale)] data-[state=closed]:duration-[var(--duration-exit-fast)] data-[state=closed]:ease-[var(--ease-accelerate)]',
           SIZES[size],
           className,
           mobileFullscreen && 'mobile-dialog-fullscreen',
@@ -139,7 +137,7 @@ export function DialogContent({ className, overlayClassName, children, size = 'f
           {shown}
         </ModalDialogContext.Provider>
         {!hideClose && (
-          <Primitive.Close className="ui-dialog-close absolute right-2 top-2 grid size-11 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg md:right-3 md:top-3 md:size-7" aria-label={t`关闭`}>
+          <Primitive.Close className="ui-dialog-close absolute right-2 top-2 grid size-11 place-items-center rounded-control text-fg-3 transition-colors hover:bg-hover hover:text-fg md:right-3 md:top-3 md:size-7" aria-label={t`关闭`}>
             <IconX className="size-4" />
           </Primitive.Close>
         )}

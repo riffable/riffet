@@ -46,6 +46,8 @@ export interface SyncDeps {
   controlSnapshot?(sessionId: string, status: NativeStatus, revision: number): SessionControlSnapshot | undefined;
   /** Fires when asynchronous control inputs (such as backend capabilities) settle so open streams refresh `control`. */
   subscribeControlRefresh?(listener: () => void): () => void;
+  /** Fires when the conversation's dispatch phase changes, which changes `queue` without a run or status changing. */
+  watchQueue?(sessionId: string, listener: () => void): () => void;
 }
 
 /** What the client holds: the lane, and with `generation` and `after` where it holds it. */
@@ -265,6 +267,10 @@ export class SyncService {
     }));
     if (main && this.deps.subscribeControlRefresh) {
       offs.push(this.deps.subscribeControlRefresh(() => { if (!connection.ended) sendControl(); }));
+    }
+    if (main && this.deps.watchQueue) {
+      // A stop ends after its run settled: the frames sent with that run still said `stopping`.
+      offs.push(this.deps.watchQueue(sessionId, () => { if (opened && !connection.ended) sendStatus(provider); }));
     }
     offs.push(this.deps.ingest.onError((failed, error) => { if (opened && failed === sessionId) connection.control(errorFrame(error)); }));
 

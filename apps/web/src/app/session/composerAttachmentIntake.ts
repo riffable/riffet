@@ -1,6 +1,6 @@
 import { msg } from '@lingui/core/macro';
 import { i18n } from '@lingui/core';
-import type { Attachment } from '@contracts';
+import { FILE_BUDGET, type Attachment } from '@contracts';
 import { formatBytes } from '@/lib/utils';
 
 /*
@@ -11,11 +11,10 @@ import { formatBytes } from '@/lib/utils';
  * are the part that must not drift, so they are testable without a browser. Everything that needs
  * the browser — clipboard, drag & drop, `FileReader` — stays in the component.
  *
- * The limits are the server's, repeated here so a batch that cannot be accepted is refused before
- * a single byte is uploaded (`apps/server/src/app.ts:252`, `apps/server/src/workspace/index.ts:18`).
+ * Validate the whole batch against the server budgets before reading the first file.
  */
 export const MAX_ATTACHMENTS_PER_MESSAGE = 20;
-export const MAX_ATTACHMENT_BYTES = 24 * 1024 * 1024;
+
 /** Thumbnail edge, matching `MessageAttachments.tsx`'s TILE so a draft and a sent message line up. */
 export const COMPOSER_IMAGE_TILE = 64;
 
@@ -67,16 +66,19 @@ export function attachmentMimeType(file: Pick<CandidateFile, 'name' | 'type'>): 
  * reason names the offending file, because "上传失败" is not a reason — the user has to know which
  * file to drop.
  */
-export function validateIntake(candidates: readonly CandidateFile[], existing: number, limit = MAX_ATTACHMENTS_PER_MESSAGE): string | null {
+export function validateIntake(candidates: readonly CandidateFile[], existing: number, limit = MAX_ATTACHMENTS_PER_MESSAGE, inlineOnly = false): string | null {
   if (existing + candidates.length > limit) {
     // The current count only earns a mention when there is one; "已有 0 个" would read as noise.
     return existing > 0 ? i18n._(msg`最多 ${limit} 个附件，当前这条已有 ${existing} 个`) : i18n._(msg`最多 ${limit} 个附件`);
   }
-  // The first offending file decides, in batch order — the order the files were picked or dropped.
-  for (const file of candidates) {
-    // A size we cannot read is not a size that is too large; the server reads the bytes and stays
-    // the authority on them.
-    if (file.size > MAX_ATTACHMENT_BYTES) return i18n._(msg`单个附件最大 ${formatBytes(MAX_ATTACHMENT_BYTES)}：${file.name} 超了`);
+  return attachmentSizeError(candidates, inlineOnly);
+}
+
+export function attachmentSizeError(files: readonly (CandidateFile | Attachment)[], inlineOnly: boolean): string | null {
+  for (const file of files) {
+    const mimeType = 'mimeType' in file ? file.mimeType : attachmentMimeType(file);
+    const max = inlineOnly || mimeType.startsWith('image/') ? FILE_BUDGET.inlineAttachmentBytes : FILE_BUDGET.attachmentBytes;
+    if (file.size > max) return i18n._(msg`单个附件最大 ${formatBytes(max)}：${file.name} 超了`);
   }
   return null;
 }
@@ -150,8 +152,8 @@ export type IntakePlan =
   | { readonly kind: 'empty' }
   | { readonly kind: 'upload'; readonly entries: readonly IntakeEntry[]; readonly duplicateCount: number };
 
-export function planIntake(candidates: readonly CandidateFile[], existing: number, keys: ReadonlySet<string>, limit = MAX_ATTACHMENTS_PER_MESSAGE): IntakePlan {
-  const reason = validateIntake(candidates, existing, limit);
+export function planIntake(candidates: readonly CandidateFile[], existing: number, keys: ReadonlySet<string>, inlineOnly = false): IntakePlan {
+  const reason = validateIntake(candidates, existing, MAX_ATTACHMENTS_PER_MESSAGE, inlineOnly);
   if (reason) return { kind: 'rejected', reason };
   const { keptIndices, skipped } = newCandidateIndices(candidates, keys);
   if (!keptIndices.length) return { kind: 'empty' };

@@ -49,7 +49,7 @@ class DisplaySettingsTest {
     }
     @Test
     fun styleAndPageAnimationChangesAreObservablePersistedAndIndependentOfOtherPreferences() = runTest {
-        val stored = mutableMapOf("theme-id" to "catppuccin", "display.text-size" to "large", "icon-pack" to "tabler")
+        val stored = mutableMapOf("theme-id" to "moss", "display.text-size" to "large", "icon-pack" to "plugin.mono/icons")
         val preferences = MemoryPreferences(stored)
         val settings = DisplaySettings(preferences)
         assertEquals(PageAnimation.FADE, settings.pageAnimation)
@@ -63,7 +63,7 @@ class DisplaySettingsTest {
         assertEquals(listOf(InterfaceStyle.RIFFET, InterfaceStyle.MATERIAL3), observed)
         assertEquals(InterfaceStyle.MATERIAL3, DisplaySettings(preferences).interfaceStyle)
         assertEquals(TextSize.LARGE, DisplaySettings(preferences).textSize)
-        assertEquals(mapOf("theme-id" to "catppuccin", "display.text-size" to "large", "icon-pack" to "tabler", DisplaySettings.INTERFACE_STYLE_KEY to "material3"), stored)
+        assertEquals(mapOf("theme-id" to "moss", "display.text-size" to "large", "icon-pack" to "plugin.mono/icons", DisplaySettings.INTERFACE_STYLE_KEY to "material3"), stored)
         val observedAnimations = mutableListOf<PageAnimation>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             snapshotFlow { settings.pageAnimation }.collect { observedAnimations.add(it) }
@@ -85,8 +85,8 @@ class DisplaySettingsTest {
             assertEquals(PageAnimation.NONE, restored.pageAnimation)
             assertEquals(true, restored.amoled)
             assertEquals(TextSize.LARGE, restored.textSize)
-            assertEquals("catppuccin", stored["theme-id"])
-            assertEquals("tabler", stored["icon-pack"])
+            assertEquals("moss", stored["theme-id"])
+            assertEquals("plugin.mono/icons", stored["icon-pack"])
         }
     }
 
@@ -101,7 +101,7 @@ class DisplaySettingsTest {
     @Test
     fun materialPreferencesArePersistedWithoutChangingStylePaletteOrIcons() = runTest {
         val stored = mutableMapOf(
-            "theme-id" to "catppuccin", "icon-pack" to "tabler", "display.text-size" to "large",
+            "theme-id" to "moss", "icon-pack" to "plugin.mono/icons", "display.text-size" to "large",
             DisplaySettings.INTERFACE_STYLE_KEY to "material3", "display.amoled" to "true",
         )
         val preferences = MemoryPreferences(stored)
@@ -121,8 +121,8 @@ class DisplaySettingsTest {
             assertEquals(InterfaceStyle.MATERIAL3, restored.interfaceStyle)
             assertEquals(true, restored.amoled)
             assertEquals(TextSize.LARGE, restored.textSize)
-            assertEquals("catppuccin", stored["theme-id"])
-            assertEquals("tabler", stored["icon-pack"])
+            assertEquals("moss", stored["theme-id"])
+            assertEquals("plugin.mono/icons", stored["icon-pack"])
         }
         assertEquals(listOf(SurfaceMaterial.FROSTED) + SurfaceMaterial.entries, observed)
         settings.changeMaterialStrength(2f)

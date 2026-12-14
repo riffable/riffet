@@ -29,10 +29,14 @@ private const val PREFERENCE_GRACE_MILLIS = 250L
 class RiffetConnection(
     private val tokens: DeviceTokenStore,
     private val deviceInfo: DeviceInfo = createDeviceInfo(),
-    private val http: HttpClient = createRiffetHttpClient(),
+    http: HttpClient? = createRiffetHttpClient(),
     private val config: RiffetClientConfig = RiffetClientConfig(),
     private val parseContext: CoroutineContext = Dispatchers.Default,
 ) {
+    private val transport = if (http == null) lazy { createRiffetHttpClient() } else lazyOf(http)
+    private val http by transport
+    internal fun prepareTransport() { transport.value }
+
     private var api: RiffetApi? = null
     /** Moves paired servers to TLS in the background ([securePairings]); ends with [close]. */
     private val background = CoroutineScope(SupervisorJob() + parseContext)
@@ -40,15 +44,26 @@ class RiffetConnection(
     var baseUrl: String? = null
         private set
 
+    /** The host prunes device records only after a successful read or durable pairing change. */
+    var onDeviceBindingsChanged: ((Set<String>) -> Unit)? = null
+
+    private fun publishBindings(state: PairedServices) {
+        onDeviceBindingsChanged?.invoke(state.servers.mapTo(mutableSetOf()) { it.deviceBinding() })
+    }
+
     @Throws(Exception::class)
     suspend fun hasStoredToken(): Boolean = pairingChanges.withLock {
         val state = tokens.pairings()
         state.servers.any { it.origin == state.activeOrigin }
     }
 
-    /** Neither probing nor pairing sends any saved credential to the entered address. */
+    /**
+     * The server at [serverBaseUrl] itself. Neither probing nor pairing sends any saved credential to the entered address,
+     * and a route saved for that origin is not followed: an address a pairing tries must answer on its own, or an old
+     * origin whose route moved elsewhere gets paired and then is never reached.
+     */
     fun probe(serverBaseUrl: String): RiffetApi =
-        RiffetApi(http = http, baseUrl = serverBaseUrl.trim().trimEnd('/'), config = config, parseContext = parseContext)
+        RiffetApi(http = http, baseUrl = serverBaseUrl.trim().trimEnd('/'), config = config, parseContext = parseContext, direct = true)
 
     private fun authenticated(serverBaseUrl: String): RiffetApi {
         val base = serverBaseUrl.trim().trimEnd('/')
@@ -77,8 +92,13 @@ class RiffetConnection(
 
     /** Startup can restore the last service while offline; it does not probe the network. */
     @Throws(Exception::class)
-    suspend fun restore(): RiffetApi? = pairingChanges.withLock {
-        val state = tokens.pairings()
+    suspend fun restore(): RiffetApi? = restoreWith { it.pairings() }
+
+    /** Preserve a single pairing critical section. The platform can prepare its local
+     * dependencies off Main while state publication still runs on the caller. */
+    internal suspend fun restoreWith(read: suspend (DeviceTokenStore) -> PairedServices): RiffetApi? = pairingChanges.withLock {
+        val state = read(tokens)
+        publishBindings(state)
         state.applyRoutes()
         if (state.servers.any { it.tlsFingerprint == null || (presentsDeviceCertificate && !it.certificateBound) }) background.launch { securePairings() }
         state.servers.firstOrNull { it.origin == state.activeOrigin }?.let { connect(it.baseUrl) }
@@ -97,7 +117,9 @@ class RiffetConnection(
         for (credential in pending) {
             val fingerprint = http.proveDevice(credential.route ?: credential.baseUrl, credential.token)?.tlsFingerprint ?: continue
             TransportPins.put(credential.origin, fingerprint)
-            val answers = runCatching { withTimeoutOrNull(REACH_TIMEOUT_MILLIS) { probe(credential.baseUrl).authStatus(); true } == true }.getOrDefault(false)
+            // Asked where its requests now go, over the route, so the pin is tried where it will be used.
+            val routed = RiffetApi(http = http, baseUrl = credential.baseUrl, config = config, parseContext = parseContext)
+            val answers = runCatching { withTimeoutOrNull(REACH_TIMEOUT_MILLIS) { routed.authStatus(); true } == true }.getOrDefault(false)
             pairingChanges.withLock {
                 val state = tokens.pairings()
                 val current = state.servers.firstOrNull { it.origin == credential.origin && it.token == credential.token }
@@ -191,7 +213,8 @@ class RiffetConnection(
      * Whether the active server answers, moving its route when it answers somewhere else, e.g. its
      * Mac joined another network or a `.local` name resolved to an address this network cannot reach.
      * The current route, the paired address and the QR's alternates are asked at once, and only when
-     * none answers are [candidates] (discovered `scheme://host:port` addresses) looked for and asked.
+     * none answers, or only a `.local` name does, are [candidates] (discovered `scheme://host:port`
+     * addresses) looked for and asked.
      * Each must prove it holds this device's record before any request with the token goes there; see
      * [firstProven] for which of several that do is kept. False when none proved.
      */
@@ -207,9 +230,17 @@ class RiffetConnection(
             .filter { runCatching { Url(it).protocol.name == scheme }.getOrDefault(false) }
         val known = usable(listOf(reached, current.baseUrl) + current.alternates)
         val prove: suspend (String) -> Boolean = { http.provesDevice(it, current.token) }
-        val found = firstProven(known, prove)
-            ?: firstProven(usable(candidates()) - known.toSet(), prove)
-            ?: return false
+        val discovered: suspend () -> String? = {
+            val urls = usable(candidates()) - known.toSet()
+            AppLog.log("reach", "discovered ${urls.joinToString().ifEmpty { "nothing" }}")
+            firstProven(urls, prove)
+        }
+        val found = when (val first = firstProven(known, prove)) {
+            null -> discovered() ?: return false
+            // A `.local` name answers only while it resolves to an address the server listens on, and mDNS often
+            // returns just IPv6 to a server on IPv4: a concrete address found on this network does not flip.
+            else -> if (isMdnsHost(first)) discovered() ?: first else first
+        }
         if (found == reached) return true
         val route = found.takeUnless { serverOrigin(it) == current.origin }
         pairingChanges.withLock {
@@ -246,8 +277,13 @@ class RiffetConnection(
         val urls = payload.baseUrls
         // A QR that names the server's certificate pairs over TLS: every address it lists is that server's.
         payload.fingerprint?.let { fingerprint -> urls.mapNotNull(::serverOrigin).forEach { TransportPins.put(it, fingerprint) } }
+        AppLog.log("pair", "addresses ${urls.joinToString()} tls=${payload.fingerprint != null}")
         val base = if (urls.size == 1) payload.baseUrl else firstReachable(urls)
-            ?: throw RiffetNetworkException(L10n.uiText("connection.pairingTimeout"), IllegalStateException("No pairing address answered"))
+        if (base == null) {
+            AppLog.log("pair", "no address answered")
+            throw RiffetNetworkException(L10n.uiText("connection.pairingTimeout"), IllegalStateException("No pairing address answered"))
+        }
+        AppLog.log("pair", "pairing at $base")
         return pair(base, payload.code, deviceInfo.deviceName, payload.name, alternates = urls - base, tlsFingerprint = payload.fingerprint)
     }
 
@@ -332,6 +368,7 @@ class RiffetConnection(
             withContext(NonCancellable) {
                 val next = state.copy(activeOrigin = origin, servers = state.servers.filterNot { it.origin == origin } + saved)
                 tokens.savePairings(next.encoded())
+                publishBindings(next)
                 next.applyRoutes()
                 connect(target.baseUrl)
             }
@@ -350,6 +387,7 @@ class RiffetConnection(
                 servers = state.servers.filterNot { it.origin == origin },
             )
             tokens.savePairings(next.encoded())
+            publishBindings(next)
             next.applyRoutes()
             if (baseUrl?.let(::serverOrigin) == origin) {
                 api = null
@@ -367,7 +405,7 @@ class RiffetConnection(
 
     fun close() {
         background.cancel()
-        http.close()
+        if (transport.isInitialized()) http.close()
     }
 }
 

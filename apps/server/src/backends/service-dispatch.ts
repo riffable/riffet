@@ -1,10 +1,14 @@
-import type {
-  ModelInfo, NativeActivity, NativeBackendId, NativeInteraction, NativeInteractionResponse,
-  NativeInteractionResult, NativeRunConfig, NativeRunInput, NativeStopRequest, Project,
-  Run, Session, TerminalInfo,
+import type { NativeSteerSubmission } from './types.js';
+import {
+  launchExtensionsOff,
+  type ModelInfo, type NativeActivity, type NativeBackendId, type NativeInteraction, type NativeInteractionResponse,
+  type NativeInteractionResult, type NativeRunConfig, type NativeRunInput, type NativeStopRequest, type Project,
+  type Run, type Session, type TerminalInfo,
 } from '../../../../packages/contracts/src/index.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
 import { AppError } from '../errors.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { steerRun as isSteerRun } from '../store/runs.js';
 import { backendIdOf } from '../session-identity.js';
 import type { Store } from '../store.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
@@ -16,9 +20,10 @@ import { prepareSource } from './shared/model-source.js';
 import type { TerminalDialogObserver } from './shared/terminal-dialogs.js';
 import type {
   ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost,
-  NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativePtyLaunchSpec,
+  NativeBackendProfileConfig, NativeDispatchBinding, NativeFork, NativeInterruptOptions, NativeInterruptOutcome, NativePtyLaunchSpec,
 } from './types.js';
 import type { WatchHub } from './watch-hub.js';
+import { steerTargetOf } from '../store/run-lifecycle.js';
 
 /** A word the shell reads back unchanged: bare when it has nothing special in it, quoted otherwise. */
 function shellWord(value: string): string {
@@ -61,7 +66,10 @@ export function liveTerminalOf(store: Store, session: Session): TerminalInfo | u
 export async function assertNotHeldElsewhere(deps: DispatchDeps, session: Session, driver: NativeBackendDriver, profile: NativeBackendProfileConfig): Promise<void> {
   if (!session.nativeSessionId || !driver.external?.holder) return;
   if (liveTerminalOf(deps.store, session)) return;
-  const holder = await driver.external.holder(deps.host, profile, session.nativeSessionId).catch(() => undefined);
+  const holder = await driver.external.holder(deps.host, profile, session.nativeSessionId).catch(error => {
+    if (error instanceof AppError && error.code === 'PROCESS_UNVERIFIED') throw new AppError('CLI_BUSY', error.message, 409);
+    return undefined;
+  });
   if (holder) {
     throw new AppError('NATIVE_SESSION_HELD_EXTERNALLY', 'This conversation is open in a terminal outside Riffet; exit it there first', 409, { pid: holder.pid, ...(holder.status ? { status: holder.status } : {}) });
   }
@@ -87,8 +95,8 @@ export async function resumeCommand(deps: DispatchDeps, session: Session): Promi
   const { driver, profile } = await deps.resolve(session);
   if (!driver.external?.resumeCommand) throw new AppError('TERMINAL_RESUME_UNSUPPORTED', driver.label + ' cannot be continued in a terminal', 409);
   if (!session.nativeSessionId) throw new AppError('NATIVE_SESSION_NOT_STARTED', 'This conversation has not started yet', 409);
-  const { argv, env, credentialsOmitted } = driver.external.resumeCommand(session, profile);
   const project = deps.store.getProject(session.projectId);
+  const { argv, env, credentialsOmitted } = driver.external.resumeCommand(session, profile, project);
   const assignments = Object.entries(env).map(([name, value]) => `${name}=${shellWord(value)}`);
   return {
     nativeSessionId: session.nativeSessionId,
@@ -134,7 +142,7 @@ export function stopTargetGuard(deps: DispatchDeps, sessionId: string, driver: N
 export async function sendRun(deps: DispatchDeps, session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, options: { now?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void | { settled: true }> {
   if (!run.native) throw new AppError('NOT_NATIVE_RUN', 'Only native runs can be dispatched', 409);
   await assertTaskWorkspaceAvailable(deps.store.getProject(session.projectId));
-  if (run.native.intent === 'steer') throw new AppError('STEER_REJECTED', 'An in-flight instruction must use the steer endpoint.', 409);
+  if (isSteerRun(run, 'backends/service-dispatch.sendRun.steer')) throw new AppError('STEER_REJECTED', 'An in-flight instruction must use the steer endpoint.', 409);
   const { driver, profile } = await deps.resolve(session);
   await prepareSource(profile.config);
   deps.watches.ensureWatch(session, driver, profile);
@@ -161,8 +169,8 @@ export async function sendRun(deps: DispatchDeps, session: Session, run: Run, co
   return outcome;
 }
 
-export async function steerRun(deps: DispatchDeps, session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { deferred: true }> {
-  if (!run.native || run.native.intent !== 'steer' || !run.native.nativeSessionId || !run.native.nativeTurnId) {
+export async function steerRun(deps: DispatchDeps, session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeWrite?: () => void): Promise<NativeSteerSubmission> {
+  if (!run.native || !isSteerRun(run, 'backends/service-dispatch.steerRun.steer') || !run.native.nativeSessionId || !run.native.nativeTurnId) {
     throw new AppError('STEER_REJECTED', 'An in-flight instruction requires its original turn target.', 409);
   }
   await assertTaskWorkspaceAvailable(deps.store.getProject(session.projectId));
@@ -174,7 +182,7 @@ export async function steerRun(deps: DispatchDeps, session: Session, run: Run, c
     session, project: deps.store.getProject(session.projectId), profile,
     commandId: run.commandId, runId: run.id, sourceText: run.native.input.text, input: deps.prepareContextInput ? await deps.prepareContextInput(run) : run.native.input, config: run.native.config,
     target: { nativeSessionId: run.native.nativeSessionId, turnId: run.native.nativeTurnId },
-    commitDispatchFence,
+    commitDispatchFence, beforeWrite,
   });
   deps.watches.ensureWatch(session, driver, profile);
   deps.watches.scheduleWatchRelease(session.id);
@@ -189,13 +197,30 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
     const expectedBackend = session.backendId;
     if (binding.backendId && binding.backendId !== expectedBackend) throw new AppError('NATIVE_BACKEND_CHANGED', 'Backend changed before message delivery', 409);
     if (session.archivedAt || deps.host.isRunCancelled(runId)) throw new AppError('RUN_CANCELLED', 'Message was cancelled before delivery', 409);
-    if (run.native.intent === 'steer' && (
+    const steer = isSteerRun(run, 'backends/service-dispatch.commitDispatchFence.steer');
+    if (steer && (
       run.native.nativeSessionId !== session.nativeSessionId ||
       binding.nativeSessionId !== run.native.nativeSessionId || binding.nativeTurnId !== run.native.nativeTurnId
     )) throw new AppError('STEER_TARGET_CHANGED', 'The target turn changed before delivery.', 409);
     if (binding.nativeSessionId && binding.nativeSessionId !== session.nativeSessionId) deps.host.setNativeSessionId(session.id, binding.nativeSessionId);
-    const changed = deps.store.transitionNativeRun(runId, ['preparing'], {
+    const life = lifecycleOf(run);
+    // A steer proven absent only under the binding it was written with goes on as a message under that binding alone.
+    const fencedSteerFallback = agree('backends/service-dispatch.commitDispatchFence.fencedSteerFallback', !run.native.intent && Boolean(run.native.inputReleaseProofRequired),
+      life?.role === 'message' && 'releaseProofRequired' in life && life.releaseProofRequired === true);
+    if (fencedSteerFallback && (binding.terminalId !== run.native.terminalId || binding.terminalEpoch !== run.native.terminalEpoch
+      || binding.nativeSessionId !== run.native.nativeSessionId)) {
+      throw new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The original input binding changed', 409);
+    }
+    const fencedAt = Date.now();
+    const provingSteer = steer && agree('backends/service-dispatch.commitDispatchFence.proof', Boolean(run.native.inputReleaseProofRequired),
+      life?.role === 'steer' && life.releaseProofRequired === true);
+    const changed = deps.store.applyRunEvent(runId, {
+      type: 'fenced', at: fencedAt,
+      ...(steer ? { target: steerTargetOf({ ...run.native, ...binding }) } : {}),
+      ...(steer && (binding.inputReleaseProofRequired || provingSteer) ? { releaseProofRequired: true as const } : {}),
+    }, {
       delivery: 'dispatching', stage: 'input', backendId: expectedBackend,
+      ...(fencedSteerFallback ? { nativeTurnId: undefined, previousTurnIds: undefined, nativeInputBoundary: undefined, inputReleaseProofRequired: undefined } : {}),
       ...(binding.nativeTurnId ? { nativeTurnId: binding.nativeTurnId } : {}),
       ...(binding.ownerRunId ? { ownerRunId: binding.ownerRunId } : {}),
       ...(binding.terminalId ? { terminalId: binding.terminalId } : session.terminalId ? { terminalId: session.terminalId } : {}),
@@ -204,9 +229,10 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
       ...(binding.baselineSequence !== undefined ? { baselineSequence: deps.journalBaseline(session.id) ?? binding.baselineSequence } : {}),
       ...(binding.renderedText !== undefined ? { renderedText: binding.renderedText } : {}),
       ...(binding.nativeInputBoundary !== undefined ? { nativeInputBoundary: binding.nativeInputBoundary } : {}),
+      ...(binding.inputReleaseProofRequired ? { inputReleaseProofRequired: true as const } : {}),
       ...(binding.slashCommand !== undefined ? { slashCommand: binding.slashCommand } : {}),
       ...(binding.resolvedConfig ? { resolvedConfig: binding.resolvedConfig } : {}),
-      timings: { ...run.native.timings, dispatchAt: Date.now() },
+      timings: { ...run.native.timings, dispatchAt: fencedAt },
     });
     if (!changed) throw new AppError('RUN_CANCELLED', 'Message was cancelled before delivery', 409);
     return changed;
@@ -217,9 +243,12 @@ export async function interaction(deps: DispatchDeps, session: Session): Promise
   if (deps.unavailable(backendIdOf(session))) return undefined;
   session = deps.catalog.currentSession(session);
   const { driver, profile } = await deps.resolve(session);
-  const driverInteraction = await driver.interaction(deps.host, session, profile);
-  if (driverInteraction || !deps.watches.usesTerminalDialogs(session)) return driverInteraction;
-  return await deps.terminalDialogs.refresh(session);
+  if (!deps.watches.usesTerminalDialogs(session)) return driver.interaction(deps.host, session, profile);
+  if (driver.screenDialogHandoff) {
+    await deps.terminalDialogs.refresh(session);
+    return deps.terminalDialogs.select(session, await driver.interaction(deps.host, session, profile)).interaction;
+  }
+  return await driver.interaction(deps.host, session, profile) ?? await deps.terminalDialogs.refresh(session);
 }
 
 export async function respondInteraction(deps: DispatchDeps, session: Session, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
@@ -230,12 +259,18 @@ export async function respondInteraction(deps: DispatchDeps, session: Session, r
     const current = deps.catalog.currentSession(deps.store.getSession(session.id));
     const replay = deps.terminalDialogs.replay(current, response);
     if (replay) return replay;
-    if (deps.terminalDialogs.ownsInteraction(response.interactionId)) {
-      const protocol = await driver.interaction(deps.host, current, profile);
-      const dialog = deps.watches.usesTerminalDialogs(current) ? deps.terminalDialogs.current(current) : undefined;
-      if (protocol || !dialog || dialog.id !== response.interactionId) {
+    const terminal = deps.terminalDialogs.ownsInteraction(response.interactionId);
+    const watches = deps.watches.usesTerminalDialogs(current);
+    if (terminal || (watches && driver.screenDialogHandoff)) {
+      const request = await driver.interaction(deps.host, current, profile);
+      const { interaction, release } = watches ? deps.terminalDialogs.select(current, request) : { interaction: request };
+      if (!terminal) {
+        if (release && request?.id === response.interactionId) throw new AppError('NATIVE_INTERACTION_STALE', 'The CLI now offers a native menu. Sync before answering.', 409);
+        return driver.respond(deps.host, current, profile, response);
+      }
+      if (!interaction || interaction.id !== response.interactionId) {
         return Promise.resolve<NativeInteractionResult>({
-          status: 'uncertain', interaction: protocol ?? dialog,
+          status: 'uncertain', interaction,
           message: '此终端交互已失效，未发送按键。请同步当前请求或查看终端。',
         });
       }
@@ -250,7 +285,7 @@ export async function respondInteraction(deps: DispatchDeps, session: Session, r
         if (backendIdOf(latest) !== selected.driver.id || latest.backendProfileId !== before.backendProfileId) return false;
         if (selected.driver.status(deps.host, latest, selected.profile).interaction) return false;
         return selected.driver.endorsesScreenDialog?.(deps.host, latest, observed) ?? true;
-      }, driver.afterScreenAnswer?.bind(driver, current));
+      }, driver.afterScreenAnswer?.bind(driver, current), release);
     }
     return driver.respond(deps.host, current, profile, response);
   });
@@ -263,17 +298,30 @@ export async function respondInteraction(deps: DispatchDeps, session: Session, r
   return result;
 }
 
-export async function interrupt(deps: DispatchDeps, sessionId: string, options?: NativeInterruptOptions): Promise<void> {
+export async function interrupt(deps: DispatchDeps, sessionId: string, options?: NativeInterruptOptions): Promise<NativeInterruptOutcome | void> {
   const session = deps.catalog.currentSession(deps.store.getSession(sessionId));
   const { driver, profile } = await deps.resolve(session);
-  await deps.runtime.withSession(session.id, () => {
-    const { expectedStop, checkTarget, ...params } = options ?? {};
-    const beforeWrite = expectedStop ? stopTargetGuard(deps, sessionId, driver, profile, expectedStop, checkTarget) : undefined;
-    beforeWrite?.();
+  const outcome = await deps.runtime.withSession(session.id, () => {
+    const { expectedStop, checkTarget, signal, ...params } = options ?? {};
+    const check = expectedStop ? stopTargetGuard(deps, sessionId, driver, profile, expectedStop, checkTarget) : undefined;
+    const beforeWrite = check || signal || checkTarget ? (allowEnded = false) => {
+      signal?.throwIfAborted();
+      try {
+        if (check) check(allowEnded);
+        else checkTarget?.(driver.status(deps.host, deps.catalog.currentSession(deps.store.getSession(sessionId)), profile), allowEnded);
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'NATIVE_STOP_UNCONFIRMED') {
+          throw new AppError(error.code, error.message, error.statusCode, { stopNotWritten: true }, error.params);
+        }
+        throw error;
+      }
+    } : undefined;
+    beforeWrite?.(driver.traits?.statusFromJournalTurns ?? false);
     return driver.interrupt(deps.host, deps.catalog.currentSession(deps.store.getSession(sessionId)), profile,
-      expectedStop ? { ...params, expectedStop, beforeWrite } : options && params);
+      options && { ...params, ...(expectedStop ? { expectedStop } : {}), beforeWrite, signal });
   });
-  if (session.nativeSessionId || session.terminalId) deps.bindProfile(session, driver, profile);
+  if (!options?.signal?.aborted && (session.nativeSessionId || session.terminalId)) deps.bindProfile(session, driver, profile);
+  return outcome;
 }
 
 export async function configure(deps: DispatchDeps, session: Session, request: { model?: string; mode?: string; approval?: string; backendProfileId?: string }): Promise<Session> {
@@ -289,9 +337,11 @@ export async function configure(deps: DispatchDeps, session: Session, request: {
       || driver.canContinueProfile && !driver.canContinueProfile(from, profile, session)) {
       throw new AppError('NATIVE_PROFILE_SWITCH_UNSUPPORTED', 'This conversation cannot continue on that provider; hand it off instead', 409, { backendId: driver.id });
     }
-    const family = (of: NativeBackendProfileConfig, value: string | undefined) => value ? modelFamily(modelNormalizer(driver, of)(value)) : undefined;
-    if (family(profile, patch.model ?? session.model ?? profileDefaultModel(driver, profile)) !== family(from, session.model ?? profileDefaultModel(driver, from))) {
-      throw new AppError('NATIVE_PROFILE_SWITCH_MODEL', 'A conversation moves to another provider within its model line; hand it off instead', 409, { backendId: driver.id });
+    if (!driver.traits?.crossFamilyProfileContinuation) {
+      const family = (of: NativeBackendProfileConfig, value: string | undefined) => value ? modelFamily(modelNormalizer(driver, of)(value)) : undefined;
+      if (family(profile, patch.model ?? session.model ?? profileDefaultModel(driver, profile)) !== family(from, session.model ?? profileDefaultModel(driver, from))) {
+        throw new AppError('NATIVE_PROFILE_SWITCH_MODEL', 'A conversation moves to another provider within its model line; hand it off instead', 409, { backendId: driver.id });
+      }
     }
   }
   const normalizedPatch = patch.model === undefined ? patch : { ...patch, model: driver.normalizeModel?.(patch.model, profile) ?? patch.model };
@@ -307,6 +357,7 @@ export async function configure(deps: DispatchDeps, session: Session, request: {
     ...(result.model !== undefined ? { model: result.model } : {}),
     ...(result.mode !== undefined ? { mode: result.mode } : {}),
     ...(result.approval !== undefined ? { approval: result.approval } : {}),
+    ...(result.configPending !== undefined ? { configPending: result.configPending } : {}),
     ...(result.nativeSessionId ? { nativeSessionId: result.nativeSessionId } : {}),
     ...(result.terminalId ? { terminalId: result.terminalId } : {}),
   };
@@ -320,6 +371,7 @@ export async function configure(deps: DispatchDeps, session: Session, request: {
     deps.store.appendEvent(session.id, 'session', { session: updated });
   }
   try { driver.afterConfigure?.(deps.host, updated, profile); } catch { /* retried by later session activity */ }
+  if (updated.configPending) deps.watches.publishStatus(session.id, driver, profile);
   return updated;
 }
 
@@ -328,13 +380,30 @@ export async function models(deps: DispatchDeps, session: Session): Promise<Mode
   return curateModels(await deps.catalog.listModels(driver, deps.store.getProject(session.projectId), profile, session), profile, session, modelNormalizer(driver, profile));
 }
 
+/** The CLI already has these settings. Put the saved selection back without configuring the driver. */
+export function discardPendingConfig(deps: DispatchDeps, session: Session): Session {
+  const base = deps.store.pendingNativeConfigBase(session);
+  if (!base) throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The previous settings are no longer available', 409);
+  const { toolGroups, extensionsOff, model, mode, approval, backendProfileId } = base;
+  const configPending = JSON.stringify([toolGroups, launchExtensionsOff(extensionsOff)]) !== JSON.stringify([session.toolGroups, launchExtensionsOff(session.extensionsOff)]);
+  const selection = { model, mode, approval, backendProfileId };
+  const { driver, profile } = deps.resolveSync({ ...session, ...selection });
+  const updated = deps.store.bumpConfig(session.id, { ...selection, configPending });
+  deps.bindProfile(updated, driver, profile);
+  const watch = deps.watches.watches.get(session.id);
+  if (watch) watch.profile = profile;
+  deps.store.appendEvent(session.id, 'session', { session: updated });
+  try { driver.afterConfigure?.(deps.host, updated, profile); } catch { /* retried by later session activity */ }
+  return updated;
+}
+
 export async function forkNativeSession(
   deps: DispatchDeps,
   source: Session,
   targetProject: Project,
   target: { backendId?: NativeBackendId; backendProfileId?: string },
   options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string } = {},
-): Promise<{ nativeSessionId: string; cleanup?: () => Promise<void> } | undefined> {
+): Promise<NativeFork | undefined> {
   if (source.kind !== 'native' || !source.nativeSessionId) return undefined;
   if (target.backendId && target.backendId !== source.backendId) return undefined;
   try {

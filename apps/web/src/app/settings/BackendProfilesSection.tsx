@@ -7,36 +7,36 @@
  * and keeps it, which is why removing one that sessions still use is refused rather than
  * silently redirected.
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { AppSettings, PluginAction, ModelContextWindows, ModelInfo, ModelInputModalities, ModelSourceDescriptor, NativeBackendId, NativeBackendProfileSettings, NativeBackendProfileSettingsUpdate, NativeModelApiProtocol, NativeModelSource, PluginDescriptor } from '@contracts';
-import { AgentMark } from '@/components/agent-marks';
-import { IconArrowLeft, IconChevronRight, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
+import { matchConversationRules, type AppSettings, type PluginAction, type ModelContextWindows, type ModelInfo, type ModelInputModalities, type ModelSourceDescriptor, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeModelApiProtocol, type NativeModelSource, type PluginDescriptor } from '@contracts';
+import { AgentLogo } from '@/components/AgentLogo';
+import { IconArrowLeft, IconCpu, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Input, Select, Spinner, StatusDot, UnderlineTabs } from '@/components/ui/controls';
+import { EmptyState, Input, Select, Spinner, StatusDot, UnderlineTabs } from '@/components/ui/controls';
 import { SecretInput } from '@/components/ui/secret-input';
 import { api, type ProjectRecord } from '@/lib/api';
-import { agentMarkStyle, backendLabel, backendSelection } from '@/lib/backends';
+import { backendLabel, backendSelection } from '@/lib/backends';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { loadPlugins, modelSourcesFor, usePlugins, type ModelSourceEntry } from '@/lib/plugins';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { catalogParams, catalogSelection, parseSelection } from '@/lib/models';
 import { toast } from '@/lib/toast';
 import { compareText } from '@/lib/i18n/format';
-import { cleanLabel, cn, errorMessage } from '@/lib/utils';
+import { cleanLabel, errorMessage } from '@/lib/utils';
 import { settingsPagesOf } from '@/plugins/catalog';
 import { useSettingsPages } from '@/plugins/registry';
-import { invalidateModelUsage, ModelPicker } from '../session/ModelPicker';
+import { invalidateModelUsage } from '@/lib/usage-store';
+import { ModelPicker } from '../session/ModelPicker';
 import { useCatalog, useNav, useStores } from '../state/stores';
 import type { ProviderSettingsTarget } from '../state/uiStore';
 import { PluginFlowDialog } from '../plugins/PluginFlowDialog';
 import { ProviderModelList } from './ProviderModelList';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from './SettingsLayout';
 import { ProviderUsage } from './ProviderUsage';
-import { ListRow } from '@/components/ui/list-row';
 import { Tip } from '@/components/ui/tooltip';
 
 /** Scalar fields the editor writes. `enabledModels` is an array and is compared separately. */
@@ -152,17 +152,25 @@ function runsAsApi(profile: Pick<NativeBackendProfileSettings, 'modelSource' | '
   return !declared || declared.role === 'adapter';
 }
 
+/** A gateway named by its host and port, which is what tells two of them apart; the rest of the address is in its editor. */
+function endpointHost(endpoint: string): string {
+  try { return new URL(endpoint).host || endpoint; } catch { return endpoint.replace(/^https?:\/\//i, '').replace(/\/+$/, ''); }
+}
+
 /**
- * `sources` is undefined until the plugins load; only then can a saved source be called
- * unavailable, which happens when the plugin providing it is off or not on this server.
+ * Where a provider's models come from, the line under its name. `sources` is undefined until the plugins load; only then
+ * can a saved source be called unavailable, which happens when the plugin providing it is off or not on this server.
  */
-function summarize(profile: NativeBackendProfileSettings, sources: ModelSourceEntry[] | undefined, plugins: PluginDescriptor[] | undefined): string {
+function providerSource(profile: NativeBackendProfileSettings, sources: ModelSourceEntry[] | undefined, plugins: PluginDescriptor[] | undefined): string {
   const source = profile.modelSource ? sources?.find((entry) => entry.source.id === profile.modelSource) : undefined;
-  const where = profile.modelSource && !(!source && runsAsApi(profile, plugins))
+  return profile.modelSource && !(!source && runsAsApi(profile, plugins))
     ? source?.source.label ?? (sources ? `${profile.modelSource} · ${i18n._(msg`不可用`)}` : profile.modelSource)
-    : profile.apiEndpoint || i18n._(msg`${shortLabel(profile.backendId)} CLI 自带登录`);
-  const models = profile.enabledModels ? i18n._(msg`${profile.enabledModels.length} 个模型`) : i18n._(msg`全部模型`);
-  return `${where} · ${models}`;
+    : profile.apiEndpoint ? endpointHost(profile.apiEndpoint) : i18n._(msg`${shortLabel(profile.backendId)} CLI 自带登录`);
+}
+
+/** The row's value: how many models the provider offers in session pickers. */
+function providerModels(profile: NativeBackendProfileSettings): string {
+  return profile.enabledModels ? i18n._(msg`${profile.enabledModels.length} 个模型`) : i18n._(msg`全部模型`);
 }
 
 function StatusLine({ status }: { status: Status }) {
@@ -181,6 +189,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   project?: ProjectRecord;
   initialTarget?: ProviderSettingsTarget;
   onTargetHandled?: (token: number) => void;
+  /** Re-reads the agent list and the open conversation's catalog for the pickers. Those reads can start CLIs, so a write does not wait on them. */
   onRefresh: () => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
@@ -196,7 +205,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     cursor: { placeholder: 'https://gateway.example.com', hint: t`需兼容 Cursor 接口` },
   };
   // Writes to the per-backend defaults go through the settings store's queue, which builds each one from the latest defaults.
-  const { nav, settings: settingsStore } = useStores();
+  const { nav, ui, settings: settingsStore } = useStores();
   // Only the Agents the server offers now: one whose plugin is off is not listed.
   const offered = useCatalog((state) => state.backends);
   const ids = useMemo(() => offered.filter((entry) => entry.backendId !== 'chat').map((entry) => entry.backendId), [offered]);
@@ -295,7 +304,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     if (initialTarget.kind === 'edit') {
       const profile = providers.find((item) => item.id === initialTarget.profileId);
       if (profile) nav.setSettingsDetail({ kind: 'provider', backendId, profileId: profile.id });
-    } else if (extras[backendId]?.endpoint !== false) {
+    } else {
       const availableSources = modelSourcesFor(plugins!, backendId, consumes);
       if (!availableSources.some((entry) => entry.source.id === initialTarget.modelSource)) return;
       nav.updateVisit({ settingsProviderBackend: backendId });
@@ -353,7 +362,9 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
       setProviders((current) => current.map((item) => item.id === saved.id ? { ...saved, isDefault: saved.isDefault ?? item.isDefault } : item));
       setDraft(editable(saved));
       setConnectionRevision((value) => value + 1);
-      if (['apiEndpoint', 'apiKey', 'modelSource', 'apiProtocol'].some((field) => field in patch)) invalidateModelUsage();
+      if (['apiEndpoint', 'apiKey', 'modelSource', 'apiProtocol', 'configDir', 'executable', 'sourceDir'].some((field) => field in patch)) {
+        invalidateModelUsage({ serverId: '', backendId, profileId: saved.id });
+      }
       setSource(saved.modelSource ?? (saved.apiEndpoint ? 'custom' : 'login'));
       setApiKey('');
       setClearKey(false);
@@ -366,7 +377,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
           return saved.defaultModel ? { ...rest, model: saved.defaultModel } : rest;
         });
       }
-      await onRefresh();
+      void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法保存，请检查输入后重试。`)); }
     finally { setSaving(false); }
   };
@@ -385,11 +396,11 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         name,
         ...(choice !== 'login' && adding.apiEndpoint.trim() ? { apiEndpoint: adding.apiEndpoint.trim() } : {}),
         ...(choice !== 'login' && adding.apiKey ? { apiKey: adding.apiKey } : {}),
-        ...(backendId === 'pi' && custom ? { apiProtocol: adding.apiProtocol ?? 'openai-completions' } : {}),
+        ...(choosesApi && custom && defaultApi ? { apiProtocol: adding.apiProtocol ?? defaultApi } : {}),
         ...(backendId === 'antigravity' && custom ? { apiProtocol: 'google-generative-ai' as const } : {}),
         ...(choice !== 'login' && !custom ? { modelSource: choice } : {}),
       });
-      await onRefresh();
+      void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法添加提供商`)); }
     finally { if (!created) setSaving(false); }
     if (!created) return;
@@ -432,7 +443,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
       }
       setApiKey('');
       setClearKey(false);
-      await onRefresh();
+      void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法删除提供商`)); }
     finally { setSaving(false); }
   };
@@ -447,14 +458,23 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         const { model: _providerModel, ...shared } = previous ?? {};
         return { ...(previous?.profileId === provider.id ? previous : shared), profileId: provider.id };
       });
-      await onRefresh();
+      void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法保存默认提供商`)); }
     finally { setSaving(false); }
   };
 
   const hint = endpointHints[backendId];
+  // pi speaks every listed API. An Agent that consumes several protocols (Grok Build) offers those, the first it lists being its default.
+  const apiChoices = backendId === 'pi' ? modelApis : modelApis.filter((protocol) => consumes?.includes(protocol.value));
+  const choosesApi = backendId === 'pi' || apiChoices.length > 1;
+  const defaultApi = backendId === 'pi' ? 'openai-completions' : apiChoices.find((protocol) => protocol.value === consumes?.[0])?.value ?? apiChoices[0]?.value;
   const extra = extras[backendId] ?? {};
+  const allowsCustomApi = extra.endpoint !== false;
   const sources = plugins ? modelSourcesFor(plugins, backendId, consumes) : undefined;
+  const connectableSources = (sources ?? []).filter((entry) => entry.source.role !== 'adapter');
+  const canAddProvider = allowsCustomApi || connectableSources.length > 0;
+  const startAdding = () => setAdding({ name: '', source: allowsCustomApi ? 'custom' : connectableSources[0]?.source.id ?? 'login', apiEndpoint: '', apiKey: '' });
+  const canConfigureSource = canAddProvider || Boolean(open?.modelSource);
   const sourceEntry = (choice: SourceChoice) => sources?.find((entry) => entry.source.id === choice);
   const knownSource = (choice: SourceChoice) => plugins?.flatMap((plugin) => plugin.contributes.modelSources ?? []).find((item) => item.id === choice);
   const isApi = (choice: SourceChoice) => choice === 'custom' || knownSource(choice)?.role === 'adapter' || (choice === open?.modelSource && runsAsApi(open, plugins));
@@ -477,8 +497,8 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   const sourceHint = source === 'custom' ? hint?.hint : !isApi(source) && namedEntry ? t`地址留空则使用 ${namedEntry.source.label} 的默认地址` : undefined;
   const choices = (keep?: NativeModelSource | null) => [
     { value: 'login', label: t`CLI 自带登录` },
-    { value: 'custom', label: 'API' },
-    ...(sources ?? []).filter((entry) => entry.source.role !== 'adapter').map((entry) => ({ value: entry.source.id, label: entry.source.label })),
+    ...(allowsCustomApi ? [{ value: 'custom', label: 'API' }] : []),
+    ...connectableSources.map((entry) => ({ value: entry.source.id, label: entry.source.label })),
     ...(keep && !isApi(keep) && !sourceEntry(keep) ? [{ value: keep, label: t`${keep} · 不可用` }] : []),
   ];
   const gatewayChoices = [{ value: 'custom', label: t`通用` }, ...(sources ?? []).filter((entry) => entry.source.role === 'adapter').map((entry) => ({ value: entry.source.id, label: entry.source.label })), ...(named && isApi(named) && !namedEntry ? [{ value: named, label: t`${knownSource(named)?.label ?? named} · 不可用` }] : [])];
@@ -515,7 +535,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         ariaLabel={t`配置的 Agent`}
         value={backendId}
         onChange={(next) => void changeBackend(next)}
-        options={ids.map((id) => ({ value: id, label: backendLabel(id), icon: <AgentMark backend={id} size={16} style={agentMarkStyle(id)} />, disabled: busy, panelId: providerPanelId }))}
+        options={ids.map((id) => ({ value: id, label: backendLabel(id), icon: <AgentLogo backend={id} size={16} />, disabled: busy, panelId: providerPanelId }))}
       />
       <div id={providerPanelId} role="tabpanel" aria-label={backendLabel(backendId)}>
       {ownPages ? (
@@ -523,47 +543,46 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
           {settingsPages.map((page) => <SettingsLinkRow key={page.id} title={page.title} onClick={() => onOpenPage(page.id)} />)}
         </SettingsGroup>
       ) : (
-        <section className="flex flex-col">
-          <div className="mb-1 flex h-7 items-center justify-between">
-            <h3 className="text-sm font-semibold text-fg"><Trans>模型提供商</Trans></h3>
-            {!adding && !detail && extra.endpoint !== false && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => setAdding({ name: '', source: 'custom', apiEndpoint: '', apiKey: '' })}><IconPlus /><Trans>添加</Trans></Button>}
-          </div>
-          <div className="flex flex-col gap-2">
-            {loading && <div className="flex justify-center rounded-xl border border-line bg-elevated py-6"><Spinner /></div>}
-            {!loading && loadError && <div role="alert" className="flex items-center gap-3 rounded-xl border border-line bg-elevated px-4 py-4"><p className="flex-1 text-sm text-danger">{loadError}</p><Button size="sm" variant="secondary" onClick={() => setProfilesRequest((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button></div>}
-            {!loading && !loadError && detail?.kind === 'provider' && !open && (
-              <SettingsGroup title={t`提供商不可用`}>
-                <Button className="my-3 self-start" size="sm" variant="secondary" onClick={returnToProviders}><Trans>返回</Trans></Button>
-              </SettingsGroup>
+        <SettingsGroup
+          title={t`模型提供商`}
+          action={!adding && !detail && canAddProvider && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={startAdding}><IconPlus /><Trans>添加</Trans></Button>}
+          loading={loading}
+        >
+            {loadError && <div role="alert" className="flex items-center gap-3 py-3.5"><p className="flex-1 text-sm text-danger">{loadError}</p><Button size="sm" variant="secondary" onClick={() => setProfilesRequest((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button></div>}
+            {!loadError && detail?.kind === 'provider' && !open && (
+              <SettingsRow title={t`提供商不可用`}>
+                <Button size="sm" variant="secondary" onClick={returnToProviders}><Trans>返回</Trans></Button>
+              </SettingsRow>
             )}
-            {!loading && !loadError && !detail && providers.length === 0 && !adding && (
-              <p className="rounded-xl border border-line bg-elevated px-4 py-6 text-center text-sm text-fg-3"><Trans>还没有提供商。</Trans></p>
+            {!loadError && !detail && providers.length === 0 && !adding && (
+              <EmptyState icon={<IconCpu />} title={t`还没有提供商`}>
+                {canAddProvider && <Button variant="primary" disabled={busy} onClick={startAdding}><IconPlus /><Trans>添加提供商</Trans></Button>}
+              </EmptyState>
             )}
 
-            {providers.filter((provider) => !adding && (!detail || provider.id === openId)).map((provider) => {
-              const isOpen = provider.id === openId;
-              return (
-                <div key={provider.id} className={cn('overflow-hidden rounded-xl border bg-elevated', isOpen ? 'border-line-strong' : 'border-line')}>
-                  {!isOpen && <ListRow disabled={busy} className="min-h-16 rounded-none py-3 focus-visible:ring-inset" onClick={() => void openProvider(provider.id)} trailing={<IconChevronRight className="size-4 text-fg-3" />}>
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="flex items-center gap-2 text-fg">
-                        <span className="truncate">{provider.name}</span>
-                        {provider.id === defaultProviderId && <span className="text-xs text-fg-3"><Trans>默认</Trans></span>}
-                      </span>
-                      <span className="truncate text-xs text-fg-3">{summarize(provider, sources, plugins)}</span>
-                    </span>
-                  </ListRow>}
-                  {isOpen && <div className="flex items-center gap-2 px-4 py-3">
+            {!loadError && !adding && !detail && providers.map((provider) => (
+              <SettingsLinkRow
+                key={provider.id}
+                disabled={busy}
+                title={provider.name}
+                meta={provider.id === defaultProviderId && <span className="shrink-0 text-xs text-fg-3"><Trans>默认</Trans></span>}
+                description={providerSource(provider, sources, plugins)}
+                value={providerModels(provider)}
+                onClick={() => void openProvider(provider.id)}
+              />
+            ))}
+
+            {!loadError && !adding && detail && providers.filter((provider) => provider.id === openId).map((provider) => (
+                <Fragment key={provider.id}>
+                  <div className="flex items-center gap-2 py-3">
                     <Button size="icon-xs" variant="quiet" aria-label={t`返回模型提供商`} disabled={busy} onClick={returnToProviders}><IconArrowLeft /></Button>
                     <span className="truncate text-sm font-medium">{provider.name}</span>
-                  </div>}
-
-                  {isOpen && (
-                    <div className="flex flex-col edge-t [&>*+*]:edge-t px-4 max-md:px-3">
+                  </div>
+                    <div className="flex flex-col [&>*+*]:edge-t">
                       <SettingsRow title={t`名称`}>
                         <Input aria-label={t`名称`} className="h-8 w-64 max-md:h-11 max-md:w-full" value={draft.name ?? ''} disabled={busy || cursorBuiltin(provider)} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
                       </SettingsRow>
-                      {extra.endpoint !== false && (
+                      {canConfigureSource && (
                         <>
                           <SettingsRow title={t`接入方式`}>
                             <Select label={t`接入方式`} value={isApi(source) ? 'custom' : source} options={choices(provider.modelSource)} disabled={busy || !plugins} onChange={(next) => { if (next !== (isApi(source) ? 'custom' : source)) changeSource(next); }} className="w-64 max-md:w-full" />
@@ -576,15 +595,15 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                             : <p role="alert" className="py-3 text-xs text-danger"><Trans>提供此类型的插件不可用</Trans></p>)}
                         </>
                       )}
-                      {backendId === 'pi' && source === 'custom' && (
+                      {choosesApi && source === 'custom' && (
                         <SettingsRow title="API">
-                          <Select<string> label="API" className="w-64 max-md:w-full" value={draft.apiProtocol ?? 'openai-completions'} disabled={busy}
+                          <Select<string> label="API" className="w-64 max-md:w-full" value={draft.apiProtocol ?? defaultApi ?? ''} disabled={busy}
                             onChange={(next) => setDraft((current) => ({ ...current, apiProtocol: next as NativeModelApiProtocol }))}
-                            options={modelApis.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
+                            options={apiChoices.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
                         </SettingsRow>
                       )}
-                      {extra.endpoint !== false && loginRow(namedEntry)}
-                      {extra.endpoint !== false && openOverridable.includes('apiEndpoint') && (
+                      {canConfigureSource && loginRow(namedEntry)}
+                      {canConfigureSource && openOverridable.includes('apiEndpoint') && (
                         <SettingsRow title={t`服务地址`} description={sourceHint}>
                           <Input aria-label={t`服务地址`} className="h-8 w-64 font-mono max-md:h-11 max-md:w-full" value={draft.apiEndpoint ?? ''} disabled={busy} placeholder={!isApi(source) && named ? namedEntry?.source.defaultEndpoint ?? t`使用来源默认地址` : hint?.placeholder} onChange={(event) => setDraft((current) => ({ ...current, apiEndpoint: event.target.value }))} />
                         </SettingsRow>
@@ -604,8 +623,8 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                         </SettingsRow>
                       )}
 
-                      {(sourceEntry(source)?.source.usage || source === 'login') && (draft.modelSource === baseline?.modelSource && draft.apiEndpoint === baseline?.apiEndpoint && !apiKey && !(clearKey && provider.hasApiKey)
-                        ? <ProviderUsage key={`${connectionRevision}:${JSON.stringify(provider)}`} backendId={backendId} profileId={provider.id} projectId={provider.modelSource ? undefined : project?.id} hideWhenEmpty={source === 'login'} />
+                      {(sourceEntry(source)?.source.usage || source === 'login' || backendId === 'traex') && (draft.modelSource === baseline?.modelSource && draft.apiEndpoint === baseline?.apiEndpoint && !apiKey && !(clearKey && provider.hasApiKey)
+                        ? <ProviderUsage key={connectionRevision} target={{ backendId, profileId: provider.id }} hideWhenEmpty={source === 'login' || backendId === 'traex'} />
                         : sourceEntry(source)?.source.usage ? <SettingsRow title={t`额度`}><span className="text-xs text-fg-3"><Trans>保存后读取额度</Trans></span></SettingsRow> : null)}
 
                       <div className="flex flex-col gap-2 py-3.5">
@@ -619,7 +638,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                         {!cursorBuiltin(provider) && <ProviderModelList
                           backendId={backendId}
                           profileId={provider.id}
-                          apiProtocol={backendId === 'antigravity' ? 'google-generative-ai' : backendId === 'pi' ? draft.apiProtocol ?? 'openai-completions' : undefined}
+                          apiProtocol={backendId === 'antigravity' ? 'google-generative-ai' : choosesApi ? draft.apiProtocol ?? defaultApi : undefined}
                           // Cursor's catalog comes from its CLI once the provider is saved; its gateways do not answer a model listing.
                           probe={backendId !== 'cursor'}
                           apiEndpoint={draft.apiEndpoint ?? ''}
@@ -662,6 +681,35 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                         </div>
                       </SettingsRow>
 
+                      {(() => {
+                        const effectiveModel = draftModel || undefined;
+                        const matched = matchConversationRules(
+                          settings.conversationRules,
+                          { backendId, backendProfileId: provider.id, ...(effectiveModel ? { model: effectiveModel } : {}) },
+                          { ...(effectiveModel ? { effectiveModel } : {}) },
+                        );
+                        return (
+                          <SettingsLinkRow
+                            title={t`对话规则`}
+                            description={t`命中当前提供商或默认模型的跨 Agent 指令`}
+                            value={matched.length > 0 ? t`${matched.length} 条生效` : t`添加模型规则`}
+                            disabled={busy}
+                            onClick={() => void (async () => {
+                              if (!await leave()) return;
+                              if (matched.length === 0) {
+                                ui.setRuleTarget({
+                                  name: effectiveModel ? t`${cleanLabel(effectiveModel)} 规则` : t`${provider.name} 规则`,
+                                  agents: [backendId],
+                                  profiles: [provider.id],
+                                  ...(effectiveModel ? { models: [effectiveModel] } : {}),
+                                });
+                              }
+                              nav.openSettings('rules');
+                            })()}
+                          />
+                        );
+                      })()}
+
                       <div className="flex items-center gap-2 py-3">
                         {provider.id === defaultProviderId
                           ? <span className="inline-flex items-center gap-1.5 text-xs text-fg-2"><StatusDot tone="success" /><Trans>新会话默认</Trans></span>
@@ -670,13 +718,11 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                         <Button size="sm" variant="primary" className="ml-auto" disabled={loading || !dirty || !draft.name?.trim() || needsEndpoint} onClick={() => void save()} busy={saving}><IconSave /><Trans>保存</Trans></Button>
                       </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                </Fragment>
+            ))}
 
             {adding && (
-              <div className="flex flex-col overflow-hidden [&>*+*]:edge-t rounded-xl border border-line-strong bg-elevated px-4 max-md:px-3">
+              <div className="flex flex-col [&>*+*]:edge-t">
                 <SettingsRow title={t`接入方式`}>
                   <Select label={t`接入方式`} value={isApi(adding.source) ? 'custom' : adding.source} options={choices()} disabled={busy || !plugins} className="w-64 max-md:w-full"
                     onChange={(value) => setAdding((current) => current && value !== (isApi(current.source) ? 'custom' : current.source) ? { ...current, source: value, apiEndpoint: '', apiKey: '' } : current)} />
@@ -688,11 +734,11 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                 <SettingsRow title={t`名称`}>
                   <Input autoFocus aria-label={t`名称`} className="h-8 w-64 max-md:h-11 max-md:w-full" value={adding.name} disabled={busy} placeholder={isApi(adding.source) ? t`例如 公司网关` : shortLabel(backendId)} onChange={(event) => setAdding((current) => current && { ...current, name: event.target.value })} />
                 </SettingsRow>
-                {backendId === 'pi' && adding.source === 'custom' && (
+                {choosesApi && adding.source === 'custom' && (
                   <SettingsRow title="API">
-                    <Select<string> label="API" className="w-64 max-md:w-full" value={adding.apiProtocol ?? 'openai-completions'} disabled={busy}
+                    <Select<string> label="API" className="w-64 max-md:w-full" value={adding.apiProtocol ?? defaultApi ?? ''} disabled={busy}
                       onChange={(next) => setAdding((current) => current && { ...current, apiProtocol: next as NativeModelApiProtocol })}
-                      options={modelApis.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
+                      options={apiChoices.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
                   </SettingsRow>
                 )}
                 {addingOverridable.includes('apiEndpoint') && (
@@ -712,8 +758,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                 </div>
               </div>
             )}
-          </div>
-        </section>
+        </SettingsGroup>
       )}
 
       </div>
@@ -723,7 +768,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         action={login?.action}
         open={loginOpen}
         onOpenChange={setLoginOpen}
-        onDone={() => { toast.success(t`已登录`); invalidateModelUsage(); setReload((value) => value + 1); void loadPlugins().catch(() => undefined); }}
+        onDone={() => { toast.success(t`已登录`); invalidateModelUsage({ serverId: '' }); setReload((value) => value + 1); void loadPlugins().catch(() => undefined); }}
       />
     </div>
   );

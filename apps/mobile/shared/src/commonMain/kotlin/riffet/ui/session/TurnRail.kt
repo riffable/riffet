@@ -8,7 +8,10 @@ import riffet.ui.design.MaterialRole
 import riffet.ui.design.floatingShadow
 import riffet.ui.design.riffetMaterial
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.pickers.RiffetMenuText
+import riffet.contracts.TurnOutlineV3
+import riffet.ui.state.SyncOutlineState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
+import riffet.core.PENDING_ROW_POS
 import riffet.core.TimelineItem
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
@@ -79,8 +83,87 @@ import riffet_mobile.shared.generated.resources.session_turn_user
 /** How long the turn pill stays after the transcript stops moving. */
 private const val PILL_LINGER_MS = 1500L
 
-/** One tick: the transcript row index to jump to, and what the turn is. */
-internal data class TurnTick(val key: String, val index: Int, val label: String, val running: Boolean)
+/**
+ * One tick: the transcript entry index to jump to ([index] is -1 when the turn lies outside the
+ * resident window and must be fetched via [pos]), and what the turn is. [startLoaded] is false when
+ * the turn is only partially loaded at the top window seam, so tapping it jumps to [pos] instead of
+ * landing on its trailing answer.
+ */
+internal data class TurnTick(
+    val key: String,
+    val index: Int,
+    val label: String,
+    val running: Boolean,
+    val pos: Long? = null,
+    val startLoaded: Boolean = true,
+)
+
+/**
+ * Builds session-wide turn ticks from Sync v3's [outline] so the counter (`current / total`) never
+ * shifts as older/newer pages load, mapping loaded turns to their flattened entry index via
+ * [rowStart] and leaving unloaded/split turns jumpable by `startPos`.
+ */
+internal fun buildOutlineTurnTicks(
+    outline: SyncOutlineState,
+    rows: List<TimelineRow>,
+    rowStart: IntArray,
+    activeTurns: Set<String>,
+    labels: TurnLabels,
+    queuedRunIds: Set<String> = emptySet(),
+    hasOlderHistory: Boolean = false,
+): List<TurnTick> {
+    val firstByLaneTurn = HashMap<String, Int>()
+    val rowBounds = ArrayList<Pair<Long, Int>>(rows.size)
+    rows.forEachIndexed { rowIndex, row ->
+        if (row is TimelineRow.Single && row.item is TimelineItem.Activity) return@forEachIndexed
+        val laneTurn = row.laneTurn
+        if (laneTurn != null) firstByLaneTurn.putIfAbsent(laneTurn, rowIndex)
+        row.firstPos()?.takeIf { it < PENDING_ROW_POS }?.let { pos -> rowBounds.add(pos to rowIndex) }
+    }
+    val visibleTurns = outline.turns.filter { turn ->
+        turn.rows > 0L && turn.startPos < PENDING_ROW_POS && (turn.runId == null || turn.runId !in queuedRunIds)
+    }
+    val ticks = ArrayList<TurnTick>(visibleTurns.size)
+    visibleTurns.forEachIndexed { turnIdx, turn ->
+        val nextStart = visibleTurns.getOrNull(turnIdx + 1)?.startPos
+        val rangeEnd = turn.endPos ?: (nextStart?.minus(1L) ?: (PENDING_ROW_POS - 1L))
+        val residentRowIdx = firstByLaneTurn[turn.turn]
+            ?: rowBounds.firstOrNull { (pos, _) -> pos in turn.startPos..rangeEnd }?.second
+        val entryIndex = residentRowIdx?.let { rowStart.getOrElse(it) { it } } ?: -1
+        val residentRow = residentRowIdx?.let { rows.getOrNull(it) }
+        val residentFirstPos = residentRow?.firstPos()
+        val startLoaded = entryIndex >= 0 && (!hasOlderHistory || (residentFirstPos != null && residentFirstPos <= turn.startPos))
+        val label = turn.preview?.let(::firstLine)?.takeIf { it.isNotEmpty() }
+            ?: residentRow?.let { turnLabel(it, labels) }?.takeIf { it.isNotEmpty() }
+            ?: labels.user
+        val running = turn.status == TurnOutlineV3.Status.RUNNING ||
+            (residentRow != null && residentRow.turnKey in activeTurns)
+        ticks.add(
+            TurnTick(
+                key = turn.turn,
+                index = entryIndex,
+                label = label,
+                running = running,
+                pos = turn.startPos,
+                startLoaded = startLoaded,
+            ),
+        )
+    }
+    return ticks
+}
+
+private val TimelineRow.laneTurn: String?
+    get() = when (this) {
+        is TimelineRow.Process -> items.firstOrNull()?.event?.turn?.takeIf { it.isNotEmpty() }
+        is TimelineRow.Single -> item.event.turn?.takeIf { it.isNotEmpty() }
+        is TimelineRow.Trigger -> notices.firstOrNull()?.event?.turn?.takeIf { it.isNotEmpty() }
+    }
+
+private fun TimelineRow.firstPos(): Long? = when (this) {
+    is TimelineRow.Process -> items.firstOrNull()?.event?.sequence
+    is TimelineRow.Single -> item.event.sequence
+    is TimelineRow.Trigger -> notices.firstOrNull()?.event?.sequence
+}
 
 /** The row a turn's first row is, in order. Rows are already grouped, so this cannot split a turn. */
 internal fun buildTurnTicks(
@@ -300,10 +383,9 @@ private fun JumpToLatestButton(unread: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * A failed older page (the store has already retried it), or a failed history re-sync from the
- * device copy: a pill over the top of the transcript, in the navigator's style. Progress is not
- * shown here; the top bar's connection caption says it is syncing. It is not a row, so the turn
- * ticks and the tail-follow keep their indexes.
+ * Floating history status pill over the top of the transcript: shows an error + retry button when
+ * paging fails, or a subtle spinner pill when an older/newer page takes longer than a brief grace
+ * period (no layout shift to the transcript below).
  */
 @Composable
 internal fun HistoryPill(
@@ -311,11 +393,35 @@ internal fun HistoryPill(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     syncing: Boolean = false,
+    loading: Boolean = false,
 ) {
-    if (error == null) return
+    var showLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(loading, error) {
+        if (loading && error == null) {
+            delay(LOADING_PILL_DELAY_MS)
+            showLoading = true
+        } else {
+            showLoading = false
+        }
+    }
+    if (error == null && (!loading || !showLoading)) return
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val pill = RoundedCornerShape(LocalInterfaceStyle.current.selectionRadius)
+    if (error == null) {
+        Box(
+            modifier = modifier
+                .height(28.dp)
+                .floatingShadow(pill)
+                .clip(pill)
+                .riffetMaterial(MaterialRole.CONTROL, pill, LocalRiffetSurfaces.current.floating)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            RiffetProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+        }
+        return
+    }
     Row(
         modifier = modifier
             .height(28.dp)
@@ -335,3 +441,5 @@ internal fun HistoryPill(
         )
     }
 }
+
+private const val LOADING_PILL_DELAY_MS = 250L

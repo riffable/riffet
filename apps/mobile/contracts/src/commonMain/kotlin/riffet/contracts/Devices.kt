@@ -184,4 +184,8 @@ data class RiffetNotice(
     val createdAt: String,
     /** `agent` or `wakeup`. */
     val source: String = "agent",
+    val readAt: String? = null,
+    val senderName: String? = null,
+    val key: String? = null,
+    val kind: String? = null,
 )

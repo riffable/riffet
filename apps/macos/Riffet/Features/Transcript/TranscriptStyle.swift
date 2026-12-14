@@ -25,7 +25,7 @@ struct TranscriptStyle: @unchecked Sendable {
     let mark: KeyPath<RiffetPaletteValues, RiffetRGBA> & Sendable = \.fg2
     /// A link's colour.
     let link: KeyPath<RiffetPaletteValues, RiffetRGBA> & Sendable = \.accent
-    /// The prose line 14pt text is set on (`StyleSpec.Text.readingLine`).
+    /// The prose line the 15pt body is set on (`StyleSpec.Text.readingLine`).
     var bodyLineHeight: CGFloat = MarkdownStyle.bodyLineHeight
     let gutter: CGFloat = TranscriptStyle.gutterWidth
     /// Session view elements the reader switched off (`AppSettings.sessionView`); part of [key], since footers lay out without them.
@@ -207,22 +207,29 @@ struct TranscriptRhythm {
 /**
  * The Markdown reading scale, in one place.
  *
- * The values follow the shape of the open-source GitHub scales (MarkdownUI's `.gitHub` theme,
- * Primer's type tokens) shrunk to this transcript's density: a 14pt body instead of 16, block
- * spacing in multiples of one gap, heading space-before roughly twice the paragraph gap. The
+ * The values follow the open reading scales (heti, GitHub's Markdown CSS, W3C clreq) at this
+ * transcript's density, DECISIONS 2026-12-12 会话正文排版: a 15 / 25 body; spacing in three steps,
+ * paragraphs 14 apart, a list 6 under the sentence that introduces it, items 5 apart; a heading
+ * with more room above (24) than below (6). The
  * prose, list and code measurements in `TranscriptText` and `TranscriptLayout` read from here, so
  * the prose path and the block path cannot drift into two typographies. Sizes are design points
  * at scale 1: fonts scale through `TranscriptStyle.font`/`mono`, spacing does not (as before).
  */
 enum MarkdownStyle {
-    static let bodySize: CGFloat = 14
-    /// 1.8 of the body: Chinese text needs more lead than Latin to keep its lines apart.
+    static let bodySize: CGFloat = 15
+    /// 1.67 of the body: Chinese text needs more lead than Latin to keep its lines apart.
     static let bodyLineHeight: CGFloat = 25
     /// Space between two prose blocks; also the gap the layout puts around a non-prose block.
     static let blockGap: CGFloat = 14
     /// The same gap in a compact surface (a card, a rendered code fence).
     static let compactBlockGap: CGFloat = 6
-    static let listItemGap: CGFloat = 6
+    /// Between list items, and above a list nested in an item: far less than a paragraph gap,
+    /// so a list reads as one block.
+    static let listItemGap: CGFloat = 5
+    /// Above a list that follows a paragraph: the sentence introducing a list belongs to it.
+    static let listLeadGap: CGFloat = 6
+    /// Under a heading, before what it names.
+    static let headingGapBelow: CGFloat = 6
     /// Space between the blocks inside one list item (a paragraph and its code block, say):
     /// larger than the item gap, so a sub-block reads as belonging to the item above it.
     static let listBlockGap: CGFloat = 10
@@ -230,26 +237,29 @@ enum MarkdownStyle {
     /// a heading follows a non-prose block: both sum to the same space before a heading.
     static let headingGapExtra: CGFloat = 10
     static var headingBlockTop: CGFloat { headingGapExtra }
-    /// The marker column the two list layouts share: the bullet centres at 8pt (numbers end at
-    /// 20pt), the text hangs 6pt after the marker box, at 22pt (26pt for numbers).
-    static let unorderedMarkerBox: CGFloat = 16
-    static let orderedMarkerBox: CGFloat = 20
-    static let unorderedMarkerCentre: CGFloat = 8
-    static let orderedMarkerRight: CGFloat = 20
+    /// The marker column the two list layouts share: a bullet centres at 14pt, a number ends at
+    /// 18pt, and the text of both kinds hangs at 24pt (the web's 22 + 2).
+    static let markerBox: CGFloat = 18
+    static let unorderedMarkerCentre: CGFloat = 14
+    static let orderedMarkerRight: CGFloat = 18
     static let markerTextGap: CGFloat = 6
-    static var unorderedContent: CGFloat { unorderedMarkerBox + markerTextGap }
-    static var orderedContent: CGFloat { orderedMarkerBox + markerTextGap }
+    static var listContent: CGFloat { markerBox + markerTextGap }
     static let quoteInset: CGFloat = 14
-    /// Inline code: 0.86 of the body.
-    static let inlineCodeSize: CGFloat = 12
-    static let codeSize: CGFloat = 12.5
+    /// Inline code: 0.87 of the body, in ink on a faint chip (`inlineCodeChip`).
+    static let inlineCodeSize: CGFloat = 13
+    /// The chip's side padding inside its fill, and the space it keeps from the text outside it.
+    static let inlineCodePad: CGFloat = 4
+    static let inlineCodeMargin: CGFloat = 1
+    /// The chip's fill, as a share of the ink.
+    static let inlineCodeChip: CGFloat = 0.055
+    static let codeSize: CGFloat = 13
     static let codeHeaderHeight: CGFloat = 28
     static let codeBodyInset: CGFloat = 11
 
     /// `(size, lineHeight)` for a heading level; below level 3 the size reaches the body's and
     /// the weight and the space before it carry the hierarchy.
     static func heading(_ level: Int) -> (CGFloat, CGFloat) {
-        level <= 1 ? (20, 27) : level == 2 ? (17, 25) : level == 3 ? (15, 23) : (14, 23)
+        level <= 1 ? (21, 30) : level == 2 ? (18, 27) : level == 3 ? (16, 25) : (15, 25)
     }
 }
 

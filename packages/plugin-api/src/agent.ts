@@ -22,12 +22,15 @@
 
 import type {
   Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities,
-  ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities,
-  NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeRunConfig,
+  ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities,
+  NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig,
   NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project,
   RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo,
 } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
+import type { SurfaceReading } from './kit/surface.js';
+import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
+import type { SurfaceWatchOptions } from './kit/surface-session.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 
 export const AGENT_PROTOCOL_VERSION = 1;
@@ -112,6 +115,8 @@ export interface AgentTraits {
    * idle then as well. Every backend's queued messages wait while it runs.
    */
   acceptsInputWhileBusy?: boolean;
+  /** Status reads main-lane journal turns. Turn marks refresh status and targeted stops receive `onConfirmed`. */
+  statusFromJournalTurns?: boolean;
   /** A slash command is answered in the CLI's own pane: its successful submission completes the run. */
   settlesSlashOnSubmit?: boolean;
   /** The Agent's echo of a prompt carries no command id, so a receipt is matched by text. */
@@ -148,6 +153,27 @@ export interface AgentTraits {
   startsNewTopic?: boolean;
   /** The gateway protocols a profile of this Agent can be pointed at. A model source that serves one is offered to its profiles, whatever this Agent's id. */
   consumesProtocols?: readonly GatewayProtocol[];
+  /** The profile settings this Agent's launches consume; a saved profile may carry only those. Absent means none. */
+  profileSettings?: {
+    /** `modelInputModalities`: which input types a model takes. */
+    modelInputModalities?: boolean;
+    /** `modelContextWindows`: the context window of a model. */
+    modelContextWindows?: boolean;
+    /** The model API protocols a profile can select, the first being the default. A single entry fixes the protocol. Absent: a profile does not select one. */
+    apiProtocols?: readonly NativeModelApiProtocol[];
+    /** The Agent keeps its own configuration directory, so a profile may not name one. */
+    managedConfigDir?: boolean;
+  };
+  /** The profile's settings change in place (the plugin re-reads them), so a session's binding holds the host's current profile rather than the copy taken when it was made. */
+  liveProfileConfig?: boolean;
+  /** A session's profile is read from the host on every resolution; the binding made at its first launch is not reused. */
+  rereadsProfile?: boolean;
+  /** `open` honours `restartFingerprint` and `restartAddress`: it replaces exactly the launch they name with one that carries the settings waiting for a new launch. */
+  appliesLaunchBinding?: boolean;
+  /** The Agent stores a session only once it has had a message, so one with no activity has nothing to resume. */
+  resumeNeedsActivity?: boolean;
+  /** A permission dialog can scroll partly out of the visible screen, so the host rebuilds it from the pane's scrollback and answers it through its option batch. */
+  approvalDialogScrolls?: boolean;
 }
 
 /** The upstream versions the plugin was built and verified against. Reported by `doctor`; refuses nothing. */
@@ -200,6 +226,8 @@ export interface AgentDispatchBinding {
   renderedText?: string;
   /** An opaque boundary in the Agent's own records before the input, persisted with the fence. */
   nativeInputBoundary?: string;
+  /** Hold this steer after its target ends until a receipt or proof that the input was not taken. */
+  inputReleaseProofRequired?: true;
   slashCommand?: boolean;
   /** The configuration the Agent actually received. */
   resolvedConfig?: NativeRunConfig;
@@ -216,11 +244,31 @@ export type AgentDelivery =
   | { state: 'accepted'; nativeMessageId?: string; nativeTurnId?: string }
   | { state: 'completed'; status: 'completed' | 'failed' | 'cancelled'; nativeMessageId?: string; nativeTurnId?: string; error?: string };
 
+/** Provider evidence that the target turn stopped or had already ended, or that its input was retracted. */
+export type AgentInterruptOutcome =
+  | { kind: 'interrupted'; turnId?: string; nativeSessionId?: string }
+  | { kind: 'already_ended'; turnId?: string; nativeSessionId?: string; status?: 'completed' | 'failed' | 'cancelled'; error?: string }
+  | { kind: 'input_retracted'; turnId?: string; nativeSessionId?: string };
+
+export type AgentDispatchHold = 'attention' | 'turn_running' | null | undefined;
+
+/** Live evidence for the core to describe a pending configuration wait. The driver validates the apply token. */
+export interface AgentConfigWait {
+  cause: string;
+  apply?: { token: string; backgroundTasks: number; taskNames: string };
+  restart?: { token: string };
+  needsTerminal: boolean;
+}
+
 export interface AgentStopOptions {
   /** Also drop a message the Agent holds in its input. */
   clearPrompt?: boolean;
   /** The turn the caller saw. The plugin calls `host.checkStopTarget` right before it writes. */
   expectedStop?: NativeStopRequest;
+  /** Report confirmed evidence before attempting to record it in the journal. */
+  onConfirmed?: (outcome: AgentInterruptOutcome) => void;
+  /** The CLI protocol accepted cancellation of this exact turn; this is not an end. */
+  onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void;
 }
 
 export interface AgentConfigurePatch { model?: string; mode?: string; approval?: string }
@@ -328,6 +376,8 @@ export interface AgentLaneWriter {
   readonly cursor: string | null;
   /** Whether an upgrade still refers to the same live message occurrence rather than a retired or replaced entity. */
   canReproject(event: NativeWorkbenchEvent): boolean;
+  /** Whether an event is committed and still visible in this lane. */
+  event?(nativeId: string): NativeWorkbenchEvent | undefined;
   commit(batch: AgentLaneBatch): void;
   /** Every turn, also one typed into the CLI directly. Writing it again writes nothing. */
   turnStarted(turnId: string, at: string, runId?: string): void;
@@ -380,6 +430,12 @@ export interface AgentTranscriptSource {
   drain(w: AgentLaneWriter): Promise<void>;
   /** Ends a turn from outside the transcript so the source can settle its cursor and drafts atomically. */
   settleTurnEnd?(w: AgentLaneWriter, end: { turnId: string; status: AgentTurnStatus; at: string; error?: string }): Promise<boolean>;
+}
+
+export interface AgentContextHistoryOptions {
+  /** Limit for projected message fields. Read the raw transcript incrementally within signal. */
+  maxBytes: number;
+  signal: AbortSignal;
 }
 
 export interface AgentHistoryOptions {
@@ -475,6 +531,8 @@ export interface AgentBackend {
   /** Answers a side chat through this profile's own provider, without workspace or tool access. */
   streamDiscussion?(host: AgentHost, profile: AgentProfile, request: AgentDiscussionRequest): Promise<void>;
 
+  /** Resolves a side-chat picker value against the previously confirmed native selection. */
+  resolveDiscussionModel?(profile: AgentProfile, selection: string, confirmed?: string): string | undefined | Promise<string | undefined>;
   /** Different keys identify separately credentialed providers inside the same native profile. */
   discussionModelScope?(profile: AgentProfile, model: string): string;
 
@@ -483,9 +541,9 @@ export interface AgentBackend {
    * Agent takes at its next boundary (a hook) resolves `{ deferred: true }`: its fence then stays open for
    * `host.commitDispatchFence` until it is committed, and the plugin reports a refusal with `native_input_rejected`.
    */
-  steer?(host: AgentHost, request: AgentSendRequest & { target: NativeTurnTarget }): Promise<AgentDelivery | { deferred: true } | void>;
+  steer?(host: AgentHost, request: AgentSendRequest & { target: NativeTurnTarget; beforeWrite?: () => void }): Promise<AgentDelivery | { deferred: true } | void>;
   /** Stops the running turn. Without it the core refuses to stop this Agent's sessions. */
-  interrupt?(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<void>;
+  interrupt?(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<AgentInterruptOutcome | void>;
   /** A notice before the session lock is taken, so a send waiting for its receipt can release the lock. Must not write or start anything. */
   requestInterrupt?(host: AgentHost, sessionId: string): void;
   /** Applies a model, mode or permission change. Without it the core records the change and the next open reads it. */
@@ -507,6 +565,8 @@ export interface AgentBackend {
   /** Declares that `readHistory` and `transcript` only read the Agent's own stored files, so the search index may read them speculatively. */
   readonly readOnlyHistory?: boolean;
   readHistory?(host: AgentHost, context: AgentContext, options?: AgentHistoryOptions): Promise<AgentHistory>;
+  /** Reads bounded text and message aliases from stored history for explicit session references. Never starts the Agent. */
+  readContextHistory?(host: AgentHost, context: AgentContext, options: AgentContextHistoryOptions): Promise<AgentEvent[]>;
   /** A catalog that cannot be read throws `MODEL_CATALOG_UNAVAILABLE` (503), whose message reaches the client; `details.reason` is set when the Agent can say why. */
   listModels?(host: AgentHost, query: AgentModelQuery): Promise<AgentModel[]>;
   slashItems?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile, session?: AgentSessionView): Promise<NativeSlashItem[]>;
@@ -531,6 +591,8 @@ export interface AgentBackend {
   detach?(host: AgentHost, sessionId: string): void | Promise<void>;
   /** The session is closed for good (archived, deleted, closed by the user): end its native process. */
   stop?(host: AgentHost, sessionId: string): void | Promise<void>;
+  /** Forces the current session's owned runtime to exit when a normal interrupt cannot be confirmed. */
+  terminateRuntime?(host: AgentHost, sessionId: string): Promise<void>;
   /** The server is shutting down, after `detach` of each session; `stop` is never called for shutdown. Provider-wide resources only; a native process that outlives Riffet stays. */
   close?(host: AgentHost): void | Promise<void>;
   /**
@@ -560,8 +622,14 @@ export interface AgentBackend {
   // Session state the core shows or asks for, beyond what `observe` reports.
   /** The session's status now, read synchronously at every publish; the last one `emit` carried when absent. */
   status?(host: AgentHost, context: AgentContext): AgentStatus;
+  /** Read current admission evidence synchronously. `null` allows a pending relaunch; `undefined` uses status defaults. */
+  dispatchHold?(host: AgentHost, context: AgentContext): AgentDispatchHold;
+  /** Read current deferred configuration wait evidence synchronously for the unified session blockage view. */
+  configWait?(host: AgentHost, context: AgentContext): AgentConfigWait | undefined;
   /** Read-only proof that this exact input cannot still run from the Agent's queue or composer. */
   canReleaseInput?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
+  /** Withdraw only the still-staged input attributable to this Run. The host separately proves absence before retrying. */
+  withdrawUnconfirmedInput?(host: AgentHost, context: AgentContext, run: AgentRunRef, beforeWrite: () => void): Promise<boolean>;
   /** A different native turn started after this input was written and completed, and this input can no longer run. Read-only. */
   canReleaseAfterLaterTurn?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
   /** Runs an action from the `runtimeControl` its status carries; see `RuntimeAttachment.act`. */
@@ -588,6 +656,9 @@ export interface AgentBackend {
   extensionLayout?(profile: AgentProfile): AgentExtensionLayout;
   /** Inspects existing connections only; must not launch the Agent, a thread, MCP or a hook. */
   extensionRuntime?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<ExtensionRuntimeReport>;
+  /** Inspect only this session's existing connection, without starting or reloading anything.
+   * Return undefined when unavailable, [] for an observed empty list. No configuration or credentials. */
+  sessionMcp?(session: Pick<AgentSessionView, 'id' | 'projectId' | 'backendProfileId' | 'nativeSessionId'>): Promise<LoadedExtensions['runtimeMcp']>;
   skillStates?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<Array<{ path: string; enabled: boolean }>>;
   setSkillEnabled?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile, path: string, enabled: boolean): Promise<void>;
   reloadExtensions?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<number>;
@@ -758,8 +829,10 @@ export type AgentTerminalObservation =
 export interface AgentTerminalControl {
   /** `styled` keeps the SGR sequences, for a focus a TUI draws only as styling. */
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
-  keys(keys: string[]): Promise<void>;
-  paste(text: string, submit: boolean): Promise<void>;
+  /** Captures a fresh pane surface while the interaction holds the terminal. */
+  surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
+  keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
+  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
 }
 
 /**
@@ -792,7 +865,14 @@ export interface AgentReservationRequest {
 export interface AgentTerminals {
   launch(sessionId: string, spec: AgentLaunchSpec): Promise<AgentTerminalHandle>;
   get(terminalId: string): Promise<AgentTerminalHandle>;
-  screen(terminalId: string, options?: { fresh?: boolean }): Promise<string | undefined>;
+  /** Requests SGR when the host supports styled string captures. */
+  screen(terminalId: string, options?: { fresh?: boolean; styled?: boolean }): Promise<string | undefined>;
+  /** Captures pane geometry and cells together. Set `fresh` to bypass the completed frame cache. */
+  surfaceFrame?(terminalId: string, options?: { fresh?: boolean; overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
+  /** Subscribes to event-driven terminal surface frames (e.g. `?2026` sync frames or quiet settles). Returns how to stop. */
+  watchSurface?(terminalId: string, listener: (frame: TerminalSurfaceFrame, reason?: string) => void, options?: SurfaceWatchOptions): () => void;
+  /** True when `watchSurface` for this terminal is backed by live host pushes (false on legacy tmux). */
+  supportsSurfaceWatch?(terminalId: string): boolean;
   paste(terminalId: string, text: string, submit: boolean): Promise<void>;
   sendKeys(terminalId: string, keys: string[]): Promise<void>;
   stop(terminalId: string): Promise<void>;
@@ -808,6 +888,9 @@ export interface AgentTerminals {
    * in argv[0], so a per-launch secret among `args` has to carry the identity. No argv or environment is exposed.
    */
   inspect(terminalId: string, expected: { command: string; args: string[]; launchMarker: string }): Promise<number[] | undefined>;
+
+  /** TCP listeners on 127.0.0.1 for one verified launch. Undefined when ownership or the listener list is uncertain. */
+  loopbackPorts?(terminalId: string, expected: Parameters<AgentTerminals['inspect']>[1]): Promise<{ pid: number; ports: number[] } | undefined>;
 
   /** Starts a process for `request.spec` and holds it as this Agent's reservation. */
   reserve(request: AgentReservationRequest): Promise<AgentReservation>;
@@ -858,6 +941,8 @@ export interface AgentView {
   firstUserMessage(sessionId: string): string | undefined;
   /** The session's runs bound to one native turn, oldest first: `host.runs.find` for code that cannot await (a hook's receipt check, a status poll). */
   runsOfTurn(sessionId: string, nativeSessionId: string, nativeTurnId: string): AgentRunRef[];
+  /** The most recent run bound to this exact native message, including after a restart. */
+  runIdOfMessage?(sessionId: string, nativeMessageId: string): string | undefined;
 }
 
 export interface AgentRunRef {
@@ -869,6 +954,8 @@ export interface AgentRunRef {
   intent?: string;
   nativeSessionId?: string;
   nativeTurnId?: string;
+  /** Earlier request IDs the journal linked to the current request as one turn. */
+  previousTurnIds?: readonly string[];
   nativeMessageId?: string;
   /** ISO instant when this unresolved input stopped blocking later messages. */
   queueReleasedAt?: string;
@@ -888,6 +975,8 @@ export interface AgentRunRef {
   dispatchAt?: number;
   /** When the core finished handing the input over (epoch ms), on whichever path it took. */
   inputSentAt?: number;
+  /** When an unsent steer was converted to an ordinary queued send. */
+  fallbackAt?: number;
   /** Opaque native boundary saved with the input fence; needed to reconcile an interrupted handover without resending. */
   nativeInputBoundary?: string;
 }
@@ -948,6 +1037,7 @@ export interface AgentStandingLaunch {
   mcpConfigFiles: string[];
   pluginDirs: string[];
   protectedFiles: string[];
+  /** Zero leaves compaction to the CLI. A positive value requests a specific token threshold. */
   compactAtTokens: number;
   allow?: string[];
   instructionFiles: string[];
@@ -1018,7 +1108,11 @@ export interface AgentHost {
   /** Right before a stop is written, when `expectedStop` was given; throws if the target changed. */
   checkStopTarget(sessionId: string, allowEnded?: boolean): Promise<void>;
   isRunCancelled(runId: string): Promise<boolean>;
-  runs: { find(sessionId: string, query: AgentRunQuery): Promise<AgentRunRef[]> };
+  runs: {
+    find(sessionId: string, query: AgentRunQuery): Promise<AgentRunRef[]>;
+    /** A later non-steer run completed on the same native conversation after this run's dispatch fence. */
+    hasCompletedLater?(sessionId: string, runId: string): Promise<boolean>;
+  };
 
   /**
    * The model source a profile of this Agent names, as a wire address. A source's own secrets (a token another
@@ -1041,6 +1135,8 @@ export interface AgentHost {
   };
 
   terminals: AgentTerminals;
+  /** Report a sustained unknown observation on this agent's terminal. The host stores only its redacted layout. */
+  reportSurfaceDrift?(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
   /** Runs `operation` under the session's lock, the one start, configure, send and stop share. `detached` for work started from timers and events. */
   withSessionLock<T>(sessionId: string, operation: () => Promise<T> | T, options?: { detached?: boolean }): Promise<T>;
 
@@ -1081,6 +1177,8 @@ export interface AgentHost {
     /** What `record` kept; synchronous, so a transcript read can replay it. */
     changes(sessionId: string, callId: string): readonly Record<string, unknown>[] | undefined;
   };
+  /** Verified file metadata and local path, limited to the input currently being delivered. */
+  readAttachmentMetadata?(id: string): Promise<Attachment>;
   readAttachment(id: string): Promise<{ attachment: Attachment; data: Uint8Array }>;
   interactionReceipts: {
     get(sessionId: string, requestId: string): Promise<AgentInteractionReceipt | undefined>;

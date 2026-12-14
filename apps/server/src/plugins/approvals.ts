@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { PLUGIN_APPROVAL_BUDGET, type LocalizedText, type PluginApproval, type PluginApprovalRequest, type PluginApprovalResult } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_APPROVAL_BUDGET, resolveLocalizedText, type LocalizedText, type PluginApproval, type PluginApprovalRequest, type PluginApprovalResult } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 
 const TONES: ReadonlySet<string> = new Set(['primary', 'danger', 'neutral']);
@@ -12,6 +12,8 @@ export interface PluginApprovalsDeps {
   db: DatabaseSync;
   /** The display name of an installed plugin; undefined when it is not installed any more. */
   pluginName(pluginId: string): string | undefined;
+  /** The plugin's title by language; undefined when it has none or is not installed any more. */
+  pluginTitle?(pluginId: string): LocalizedText | undefined;
   /** Runs the plugin's `approvals.decide`, turning the plugin on first when it is lazy. Throws when it cannot. */
   decide(pluginId: string, id: string, actionId: string): Promise<{ message?: LocalizedText } | void>;
   /** A request that was not already open: where the phone push hangs. A failure is the callee's to handle. */
@@ -90,7 +92,8 @@ export class PluginApprovals {
 
   private approval(row: Row): PluginApproval {
     const body = JSON.parse(row.json) as PluginApprovalRequest;
-    return { ...body, pluginId: row.plugin_id, pluginName: this.deps.pluginName(row.plugin_id) ?? row.plugin_id, createdAt: new Date(row.created_at).toISOString() };
+    const pluginTitle = this.deps.pluginTitle?.(row.plugin_id);
+    return { ...body, pluginId: row.plugin_id, pluginName: resolveLocalizedText(pluginTitle, []) ?? this.deps.pluginName(row.plugin_id) ?? row.plugin_id, ...(pluginTitle ? { pluginTitle } : {}), createdAt: new Date(row.created_at).toISOString() };
   }
 
   /** Every open approval, oldest first, as the inbox lists them. */

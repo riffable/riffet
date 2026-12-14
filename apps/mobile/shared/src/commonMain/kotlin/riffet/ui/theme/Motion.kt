@@ -1,5 +1,7 @@
 package riffet.ui.theme
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -17,7 +19,15 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.AnimationVector4D
+import androidx.compose.animation.core.TwoWayConverter
+import androidx.compose.animation.core.animateValueAsState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import riffet.shared.PageAnimation
@@ -35,7 +45,7 @@ import androidx.compose.ui.unit.IntSize
  *  - **effects**: alpha and colour, which must not overshoot.
  *
  * Reduced motion needs nothing here: the animation runtime scales every spec by the platform's
- * duration scale and snaps to the end at 0 (see `riffet.ui.timeline.rememberReducedMotion`).
+ * duration scale and snaps to the end at 0 (see `riffet.ui.theme.rememberReducedMotion`).
  */
 @Immutable
 internal class RiffetMotion(
@@ -52,6 +62,8 @@ internal class RiffetMotion(
     val pressOpacity = number("pressOpacity", min = 0.1f)
     val disabledOpacity = number("disabledOpacity")
     val floatingShadowOpacity = number("floatingShadowOpacity")
+    /** A dark page needs a deeper shadow for a floating surface to read as raised. */
+    val floatingShadowDarkOpacity = number("floatingShadowDarkOpacity")
     val popScale = number("popScale")
     val sharedAxisFraction = number("sharedAxisFraction")
 
@@ -81,6 +93,20 @@ internal class RiffetMotion(
 
     /** Size and position changes the app starts. A hint of give, no visible bounce. */
     fun <T> spatial(): SpringSpec<T> = spring(dampingRatio = number("spatialDamping", 0.5f, 2f), stiffness = number("spatialStiffness", 50f, 5000f))
+
+    /**
+     * [settle] and [spatial] for a 0–1 fraction of a long distance: a sheet's height, a page's width, the tab bar's
+     * travel, the tab pill's index. A spring ends once it is within its visibility threshold of the target and jumps
+     * the rest. Compose's default threshold, 0.01, is meant for pixels: on a fraction it left 1 % of the distance to
+     * the last frame, so a sheet that had slowed to 4 px a frame landed with a 12 px jump. [FRACTION_THRESHOLD]
+     * leaves about a pixel across a phone's height.
+     */
+    fun settleFraction(): SpringSpec<Float> =
+        spring(number("settleDamping", 0.5f, 2f), number("settleStiffness", 50f, 5000f), visibilityThreshold = FRACTION_THRESHOLD)
+
+    /** See [settleFraction]. */
+    fun spatialFraction(): SpringSpec<Float> =
+        spring(number("spatialDamping", 0.5f, 2f), number("spatialStiffness", 50f, 5000f), visibilityThreshold = FRACTION_THRESHOLD)
 
     /** Alpha and colour. */
     fun <T> effects(): SpringSpec<T> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = number("effectsStiffness", 50f, 5000f))
@@ -155,3 +181,49 @@ internal class RiffetPageMotion(
 }
 
 internal val LocalRiffetPageMotion = compositionLocalOf { RiffetPageMotion() }
+
+/**
+ * A colour animated with its alpha premultiplied: use it for every animated colour. Compose's `animateColorAsState`
+ * moves colour and alpha apart, so between an opaque fill and a faint ink (`press`, a line, `fg` at low alpha) or a
+ * colour at zero alpha (`Color.Transparent` is black) the middle frames are the ink's dark colour at half strength:
+ * a grey flash, e.g. the topic chip as its sheet closes. Premultiplied, a faint end lends only as much colour as it
+ * shows. `pnpm check:compose` rejects `animateColorAsState`.
+ */
+@Composable
+internal fun animatePremultipliedColorAsState(
+    targetValue: Color,
+    animationSpec: AnimationSpec<Color> = spring(),
+    label: String = "ColorAnimation",
+    finishedListener: ((Color) -> Unit)? = null,
+): State<Color> = animateValueAsState(targetValue, PremultipliedColor, animationSpec, label = label, finishedListener = finishedListener)
+
+/** sRGB with the channels multiplied by alpha, and back. */
+private val PremultipliedColor: TwoWayConverter<Color, AnimationVector4D> = TwoWayConverter(
+    convertToVector = { color ->
+        val srgb = color.convert(ColorSpaces.Srgb)
+        AnimationVector4D(srgb.red * srgb.alpha, srgb.green * srgb.alpha, srgb.blue * srgb.alpha, srgb.alpha)
+    },
+    convertFromVector = { vector ->
+        val alpha = vector.v4.coerceIn(0f, 1f)
+        if (alpha <= 0f) Color.Transparent
+        else Color(
+            red = (vector.v1 / alpha).coerceIn(0f, 1f),
+            green = (vector.v2 / alpha).coerceIn(0f, 1f),
+            blue = (vector.v3 / alpha).coerceIn(0f, 1f),
+            alpha = alpha,
+        )
+    },
+)
+
+/** Where a spring over a 0–1 fraction counts as arrived ([RiffetMotion.settleFraction]): 1.2 px across 2400. */
+private const val FRACTION_THRESHOLD = 0.0005f
+
+/** The window's animation runtime already scales durations. Only collapse explicit delays at zero. */
+@Composable
+internal fun rememberReducedMotion(): Boolean {
+    val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor
+    return scale != null && scale <= 0f
+}
+
+/** [millis] of motion, or 0 when the reader asked for none: the end state is applied instantly. */
+internal fun motionDuration(reduced: Boolean, millis: Int): Int = if (reduced) 0 else millis

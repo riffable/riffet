@@ -12,7 +12,7 @@
 - 同步靠 reset 与补页：generation 一变，Mac 要把历史补到缓存里最老的事件（约 40MB、≥14 页、40s 预算、不可续传），补页期间状态帧排在同一串行队列后面，界面卡在「同步中」。
 - 客户端无界：Web 超过 5000 事件就静默不缓存，Kotlin 缓存无单会话上限（实测单会话 40MB、Mac 内存 0.9–1.8GB），最后一个回合不虚拟化。
 
-压力样本：「跑通 Arch Lab 并运行抖音 App」（Codex，rollout 428MB / 64057 行 / 20963 条目；最大单回合 13 小时、6844 条目、128MB、21 次 compaction；单条目最大 5.2MB）。
+压力样本：「大型移动 App 联调长会话」（Codex，rollout 428MB / 64057 行 / 20963 条目；最大单回合 13 小时、6844 条目、128MB、21 次 compaction；单条目最大 5.2MB）。
 
 ## 不变量
 
@@ -27,9 +27,9 @@
 ## 存储（SQLite 三库 + Tier-2 `blobs/`）
 
 - L1 日志与对象位于 `journal.db` 与 `blobs/`（与 L0 控制库 `workbench.db`、L2 派生缓存库 `derived.db` 物理分离，独立写锁，见 `docs/guide/performance.md` §3.7）：
-- `journal_events(session_id, seq, kind, native_id, rev, turn_id, at, digest, blob_ref, payload)`，主键 `(session_id, seq)`，索引 `(session_id, native_id)`、`(session_id, turn_id)`。`payload` 内联上限 `STORAGE_BUDGET.journalInlineBytes`（2 KiB，定长列前置、零溢出页）。
+- `journal_events(session_id, seq, kind, native_id, rev, turn_id, at, digest, blob_ref, payload)`，主键 `(session_id, seq)`，唯一索引 `(session_id, native_id, rev)`，以及部分索引 `journal_turn`（`turn_id IS NOT NULL AND payload<>'{}'`）、`journal_blob_ref`、`journal_open_drafts`、`journal_session_updates`（见 `apps/server/src/journal/schema.ts`）。`payload` 内联上限 `STORAGE_BUDGET.journalInlineBytes`（2 KiB，定长列前置、零溢出页）。
 - `journal_heads(session_id, generation, last_seq, ingest_cursor, projection, projection_seq, updated_at, identity, compacted_seq)`：`ingest_cursor` 是后端特定的增量读取位置，`compacted_seq` 记录已安全去壳旧修订的单调水位。
-- `blobs(hash, size, stored_size, codec, external, bytes, created_at)`：超过内联上限的事件载荷、图片等在写锁外按无字典 Zstd（level 3）透明压缩，按明文 SHA-256 去重；压缩后 `< 128 KiB` 存表内，更大的不可变对象分片落盘至 `blobs/<前2位>/<hash>.<codec>`。引用清零后由清扫回收。
+- `blobs(hash, size, stored_size, codec, external, bytes, created_at)` 与 `session_blobs(session_id, hash, type)`（会话级对象归属，主键 `(session_id, hash)`）：超过内联上限的事件载荷、图片、文件快照等在写锁外按明文 SHA-256 去重并透明压缩（`apps/server/src/journal/blob-store.ts`、`packages/contracts/src/budgets.ts`）——512 B 至 16 KiB 的 JSON 对象使用静态 Zstd 字典 `zstd-d1`（`JOURNAL_JSON_DICT_V1`，level 3），更大的可压缩对象使用普通 `zstd`（level 3），过小或不可压缩的保持 `raw`；存储体积 `< 128 KiB` 存表内，`>= 128 KiB` 的不可变对象分片落盘至 `blobs/<前2位>/<hash>.zst` 或 `.raw`。引用清零后由清扫回收。
 - 写入在事务内完成：一批转写行 → 若干日志事件 + 新 `ingest_cursor`，原子提交，崩溃后从 `ingest_cursor` 继续，不重复不遗漏。
 
 ## 写入（各后端适配器）
@@ -44,17 +44,17 @@
 
 ## 同步协议 v3（四端共用）
 
-所有客户端同时切换，不保留 v2；未升级的旧版客户端收到明确的“需要升级”错误。
+所有客户端同时切换，不保留 v2；未升级的旧版客户端收到明确的“需要升级”错误。完整规格见 [SYNC-V3.md](SYNC-V3.md)，线缆类型定义在 `packages/contracts/src/sync.ts`。
 
-- 订阅：`subscribe { sessionId, generation?, afterSeq?, budget }`。服务端**先订阅再生成快照**并缓冲，衔接处按 `seq` 去重。
-- 握手：`hello { generation, headSeq, projection(asOfSeq), outline }`。
-  - `generation` 相同且 `afterSeq` 在保留范围内：只发 `afterSeq+1 … headSeq` 的增量（按字节预算分帧）。
-  - 否则：发尾部快照 `snapshot { fromSeq, events }`，同时受字节与条目数上限约束；客户端丢弃窗口外的旧缓存，不再向前补齐。
-- 实时：`append { seq, event }`，必须满足 `seq == last + 1`；出现缺口按区间请求 `range { fromSeq, toSeq }`。
-- 历史：`page { beforeSeq, budget }` 向上翻页；`outline` 用于跳转到未加载的回合。
-- 控制通道：`status` / `interaction` / `runs` 独立于历史通道下发，不依赖历史是否补齐。
-- 大块内容：`GET /api/sessions/:id/blobs/:hash` 按需获取。
-- 传输：单帧字节上限；所有客户端启用压缩。
+- 服务端折叠：服务端将每条车道（`main` 或 `sub:<toolCallId>`）的日志、Run 与 job 折叠为 `TimelineRow` 并持久化，每次行内容变更或删除分配严格连续的**车道 `seq`**，经 SSE 流（`GET /api/v3/sessions/:id/sync`，亦认 `Last-Event-ID: <generation>:<seq>`）推送；订阅与取快照在同一同步 tick 内完成。
+- 握手：`hello` 帧携带 `protocol: 3`、`lane`、`generation`、`headSeq`、`mode: 'delta' | 'snapshot'`，以及 `session`、`status`、`control`（`SessionControlSnapshot`）、`interaction`、`runs`、`activities`、`context`、`outline`、`outputs`、`catchingUp` 等控制与摘要数据。
+  - `generation` 相同且 `after` 在增量范围内（`mode: 'delta'`）：下发 `rows` 增量帧（`from`/`to`、`upserts: TimelineRow[]`、`deletes?: string[]`）。
+  - 否则（`mode: 'snapshot'`）：分块下发尾部快照 `snapshot` 帧（`asOfSeq`、`part`、`final`、`rows: TimelineRow[]`、`hasBefore`），受字节与行数预算约束；客户端丢弃窗口外的旧缓存，不再向前补齐。
+- 实时与追平：实时行变更经 `rows { generation, from, to, upserts, deletes? }` 帧推送（`from == held + 1`）；后台导入追平后下发 `caughtUp`，`generation` 更换时下发 `reset`。出现缺口时带 `after=held` 重连，或通过 HTTP `GET /api/v3/sessions/:id/timeline/changes` 补洞/预取。
+- 历史翻页与跳转：HTTP `GET /api/v3/sessions/:id/timeline`（`before`/`from`/`around` + `budget`/`rows`）分页获取 `TimelinePage`；配合 `GET /api/v3/sessions/:id/outline` 跳转到未加载的回合、`GET /api/v3/sessions/:id/find` 做整条车道查找。
+- 控制通道：`control`、`status`、`interaction`、`runs`/`run`、`activities`、`outline`、`outputs`、`context`、`metrics`、`session` 帧独立于历史行队列优先下发，不依赖历史是否补齐。
+- 大块内容与媒体：`GET /api/sessions/:id/blobs/:hash` 按需获取截断行或活动全文，`GET /api/sessions/:id/media?snapshot=` 获取工具图片快照。
+- 传输：SSE + HTTP；单帧字节上限 256 KB，所有客户端启用压缩。
 
 ## 客户端
 
@@ -80,16 +80,16 @@ Web 一套同步引擎；Kotlin 共享层一套，覆盖 Android、iOS、Mac。
 | P1 | 日志层（表、写入事务、投影、blob）；Codex 与 Claude 适配器改为增量写入日志，现有流改由日志供数（`seq`、`generation` 稳定）；随后接入 Cursor、Droid、DSH | 单测；压力样本离线导入的耗时与体积；全量探针 PASS；服务重启后 `seq` 不变 | 已完成 |
 | P2 | 协议 v3 服务端 + Web 客户端；删除 v2 的 reset-tail / 窗口代码 | 探针改走 v3；压力样本指标 | 已完成 |
 | P3 | Kotlin 共享层（Android / iOS / Mac）接入 v3，窗口与缓存上限 | 压力样本指标；Kotlin 编译与现有单测 | 已完成 |
-| P4 | 删除残余旧路径；压力样本与全后端探针纳入常规回归 | 全部通过 | 旧路径已删除（2026-10-26，见 [SYNC-V3.md](SYNC-V3.md#u5b-已完成)）；全后端探针已改走 v3，尚未运行 |
+| P4 | 删除残余旧路径；压力样本与全后端探针纳入常规回归 | 全部通过 | 已完成：旧路径已删除，v3 全后端探针已于 2026-10-26 起运行并持续更新（见 [SYNC-V3.md](SYNC-V3.md#u5b-已完成)） |
 
 ## 系统活动（Activity）
 
-CLI 自己发起的活动——上下文压缩、后台任务、本地命令输出——是会话里的一等事件，不是用户消息，也不只是一行工具调用。它们写入同一份日志（同一 `id` 的更新追加新版本），由投影得出「正在进行的活动」，并以一条独立于主回合的轴推送给客户端。
+CLI 自己发起的活动——上下文压缩、后台任务、本地命令输出、模型降级——是会话里的一等事件，不是用户消息，也不只是一行工具调用。它们写入同一份日志（同一 `id` 的更新追加新版本），由投影得出「正在进行的活动」，并以一条独立于主回合的轴推送给客户端。
 
 ### 契约
 
 ```ts
-type NativeActivityKind = 'compaction' | 'background_task' | 'local_command';
+type NativeActivityKind = 'compaction' | 'background_task' | 'local_command' | 'model_fallback';
 type NativeActivityStatus = 'running' | 'stopping' | 'completed' | 'failed' | 'stopped' | 'unknown';
 
 interface NativeActivity {
@@ -107,11 +107,12 @@ interface NativeActivity {
   compaction?: { trigger: 'manual' | 'auto'; preTokens?: number; postTokens?: number };
   task?: { kind: 'shell' | 'monitor' | 'agent' | 'workflow' | 'terminal'; command?: string; exitCode?: number };
   command?: { name: string };  // local_command：命令名，如 `compact`
+  modelFallback?: NativeModelFallback;  // model_fallback：请求模型与实际降级模型信息
 }
 ```
 
-- 事件：`type: 'session/update'`、`data: { sessionUpdate: 'activity', activity: NativeActivity }`，`nativeId` 为 `activity.id`；同一 `id` 的后续状态是新事件，客户端在首个事件的位置原地更新。类型定义见 `packages/contracts/src/index.ts` 的 `NativeActivity`。
-- 续传：快照里每个活动只在首个位置、带最新内容；按锚点续传（及窗口截断）时，若活动首位置早于窗口起点而其最新状态晚于窗口起点，服务端额外下发该状态，`sequence` 取该状态自身的号（日志行 seq / 实时推送所用的新号），与实时推送一致，客户端按 id 原地更新（`transcript-window.ts` 的 `cut`，标记见 `journal/activity.ts` 的 `withRevision`）。
+- 事件：`type: 'session/update'`、`data: { sessionUpdate: 'activity', activity: NativeActivity }`，`nativeId` 为 `activity.id`；同一 `id` 的后续状态是新事件，服务端在首个事件的位置原地更新对应时间线行。类型定义见 `packages/contracts/src/native.ts` 的 `NativeActivity`，账本与辅助方法见 `packages/plugin-api/src/kit/activity.ts`（服务端经 `apps/server/src/journal/activity.ts` 重导出）。
+- 折叠与续传：在 Sync v3 下，每个活动折叠为一条 `kind: 'activity'` 的 `TimelineRow`（键为 `activity:<id>`，保留首次出现的 `pos`；后台 Agent 活动同时按 `toolCallId` 并入父工具行）。即使该活动首次出现早于服务端折叠窗口或客户端当前窗口，后续状态到达时 `apps/server/src/timeline/fold.ts` 也会原地修补该行并分配新的车道 `seq`，经 `rows` / `/timeline/changes` 增量送达客户端按 `key` 原地更新；活跃活动列表另经 `hello.activities` 与 `activities` 控制帧独立推送。
 - 状态：`NativeStatus.activity?: { compacting: boolean; background: number }`，由投影得出；`compacting` 期间主回合视为忙碌，但客户端显示「正在压缩上下文」而不是笼统的「运行中」。
 - 停止：`POST /api/sessions/:id/native/activities/:activityId/stop`。停止是请求：状态先变为 `stopping`，只有原生证据（Codex `thread/backgroundTerminals/terminate`、DSH `job.kill`、Claude `agents_killed` / task-notification 的 `killed|stopped`）到达才变为 `stopped`。`via:'session'` 的活动停止时会停止该会话的全部后台任务，客户端须如实提示。
 - 全文：`GET /api/sessions/:id/blobs/:hash`，按需获取，客户端不预取。

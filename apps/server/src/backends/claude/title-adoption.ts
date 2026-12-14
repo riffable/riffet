@@ -1,13 +1,11 @@
 import type { Session, SessionGoal } from '../../../../../packages/contracts/src/index.js';
 import { agentTitlePatch, firstMessageTitlePatch, generatedTitlePatch } from '../../session-title.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import type { ClaudeTranscript } from './history.js';
 
 export class TranscriptAdoption {
   constructor(private readonly deps: {
     host: NativeBackendHost;
     session(): Session;
-    transcriptState(): ClaudeTranscript['state'];
     emit(message: NativeControlMessage): void;
   }) {}
 
@@ -23,7 +21,7 @@ export class TranscriptAdoption {
 
   /** Keep the session's goal equal to what the transcript's `/goal` rows say. */
   adoptTranscriptGoal(goal: SessionGoal | undefined): void {
-    if (this.deps.transcriptState() !== 'ok' || JSON.stringify(goal) === JSON.stringify(this.deps.host.getSession(this.deps.session().id).goal)) return;
+    if (JSON.stringify(goal) === JSON.stringify(this.deps.host.getSession(this.deps.session().id).goal)) return;
     this.deps.emit({ type: 'session', session: this.deps.host.updateSession(this.deps.session().id, { goal }) });
   }
 

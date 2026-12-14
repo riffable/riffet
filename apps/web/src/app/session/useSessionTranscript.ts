@@ -3,14 +3,14 @@ import type { Run, RunMetrics, SessionGoal } from '@contracts';
 import type { TimelineItem } from './model';
 import { todoPlanForDock } from './ComposerDock';
 import { inQueue, messagePlace, sendPhase } from './delivery';
+import { isInFlight, isSteerRun, runInput, runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { showsRunningCompaction } from './Activities';
 import { sameMap, sameSet, useStable } from './stable';
 import type { SubagentBrief } from './SessionWorkActions';
 import { toolView } from './toolView';
 import { isRecord, str } from '@/lib/utils';
-import { withoutLinkedActivities } from '../../../../../packages/timeline/src/model';
-import { activeTurnEnd, activeTurnState, analyzeTimelineTurns, runIdFromTurnKey, type ActiveTurnState } from './timelineTurns';
-import { openingNativeMetrics } from './transcriptRows';
+import { activeTurnEnd, activeTurnState, runIdFromTurnKey, type ActiveTurnState } from './timelineTurns';
+import { analyzeTranscriptTimeline, openingNativeMetrics } from './transcriptRows';
 import type { useSessionSync } from './useSessionSync';
 
 const noKeys: ReadonlySet<string> = new Set();
@@ -19,7 +19,7 @@ const sameGoal = (a: SessionGoal | undefined, b: SessionGoal | undefined) => a =
 const sameBriefs = (a: ReadonlyMap<string, SubagentBrief>, b: ReadonlyMap<string, SubagentBrief>) => sameMap(a, b, (x, y) => x.title === y.title && x.detail === y.detail);
 
 /** One tool call's parse, kept per event: a row's event is replaced whenever the row changes. */
-interface ToolDigest { brief: readonly [string, SubagentBrief] | null }
+interface ToolDigest { id: string | undefined; brief: readonly [string, SubagentBrief] | null }
 
 /**
  * Everything the composer dock and the side column read off the timeline, in one walk: the
@@ -33,18 +33,51 @@ function digestTimeline(timeline: readonly TimelineItem[], digestOf: (event: Tim
   let planIndex = -1;
   let lastUserIndex = -1;
   const briefs = new Map<string, SubagentBrief>();
+  const calls = new Set<string>();
   for (let index = 0; index < timeline.length; index += 1) {
     const item = timeline[index]!;
     if (item.kind === 'user') lastUserIndex = index;
     else if (item.kind === 'plan') planIndex = index;
     if (item.kind !== 'tool') continue;
-    const { brief } = digestOf(item.event);
+    const { id, brief } = digestOf(item.event);
+    if (id) calls.add(id);
     if (brief) briefs.set(brief[0], brief[1]);
   }
   const plan = planIndex < 0 ? undefined : timeline[planIndex] as Extract<TimelineItem, { kind: 'plan' }>;
   return {
     todos: plan ? todoPlanForDock(plan.entries, lastUserIndex > planIndex) : undefined,
     briefs,
+    calls,
+  };
+}
+
+/**
+ * The todo list, what each Task call asked for, and which calls the transcript made, read off a
+ * timeline. A session and a subagent's transcript both go through here, so the side column follows
+ * one set of rules for either.
+ */
+export function useTimelineDigest(timeline: readonly TimelineItem[], timelineVersion: number, root: string | undefined) {
+  const toolDigests = useRef<{ root?: string; byEvent: WeakMap<object, ToolDigest> }>({ byEvent: new WeakMap() });
+  const digest = useMemo(() => {
+    if (toolDigests.current.root !== root) toolDigests.current = { root, byEvent: new WeakMap() };
+    const cache = toolDigests.current.byEvent;
+    return digestTimeline(timeline, (event) => {
+      let entry = cache.get(event);
+      if (!entry) {
+        const view = toolView(event, root);
+        const input = isRecord(view.rawInput) ? view.rawInput : undefined;
+        const title = str(input?.description)?.trim();
+        const detail = str(input?.prompt)?.trim();
+        entry = { id: view.id, brief: title ? [view.id, { title, ...(detail ? { detail } : {}) }] : null };
+        cache.set(event, entry);
+      }
+      return entry;
+    });
+  }, [timeline, timelineVersion, root]);
+  return {
+    todos: digest.todos,
+    briefs: useStable(digest.briefs, sameBriefs),
+    calls: useStable(digest.calls, sameSet),
   };
 }
 
@@ -94,7 +127,7 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
         for (const run of native.runs) {
           const details = run.native;
           if (added.has(run.id) || run.commandId === inlineCommandId || inInbox.has(run.id) || inInbox.has(run.commandId)) continue;
-          if (!details || details.fingerprint !== 'client-pending' || details.stage !== 'http_pending' || details.intent === 'steer') continue;
+          if (!details || details.fingerprint !== 'client-pending' || !runStatusIn(run, 'submitting') || isSteerRun(run)) continue;
           added.add(run.id);
           queued.push(run);
         }
@@ -104,7 +137,7 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
     // Fallback for a server that sends no control snapshot.
     // The run the server starts next when nothing runs: the oldest one it holds. None while an
     // earlier send is still on its way into the CLI: the session is about to work, and the rest wait.
-    const starting = native.runs.some((run) => sendPhase(run) === 'starting' || (run.native?.delivery === 'input_sent' && (run.state === 'queued' || run.state === 'running')));
+    const starting = native.runs.some((run) => sendPhase(run) === 'starting' || runStatusIn(run, 'awaiting_receipt'));
     const next = starting ? undefined : native.runs.reduce<Run | undefined>((first, run) => inQueue(run) && (!first || run.createdAt < first.createdAt) ? run : first, undefined);
     return native.runs.filter((run) => messagePlace(run, working, run === next, queue) === 'dock' && run.commandId !== inlineCommandId);
   }, [control, native.runs, working, inlineCommandId, queue]);
@@ -119,27 +152,11 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
    * title, so children are named by what they are doing instead of by their type name). The list and
    * the briefs come from one walk of the timeline; each is held stable while its contents are.
    */
-  const toolDigests = useRef<{ root?: string; byEvent: WeakMap<object, ToolDigest> }>({ byEvent: new WeakMap() });
-  const digest = useMemo(() => {
-    if (toolDigests.current.root !== root) toolDigests.current = { root, byEvent: new WeakMap() };
-    const cache = toolDigests.current.byEvent;
-    return digestTimeline(timeline, (event) => {
-      let entry = cache.get(event);
-      if (!entry) {
-        const view = toolView(event, root);
-        const input = isRecord(view.rawInput) ? view.rawInput : undefined;
-        const title = str(input?.description)?.trim();
-        const detail = str(input?.prompt)?.trim();
-        entry = { brief: title ? [view.id, { title, ...(detail ? { detail } : {}) }] : null };
-        cache.set(event, entry);
-      }
-      return entry;
-    });
-  }, [timeline, timelineVersion, root]);
+  const digest = useTimelineDigest(timeline, timelineVersion, root);
   const todoEntries = digest.todos;
   /** The server keeps the goal on the session; held stable so a session frame that did not change it re-renders nothing. */
   const goal = useStable(sessionGoal, sameGoal);
-  const subagentBriefs = useStable(digest.briefs, sameBriefs);
+  const subagentBriefs = digest.briefs;
   // A queued message is waiting for its turn, and a plan is a live checklist rather than a message,
   // so both are shown once — in the dock above the composer — exactly like the CLI's own inbox.
   // Keeping them out of the transcript also keeps the turn rail and the message timeline agreeing
@@ -156,15 +173,8 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
   const sendingTurn = !working && (control
     ? control.inbox.some((entry) => entry.placement === 'sending' && entry.kind === 'message'
       && (entry.status === 'queued' || entry.status === 'preparing' || entry.status === 'sending'))
-    : Boolean(latestVisibleUserRun?.native
-      && latestVisibleUserRun.native.intent !== 'steer'
-      && !latestVisibleUserRun.native.queueReleasedAt
-      && latestVisibleUserRun.state === 'queued'
-      && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(latestVisibleUserRun.native.delivery)
-      && !latestVisibleUserRun.native.nativeMessageId
-      && !latestVisibleUserRun.native.timings?.observedAt
-      && !latestVisibleUserRun.native.timings?.providerAcceptedAt));
-  const resumingTurn = sendingTurn && latestVisibleUserRun?.native?.delivery === 'preparing' && latestVisibleUserRun.native.stage === 'resuming';
+    : Boolean(latestVisibleUserRun && !isSteerRun(latestVisibleUserRun) && isInFlight(latestVisibleUserRun) && runInput(latestVisibleUserRun) !== 'received'));
+  const resumingTurn = sendingTurn && runStatusIn(latestVisibleUserRun, 'resuming');
   const showWorking = (busy || sendingTurn) && !(compacting && showsRunningCompaction(visibleTimeline));
   /**
    * The active turn's presence in `visibleTimeline` and its start time, derived from the same
@@ -175,8 +185,7 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
   const activeTurnId = native.status.activeTurnId;
   const active = useMemo<{ state: ActiveTurnState; key?: string; openings: readonly TimelineItem[] }>(() => {
     if (!showWorking || sendingTurn) return { state: { inTimeline: false, startedAt: undefined }, openings: noItems };
-    const items = withoutLinkedActivities(visibleTimeline);
-    const analysis = analyzeTimelineTurns(items, working, activeTurnId);
+    const { items, analysis } = analyzeTranscriptTimeline(visibleTimeline, working, activeTurnId);
     const { key } = activeTurnEnd(items, analysis);
     const openings = key ? items.filter((item, index) => analysis.turnKeys[index] === key && (item.kind === 'user' || item.kind === 'task_notification')) : noItems;
     return { state: activeTurnState(items, analysis, activeSince), ...(key ? { key } : {}), openings };

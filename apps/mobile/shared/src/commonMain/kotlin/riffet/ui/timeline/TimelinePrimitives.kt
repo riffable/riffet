@@ -1,5 +1,11 @@
 package riffet.ui.timeline
 
+import riffet.ui.design.Spinner
+import riffet.ui.preview.highlightCode
+import riffet.ui.preview.isHighlightable
+import riffet.ui.preview.languageForPath
+import riffet.ui.theme.motionDuration
+import riffet.ui.theme.rememberReducedMotion
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -25,12 +31,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.core.TimelineItem
 import riffet.ui.focus.SelectableText
-import riffet.ui.design.RiffetProgressIndicator as CircularProgressIndicator
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,9 +64,14 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
 import riffet.ui.theme.RiffetTypography
-import riffet.ui.files.htmlPreviewSupported
+import riffet.ui.preview.htmlPreviewSupported
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
@@ -88,16 +99,6 @@ internal fun RunningMark(running: Boolean, idle: @Composable () -> Unit) {
     Crossfade(targetState = running, animationSpec = motion.short(), label = "running") { active ->
         if (active) Spinner() else idle()
     }
-}
-
-/** The running indicator: Material 3's indeterminate spinner, at transcript scale. */
-@Composable
-internal fun Spinner(size: Dp = 14.dp) {
-    CircularProgressIndicator(
-        modifier = Modifier.size(size),
-        color = TimelineTheme.colors.accent,
-        strokeWidth = 1.5.dp,
-    )
 }
 
 /**
@@ -211,6 +212,7 @@ internal fun FileDownloadButton(path: String, size: Dp = 32.dp) {
 internal val LocalQuote = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal val LocalRunRecoveryStore = staticCompositionLocalOf<riffet.ui.state.SessionStore?> { null }
 internal val LocalRestoreNativeRun = staticCompositionLocalOf<((riffet.contracts.Run) -> Unit)?> { null }
+internal val LocalRetryFailedRun = androidx.compose.runtime.compositionLocalOf<((riffet.contracts.Run) -> Unit)?> { null }
 
 /** Saving and unsaving an answer (收藏), provided by a transcript whose host has a [riffet.ui.state.SessionMarks]. */
 internal class MarkActions(
@@ -342,13 +344,13 @@ internal fun CodeBlock(
     modifier: Modifier = Modifier,
 ) {
     val colors = TimelineTheme.colors
-    val codeColors = TimelineTheme.codeColors
     val style = textStyle ?: TimelineTheme.type.codeBlock
     val shape = if (rounded) RoundedCornerShape(LocalInterfaceStyle.current.controlRadius) else RectangleShape
-    val body = remember(text, prefix, language, colors, codeColors) {
-        buildAnnotatedString {
-            if (prefix != null) withStyle(SpanStyle(color = colors.fg4)) { append(prefix) }
-            append(if (isHighlightable(language)) highlightCode(text, language, colors, codeColors) else AnnotatedString(text))
+    val content = highlightedCode(text, language).single()
+    val body = remember(content, prefix, colors.fg4) {
+        if (prefix == null) content else buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.fg4)) { append(prefix) }
+            append(content)
         }
     }
     Box(
@@ -418,7 +420,7 @@ internal fun MarkdownCodeBlockView(code: String, language: String?, codeStyle: T
         }
         Box(Modifier.fillMaxWidth().height(designMetrics.hairlineWidth).background(colors.lineSoft))
         if (renderable && preview) {
-            ServerContentPreview(path = if (diagram) "/diagram" else "/content-preview", source = code, language = codeLanguage?.lowercase(), modifier = Modifier.fillMaxWidth().height(320.dp))
+            ServerContentPreview(path = if (diagram) "/mermaid" else "/content-preview", source = code, language = codeLanguage?.lowercase(), modifier = Modifier.fillMaxWidth().height(320.dp))
         } else CodeLines(
             code = code,
             language = codeLanguage,
@@ -441,6 +443,47 @@ internal fun codeCitation(info: String): CodeCitation? {
     return CodeCitation(start, end, match.groupValues[3])
 }
 
+/** Small tail updates and the fixed settings sample can be coloured in their first frame. */
+private const val SYNC_HIGHLIGHT_CHARS = 1024
+
+private class HighlightedCode(val source: String, val pieces: List<AnnotatedString>)
+
+/**
+ * The source, piece boundaries and Text nodes are present from the first frame. Only the
+ * colouring of long fences arrives later. A partial piece is never reused for another tail.
+ */
+@Composable
+private fun highlightedCode(code: String, language: String?, complete: Boolean = false): List<AnnotatedString> {
+    val colors = TimelineTheme.colors
+    val codeColors = TimelineTheme.codeColors
+    fun pieces(text: AnnotatedString, job: Job? = null) =
+        if (complete) splitPieces(text, job) else listOf(text)
+    if (!isHighlightable(language, code.length)) return remember(code, complete) { pieces(AnnotatedString(code)) }
+    if (code.length <= SYNC_HIGHLIGHT_CHARS) {
+        return remember(code, language, colors, codeColors, complete) {
+            pieces(highlightCode(code, language, colors, codeColors))
+        }
+    }
+
+    var result by remember(language, colors, codeColors, complete) { mutableStateOf<HighlightedCode?>(null) }
+    LaunchedEffect(code, language, colors, codeColors, complete) {
+        result = withContext(Dispatchers.Default) { // compose-pitfalls: allow same unwrapped lines, same pieces and line heights
+            val job = coroutineContext.job
+            val styled = highlightCode(code, language, colors, codeColors, job)
+            HighlightedCode(code, pieces(styled, job))
+        }
+    }
+    val previous = result
+    if (previous?.source == code) return previous.pieces
+    return remember(code, previous, complete) {
+        // Keep settled colours when a stream adds another complete piece. A rewrite, language
+        // or palette change must not show old spans, even for a frame.
+        if (complete && previous != null && code.getOrNull(previous.source.length) == '\n' && code.startsWith(previous.source)) {
+            previous.pieces + pieces(AnnotatedString(code.substring(previous.source.length + 1)))
+        } else pieces(AnnotatedString(code))
+    }
+}
+
 /** Lines per separately laid-out piece of a code block; see [CodeLines]. */
 private const val CODE_PIECE_LINES = 24
 
@@ -455,19 +498,28 @@ private const val CODE_PIECE_LINES = 24
  */
 @Composable
 private fun CodeLines(code: String, language: String?, style: TextStyle, color: Color, modifier: Modifier) {
-    val colors = TimelineTheme.colors
-    val codeColors = TimelineTheme.codeColors
-    val split = remember(code) { completePiecesEnd(code) }
-    val head = if (split < 0) "" else code.substring(0, split)
-    val tail = if (split < 0) code else code.substring(split + 1)
-    val pieces = remember(head, language, colors, codeColors) {
-        if (head.isEmpty()) emptyList() else splitPieces(highlightCode(head, language, colors, codeColors))
+    val (head, tail) = remember(code) {
+        val split = completePiecesEnd(code)
+        if (split < 0) "" to code else code.substring(0, split) to code.substring(split + 1)
     }
-    val last = remember(tail, language, colors, codeColors) { highlightCode(tail, language, colors, codeColors) }
+    val pieces = if (head.isEmpty()) emptyList() else highlightedCode(head, language, complete = true)
+    val last = highlightedCode(tail, language).single()
     val count = pieces.size + 1
+    // Layout all original text to keep exact width, selection and scroll anchors. Limit
+    // expensive span layout to visited pieces and one neighbour on either side. Retain
+    // each flag at the same position as the stream appends complete pieces.
+    val progressive = count > 3 && head.length > SYNC_HIGHLIGHT_CHARS && isHighlightable(language, head.length)
+    val styled = if (progressive) List(count) { remember { mutableStateOf(false) } } else emptyList()
     Column(modifier) {
         pieces.forEachIndexed { index, piece ->
-            Text(text = piece, style = style.pieceOf(index, count), color = color, softWrap = false)
+            val watch = if (!progressive) Modifier else Modifier.onVisibilityChanged(minFractionVisible = 0f) { shown ->
+                if (shown) {
+                    for (i in maxOf(0, index - 1)..minOf(index + 1, styled.lastIndex)) styled[i].value = true
+                }
+            }
+            val content = if (!progressive || styled[index].value || piece.spanStyles.isEmpty()) piece
+                else remember(piece.text) { AnnotatedString(piece.text) }
+            Text(text = content, modifier = watch, style = style.pieceOf(index, count), color = color, softWrap = false)
         }
         Text(text = last, style = style.pieceOf(count - 1, count), color = color, softWrap = false)
     }
@@ -478,21 +530,21 @@ private fun CodeLines(code: String, language: String?, style: TextStyle, color: 
  * last piece between one and [CODE_PIECE_LINES] lines long, or -1 when there is only one piece.
  */
 private fun completePiecesEnd(code: String): Int {
-    var newlines = 0
-    for (char in code) if (char == '\n') newlines++
-    val complete = newlines / CODE_PIECE_LINES
-    if (complete == 0) return -1
-    var remaining = complete * CODE_PIECE_LINES
-    var index = -1
-    while (remaining > 0) {
+    var lines = 0
+    var end = -1
+    var index = code.indexOf('\n')
+    while (index >= 0) {
+        if (++lines == CODE_PIECE_LINES) {
+            end = index
+            lines = 0
+        }
         index = code.indexOf('\n', index + 1)
-        remaining--
     }
-    return index
+    return end
 }
 
 /** [text] cut every [CODE_PIECE_LINES] lines, its colour spans dealt out to the pieces in one pass. */
-internal fun splitPieces(text: AnnotatedString): List<AnnotatedString> {
+internal fun splitPieces(text: AnnotatedString, job: Job? = null): List<AnnotatedString> {
     val source = text.text
     val starts = ArrayList<Int>().apply { add(0) }
     val ends = ArrayList<Int>()
@@ -510,7 +562,9 @@ internal fun splitPieces(text: AnnotatedString): List<AnnotatedString> {
     ends += source.length
     val spans = List(starts.size) { ArrayList<AnnotatedString.Range<SpanStyle>>() }
     var piece = 0
-    for (span in text.spanStyles.sortedBy { it.start }) {
+    // SyntaxScanner emits in source order. Avoid copying and sorting the complete token list.
+    for (span in text.spanStyles) {
+        job?.ensureActive()
         while (piece < ends.size - 1 && span.start > ends[piece]) piece++
         var covered = piece
         while (covered < starts.size && starts[covered] < span.end) {
@@ -554,7 +608,7 @@ internal fun CopyTextButton(text: String, label: String? = null, size: Dp = 32.d
     val motion = LocalRiffetMotion.current
     val clock = remember() { riffet.ui.feedback.FeedbackTiming(1500.0 + 32.0 + motion.SHORT) }
     LaunchedEffect(generation, active) {
-        val now = riffet.ui.composer.feedbackNowMillis()
+        val now = riffet.ui.feedback.feedbackNowMillis()
         clock.update(now, false)
         if (generation != appliedGeneration) {
             clock.restart(now)
@@ -562,12 +616,12 @@ internal fun CopyTextButton(text: String, label: String? = null, size: Dp = 32.d
         }
         if (!copied || !active) return@LaunchedEffect
         try {
-            clock.update(riffet.ui.composer.feedbackNowMillis(), true)
+            clock.update(riffet.ui.feedback.feedbackNowMillis(), true)
             delay(kotlin.math.ceil(clock.remainingMillis).toLong().coerceAtLeast(1L))
-            clock.update(riffet.ui.composer.feedbackNowMillis(), true)
+            clock.update(riffet.ui.feedback.feedbackNowMillis(), true)
             if (clock.complete) copied = false
         } finally {
-            clock.update(riffet.ui.composer.feedbackNowMillis(), false)
+            clock.update(riffet.ui.feedback.feedbackNowMillis(), false)
         }
     }
     Box(Modifier.visualWorkVisibility(visibility)) {

@@ -1,6 +1,6 @@
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { transcriptBatch } from '../shared/transcript-batch.js';
-import { captureTranscriptFile, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
+import { captureTranscriptFile, findJsonlTailStart, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import type { NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import type { LaneWriter, TranscriptSource, TurnEndStatus } from '../../journal/ingest.js';
 import { AppError } from '../../errors.js';
@@ -77,6 +77,8 @@ export interface PiTranscriptOptions {
   nativeSessionId(): string | undefined;
   /** The session file of a pi session, when pi has written one. */
   locate(nativeSessionId: string): Promise<string | undefined>;
+  /** How much of a pi session's file a fork copied from its source (`Session.inheritedHistory`); it is not read. */
+  inheritedBytes?(nativeSessionId: string): number;
   live?: PiLiveFeed;
 }
 
@@ -209,21 +211,19 @@ async function sizeOf(path: string): Promise<number | undefined> {
   try { return (await captureTranscriptFile(path)).size; } catch { return undefined; }
 }
 
-/** Where a tail window of about {@link TAIL_BYTES} starts: at a prompt, so every turn in it is whole; 0 when none is later than the start. */
-async function tailStart(path: string, size: number, signal: AbortSignal): Promise<number> {
-  const stamp = await captureTranscriptFile(path);
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs)]);
-  for (let span = TAIL_BYTES; span <= SERVER_BUDGET.backgroundReadBytes; span *= 2) {
-    const from = Math.max(0, size - span);
-    for await (const line of transcriptLines(path, { stamp, start: from, signal: deadline, allowAppend: true })) {
-      // A window that starts mid-line has a fragment for its first line.
-      if (line.text === undefined || (from > 0 && line.start === from)) continue;
-      const entry = parseLine(line.text);
-      if (entry && isPiPrompt(entry)) return line.start;
-    }
-    if (from === 0) break;
-  }
-  return 0;
+/** Where a tail window of about {@link TAIL_BYTES} starts: at a prompt, so every turn in it is whole; `floor` when none is later than it. */
+async function tailStart(path: string, floor: number, signal: AbortSignal): Promise<number> {
+  return await findJsonlTailStart(path, {
+    floor,
+    targetBytes: TAIL_BYTES,
+    maxWindowBytes: SERVER_BUDGET.backgroundReadBytes,
+    stopOn: 'span',
+    signal,
+    classify(line) {
+      const entry = parseLine(line.toString('utf8'));
+      return Boolean(entry && isPiPrompt(entry));
+    },
+  });
 }
 
 /** The root-to-leaf chain of a file, from its last appended entry. */
@@ -312,20 +312,21 @@ export class PiTranscriptSource implements TranscriptSource {
       if (this.options.live && w.lane === 'main') this.publish(w, decode(w.cursor) ?? { o: 0 });
       return { caughtUp: true };
     }
-    const state = decode(w.cursor) ?? { o: 0 };
+    const start = this.start();
+    const state = decode(w.cursor) ?? { o: start };
     // A moved or truncated file is read again by id, never as another conversation (G8).
     if ((state.p && state.p !== path) || state.o > size) {
       await this.reimport(w, path, state, signal, false);
       return { caughtUp: !signal.aborted };
     }
     let window: number | undefined;
-    if (w.cursor === null && !w.scratch && size > PULL_BYTES) {
-      window = await tailStart(path, size, signal);
-      if (window > 0) w.openScratch();
+    if (w.cursor === null && !w.scratch && size - start > PULL_BYTES) {
+      window = await tailStart(path, start, signal);
+      if (window > start) w.openScratch();
     }
     const scratch = w.scratch;
-    if (scratch && !await this.read(scratch, path, decode(scratch.cursor) ?? { o: window ?? await tailStart(path, size, signal) }, Infinity, signal, true, true)) return { caughtUp: false };
-    const caughtUp = await this.read(w, path, decode(w.cursor) ?? { o: 0 }, PULL_BYTES, signal, !scratch, false);
+    if (scratch && !await this.read(scratch, path, decode(scratch.cursor) ?? { o: window ?? await tailStart(path, start, signal) }, Infinity, signal, true, true)) return { caughtUp: false };
+    const caughtUp = await this.read(w, path, decode(w.cursor) ?? { o: start }, PULL_BYTES, signal, !scratch, false);
     return { caughtUp: caughtUp && !signal.aborted };
   }
 
@@ -345,7 +346,7 @@ export class PiTranscriptSource implements TranscriptSource {
     if (!path) return;
     const isScratch = w.scratch !== undefined;
     const target = w.scratch ?? w;
-    const state = decode(target.cursor) ?? { o: 0 };
+    const state = decode(target.cursor) ?? { o: this.start() };
     const size = await sizeOf(path);
     if (size !== undefined && ((state.p && state.p !== path) || state.o > size)) {
       const done = await this.reimport(target, path, state, new AbortController().signal, isScratch);
@@ -396,6 +397,12 @@ export class PiTranscriptSource implements TranscriptSource {
     return nativeSessionId ? await this.options.locate(nativeSessionId) : undefined;
   }
 
+  /** Where this conversation's own entries begin in its file: after the history a fork copied into it. */
+  private start(): number {
+    const nativeSessionId = this.options.nativeSessionId();
+    return nativeSessionId ? Math.max(0, this.options.inheritedBytes?.(nativeSessionId) ?? 0) : 0;
+  }
+
   /** Publishes what a running process streams even when its file does not exist or names no prompt yet. */
   private publish(w: LaneWriter, state: ReadState): void {
     new LaneRead(this, w, '', state, true, false, undefined).publishDrafts(state.o);
@@ -421,7 +428,9 @@ export class PiTranscriptSource implements TranscriptSource {
     const selected = branch && state.branch !== branch.id && !newerEntries
       && (branch.leaf === null || loaded.entries.some(entry => entry.id === branch.leaf));
     const leaf = selected ? branch.leaf ?? undefined : loaded.leaf;
-    const chain = chainOf(loaded.entries, leaf);
+    // A fork's copy of its source is the source's to show.
+    const start = this.start();
+    const chain = chainOf(loaded.entries, leaf).filter(entry => (loaded.ends.get(entry.id) ?? Infinity) > start);
     await readChain(path, loaded.stamp, chain, loaded.ends, readSignal);
     readSignal.throwIfAborted();
     if (branch && (selected || newerEntries)) state.branch = branch.id;

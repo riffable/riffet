@@ -1,11 +1,9 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { promisify } from 'node:util';
 import type {
   AgentExternalHolder,
   AgentExternalScan,
@@ -16,16 +14,14 @@ import type {
   AgentProjectView,
   AgentSessionView,
 } from '@riffet/plugin-api/experimental/agent';
-import { AppError, isPlaceholderTitle } from '@riffet/plugin-api/kit';
-import { cursorLaunchSpec, type CursorLaunchProfile } from '../cli-driver.js';
+import { AppError, isDescendantOf, isPlaceholderTitle, listProcesses, tokenizeArgs, type ProcessEntry } from '@riffet/plugin-api/kit';
+import { cursorLaunchSpec, resolveCursorExecutable, type CursorLaunchProfile } from '../cli-driver.js';
 import { chatStorePath, decodeRoot, protoFields, userQuery, type ChatMessage, type ChatMeta } from '../native/chat-store.js';
 
-const execFileAsync = promisify(execFile);
+export { parsePsOutput, type ProcessEntry } from '@riffet/plugin-api/kit';
 
 /** Matches an MD5 hex digest used by cursor-agent for `<configDir>/chats/<md5(cwd)>/`. */
 const MD5_HEX = /^[a-f0-9]{32}$/;
-/** Process scan timeout; failing or timing out treats live detection as absent rather than blocking the list. */
-const PS_TIMEOUT_MS = 2_000;
 /** Poll interval when following an external terminal session's `store.db` for transcript updates. */
 const FOLLOW_INTERVAL_MS = 1_000;
 /** Max cached parsed `store.db` entries per `CursorExternalSessions` instance. */
@@ -55,12 +51,6 @@ interface CachedStoreEntry {
   readonly walSize: number;
   readonly walMtimeMs: number;
   readonly value: ParsedStoreEntry | null;
-}
-
-export interface ProcessEntry {
-  readonly pid: number;
-  readonly ppid: number;
-  readonly args: string;
 }
 
 const md5 = (value: string): string => createHash('md5').update(value).digest('hex');
@@ -244,33 +234,6 @@ function readStoreDb(dbPath: string, dirHash: string, knownCwd: string | undefin
   }
 }
 
-/** Splits a `ps` argument string into tokens while respecting simple single/double quotes. */
-function tokenizeArgs(args: string): string[] {
-  const tokens: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | undefined;
-  for (let i = 0; i < args.length; i += 1) {
-    const ch = args[i]!;
-    if (quote) {
-      if (ch === quote) quote = undefined;
-      else current += ch;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (/\s/.test(ch)) {
-      if (current) {
-        tokens.push(current);
-        current = '';
-      }
-    } else {
-      current += ch;
-    }
-  }
-  if (current) tokens.push(current);
-  return tokens;
-}
-
 function isCursorProcess(tokens: string[], executableNames: Set<string>): boolean {
   const head = tokens.slice(0, 4);
   for (let i = 0; i < head.length; i += 1) {
@@ -296,30 +259,6 @@ function resumedChatId(tokens: string[]): string | undefined {
     }
   }
   return undefined;
-}
-
-function isDescendantOf(pid: number, ancestors: ReadonlySet<number>, parentByPid: ReadonlyMap<number, number>): boolean {
-  let current: number | undefined = pid;
-  for (let depth = 0; depth < 32 && current !== undefined && current > 1; depth += 1) {
-    if (ancestors.has(current)) return true;
-    const parent = parentByPid.get(current);
-    if (parent === undefined || parent === current) break;
-    current = parent;
-  }
-  return false;
-}
-
-export function parsePsOutput(stdout: string): ProcessEntry[] {
-  const entries: ProcessEntry[] = [];
-  for (const line of stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-    if (!match) continue;
-    const pid = Number(match[1]);
-    const ppid = Number(match[2]);
-    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
-    entries.push({ pid, ppid, args: match[3]!.trim() });
-  }
-  return entries;
 }
 
 /**
@@ -355,19 +294,6 @@ export function cursorHoldersFromProcesses(
   return holders;
 }
 
-async function listProcesses(): Promise<ProcessEntry[]> {
-  if (process.platform === 'win32') return [];
-  try {
-    const { stdout } = await execFileAsync('ps', ['-axwwo', 'pid=,ppid=,args='], {
-      timeout: PS_TIMEOUT_MS,
-      encoding: 'utf8',
-    });
-    return parsePsOutput(stdout);
-  } catch {
-    return [];
-  }
-}
-
 async function collectOwnPanePids(host: AgentHost): Promise<Set<number>> {
   const pids = new Set<number>();
   const terminals = host.view.terminals().filter(terminal => terminal.state === 'running');
@@ -382,14 +308,17 @@ function defaultCursorConfigDir(): string {
   return resolve(join(homedir(), '.cursor'));
 }
 
-function resolveResumeExecutable(launch: CursorLaunchProfile, profile: AgentProfile): string {
-  if (launch.executable.startsWith('shell:')) return launch.executable.slice('shell:'.length);
+function resolveResumeExecutable(launch: CursorLaunchProfile, profile: AgentProfile): { command: string; legacy?: true } {
+  if (launch.executable.startsWith('shell:')) return { command: launch.executable.slice('shell:'.length) };
   const configured = typeof profile.config.executable === 'string' && profile.config.executable.trim()
     ? profile.config.executable.trim()
     : typeof profile.config.cliPath === 'string' && profile.config.cliPath.trim()
       ? profile.config.cliPath.trim()
       : undefined;
-  return configured || 'cursor-agent';
+  const command = configured || 'cursor-agent';
+  // A launcher that now runs Grok Build hands the chat to the Cursor CLI it replaced.
+  const target = resolveCursorExecutable(command);
+  return target.legacy ? { command: target.executable, legacy: true } : { command };
 }
 
 export class CursorExternalSessions {
@@ -506,9 +435,10 @@ export class CursorExternalSessions {
 
   resumeCommand(launch: CursorLaunchProfile, session: AgentSessionView, profile: AgentProfile): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
     if (!session.nativeSessionId) throw new AppError('NATIVE_SESSION_NOT_STARTED', 'This conversation has not started yet', 409);
-    const command = resolveResumeExecutable(launch, profile);
+    const { command, legacy } = resolveResumeExecutable(launch, profile);
     const argv = [
       command,
+      ...(legacy ? ['--disable-auto-update'] : []),
       ...(launch.apiEndpoint ? ['--endpoint', launch.apiEndpoint] : []),
       ...(launch.agentEndpoint ? ['--agent-endpoint', launch.agentEndpoint] : []),
       '--resume',

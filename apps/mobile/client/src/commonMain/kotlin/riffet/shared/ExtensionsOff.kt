@@ -1,5 +1,6 @@
 package riffet.shared
 
+import riffet.contracts.AgentIds
 import riffet.contracts.ExtensionToggles
 import riffet.contracts.LoadedExtensions
 import riffet.contracts.NativeBackendCapabilities
@@ -13,11 +14,14 @@ import riffet.contracts.NativeBackendId
 object ExtensionsOff {
     const val MCP_PREFIX = "mcp:"
     const val SKILL_PREFIX = "skill:"
+    const val RULE_PREFIX = "rule:"
     private const val OWN_MCP = "riffet"
 
     fun mcp(name: String): String = MCP_PREFIX + name
 
     fun skill(name: String): String = SKILL_PREFIX + name
+
+    fun rule(id: String): String = RULE_PREFIX + id
 
     /** [value] without repeats, unknown shapes, and the `riffet` MCP. */
     fun clean(value: List<String>?): List<String> = value.orEmpty().filter(::valid).distinct()
@@ -25,6 +29,7 @@ object ExtensionsOff {
     private fun valid(item: String): Boolean = when {
         item.startsWith(MCP_PREFIX) -> item.length > MCP_PREFIX.length && item != mcp(OWN_MCP)
         item.startsWith(SKILL_PREFIX) -> item.length > SKILL_PREFIX.length
+        item.startsWith(RULE_PREFIX) -> item.length > RULE_PREFIX.length
         else -> false
     }
 
@@ -58,7 +63,7 @@ object LoadedExtensionsCache {
     private var owner: RiffetApi? = null
     private val entries = HashMap<String, LoadedExtensions>()
 
-    private fun key(backendId: NativeBackendId, profileId: String?, projectId: String) = "$backendId|${profileId.orEmpty()}|$projectId"
+    private fun key(agentId: String, profileId: String?, projectId: String) = "$agentId|${profileId.orEmpty()}|$projectId"
 
     private fun forApi(api: RiffetApi) {
         if (owner !== api) {
@@ -67,17 +72,26 @@ object LoadedExtensionsCache {
         }
     }
 
-    fun peek(api: RiffetApi, backendId: NativeBackendId, profileId: String?, projectId: String): LoadedExtensions? {
+    fun peek(api: RiffetApi, backendId: NativeBackendId, profileId: String?, projectId: String): LoadedExtensions? =
+        peek(api, AgentIds.wire(backendId), profileId, projectId)
+
+    /** [peek] for any Agent id, built-in or a plugin's. */
+    fun peek(api: RiffetApi, agentId: String, profileId: String?, projectId: String): LoadedExtensions? {
         forApi(api)
-        return entries[key(backendId, profileId, projectId)]
+        return entries[key(agentId, profileId, projectId)]
     }
 
     @Throws(Exception::class)
-    suspend fun load(api: RiffetApi, backendId: NativeBackendId, profileId: String?, projectId: String, force: Boolean): LoadedExtensions {
+    suspend fun load(api: RiffetApi, backendId: NativeBackendId, profileId: String?, projectId: String, force: Boolean): LoadedExtensions =
+        load(api, AgentIds.wire(backendId), profileId, projectId, force)
+
+    /** [load] for any Agent id. */
+    @Throws(Exception::class)
+    suspend fun load(api: RiffetApi, agentId: String, profileId: String?, projectId: String, force: Boolean): LoadedExtensions {
         forApi(api)
-        val key = key(backendId, profileId, projectId)
+        val key = key(agentId, profileId, projectId)
         if (!force) entries[key]?.let { return it }
-        val loaded = api.loadedExtensions(backendId, profileId, projectId)
+        val loaded = api.loadedAgentExtensions(agentId, profileId, projectId)
         if (owner === api) entries[key] = loaded
         return loaded
     }

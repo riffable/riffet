@@ -19,6 +19,7 @@ import {
 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { ContentPreview } from '@/components/ContentPreview';
+import { PdfPreview } from '@/components/PdfPreview';
 import { EmptyState, Input, Segmented, Spinner } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
@@ -26,7 +27,8 @@ import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { isAssistantProject } from '@/lib/project-family';
 import { downloadProjectFile, openProjectFile, projectFileUrl } from '@/lib/files';
-import { usePreviewTheme } from '@/lib/content-preview';
+import { isPluginDiagramFile, usePreviewTheme } from '@/lib/content-preview';
+import { useServerDiagrams } from '@/lib/diagram-catalog';
 import { cn, errorMessage, formatBytes } from '@/lib/utils';
 import { shortcutLabel } from '@/lib/platform';
 import { ImageViewer, loadedImageSize, rememberImageSize } from '../session/ImageViewer';
@@ -99,7 +101,8 @@ export function FileTabView({
   const { t } = useLingui();
   const server = useServerAvailability({ objectId: project.id });
   const fileWrites = useLists((state) => state.fileWrites);
-  const previewTheme = usePreviewTheme();
+  const { diagrams } = useServerDiagrams(project.id);
+  const previewTheme = usePreviewTheme(diagrams?.revision);
   const [preview, setPreview] = useState<FilePreview>();
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewMissing, setPreviewMissing] = useState(false);
@@ -211,7 +214,7 @@ export function FileTabView({
     setViewAs(undefined);
   }, [sourceKey, line, column, lineRequest]);
 
-  const renderable = Boolean(preview?.render || (preview && isHtmlPath(preview.path)));
+  const renderable = Boolean(preview && (preview.render || isHtmlPath(preview.path) || isPluginDiagramFile(preview.path, diagrams)));
   const showingRendered = renderable && rendered && !preview?.image && !edit.editing;
   const showingHtml = showingRendered && Boolean(preview && isHtmlPath(preview.path));
   const fileName = previewPath.split('/').at(-1) ?? previewPath;
@@ -307,7 +310,17 @@ export function FileTabView({
         />
       </>
     );
-  })() : showingRendered ? (
+  })() : showingRendered && preview.render?.kind === 'pdf' ? (
+    visible && (
+      <PdfPreview
+        key={`${project.id}:${preview.path}:${preview.hash}`}
+        title={fileName}
+        url={projectFileUrl(project.id, preview.path)}
+        size={preview.size}
+        onDownload={() => downloadProjectFile(project.id, preview.path)}
+      />
+    )
+  ) : showingRendered ? (
     isHtmlPath(preview.path) ? (
       <HtmlPagePreview
         key={siteEntry ?? preview.path}

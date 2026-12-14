@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { stat, realpath, readdir } from 'node:fs/promises';
 import { resolve, join, basename, sep, posix, relative } from 'node:path';
 import { homedir } from 'node:os';
+import { canonicalPath } from '@riffet/plugin-api/kit';
 import type { FolderFavorite } from '../../../../packages/contracts/src/index.js';
+import { wslHostPath } from '../wsl.js';
 import { AppError, requireString } from '../errors.js';
 import type { StoredFolderFavorite } from '../store.js';
 import { revisionedList, tags } from './params.js';
@@ -12,7 +14,8 @@ import { clientSupportsFeature, requireProjectVisibleToClient, visibleProjectIte
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
 
 /** The canonical directory an absolute or `~`-relative host path names. */
-async function hostDirectory(raw: string): Promise<string> {
+async function hostDirectory(input: string): Promise<string> {
+  const raw=await wslHostPath(input);
   const expanded=raw==='~'||raw.startsWith('~/')?join(homedir(),raw.slice(raw==='~'?1:2)):raw;
   if(!expanded.startsWith('/'))throw new AppError('INVALID_PATH','Absolute path required');
   let real:string; try{real=await realpath(expanded);}catch{throw new AppError('INVALID_PATH','Directory not found');}
@@ -50,7 +53,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
     return store.promoteTaskWorkspace(request.params.id,name);
   });
   app.post<{Body:{cwd:string;name?:string}}>('/api/projects',async(request)=>{
-    const cwd=await realpath(resolve(requireString(request.body?.cwd,'cwd',8192)));
+    const input=requireString(request.body?.cwd,'cwd',8192);
+    const cwd=await realpath(resolve(await wslHostPath(input)));
     if (!(await stat(cwd)).isDirectory()) throw new AppError('INVALID_PROJECT','Choose a directory');
     const managed=store.listProjects().find(project=>project.cwd===cwd&&project.system==='task-workspace');
     if(managed){
@@ -83,13 +87,13 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const items=await readdir(real,{withFileTypes:true,encoding:'utf8'}).catch(()=>[] as Array<{name:string;isDirectory():boolean;isSymbolicLink():boolean}>);
     const favorites=new Map(store.listFolderFavorites().map(item=>[item.path,item.id]));
     // Favorites are stored canonical, so a symlinked entry is matched by its target; only resolved when there is anything to match.
-    const favoriteOf=async(path:string,link:boolean)=>favorites.size?favorites.get(link?await realpath(path).catch(()=>path):path):undefined;
+    const favoriteOf=async(path:string,link:boolean)=>favorites.size?favorites.get(link?await canonicalPath(path):path):undefined;
     const entries=(await Promise.all(items
       .filter((entry)=>entry.isDirectory()||entry.isSymbolicLink())
       .map(async(entry)=>{const favoriteId=await favoriteOf(join(real,entry.name),entry.isSymbolicLink());return {name:entry.name,kind:'directory' as const,hidden:entry.name.startsWith('.'),...(favoriteId?{favoriteId}:{})};})))
       .sort((a,b)=>a.name.localeCompare(b.name));
     const parent=real===sep?undefined:resolve(real,'..'),favoriteId=favorites.get(real);
-    return {path:real,parent:parent&&parent!==real?parent:undefined,home:homedir(),entries,...(favoriteId?{favoriteId}:{})};
+    return {path:real,parent:parent&&parent!==real?parent:undefined,home:await canonicalPath(homedir()),entries,...(favoriteId?{favoriteId}:{})};
   });
   app.get<{Querystring:{projectId?:string}}>('/api/folder-favorites',async(request)=>{
     const projectId=favoriteScope(request.query?.projectId);

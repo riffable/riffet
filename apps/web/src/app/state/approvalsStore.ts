@@ -78,6 +78,7 @@ export function createApprovalsStore(lists: Pick<ListsStore, 'onPluginApprovals'
       store.set((current) => ({ questions: current.questions.filter((entry) => entry.id !== question.id) }));
     },
     async markNoticeRead(id: string) {
+      ticket += 1;
       const now = new Date().toISOString();
       store.set((current) => ({
         notices: current.notices.map((entry) => (entry.id === id && !entry.readAt ? { ...entry, readAt: now } : entry)),
@@ -92,13 +93,31 @@ export function createApprovalsStore(lists: Pick<ListsStore, 'onPluginApprovals'
       }
     },
     async markAllNoticesRead() {
+      ticket += 1;
       const now = new Date().toISOString();
       store.set((current) => ({
         notices: current.notices.map((entry) => (entry.readAt ? entry : { ...entry, readAt: now })),
       }));
       try { await api.markAllInboxNoticesRead(); } catch { void read(); }
     },
+    async markSessionNoticesRead(sessionId: string, options?: { includeWaiting?: boolean }) {
+      const includeWaiting = options?.includeWaiting === true;
+      const now = new Date().toISOString();
+      let changed = false;
+      const current = store.get();
+      const next = current.notices.map((entry) => {
+        if (entry.sessionId !== sessionId || entry.readAt) return entry;
+        if (!includeWaiting && entry.kind === 'waiting') return entry;
+        changed = true;
+        return { ...entry, readAt: now };
+      });
+      if (!changed) return;
+      ticket += 1;
+      store.set({ notices: next });
+      try { await api.markSessionInboxNoticesRead(sessionId, includeWaiting); } catch { void read(); }
+    },
     async deleteNotice(id: string) {
+      ticket += 1;
       store.set((current) => ({ notices: current.notices.filter((entry) => entry.id !== id) }));
       try { await api.deleteInboxNotice(id); } catch { void read(); }
     },

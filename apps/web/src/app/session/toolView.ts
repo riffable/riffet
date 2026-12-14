@@ -147,29 +147,28 @@ export type ToolRunGroupedEntry =
   | { kind: 'single'; item: TimelineItem; index: number }
   | { kind: 'merged'; key: string; items: Extract<TimelineItem, { kind: 'tool' }>[]; presentation: ToolRowPresentation; indices: number[] };
 
-function isMergeableToolItem(item: TimelineItem, root?: string): ToolRowPresentation | undefined {
+function isMergeableToolItem(item: TimelineItem, root: string | undefined, stale: boolean): ToolRowPresentation | undefined {
   if (item.kind !== 'tool' || item.job) return undefined;
   const activity = currentToolActivity(item);
   if (activity?.kind === 'background_task') return undefined;
   const kind = toolKind(item.event);
   if (kind === 'agent') return undefined;
-  const rawStatus = str(item.event.data.status) ?? str(item.event.data.state) ?? 'completed';
-  if (activeToolStates.has(rawStatus)) return undefined;
+  // A call left open after its turn ended needs its own incomplete marker.
+  if (stale && activeToolStates.has(str(item.event.data.status) ?? str(item.event.data.state) ?? '')) return undefined;
   const presentation = toolRowPresentation(item.event, root);
   return presentation.mergeKey ? presentation : undefined;
 }
 
 /**
- * Collapse adjacent completed tool calls inside a `ToolRun` that share the same `mergeKey`
- * (e.g. repeated `gh api actions/runs/…/jobs` polls or repeated edits to the same file).
- * Never merges across thoughts, incomplete calls, jobs, or different targets.
+ * Group adjacent calls by target as soon as they arrive, keeping the row stable as results arrive.
+ * Thoughts, unfinished calls from ended turns, and jobs still break the group.
  */
-export function groupAdjacentToolRunEntries(entries: readonly TimelineItem[], root?: string): ToolRunGroupedEntry[] {
+export function groupAdjacentToolRunEntries(entries: readonly TimelineItem[], root?: string, stale = false): ToolRunGroupedEntry[] {
   const out: ToolRunGroupedEntry[] = [];
   let index = 0;
   while (index < entries.length) {
     const entry = entries[index]!;
-    const presentation = isMergeableToolItem(entry, root);
+    const presentation = isMergeableToolItem(entry, root, stale);
     if (!presentation?.mergeKey || entry.kind !== 'tool') {
       out.push({ kind: 'single', item: entry, index });
       index += 1;
@@ -180,7 +179,7 @@ export function groupAdjacentToolRunEntries(entries: readonly TimelineItem[], ro
     let next = index + 1;
     while (next < entries.length) {
       const candidate = entries[next]!;
-      const nextPres = isMergeableToolItem(candidate, root);
+      const nextPres = isMergeableToolItem(candidate, root, stale);
       if (candidate.kind !== 'tool' || !nextPres || nextPres.mergeKey !== presentation.mergeKey) break;
       items.push(candidate);
       indices.push(next);

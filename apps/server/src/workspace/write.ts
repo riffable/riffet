@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { FileDeletion, FileVersion } from '../../../../packages/contracts/src/index.js';
 import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../errors.js';
-import { isGitMetadataPath, isSecretPath, projectRoot, resolveScopedPath, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
+import { canonicalPath, isGitMetadataPath, isSecretPath, projectRoot, resolveScopedPath, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
 
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
@@ -19,25 +19,11 @@ export async function resolveWritablePath(root: string, input: string, deniedRoo
   const relative = toProjectRelative(root, target);
   if (!relative) throw new AppError('INVALID_PATH', 'The project folder itself cannot be changed');
   // Judged as named and where it really is: a link into `.git` is `.git`.
-  const real = await realTarget(target);
-  const realRoot = await realpath(root).catch(() => root);
+  const real = await canonicalPath(target);
+  const realRoot = await canonicalPath(root);
   if (isGitMetadataPath(path.relative(root, target)) || isGitMetadataPath(path.relative(realRoot, real))) throw new AppError('PATH_DENIED', 'Git\'s own files are not changed through the workbench', 403);
   if (await isSecretPath(real, deniedRoots, false, [], undefined, [], await worktreeProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be changed through the workbench', 403);
   return { target, relative };
-}
-
-/** Where [target] really is: through every link of the deepest folder that exists, then the names still to be created. */
-async function realTarget(target: string): Promise<string> {
-  const missing: string[] = [];
-  let at = target;
-  for (;;) {
-    const real = await realpath(at).catch(() => undefined);
-    if (real !== undefined) return path.join(real, ...missing.reverse());
-    const parent = path.dirname(at);
-    if (parent === at) return target;
-    missing.push(path.basename(at));
-    at = parent;
-  }
 }
 
 /** UTF-8 text a save can write back unchanged in form; undefined for anything else. */
@@ -133,9 +119,9 @@ export class FileWrites {
     return this.locked(root, async () => {
       const { target, relative } = await this.writable(root, input?.path);
       const info = await lstat(target).catch(() => { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); });
-      this.options.noteWrite?.(path.join(root, relative));
       if (input.permanent) {
         await rm(target, { recursive: true, force: true });
+        this.options.noteWrite?.(path.join(root, relative));
         return { path: relative };
       }
       const bytes = info.isDirectory() ? await treeBytes(target, FILE_BUDGET.trashItemBytes) : info.size;
@@ -148,6 +134,7 @@ export class FileWrites {
       await writeFile(path.join(slot, 'record.json'), JSON.stringify(record), { mode: 0o600 });
       try { await moveAcross(target, path.join(slot, 'item')); }
       catch (error) { await rm(slot, { recursive: true, force: true }).catch(() => undefined); throw error; }
+      this.options.noteWrite?.(path.join(root, relative));
       void this.prune().catch(() => undefined);
       return { path: relative, restoreId: id };
     });

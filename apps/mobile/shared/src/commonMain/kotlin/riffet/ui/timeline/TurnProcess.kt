@@ -41,6 +41,7 @@ internal fun TurnProcessHeader(
     row: TimelineRow.Process,
     open: Boolean,
     onToggle: () -> Unit,
+    stopped: Boolean = row.stopped,
 ) {
     val colors = TimelineTheme.colors
     val running = row.running
@@ -49,8 +50,8 @@ internal fun TurnProcessHeader(
     val seconds = if (running || startMillis == null || endMillis == null) 0L else ((endMillis - startMillis) / 1_000L).coerceAtLeast(0L)
     val label = when {
         running -> stringResource(Res.string.timeline_process_working)
-        row.stopped && seconds > 0 -> stringResource(Res.string.timeline_process_stopped_elapsed, formatElapsed(seconds))
-        row.stopped -> stringResource(Res.string.timeline_process_stopped)
+        stopped && seconds > 0 -> stringResource(Res.string.timeline_process_stopped_elapsed, formatElapsed(seconds))
+        stopped -> stringResource(Res.string.timeline_process_stopped)
         seconds > 0 -> stringResource(Res.string.timeline_process_processed_elapsed, formatElapsed(seconds))
         else -> stringResource(Res.string.timeline_process_processed)
     }

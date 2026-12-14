@@ -2,11 +2,11 @@ import { isPublicSession } from '../session-audience.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentToolGroup } from '@riffet/plugin-api';
-import type { AgentMember, Session, RiffetWakeup, ServerInfo, WorkItem, WorkItemQuestion } from '../../../../packages/contracts/src/index.js';
+import type { AgentMember, Session, RiffetWakeup, ServerInfo, WorkItem, WorkItemQuestion, NativeBackendId } from '../../../../packages/contracts/src/index.js';
 import { DEFAULT_AGENT_MEMBER_ID } from '../../../../packages/contracts/src/index.js';
 import type { SessionReferenceService } from '../context-references/service.js';
 import type { Auth } from '../auth.js';
-import type { NativeRiffetMcpHost, RiffetMcpServerSpec } from '../backends/types.js';
+import { RIFFET_MCP_NAME, type NativeRiffetMcpHost, type RiffetMcpServerSpec } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import { parseTriggers } from '../orchestration/automation.js';
 import type { OrchestrationService } from '../orchestration/service.js';
@@ -22,7 +22,9 @@ import { isWindowDevice, WINDOW_TOOLS } from './window.js';
 import { isScreenDevice, SCREEN_ERRORS, SCREEN_HELP_TOOL, SCREEN_TOOLS, screenHelp } from './screen.js';
 import { callAgentMemberTool, type AgentMemberMcpTeam } from './agent-member.js';
 import { SESSION_LIST_TOOL, SESSION_SEND_TOOL, type SessionMessageTools } from './session-tools.js';
-import { buildRemoteTools, callRemoteTool, REMOTE_TOOL_NAMES, type LinkedServersSource } from './remote.js';
+import { IM_TOOLS, type ImReadingTools } from './im-tools.js';
+import { buildRemoteTools, callRemoteTool, maxRemoteWaitSeconds, REMOTE_TOOL_NAMES, type LinkedServersSource } from './remote.js';
+import type { RemoteJobDelivery } from './remote-delivery.js';
 import { callDeviceTool } from './device-calls.js';
 import {
   AGENT_NAMES, AGENT_TOOLS, CORE_NAMES, DEVICE_ERRORS, DEVICE_TOOLS, REMOTE_CATALOG, TASK_NAMES, TASK_TOOLS, TOOLS, WORKBENCH_TOOLS,
@@ -32,7 +34,7 @@ import {
 export type { DeviceTool, McpToolResult } from './tool-catalog.js';
 
 /** The MCP server name every CLI sees; Claude Code names its tools `mcp__riffet__<tool>`. */
-export const RIFFET_MCP_NAME = 'riffet';
+export { RIFFET_MCP_NAME };
 
 /** What the agent tools do (`agent-calls/service.ts`, given by `app.ts`). */
 export interface AgentCallTools {
@@ -41,6 +43,7 @@ export interface AgentCallTools {
   agentCall(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>;
   agentWait(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>;
   agentStop(caller: Session, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  agentRead(caller: Session, args: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 const wakeupView = (item: RiffetWakeup) => ({ id: item.id, dueAt: item.dueAt, note: item.note, status: item.status, ...(item.firedAt ? { firedAt: item.firedAt } : {}), ...(item.error ? { error: item.error } : {}) });
@@ -72,12 +75,16 @@ function serverGroupIds(session: Session): string[] {
 
 /** Questions outside a task (`ask_user`, `work-items/questions.ts`); handed in by the root. */
 export interface SessionQuestionTools { ask(sessionId: string, text: unknown, options: unknown, senderName?: string): { id: string } }
-export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
+export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
   boundWorkItem?(sessionId: string): string | undefined;
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   activeWorkbenchRun?(sessionId: string): string | undefined;
   /** Whether a conversation started from the composer is given a task (`workItems.composerSessions`). */
-  composerTasks?: () => boolean }
+  composerTasks?: () => boolean;
+  /** The calling backend's own MCP tool timeout, used to clamp remote wait seconds under it. */
+  callerMcpTimeoutSeconds?: (backendId: NativeBackendId) => number | undefined;
+  /** Async remote-job completion delivery (SSE watchers, foreground leases). */
+  remoteDelivery?: RemoteJobDelivery }
 
 /** Read-only snapshot of every tool group Riffet MCP can expose, for inspection in Extensions. */
 export interface RiffetMcpCatalogSnapshot {
@@ -262,8 +269,13 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return ids.map(id => byId.get(id)).filter((item): item is ServerInfo => Boolean(item));
   }
 
+  private remoteMaxWait(session: Session): number {
+    const callerTimeout = session.backendId ? this.deps.callerMcpTimeoutSeconds?.(session.backendId) : undefined;
+    return maxRemoteWaitSeconds(callerTimeout);
+  }
+
   private remoteTools(session: Session): ToolDefinition[] {
-    return buildRemoteTools(this.serversOf(session));
+    return buildRemoteTools(this.serversOf(session), { maxWaitSeconds: this.remoteMaxWait(session) });
   }
 
   /** Whether the snapshot has a phone the screen tools (T1) can drive; by platform, so stable while a CLI runs. */
@@ -311,12 +323,14 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   /** A member's conversation in a shared chat has no workbench admin and no task board, whatever the member is granted (docs/design/channels.md). */
   private memberAllowsTool(member: AgentMember | undefined, toolName: string, session: Session): boolean {
     if (!member) return true;
-    const caps = isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, taskBoard: false } : member.capabilities;
+    // A member someone called works for its caller (docs/AGENT-CALLS.md §3): it plans and supervises nothing.
+    const caps = isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, orchestrate: false }
+      : session.origin?.kind === 'call' ? { ...member.capabilities, orchestrate: false } : member.capabilities;
     if (toolName === 'run_report' || toolName === 'history_search') return true;
     if (toolName.startsWith('delegation_')) return caps.delegations;
     if (toolName === 'server_status') return caps.workbenchAdmin;
     if (toolName.startsWith('task_') || toolName === 'list_projects' || toolName === 'session_list' || toolName === 'session_read') {
-      return caps.taskBoard;
+      return caps.orchestrate;
     }
     return true;
   }
@@ -367,15 +381,17 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       : [];
     const main = role === 'main' && !isPublicSession(session) && (!member || member.capabilities.workbenchAdmin);
     // Expose agent_* tools to every non-call conversation: user-explicit @mentions are always authorized
-    // at call time, while autonomous team calls are enforced by AgentCallService against `memberCalls`.
+    // at call time, while autonomous calls are enforced by AgentCallService against the member's `orchestrate`.
     const allowAgents = Boolean(this.deps.agentCalls && session.origin?.kind !== 'call');
     // Every non-call interactive conversation (including team members) may message referenced sessions;
-    // `taskBoard` adds the full-directory `session_list` on top without stripping regular messaging.
+    // `orchestrate` adds the full-directory `session_list` on top without stripping regular messaging.
     const allowMessages = this.deps.sessionMessages?.()?.allowed(session) === true;
     // An assistant with the board already has session_list, listing every conversation; it is not offered twice.
     const sessionTools = allowMessages ? [...(assistantTools.some(tool => tool.name === SESSION_LIST_TOOL.name) ? [] : [SESSION_LIST_TOOL]), SESSION_SEND_TOOL] : [];
+    // A conversation from an IM chat reads that chat back (docs/design/channels.md「读取聊天」).
+    const chatTools = this.deps.chatReading?.()?.allowed(session) === true ? IM_TOOLS : [];
     const core = [...baseTools, ...(session.workItemId ? TASK_TOOLS : []),
-      ...(allowAgents ? AGENT_TOOLS : []), ...sessionTools, ...assistantTools,
+      ...(allowAgents ? AGENT_TOOLS : []), ...sessionTools, ...chatTools, ...assistantTools,
       ...(main && this.deps.workbenchAppearance ? [...WORKBENCH_TOOLS, deviceAppearanceTool] : []), ...(main && this.catalog ? discoveryTools : []),
       ...(main ? Array.from(this.catalog?.commands.values() ?? [], command => command.definition) : []),
       ...this.pluginTools(session), ...this.remoteTools(session)];
@@ -509,6 +525,16 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     if (raw.name === 'agent_member' && !this.canManageMember(session)) return errorResult('TOOL_NOT_AVAILABLE', 'agent_member is only available in interactive conversations');
     const boardTool = typeof raw.name === 'string' ? this.deps.assistant?.()?.tools.get(raw.name) : undefined;
     const boardOffers = Boolean(boardTool && allowsAssistantTool(role, boardTool.audience) && this.memberAllowsTool(member, boardTool.definition.name, session));
+    if (IM_TOOLS.some(item => item.name === raw.name)) {
+      const chat = this.deps.chatReading?.();
+      if (!chat || !chat.allowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is only available in a conversation from an IM chat`);
+      try {
+        return await chat.call(session, raw.name as string, args);
+      } catch (error) {
+        if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
+        throw error;
+      }
+    }
     if (raw.name === SESSION_SEND_TOOL.name || (raw.name === SESSION_LIST_TOOL.name && !boardOffers)) {
       const messages = this.deps.sessionMessages?.();
       if (!messages || !messages.allowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
@@ -526,9 +552,11 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       if (restricted && !taskScope) return errorResult('TOOL_NOT_AVAILABLE', 'This run has no bound task.');
       const ownSessionId = session.origin?.kind === 'assistant' ? member?.mainSessionId : session.id;
       const publicChat = isPublicSession(session);
+      // A shared chat and a member called by another session (docs/TEAM.md §4.1) do not orchestrate.
+      const orchestrates = Boolean(member?.capabilities.orchestrate) && !publicChat && session.origin?.kind !== 'call';
       const historyScope = !member ? { kind: 'global' as const }
         : publicChat ? { kind: 'member' as const, memberId: member.id, ownSessionId: session.id, publicOnly: true as const }
-        : !member.capabilities.taskBoard ? { kind: 'member' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
+        : !orchestrates ? { kind: 'member' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : member.scope.kind === 'project' ? { kind: 'projects' as const, projectIds: member.scope.projectIds ?? [], memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : member.scope.kind === 'personal' ? { kind: 'work-and-self' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : { kind: 'global' as const };
@@ -539,7 +567,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
           ...(member ? {
             memberId: member.id,
             historyScope,
-            taskBoardAllowed: member.capabilities.taskBoard && !publicChat,
+            taskBoardAllowed: orchestrates,
             ...(member.scope.kind === 'project' ? { allowedProjectIds: member.scope.projectIds ?? [] } : {}),
           } : {}),
         }));
@@ -557,7 +585,9 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
           case 'agent_list': return textResult(await calls.agentList(session, args));
           case 'agent_call': return textResult(await calls.agentCall(session, args, signal));
           case 'agent_wait': return textResult(await calls.agentWait(session, args, signal));
-          default: return textResult(await calls.agentStop(session, args));
+          case 'agent_stop': return textResult(await calls.agentStop(session, args));
+          case 'agent_read': return textResult(await calls.agentRead(session, args));
+          default: return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
         }
       } catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
@@ -572,7 +602,17 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
     }
     if (typeof raw.name === 'string' && REMOTE_TOOL_NAMES.has(raw.name)) {
-      try { return textResult(await callRemoteTool(this.deps.links?.(), this.serversOf(session), session, raw.name, args, signal)); }
+      let projectCwd: string | undefined;
+      if (session.projectId) {
+        try { projectCwd = this.deps.store.getProject(session.projectId).cwd; } catch { /* removed project */ }
+      }
+      try {
+        return textResult(await callRemoteTool(this.deps.links?.(), this.serversOf(session), session, raw.name, args, signal, {
+          maxWaitSeconds: this.remoteMaxWait(session),
+          delivery: this.deps.remoteDelivery,
+          ...(projectCwd ? { projectCwd } : {}),
+        }));
+      }
       catch (error) {
         if (error instanceof AppError) return errorResult(error.code, error.message);
         throw error;

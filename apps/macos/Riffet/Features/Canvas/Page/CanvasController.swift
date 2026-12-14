@@ -299,8 +299,16 @@ final class CanvasController {
     }
 
     private var paintState: CanvasPaintState {
-        CanvasPaintState(selected: selectedId, related: related, hovered: hovered, pointer: pointerCard, focusPath: hovered.flatMap { $0.hasPrefix("file|") ? String($0.dropFirst(5)) : nil }, marked: marked, sending: sending, cutoff: replayCutoff, far: surface.band == .far, replaying: replay != nil)
+        let blockage = workbench.control?.blockage.flatMap { $0.reason == "stop_release_unconfirmed" ? $0 : nil }
+        let target = blockage?.target
+        let nativeTurnId = target?.nativeTurnId ?? target?.runId.flatMap { runId in workbench.runs.first(where: { $0.id == runId })?.native?.nativeTurnId }
+        return CanvasPaintState(selected: selectedId, related: related, hovered: hovered, pointer: pointerCard, focusPath: hovered.flatMap { $0.hasPrefix("file|") ? String($0.dropFirst(5)) : nil }, marked: marked, sending: sending, cutoff: replayCutoff, far: surface.band == .far, replaying: replay != nil,
+                                unconfirmedStopSession: blockage == nil ? nil : workbench.selected?.id,
+                                unconfirmedStopRunId: target?.runId, unconfirmedStopNativeTurnId: nativeTurnId)
     }
+
+    /// Re-read only paint state; the canvas's persisted turn models keep their server values.
+    func blockageChanged() { itemsChanged() }
 
     private var replayCutoff: Double {
         guard let replay, !moments.isEmpty else { return .infinity }

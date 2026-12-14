@@ -144,16 +144,9 @@ struct ChannelBindSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("可以使用的人").font(.title3.weight(.semibold))
+        SheetScaffold("可以使用的人", width: .confirm, primary: SheetAction("完成") { dismiss() }, cancelTitle: nil) {
             ChannelBindCodeView(accountId: account.id)
-            HStack {
-                Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
         }
-        .padding(20)
-        .frame(width: 400)
     }
 }
 
@@ -195,8 +188,8 @@ struct ChannelAddSheet: View {
     private let kind: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.title3.weight(.semibold))
+        // Each step carries its own buttons, so the footer is left to them.
+        SheetScaffold(Text(verbatim: title), scrolls: false, primary: nil, cancelTitle: nil) {
             switch step {
             case .scan:
                 ChannelScanStep(
@@ -219,8 +212,6 @@ struct ChannelAddSheet: View {
                 ChannelProgressStep(accountId: accountId, manual: manual, model: model, onClose: { dismiss() })
             }
         }
-        .padding(20)
-        .frame(width: 460)
     }
 
     private var title: String {
@@ -263,7 +254,7 @@ private struct ChannelScanStep: View {
                 Button("在浏览器中打开") {
                     if let url = URL(string: registration.url) { NSWorkspace.shared.open(url) }
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.riffetLink)
                 if expired {
                     SettingsActionButton("重新生成", symbol: "arrow.clockwise", kind: .primary) { attempt += 1 }
                 } else if let date = ServerTime.date(registration.expiresAt) {
@@ -278,9 +269,9 @@ private struct ChannelScanStep: View {
             }
             SettingsErrorText(message: error)
             HStack {
-                if canType { Button("手动填写", action: onType) }
+                if canType { Button("手动填写", action: onType).buttonStyle(SolidButtonStyle(kind: .secondary)) }
                 Spacer()
-                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
+                Button("取消", action: onCancel).keyboardShortcut(.cancelAction).buttonStyle(SolidButtonStyle(kind: .secondary))
             }
         }
         .frame(maxWidth: .infinity)
@@ -345,13 +336,17 @@ private struct ChannelManualStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Form {
-                TextField("App ID", text: $appId)
-                    .font(.riffet(size: S(13), design: .monospaced))
-                    .formField()
-                    .disabled(busy || account != nil)
-                SecureField("App Secret", text: $appSecret)
-                    .formField()
-                    .disabled(busy)
+                SettingsRow("App ID") {
+                    TextField("", text: $appId)
+                        .font(.riffet(size: S(13), design: .monospaced))
+                        .formField()
+                        .disabled(busy || account != nil)
+                }
+                SettingsRow("App Secret") {
+                    SecureField("", text: $appSecret)
+                        .formField()
+                        .disabled(busy)
+                }
                 SettingsRow("域名") {
                     FormSegmented("域名", selection: $domain) {
                         Text("飞书").tag("feishu")
@@ -366,8 +361,9 @@ private struct ChannelManualStep: View {
             SettingsErrorText(message: error)
             HStack {
                 Spacer()
-                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
+                Button("取消", action: onCancel).keyboardShortcut(.cancelAction).buttonStyle(SolidButtonStyle(kind: .secondary))
                 Button("保存") { Task { await save() } }
+                    .buttonStyle(SolidButtonStyle(kind: .primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy || appId.trimmingCharacters(in: .whitespaces).isEmpty || appSecret.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -415,9 +411,11 @@ private struct ChannelProgressStep: View {
                 detail: connected ? nil : account?.status.error
             )
             if needsLongConnection {
-                ChannelCheckRow(mark: .todo, title: String(localized: "把事件订阅改为长连接")) {
+                ChannelCheckRow(mark: .todo, title: String(localized: "确认事件订阅使用长连接")) {
                     if let link = account?.links.console, let url = URL(string: link) {
                         Button("打开开发者后台") { NSWorkspace.shared.open(url) }
+                            .buttonStyle(SolidButtonStyle(kind: .secondary))
+                            .controlSize(.small)
                     }
                 }
             }
@@ -429,8 +427,9 @@ private struct ChannelProgressStep: View {
                 Spacer()
                 if complete, let link = account?.links.open, let url = URL(string: link) {
                     Button("在飞书中打开") { NSWorkspace.shared.open(url) }
+                        .buttonStyle(SolidButtonStyle(kind: .secondary))
                 }
-                Button("完成", action: onClose).keyboardShortcut(.defaultAction)
+                Button("完成", action: onClose).keyboardShortcut(.defaultAction).buttonStyle(SolidButtonStyle(kind: .primary))
             }
         }
         .onChange(of: complete) { _, done in if done { settled = true } }

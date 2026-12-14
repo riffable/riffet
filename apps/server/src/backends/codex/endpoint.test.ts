@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { parsePsCommandLine } from '../../terminal/ps-argv.js';
-import { codexInvocation, codexInvocationFingerprint } from './endpoint.js';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { codexInvocation, codexInvocationFingerprint, codexTerminalEndpoint } from './endpoint.js';
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 describe('Codex terminal endpoint identification', () => {
   const cwd = '/workspace/project';
@@ -22,14 +27,11 @@ describe('Codex terminal endpoint identification', () => {
     expect(codexInvocation(['/opt/homebrew/bin/codex', '--remote', 'unix://relative/socket', '--cd', cwd, 'resume', threadId], cwd, threadId)).toBeUndefined();
   });
 
-  it('parses ps output without evaluating quoted arguments', () => {
-    expect(parsePsCommandLine(`/opt/homebrew/bin/codex --remote '${endpoint}' --cd "/Users/me/project with spaces" resume ${threadId}`))
-      .toEqual(['/opt/homebrew/bin/codex', '--remote', endpoint, '--cd', '/Users/me/project with spaces', 'resume', threadId]);
-    expect(parsePsCommandLine(`/opt/homebrew/bin/codex --cd "unfinished`)).toBeUndefined();
-    // `ps` is a display string, not a reversible argv API. If a host omits quoting around a
-    // project path with spaces, the exact --cd argument cannot be recovered, so lookup fails safe.
-    const unquotedPath = parsePsCommandLine(`/opt/homebrew/bin/codex --remote '${endpoint}' --cd /Users/me/project with spaces resume ${threadId}`)!;
-    expect(codexInvocation(unquotedPath, '/Users/me/project with spaces', threadId)).toBeUndefined();
+  it('requires an exact argument boundary for a path containing spaces', () => {
+    const path = '/Users/me/project with spaces';
+    const invocation = [...argv.slice(0, 4), path, ...argv.slice(5)];
+    expect(codexInvocation(invocation, path, threadId)).toEqual({ cwd: path, threadId, endpoint });
+    expect(codexInvocation([...argv.slice(0, 4), ...path.split(' '), ...argv.slice(5)], path, threadId)).toBeUndefined();
   });
 
   it('stores only an opaque fingerprint for a launch identity', () => {
@@ -45,5 +47,39 @@ describe('Codex terminal endpoint identification', () => {
     expect(codexInvocation(traex, cwd, threadId)).toEqual({ cwd, threadId, endpoint: loopback });
     expect(codexInvocation(traex.map(arg => arg === loopback ? 'ws://0.0.0.0:51688' : arg), cwd, threadId)).toBeUndefined();
     expect(codexInvocation(traex.map(arg => arg === loopback ? 'ws://127.0.0.1:51688/path' : arg), cwd, threadId)).toBeUndefined();
+  });
+
+  it('matches --cd and project.cwd across symlinked and physical paths', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'riffet-codex-endpoint-sym-'));
+    dirs.push(base);
+    const physicalHome = join(base, 'data00', 'home', 'alice');
+    const logicalHome = join(base, 'home', 'alice');
+    const physicalProject = join(physicalHome, 'repo');
+    mkdirSync(physicalProject, { recursive: true });
+    mkdirSync(join(base, 'home'), { recursive: true });
+    symlinkSync(physicalHome, logicalHome);
+
+    const logicalProject = join(logicalHome, 'repo');
+    const realProject = realpathSync(physicalProject);
+    const symlinkArgv = ['/opt/homebrew/bin/codex', '--remote', endpoint, '--cd', realProject, 'resume', threadId];
+
+    expect(codexInvocation(symlinkArgv, logicalProject, threadId)).toEqual({ cwd: logicalProject, threadId, endpoint });
+    expect(codexInvocation(
+      ['/opt/homebrew/bin/codex', '--remote', endpoint, '--cd', logicalProject, 'resume', threadId],
+      realProject,
+      threadId,
+    )).toEqual({ cwd: realProject, threadId, endpoint });
+
+    const marker = codexInvocationFingerprint({ cwd: logicalProject, threadId, endpoint });
+    const host = {
+      getSession: () => ({ id: 's1', projectId: 'p1', kind: 'native' as const, backendId: 'codex' as const, nativeSessionId: threadId, terminalId: 't1' }),
+      getProject: () => ({ id: 'p1', name: 'repo', cwd: realProject }),
+      terminal: {
+        paneLaunchMarker: vi.fn(async () => marker),
+        inspectPane: vi.fn(async () => []),
+      },
+    } as unknown as Parameters<typeof codexTerminalEndpoint>[0];
+
+    await expect(codexTerminalEndpoint(host, 's1', 't1', threadId, logicalProject, endpoint)).resolves.toBe(endpoint);
   });
 });

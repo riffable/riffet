@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { IncomingHttpHeaders } from 'node:http';
-import { CLIENT_FEATURES_HEADER, isPluginAgentId, type AppSettings, type NativeBackendId, type Project } from '../../../../packages/contracts/src/index.js';
+import { CLIENT_FEATURES_HEADER, isPluginAgentId, isUnlistedPluginSession, type AppSettings, type NativeBackendId, type Project } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import type { TimelineRow } from '../../../../packages/contracts/src/sync.js';
@@ -110,7 +110,7 @@ export function requireSessionVisibleToClient(headers: IncomingHttpHeaders | und
 }
 
 export function visibleSessionsForClient<T extends { backendId?: string; projectId?: string; origin?: { kind?: string } }>(headers: IncomingHttpHeaders | undefined, items: readonly T[], getProject?: ProjectLookup): T[] {
-  return items.filter(item => item.origin?.kind !== 'council' && sessionVisibleToClient(headers, item, getProject));
+  return items.filter(item => item.origin?.kind !== 'council' && !isUnlistedPluginSession(item) && sessionVisibleToClient(headers, item, getProject));
 }
 
 export function visibleBackendsForClient<T extends { backendId: string }>(headers: IncomingHttpHeaders | undefined, items: readonly T[]): T[] {

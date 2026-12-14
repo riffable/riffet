@@ -19,28 +19,18 @@ struct TasksPage: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.xl) {
-                    FeedbackRegion(value: model.notice, active: sheet == nil && deletion == nil) { notice, live in
-                        TasksNoticeBar(notice: notice, workbench: workbench, live: live) {
-                            if model.notice?.id == notice.id { model.dismissNotice() }
-                            noticeDismissal = UUID()
-                        }
+        PageScaffold(page: .tasks, workbench: workbench, column: .document) {
+            VStack(alignment: .leading, spacing: Space.xl) {
+                FeedbackRegion(value: model.notice, active: sheet == nil && deletion == nil) { notice, live in
+                    TasksNoticeBar(notice: notice, workbench: workbench, live: live) {
+                        if model.notice?.id == notice.id { model.dismissNotice() }
+                        noticeDismissal = UUID()
                     }
-                    .id("\(workbench.baseURL.absoluteString)|\(noticeDismissal)")
-                    content
                 }
-                .padding(.horizontal, Space.lg)
-                .padding(.top, Space.lg)
-                .padding(.bottom, Space.xxl)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
+                .id("\(workbench.baseURL.absoluteString)|\(noticeDismissal)")
+                content
             }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .navigationTitle(WorkbenchPage.tasks.title)
-        .pageChrome(.tasks, workbench: workbench) {
+        } actions: {
             PageActionButton(title: String(localized: "新建自动化"), symbol: "plus") { sheet = .new(nil) }
                 .disabled(model.automations == nil)
         }
@@ -63,20 +53,12 @@ struct TasksPage: View {
                 AutomationEditorSheet(workbench: workbench, automation: automation) { model.reload() }
             }
         }
-        .confirmationDialog(
-            deletion.map { String(localized: "删除自动化「\($0.name)」？") } ?? "",
-            isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("删除", role: .destructive) {
-                guard let target = deletion else { return }
-                deletion = nil
-                Task { await model.delete(target) }
-            }
-            Button("取消", role: .cancel) { deletion = nil }
-        } message: {
-            Text("已经运行出的会话会保留。")
-        }
+        .confirmSheet(
+            item: $deletion,
+            title: { Text(verbatim: String(localized: "删除自动化「\($0.name)」？")) },
+            message: { _ in Text("已经运行出的会话会保留。") },
+            action: { target in SheetAction("删除", kind: .danger) { Task { await model.delete(target) } } }
+        )
     }
 
     // MARK: Content
@@ -316,7 +298,7 @@ private struct QuickCreateBar: View {
                 .buttonStyle(SolidButtonStyle(kind: .primary))
                 .disabled(prompt.isEmpty || draft.when == nil || projectId == nil || model.running != nil)
                 .keyboardShortcut(.return, modifiers: .command)
-                .help("创建 (⌘↩)")
+                .tip("创建 (⌘↩)")
                 .accessibilityLabel("创建")
             }
         }
@@ -398,12 +380,12 @@ private struct AutomationRow: View {
                 .buttonStyle(SolidButtonStyle())
                 .background(MenuAnchorView(anchor: runAnchor))
                 .disabled(disabled)
-                .help("运行")
+                .tip("运行")
                 .accessibilityLabel("运行")
             } else if !isFollowUp {
                 Toggle(enabled ? "暂停" : "启用", isOn: Binding(get: { enabled }, set: setEnabled))
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .toggleStyle(.riffetSwitch)
                     .controlSize(.small)
                     .disabled(toggling)
             }
@@ -448,7 +430,7 @@ private struct RunRow: View {
                     badge
                 }
                 if let reason = TasksModel.reason(run) {
-                    Text(reason).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).lineLimit(1).help(reason)
+                    Text(reason).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).lineLimit(1).tip(reason)
                 }
             }
             Spacer(minLength: Space.sm)
@@ -498,7 +480,7 @@ private struct RowMenu: View {
         Button { anchor.popUp(entries: entries()) } label: { Image(icon: "ellipsis") }
             .buttonStyle(IconButtonStyle())
             .background(MenuAnchorView(anchor: anchor))
-            .help(label)
+            .tip(label)
             .accessibilityLabel(label)
     }
 }
@@ -524,7 +506,7 @@ private struct TasksNoticeBar: View {
             }
             Button(action: dismiss) { Image(icon: "xmark").font(.riffet(size: S(10.5), weight: .semibold)) }
                 .buttonStyle(IconButtonStyle(size: 22))
-                .help("关闭")
+                .tip("关闭")
         }
         .padding(.horizontal, Space.md)
         .padding(.vertical, Space.sm)

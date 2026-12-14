@@ -148,7 +148,7 @@ private struct ShareImageView: View {
                                 self.toast = nil
                                 toastDismissal = UUID()
                             } label: { Image(icon: "xmark") }
-                                .buttonStyle(.plain).help("关闭")
+                                .buttonStyle(.plain).tip("关闭")
                         }
                     }
                     .font(.riffet(size: S(12.5))).foregroundStyle(palette.fg)
@@ -182,7 +182,7 @@ private struct ShareImageView: View {
                 Button(action: close) { Image(icon: "xmark").font(.riffet(size: S(11.5), weight: .medium)) }
                     .buttonStyle(IconButtonStyle(size: 24))
                     .keyboardShortcut(.cancelAction)
-                    .help("关闭")
+                    .tip("关闭")
             }
             .padding(.horizontal, 20)
             .frame(height: 52)
@@ -253,7 +253,7 @@ private struct ShareImageView: View {
             Spacer(minLength: 0)
             Toggle(title, isOn: Binding(get: { isOn.wrappedValue && !disabled }, set: { isOn.wrappedValue = $0 }))
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.riffetSwitch)
                 .controlSize(.mini)
                 .disabled(disabled)
         }

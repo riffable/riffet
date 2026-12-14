@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconDatabase, IconFileCog, IconGauge, IconHardDriveDownload, IconImage, IconInfo, IconKeyboard, IconLaptop, IconLayers, IconLink, IconMessageSquareText, IconMessagesSquare, IconPanelLeft, IconPanelRight, IconPencilLine, IconSend, IconServer, IconSettings2, IconSmartphone, IconSparkles, IconSquareArrowOutUpRight, IconSquareKanban, IconSun, IconSwatchBook, IconTerminal, IconUser, IconWebhook, IconWrapText } from '@/components/icons';
+import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconDatabase, IconFileCog, IconGauge, IconHardDriveDownload, IconImage, IconInfo, IconKeyboard, IconLaptop, IconLayers, IconLink, IconListChecks, IconMessageSquareText, IconMessagesSquare, IconPanelLeft, IconPanelRight, IconPencilLine, IconSend, IconServer, IconSettings2, IconSmartphone, IconSparkles, IconSquareArrowOutUpRight, IconSquareKanban, IconSun, IconSwatchBook, IconTerminal, IconUser, IconWebhook, IconWrapText } from '@/components/icons';
 
 /**
  * Shared by the settings navigation and command palette. `appearance` is the theme page: the
@@ -9,7 +9,7 @@ import { IconActivity, IconBot, IconColumns2, IconCornerDownLeft, IconCpu, IconD
  * a plugin contributes is named by its view id (`<pluginId>/<name>`). `design` opens the
  * standalone design-system page (`/design`) and closes Settings.
  */
-export type SettingsSection = 'profile' | 'general' | 'appearance' | 'typography' | 'sidebar' | 'tabs' | 'views' | 'session-view' | 'terminal' | 'appicon' | 'design' | 'interaction' | 'shortcuts' | 'notifications' | 'titles' | 'files' | 'backends' | 'providers' | 'integrations' | 'auxiliary' | 'quickchat' | 'assistant' | 'workitems' | 'connection' | 'shares' | 'devices' | 'links' | 'webhooks' | 'channels' | 'service' | 'storage' | 'backup' | 'diagnostics' | 'about' | PluginSettingsSection;
+export type SettingsSection = 'profile' | 'general' | 'appearance' | 'typography' | 'sidebar' | 'tabs' | 'views' | 'session-view' | 'terminal' | 'appicon' | 'design' | 'interaction' | 'shortcuts' | 'notifications' | 'titles' | 'rules' | 'files' | 'backends' | 'providers' | 'integrations' | 'auxiliary' | 'quickchat' | 'assistant' | 'workitems' | 'connection' | 'shares' | 'devices' | 'links' | 'webhooks' | 'channels' | 'service' | 'storage' | 'backup' | 'diagnostics' | 'about' | PluginSettingsSection;
 export type PluginSettingsSection = `${string}/${string}`;
 
 /** The navigation's groups. 个人资料 and 通用设置 stand alone at the top, untitled; the others are titled. */
@@ -54,7 +54,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'profile', label: msg`个人资料`, group: 'general', icon: IconUser, keywords: 'profile avatar name 头像 昵称' }, // i18n-ignore
   { id: 'general', label: msg`通用设置`, group: 'general', icon: IconSettings2, keywords: 'general language locale settings modal dialog page presentation 语言 地区 设置 弹窗 整页' }, // i18n-ignore
   { id: 'appearance', label: msg`主题`, group: 'appearance', icon: IconSun, keywords: 'theme dark light color palette syntax highlight code 浅色 深色 配色 代码高亮 背景' }, // i18n-ignore
-  { id: 'typography', label: msg`排版`, group: 'appearance', icon: IconWrapText, keywords: 'font monospace code font typography size density spacing width 字体 代码字体 等宽字体 字号 间距 阅读列宽' }, // i18n-ignore
+  { id: 'typography', label: msg`排版`, group: 'appearance', icon: IconWrapText, keywords: 'font monospace code font typography size density spacing width corner radius 字体 代码字体 等宽字体 字号 间距 阅读列宽 圆角 风格' }, // i18n-ignore
   { id: 'sidebar', label: msg`侧栏`, group: 'appearance', icon: IconPanelLeft, keywords: 'sidebar pin navigation order 固定 导航 排序' }, // i18n-ignore
   { id: 'tabs', label: msg`标签页`, group: 'appearance', icon: IconColumns2, keywords: 'tabs preview keep strip inline 临时标签 标题栏' }, // i18n-ignore
   { id: 'views', label: msg`视图`, group: 'appearance', icon: IconPanelRight, keywords: 'views panel dock float 侧边面板 悬浮 停靠' }, // i18n-ignore
@@ -65,8 +65,9 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'shortcuts', label: msg`快捷键`, group: 'behavior', icon: IconKeyboard, keywords: 'shortcuts keybinding hotkey 改键 组合键' }, // i18n-ignore
   { id: 'notifications', label: msg`通知`, group: 'behavior', icon: IconActivity, keywords: 'notifications alert push desktop 桌面通知 推送 提醒' }, // i18n-ignore
   { id: 'titles', label: msg`会话标题`, group: 'behavior', icon: IconPencilLine, keywords: 'title rules naming auto 自动命名 标题规则' }, // i18n-ignore
+  { id: 'rules', label: msg`对话规则`, group: 'behavior', icon: IconListChecks, keywords: 'conversation rules instructions prompt gemini model behavior 对话规则 指令 提示词 模型' }, // i18n-ignore
   { id: 'files', label: msg`文件与编辑器`, group: 'behavior', icon: IconFileCog, keywords: 'files editor directory workspace 外部编辑器 无项目目录 工作区' }, // i18n-ignore
-  { id: 'assistant', label: msg`个人助理`, group: 'features', icon: IconBot, keywords: 'assistant followup memory packs delegation 跟进 记忆整理 能力包 委托' }, // i18n-ignore
+  { id: 'assistant', label: msg({ message: '团队', context: 'settings-section' }), group: 'features', icon: IconBot, keywords: 'team members user profile packs USER.md 成员 关于我 能力包' }, // i18n-ignore
   { id: 'workitems', label: msg`任务看板`, group: 'features', icon: IconSquareKanban, keywords: 'tasks workitems board verify kanban 任务 核验 看板' }, // i18n-ignore
   { id: 'quickchat', label: msg`模型对话`, group: 'features', icon: IconMessagesSquare, keywords: 'model chat quickchat presets archive 快速对话 预设 归档' }, // i18n-ignore
   { id: 'channels', label: msg`机器人`, group: 'features', icon: IconSend, keywords: 'bot channels im feishu lark 飞书 通道 绑定' }, // i18n-ignore

@@ -185,7 +185,7 @@ struct SessionAside: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(HoverRowStyle(radius: 8))
-                .help(path)
+                .tip(path)
             }
             if outputs.count > Self.outputLimit {
                 foldButton(outputsExpanded ? String(localized: "收起") : String(localized: "还有 \(outputs.count - Self.outputLimit) 个文件")) { outputsExpanded.toggle() }

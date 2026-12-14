@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 
 import { cn } from '@/lib/utils';
 import { cancelAnimations } from '@/lib/motion';
+import { SUBAGENT_MIN } from '../state/uiStore';
 
 /**
  * The conversation's geometry, decided in one place. Its only inputs are the session's own width and
@@ -24,6 +25,11 @@ export const SESSION_ASIDE_MIN_WIDTH = 1088;
 /** The two answers, one object each, so an unchanged answer is the same value and a state holding it bails out. */
 const WITH_ASIDE: SessionLayout = { aside: 'column', nav: 'outline', plan: 'aside' };
 const WITHOUT_ASIDE: SessionLayout = { aside: 'none', nav: 'rail', plan: 'dock' };
+
+/** The narrowest the conversation's own column gets while a subagent's transcript sits beside it. */
+export const SESSION_SPLIT_READING_MIN = 560;
+/** Room for that column and the narrowest subagent column; below it a subagent opens as a page. */
+export const SESSION_SPLIT_MIN_WIDTH = SESSION_SPLIT_READING_MIN + SUBAGENT_MIN;
 
 export function sessionLayout(width: number, asideAllowed: boolean): SessionLayout {
   return asideAllowed && width >= SESSION_ASIDE_MIN_WIDTH ? WITH_ASIDE : WITHOUT_ASIDE;
@@ -63,13 +69,15 @@ function paintedOffset(element: HTMLElement) {
  * The transcript's scrollbar gutter is published as `--session-gutter`, so a column outside the
  * scroller can centre on the same axis as the one inside it.
  */
-export function useSessionLayout(asideAllowed: boolean) {
+export function useSessionLayout(asideAllowed: boolean, splitWanted = false) {
   // The session component survives switching to the terminal, but these DOM nodes do not.
   // Callback refs make the observer follow their lifetime, including the new nodes on return.
   const [container, containerRef] = useState<HTMLDivElement | null>(null);
   const [column, columnRef] = useState<HTMLDivElement | null>(null);
   /** The answer the session's width alone gives; whether the aside may show at all is applied on top. */
   const [fits, setFits] = useState(WITHOUT_ASIDE);
+  /** Whether the session is wide enough to show a subagent beside the conversation; width alone, like `fits`. */
+  const [splitFits, setSplitFits] = useState(false);
 
   useLayoutEffect(() => {
     if (!container || !column) return;
@@ -77,6 +85,7 @@ export function useSessionLayout(asideAllowed: boolean) {
     // Always publish the first measurement: a newly mounted narrow container must also replace
     // a wide layout retained from before the terminal view was opened.
     let answer: SessionLayout | undefined;
+    let splitAnswer: boolean | undefined;
     /** Where each column's left edge was laid out at the last measure, transforms aside. */
     const lefts = new WeakMap<HTMLElement, number>();
     /** Each observed column's width at its last report: a column only growing taller has not moved. */
@@ -90,10 +99,13 @@ export function useSessionLayout(asideAllowed: boolean) {
     const assembled = window.setTimeout(() => { assembling = false; }, ASSEMBLY_MS);
     const measure = (step: boolean) => {
       const next = sessionLayout(container.clientWidth, true);
-      if (next !== answer) {
+      const nextSplit = container.clientWidth >= SESSION_SPLIT_MIN_WIDTH;
+      if (next !== answer || nextSplit !== splitAnswer) {
         answer = next;
-        if (step) flushSync(() => setFits(next));
-        else setFits(next);
+        splitAnswer = nextSplit;
+        const commit = () => { setFits(next); setSplitFits(nextSplit); };
+        if (step) flushSync(commit);
+        else commit();
       }
       const scroller = column.querySelector<HTMLElement>('[data-transcript-scroll]');
       // A hidden transcript (a subagent page over it) has no gutter to report; keep the last one.
@@ -149,7 +161,9 @@ export function useSessionLayout(asideAllowed: boolean) {
     return () => { observer.disconnect(); window.clearTimeout(assembled); };
   }, [container, column]);
 
-  return { containerRef, columnRef, layout: asideAllowed ? fits : WITHOUT_ASIDE };
+  // A subagent beside the conversation takes the aside's place, so the outline and the plan go to the column's edge.
+  const split = splitWanted && splitFits;
+  return { containerRef, columnRef, layout: asideAllowed && !split ? fits : WITHOUT_ASIDE, split, splitFits };
 }
 
 /** Shared horizontal padding for transcript and composer columns: tighter in portrait/split panes (< 896px), full 48px on wide panes. */

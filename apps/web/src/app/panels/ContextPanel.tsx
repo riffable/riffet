@@ -1,150 +1,197 @@
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Trans, useLingui } from '@lingui/react/macro';
-import { IconChevronDown, IconMaximize, IconMinimize, IconPanelRight, IconPictureInPicture, IconX } from '@/components/icons';
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLingui } from '@lingui/react/macro';
+import { IconLayoutGrid, IconLock, IconPlus, IconTerminal } from '@/components/icons';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button } from '@/components/ui/button';
-import { EmptyState, Spinner, UnderlineTabs } from '@/components/ui/controls';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { Spinner, UnderlineTabs, type SegmentOption } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import type { ProjectRecord, PromptContextReference } from '@/lib/api';
+import { isShellTerminal } from '@/lib/backends';
+import { serverOfObject } from '@/lib/server-routing';
 import { PluginView } from '@/plugins/PluginView';
-import { watchGitStatus } from '../state/gitStatusStore';
-import { useStores, useUi } from '../state/stores';
+import { viewIcon } from '@/plugins/viewIcons';
+import { compactChanges } from '../SessionInfo';
+import { useGitStatus, watchGitStatus } from '../state/gitStatusStore';
+import { useLists, useSettings, useStores, useUi } from '../state/stores';
+import { shellTabLabel, TerminalPane } from '../terminal/TerminalPane';
+import type { PanelTerminalActions } from '../WorkbenchPanels';
+import { panelHeaderHeight, PanelWindowControls, type PanelChrome } from './PanelChrome';
+import { PanelStart } from './PanelStart';
+import { START_TAB, terminalOfTab, terminalTab } from './panelTabs';
 import { hostSidebarBodies, type PreviewTarget } from './sidebarViews';
-import { shownView, useSidebarViews } from './useSidebarViews';
+import { useSidebarViews } from './useSidebarViews';
 
 const previewFallback = <div className="flex flex-1 justify-center py-10"><Spinner /></div>;
 
 interface Props {
   project: ProjectRecord;
-  sessionId?: string;
+  sessionId?: string | undefined;
   previewTarget?: PreviewTarget | undefined;
-  /** The id of the view to show; one that is not offered now shows the first view that is, and is kept. */
-  tab: string;
-  onTabChange: (tab: string) => void;
+  chrome: PanelChrome;
+  /** The project's shells open as tabs; absent where a project has none. */
+  shells?: PanelTerminalActions | undefined;
   onReference: (reference: PromptContextReference) => void;
   onError: (message: string) => void;
-  onClose: () => void;
   /** Opens a worktree of this project as a project of its own, so sessions can run in it. */
   onOpenWorktree?: (path: string) => void;
   onWorktreeMerged?: (result: { originProjectId: string; removedWorktree: boolean }) => void;
-  /** Whether the panel currently spans the conversation area; only offered where it can. */
-  fullscreen?: boolean;
-  onToggleFullscreen?: () => void;
-  /** Whether the panel floats over the conversation; only offered on the wide desktop layout. */
-  floating?: boolean;
-  onToggleFloating?: () => void;
 }
 
 /**
- * The side panel's shell: a tab for each sidebar view the catalog offers for this project, the
- * panel's own buttons, and the shown view's body. It holds only view ids; what a view is, and
- * whether it is offered, comes from the registry, so adding a view changes nothing here.
+ * The side panel's shell: a tab for each thing opened in it (a view the catalog offers, a shell,
+ * the start page), the panel's own buttons, and the shown tab's body. It holds only keys
+ * (`panelTabs.ts`); what a view is, and whether it is offered, comes from the registry, so adding a
+ * view changes nothing here.
  */
-export function ContextPanel({ project, sessionId, previewTarget, tab, onTabChange, onReference, onError, onClose, onOpenWorktree, onWorktreeMerged, fullscreen, onToggleFullscreen, floating, onToggleFloating }: Props) {
+export function ContextPanel({ project, sessionId, previewTarget, chrome, shells, onReference, onError, onOpenWorktree, onWorktreeMerged }: Props) {
   const { t } = useLingui();
   const { nav, ui } = useStores();
   useEffect(() => watchGitStatus(project.id), [project.id]);
   const panelOpen = useUi((state) => state.panelOpen);
+  const panelTabs = useUi((state) => state.panelTabs);
+  const panelTab = useUi((state) => state.panelTab);
   const views = useSidebarViews(project, sessionId);
-  const current = shownView(views, tab);
+  const allTerminals = useLists((state) => state.terminals);
+  const terminals = useMemo(() => (shells ? allTerminals.filter((terminal) => !terminal.sessionId && isShellTerminal(terminal) && terminal.projectId === project.id && terminal.state !== 'exited') : []), [allTerminals, shells, project.id]);
+  const profiles = useSettings((state) => state.terminal?.profiles);
+  const git = useGitStatus(project.id)?.status;
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+
+  // The tabs on screen: a view not offered now keeps its place in the store without showing.
+  const tabs = useMemo(() => {
+    const offered = new Set(views.map((view) => view.id));
+    const live = new Set(terminals.map((terminal) => terminal.id));
+    const shown = panelTabs.filter((key) => {
+      if (key === START_TAB) return true;
+      const terminalId = terminalOfTab(key);
+      return terminalId ? live.has(terminalId) : offered.has(key);
+    });
+    return shown.length ? shown : [START_TAB];
+  }, [panelTabs, views, terminals]);
+  const current = tabs.includes(panelTab) ? panelTab : tabs[0]!;
+
+  // A shell has a tab only once opened here. One that ends on its own (`exit`, closed elsewhere)
+  // leaves its tab; the tabs as last shown still hold it, so its neighbour shows next. Not before the
+  // lists have loaded, or every saved shell tab would look gone.
+  const listsLoaded = useLists((state) => state.loaded);
+  const shownTabs = useRef(tabs);
+  useEffect(() => { if (listsLoaded) ui.dropTerminalTabs(new Set(terminals.map((terminal) => terminal.id)), shownTabs.current); }, [terminals, listsLoaded, ui]);
+  useEffect(() => { shownTabs.current = tabs; }, [tabs]);
+  /** Shells of the project without a tab here: started on another device, or whose tab was closed in another project's view. */
+  const untabbed = useMemo(() => terminals.filter((terminal) => !panelTabs.includes(terminalTab(terminal.id))), [terminals, panelTabs]);
+
   /** Own views that keep their state once shown until the panel closes or the project changes. */
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
-  const currentId = current?.id;
   useEffect(() => {
-    if (currentId && hostSidebarBodies[currentId]?.keepAlive) {
-      setKept((previous) => previous.has(currentId) ? previous : new Set(previous).add(currentId));
+    if (hostSidebarBodies[current]?.keepAlive) setKept((previous) => previous.has(current) ? previous : new Set(previous).add(current));
+  }, [current]);
+
+  // Shells in the same folder read alike; the second and later get a number, in the order they started.
+  const shellNames = useMemo(() => {
+    const seen = new Map<string, number>();
+    return new Map(terminals.map((terminal) => {
+      const base = shellTabLabel(terminal);
+      const count = (seen.get(base) ?? 0) + 1;
+      seen.set(base, count);
+      return [terminal.id, count > 1 ? `${base} ${count}` : base];
+    }));
+  }, [terminals]);
+
+  const options = useMemo(() => tabs.map((key): SegmentOption<string> & { name: string } => {
+    if (key === START_TAB) return { value: key, label: t`新标签页`, name: t`新标签页`, icon: <IconLayoutGrid /> };
+    const terminalId = terminalOfTab(key);
+    if (terminalId) {
+      const terminal = terminals.find((item) => item.id === terminalId)!;
+      const name = shellNames.get(terminal.id) ?? shellTabLabel(terminal);
+      // A command's own progress (OSC 9;4) shows in the tooltip; the bar itself is in the terminal's toolbar.
+      const percent = typeof terminal.progress?.value === 'number' ? `${Math.round(terminal.progress.value)}%` : undefined;
+      const tooltip = [terminal.paneTitle, terminal.cwd].filter(Boolean).join(' — ') || name;
+      const icon = terminal.passwordInput ? <IconLock className="text-warning" /> : <IconTerminal />;
+      return { value: key, label: name, name, icon, tooltip: percent ? `${tooltip} — ${percent}` : tooltip };
     }
-  }, [currentId]);
+    const view = views.find((item) => item.id === key)!;
+    const Icon = viewIcon(view);
+    return { value: key, label: view.title, name: view.title, icon: <Icon /> };
+  }), [tabs, terminals, shellNames, views, t]);
+
+  const names = useMemo(() => new Map(options.map((option) => [option.value, option.name])), [options]);
+  const close = (key: string) => {
+    const terminalId = terminalOfTab(key);
+    const terminal = terminalId ? terminals.find((item) => item.id === terminalId) : undefined;
+    // Closing a shell's tab ends the shell (after a confirmation when a command runs); the tab goes as the shell does.
+    if (terminal && shells) { shells.onClose(terminal, { onClosing: () => ui.closePanelTab(key, shownTabs.current) }); return; }
+    ui.closePanelTab(key, tabs);
+  };
+  const viewMeta = useMemo<Record<string, ReactNode>>(() => (git?.entries.length ? { changes: compactChanges({ changes: git.entries.length, added: git.added ?? 0, removed: git.removed ?? 0 }) } : {}), [git]);
 
   return (
     <aside className="flex h-full min-h-0 w-full flex-col bg-transparent" aria-label={t`项目上下文`}>
-      <div data-panel-drag className="flex h-12 shrink-0 items-stretch gap-2 edge-b px-1.5">
-        {views.length > 0 && <ViewTabs value={current?.id ?? tab} onChange={onTabChange} options={views.map((view) => ({ value: view.id, label: view.title }))} />}
+      <div data-panel-drag className={cn('flex shrink-0 items-stretch gap-1 edge-b px-1.5', panelHeaderHeight(chrome))}>
+        <UnderlineTabs
+          scrollable
+          value={current}
+          options={options}
+          onChange={(key) => ui.set({ panelTab: key })}
+          onClose={close}
+          closeLabel={(option) => t`关闭${names.get(option.value) ?? ''}`}
+          ariaLabel={t`面板页签`}
+          className="min-w-0 shrink"
+        />
+        <div className="flex shrink-0 items-center">
+          <Tip label={t`新标签页`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`新标签页`} onClick={() => ui.openStartTab()}><IconPlus /></Button></Tip>
+        </div>
         <div className="ml-auto flex shrink-0 items-center pr-1.5">
           <div ref={setHeaderSlot} className="contents" />
-          {onToggleFloating && <Tip label={floating ? t`停靠到侧边` : t`悬浮`}><Button size="icon-xs" variant="quiet" aria-label={floating ? t`停靠到侧边` : t`悬浮`} aria-pressed={floating} onClick={onToggleFloating}>{floating ? <IconPanelRight /> : <IconPictureInPicture />}</Button></Tip>}
-          {onToggleFullscreen && <Tip label={fullscreen ? t`退出全屏` : t`全屏`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={fullscreen ? t`退出全屏` : t`全屏`} aria-pressed={fullscreen} onClick={onToggleFullscreen}>{fullscreen ? <IconMinimize /> : <IconMaximize />}</Button></Tip>}
-          <Tip label={t`关闭`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`关闭面板`} onClick={onClose}><IconX /></Button></Tip>
+          <PanelWindowControls chrome={chrome} />
         </div>
       </div>
-      {views.length === 0 && (
-        <EmptyState className="flex-1" icon={<IconPanelRight />} title={t`没有显示的视图`}>
-          <Button size="sm" variant="secondary" onClick={() => { void nav.navigate(() => { nav.openSettings('views'); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); }}><Trans>视图设置</Trans></Button>
-        </EmptyState>
+      {/* A view that fails takes its tab's body, not the tab strip: the reader can still close it or switch. */}
+      <ErrorBoundary resetKey={current}>
+      <div className="flex min-h-0 flex-1 flex-col">
+      {current === START_TAB && (
+        <PanelStart
+          projectId={project.id}
+          views={views}
+          meta={viewMeta}
+          onOpenView={(id) => ui.openPanelTab(id)}
+          onOpenTerminal={shells ? () => void shells.onCreate() : undefined}
+          shells={shells ? untabbed.map((terminal) => ({ id: terminal.id, name: shellNames.get(terminal.id) ?? shellTabLabel(terminal), cwd: terminal.cwd })) : []}
+          onOpenShell={(id) => ui.openPanelTab(terminalTab(id))}
+          onEndShell={(id) => { const terminal = terminals.find((item) => item.id === id); if (terminal && shells) shells.onClose(terminal); }}
+          onOpenFile={(path) => ui.preview(path)}
+          onViewSettings={() => { void nav.navigate(() => { nav.openSettings('views'); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); }}
+          onError={onError}
+        />
       )}
       {views.map((view) => {
-        const shown = view.id === current?.id;
+        const shown = view.id === current;
         const own = hostSidebarBodies[view.id];
         if (own) {
           if (!shown && !(own.keepAlive && kept.has(view.id))) return null;
           return (
             <Suspense key={view.id} fallback={shown ? previewFallback : null}>
-              <own.Body project={project} sessionId={sessionId} previewTarget={previewTarget} shown={shown} wide={Boolean(fullscreen)} headerSlot={headerSlot} show={() => onTabChange(view.id)} onReference={onReference} onError={onError} onClose={onClose} onOpenWorktree={onOpenWorktree} onWorktreeMerged={onWorktreeMerged} />
+              <own.Body project={project} sessionId={sessionId} previewTarget={previewTarget} shown={shown} wide={Boolean(chrome.fullscreen)} headerSlot={headerSlot} show={() => ui.openPanelTab(view.id)} onReference={onReference} onError={onError} onClose={chrome.onClose} onOpenWorktree={onOpenWorktree} onWorktreeMerged={onWorktreeMerged} />
             </Suspense>
           );
         }
         return shown ? <PluginView key={view.id} entry={view} projectId={project.id} sessionId={sessionId} visible={panelOpen} /> : null;
       })}
-    </aside>
-  );
-}
-
-const MORE_WIDTH = 32;
-
-/**
- * The panel's view tabs. Those the header has no room for move into a menu at the end of the row,
- * as an IDE's tool window tabs do; the shown view always keeps its tab, so the menu never hides
- * where the reader is. Widths come from an invisible copy of the row, measured as the panel resizes.
- */
-function ViewTabs({ value, options, onChange }: { value: string; options: Array<{ value: string; label: string }>; onChange: (value: string) => void }) {
-  const { t } = useLingui();
-  const box = useRef<HTMLDivElement>(null);
-  const ruler = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState(options.length);
-  const labels = options.map((option) => option.label).join('\0');
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!element) return;
-    const measure = () => {
-      const widths = [...(ruler.current?.children ?? [])].map((child) => (child as HTMLElement).offsetWidth + 4);
-      const room = element.clientWidth;
-      const total = widths.reduce((sum, width) => sum + width, 0);
-      if (total <= room) { setFit(widths.length); return; }
-      let used = MORE_WIDTH;
-      let count = 0;
-      while (count < widths.length && used + widths[count]! <= room) used += widths[count++]!;
-      setFit(Math.max(1, count));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [labels]);
-
-  const active = Math.max(0, options.findIndex((option) => option.value === value));
-  // The shown view takes the last place in the row when its own place is in the menu.
-  const shown = options.slice(0, fit);
-  if (active >= fit && shown.length) shown[shown.length - 1] = options[active]!;
-  const hidden = options.filter((option) => !shown.includes(option));
-
-  return (
-    <div ref={box} className="relative flex min-w-0 flex-1 items-stretch overflow-hidden">
-      <div ref={ruler} aria-hidden className="invisible absolute flex gap-1">
-        {options.map((option) => <span key={option.value} className="whitespace-nowrap px-2 text-sm font-medium max-md:px-3 max-md:text-base">{option.label}</span>)}
-      </div>
-      <UnderlineTabs value={value} onChange={onChange} ariaLabel={t`上下文视图`} options={shown} className="shrink-0" />
-      {hidden.length > 0 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" aria-label={t`更多视图`} className={cn('grid w-8 shrink-0 place-items-center text-fg-3 outline-none hover:text-fg focus-visible:text-fg data-[state=open]:text-fg max-md:w-10')}><IconChevronDown className="size-3.5" /></button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-40">
-            {hidden.map((option) => <DropdownMenuItem key={option.value} onSelect={() => onChange(option.value)}>{option.label}</DropdownMenuItem>)}
-          </DropdownMenuContent>
-        </DropdownMenu>
+      {shells && terminals.length > 0 && (
+        <TerminalPane
+          terminals={terminals}
+          shownId={terminalOfTab(current)}
+          visible={panelOpen}
+          profiles={serverOfObject(project.id) ? undefined : profiles}
+          headerSlot={headerSlot}
+          onCreate={shells.onCreate}
+          onChanged={shells.onChanged}
+          onClose={shells.onClose}
+          onError={onError}
+        />
       )}
-    </div>
+      </div>
+      </ErrorBoundary>
+    </aside>
   );
 }

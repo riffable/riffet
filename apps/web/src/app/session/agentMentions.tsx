@@ -1,7 +1,7 @@
-import { Fragment, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { isStandingMemberBackend, type AgentMember, type AgentMention, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
-import { api, isAgentReference, isFileReference, isSessionReference, type AgentContextReference, type PromptContextReference } from '@/lib/api';
+import { isAgentReference, isFileReference, isSessionReference, type AgentContextReference, type PromptContextReference } from '@/lib/api';
 import { backendLabel } from '@/lib/backends';
 import { useAgentModelChoice, type AgentModelValue } from './agentModelChoice';
 import { splitBareUrls } from './bareUrls';
@@ -19,6 +19,7 @@ export interface AgentMentionCandidate { backendId: NativeBackendId; label: stri
 /** What the composer needs to offer team members and Agents: the available backends, team members, and where. */
 export interface AgentMentionSource {
   projectId: string;
+  serverId?: string;
   backends: readonly NativeBackendCatalogEntry[];
   members?: readonly AgentMember[];
   currentMemberId?: string;
@@ -97,8 +98,12 @@ export function withMentionMarks(text: string, labels: readonly string[], mark: 
 /** The label an Agent or team member mention is written by. */
 export const mentionLabel = (mention: Pick<AgentMention, 'backendId' | 'memberId' | 'label'>) => mention.memberId ? (mention.label || mention.memberId) : backendLabel(mention.backendId);
 
-/** The label an Agent or team member reference is written by. */
-export const referenceLabel = (reference: AgentContextReference) => mentionLabel(reference);
+/**
+ * The label an Agent or team member reference is written by. A draft's reference keeps the label it
+ * was written with: an Agent's current name comes from whichever server last listed it, and can
+ * change under a draft (another server's list, a plugin's localized title) while the text cannot.
+ */
+export const referenceLabel = (reference: AgentContextReference) => reference.label || mentionLabel(reference);
 
 /** The inline `@label` a reference is written by in the draft, or `undefined` if it cannot be inline (e.g. file with line number). */
 export function inlineReferenceLabel(reference: PromptContextReference): string | undefined {
@@ -135,7 +140,7 @@ export function droppedMentions(text: string, references: readonly PromptContext
 }
 
 /** The composer's mark for a mention; a 2px halo gives breathing room without shifting textarea mirror layout. */
-const MARK = 'rounded-sm bg-accent-soft ring-2 ring-accent-soft';
+const MARK = 'rounded-piece bg-accent-soft ring-2 ring-accent-soft';
 /** Matches `.md a` (`docs/design/DECISIONS.md` 2026-11-18): accent text with an always-visible subtle underline. */
 const LINK = 'text-accent underline decoration-line-strong decoration-1 underline-offset-3 hover:decoration-accent';
 
@@ -186,7 +191,7 @@ export function AgentMentionPicker({ reference, source, open, onOpenChange, onCh
     ...(reference.backendProfileId ? { profileId: reference.backendProfileId } : {}),
     ...(reference.model ? { model: reference.model } : {}),
   };
-  const { picker, pick, params, withParam } = useAgentModelChoice({ projectId: source.projectId, backends: source.backends, choice });
+  const { picker, pick, params, withParam } = useAgentModelChoice({ projectId: source.projectId, serverId: source.serverId, backends: source.backends, choice });
   const profiles = source.backends.find(entry => entry.backendId === reference.backendId)?.profiles ?? [];
   const profileId = reference.backendProfileId ?? profiles.find(profile => profile.isDefault)?.id ?? profiles[0]?.id;
   const apply = (next: AgentModelValue | undefined) => {
@@ -211,8 +216,7 @@ export function AgentMentionPicker({ reference, source, open, onOpenChange, onCh
       className="pointer-events-none size-full p-0 opacity-0"
       onChange={id => apply(pick(id))}
       onParamChange={(id, value) => apply(withParam(id, value))}
-      loadUsage={signal => api.backendUsage(reference.backendId, { ...(source.projectId ? { projectId: source.projectId } : {}), ...(profileId ? { profileId } : {}) }, signal)}
-      usageScopeKey={`agent-mention|${reference.backendId}|${profileId ?? ''}|${source.projectId}`}
+      usageTarget={{ serverId: source.serverId, backendId: reference.backendId, profileId }}
     />
   );
 }
@@ -241,8 +245,13 @@ function sameBox(a: Box | undefined, b: Box): boolean {
  * mention opens. The textarea keeps the text, caret, selection, undo and input methods; this only
  * copies its layout, so each mark lies exactly under its words.
  */
-export function ComposerMentionLayer({ textareaRef, text, references, slashRanges = [], source, openIndex, onOpenIndex, onChangeReference }: {
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+export function ComposerMentionLayer({ textarea, text, references, slashRanges = [], source, openIndex, onOpenIndex, onChangeReference }: {
+  /**
+   * The textarea once it is attached. An element rather than a ref: the layer comes before the
+   * textarea, so its layout effects run before the textarea's ref is set, and a draft that has marks
+   * from its first frame (a conversation switched back to) would never be measured.
+   */
+  textarea: HTMLTextAreaElement | null;
   text: string;
   references: readonly PromptContextReference[];
   slashRanges?: readonly { start: number; end: number }[];
@@ -285,7 +294,6 @@ export function ComposerMentionLayer({ textareaRef, text, references, slashRange
   const [anchor, setAnchor] = useState<{ top: number; left: number; width: number; height: number }>();
   const hasMarks = marks.length > 0;
   useLayoutEffect(() => {
-    const textarea = textareaRef.current;
     if (!textarea || !hasMarks) { setBox(undefined); return; }
     const update = () => {
       const next = measure(textarea);
@@ -315,7 +323,7 @@ export function ComposerMentionLayer({ textareaRef, text, references, slashRange
       fonts?.removeEventListener('loadingerror', onFonts);
       textarea.removeEventListener('scroll', scrolled);
     };
-  }, [textareaRef, hasMarks]);
+  }, [textarea, hasMarks]);
   // Scrolled with the textarea, so a mark stays under its words.
   useLayoutEffect(() => { if (layer) layer.scrollTop = scrollTop; }, [layer, scrollTop, text, box]);
   // The open menu hangs from its mention's first mark.
@@ -368,7 +376,7 @@ export function ComposerMentionLayer({ textareaRef, text, references, slashRange
             reference={openAgent.reference}
             source={source}
             open
-            onOpenChange={next => { if (!next) { onOpenIndex(undefined); requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true })); } }}
+            onOpenChange={next => { if (!next) { onOpenIndex(undefined); requestAnimationFrame(() => textarea?.focus({ preventScroll: true })); } }}
             onChange={next => onChangeReference(openAgent.index, next)}
           />
         </div>

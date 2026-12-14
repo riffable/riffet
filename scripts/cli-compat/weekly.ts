@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readCompatSignals, type CompatSignalRow } from '../../apps/server/src/compat-signals.js';
+import { summarizeSurfaceDriftSamples, type SurfaceDriftGroup } from '../../apps/server/src/surface-drift.js';
 import { getBackendCompatSpec } from './backends/index.js';
 import { checkUpstreamVersions, formatUpstreamTable, UPSTREAM_CHANNELS, UPSTREAM_EXIT_AHEAD, upstreamExitCode, type UpstreamCheckResult } from './upstream.js';
 import type { BuiltinCliBackendId } from './manifest.js';
@@ -25,6 +26,7 @@ export interface WeeklyReport {
   upstream: UpstreamCheckResult[];
   runs: WeeklyRun[];
   signals: CompatSignalRow[];
+  drift: SurfaceDriftGroup[];
 }
 
 export interface WeeklyOptions {
@@ -73,7 +75,8 @@ export async function runWeekly(options: WeeklyOptions): Promise<{ report: Weekl
   }
 
   const signals = readCompatSignals(options.stateDir);
-  const report: WeeklyReport = { at: new Date().toISOString(), upstream, runs, signals };
+  const drift = summarizeSurfaceDriftSamples(options.stateDir);
+  const report: WeeklyReport = { at: new Date().toISOString(), upstream, runs, signals, drift };
   const file = join(dir, 'report.json');
   writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
 
@@ -83,11 +86,17 @@ export async function runWeekly(options: WeeklyOptions): Promise<{ report: Weekl
   console.log(`\n=== Compatibility signals on this machine (${options.stateDir}) ===`);
   if (!signals.length) console.log('none');
   for (const row of signals) console.log(`${row.day}  ${row.backendId}${row.cliVersion ? ` ${row.cliVersion}` : ''}  ${row.kind} ×${row.count}`);
+  console.log(`\n=== Surface drift groups on this machine (${options.stateDir}) ===`);
+  if (!drift.length) console.log('none');
+  for (const group of drift) {
+    const tag = [group.reason && `reason=${group.reason}`, group.stage && `stage=${group.stage}`].filter(Boolean).join(' ') || 'unknown';
+    console.log(`${group.latestAt.slice(0, 10)}  ${group.backendId}${group.cliVersion ? ` ${group.cliVersion}` : ''}  ${tag} ×${group.count}  [${group.sampleIds.slice(0, 3).join(', ')}]`);
+  }
   console.log(`\nWrote ${file}`);
   for (const run of runs) {
     if (run.outcome === 'pass') console.log(`${run.backendId} ${run.version} passed; record it from a checkout with: pnpm cli:compat record ${run.report}`);
   }
 
-  const attention = upstreamExitCode(upstream) === UPSTREAM_EXIT_AHEAD || runs.some(run => run.outcome !== 'pass') || signals.some(row => row.kind !== 'untested-version');
+  const attention = upstreamExitCode(upstream) === UPSTREAM_EXIT_AHEAD || runs.some(run => run.outcome !== 'pass') || signals.some(row => row.kind !== 'untested-version') || drift.length > 0;
   return { report, exitCode: runs.some(run => run.outcome === 'fail') ? 1 : attention ? UPSTREAM_EXIT_AHEAD : 0 };
 }

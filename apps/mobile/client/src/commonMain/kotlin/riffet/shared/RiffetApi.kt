@@ -10,6 +10,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.request
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -70,6 +71,8 @@ class RiffetApi(
     /** Explicit linked peer id (`docs/SERVER-LINKS.md`); null routes entry or auto-located objects. */
     val targetServerId: String? = null,
     internal val locator: ObjectServerLocator = ObjectServerLocator(),
+    /** Sent to [baseUrl] itself even when its origin has a saved route ([ServerRoutes]): what answers is at this address. */
+    internal val direct: Boolean = false,
 ) {
     /** Current app colours for the next terminal process; existing processes retain theirs. */
     @Volatile var terminalAppearance: TerminalAppearance? = null
@@ -86,6 +89,7 @@ class RiffetApi(
             parseContext = parseContext,
             targetServerId = normalized,
             locator = locator,
+            direct = direct,
         ).also { it.terminalAppearance = terminalAppearance }
     }
 
@@ -100,6 +104,9 @@ class RiffetApi(
     fun resolveUrl(path: String, query: List<Pair<String, String>> = emptyList()): String =
         baseUrl + resolvePath(path, query)
 
+    /** The capability set for a request that cannot carry a header (`?pluginCapabilities=`); null when none is named. */
+    val pluginCapabilitiesQuery: String? get() = config.pluginCapabilitiesValue
+
     private val negotiatedFeatures: String
         get() = (config.features + "session-references-v1").distinct().joinToString(",")
 
@@ -110,6 +117,7 @@ class RiffetApi(
         val token = readToken()
         return buildMap {
             put(FeaturesHeader, negotiatedFeatures)
+            config.pluginCapabilitiesValue?.let { put(PluginCapabilitiesHeader, it) }
             if (!token.isNullOrEmpty()) put(HttpHeaders.Authorization, "Bearer $token")
         }
     }
@@ -187,15 +195,26 @@ class RiffetApi(
         timeoutMillis: Long? = null,
         ifNoneMatch: String? = null,
         multipart: io.ktor.client.request.forms.MultiPartFormDataContent? = null,
+    ): HttpResponse = requestResolved(method, resolvePath(path, query), query, body, ifNoneMatch) {
+        if (multipart != null) setBody(multipart)
+        if (ifNoneMatch != null) header(HttpHeaders.IfNoneMatch, ifNoneMatch)
+        if (timeoutMillis != null) timeout { requestTimeoutMillis = timeoutMillis; socketTimeoutMillis = timeoutMillis }
+    }
+
+    /** Multi-request operations resolve their target once but read fresh credentials for every request. */
+    internal suspend fun requestResolved(
+        method: HttpMethod,
+        resolved: String,
+        query: List<Pair<String, String>> = emptyList(),
+        body: JsonElement? = null,
+        ifNoneMatch: String? = null,
+        prepare: HttpRequestBuilder.() -> Unit = {},
     ): HttpResponse {
         val token = readToken()
-        val resolved = resolvePath(path, query)
         val response = try {
             http.request(baseUrl + resolved) {
                 configure(method, token, query, body)
-                if (multipart != null) setBody(multipart)
-                if (ifNoneMatch != null) header(HttpHeaders.IfNoneMatch, ifNoneMatch)
-                if (timeoutMillis != null) timeout { requestTimeoutMillis = timeoutMillis; socketTimeoutMillis = timeoutMillis }
+                prepare()
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -281,8 +300,10 @@ class RiffetApi(
 
     private fun HttpRequestBuilder.configure(method: HttpMethod, token: String?, query: List<Pair<String, String>>, body: JsonElement?) {
         this.method = method
+        if (direct) attributes.put(DirectRoute, Unit)
         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
         header(FeaturesHeader, negotiatedFeatures)
+        pluginCapabilities(config)
         terminalAppearance?.let { colors ->
             if (Regex("^#[0-9a-fA-F]{6}$").matches(colors.foreground) && Regex("^#[0-9a-fA-F]{6}$").matches(colors.background)) {
                 header("X-Riffet-Terminal-Appearance", "${colors.foreground};${colors.background}")
@@ -305,7 +326,7 @@ class RiffetApi(
         val error = text?.let { withContext(parseContext) { runCatching { RiffetJson.instance.decodeFromString<ApiError>(it) }.getOrNull() } }
         val code = error?.error?.code
         val message = error?.error?.message ?: text ?: response.status.description
-        if (response.status == HttpStatusCode.Unauthorized) throw RiffetUnauthenticatedException(code, message)
+        if (response.status == HttpStatusCode.Unauthorized) throw RiffetUnauthenticatedException(code, message, response.request.url.encodedPath)
         throw RiffetHttpException(response.status.value, code, message, error?.error?.details, error?.error?.params.orEmpty().mapValues { it.value.content })
     }
 

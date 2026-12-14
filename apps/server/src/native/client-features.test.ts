@@ -12,6 +12,7 @@ import { registerOrchestrationRoutes } from '../routes/orchestration.js';
 import { registerSessionRoutes } from '../routes/sessions.js';
 import { registerSettingsRoutes } from '../routes/settings.js';
 import { registerWorkspaceRoutes } from '../routes/workspace.js';
+import { createDiagramAssets } from '../diagram-assets.js';
 import { SettingsService } from '../settings/index.js';
 import { Store } from '../store.js';
 import { effectiveSettingsForClient, registerProjectVisibilityHook, registerSessionVisibilityHook } from './client-features.js';
@@ -94,6 +95,7 @@ async function boot(savedSettings?: Record<string, unknown>) {
     git: {},
     workspace: new WorkspaceService({stateDir}),
     plugins: {},
+    diagrams: createDiagramAssets(),
     themes: {},
     owner: { get: () => ({ revision: 0 }) },
     monitor: { snapshot: async () => ({ processes: [{ pid: 2, kind: 'agent', sessionId: 'plugin-session', sessionTitle: 'Plugin conversation', backendId: 'acme.agent' }, { pid: 3, kind: 'agent', backendId: 'codex' }] }) },

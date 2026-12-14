@@ -1,10 +1,12 @@
 import type { AppSettings, AuxiliaryModelOption, AuxiliaryModelPurpose, AuxiliaryModelRef, AuxiliaryModelTransport, ModelInfo, ModelUseDeclaration, NativeBackendId } from '../../../../packages/contracts/src/index.js';
 import { driverGatewayOf, type NativeBackendProfileConfig } from '../backends/types.js';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { launchSource, modelSourceOf, prepareSource, sourceCatalog, sourceEndpoint, localCatalogDeclaration } from '../backends/shared/model-source.js';
+import type { PluginGenerationRequest, PluginGenerationResult, PluginModelTarget } from '@riffet/plugin-api';
+import { configuredCatalogDeclaration, launchSource, modelSourceOf, prepareSource, sourceCatalog, sourceEndpoint } from '../backends/shared/model-source.js';
 import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
-import { AUXILIARY_MODEL_BACKENDS, complete, gatewayEfforts, GatewayHttpError, gatewayModelId, gatewayProtocol, streamComplete, type CompletionMetrics, type GatewayEndpoint, type GatewayProtocol } from './gateway.js';
+import { AUXILIARY_MODEL_BACKENDS, complete, gatewayEfforts, GatewayHttpError, gatewayModelId, gatewayProtocol, isNativeModelAlias, streamChat, streamComplete, type ChatStreamResult, type CompletionMetrics, type GatewayEndpoint, type GatewayProtocol } from './gateway.js';
 import type { AuxiliaryCallRecorder } from './telemetry.js';
 
 /** The gateway protocol a model source names for each wire format a side chat can speak. */
@@ -161,19 +163,20 @@ export async function profileChatModels(ref: AuxiliaryModelRef, profile: NativeB
 interface AuxiliaryCatalogOptions {
   listModels?: (request: GatewayModelsRequest) => Promise<ModelInfo[]>;
   signal?: AbortSignal;
+  httpOnly?: boolean;
 }
 
 async function readAuxiliaryCatalog(profile: NativeBackendProfileConfig, backendId: NativeBackendId, options: AuxiliaryCatalogOptions) {
   const source = modelSourceOf(profile.config);
   const protocol = gatewayProtocol(backendId);
   const timeoutMs = 5_000;
-  if (source && protocol && localCatalogDeclaration(source, profile.config)) {
+  if (source && protocol && configuredCatalogDeclaration(source, profile.config.apiEndpoint)) {
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
     return await sourceCatalog(source, [SOURCE_PROTOCOL[protocol]], profile, signal);
   }
   const endpoint = await profileModelEndpoint({ backendId, profileId: profile.id, model: '' }, profile, options.signal, { bypassAuthCache: true });
-  if (source && localCatalogDeclaration(source, { apiEndpoint: endpoint.baseUrl })) {
+  if (source && configuredCatalogDeclaration(source, endpoint.baseUrl)?.loopback) {
     // A resolved/default address is not the user's authorization to contact a local service.
     throw new Error('Local model catalog address rejected. Enter the gateway address in the profile.');
   }
@@ -198,6 +201,7 @@ export async function listAuxiliaryModels(gatewayProfiles: GatewayProfiles, opti
     return profiles.map(async (profile): Promise<AuxiliaryModelOption[]> => {
       const enabled = Array.isArray(profile.config.enabledModels) ? profile.config.enabledModels.filter((id): id is string => typeof id === 'string') : undefined;
       const driverGateway = driverGatewayOf(profile);
+      if (options.httpOnly && driverGateway?.auxiliaryComplete && typeof profile.config.apiEndpoint !== 'string' && !modelSourceOf(profile.config)) return [];
       const isCliProcess = !enabled && Boolean(driverGateway?.auxiliaryModels && typeof profile.config.apiEndpoint !== 'string' && !modelSourceOf(profile.config));
       const transport: AuxiliaryModelTransport = isCliProcess ? 'cli-process' : 'http';
       let ids = enabled;
@@ -221,8 +225,7 @@ export async function listAuxiliaryModels(gatewayProfiles: GatewayProfiles, opti
         }
         if (!ids.length && typeof profile.config.defaultModel === 'string' && profile.config.defaultModel.trim()) {
           const fallback = profile.config.defaultModel.trim();
-          const claudeAlias = backendId === 'claude' && /^(?:default|opus|sonnet|haiku|fable|opusplan|best)$/i.test(fallback);
-          if (!claudeAlias) ids = [fallback];
+          if (!isNativeModelAlias(backendId, fallback)) ids = [fallback];
         }
       }
       return [...new Set(ids.map(id => gatewayModelId(backendId, id)))]
@@ -272,11 +275,102 @@ function resolvePluginCompletion(
     ref = choices.chat();
     if (!ref) throw error('PLUGIN_MODEL_NOT_CHOSEN', 'Choose a default model in Settings › Quick chat', 409);
   }
+  return { ref, ...pluginLimits(request, error) };
+}
+
+function pluginLimits(request: PluginCompletion, error: (code: string, message: string, status: number) => Error) {
   if (typeof request?.system !== 'string' || typeof request.content !== 'string' || !request.content.trim()) throw error('INVALID_INPUT', 'system and content must be text', 400);
   const maxOutputTokens = Math.trunc(request.maxOutputTokens);
   if (!(maxOutputTokens > 0 && maxOutputTokens <= PLUGIN_MAX_OUTPUT_TOKENS)) throw error('INVALID_INPUT', `maxOutputTokens must be 1 to ${PLUGIN_MAX_OUTPUT_TOKENS}`, 400);
   const timeoutMs = Math.min(Math.max(1_000, Math.trunc(request.timeoutMs ?? PLUGIN_TIMEOUT_MS.default)), PLUGIN_TIMEOUT_MS.max);
-  return { ref, maxOutputTokens, timeoutMs };
+  if (!Number.isFinite(timeoutMs)) throw error('INVALID_INPUT', 'timeoutMs must be finite', 400);
+  return { maxOutputTokens, timeoutMs };
+}
+
+// Bind a picker selection to a profile and a model without exposing an endpoint or profile config.
+const targetKey = (...values: unknown[]) => createHash('sha256').update(JSON.stringify(values)).digest('base64url');
+const profileKey = (id: NativeBackendId, profile: NativeBackendProfileConfig) =>
+  targetKey(id, profile.id, profile.config.apiEndpoint, modelSourceOf(profile.config), profile.config.gatewayModelAliases);
+
+type PluginModelError = (code: string, message: string, status: number) => Error;
+
+/** No tools, conversation, memory or CLI fallback. Each request checks the selected profile's current catalog. */
+export function pluginModelTargets(profiles: GatewayProfiles, record: AuxiliaryCallRecorder, error: PluginModelError) {
+  async function catalog(targetId?: string, signal?: AbortSignal) {
+    const selected = new Map<NativeBackendId, NativeBackendProfileConfig[]>();
+    for (const backendId of AUXILIARY_MODEL_BACKENDS) {
+      try {
+        selected.set(backendId, profiles(backendId).filter(profile => !targetId || targetId.startsWith(profileKey(backendId, profile) + '.')));
+      } catch { /* An unavailable backend has no targets. */ }
+    }
+    const current: GatewayProfiles = id => selected.get(id) ?? [];
+    const rows = await listAuxiliaryModels(current, { httpOnly: true, signal });
+    return rows.map(ref => {
+      const { backendId, model, profileName } = ref;
+      const profile = current(backendId).find(item => item.id === ref.profileId)!;
+      const protocol = gatewayProtocol(backendId)!;
+      const providerId = profileKey(backendId, profile);
+      const id = providerId + '.' + targetKey(model);
+      return { id, ref, profile, protocol, providerId, label: `${model} · ${backendId} / ${profileName}` };
+    });
+  }
+  return {
+    async listTargets(): Promise<PluginModelTarget[]> {
+      return (await catalog()).map(({ id, ref, label, protocol, providerId }) => ({
+        id, label, providerId, providerName: ref.profileName, backendId: ref.backendId, model: ref.model, efforts: [...gatewayEfforts(protocol)],
+      }));
+    },
+    async generate(request: PluginGenerationRequest): Promise<PluginGenerationResult> {
+      const { maxOutputTokens, timeoutMs } = pluginLimits(request, error);
+      if (typeof request.targetId !== 'string' || !request.targetId) throw error('INVALID_INPUT', 'A model target is required', 400);
+      const deadline = AbortSignal.timeout(timeoutMs);
+      const signal = request.signal ? AbortSignal.any([deadline, request.signal]) : deadline;
+      signal.throwIfAborted();
+      const target = (await catalog(request.targetId, signal)).find(item => item.id === request.targetId);
+      signal.throwIfAborted();
+      if (!target) throw error('PLUGIN_MODEL_UNAVAILABLE', 'The chosen model is no longer available', 409);
+      const { ref, profile, protocol } = target;
+      const effort = gatewayEfforts(protocol).find(value => value === request.effort);
+      if (request.effort !== undefined && !effort) throw error('INVALID_INPUT', 'Unsupported model effort', 400);
+      const started = Date.now();
+      let sent = started;
+      let result: ChatStreamResult | undefined;
+      let ttftMs: number | null = null;
+      try {
+        const endpoint = await profileModelEndpoint(ref, profile, signal);
+        signal.throwIfAborted();
+        if (endpoint.executeComplete || endpoint.executeStreamChat) throw new Error('Expected HTTP transport');
+        sent = Date.now();
+        result = await streamChat({
+          ...endpoint, system: request.system, messages: [{ role: 'user', content: request.content }],
+          maxOutputTokens, idleTimeoutMs: timeoutMs, signal, effort, adaptiveThinking: true,
+          onDelta(kind) { if (kind === 'text') ttftMs ??= Date.now() - sent; },
+        });
+        const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = result;
+        const usage = {
+          ...(inputTokens !== undefined ? { input: protocol === 'anthropic' ? inputTokens : Math.max(0, inputTokens - (cacheReadTokens ?? 0)) } : {}),
+          ...(outputTokens !== undefined ? { output: outputTokens } : {}),
+          ...(cacheReadTokens !== undefined ? { cacheRead: cacheReadTokens } : {}),
+          ...(cacheWriteTokens !== undefined ? { cacheWrite: cacheWriteTokens } : {}),
+        };
+        return { text: result.text, ...(result.model ? { model: result.model } : {}),
+          ...(Object.keys(usage).length ? { usage } : {}), ...(result.cutOff ? { cutOff: true } : {}) };
+      } catch (failure) {
+        request.signal?.throwIfAborted();
+        if (deadline.aborted) throw error('PLUGIN_MODEL_TIMEOUT', 'The model timed out', 504);
+        // The remote error body and credential helper output must not cross the plugin boundary.
+        throw error('PLUGIN_MODEL_UNAVAILABLE', failure instanceof GatewayHttpError ? `Model returned HTTP ${failure.status}` : 'Model request failed', 502);
+      } finally {
+        record({
+          kind: 'plugin', preset: 'stream', source: 'live', transport: 'http', protocol,
+          backendId: ref.backendId, profileId: ref.profileId, model: ref.model,
+          ok: Boolean(result && !result.cutOff), authMs: sent - started, ttftMs, durationMs: Date.now() - sent,
+          inputTokens: result?.inputTokens, outputTokens: result?.outputTokens, reasoningTokens: result?.reasoningTokens,
+          reasoningChars: result?.reasoning.length ?? 0, thinkingDetected: Boolean(result?.reasoning || result?.reasoningTokens), streaming: true,
+        });
+      }
+    },
+  };
 }
 
 function mapPluginModelError(error: unknown, signal: AbortSignal | undefined, buildError: (code: string, message: string, status: number, details?: unknown) => Error): never {

@@ -16,11 +16,11 @@ import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeBackendDefaults
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendOption
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.pickers.ApprovalPickerSheet
 import riffet.ui.pickers.ModePickerSheet
 import riffet.ui.pickers.optionLabelOf
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 
 internal fun defaultModePatch(settings: AppSettings, backendId: NativeBackendId, mode: String): AppSettingsUpdate {
     val defaults = settings.nativeBackendDefaults.orEmpty()
@@ -48,7 +48,7 @@ internal fun DefaultApprovalRow(controller: SettingsController, backendId: Nativ
     var choosingApproval by remember(backendId) { mutableStateOf(false) }
     val loadFailed = stringResource(Res.string.settings_approval_load_failed)
     val cliDefault = stringResource(Res.string.settings_approval_cli_default)
-    val modeDescription = stringResource(Res.string.settings_approval_mode_desc, backendLabel(backendId))
+    val modeDescription = stringResource(Res.string.settings_approval_mode_desc)
     val savingReason = stringResource(Res.string.settings_approval_saving)
     val savedModeMessage = stringResource(Res.string.settings_work_mode_saved)
     val savedMessage = stringResource(Res.string.settings_approval_saved)
@@ -73,6 +73,7 @@ internal fun DefaultApprovalRow(controller: SettingsController, backendId: Nativ
         riffet.ui.design.GroupRow(
             title = modeTitle,
             value = modeLabel,
+            chevron = true, chevronIcon = riffet.ui.icons.RiffetIcons.ChevronsUpDown, 
             enabled = !state.saving && !loading,
             onClick = { choosingMode = true },
             modifier = androidx.compose.ui.Modifier.settingsSearchAnchor(modeTitle),
@@ -117,6 +118,7 @@ internal fun DefaultApprovalRow(controller: SettingsController, backendId: Nativ
             else -> label
         },
         trailing = if (loading) ({ Spinner() }) else null,
+        chevron = !loading && error == null && permissions.isNotEmpty(), chevronIcon = riffet.ui.icons.RiffetIcons.ChevronsUpDown,
         enabled = !state.saving && !loading && (error != null || permissions.isNotEmpty()),
         onClick = { if (error != null) retry++ else choosingApproval = true },
         modifier = androidx.compose.ui.Modifier.settingsSearchAnchor(title),

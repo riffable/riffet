@@ -1,0 +1,26 @@
+ ▐▛███▛█   Claude Code v2.1.346
+▝▜██████▀  claude-mock-4 · API Usage Billing
+ ▝▝   ▝▝   /…/tmp/project
+
+⚠ Model "claude-mock-4" isn't recognized · context assumed to be 1m tokens · update Claude Code, or
+  see https://code.claude.com/docs/en/model-config
+
+❯ [TCK:bg-shell-stop]
+
+● Bash(sleep 60)
+  ⎿  Running in the background (↓ to manage)
+
+● TCK_BG_STOP_DONE: Bash(ok):Command running in background with ID: be5al90r6. Output is being
+  written to: /…/tmp/project/tasks/be5al90r6.output.
+
+✻ Sautéed for 0s · done 12:33 AM · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Background
+  1 shell
+
+  ❯ ● sleep 60   running
+
+      Earlier in this session (0)
+
+  ↑/↓ to navigate · x to stop · enter to view · esc to close

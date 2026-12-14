@@ -30,14 +30,18 @@ const NO_STATUS: CodeIndexStatus = { state: 'idle', files: 0, done: 0, symbols: 
 
 /** What code navigation asks of the index; WorkspaceService hands one to each CodeNav. */
 export interface SymbolLookup {
+  /** Optional language-family predicate for multi-language native symbol indexes (defaults to JVM-only). */
+  supportsFamily?(family: string): boolean;
+  /** True when `wordFiles` is backed by a universal all-language trigram index with built-in freshness. */
+  readonly allLanguageWordFiles?: boolean;
   /** Declarations named `name` in a ready index; `undefined` when the project's index is not ready. */
-  declarations(root: string, name: string): Declaration[] | undefined;
+  declarations(root: string, name: string): Declaration[] | undefined | Promise<Declaration[] | undefined>;
   /**
    * The source files under `within` ('' for the project) that can contain the identifier `word`: a superset
    * of the files that do. `undefined` when the index is not ready or complete, the word is not indexed, or
    * there are too many files to be worth narrowing.
    */
-  wordFiles(root: string, word: string, within: string): string[] | undefined;
+  wordFiles(root: string, word: string, within: string): string[] | undefined | Promise<string[] | undefined>;
   /**
    * Indexed-kind files (source and resource) whose content may differ from the index: changed since the last
    * check relative to git, dirty at that check, or untracked. Answers made from the index add these files to
@@ -46,7 +50,7 @@ export interface SymbolLookup {
    */
   changedSince(root: string): Promise<string[] | undefined>;
   /** Where Android resource `type` / `name` (as `R` spells it) is defined; `undefined` when the index is not ready or complete. */
-  resources(root: string, type: string, name: string): Array<{ path: string; line: number }> | undefined;
+  resources(root: string, type: string, name: string): Array<{ path: string; line: number }> | undefined | Promise<Array<{ path: string; line: number }> | undefined>;
 }
 
 interface Entry {

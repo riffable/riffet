@@ -4,6 +4,7 @@ import { AGENT_CALL_BUDGET, type FileEntry, type Session } from '@contracts';
 import { api, isAgentReference, isSessionReference, sameContextReference, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { agentMentionCandidates, inlineMentionRanges, mentionText, type AgentMentionSource } from './agentMentions';
+import { agentTier, fileTier, MENTION_TIER, nameTier, orderMentionGroups, type MentionRow } from './mentionMenu';
 import type { SlashCommand } from './model';
 import { useLingering, WAIT_GRACE_MS } from './sessionLayout';
 import { detectSlashTrigger, passthroughSlashFirst, slashCandidates, slashMenuGroups, slashTokenRanges } from './slashMenu';
@@ -53,6 +54,7 @@ export function useComposerTrigger({
   referenceProjects,
   recipientSessionId,
   referencesRef,
+  allowUnknownCommand,
   onSlashMenuOpen,
   updateText,
   updateReferences,
@@ -73,6 +75,7 @@ export function useComposerTrigger({
   referenceProjects?: ProjectRecord[];
   recipientSessionId?: string;
   referencesRef: MutableRefObject<PromptContextReference[]>;
+  allowUnknownCommand?: (name: string) => boolean;
   onSlashMenuOpen?: () => void;
   updateText: (next: string) => void;
   updateReferences: (next: PromptContextReference[]) => void;
@@ -110,13 +113,9 @@ export function useComposerTrigger({
   const invokedSlashRanges = useMemo(() => slashTokenRanges(text, commandsByName, inlineSkills === true), [text, commandsByName, inlineSkills]);
 
   const slashQuery = trigger?.type === 'slash' ? trigger.query.trim() : '';
-  /**
-   * The menu lists the commands the caller advertises. Commands it does not list
-   * (the CLI's TUI-only ones, e.g. /summarize) are still sendable as ordinary prompt text,
-   * so offer that explicitly instead of silently showing an empty menu. Only for the leading
-   * token: mid-message a slash is just as likely a path.
-   */
-  const unknownSlashCommand = trigger?.type === 'slash' && trigger.leading === true && Boolean(slashQuery) && !slashItems.some((command) => command.name === slashQuery);
+  // Only providers accepting unlisted commands can offer a raw submit row.
+  const unknownSlashCommand = trigger?.type === 'slash' && trigger.leading === true && Boolean(slashQuery)
+    && !commandsByName.has(slashQuery) && (allowUnknownCommand?.(slashQuery) ?? true);
   const unknownSlashFirst = unknownSlashCommand && passthroughSlashFirst(slashItems, slashQuery);
   const slashMenuOpen = trigger?.type === 'slash';
   useEffect(() => { if (slashMenuOpen) onSlashMenuOpen?.(); }, [slashMenuOpen, onSlashMenuOpen]);
@@ -156,7 +155,7 @@ export function useComposerTrigger({
     () => (referenceSessions ?? []).filter(item => item.id !== recipientSessionId && (!item.agentMemberId || !activeMemberIds.has(item.agentMemberId) || Boolean(browsing))),
     [referenceSessions, recipientSessionId, activeMemberIds, browsing],
   );
-  const sessionFiles = useMemo(() => {
+  const sessionRows = useMemo((): MentionRow[] => {
     if (!sessionMentions || mentionQuery === undefined) return [];
     const query = mentionQuery.toLocaleLowerCase();
     const projects = new Map(referenceProjects?.map(item => [item.id, item.name]));
@@ -165,11 +164,10 @@ export function useComposerTrigger({
     const scope = browsing ?? (here ? projectId : undefined);
     return referenceCandidates.filter(item => scope === undefined || item.projectId === scope).map(item => {
       const project = projects.get(item.projectId) ?? '';
-      const title = item.title.toLocaleLowerCase();
       const other = `${browsing ? '' : project} ${backendLabel(sessionBackend(item))}`.toLocaleLowerCase();
-      const score = !query ? 0 : title === query ? 4 : title.startsWith(query) ? 3 : title.includes(query) ? 2 : other.includes(query) ? 1 : -1;
-      return { session: item, project, score };
-    }).filter(item => item.score >= 0 && (query || !item.session.archivedAt)).sort((a, b) => b.score - a.score
+      const tier = !query ? MENTION_TIER.none : nameTier(item.title, query) || (other.includes(query) ? MENTION_TIER.secondary : -1);
+      return { kind: 'session' as const, session: item, project, tier };
+    }).filter(item => item.tier >= 0 && (query || !item.session.archivedAt)).sort((a, b) => b.tier - a.tier
       || Number(Boolean(a.session.archivedAt)) - Number(Boolean(b.session.archivedAt))
       || Number(b.session.projectId === projectId) - Number(a.session.projectId === projectId)
       || (b.session.lastActivityAt ?? b.session.updatedAt).localeCompare(a.session.lastActivityAt ?? a.session.updatedAt)).slice(0, browsing ? undefined : 10);
@@ -179,17 +177,16 @@ export function useComposerTrigger({
     () => agentMentions ? agentMentionCandidates(agentMentions.backends, agentMentions.members, agentMentions.currentMemberId) : [],
     [agentMentions],
   );
-  const agentRows = useMemo(() => {
+  const agentRows = useMemo((): MentionRow[] => {
     if (!agentCandidates.length || mentionQuery === undefined || browsing) return [];
     const query = mentionQuery.toLocaleLowerCase();
-    return agentCandidates.filter(item => !query
-      || item.label.toLocaleLowerCase().includes(query)
-      || item.backendId.toLocaleLowerCase().includes(query)
-      || (item.member?.description?.toLocaleLowerCase().includes(query) ?? false));
+    return agentCandidates
+      .map((item): MentionRow => ({ kind: item.member ? 'member' : 'agent', agent: item, tier: query ? agentTier(item, query) : MENTION_TIER.none }))
+      .filter(item => !query || item.tier > MENTION_TIER.none);
   }, [agentCandidates, mentionQuery, browsing]);
 
   /** Projects with a live session, this one first (its full list is one step in), then most recently active; a query narrows them by name. */
-  const projectRows = useMemo(() => {
+  const projectRows = useMemo((): MentionRow[] => {
     if (!sessionMentions || mentionQuery === undefined || browsing) return [];
     const query = mentionQuery.toLocaleLowerCase();
     const latest = new Map<string, string>();
@@ -198,12 +195,23 @@ export function useComposerTrigger({
       const at = item.lastActivityAt ?? item.updatedAt;
       if ((latest.get(item.projectId) ?? '') < at) latest.set(item.projectId, at);
     }
-    return (referenceProjects ?? []).filter(item => !item.system && latest.has(item.id) && (!query || item.name.toLocaleLowerCase().includes(query)))
-      .sort((a, b) => Number(b.id === projectId) - Number(a.id === projectId) || latest.get(b.id)!.localeCompare(latest.get(a.id)!)).slice(0, query ? 5 : 50);
+    return (referenceProjects ?? []).filter(item => !item.system && latest.has(item.id))
+      .map(item => ({ kind: 'project' as const, project: item, tier: query ? nameTier(item.name, query) : MENTION_TIER.none }))
+      .filter(item => !query || item.tier > MENTION_TIER.none)
+      .sort((a, b) => b.tier - a.tier || Number(b.project.id === projectId) - Number(a.project.id === projectId) || latest.get(b.project.id)!.localeCompare(latest.get(a.project.id)!)).slice(0, query ? 5 : 50);
   }, [sessionMentions, mentionQuery, browsing, referenceCandidates, referenceProjects, projectId]);
 
-  const menuLength = trigger?.type === 'slash' ? slashItems.length + (unknownSlashCommand ? 1 : 0) : files.length + agentRows.length + sessionFiles.length + projectRows.length;
-  const highlightScope = `${trigger?.type}|${trigger?.query}|${unknownSlashFirst}|${browsing}|${files.length}|${agentRows.length}|${sessionFiles.length}|${projectRows.length}`;
+  const fileRows = useMemo((): MentionRow[] => {
+    const query = mentionQuery?.toLocaleLowerCase();
+    return query ? files.map(file => ({ kind: 'file' as const, file, tier: fileTier(file, query) })) : [];
+  }, [files, mentionQuery]);
+
+  /** Groups by their best match; on a tie members and Agents, then sessions and projects, then files (mentionMenu.ts). */
+  const mentionGroups = useMemo(() => orderMentionGroups([...fileRows, ...agentRows, ...sessionRows, ...projectRows]), [fileRows, agentRows, sessionRows, projectRows]);
+  const mentionRows = useMemo(() => mentionGroups.flatMap(group => group.rows), [mentionGroups]);
+
+  const menuLength = trigger?.type === 'slash' ? slashItems.length + (unknownSlashCommand ? 1 : 0) : mentionRows.length;
+  const highlightScope = `${trigger?.type}|${trigger?.query}|${unknownSlashFirst}|${browsing}|${mentionGroups.map(group => `${group.kind}${group.rows.length}`).join()}`;
   const [highlightedScope, setHighlightedScope] = useState(highlightScope);
   if (highlightedScope !== highlightScope) { setHighlightedScope(highlightScope); setHighlight(0); }
 
@@ -254,13 +262,12 @@ export function useComposerTrigger({
       // Index past the advertised list is the "send verbatim" row.
       else if (unknownSlashCommand) { setTrigger(null); onSubmitUnknownSlash(); }
     } else {
-      const file = files[index];
-      const agent = agentRows[index - files.length];
-      const selected = sessionFiles[index - files.length - agentRows.length]?.session;
-      const project = projectRows[index - files.length - agentRows.length - sessionFiles.length];
-      if (project) { browseInto(project.id); return; }
+      const row = mentionRows[index];
+      if (!row) return;
+      if (row.kind === 'project') { browseInto(row.project.id); return; }
       const suffix = /^\s/.test(textRef.current.slice(caret)) ? '' : ' ';
-      if (agent) {
+      if (row.kind === 'member' || row.kind === 'agent') {
+        const { agent } = row;
         const reference = {
           kind: 'agent' as const,
           backendId: agent.backendId,
@@ -274,20 +281,21 @@ export function useComposerTrigger({
         // The mention is written where the `@` was, so the sentence reads as the request it is.
         replaceRange(trigger.start, caret, `${mentionText(agent.label)}${suffix}`);
         return;
-      } else if (file) {
+      } else if (row.kind === 'file') {
+        const { file } = row;
         const reference = { path: file.path, inline: true as const };
         if (!referencesRef.current.some(item => sameContextReference(item, reference))) updateReferences([...referencesRef.current, reference]);
         replaceRange(trigger.start, caret, `${mentionText(file.path)}${suffix}`);
         return;
-      } else if (selected) {
+      } else {
+        const selected = row.session;
         const reference = { kind: 'session' as const, sessionId: selected.id, title: selected.title, backendId: sessionBackend(selected), inline: true as const };
         if (!referencesRef.current.some(item => sameContextReference(item, reference))) {
           if (referencesRef.current.filter(isSessionReference).length >= 5) { onError(t`最多引用 5 个会话`); return; }
           updateReferences([...referencesRef.current, reference]);
         }
         replaceRange(trigger.start, caret, `${mentionText(selected.title || selected.id)}${suffix}`);
-        return;
-      } else return;
+      }
     }
   };
 
@@ -318,11 +326,9 @@ export function useComposerTrigger({
     browsingName,
     searching,
     showSearching,
-    files,
     agentCandidates,
-    agentRows,
-    sessionFiles,
-    projectRows,
+    mentionGroups,
+    mentionRows,
     slashGroups,
     slashItems,
     invokedSlashRanges,

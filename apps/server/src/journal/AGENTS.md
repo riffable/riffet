@@ -15,7 +15,7 @@ co-change:
   - when: ingest.ts#TranscriptSource
     with:
       - packages/plugin-api/src/agent.ts#AgentTranscriptSource
-      - apps/server/src/backends/plugin-backend.ts#PluginLaneSource
+      - apps/server/src/backends/plugin-transcript.ts#PluginLaneSource
     reason: 核心与插件共用转写源接口（含 settleTurnEnd / transaction / ended），增改字段须同步三处
 ---
 
@@ -40,7 +40,7 @@ co-change:
 - 大会话首次导入先写 `#tail` scratch 日志再 `promote`，generation 只换一次；读者通过 `ingest.ts#servingKey` 取当前服务的日志，不要自己拼 key（`journal.ts#laneKey`）。
 - 只有原生会话身份变化才 `rebuild`（`journal.ts#Journal`）。轻率重建会让所有客户端收到 reset。
 - 草稿（`draft`）、tombstone、`meta.*` 对客户端不可见（`journal.ts#isHiddenKind`）；同一个流式回答只能有一个草稿写入方，双写会让末行轮流闪现片段。
-- 内联 payload 上限是 `journal.ts#JOURNAL_PAYLOAD_LIMIT`（2 KiB），超出落 blob；投影缓存可落后不可超前，`projection.ts#projectionCheck` 失败就从日志重建。
+- 默认内联 payload 上限是 `journal.ts#JOURNAL_PAYLOAD_LIMIT`（2 KiB；`user_message_chunk` / `agent_message_chunk` 按 `schema.ts#MESSAGE_INLINE_BYTES` 为 3 KiB），超出落 blob；投影缓存可落后不可超前，`projection.ts#projectionCheck` 失败就从日志重建。
 - 系统活动（`ingest.ts#JournalLaneWriter`）只在更新已有活动、关联已有 `tool_call` 或当前存在未结束回合时写入 `turn_id`；回合结束后首次出现的独立活动（如手动 `/compact` 的 `PreCompact`）不继承已结束的上一回合 `turn_id`，避免误解冻旧回合或在时间线折叠时被折算到旧回合起点。
 
 ## 外部行为

@@ -332,7 +332,7 @@ describe('workbench visits', () => {
     expect(nav.getVisit().id).toBe(result);
 
     await nav.navigate(() => nav.openTaskDetail('task-42'), { history: 'push' });
-    nav.updateVisit({ taskBoard: { query: 'internal search', projectId: '', filters: [], view: 'board', scrollTop: 30, doneExpanded: false } });
+    nav.updateVisit({ taskBoard: { query: 'internal search', projectId: '', filters: [], view: 'board', scrollTop: 30, expanded: [] } });
     await nav.navigate(() => nav.openSettings('channels'), { keepUnderlying: true, history: 'push' });
     detach();
     const reloaded = createNavStore();

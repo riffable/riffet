@@ -55,7 +55,7 @@ export function NorthStar({ window, timeZone }: { window: { from: string; to: st
   const perDay = average(interruptions);
   const waitPerDay = average((day) => day.waitMs);
   return (
-    <div className="grid min-h-[76px] grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-subtle px-5 py-4">
+    <div className="grid min-h-[76px] grid-cols-2 gap-x-6 gap-y-3 rounded-card bg-subtle px-5 py-4">
       <article className="flex min-w-0 flex-col gap-1.5">
         <Tip label={t`审批与确认 ${total((day) => day.decisions)} · 提问 ${total((day) => day.questions)} · 待验收 ${total((day) => day.reviews)}`}>
           <h2 className="w-fit text-xs leading-4 text-fg-3"><Trans>日均待处理</Trans></h2>

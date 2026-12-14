@@ -8,7 +8,7 @@ import { CODE_THEME_AUTO, isPluginAgentId, parseCodeThemeSelection, type NativeB
 // viewer's language once `startLocale` has loaded it below.
 import { localeOptions, setLocale, startLocale, useLocale, type AppLocale } from '@/lib/i18n';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { BrandMark, GitHubMark } from '@/components/BrandMark';
 import { IconBot, IconExternalLink, IconInfoOutline, IconPrinter, IconSwatchBook } from '@/components/icons';
 import { ThemeSwatch } from '@/components/theme-swatch';
@@ -28,7 +28,7 @@ import { projectEvents } from '@/app/session/projectEvents';
 import { AssistantMessage, UserMessage } from '@/app/session/Timeline';
 import { shareModelKey, shareModelLabel, TranscriptResourcesContext, type TranscriptResources } from '@/app/session/transcriptResources';
 import { TranscriptView } from '@/app/session/TranscriptView';
-import { agentMarkStyle, backendLabel } from '@/lib/backends';
+import { backendLabel } from '@/lib/backends';
 import { BUILTIN_CODE_THEMES } from '@/lib/code-themes.generated';
 import { setDisplaySettings, useDisplaySettings, type TextSize } from '@/lib/display-settings';
 import { installFocusRingPolicy } from '@/lib/focus-ring';
@@ -69,7 +69,7 @@ class ShareErrorBoundary extends ErrorBoundary {
 
 function AgentGlyph({ backend }: { backend: NativeBackendId }) {
   if (isPluginAgentId(backend)) return <IconBot aria-hidden className="size-3.5 shrink-0 text-fg-3" />;
-  return <AgentMark backend={backend} size={14} className="shrink-0" style={agentMarkStyle(backend)} />;
+  return <AgentLogo backend={backend} size={14} className="shrink-0" />;
 }
 
 /** Reader appearance & reading controls, reusing the app's Popover, Select and Segmented primitives. */

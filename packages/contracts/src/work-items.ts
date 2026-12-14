@@ -10,7 +10,8 @@ import type { NativeBackendId } from './agent-ids.js';
  */
 
 /** `done` is only ever set by the owner; an agent can at most ask for review. */
-export const WORK_ITEM_STATUSES = ['todo', 'doing', 'watching', 'review', 'done', 'cancelled'] as const;
+/** The main line first (todo → doing → review → done), then the two side states: on hold and cancelled. */
+export const WORK_ITEM_STATUSES = ['todo', 'doing', 'review', 'done', 'watching', 'cancelled'] as const;
 export type WorkItemStatus = typeof WORK_ITEM_STATUSES[number];
 
 /** Optional observation settings while a task sits in `watching` (docs/TASK-BOARD.md §4.1). */
@@ -27,7 +28,14 @@ export interface WorkItemWatch {
  * Who works on it: an agent, or the owner themself. An agent's `profileId` and `model` (with the composer's
  * parameters, `model[effort=high]`) are what its conversations start on; unset, the agent's own defaults.
  */
-export type WorkItemAssignee = { kind: 'agent'; backendId: NativeBackendId; profileId?: string; model?: string } | { kind: 'owner' };
+/**
+ * Who works the task. A member (docs/TEAM.md §4.3) works it as itself, with its duties, memory and tools; one that
+ * orchestrates leads it and may plan sub-tasks for Agents under it.
+ */
+export type WorkItemAssignee =
+  | { kind: 'agent'; backendId: NativeBackendId; profileId?: string; model?: string }
+  | { kind: 'member'; memberId: string }
+  | { kind: 'owner' };
 
 export interface WorkItem {
   id: string;
@@ -69,6 +77,11 @@ export interface WorkItem {
   source: 'board' | 'composer' | 'session' | 'assistant';
   /** The conversation that created this task via `task_create`, scoping the composer's plan dock to that conversation. */
   sourceSessionId?: string;
+  /**
+   * The member that follows this task up (跟进, docs/TASK-BOARD.md §5.2): the member that planned it, or one the owner
+   * picked. Unset, the board's `WorkItemSettings.supervisor`, if any.
+   */
+  supervisorMemberId?: string;
   /** Questions its conversations asked (`task_ask`) that nobody has answered yet, oldest first. */
   questions?: WorkItemQuestion[];
   /** The latest submission (`task_submit`); kept after review so the panel can show what was delivered. */
@@ -182,6 +195,7 @@ export interface WorkItemCreate {
   blockedBy?: string[];
   labels?: string[];
   watch?: WorkItemWatch;
+  supervisorMemberId?: string;
 }
 
 /** Each field given replaces its own; `null` clears an optional one. Editing `title` stops it following a conversation. */
@@ -196,6 +210,7 @@ export interface WorkItemPatch {
   blockedBy?: string[] | null;
   labels?: string[];
   watch?: WorkItemWatch | null;
+  supervisorMemberId?: string | null;
 }
 
 /** The activity of a work item, oldest first. */
@@ -206,8 +221,8 @@ export type WorkItemEvent = { id: string; workItemId: string; at: string } & (
   | { kind: 'session'; sessionId: string; detached?: true }
   | { kind: 'comment'; text: string }
   | { kind: 'question'; question: WorkItemQuestion }
-  /** The owner answered `questionId`; the text went to the conversation that asked. */
-  | { kind: 'answer'; questionId: string; text: string }
+  /** The owner (or the task's supervisor, `by`) answered `questionId`; the text went to the conversation that asked. */
+  | { kind: 'answer'; questionId: string; text: string; by?: 'assistant' }
   | { kind: 'submit'; submission: WorkItemSubmission }
   /** Sent back for more work with the owner's reasons (or the 助理's, `by`), which went to the conversation as a message. */
   | { kind: 'rework'; sessionId: string; text: string; by?: 'assistant' }

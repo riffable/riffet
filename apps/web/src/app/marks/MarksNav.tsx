@@ -23,7 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import type { ProjectRecord } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { MarkTab } from './marksHelpers';
@@ -121,7 +121,7 @@ export function MarksAside({ tab, projectId, backendId, projects, backends, onTa
           {backends.map((entry) => (
             <ListRow
               key={entry.backendId}
-              leading={<AgentLogo backend={entry.backendId} size={14} style={agentMarkStyle(entry.backendId)} />}
+              leading={<AgentLogo backend={entry.backendId} size={14} />}
               selected={backendId === entry.backendId}
               aria-current={backendId === entry.backendId ? 'page' : undefined}
               onClick={() => onBackend(entry.backendId)}
@@ -184,7 +184,7 @@ export function MarksScopeMenu({ tab, projectId, backendId, projects, backends, 
               <DropdownMenuRadioItem value=""><Trans>全部 Agent</Trans></DropdownMenuRadioItem>
               {backends.map((entry) => (
                 <DropdownMenuRadioItem key={entry.backendId} value={entry.backendId}>
-                  <AgentLogo backend={entry.backendId} size={14} style={agentMarkStyle(entry.backendId)} />
+                  <AgentLogo backend={entry.backendId} size={14} />
                   <span className="min-w-0 flex-1 truncate">{labelOf(entry.backendId)}</span>
                 </DropdownMenuRadioItem>
               ))}

@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentProjectView, AgentSessionView, AgentStandingLaunch } from '@riffet/plugin-api/experimental/agent';
+import { canonicalPathSync, isWithinPath, samePathSync } from '@riffet/plugin-api/kit';
 import { withCursorConfigDir, type CursorLaunchProfile } from '../cli-driver.js';
 
 /*
@@ -72,7 +73,8 @@ function memberHomeDir(launch: Pick<AgentStandingLaunch, 'memoryDir'> | undefine
 
 /** Stable directory-safe key isolating per-member generated plugins under `<standingDir>/plugins/`. */
 function standingMemberKey(launch: Pick<AgentStandingLaunch, 'memoryDir'>): string {
-  const dir = memberHomeDir(launch, '');
+  const raw = memberHomeDir(launch, '');
+  const dir = raw ? canonicalPathSync(raw) : '';
   const base = basename(dir).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
   const hash = createHash('sha256').update(dir).digest('hex').slice(0, 8);
   return base ? `${base.slice(0, 40)}-${hash}` : hash;
@@ -102,14 +104,10 @@ function readJsonRecord(file: string): Record<string, unknown> | undefined {
   } catch { return undefined; }
 }
 
-function real(path: string): string {
-  try { return realpathSync(path); } catch { return resolve(path); }
-}
-
 function normalizedTargetPath(path: string): string {
   const folder = path.endsWith(`${sep}**`) ? path.slice(0, -3) : undefined;
-  if (folder) return `${real(folder)}${sep}**`;
-  return join(real(dirname(path)), basename(path));
+  if (folder) return `${canonicalPathSync(folder)}${sep}**`;
+  return canonicalPathSync(path);
 }
 
 /**
@@ -193,7 +191,7 @@ export function writeStandingMcpDisabled(standingDir: string, cwd: string, keepS
     ...mcpServerNamesFromFile(join(cwd, '.cursor', 'mcp.json')),
   ]);
   const disabled = [...candidates].filter(name => !keepServers.has(name)).sort();
-  const slugs = new Set<string>([cursorDataProjectSlug(cwd), cursorDataProjectSlug(real(cwd))]);
+  const slugs = new Set<string>([cursorDataProjectSlug(cwd), cursorDataProjectSlug(canonicalPathSync(cwd))]);
   const content = `${JSON.stringify(disabled, null, 2)}\n`;
   for (const slug of slugs) {
     if (!slug) continue;
@@ -214,19 +212,21 @@ export function writeStandingMcpDisabled(standingDir: string, cwd: string, keepS
  */
 export function buildStandingSessionContext(cwd: string, launch: AgentStandingLaunch, maxChars = STANDING_PROMPT_MAX_CHARS): string {
   const memberDir = memberHomeDir(launch, cwd);
-  const sameDir = real(memberDir) === real(cwd);
-  const cwdAgentsReal = real(join(cwd, 'AGENTS.md'));
+  const sameDir = samePathSync(memberDir, cwd);
+  const cwdAgentsReal = canonicalPathSync(join(cwd, 'AGENTS.md'));
 
   // Prioritize member identity (`AGENTS.md`), user profile and memory index before shared boilerplate
   // so tight truncation never strips who the member is.
   const orderedFiles: Array<{ label: string; path: string; text: string }> = [];
   for (const file of launch.instructionFiles) {
-    if (sameDir && real(file) === cwdAgentsReal) continue;
+    if (sameDir && canonicalPathSync(file) === cwdAgentsReal) continue;
     let text: string;
     try { text = readFileSync(file, 'utf8').trim(); } catch { continue; }
     if (!text) continue;
-    const rel = relative(memberDir, file).split(sep).join('/');
-    const heading = rel && !rel.startsWith('..') ? rel : basename(file);
+    const memberReal = canonicalPathSync(memberDir);
+    const fileReal = canonicalPathSync(file);
+    const rel = relative(memberReal, fileReal).split(sep).join('/');
+    const heading = rel && isWithinPath(memberReal, fileReal) ? rel : basename(file);
     const clipped = text.length > INSTRUCTION_FILE_CHARS ? `${text.slice(0, INSTRUCTION_FILE_CHARS)}\n[…]` : text;
     orderedFiles.push({ label: heading, path: file, text: clipped });
   }
@@ -362,7 +362,7 @@ export function prepareStandingLaunch(options: {
 
   const args: string[] = ['--approve-mcps'];
   // For project-scoped members, cwd is the code repo while memory and delivered files live in `memberDir`.
-  if (real(memberDir) !== real(options.cwd) && existsSync(memberDir)) {
+  if (!samePathSync(memberDir, options.cwd) && existsSync(memberDir)) {
     args.push('--add-dir', memberDir);
   }
   for (const dir of options.launch.pluginDirs) {

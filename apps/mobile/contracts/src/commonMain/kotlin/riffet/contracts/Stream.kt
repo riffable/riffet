@@ -89,7 +89,7 @@ sealed interface TerminalClientMessage {
     @SerialName("ack")
     data class Ack(val chars: Long) : TerminalClientMessage
 
-    /** Protocol 3: pasted text; the server lets tmux decide on bracketed paste. */
+    /** Protocol 3: pasted text; the server lets riffet-mux decide on bracketed paste. */
     @Serializable
     @SerialName("paste")
     data class Paste(val clientId: String, val epoch: Long, val data: String) : TerminalClientMessage
@@ -103,6 +103,12 @@ const val TERMINAL_PROTOCOL = 3
  * deflate-raw compressed snapshots, raw input, and application-level ping/pong heartbeats.
  */
 const val TERMINAL_BINARY_PROTOCOL = 4
+
+/**
+ * Terminal socket protocol 5 (docs/RIFFET-MUX.md §5): uses the same binary framing as protocol 4,
+ * and suppresses terminal parser query replies on the client so the host is the sole responder.
+ */
+const val TERMINAL_NO_REPLIES_PROTOCOL = 5
 
 /** Leading type byte for protocol 4 binary WebSocket frames. */
 object TerminalWireFrame {

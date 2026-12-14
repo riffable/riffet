@@ -150,7 +150,7 @@ describe('compat sandbox isolation and fixtures', () => {
       expect(stubContent).toContain('sleep');
     } finally {
       const result = await sandbox.cleanup();
-      expect(result.leakedTmux).toBe(false);
+      expect(result.leakedMux).toBe(false);
     }
 
     expect(existsSync(sandbox.root)).toBe(false);
@@ -158,11 +158,12 @@ describe('compat sandbox isolation and fixtures', () => {
 });
 
 describe('backend compat specs', () => {
-  it('covers all 8 built-in CLI backends and supports external plugin backends', () => {
+  it('covers the recorded CLI backends, Grok, and external plugin backends', () => {
     const specs = listBackendCompatSpecs();
-    expect(specs.map(s => s.id)).toEqual([...BUILTIN_CLI_BACKENDS]);
+    expect(specs.map(s => s.id)).toEqual([...BUILTIN_CLI_BACKENDS, 'riffet.grok']);
     expect(BUILTIN_BACKEND_SPECS.antigravity.requiresPlugin).toBe('riffet.antigravity');
     expect(BUILTIN_BACKEND_SPECS.cursor.requiresPlugin).toBe('riffet.cursor');
+    expect(BUILTIN_BACKEND_SPECS.droid.requiresPlugin).toBe('riffet.droid');
     expect(BUILTIN_BACKEND_SPECS.cursor.tier).toBe('C');
     expect(BUILTIN_BACKEND_SPECS.traex.tier).toBe('A');
     expect(BUILTIN_BACKEND_SPECS.traex.toolMap.argProfile).toBe('traex');
@@ -368,9 +369,20 @@ describe('TCK scenario registry and 4-state applicability', () => {
     const disconnectScenario = TCK_SCENARIO_MAP.get('stream-disconnect')!;
 
     expect(evaluateScenarioApplicability(TCK_SCENARIO_MAP.get('interrupt-and-send')!, {
-      tier: 'A', live: false, traits: {}, supportsSideChat: false,
+      tier: 'A', live: false, traits: {},
       capabilities: { supportsInterrupt: true, supportsTargetedStop: false },
     })).toEqual({ run: false, verdict: { status: 'not-applicable', note: 'capability "supportsTargetedStop" is not supported' } });
+
+    const sideChat = TCK_SCENARIO_MAP.get('side-chat')!;
+    const participant = { tier: 'A' as const, live: false, traits: {} };
+    expect(evaluateScenarioApplicability(sideChat, { ...participant, capabilities: {} })).toMatchObject({ run: false });
+    expect(evaluateScenarioApplicability(sideChat, { ...participant, capabilities: { supportsDiscussion: true } })).toEqual({ run: true });
+
+    const clearScenario = TCK_SCENARIO_MAP.get('slash-clear')!;
+    const standingOnly = { tier: 'A' as const, live: false, traits: {},
+      capabilities: { supportsStandingMember: true } };
+    expect(evaluateScenarioApplicability(clearScenario, standingOnly)).toMatchObject({ run: false });
+    expect(evaluateScenarioApplicability(clearScenario, { ...standingOnly, newTopicCommand: '/new' })).toEqual({ run: true });
 
     // Missing capability -> not-applicable
     expect(
@@ -379,7 +391,6 @@ describe('TCK scenario registry and 4-state applicability', () => {
         live: false,
         capabilities: { supportsSteer: false },
         traits: {},
-        supportsSideChat: false,
       }),
     ).toEqual({
       run: false,
@@ -393,7 +404,6 @@ describe('TCK scenario registry and 4-state applicability', () => {
         live: false,
         capabilities: {},
         traits: {},
-        supportsSideChat: false,
       }),
     ).toMatchObject({ run: false, verdict: { status: 'not-applicable' } });
 
@@ -404,7 +414,6 @@ describe('TCK scenario registry and 4-state applicability', () => {
         live: false,
         capabilities: {},
         traits: { survivesRestart: false },
-        supportsSideChat: false,
       }),
     ).toMatchObject({ run: false, verdict: { status: 'not-applicable' } });
 
@@ -415,7 +424,6 @@ describe('TCK scenario registry and 4-state applicability', () => {
         live: false,
         capabilities: { supportsResume: true },
         traits: {},
-        supportsSideChat: false,
       }),
     ).toMatchObject({ run: false, verdict: { status: 'not-exercised' } });
 
@@ -427,7 +435,6 @@ describe('TCK scenario registry and 4-state applicability', () => {
         prevBin: '/tmp/prev-cli',
         capabilities: { supportsResume: true },
         traits: {},
-        supportsSideChat: false,
       }),
     ).toEqual({ run: true });
 
@@ -438,7 +445,6 @@ describe('TCK scenario registry and 4-state applicability', () => {
         live: false,
         capabilities: {},
         traits: {},
-        supportsSideChat: false,
       }),
     ).toMatchObject({ run: false, verdict: { status: 'not-exercised' } });
 
@@ -449,7 +455,6 @@ describe('TCK scenario registry and 4-state applicability', () => {
         live: true,
         capabilities: {},
         traits: {},
-        supportsSideChat: false,
       }),
     ).toEqual({ run: true });
 
@@ -460,7 +465,6 @@ describe('TCK scenario registry and 4-state applicability', () => {
         live: true,
         capabilities: {},
         traits: {},
-        supportsSideChat: false,
       }),
     ).toMatchObject({ run: false, verdict: { status: 'not-exercised' } });
   });

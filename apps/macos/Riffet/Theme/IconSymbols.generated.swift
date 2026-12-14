@@ -190,16 +190,5 @@ enum IconSymbols {
         "xmark.octagon": "OctagonX",
     ]
 
-    /// The packs in Icons.xcassets: id and display name (the names Android shows, then the web's own).
-    static let packs: [(id: String, title: String)] = [
-        ("lucide", "Lucide"),
-        ("phosphor", "Phosphor"),
-        ("tabler", "Tabler"),
-        ("material-symbols", "Material Symbols"),
-        ("fluent", "Fluent"),
-        ("octicons", "Octicons"),
-        ("mdi", "Material Design Icons"),
-        ("remix", "Remix Icon"),
-        ("web", "Riffet"),
-    ]
+    static let riffetPack = "web"
 }

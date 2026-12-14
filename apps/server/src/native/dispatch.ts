@@ -1,15 +1,27 @@
+import type { NativeSteerSubmission } from '../backends/types.js';
 import { resolve, sep } from 'node:path';
 import { realpathSync } from 'node:fs';
-import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
+import type { NativeQueue, NativeRunRecovery, NativeRunStopRequest, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
-import type { NativeBackendTraits, NativeControlMessage, NativeDispatchBinding, NativeInterruptOptions } from '../backends/types.js';
+import type { NativeBackendTraits, NativeControlMessage, NativeDispatchBinding, NativeInterruptOptions, NativeInterruptOutcome } from '../backends/types.js';
+import type { NativeConfigWait } from '../backends/types.js';
+import type { SessionBlockage } from '../../../../packages/contracts/src/control.js';
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { unconfirmedRun } from '../store/runs.js';
 import { admission, queueOf } from './lane.js';
-import { runNeedsDispatchWatch, SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
+import { SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
+import type { StopAccepted } from './actor-interrupt.js';
+import { pendingStopReplacement, recoverableStreamedStops, sessionsWithStreamedStops } from './stop-receipt.js';
 
 const now = () => Date.now();
+/** `delivery === 'observed' && state === 'running'`: its turn runs, or the turn a steer went into is still open. */
+const runsTurn = (run: Run): boolean => {
+  const life = lifecycleOf(run);
+  return life?.role === 'steer' ? Boolean(life.target.open) : life !== undefined && executionOfLifecycle(life)?.kind === 'running';
+};
 /** How long a drain holds deliveries without being renewed; whoever waits for a restart renews it as it polls. */
 const DRAIN_LEASE_MS = 30_000;
 /** The holder of a drain request that names none (callers that predate holders). */
@@ -38,17 +50,21 @@ export interface NativeDispatcherBackend {
   /** Passive journal corrections, including ends corrected after the ordinary observer closed. */
   subscribeCorrections?(listener: (sessionId: string, message: DispatchObservation) => void): () => void;
   snapshot(sessionId: string): Promise<DispatchSnapshot>;
+  turnEndEvents?(sessionId: string, turnIds: readonly string[]): NativeWorkbenchEvent[];
   reconcile?(sessionId: string): Promise<void>;
   canReleaseAfterLaterTurn?(session: Session, run: Run): Promise<boolean>;
   canReleaseInput?(session: Session, run: Run): Promise<boolean>;
+  withdrawUnconfirmedInput?(session: Session, run: Run, beforeWrite: () => void): Promise<boolean>;
   status(sessionId: string): NativeStatus;
+  dispatchHold?(session: Session): 'attention' | 'turn_running' | null | undefined;
+  configWait?(session: Session): NativeConfigWait | undefined;
   /** Whether a driver is bound to the session; without it every session counts as possibly live. */
   hasRuntime?(sessionId: string): boolean;
   settleBeforeLaunch?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { settled: true }>;
   /** `settled`: the backend carried the message out itself and no native turn follows. */
   sendRun?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, options?: { now?: boolean; expectedStop?: NativeStopRequest }): Promise<void | { settled: true }>;
   supportsSteer?(session: Session): Promise<boolean>;
-  steerRun?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { deferred: true }>;
+  steerRun?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeWrite?: () => void): Promise<NativeSteerSubmission>;
   /** True when this session's backend can take the first user message as a launch argument. */
   supportsInitialPromptArgs?(session: Session): Promise<boolean>;
   /** True when this session's backend can atomically stop a specified execution; defaults to true when omitted. */
@@ -61,9 +77,11 @@ export interface NativeDispatcherBackend {
   deliverNow?(session: Session, text: string, beforeWrite: DeliverFence): Promise<void>;
   /** Release an in-flight send's receipt wait before Stop needs the same session lock. */
   requestInterrupt?(sessionId: string): void;
-  interrupt(session: string | Session, options?: NativeInterruptOptions): Promise<void>;
+  /** Stop the owned runtime while the actor holds the session lock. Keep the provider conversation. */
+  terminateRuntime?(session: Session): Promise<void>;
+  interrupt(session: string | Session, options?: NativeInterruptOptions): Promise<NativeInterruptOutcome | void>;
   /** Journal `meta.turn_ended` for a turn a confirmed stop just closed, without waiting for the CLI's own hook. */
-  endTurn?(sessionId: string, turnId: string, status: 'interrupted', at: string): Promise<void>;
+  endTurn?(sessionId: string, turnId: string, status: 'interrupted' | 'completed' | 'failed' | 'cancelled', at: string, error?: string): Promise<void>;
 }
 
 interface NativeDispatcherRuntime {
@@ -87,6 +105,7 @@ export interface RestartAssessment { restartable: boolean; draining: boolean; bl
  */
 export class NativeDispatcher {
   private readonly actors = new Map<string, SessionActor>();
+  private readonly phaseListeners = new Map<string, Set<() => void>>();
   /** Destructive file operations exclude native work in the directory and its nested projects. */
   private readonly workspaceReservations = new Map<symbol, string[]>();
   /** Workspaces a warm CLI is being set up in, by how many calls (`holdWorkspaceForPrewarm`). */
@@ -110,6 +129,13 @@ export class NativeDispatcher {
       workspaceBusy: () => dispatcher.workspaceBusy(),
       onIdle: (sessionId, actor) => dispatcher.evict(sessionId, actor),
       current: sessionId => dispatcher.actors.get(sessionId),
+      // After the actor's handler returns: readers send frames, which has no place inside the mailbox.
+      phaseChanged: sessionId => queueMicrotask(() => {
+        if (dispatcher.closed) return;
+        for (const listener of dispatcher.phaseListeners.get(sessionId) ?? []) {
+          try { listener(); } catch { /* each reader is independent */ }
+        }
+      }),
     };
     // Journal corrections keep arriving after a conversation's own observer has been released.
     this.offCorrections = native.subscribeCorrections?.((sessionId, message) => {
@@ -122,7 +148,15 @@ export class NativeDispatcher {
       for (const actor of this.actors.values()) actor.resumed();
     });
     // Recovered work is dispatched once routes are registered, not on a standing poll.
-    queueMicrotask(() => { if (!this.closed) this.kick(); });
+    queueMicrotask(() => {
+      if (this.closed) return;
+      for (const id of sessionsWithStreamedStops(this.store)) {
+        if (!this.store.findSession(id)) continue;
+        const receipt = recoverableStreamedStops(this.store, id).find(item => !item.result);
+        if (receipt) void this.actor(id).resumeStop(receipt).catch(() => undefined);
+      }
+      this.kick();
+    });
   }
 
   /**
@@ -134,13 +168,13 @@ export class NativeDispatcher {
     if (sessionId !== undefined) {
       const existing = this.actors.get(sessionId);
       if (existing) existing.kick();
-      else if (this.store.listUnfinishedNativeRuns(sessionId).some(runNeedsDispatchWatch)) this.actor(sessionId).kick();
+      else if (this.store.listActiveRuns(sessionId).length > 0) this.actor(sessionId).kick();
       return;
     }
     if (this.scanning) return;
     this.scanning = true;
     try {
-      const sessions = new Set(this.store.listUnfinishedNativeRuns().filter(runNeedsDispatchWatch).map(run => run.sessionId));
+      const sessions = new Set(this.store.listActiveRuns().map(run => run.sessionId));
       for (const id of sessions) this.actor(id).step();
       for (const id of [...this.actors.keys()]) if (!sessions.has(id)) this.actors.get(id)?.step();
     } finally { this.scanning = false; }
@@ -184,7 +218,7 @@ export class NativeDispatcher {
   restartability(): RestartAssessment {
     const blockers: RestartBlocker[] = [];
     const runsBySession = new Map<string, Run[]>();
-    for (const run of this.store.listUnfinishedNativeRuns()) {
+    for (const run of this.store.listActiveRuns()) {
       const list = runsBySession.get(run.sessionId);
       if (list) list.push(run); else runsBySession.set(run.sessionId, [run]);
     }
@@ -196,10 +230,11 @@ export class NativeDispatcher {
       const runs = runsBySession.get(session.id) ?? [];
       const blocker = (reason: RestartBlocker['reason']) => blockers.push({ sessionId: session.id, title: session.displayTitle ?? session.title, backendId, reason });
       // An in-flight write blocks whether or not the session was archived meanwhile.
-      if (runs.some(run => ['preparing', 'dispatching', 'input_sent'].includes(run.native?.delivery ?? ''))) { blocker('delivery'); continue; }
+      if (runs.some(run => agree('native/dispatch.restartability.delivery', ['preparing', 'dispatching', 'input_sent'].includes(run.native?.delivery ?? ''),
+        ['preparing', 'fenced'].includes(lifecycleOf(run)?.ingress.kind ?? '')))) { blocker('delivery'); continue; }
       if (session.archivedAt) continue;
       if (this.traits(backendId).survivesRestart) continue;
-      if (runs.some(run => run.native?.delivery === 'observed' && run.state === 'running')
+      if (runs.some(run => agree('native/dispatch.restartability.turn', run.native?.delivery === 'observed' && run.state === 'running', runsTurn(run)))
         || ['starting', 'running', 'waiting', 'cancelling'].includes(session.state)) { blocker('turn'); continue; }
       try {
         const activity = this.native.status(session.id).activity;
@@ -213,12 +248,57 @@ export class NativeDispatcher {
   busy(sessionId: string): boolean {
     const actor = this.actors.get(sessionId);
     return actor?.worker !== undefined || (actor?.startReservations ?? 0) > 0 || actor?.interrupting === true
-      || actor?.recoveryActive === true || this.store.listUnfinishedNativeRuns(sessionId).some(run => !run.native?.queueReleasedAt);
+      || actor?.recoveryActive === true || this.store.listActiveRuns(sessionId).length > 0;
   }
 
   /** The queued run a worker of the conversation has taken up and not moved on from `queued` yet. */
   taken(sessionId: string): string | undefined {
     return this.actors.get(sessionId)?.taken();
+  }
+
+  /** Called whenever the conversation's phase changes, so a reader of `queue` can read it again. */
+  watchPhase(sessionId: string, listener: () => void): () => void {
+    let listeners = this.phaseListeners.get(sessionId);
+    if (!listeners) this.phaseListeners.set(sessionId, listeners = new Set());
+    listeners.add(listener);
+    return () => {
+      listeners!.delete(listener);
+      if (!listeners!.size && this.phaseListeners.get(sessionId) === listeners) {
+        this.phaseListeners.delete(sessionId);
+        const actor = this.actors.get(sessionId);
+        if (actor?.hasConfigBlockage) actor.settle();
+      }
+    };
+  }
+
+  blockage(session: Session, status: NativeStatus): SessionBlockage | null | undefined {
+    if (session.kind !== 'native') return undefined;
+    const existingActor = this.actors.get(session.id);
+    const needsActor = !existingActor && !this.closed && (
+      Boolean(session.terminalHold)
+      || recoverableStreamedStops(this.store, session.id).some(receipt => !receipt.result)
+      || this.store.listActiveRuns(session.id).some(run => unconfirmedRun(run, 'native/dispatch.blockage'))
+    );
+    const actor = existingActor ?? (needsActor ? this.actor(session.id) : undefined);
+    const stopping = actor?.stopBlockage(session);
+    if (stopping) {
+      if (needsActor && !this.phaseListeners.has(session.id)) actor!.settle();
+      return stopping;
+    }
+    const releasing = actor?.inputReleaseBlockage(session, status);
+    if (needsActor && !this.phaseListeners.has(session.id)) actor!.settle();
+    if (releasing) return releasing;
+
+    const observedActor = this.actors.get(session.id);
+    const shouldObserve = !this.closed && !session.archivedAt && !session.terminalHold && this.phaseListeners.has(session.id)
+      && (Boolean(session.configPending || status.profilePending)
+        || (status.phase === 'attention' && !status.interaction && status.requiredAction?.reason === 'terminal' && Boolean(session.terminalId)));
+    const active = observedActor ?? (shouldObserve ? this.actor(session.id) : undefined);
+    if (!active) return null;
+    const wasBlocked = active.hasConfigBlockage;
+    const blockage = active.configBlockage(session, status) ?? active.attentionBlockage(session, status);
+    if (!blockage && (wasBlocked || !observedActor)) active.settle();
+    return blockage;
   }
 
   /** Where the conversation's queue stands, for clients (`NativeStatus.queue`), read against the status it goes out with. */
@@ -227,10 +307,11 @@ export class NativeDispatcher {
     if (actor) return actor.queue(status);
     const session = this.store.getSession(sessionId);
     return queueOf(admission({
-      runs: this.store.listUnfinishedNativeRuns(sessionId), status,
-      sending: false, stopping: false, recovering: false,
+      runs: this.store.listActiveRuns(sessionId), releasedUnheard: this.store.listReconcilableRuns(sessionId).length > 0, status,
+      sending: false, stopping: false, recovering: pendingStopReplacement(this.store, sessionId),
       workspaceReserved: this.workspaceReserved(session),
       waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
+      providerHold: this.native.dispatchHold?.(session),
       pendingRelaunch: Boolean(session.configPending && this.traits(session.backendId).relaunchesForPendingConfig),
       steerTurnSettled: run => this.store.isSteerTargetTurnEnded(run),
       retryAt: () => 0, now: now(),
@@ -306,7 +387,7 @@ export class NativeDispatcher {
       const cwd = workspacePath(this.store.getProject(session.projectId).cwd);
       if (!paths.some(path => overlappingPaths(path, cwd))) continue;
       if (['starting', 'running', 'waiting', 'cancelling'].includes(session.state)
-        || this.store.listUnfinishedNativeRuns(session.id).some(run => !run.native?.queueReleasedAt)
+        || this.store.listActiveRuns(session.id).length > 0
         || this.actors.get(session.id)?.blocksWorkspace()) throw this.workspaceBusy();
     }
     const token = Symbol('workspace');
@@ -331,6 +412,11 @@ export class NativeDispatcher {
     finally { this.settleActor(sessionId, actor); }
   }
 
+  acceptCancel(sessionId: string, runId: string, requestId: string, onAccepted: StopAccepted): Promise<Run | undefined> {
+    const actor = this.actor(sessionId);
+    return actor.acceptCancel(sessionId, runId, requestId, onAccepted).finally(() => this.settleActor(sessionId, actor));
+  }
+
   /** Checks only the persisted request and existing provider evidence; never submits input. */
   check(sessionId: string, runId: string): Promise<NativeRunRecovery> {
     const actor = this.actor(sessionId);
@@ -343,14 +429,23 @@ export class NativeDispatcher {
     return Promise.resolve(actor.continue(sessionId, runId, queuedRunIds)).finally(() => this.settleActor(sessionId, actor));
   }
 
+  assertTerminalInputRelease(session: Session, token: string): void {
+    this.actor(session.id).assertInputReleaseAction(session, undefined, 'return-after-terminal-exit', token);
+  }
+
+  endRuntimeForRelease(sessionId: string, runId: string, token: string): Promise<Run> {
+    const actor = this.actor(sessionId);
+    return actor.endRuntimeForRelease(runId, token).finally(() => this.settleActor(sessionId, actor));
+  }
+
   /**
    * Stop the in-flight CLI turn and, when requested, accept its replacement before the dispatch
    * fence is released. This makes the stop receipt and follow-up acceptance one ordered action:
    * no queued prompt can slip between the two HTTP calls.
    */
-  interrupt(sessionId: string, stop?: NativeStopRequest): Promise<Run | undefined> {
+  interrupt(sessionId: string, stop?: NativeStopRequest | NativeRunStopRequest, onAccepted?: StopAccepted): Promise<Run | undefined> {
     const actor = this.actor(sessionId);
-    return Promise.resolve(actor.interrupt(sessionId, stop)).finally(() => this.settleActor(sessionId, actor));
+    return Promise.resolve(actor.interrupt(sessionId, stop, onAccepted)).finally(() => this.settleActor(sessionId, actor));
   }
 
   interruptRun(sessionId: string, runId: string): Promise<void> {
@@ -358,15 +453,15 @@ export class NativeDispatcher {
     return actor.interruptRun(sessionId, runId).finally(() => this.settleActor(sessionId, actor));
   }
 
-  interruptAndSend(sessionId: string, commandId: string, submit: () => Run, stop?: NativeStopRequest, replacementFingerprint?: string): Promise<Run> {
+  interruptAndSend(sessionId: string, commandId: string, submit: () => Run, stop?: NativeStopRequest, replacementFingerprint?: string, onAccepted?: StopAccepted): Promise<Run> {
     const actor = this.actor(sessionId);
-    return Promise.resolve(actor.interruptAndSend(sessionId, commandId, submit, stop, replacementFingerprint)).finally(() => this.settleActor(sessionId, actor));
+    return Promise.resolve(actor.interruptAndSend(sessionId, commandId, submit, stop, replacementFingerprint, onAccepted)).finally(() => this.settleActor(sessionId, actor));
   }
 
   /** Stop the current turn and promote an existing queued run ahead of the rest of its queue. */
-  sendQueuedNow(sessionId: string, runId: string, stop?: NativeStopRequest): Promise<Run> {
+  sendQueuedNow(sessionId: string, runId: string, stop?: NativeStopRequest, onAccepted?: StopAccepted): Promise<Run> {
     const actor = this.actor(sessionId);
-    return Promise.resolve(actor.sendQueuedNow(sessionId, runId, stop)).finally(() => this.settleActor(sessionId, actor));
+    return Promise.resolve(actor.sendQueuedNow(sessionId, runId, stop, onAccepted)).finally(() => this.settleActor(sessionId, actor));
   }
 
   async close(): Promise<void> {
@@ -395,6 +490,7 @@ export class NativeDispatcher {
   /** Drop a conversation that has finished, so its observer and timer do not stay for the life of the process. */
   private evict(sessionId: string, actor: SessionActor): void {
     if (this.closed || this.actors.get(sessionId) !== actor || !actor.isIdle()) return;
+    if (actor.hasConfigBlockage && this.phaseListeners.has(sessionId)) return;
     this.actors.delete(sessionId);
     void actor.shutdown();
   }

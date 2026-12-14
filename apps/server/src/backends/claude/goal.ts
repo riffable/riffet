@@ -21,11 +21,11 @@ export function claudeGoalChange(current: SessionGoal | undefined, row: ClaudeRo
   if (row.type === 'attachment') {
     const attachment = row.attachment as Record<string, unknown> | undefined;
     if (attachment?.type !== 'goal_status') return undefined;
+    if (attachment.met === true && attachment.sentinel === true) return null;
     const objective = text(attachment.condition) ?? current?.objective;
     if (!objective) return undefined;
     const reason = text(attachment.reason);
     if (attachment.met === true) {
-      if (attachment.sentinel === true) return null;
       const seconds = count(attachment.durationMs);
       const tokens = count(attachment.tokens);
       return { objective, status: 'complete', ...(reason ? { reason } : {}), ...(tokens !== undefined ? { tokensUsed: tokens } : {}), ...(seconds !== undefined ? { seconds: Math.round(seconds / 1000) } : {}), updatedAt: at };
@@ -38,7 +38,7 @@ export function claudeGoalChange(current: SessionGoal | undefined, row: ClaudeRo
   if (output !== undefined) {
     const set = /^Goal set: ([\s\S]+)$/.exec(output)?.[1]?.trim();
     if (set) return current?.objective === set && current.status === 'active' ? undefined : { objective: set, status: 'active', updatedAt: at };
-    if (/^Goal cleared(?::|$)/.test(output)) return current ? null : undefined;
+    if (/^Goal cleared(?::|$)/.test(output)) return null;
     return undefined;
   }
   if (current?.status === 'complete' && isHumanRow(row)) return null;

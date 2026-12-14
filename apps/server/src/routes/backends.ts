@@ -25,7 +25,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
   };
   // Quick chat is not an agent to pick or configure; a client reaches it through its own project.
   app.get<{ Querystring: { recheckMissing?: string } }>('/api/backends', async (request) => {
-    const entries = await nativeBackends.catalog.listBackends({ installation: request.query.recheckMissing === '1' ? 'recheck-missing' : 'cached' });
+    const entries = await nativeBackends.catalog.listBackends({ installation: request.query.recheckMissing === '1' ? 'recheck-missing' : 'cached', staleOk: true });
     return visibleBackendsForClient(request.headers, entries.filter(entry => entry.backendId !== 'chat'));
   });
   /**
@@ -44,10 +44,10 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
     // get the curated subset.
     return nativeBackends.catalog.entry(request.params.id,project,session?.backendProfileId??request.query.profileId,session,{allModels:request.query.allModels==='1'});
   });
-  app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;refresh?:string}}>('/api/backends/:id/usage',async(request)=>{
+  app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;refresh?:string;wait?:string}}>('/api/backends/:id/usage',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
     const {project,session}=queryContext(request);
-    const usage=await nativeBackends.catalog.usage(request.params.id,project,session?.backendProfileId??request.query.profileId,session,{refresh:request.query.refresh==='1'});
+    const usage=await nativeBackends.catalog.usage(request.params.id,project,session?.backendProfileId??request.query.profileId,session,{refresh:request.query.refresh==='1',wait:request.query.wait==='1'});
     return usage??{models:{},fetchedAt:new Date().toISOString()};
   });
   app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;refresh?:string}}>('/api/backends/:id/slash',async(request)=>{

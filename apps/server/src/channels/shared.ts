@@ -102,6 +102,7 @@ export interface Shown { ref: string; refs: string[]; interaction: NativeInterac
 export interface SessionFollow {
   sessionId: string; following: Following; trackers: Set<string>;
   waiting: boolean; shown?: Shown; answered: Set<string>;
+  context?: { used: number; size: number };
   contextPercent?: number;
   chain: Promise<void>;
 }
@@ -116,6 +117,7 @@ export interface Registration extends ChannelRegistrationState {
 }
 
 export interface ModelNameCacheEntry {
+  backendName?: string;
   names: Map<string, string>;
   models: ModelInfo[];
   loading?: Promise<void>;

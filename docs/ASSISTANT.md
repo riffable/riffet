@@ -81,13 +81,18 @@
 
 ### 3.2 记忆、规则、能力
 
-助理由三样东西组成，入口也只有这三个。还没有主对话时是空状态里输入框下的三张卡片；有了之后是会话信息里的三行。页头不为它们加按钮，三个图标（会话信息、侧边面板、更多）的位置与普通会话页相同。
+助理由三样东西组成：记忆、规则（`AGENTS.md`，成员设置里叫「职责」）、能力。Web 上三者都在成员设置弹窗里（[TEAM.md](TEAM.md) §5.2）：成员页输入框下的卡片和页头的「成员设置」打开它，会话信息里不再列这三行。
+
+| 设置页 | 内容 |
+|---|---|
+| 记忆 | 「关于你」是 `USER.md`，「记下的事」是 `memory/` 下每个主题文件一行，点开看正文；还没有主题文件时显示索引 `MEMORY.md` |
+| 职责 | `AGENTS.md` 的编辑；保存后下次启动时生效 |
+| 能力 | 「Skill · MCP」一行是这次启动实际加载的合计，点开扩展管理页，Agent 和项目停在成员自己的。那里只列它的启动会读到的：成员目录里的文件和 Riffet 自带的 skill（§8.1） |
+
+会话信息里成员这边只有两行：
 
 | 入口 | 右侧的数 | 打开什么 |
 |---|---|---|
-| 记忆 | 最近一次写入的时间；什么都没记时为空 | 记忆弹窗：「关于你」是 `USER.md`，「记下的事」是 `memory/` 下每个主题文件一行，点开看正文；还没有主题文件时显示索引 `MEMORY.md` |
-| 规则 | 默认 / 已修改 | `AGENTS.md` 的编辑弹窗；保存后下次启动时生效。后台运行和开始任务的开关不在这里，在设置的「个人助理」页（§7.6） |
-| 能力 | 这次启动实际加载的 Skills 与 MCP 的合计 | 扩展管理页，Agent 和项目停在助理自己的。那里只列它的启动会读到的：助理目录里的文件和 Riffet 自带的 skill（§8.1） |
 | 文件 | 最近一个文件的时间；只在有文件后出现，且只在会话信息里 | 文件弹窗：助理目录 `files/` 下的文件（最多一层子文件夹），每行可以下载（`GET /api/assistant/files`、`/api/assistant/file`）。符号链接不列也不读 |
 | 委托 | 进行中的条数；只在有过委托后出现，且只在会话信息里 | 委托弹窗：每条一行（目标、触发、期限），进行中的可以结束；新增和修改由助理做（§7.3） |
 
@@ -105,7 +110,7 @@
 
 ## 4. 运行时
 
-底层默认是 Claude Code，也可以选 Codex（§4.1）或 Cursor（§4.2），由 `AppSettings.assistant` 选 Agent、Provider 和模型。只有这三个 Agent 实现了下面的隔离，助理也只在这三个上运行（`packages/contracts` 的 `ASSISTANT_BACKENDS`）：各端助理页的 Agent 菜单只列它们；服务端拒绝在助理项目里用其他 Agent 建会话，也拒绝给其他 Agent 上已有的助理会话发消息（`ASSISTANT_BACKEND_UNSUPPORTED`）；设置里存的其他 Agent 读出时连同 Provider 和模型一起丢掉。设置为空时，个人助理页从这三个里第一个可用的开始，不跟随新会话页上次用的 Agent（`assistantChoice`）；用户在页面上改选后以所选为准。驱动层通过 `NativeBackendHost.standing`（`backends/types.ts`）或插件协议 `AgentHost.standing`（`packages/plugin-api/src/agent.ts`）取得助理项目的启动设置。
+默认使用 Claude Code。助理页按服务端的 `supportsStandingMember` 列出支持成员的后端，启动时再检查所选提供商。设置为空时，`assistantChoice` 从可用的成员后端中选择。驱动通过 `NativeBackendHost.standing` 或插件协议 `AgentHost.standing` 取得成员的启动配置。Codex 和 Cursor 的配置见下文，TRAE CLI 的配置见 [团队成员](TRAEX.md#团队成员)。
 
 助理项目里的会话启动时多出这些参数和设置：
 
@@ -117,7 +122,6 @@
 | `disableBundledSkills: true`，`skillOverrides` 关掉 `plugin-authoring` | 不提供 CLI 自带的 skill（代码审查、插件编写等）。前一项去掉内置 skill；`plugin-authoring` 来自 CLI 的内置插件，不在前一项的范围内，按名字关掉（2.1.322 上核对过）。目录里的 skill 不受影响 |
 | `--plugin-dir <数据目录>/assistant-runtime/riffet` | 加载 Riffet 自带的 skill（§8）。只对这次启动生效，不写进任何设置文件 |
 | `autoMemoryDirectory` | 记忆写到助理目录的 `memory/` |
-| `--autocompact 200000` | 上下文到 20 万 token 时压缩，而不是模型窗口的上限。模型声明的窗口不大于这个值时不加 |
 | `cleanupPeriodDays: 3650` | 助理的启动不读用户设置，不设这一项就会按 CLI 默认的 30 天清理整个配置目录的会话记录，无视用户自己设的期限。同一配置目录下其他会话的 CLI 仍按各自的设置清理（按文件修改时间），所以服务端每晚把主对话当前和以前各段的记录文件的修改时间更新为当时（`app.ts` 的 `keepAlive`，§7.4） |
 
 隔离不改变配置目录（`CLAUDE_CONFIG_DIR`），所以登录凭据沿用所选 Provider 的，不需要为助理另外登录。用户设置文件（配置目录下的 `settings.json`）里与连接模型有关的几项由服务端读出，写进这次启动的设置里（`claude/launch.ts` 的 `readOwnerConnection`）：`env`、`apiKeyHelper`、`model`、`awsAuthRefresh`、`awsCredentialExport`、`forceLoginMethod`。不少用户把接口地址和令牌放在 `env` 里，不带过来 CLI 就无法连接。该文件的其他内容（hook、插件、权限）不带。优先级：Provider 自己配置的地址或密钥最高，其次是助理目录自己的设置文件，最后才是用户设置文件。扩展管理页列出助理加载的 skill 和 MCP 时，探测进程带同样的隔离参数（`claude/index.ts` 的 `loadedExtensions`）。
@@ -138,7 +142,6 @@
 | `mcp_servers.<名称>.enabled = false` | 用户 `config.toml` 里的每个 MCP 服务器都关掉，只留 Riffet 的 |
 | `mcp_servers.<名称>` | 目录的 `.mcp.json` 和能力包的 `.mcp.json` 里的服务器，转成 Codex 的写法，只在这个 thread 里声明。`${VAR}`、`${VAR:-默认值}` 和插件的 `${CLAUDE_PLUGIN_ROOT}` 由服务端展开，Codex 不展开它们 |
 | `default_permissions`，`permissions.riffet_assistant` | 在 workspace-write 预设上，把 §2 的用户文件和 `packs/` 设为只读。文件工具和 shell 都写不进去；确认模式下 Codex 为此发起的批准请求由服务端直接拒绝，不交给用户 |
-| `model_auto_compact_token_limit = 200000` | 同 `--autocompact`：上下文到 20 万 token 时压缩 |
 | 权限 `dontAsk` | `approvalPolicy: never` 加 workspace-write 沙箱：需要更多权限的操作直接失败，不停下来问。与 Claude Code 的同名权限同义，后台运行用它（§6） |
 
 斜杠菜单、扩展管理页和发送时的 `/skill` 也只认上面这些 skill。扩展管理页的项目一栏按 Claude Code 的布局列 `.claude/skills/` 和 `.mcp.json`，不列这个 thread 关掉的 `.agents/skills/`、`.codex/`；能力包在设置里管理，它们的 skill 和 MCP 列在已加载的一栏。
@@ -163,7 +166,6 @@
 | `/new` 新话题与 `previousNativeSessionIds` | 归档当前 `nativeSessionId`、停止旧终端并开启新会话，时间线与分享按段拼接历史 |
 
 - 现状：用户本机的全局/内置 skill（`~/.cursor/skills*`、`~/.claude/skills` 等）由 cursor-agent 直接从主目录扫描，CLI 没有关掉它们的开关；规则文件说明它们面向编程会话、不必遵守。
-- 现状：cursor-agent 没有自动压缩的 token 阈值参数（对应 `--autocompact 200000`），沿用 CLI 默认压缩行为。
 - 现状：账号未开放 `--system-prompt` 时，底层仍保留 Cursor 内置编码系统提示，由 `alwaysApply` 规则与 `sessionStart` 覆盖行为。
 
 ## 5. 长对话
@@ -174,9 +176,7 @@
 
 ### 5.2 压缩
 
-压缩由 CLI 在 20 万 token 时自行触发。压缩摘要的要求写在 `AGENTS.md` 的 `Compact Instructions` 一节：保留未完成的请求、带日期的承诺、用户的决定及理由、提到的人名、建过的任务编号；丢掉工具输出和已存入记忆的内容。压缩后 CLI 从磁盘重新加载 `AGENTS.md`、`USER.md` 和记忆索引。
-
-阈值低于模型窗口的原因是成本：提示缓存过期后，每次唤醒都按未缓存价格重读整段上下文。
+压缩跟随所选模型与 CLI 自身的上下文窗口和自动压缩策略，不再强制压低到 20 万 token；需要控制长期对话长度与缓存过期成本时，通过 `/new` 换话题（§5.5）。压缩摘要的要求写在 `AGENTS.md` 的 `Compact Instructions` 一节：保留未完成的请求、带日期的承诺、用户的决定及理由、提到的人名、建过的任务编号；丢掉工具输出和已存入记忆的内容。压缩后 CLI 从磁盘重新加载 `AGENTS.md`、`USER.md` 和记忆索引。
 
 ### 5.3 换段
 
@@ -286,10 +286,10 @@ Claude 后端连续两次在启动后 30 秒内退出时，放弃 `--resume`，�
 
 - 订阅任务下会话的状态变化（work-items 模块，经 `app.ts` 注入启动运行的函数）。会话停下后等 30 秒，期间同一任务的变化合并成一次。
 - 用户 10 分钟内在任何会话里发过消息（不算唤醒、跟进和后台运行发的），推迟到用户离开 10 分钟后再看；那时会话已经又动了就不开。
-- 在等审批或提问的，不开运行，收件箱已经有它。
+- 在等审批的不开运行，收件箱已经有它。用 `task_ask` 提了问题的照常开：问题写进简报，督办成员能答就用 `task_continue` 回答，答不了的留在收件箱（[TASK-BOARD.md](TASK-BOARD.md) §5.2）。
 - 跟进运行多两个工具：`task_continue`（给这个任务的会话发「继续」或对它问题的回答）、`task_rework`（发返工意见）。同一个任务连续两次推动或两轮返工后，任务没有新的交付、用户也没说过话，这两个工具拒绝，运行只能以 `ask` 结束，任务进收件箱的「推不动」。
-- 默认关（§7.6）。关掉后不再开跟进运行，已排队的也不开。
-- 等待的 30 秒和推迟都只在内存里。服务端启动 15 秒后，把会话在 1 小时内停下、还没完成的任务各看一次；去重键保证已处理过的那次停下不再开。更早的停下不补，打开开关也不会给以前停下的任务各开一次。
+- 只给有督办成员的任务开（[TASK-BOARD.md](TASK-BOARD.md) §5.2），运行以督办成员的身份。督办成员不再能跟进（删除、归档、关了调度）后不再开，已排队的也不开。
+- 等待的 30 秒和推迟都只在内存里。服务端启动 15 秒后，把会话在 1 小时内停下、还没完成的任务各看一次；去重键保证已处理过的那次停下不再开。更早的停下不补，之后才选了跟进成员也不会给以前停下的任务各开一次。
 
 ### 7.3 委托
 
@@ -323,20 +323,20 @@ Claude 后端连续两次在启动后 30 秒内退出时，放弃 `--resume`，�
 
 ### 7.6 设置与用量
 
-后台运行在用户不在时花用户的钱，所以都能在设置里看到、关掉和限量。Web 在设置顶部一组、「通用设置」之后的「个人助理」页（`settings/AssistantSettingsSection.tsx`），主对话的会话信息里有一行「设置」直达。页面最上面是助理自己的模型：从它当前 Agent 的所有 Provider 的模型里选，按 Provider 分组，与输入框的模型菜单同一个组件和同一份模型目录；选了写回 `AppSettings.assistant`，主对话和后台运行都用它。
+后台运行在用户不在时花用户的钱，所以都能在设置里看到、关掉和限量。2026-12-10 起这些设置都在成员自己的配置里（[TEAM.md](TEAM.md) §5.2），默认成员也一样；全局 `AppSettings.assistant` 只剩 `timeZone`。
 
-| 设置 | 默认 | 字段 |
+| 设置 | 默认 | 位置 |
 | --- | --- | --- |
-| 模型 | §4 的选择 | `AppSettings.assistant` 的 `profileId`、`model` |
-| 跟进任务 | 关 | `AppSettings.assistant.supervision` |
-| 记忆整理 | 开 | `consolidation` |
+| 模型 | §4 的选择 | 成员的 `target` |
+| 跟进 | 不跟进 | 成员派出的任务由它自己跟进；用户建的任务由设置「任务看板」页选的成员跟进（[TASK-BOARD.md](TASK-BOARD.md) §5.2） |
+| 记忆整理 | 开 | 成员的 `memory.consolidation` |
 | 委托 | — | 不是开关：列出委托，可以逐条结束（§7.3） |
-| 24 小时内最多 | 30 次 | `dailyRuns`（默认值和上限在 `ASSISTANT_BUDGET`） |
-| 开始任务前 | 改代码的先问我 | `dispatch`（[TASK-BOARD.md](TASK-BOARD.md) §10） |
+| 24 小时内最多 | 30 次 | 成员的 `budget.dailyRuns`（上限在 `TEAM_BUDGET`） |
+| 开始任务前 | 改代码的先问我 | 成员的 `dispatch`（[TEAM.md](TEAM.md) §4.1） |
 
-- 跟进默认关：它的次数随任务数增长，没有上界。记忆整理每晚至多一次加压缩前一次，默认开。
-- 每行的说明位置显示近 7 天的次数和 token（`GET /api/assistant/runs/usage`）。token 是这些运行的会话上报的用量（统计表 `usage_steps`，含子 Agent），记录被清掉的旧运行不计。没有运行时显示这一项什么时候运行。
-- Mac（`Features/Settings/AssistantSettings.swift`，会话信息里同样有「设置」一行）、Android（`ui/settings/AssistantSettingsSection.kt`）、iPhone（`ModelSettings.swift` 的 `AssistantSettingsView`）页面结构相同，都在「通用设置」之后。手机上结束委托不先确认。
+- 跟进默认没人做：它的次数随任务数增长，没有上界。记忆整理每晚至多一次加压缩前一次，默认开。
+- 近 7 天的次数和 token 来自 `GET /api/assistant/runs/usage`。token 是这些运行的会话上报的用量（统计表 `usage_steps`，含子 Agent），记录被清掉的旧运行不计。
+- 设置里的「团队」页（Web `settings/AssistantSettingsSection.tsx`、Mac `Features/Settings/AssistantSettings.swift`、Android `ui/settings/AssistantSettingsSection.kt`、iPhone `ModelSettings.swift` 的 `AssistantSettingsView`）只放所有成员共用的「关于我（USER.md）」和能力包。
 
 ## 8. Skill
 
@@ -398,7 +398,7 @@ skill 只写做法和边界，不替代工具集：对应的工具没有列给�
 | `memory.md` | 记忆主题文件的初稿：第一次加载时复制成 `memory/<id>.md`，之后归助理维护 |
 | `.mcp.json`（可选） | 这个领域需要的数据源 |
 
-**来源。** Riffet 自带的包随服务端版本发布（`assistant/packs.ts` 的列表，文件在 `prompts/pack.<id>.*.md`），在设置的「个人助理」页「能力包」组里加上或去掉；加上时整个文件夹写进 `packs/` 并提交，去掉时删除文件夹（提交历史里还在），记忆主题文件保留。用户自己放进 `packs/` 的插件文件夹也列在那里，`pack.json` 可以没有（名称用文件夹名，没有入口）；去掉它要先确认，因为加不回来。`packs/**` 受保护，助理改不了（§2）。
+**来源。** Riffet 自带的包随服务端版本发布（`assistant/packs.ts` 的列表，文件在 `prompts/pack.<id>.*.md`），在设置的「团队」页「能力包」组里加上或去掉；加上时整个文件夹写进 `packs/` 并提交，去掉时删除文件夹（提交历史里还在），记忆主题文件保留。用户自己放进 `packs/` 的插件文件夹也列在那里，`pack.json` 可以没有（名称用文件夹名，没有入口）；去掉它要先确认，因为加不回来。`packs/**` 受保护，助理改不了（§2）。
 
 **生效。** 插件目录只在 CLI 启动时读（`--plugin-dir`）。加上或去掉后，主对话的 CLI 在下一次空闲时退出（`AgentReclaimer.restartWhenRested`），下一条消息带新的参数恢复同一个原生会话；后台运行每次都是新启动，直接生效。
 
@@ -440,5 +440,5 @@ skill 只写做法和边界，不替代工具集：对应的工具没有列给�
 - 助理新建或修改用户添加的 skill（`.claude/skills/`）是否需要用户确认：目前文件工具可以直接写。Riffet 自带的不受影响（§8.1）。
 - 网页订阅按去掉标签后的文字比对。页面上的时间戳或计数变化也会触发委托。按选择器截取及 RSS 待接入。
 - 网页订阅由服务端抓取，可以访问服务端所在网络里的地址。助理用自己的网页工具本来也能访问，但如果以后对外开放订阅，要限制目标地址。
-- 「先问用户」一级里「启动会改代码的任务」可以由设置「开始任务前：都先问我」改为服务端强制（`AppSettings.assistant.dispatch = 'all'`：`task_create` 的 `start` 不生效，`task_start` 拒绝）。「向 Riffet 之外发送」发生在 CLI 自己的工具里（shell、网页），服务端拦不到，仍靠提示词；后台运行以 `dontAsk` 启动，这类工具直接被拒（§6）。
+- 「先问用户」一级里「启动会改代码的任务」可以由成员的「开始任务前：都先问我」改为服务端强制（`AgentMember.dispatch = 'all'`：`task_create` 的 `start` 不生效，`task_start` 拒绝）。「向 Riffet 之外发送」发生在 CLI 自己的工具里（shell、网页），服务端拦不到，仍靠提示词；后台运行以 `dontAsk` 启动，这类工具直接被拒（§6）。
 - 归档的旧主对话和改版前按话题建的会话只能通过搜索打开。服务端已拒绝客户端在主对话还能打开时在助理项目里建第二条会话（`ASSISTANT_CONVERSATION_EXISTS`，`assertNoOtherConversation`）；是否为旧主对话提供「以前的对话」入口，看使用后的需要。

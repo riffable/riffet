@@ -72,7 +72,12 @@ const problems = [];
 const MARKER = 'motion-loop:';
 const loopSources = [
   { dirs: ['apps/macos/Riffet', 'apps/mobile/iosApp'], extensions: ['.swift'], test: /\brepeatForever\(|repeatCount\s*=\s*\.infinity|TimelineView\(\s*\.animation/ },
-  { dirs: ['apps/mobile/shared/src', 'apps/mobile/client/src', 'apps/mobile/terminal/src'], extensions: ['.kt'], test: /\binfiniteRepeatable\(|\brememberInfiniteTransition\(/ },
+  {
+    dirs: ['apps/mobile/shared/src', 'apps/mobile/client/src', 'apps/mobile/terminal/src'],
+    extensions: ['.kt'],
+    test: /\binfiniteRepeatable\(|\brememberInfiniteTransition\(/,
+    hint: `unmarked Compose loop — prefer rememberSteppedTurn (ANDROID_INDICATOR_STEP_MS) gated by visualWorkVisibility instead of rememberInfiniteTransition/infiniteRepeatable; if an infinite loop is required for an in-progress/loading indicator or the brand mark, mark it with \`${MARKER} <reason>\` and stop it under reduced motion`,
+  },
   { dirs: ['apps/web/src'], extensions: ['.tsx', '.ts'], test: /\banimate-(spin|pulse)|animate-\[[^\]]*infinite|animation[^;'"]*\binfinite\b/ },
   { dirs: ['apps/web/src'], extensions: ['.css'], test: /(?:^|[\s{;])animation(?:-iteration-count)?\s*:[^;}]*\binfinite\b/, css: true },
 ];
@@ -138,7 +143,7 @@ for (const source of loopSources) {
       lines.forEach((line, index) => {
         if (!source.test.test(line) || block.has(index) || allowed(lines, index)) return;
         if (!loopMarked(lines, index, source.css)) {
-          problems.push(`${path}:${index + 1}: unmarked loop — loops are only for in-progress/loading indicators and the brand mark; say which with \`${MARKER} <reason>\` and stop it under reduced motion`);
+          problems.push(`${path}:${index + 1}: ${source.hint ?? `unmarked loop — loops are only for in-progress/loading indicators and the brand mark; say which with \`${MARKER} <reason>\` and stop it under reduced motion`}`);
         }
       });
     }
@@ -181,7 +186,28 @@ for (const file of walk(join(root, 'apps/web/src'), ['.tsx'])) {
   const lines = read(file);
   lines.forEach((line, index) => {
     if (allowed(lines, index)) return;
+    if (rel(file) !== 'apps/web/src/components/AgentLogo.tsx' && /from ['"][^'"]*\/agent-marks['"]/.test(line)) {
+      problems.push(`${rel(file)}:${index + 1}: render backend icons with AgentLogo so they use the shared colours`);
+    }
     for (const [pattern, hint] of webLiterals) {
+      if (pattern.test(line)) problems.push(`${rel(file)}:${index + 1}: ${hint}`);
+    }
+  });
+}
+
+// --- Mac controls the app draws itself (DECISIONS 2026-12-12) --------------------------------------
+
+const macLiterals = [
+  [/\.help\(/, 'system tooltip — use .tip(_:) (Theme/Tooltip.swift)'],
+  [/\btoolTip\s*=/, 'system tooltip — use setTip(_:) on an AppKit view (Theme/Tooltip.swift)'],
+  [/\.toggleStyle\(\.switch\)/, 'system switch — use .toggleStyle(.riffetSwitch) (Theme/FormStyle.swift)'],
+  [/\.textFieldStyle\(\.roundedBorder\)/, 'system text field — use RiffetFieldStyle() (Theme/FormStyle.swift)'],
+];
+for (const file of walk(join(root, 'apps/macos/Riffet'), ['.swift'])) {
+  const lines = read(file);
+  lines.forEach((line, index) => {
+    if (allowed(lines, index)) return;
+    for (const [pattern, hint] of macLiterals) {
       if (pattern.test(line)) problems.push(`${rel(file)}:${index + 1}: ${hint}`);
     }
   });

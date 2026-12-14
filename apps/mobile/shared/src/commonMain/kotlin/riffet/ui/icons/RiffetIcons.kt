@@ -88,8 +88,14 @@ object RiffetIcons {
 
     val ChevronRight: ImageVector get() = LucideIcons.ChevronRight
 
+    /** A choice row's trailing mark: the value is picked in place (a menu or a sheet), not on a next page. */
+    val ChevronsUpDown: ImageVector get() = LucideIcons.ChevronsUpDown
+
     /** A conversation: the session-list row and the "no sessions yet" state. */
     val Message: ImageVector get() = LucideIcons.Message
+
+    /** Talking to someone (a team member's card): the round bubble, beside a round `+`. */
+    val MessageCircle: ImageVector get() = LucideIcons.MessageCircle
 
     /** A CLI terminal. */
     val Terminal: ImageVector get() = LucideIcons.Terminal
@@ -160,7 +166,9 @@ object RiffetIcons {
 
     /** A warning triangle; the "agent is blocked on you" strip. */
     val Warning: ImageVector get() = LucideIcons.Warning
+    val Wifi: ImageVector get() = LucideIcons.Wifi
     val WifiOff: ImageVector get() = LucideIcons.WifiOff
+    /** The server cannot be reached, or a conversation's stream gave up: a struck-through cloud. */
     val ServerOff: ImageVector get() = LucideIcons.ServerOff
 
     /** A failed run or a dead connection: a circle with an X. */
@@ -176,6 +184,19 @@ object RiffetIcons {
     val Keyboard: ImageVector get() = LucideIcons.Keyboard
 
     val Clock: ImageVector get() = LucideIcons.Clock
+
+    /** Settings home rows. */
+    val Activity: ImageVector get() = LucideIcons.Activity
+    val AppWindow: ImageVector get() = LucideIcons.AppWindow
+    val Blend: ImageVector get() = LucideIcons.Blend
+    val LayoutPanelTop: ImageVector get() = LucideIcons.LayoutPanelTop
+
+    /** Every project (the left panel's 全部项目). */
+    val LayoutGrid: ImageVector get() = LucideIcons.LayoutGrid
+    val Shapes: ImageVector get() = LucideIcons.Shapes
+    val Smartphone: ImageVector get() = LucideIcons.Smartphone
+    val SquareKanban: ImageVector get() = LucideIcons.SquareKanban
+    val Type: ImageVector get() = LucideIcons.Type
 
     /** A project header. */
     val Folder: ImageVector get() = LucideIcons.Folder

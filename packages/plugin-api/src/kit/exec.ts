@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { signalOwnedGroup } from './child-process.js';
 
 export interface ProcessResult { code: number | null; stdout: string; stderr: string; stdoutData: Buffer; stderrData: Buffer; timedOut: boolean; truncated: boolean; aborted?: boolean; spawnErrorCode?: string; }
 export interface ProcessOptions {
@@ -32,30 +33,23 @@ export function runProcess(file: string, args: string[], options: ProcessOptions
     let timer: NodeJS.Timeout | undefined;
     let killTimer: NodeJS.Timeout | undefined;
     const child = spawn(file, args, { cwd: options.cwd, env: options.env, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
-    const kill = (signal: NodeJS.Signals): void => {
-      if (child.pid && process.platform !== 'win32') {
-        try { process.kill(-child.pid, signal); return; } catch { /* The group may have exited; fall back to the direct child. */ }
-      }
-      try { child.kill(signal); } catch { /* The child may already have exited. */ }
-    };
     const stopWithEscalation = (): void => {
-      kill('SIGTERM');
-      if (!killTimer) killTimer = setTimeout(() => {
-        kill('SIGKILL');
-        // A helper outside the launcher's group may still hold the other end of these pipes.
+      if (killTimer) return;
+      // Explicit abort is final. Kill the owned group in a single operation before
+      // the launcher can exit, leaving an ignored TERM behind in a helper.
+      const send = (signal: NodeJS.Signals) => {
+        try { signalOwnedGroup(child, signal); } catch { /* permissions changed */ }
+      };
+      const forced = aborted;
+      send(forced ? 'SIGKILL' : 'SIGTERM');
+      killTimer = setTimeout(() => {
+        if (!forced) send('SIGKILL');
+        // An independently detached helper can keep pipes open even after the
+        // launcher exited. Close our ends without signalling the old group.
         child.stdin.destroy();
         child.stdout.destroy();
         child.stderr.destroy();
       }, 500);
-    };
-    const finishStop = () => {
-      if (!killTimer) return;
-      clearTimeout(killTimer);
-      // A launcher can exit on TERM while its helper ignores TERM and has closed its pipes.
-      // The direct child has already exited. Address only the process group we created.
-      if (process.platform !== 'win32' && child.pid) {
-        try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the group has already exited */ }
-      }
     };
     const append = (target: 'stdout' | 'stderr', chunk: Buffer) => {
       const remaining = Math.max(0, maxBytes - kept);
@@ -100,7 +94,7 @@ export function runProcess(file: string, args: string[], options: ProcessOptions
       settled = true;
       options.signal?.removeEventListener('abort', onAbort);
       if (timer) clearTimeout(timer);
-      finishStop();
+      clearTimeout(killTimer);
       if (lineFailure) { reject(lineFailure); return; }
       const stdout = Buffer.concat(stdoutChunks);
       const errorData = Buffer.from([Buffer.concat(stderrChunks).toString('utf8'), error.message].filter(Boolean).join('\n'));
@@ -112,7 +106,7 @@ export function runProcess(file: string, args: string[], options: ProcessOptions
       settled = true;
       options.signal?.removeEventListener('abort', onAbort);
       if (timer) clearTimeout(timer);
-      finishStop();
+      clearTimeout(killTimer);
       if (lineFailure) { reject(lineFailure); return; }
       const stdout = Buffer.concat(stdoutChunks), stderr = Buffer.concat(stderrChunks);
       resolve({ code, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), stdoutData: stdout, stderrData: stderr, timedOut, truncated, ...(aborted ? { aborted } : {}) });

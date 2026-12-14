@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DisplayPreferences.shared.applyAppearance()
             DisplayPreferences.shared.applyIcon()
             QuickPrompt.install()
+            MenuBarController.shared.install()
             Updater.shared.start()
             WidgetSnapshotWriter.start()
             CursorGuard.install()
@@ -189,20 +190,17 @@ enum InstallLocation {
 
     @MainActor
     private static func present() {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = translocated ? String(localized: "Riffet 正在被系统隔离运行") : String(localized: "请把 Riffet 放进「应用程序」文件夹")
-        alert.informativeText = translocated
+        let title = translocated ? String(localized: "Riffet 正在被系统隔离运行") : String(localized: "请把 Riffet 放进「应用程序」文件夹")
+        let message = translocated
             ? String(localized: "你是直接从下载文件夹等位置打开的，系统把它放到了一个临时的只读位置，Agent 的 hook 命令会因此失效。请退出 Riffet，把它拖进「应用程序」文件夹，再从那里打开。")
             : String(localized: "Agent 的 hook 命令里记录的是这个 App 的路径，位置变动后会失效。请退出 Riffet，把它拖进「应用程序」文件夹，再从那里打开。")
-        alert.addButton(withTitle: String(localized: "打开「应用程序」文件夹"))
-        if !translocated { alert.addButton(withTitle: String(localized: "在 Finder 中显示")) }
-        alert.addButton(withTitle: String(localized: "稍后"))
+        var actions = [String(localized: "打开「应用程序」文件夹")]
+        if !translocated { actions.append(String(localized: "在 Finder 中显示")) }
         NSApp.activate()
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
+        let response = DrawnDialog.choose(title, message: message, actions: actions, cancelTitle: "稍后")
+        if response == 0 {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
-        } else if response == .alertSecondButtonReturn, !translocated {
+        } else if response == 1 {
             NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         }
     }

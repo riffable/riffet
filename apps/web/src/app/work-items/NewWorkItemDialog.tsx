@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { WORK_ITEM_LIMITS, workItemAgentChoice, type NativeBackendCatalogEntry, type WorkItem, type WorkItemAssignee } from '@contracts';
+import { WORK_ITEM_LIMITS, workItemAgentChoice, type AgentMember, type NativeBackendCatalogEntry, type WorkItem, type WorkItemAssignee } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Select, Textarea } from '@/components/ui/controls';
@@ -18,11 +18,15 @@ export interface NewWorkItemDraft { projectId?: string; parentId?: string }
 const NO_PROJECT = '';
 const OWNER = 'owner';
 
-/** The agents an item can be given to, and the owner. Quick chat is no worker. */
-export function assigneeChoices(backends: readonly NativeBackendCatalogEntry[]): WorkItemAssignee[] {
-  return [...backends.filter((entry) => entry.backendId !== 'chat' && entry.available).map((entry): WorkItemAssignee => ({ kind: 'agent', backendId: entry.backendId })), { kind: 'owner' }];
+/** The agents and team members an item can be given to, and the owner. Quick chat is no worker. */
+export function assigneeChoices(backends: readonly NativeBackendCatalogEntry[], members: readonly AgentMember[] = []): WorkItemAssignee[] {
+  return [
+    ...backends.filter((entry) => entry.backendId !== 'chat' && entry.available).map((entry): WorkItemAssignee => ({ kind: 'agent', backendId: entry.backendId })),
+    ...members.filter((member) => !member.archivedAt).map((member): WorkItemAssignee => ({ kind: 'member', memberId: member.id })),
+    { kind: 'owner' },
+  ];
 }
-export const assigneeValue = (assignee: WorkItemAssignee) => assignee.kind === 'owner' ? OWNER : assignee.backendId;
+export const assigneeValue = (assignee: WorkItemAssignee) => assignee.kind === 'owner' ? OWNER : assignee.kind === 'member' ? `member:${assignee.memberId}` : assignee.backendId;
 
 /** The first non-empty line is the title, the rest the description. A first line past the limit is cut and the whole text kept as the description. */
 export function splitTaskText(text: string): { title: string; description?: string } {

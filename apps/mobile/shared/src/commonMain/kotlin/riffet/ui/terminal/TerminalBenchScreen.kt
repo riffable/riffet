@@ -4,8 +4,8 @@ import riffet.ui.theme.appearancePageBackground
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.materialBackdropEnabled
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -60,7 +60,7 @@ import riffet_mobile.shared.generated.resources.*
  * Modes: 静止 (the default, so the page opens on a still screen) only invalidates every frame, so
  * the cost is drawing alone; agent 输出 appends a few lines every ~120 ms, the pace of an agent CLI
  * streaming an answer; 整屏重绘 repaints every row in place each frame with only the spinner line
- * changing, which is what tmux sends while a TUI animates; 高速滚动 appends a line every frame, a
+ * changing, which is what riffet-mux sends while a TUI animates; 高速滚动 appends a line every frame, a
  * stress case well beyond any real CLI.
  *
  * Nothing on this page may change the canvas's size while it runs: a resize repaints the whole
@@ -136,7 +136,7 @@ internal fun TerminalBenchScreen(onBack: () -> Unit) {
                 var lastBurst = 0L
                 while (true) {
                     var reportDue = false
-                    withFrameNanos { now ->
+                    withFrameNanos { now -> // compose-pitfalls: allow terminal frame benchmark harness
                         if (lastFrame != 0L) stats.interval(now - lastFrame)
                         lastFrame = now
                         val emulator = state.emulator

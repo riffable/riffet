@@ -3,16 +3,11 @@ package riffet.ui.session
 import riffet.i18n.L10n
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.rememberSteppedTurn
 import riffet.ui.theme.rememberVisualWorkVisibility
 import riffet.ui.theme.visualWorkActive
 import riffet.ui.theme.visualWorkVisibility
-import androidx.compose.runtime.rememberUpdatedState
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -55,6 +50,8 @@ import riffet_mobile.shared.generated.resources.session_delegated_both
 import riffet_mobile.shared.generated.resources.session_delegated_workflows
 import riffet_mobile.shared.generated.resources.session_delegated_workflows_part
 import riffet_mobile.shared.generated.resources.session_delegated_agents_part
+import riffet_mobile.shared.generated.resources.session_resuming
+import riffet_mobile.shared.generated.resources.session_sending
 import riffet_mobile.shared.generated.resources.session_working
 
 /**
@@ -77,6 +74,9 @@ internal fun WorkingIndicator(
     run: Run?,
     outputRate: OutputRate?,
     stopping: Boolean = false,
+    resuming: Boolean = false,
+    sending: Boolean = false,
+    compacting: Boolean = false,
     progressLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -88,16 +88,8 @@ internal fun WorkingIndicator(
     val animate = visualWorkActive(visibility.visible, decorative = true)
     // A liveness pulse uses the long motion role; reduced motion leaves a steady status dot.
     val pulseDuration = motion.LONG * 3
-    val pulse = if (!animate || pulseDuration == 0) rememberUpdatedState(1f) else {
-        // motion-loop: liveness pulse; animate is false under reduced motion
-        rememberInfiniteTransition(label = "working").animateFloat(
-            initialValue = 0.35f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = pulseDuration, easing = motion.Standard),
-                repeatMode = RepeatMode.Reverse,
-            ), label = "pulse",
-        )
-    }
+    // motion-loop: liveness pulse, in steps; animate is false under reduced motion
+    val pulse = rememberSteppedTurn(animate && pulseDuration > 0, periodMillis = pulseDuration * 2L)
     // Tabular figures, so the timer does not shimmer sideways as it counts.
     val elapsedStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
     // Ticks only while the row is on screen; a settled transcript holds no timer.
@@ -113,13 +105,20 @@ internal fun WorkingIndicator(
         Spacer(
             Modifier
                 .size(8.dp)
-                .graphicsLayer { alpha = pulse.value }
+                .graphicsLayer {
+                    // Out and back over one turn, 0.35 to full.
+                    val turn = pulse?.floatValue ?: 0.5f
+                    alpha = 0.35f + 0.65f * motion.Standard.transform(if (turn < 0.5f) turn * 2f else 2f - turn * 2f)
+                }
                 .clip(CircleShape)
                 .background(colors.accent),
         )
         Spacer(Modifier.width(metrics.controlInset / 2))
         val label = when {
             stopping -> L10n.uiText("activity.state.stopping")
+            resuming -> stringResource(Res.string.session_resuming)
+            sending -> stringResource(Res.string.session_sending)
+            compacting -> L10n.uiText("activity.compaction.running")
             progressLabel != null -> progressLabel
             else -> stringResource(Res.string.session_working)
         }

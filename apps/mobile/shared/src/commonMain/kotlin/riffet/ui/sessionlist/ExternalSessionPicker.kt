@@ -280,7 +280,7 @@ internal fun ExternalSessionPickerSheet(
                             OptionRow(
                                 label = entry.title,
                                 description = listOfNotNull(where, entry.gitBranch, time).joinToString(" · "),
-                                icon = AgentMarks.vector(agentKey) ?: RiffetIcons.Message,
+                                icon = riffet.ui.agents.rememberAgentVector(agentKey),
                                 iconTint = colors.agentMarkTint(agentKey),
                                 selected = false,
                                 disabledReason = if (entry.cwdExists) null else stringResource(Res.string.external_directory_missing),

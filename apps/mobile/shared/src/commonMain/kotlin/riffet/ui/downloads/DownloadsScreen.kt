@@ -7,14 +7,14 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.border
 import androidx.compose.ui.unit.sp
 import riffet.ui.design.surfaces
-import riffet.ui.app.pageColor
-import riffet.ui.app.cardColor
-import riffet.ui.app.pageBackground
+import riffet.ui.page.pageColor
+import riffet.ui.page.cardColor
+import riffet.ui.page.pageBackground
 import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -73,11 +73,12 @@ import riffet.shared.downloadMimeType
 import riffet.shared.APK_MIME_TYPE
 import riffet.shared.INTERRUPTED_DOWNLOAD_ERROR
 import riffet.ui.files.formatBytes
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.SnackbarNotice
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.SnackbarNotice
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.settings.SettingsMessageBanner
@@ -113,7 +114,7 @@ fun DownloadsScreen(
 
     SnackbarNotice(message) { shown -> if (message == shown) message = null }
 
-    riffet.ui.app.RiffetPageScaffold(modifier = modifier, topBar = {
+    riffet.ui.page.RiffetPageScaffold(modifier = modifier, topBar = {
         PageTopBar(title = stringResource(Res.string.downloads_title), onBack = onBack) {
             if (items.any { it.state != DownloadState.RUNNING }) {
                 RiffetTextButton(onClick = { clearingHistory = true }) {
@@ -138,7 +139,7 @@ fun DownloadsScreen(
         AnimatedContent(
             targetState = items.isEmpty(),
             modifier = Modifier.fillMaxSize(),
-            transitionSpec = { pageMotion.transition() },
+            transitionSpec = { pageMotion.revealTransition() },
             label = "downloads-surface",
         ) { empty ->
             if (empty) {
@@ -156,7 +157,7 @@ fun DownloadsScreen(
                     }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + 24.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + 24.dp), // compose-pitfalls: allow pushed page with static scaffold insets
                     ) {
                         groups.forEach { (label, rows) ->
                             item(key = "group:$label", contentType = "group") {
@@ -177,7 +178,7 @@ fun DownloadsScreen(
                                     DownloadRow(
                                         item = item,
                                         projectName = projectName(item.projectId),
-                                        canRetry = api != null,
+                                        canRetry = item.canRetryOn(api),
                                         onOpen = {
                                             if (!openDownload(item)) message = openFailedMessage
                                         },
@@ -199,7 +200,7 @@ fun DownloadsScreen(
         }
     }
 
-    deleting?.takeIf { riffet.ui.app.LocalPageActive.current }?.let { item ->
+    deleting?.takeIf { riffet.ui.theme.LocalPageActive.current }?.let { item ->
         ConfirmDialog(
             title = stringResource(Res.string.confirm_delete_file_title, if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name),
             message = stringResource(Res.string.confirm_delete_file_message),
@@ -285,7 +286,7 @@ private fun DownloadRow(
     }
     val statusColor = if (item.state == DownloadState.FAILED) scheme.error else scheme.onSurfaceVariant
     val card = cardColor()
-    val containerColor by animateColorAsState(
+    val containerColor by animatePremultipliedColorAsState(
         targetValue = if (!grouped && item.state == DownloadState.RUNNING) surfaces.rowSelected else card,
         animationSpec = motion.effects(),
         label = "download-container",
@@ -315,7 +316,7 @@ private fun DownloadRow(
                     modifier = Modifier.size(28.dp))
                 Column(Modifier.weight(1f)) {
                     Text(if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name,
-                        style = typography.body, color = colors.fg,
+                        style = typography.row, color = colors.fg,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(statusLine(item), style = typography.caption, color = statusColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val meta = listOfNotNull(projectName, item.path).joinToString(" · ")
@@ -344,7 +345,7 @@ private fun DownloadRow(
             },
             headlineContent = {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name, style = LocalRiffetTypography.current.body, color = scheme.onSurface,
+                    Text(if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name, style = LocalRiffetTypography.current.row, color = scheme.onSurface,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (item.state == DownloadState.RUNNING) {
                         RiffetIconButton(onClick = onCancel) {
@@ -440,6 +441,7 @@ private fun DownloadMenu(
             if (saved) RiffetMenuItem(openLabel, { open = false; onOpen() }, icon = RiffetIcons.ExternalLink)
             if (!saved && canRetry) RiffetMenuItem(stringResource(Res.string.downloads_retry), { open = false; onRetry() }, icon = RiffetIcons.Refresh)
             RiffetMenuItem(stringResource(Res.string.downloads_remove), { open = false; onRemove() }, icon = RiffetIcons.Close)
+            if (saved) RiffetMenuSeparator()
             if (saved) RiffetMenuItem(stringResource(Res.string.downloads_delete_file), { open = false; onDelete() }, icon = RiffetIcons.Trash, danger = true)
         }
     }

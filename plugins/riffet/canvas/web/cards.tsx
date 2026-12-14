@@ -37,7 +37,7 @@ export interface CardActions {
 export interface Pulse { rate: number; series: number[] }
 
 /** The agent answer's own form: no other kind of node wears it. */
-const answerCard = 'rounded-[14px] border border-line bg-elevated shadow-[0_1px_1px_rgb(0_0_0/0.03),0_10px_28px_-16px_rgb(0_0_0/0.22)]';
+const answerCard = 'rounded-card border border-line bg-elevated shadow-[0_1px_1px_rgb(0_0_0/0.03),0_10px_28px_-16px_rgb(0_0_0/0.22)]';
 const answerHover = 'hover:border-line-strong hover:shadow-[0_1px_1px_rgb(0_0_0/0.04),0_16px_36px_-16px_rgb(0_0_0/0.3)]';
 const clamp = (lines: number): CSSProperties => ({ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: lines, overflow: 'hidden' });
 const SIZE_TRANSITION = 'width 420ms cubic-bezier(0.33, 1, 0.68, 1), height 420ms cubic-bezier(0.33, 1, 0.68, 1), opacity 200ms, box-shadow 200ms, border-color 200ms';
@@ -112,10 +112,10 @@ function Prompt({ node, far, press, className, style }: { node: Extract<FlowNode
   const m = useMessages(catalogs);
   const steers = node.detail?.steers ?? [];
   const { images, others } = attachmentsOf(node.detail?.attachments ?? []);
-  if (far) return <div {...press} className={cn(className, 'rounded-[14px]', node.variant === 'brief' ? 'border border-dashed border-fg/20' : 'bg-fg/10')} style={style} />;
+  if (far) return <div {...press} className={cn(className, 'rounded-card', node.variant === 'brief' ? 'border border-dashed border-fg/20' : 'bg-fg/10')} style={style} />;
   if (node.variant === 'command') {
     return (
-      <div {...press} className={cn(className, 'flex cursor-pointer items-center rounded-[12px] border border-line bg-muted px-3.5 font-mono text-[12.5px] text-fg hover:border-line-strong')} style={style}>
+      <div {...press} className={cn(className, 'flex cursor-pointer items-center rounded-container border border-line bg-muted px-3.5 font-mono text-[12.5px] text-fg hover:border-line-strong')} style={style}>
         <span className="truncate">{node.text}</span>
       </div>
     );
@@ -124,7 +124,7 @@ function Prompt({ node, far, press, className, style }: { node: Extract<FlowNode
   return (
     <div
       {...press}
-      className={cn(className, 'flex cursor-pointer flex-col rounded-[14px] px-4 py-3',
+      className={cn(className, 'flex cursor-pointer flex-col rounded-card px-4 py-3',
         brief ? 'border border-line bg-elevated/70 hover:border-line-strong' : 'bg-bubble hover:brightness-[0.985]')}
       style={style}
     >
@@ -158,7 +158,7 @@ export function NextPrompt({ node, pending, fresh, onOpen }: { node: FlowNext; p
   const style: CSSProperties = { left: node.x, top: node.y, width: node.w, minHeight: node.h };
   if (pending !== undefined) {
     return (
-      <div key="pending" className={cn('absolute flex items-start gap-2 rounded-[14px] bg-bubble px-4 py-3', fresh && 'canvas-enter')} style={style}>
+      <div key="pending" className={cn('absolute flex items-start gap-2 rounded-card bg-bubble px-4 py-3', fresh && 'canvas-enter')} style={style}>
         <p className="min-w-0 flex-1 break-words text-[13px] leading-[19px] text-fg" style={clamp(Math.min(3, lineCount(pending, node.w - 32, 13)))}>{pending}</p>
         <Spinner className="mt-[3px] size-3 shrink-0 text-fg-3" />
       </div>
@@ -171,7 +171,7 @@ export function NextPrompt({ node, pending, fresh, onOpen }: { node: FlowNext; p
       role="button"
       tabIndex={0}
       aria-label={m.continueChat}
-      className={cn('absolute flex cursor-pointer items-center gap-2 rounded-[14px] border border-line px-4 text-[13px] text-fg-3 outline-none transition-colors hover:border-line-strong focus-visible:border-line-strong focus-visible:ring-2 focus-visible:ring-focus', fresh && 'canvas-enter')}
+      className={cn('absolute flex cursor-pointer items-center gap-2 rounded-card border border-line px-4 text-[13px] text-fg-3 outline-none transition-colors hover:border-line-strong focus-visible:border-line-strong focus-visible:ring-2 focus-visible:ring-focus', fresh && 'canvas-enter')}
       style={{ ...style, height: node.h }}
       onClick={onOpen}
       onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(); } }}
@@ -187,7 +187,7 @@ function AttachmentThumb({ id }: { id: string }) {
   const { sessions } = usePluginHost();
   const [failed, setFailed] = useState(false);
   if (failed) return null;
-  return <img src={sessions.attachmentUrl(id)} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} className="h-11 max-w-24 shrink-0 rounded-[6px] border border-line bg-muted object-cover" />;
+  return <img src={sessions.attachmentUrl(id)} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} className="h-11 max-w-24 shrink-0 rounded-small border border-line bg-muted object-cover" />;
 }
 
 /** A turn no one typed: a background task or subagent reported back, or the agent carried on alone. */
@@ -195,7 +195,7 @@ function Signal({ node, far, cutoff, press, className, style }: { node: Extract<
   const m = useMessages(catalogs);
   const arrivals = (node.detail?.arrivals ?? []).filter((arrival) => arrival.at <= cutoff);
   return (
-    <div {...press} className={cn(className, 'flex cursor-pointer flex-col justify-center rounded-[12px] border border-dashed px-3', far ? 'border-fg/20' : 'border-line-strong bg-[var(--canvas-paper)]/60 hover:bg-elevated/60')} style={style}>
+    <div {...press} className={cn(className, 'flex cursor-pointer flex-col justify-center rounded-container border border-dashed px-3', far ? 'border-fg/20' : 'border-line-strong bg-[var(--canvas-paper)]/60 hover:bg-elevated/60')} style={style}>
       {!far && (arrivals.length ? arrivals.map((arrival) => (
         <span key={arrival.id} className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-2" style={{ height: ROW.signalRow }}>
           {arrival.status === 'failed' ? <IconCircleAlert className="size-3 shrink-0 text-danger" /> : arrival.status === 'running' ? <Spinner className="size-3 shrink-0" /> : <IconCircleCheck className="size-3 shrink-0 text-fg-3" />}
@@ -315,7 +315,7 @@ export function BlockView({ block, cutoff }: { block: Block; cutoff: number }) {
     case 'plan': {
       const entries = block.step.entries ?? [];
       return (
-        <div className="-mx-1.5 flex flex-col rounded-lg border border-line-soft px-2 py-1" style={{ height: block.h }}>
+        <div className="-mx-1.5 flex flex-col rounded-container border border-line-soft px-2 py-1" style={{ height: block.h }}>
           <span className="flex h-[20px] items-center gap-1.5 text-[11px] font-medium text-fg-3"><IconListChecks className="size-3" />{m.plan}</span>
           {entries.slice(0, entries.length - block.hidden).map((entry, index) => (
             <span key={index} className="flex min-w-0 items-center gap-2 text-[12px]" style={{ height: ROW.planRow }}>
@@ -330,7 +330,7 @@ export function BlockView({ block, cutoff }: { block: Block; cutoff: number }) {
     case 'actor': {
       const Icon = block.step.kind === 'subagent' ? IconSparkles : IconSquareTerminal;
       return (
-        <div className="-mx-1.5 flex items-center gap-2 rounded-lg border border-line-soft px-1.5 text-[12px] text-fg-2" style={{ height: block.h }}>
+        <div className="-mx-1.5 flex items-center gap-2 rounded-container border border-line-soft px-1.5 text-[12px] text-fg-2" style={{ height: block.h }}>
           <Icon className="size-3 shrink-0 text-fg-3" />
           <span className="min-w-0 flex-1 truncate">{block.step.label}</span>
           <span className="shrink-0 text-[11px] tabular-nums text-fg-4">{formatDuration(block.step.end - block.step.start)}</span>
@@ -479,14 +479,14 @@ function Ledger({ node, far, focusPath, onFile, press, className, style }: { nod
   const ground = { ...style, background: GROUND };
   if (far) {
     return (
-      <div {...press} className={cn(className, 'cursor-pointer rounded-[6px]')} style={ground}>
+      <div {...press} className={cn(className, 'cursor-pointer rounded-small')} style={ground}>
         {rule}
         <span className="absolute left-3.5 top-[9px] h-1.5 w-2/5 rounded-full bg-fg/10" />
       </div>
     );
   }
   return (
-    <div {...press} className={cn(className, 'flex cursor-pointer flex-col rounded-[6px]')} style={{ ...ground, padding: '0 6px 0 14px' }}>
+    <div {...press} className={cn(className, 'flex cursor-pointer flex-col rounded-small')} style={{ ...ground, padding: '0 6px 0 14px' }}>
       {rule}
       <div className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-fg-3" style={{ height: CHANGE.head }}>
         <span>{changes.length === 1 ? m.oneFile : m.files(changes.length)}</span>
@@ -510,7 +510,7 @@ function FileRows({ change, base, lines, focused, onFile }: { change: FileChange
   const name = path.slice(slash + 1), dir = slash > 0 ? path.slice(0, slash + 1) : '';
   return (
     <div onPointerEnter={() => onFile(change.path)} onPointerLeave={() => onFile(undefined)}>
-      <div className={cn('-mx-1.5 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-hover', focused && 'bg-hover')} style={{ height: CHANGE.file }} title={change.path}>
+      <div className={cn('-mx-1.5 flex min-w-0 items-center gap-1.5 rounded-control px-1.5 transition-colors hover:bg-hover', focused && 'bg-hover')} style={{ height: CHANGE.file }} title={change.path}>
         <span className={cn('w-2.5 shrink-0 text-center font-mono text-[11px] leading-none', change.created ? 'text-[var(--diff-add-marker)]' : change.deleted ? 'text-[var(--diff-del-marker)]' : 'text-fg-4')}>
           {change.created ? '+' : change.deleted ? '−' : '·'}
         </span>
@@ -521,7 +521,7 @@ function FileRows({ change, base, lines, focused, onFile }: { change: FileChange
           : <span className="shrink-0 text-[10.5px] text-fg-4">{m.byCommand}</span>}
       </div>
       {lines > 0 && (
-        <div className="canvas-fade -mx-1 overflow-hidden rounded-md bg-muted font-mono text-[10.5px]" style={{ padding: `${CHANGE.inset}px 0`, marginBottom: CHANGE.gap }}>
+        <div className="canvas-fade -mx-1 overflow-hidden rounded-control bg-muted font-mono text-[10.5px]" style={{ padding: `${CHANGE.inset}px 0`, marginBottom: CHANGE.gap }}>
           {change.preview.slice(0, lines).map((line, index) => line.type === 'gap'
             ? <div key={index} className="mx-2 border-t border-dashed border-line" style={{ height: CHANGE.line / 2, marginTop: CHANGE.line / 2 }} />
             : (
@@ -558,7 +558,7 @@ export function ArtifactImage({ item, className, style, onView, onBroken }: { it
       onError={failed}
       onClick={(event) => { event.stopPropagation(); onView(item); }}
       onDoubleClick={(event) => event.stopPropagation()}
-      className={cn('block cursor-zoom-in rounded-[7px] border border-line-strong bg-muted object-cover object-left-top', className)}
+      className={cn('block cursor-zoom-in rounded-small border border-line-strong bg-muted object-cover object-left-top', className)}
     />
   );
 }
@@ -575,13 +575,13 @@ function Shelf({ node, far, onView, onBroken, press, className, style }: { node:
   return (
     <div {...press} className={cn(className, 'cursor-pointer')} style={style}>
       {items.slice(0, shown).map((item, index) => far
-        ? <span key={item.key} className="absolute top-0 rounded-[7px] bg-fg/[0.07]" style={{ left: at(index), width: ART.w, height: ART.h }} />
+        ? <span key={item.key} className="absolute top-0 rounded-small bg-fg/[0.07]" style={{ left: at(index), width: ART.w, height: ART.h }} />
         : (
           <figure key={item.key} className="absolute top-0 m-0" style={{ left: at(index), width: ART.w }} title={item.path ?? item.name}>
             {item.kind === 'image'
               ? <ArtifactImage item={item} className="w-full" style={{ height: ART.h }} onView={onView} onBroken={onBroken} />
               : (
-                <div className="flex flex-col overflow-hidden rounded-[7px] border border-line-strong bg-subtle" style={{ height: ART.h }}>
+                <div className="flex flex-col overflow-hidden rounded-small border border-line-strong bg-subtle" style={{ height: ART.h }}>
                   <div className="flex h-4 shrink-0 items-center gap-[3px] border-b border-line bg-muted px-1.5">
                     {[0, 1, 2].map((dot) => <span key={dot} className="size-[5px] rounded-full bg-fg-4/60" />)}
                   </div>
@@ -592,7 +592,7 @@ function Shelf({ node, far, onView, onBroken, press, className, style }: { node:
           </figure>
         ))}
       {more > 0 && (
-        <span className={cn('absolute top-0 grid place-items-center rounded-[7px]', far ? 'bg-fg/[0.07]' : 'border border-dashed border-line-strong text-xs tabular-nums text-fg-3 hover:text-fg')} style={{ left: at(shown), width: ART.w, height: ART.h }}>
+        <span className={cn('absolute top-0 grid place-items-center rounded-small', far ? 'bg-fg/[0.07]' : 'border border-dashed border-line-strong text-xs tabular-nums text-fg-3 hover:text-fg')} style={{ left: at(shown), width: ART.w, height: ART.h }}>
           {!far && `+${more}`}
         </span>
       )}
@@ -609,7 +609,7 @@ export function Lightbox({ item, onClose }: { item: Artifact; onClose: () => voi
   }, [onClose]);
   return (
     <div data-canvas-scroll role="dialog" aria-label={item.name} className="canvas-fade absolute inset-0 z-30 flex cursor-zoom-out flex-col items-center justify-center gap-2 bg-black/70 p-8" onClick={onClose}>
-      <img src={item.src} alt="" className="min-h-0 max-w-full rounded-[7px] object-contain" />
+      <img src={item.src} alt="" className="min-h-0 max-w-full rounded-container object-contain" />
       <span className="font-mono text-[11px] text-white/80">{item.name}</span>
     </div>
   );

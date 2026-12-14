@@ -472,7 +472,6 @@ export function buildRiffetExtensions(input: RiffetCatalogInput): RiffetExtensio
       ].join('\n')
     : '_暂无已注册的 Agent 后端。_';
 
-  const assistantSettings = input.settings.assistant;
   const defaultBackend = input.settings.defaultBackendId;
   const defaultApproval = defaultBackend ? input.settings.nativeBackendDefaults?.[defaultBackend]?.approval : undefined;
   const overviewConfig = [
@@ -489,12 +488,8 @@ export function buildRiffetExtensions(input: RiffetCatalogInput): RiffetExtensio
     `- **默认审批模式**：\`${defaultApproval ?? 'default'}\``,
     `- **新会话自动作为任务**：${input.settings.workItems?.composerSessions ? '开启' : '关闭'}（设置 › 任务看板）`,
     '',
-    '## 个人助理运行配置（设置 › 个人助理）',
-    '',
-    `- **后台跟进任务**：${assistantSettings?.supervision ? '开启' : '关闭'}`,
-    `- **自动记忆整理**：${assistantSettings?.consolidation === false ? '关闭' : '开启'}`,
-    `- **24 小时后台运行上限**：${assistantSettings?.dailyRuns ?? '默认上限'} 次`,
-    `- **开始任务前确认策略**：\`${assistantSettings?.dispatch ?? 'edits'}\``,
+    `- **看板任务的默认督办成员**：${input.settings.workItems?.supervisor ? `\`${input.settings.workItems.supervisor}\`` : '不督办'}（设置 › 任务看板）`,
+    '- 各成员的模型、记忆整理、每日后台运行上限与开始任务前的确认策略在各自的成员配置里。',
     '',
     '## Agent 扩展能力兼容矩阵',
     '',

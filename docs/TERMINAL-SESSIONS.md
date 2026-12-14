@@ -10,6 +10,8 @@ Codex 的 provider 切换沿用这个绑定：目标配置须共享会话目录�
 
 `Session.backendProfileId` 保存用户选择，`nativeRuntime.profileId` 保存实际 writer，`configPending` 表示等待应用。当前轮次、交互、子任务、后台活动和活跃 Goal 保留在原进程；空闲后先准备目标连接，再核验并释放旧 writer，通过 `thread/resume` 恢复原 `nativeSessionId`。目标绑定与清除 pending 同时保存，journal generation 和消息身份保持不变。目标失败时恢复原 provider，并保留选择供重试；归档或关闭会取消尚未执行的切换。整个过程不创建 fork，不改写原生历史。
 
+Cursor 的对话记录不属于账号：同一个聊天可以由 CLI 登录和网关轮流续接（CLI 2026.12.02 双向实测）。所以各提供商共用内置提供商的 `chats/`：网关目录里的 `chats` 是指向它的链接，`continuationKey` 取聊天目录的真实路径；网关目录原有的聊天按 `<md5(cwd)>/<chatId>` 逐个 rename 过去，遇到同一聊天 ID 两边都有或跨卷时保留原目录，该提供商不参与切换。成员会话本来就把所有提供商的聊天放在 `cursor-standing/`。切换时插件的 `configure` 拿到目标 profile，空闲就带 `--resume` 用目标 profile 重启 CLI，忙时记为 `configPending`，等空闲再重启；`backendProfileId` 仍由核心在 `configure` 返回后写入。
+
 ## 发现（driver）
 
 `listExternalSessions` 只读 provider 自己的文件或索引，不启动会话、不发模型请求、不跑 hook。

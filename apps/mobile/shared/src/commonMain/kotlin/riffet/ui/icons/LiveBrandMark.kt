@@ -35,9 +35,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.toPath
 import kotlin.math.floor
-import kotlin.random.Random
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import riffet.ui.timeline.rememberReducedMotion
+import riffet.contracts.ANDROID_INDICATOR_STEP_MS
+import riffet.ui.theme.rememberReducedMotion
+import riffet.ui.theme.rememberVisualWorkVisibility
+import riffet.ui.theme.visualWorkActive
+import riffet.ui.theme.visualWorkVisibility
 
 /*
  * The living Riffet mark, ported from `LiveBrandMark` in `apps/web/src/components/BrandMark.tsx` and
@@ -69,33 +73,60 @@ fun LiveBrandMark(
     var picked by remember { mutableStateOf(LiveBrandStyle.entries.random()) }
     val current = style ?: picked
     val clock = remember { mutableLongStateOf(0L) }
+    val settled = remember { mutableStateOf(false) }
+    val activeStyle = remember { mutableStateOf(current) }
     val bounce = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     val interaction = remember { MutableInteractionSource() }
     val scratch = remember { Scratch() }
+    val visibility = rememberVisualWorkVisibility()
 
-    // A hidden page (a tab out of view, a page under another) stops the loop and resumes it from
-    // the same frame; nothing redraws while nobody can see it.
-    val running = riffet.ui.theme.visualWorkActive()
-    LaunchedEffect(current) { clock.longValue = 0L }
-    LaunchedEffect(current, reduced, running) {
+    // A hidden page or off-screen mark stops immediately. Ambient styles play one stepped cycle on
+    // mount or tap and settle to the static resting mark (0 Hz idle); an explicit Run loading mark
+    // loops continuously at the stepped indicator cadence while visible.
+    val running = visualWorkActive(visibility.visible, decorative = current != LiveBrandStyle.Run)
+    val continuous = style == LiveBrandStyle.Run && !once
+    LaunchedEffect(current, reduced, running, once, continuous) {
+        if (activeStyle.value != current) {
+            activeStyle.value = current
+            clock.longValue = 0L
+            settled.value = false
+        }
         if (reduced) {
             clock.longValue = 0L
             return@LaunchedEffect
         }
         if (!running) return@LaunchedEffect
+        if (!continuous && settled.value) return@LaunchedEffect
+        val limitNanos = when {
+            once -> ONCE_SETTLED_NANOS
+            continuous -> Long.MAX_VALUE
+            else -> settleNanosOf(current)
+        }
+        val stepMillis = ANDROID_INDICATOR_STEP_MS.toLong()
         var origin = -1L
         while (true) {
-            withFrameNanos { now ->
+            val frameMillis = withFrameNanos { now -> // compose-pitfalls: allow stepped brand clock throttled by ANDROID_INDICATOR_STEP_MS and settled to 0 Hz when ambient
                 if (origin < 0L) origin = now - clock.longValue
-                clock.longValue = if (once) minOf(now - origin, ONCE_SETTLED_NANOS) else now - origin
+                val elapsed = now - origin
+                clock.longValue = if (continuous) elapsed else minOf(elapsed, limitNanos)
+                now / 1_000_000L
             }
-            if (once && clock.longValue >= ONCE_SETTLED_NANOS) break
+            if (!continuous && clock.longValue >= limitNanos) {
+                settled.value = true
+                break
+            }
+            val remainder = ((frameMillis % stepMillis) + stepMillis) % stepMillis
+            delay(stepMillis - remainder)
         }
     }
 
     val swap = {
-        picked = LiveBrandStyle.entries.filter { it != picked }.random()
+        val next = LiveBrandStyle.entries.filter { it != picked }.random()
+        clock.longValue = 0L
+        settled.value = false
+        activeStyle.value = next
+        picked = next
         if (!reduced) scope.launch {
             bounce.snapTo(0f)
             bounce.animateTo(1f, tween(BOUNCE_MILLIS, easing = LinearEasing))
@@ -105,6 +136,7 @@ fun LiveBrandMark(
 
     Box(
         modifier
+            .visualWorkVisibility(visibility)
             .graphicsLayer {
                 val p = bounce.value
                 val first = p < BOUNCE_PEAK
@@ -116,14 +148,26 @@ fun LiveBrandMark(
             }
             .clickable(interactionSource = interaction, indication = null, enabled = style == null, onClick = swap)
             .drawBehind {
-                val spec = if (reduced) SPEC_STATIC else specOf(current)
-                scratch.draw(this, spec, clock.longValue / 1_000_000_000f, fg, accent)
+                val matches = activeStyle.value == current
+                val spec = if (reduced || (!once && matches && settled.value)) SPEC_STATIC else specOf(current)
+                val seconds = if (matches) clock.longValue / 1_000_000_000f else 0f
+                scratch.draw(this, spec, seconds, fg, accent)
             },
     )
 }
 
 /** The Draw loop's held frame, just before it fades out (92% of 4.2 s). */
 private const val ONCE_SETTLED_NANOS = 3_800_000_000L
+
+/** Duration of one active cycle for ambient styles before settling to [SPEC_STATIC]. */
+private fun settleNanosOf(style: LiveBrandStyle): Long = when (style) {
+    LiveBrandStyle.Mane -> 1_300_000_000L
+    LiveBrandStyle.Mood -> 5_000_000_000L
+    LiveBrandStyle.Beat -> 1_850_000_000L
+    LiveBrandStyle.Draw -> ONCE_SETTLED_NANOS
+    LiveBrandStyle.Run -> 1_840_000_000L
+    LiveBrandStyle.Gaze -> 4_400_000_000L
+}
 private const val BOUNCE_MILLIS = 360
 private const val BOUNCE_PEAK = 0.55f
 private val BOUNCE_EASING = CubicBezierEasing(0.2f, 0.8f, 0.3f, 1f)

@@ -6,9 +6,7 @@ import { DEFAULT_WEB_THEME_ID, WEB_BUILTIN_THEMES } from '@contracts';
  * The built-in theme catalogue.
  *
  * A theme is a *pair*: one light palette and one dark palette that share the same 53 role names.
- * That is the shape the stylesheet already had (`:root` + `.dark`) and the shape every upstream we
- * borrow from ships, so a theme is selected by one `data-theme` attribute while `.dark` keeps
- * carrying the mode — see `lib/theme.ts`.
+ * The `data-theme` attribute selects the palette and `.dark` selects its dark half.
  *
  * No colour lives here, on purpose. Every block in `styles/index.css` is keyed on
  * `[data-theme="<id>"]`, not on `:root`, so a swatch in the picker is just an element carrying
@@ -56,27 +54,8 @@ const details: Record<(typeof WEB_BUILTIN_THEMES)[number]['id'], Omit<ThemeDefin
   riffet: {
     get description() { return i18n._(msg`默认外观：冷中性灰阶配蓝色强调。`); },
   },
-  solarized: {
-    get description() { return i18n._(msg`奶油纸底与墨绿黑，为长时间阅读设计。`); },
-    credit: 'Ethan Schoonover · MIT',
-  },
-  catppuccin: {
-    get description() { return i18n._(msg`柔和的低对比紫调，适合暗光环境。`); },
-    credit: 'Catppuccin · MIT',
-  },
-  'rose-pine': {
-    get description() { return i18n._(msg`暖紫玫瑰调，低饱和的纸感配色。`); },
-    credit: 'Rosé Pine · MIT',
-  },
-  everforest: {
-    get description() { return i18n._(msg`低饱和绿色系，暖而沉稳。`); },
-    credit: 'sainnhe · MIT',
-  },
   kiln: {
     get description() { return i18n._(msg`暖象牙底与黏土橙。`); },
-  },
-  ink: {
-    get description() { return i18n._(msg`中性纸底与墨水蓝。`); },
   },
   sepia: {
     get description() { return i18n._(msg`旧书纸底与牛血红。`); },
@@ -89,9 +68,6 @@ const details: Record<(typeof WEB_BUILTIN_THEMES)[number]['id'], Omit<ThemeDefin
   },
   pencil: {
     get description() { return i18n._(msg`纯中性灰阶，不用彩色强调。`); },
-  },
-  celadon: {
-    get description() { return i18n._(msg`青瓷纸底与深青。`); },
   },
 };
 

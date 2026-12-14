@@ -75,6 +75,8 @@ export interface RecordedUsageObservation extends UsageObservation {
     id: string;
     coverage: 'complete' | 'partial' | 'conflict';
     backendId: string;
+    /** Backend profile that ran the turn when known; absent when the built-in default profile ran it. */
+    profileId?: string;
     sessionId: string;
     runId?: string;
     projectId: string;

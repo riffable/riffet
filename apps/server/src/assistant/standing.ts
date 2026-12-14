@@ -14,8 +14,6 @@ import type { AgentTeamService } from './team.js';
  * and `/new` topic resets.
  */
 
-/** The CLI summarizes at this size rather than at the model's full window: every wake-up after the cache expires rereads all of it. */
-const COMPACT_AT_TOKENS = 200_000;
 const COMMIT_DELAY_MS = 5_000;
 /** Clients show this name in their own language (`project-family.ts` on the web). */
 export const MAIN_CONVERSATION_TITLE = '个人助理';
@@ -59,20 +57,24 @@ export class AssistantStanding implements NativeStandingHost {
   launch(project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): StandingLaunch | undefined {
     const team = this.deps.team?.();
     const member = team?.resolveFor(project, session);
+    if (team && !member && (session?.agentMemberId || project.agentMemberId)) {
+      throw new AppError('TEAM_MEMBER_NOT_FOUND', 'The team member for this conversation no longer exists.', 404);
+    }
     if (member && team) {
       const scope = publicScopeOf(session);
       const home = team.memberHome(member, scope ? 'public' : undefined);
       return {
-        systemPromptFile: home.systemPromptFile, memoryDir: scope ? publicMemoryDir(home.memoryDir, scope) : home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles, compactAtTokens: COMPACT_AT_TOKENS,
+        systemPromptFile: home.systemPromptFile, memoryDir: scope ? publicMemoryDir(home.memoryDir, scope) : home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles,
         instructionFiles: home.instructionFiles, skillsDir: home.skillsDir,
         ...(home.hiddenPaths?.length ? { hiddenPaths: home.hiddenPaths } : {}),
+        ...(home.publicStateRoot ? { publicStateRoot: home.publicStateRoot } : {}),
         ...(session?.origin?.kind === 'assistant' ? { allow: RUN_ALLOWED } : {}),
       };
     }
     if (project.system !== 'assistant') return undefined;
     const home = this.deps.home();
     return {
-      systemPromptFile: home.systemPromptFile, memoryDir: home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles, compactAtTokens: COMPACT_AT_TOKENS,
+      systemPromptFile: home.systemPromptFile, memoryDir: home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles,
       instructionFiles: home.instructionFiles, skillsDir: home.skillsDir,
       ...(session?.origin?.kind === 'assistant' ? { allow: RUN_ALLOWED } : {}),
     };

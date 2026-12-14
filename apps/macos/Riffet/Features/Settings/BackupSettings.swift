@@ -47,7 +47,7 @@ struct BackupSettings: View {
                                 .truncationMode(.middle)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: 280, alignment: .trailing)
-                                .help(receipt.path)
+                                .tip(receipt.path)
                             CopyButton(text: receipt.path, help: String(localized: "复制备份位置"))
                             if model.target == .local {
                                 Button {
@@ -56,7 +56,7 @@ struct BackupSettings: View {
                                     Image(icon: "folder")
                                 }
                                 .buttonStyle(IconButtonStyle(size: 24))
-                                .help("在访达中显示")
+                                .tip("在访达中显示")
                                 .accessibilityLabel("在访达中显示")
                             }
                         }

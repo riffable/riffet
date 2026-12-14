@@ -887,10 +887,6 @@ msgstr "Worktree created"
 msgid "Worktrees"
 msgstr "Worktrees"
 
-#: src/app/panels/ContextPanel.tsx
-msgid "上下文视图"
-msgstr "Context view"
-
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "下载"
@@ -939,17 +935,21 @@ msgstr "Save"
 msgid "保留这处修改"
 msgstr "Keep this change"
 
-#: src/app/panels/ContextPanel.tsx
-msgid "停靠到侧边"
-msgstr "Dock to side"
+#: src/app/panels/PanelChrome.tsx
+msgid "停靠在下方"
+msgstr "Dock at the bottom"
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelChrome.tsx
+msgid "停靠在右侧"
+msgstr "Dock on the right"
+
+#: src/app/panels/PanelChrome.tsx
 msgid "全屏"
 msgstr "Fullscreen"
 
-#: src/app/panels/ContextPanel.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabs.tsx
+#: src/app/panels/PanelChrome.tsx
 msgid "关闭"
 msgstr "Close"
 
@@ -957,7 +957,12 @@ msgstr "Close"
 msgid "关闭（有未保存的修改）"
 msgstr "Close (unsaved changes)"
 
+#. placeholder {0}: names.get(option.value) ?? ''
 #: src/app/panels/ContextPanel.tsx
+msgid "关闭{0}"
+msgstr "Close {0}"
+
+#: src/app/panels/PanelChrome.tsx
 msgid "关闭面板"
 msgstr "Close panel"
 
@@ -970,6 +975,10 @@ msgstr "Content"
 #: src/app/panels/useFileEditing.ts
 msgid "最多同时保留 {0} 个未保存的文件，先保存或放弃其中一些"
 msgstr "Up to {0} files can hold unsaved changes; save or discard some first"
+
+#: src/app/panels/PanelStart.tsx
+msgid "最近"
+msgstr "Recent"
 
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/QuickOpen.tsx
@@ -1129,7 +1138,7 @@ msgstr "Reference this line"
 msgid "当前"
 msgstr "Current"
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelChrome.tsx
 msgid "悬浮"
 msgstr "Float"
 
@@ -1162,11 +1171,13 @@ msgid "按文件名查找"
 msgstr "Search by file name"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/PanelStart.tsx
 #: src/app/panels/QuickOpen.tsx
 msgid "搜索失败"
 msgstr "Search failed"
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/PanelStart.tsx
 #: src/app/panels/QuickOpen.tsx
 msgid "搜索文件"
 msgstr "Search files"
@@ -1262,6 +1273,10 @@ msgstr "New file"
 msgid "新建文件夹"
 msgstr "New folder"
 
+#: src/app/panels/ContextPanel.tsx
+msgid "新标签页"
+msgstr "New Tab"
+
 #: src/app/panels/useFileEditing.ts
 msgid "无法保存文件"
 msgstr "Couldn't save the file"
@@ -1332,10 +1347,6 @@ msgstr "No outputs yet"
 msgid "更多操作"
 msgstr "More actions"
 
-#: src/app/panels/ContextPanel.tsx
-msgid "更多视图"
-msgstr "More views"
-
 #: src/app/panels/FileDiffDialog.tsx
 msgid "期间含外部改动"
 msgstr "Includes external edits"
@@ -1384,6 +1395,10 @@ msgstr "Delete permanently"
 msgid "永久删除「{name}」？"
 msgstr "Delete “{name}” permanently?"
 
+#: src/app/panels/PanelStart.tsx
+msgid "没有匹配的文件"
+msgstr "No matching files"
+
 #. placeholder {0}: at.word
 #: src/app/panels/FilesPanel.tsx
 msgid "没有找到 {0} 的定义"
@@ -1398,7 +1413,7 @@ msgstr "No matches"
 msgid "没有找到用法"
 msgstr "No usages found"
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelStart.tsx
 msgid "没有显示的视图"
 msgstr "No views shown"
 
@@ -1421,13 +1436,22 @@ msgstr "Use the disk version"
 msgid "用磁盘上的版本"
 msgstr "Use the version on disk"
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelStart.tsx
 msgid "视图设置"
 msgstr "View settings"
 
 #: src/app/panels/FilesPanel.tsx
 msgid "空目录"
 msgstr "Empty folder"
+
+#: src/app/panels/PanelStart.tsx
+msgid "终端"
+msgstr "Terminal"
+
+#. placeholder {0}: shell.name
+#: src/app/panels/PanelStart.tsx
+msgid "结束 {0}"
+msgstr "End {0}"
 
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
@@ -1462,6 +1486,10 @@ msgstr "Follow"
 msgid "跳转到定义"
 msgstr "Go to Definition"
 
+#: src/app/panels/PanelStart.tsx
+msgid "运行中的终端"
+msgstr "Running terminals"
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "返回"
@@ -1488,7 +1516,7 @@ msgstr "Back to preview"
 msgid "这个文件在你编辑时被改过"
 msgstr "This file changed while you were editing it"
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelChrome.tsx
 msgid "退出全屏"
 msgstr "Exit fullscreen"
 
@@ -1501,6 +1529,14 @@ msgstr "Rename"
 #: src/app/panels/FileTabView.tsx
 msgid "重试"
 msgstr "Retry"
+
+#: src/app/panels/PanelChrome.tsx
+msgid "面板位置"
+msgstr "Panel position"
+
+#: src/app/panels/ContextPanel.tsx
+msgid "面板页签"
+msgstr "Panel tabs"
 
 #: src/app/panels/ContextPanel.tsx
 msgid "项目上下文"

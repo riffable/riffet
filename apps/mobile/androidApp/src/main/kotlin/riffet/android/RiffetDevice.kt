@@ -2,6 +2,9 @@ package riffet.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -14,12 +17,16 @@ import android.provider.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import riffet.contracts.DeviceReport
 import riffet.shared.AppLog
@@ -32,14 +39,19 @@ import riffet.shared.DeviceGate
 import riffet.shared.DevicePermission
 import riffet.shared.DevicePlatform
 import riffet.shared.DevicePlatformState
+import riffet.shared.PluginApproval
 import riffet.shared.RiffetAndroid
 import riffet.shared.RiffetApi
 import riffet.shared.createAppPreferences
+import riffet.shared.createDeviceTokenStore
+import riffet.shared.activeDeviceBinding
 import riffet.shared.reportDevice
+import riffet.ui.plugins.PluginApprovalIntentExtras
+import riffet.ui.plugins.PluginHub
 import riffet.ui.state.ListsFeed
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.SessionStore
-import riffet.ui.theme.WorkbenchAppearance
+import riffet.ui.app.WorkbenchAppearance
 import java.io.File
 
 /**
@@ -56,18 +68,67 @@ internal object RiffetDevice {
     val appearance = WorkbenchAppearance(::capabilitiesChanged) { api ->
         RiffetAndroid.currentActivity() != null &&
             RiffetHost.connection.apiOrNull() === api &&
-            RiffetHost.store.value?.unauthenticated?.value == false
+            RiffetHost.currentStore?.unauthenticated?.value == false
     }
-    private val executor by lazy { AndroidDeviceExecutor(context, appearance) }
     private val journal by lazy { DeviceCallJournal(createAppPreferences()) }
     val platform by lazy { AndroidDevicePlatform(context) }
 
+    private var installedApi: RiffetApi? = null
+    private var activeBinding: String? = null
     private var channel: DeviceChannel? = null
+    private var channelJob: Job? = null
     private var feed: ListsFeed? = null
+
+    /**
+     * Set by whichever screen shows the open approvals, true while it is the one in front; a new
+     * approval that arrives while it is true does not get a notification, matching how a visible
+     * conversation suppresses its own alert ([viewing] in [watch]).
+     */
+    var viewingApprovals: () -> Boolean = { false }
 
     fun initialize(context: Context) {
         this.context = context.applicationContext
         DeviceControl.platform = platform
+        Handler(Looper.getMainLooper()).post { platform.observePermissions() }
+    }
+
+    fun installed(api: RiffetApi) {
+        activeBinding?.let(leases.book::pause)
+        activeBinding = null
+        installedApi = api
+    }
+
+    fun uninstalled() {
+        installedApi = null
+        activeBinding?.let(::forget)
+        activeBinding = null
+    }
+
+    private fun forget(key: String) {
+        leases.book.forget(key)
+        journal.forgetBinding(key)
+    }
+
+    /** Forgetting a non-selected server never calls uninstalled(). Re-pairing can also replace
+     * the selected credential before the new store is ready. Stop the old channel immediately. */
+    fun retainBindings(saved: Set<String>) {
+        if (activeBinding?.let { it !in saved } == true) {
+            activeBinding = null
+            channelJob?.cancel()
+        }
+        try {
+            journal.retainBindings(saved)
+            leases.book.retainBindings(saved)
+        } catch (failure: RuntimeException) {
+            // A platform alarm error cannot roll back a durable credential change. Restore retries cleanup.
+            AppLog.log("device", "pairing cleanup failed ${failure::class.simpleName}")
+        }
+    }
+
+    fun restoreLeases() {
+        if (DeviceControl.allowed.value && RiffetHost.currentStore?.unauthenticated?.value == false) {
+            activeBinding?.let(leases.book::restore)
+        }
     }
 
     /**
@@ -84,34 +145,59 @@ internal object RiffetDevice {
         viewing: (String) -> Boolean,
     ): Unit = coroutineScope {
         launch { showNotices(store, api, origin, marks, reading, viewing) }
-        var wasOn = false
-        DeviceControl.allowed.collectLatest { on ->
+        RiffetHost.plugins?.let { hub -> launch { showApprovalNotifications(hub, store, origin) } }
+        val binding = try {
+            createDeviceTokenStore().activeDeviceBinding(origin)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppLog.log("device", "cannot verify device pairing ${failure::class.simpleName}")
+            null
+        } ?: return@coroutineScope
+        if (!RiffetHost.isCurrentStore(store) || installedApi !== api) return@coroutineScope
+        activeBinding = binding
+        leases.removeLegacy()
+        combine(DeviceControl.allowed, store.unauthenticated) { on, revoked -> on to revoked }.collectLatest { (on, revoked) ->
+            if (!RiffetHost.isCurrentStore(store) || installedApi !== api || activeBinding != binding) return@collectLatest
+            if (revoked) {
+                forget(binding)
+                activeBinding = null
+                return@collectLatest
+            }
+            RiffetSyncService.refreshTypes(context)
             if (on) {
-                wasOn = true
-                // A service already up for an open stream takes on the location type now.
-                RiffetSyncService.refreshTypes(context)
-                // Its own scope, so turning the switch off also stops the calls in progress.
-                coroutineScope { serve(api, this) }
+                leases.book.restore(binding)
+                // Turning the switch off or replacing the store also cancels calls in progress.
+                coroutineScope { serve(api, store, binding, this) }
             } else {
-                leases.clear()
-                // Tell the server once, so its tools fail early with DEVICE_NOT_ALLOWED.
-                if (wasOn) reportOff(api)
-                wasOn = false
+                leases.book.clear()
+                reportOff(api)
             }
         }
     }
 
-    private suspend fun serve(api: RiffetApi, scope: CoroutineScope) {
-        val gate = DeviceGate(api, executor, journal, scope)
+    private suspend fun serve(api: RiffetApi, store: SessionStore, binding: String, scope: CoroutineScope) {
+        // Screen references and pending interaction state belong to this enabled device stream.
+        val executor = AndroidDeviceExecutor(context, appearance)
+        val current = {
+            DeviceControl.allowed.value && !store.unauthenticated.value && RiffetHost.isCurrentStore(store) &&
+                installedApi === api && activeBinding == binding
+        }
+        val gate = DeviceGate(api, executor, journal.forBinding(binding), scope, allowed = current)
         val next = DeviceChannel(
-            api, executor, gate, leases, platform = "android", appVersion = appVersion(),
+            api, executor, gate, leases.book.forBinding(binding, current), platform = "android", appVersion = appVersion(),
+            allowed = current,
             afterReport = { report -> report.installationId?.let(::leaveInstallationId) },
         )
         channel = next
+        channelJob = scope.coroutineContext[Job]
         try {
             next.run()
         } finally {
-            if (channel === next) channel = null
+            if (channel === next) {
+                channel = null
+                channelJob = null
+            }
         }
     }
 
@@ -130,7 +216,10 @@ internal object RiffetDevice {
 
     private suspend fun reportOff(api: RiffetApi) {
         try {
-            api.reportDevice(DeviceReport("android", appVersion(), executor.capabilities(), allowControl = false))
+            val id = DeviceControl.installationId
+            val executor = AndroidDeviceExecutor(context, appearance)
+            api.reportDevice(DeviceReport("android", appVersion(), executor.capabilities(), allowControl = false, installationId = id))
+            leaveInstallationId(id)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Throwable) {
@@ -148,16 +237,28 @@ internal object RiffetDevice {
         viewing: (String) -> Boolean,
     ) = coroutineScope {
         val shown = ArrayDeque<String>()
-        val lists = ListsFeed(api, store, this, active = reading, onMarks = { marks?.poll() }, onNotice = { notice ->
-            if (notice.id !in shown) {
-                shown.addLast(notice.id)
-                if (shown.size > 50) shown.removeFirst()
-                if (!viewing(notice.sessionId)) {
-                    val title = store.list.value.sessions.firstOrNull { it.id == notice.sessionId }?.shownTitle
-                    RiffetHost.notifier.agentMessage("notice-${notice.id}", notice.sessionId, notice.title, notice.body, title, origin)
+        val lists = ListsFeed(
+            api, store, this, active = reading,
+            onMarks = { marks?.poll() },
+            onNotice = { notice ->
+                if (notice.id !in shown) {
+                    shown.addLast(notice.id)
+                    if (shown.size > 50) shown.removeFirst()
+                    if (RiffetHost.isCurrentStore(store) && !viewing(notice.sessionId)) {
+                        val title = store.list.value.sessions.firstOrNull { it.id == notice.sessionId }?.shownTitle
+                        RiffetHost.notifier.agentMessage("notice-${notice.id}", notice.sessionId, notice.title, notice.body, title, origin)
+                    }
                 }
-            }
-        })
+            },
+            onPluginEvent = { serverId, event -> RiffetHost.plugins?.onListsEvent(serverId, event) },
+            onPeerRemoved = { serverId ->
+                RiffetHost.installed.value?.takeIf { it.store === store }?.let {
+                    it.plugins.forget(serverId)
+                    it.fileCache.forget(serverId)
+                    riffet.shared.DownloadCenter.shared.cancelFor(origin, serverId)
+                }
+            },
+        )
         feed = lists
         try {
             lists.run()
@@ -166,14 +267,113 @@ internal object RiffetDevice {
         }
     }
 
+    /**
+     * One notification per newly opened plugin approval of the entry server and every linked peer it knows
+     * (docs/design/plugin-clients.md §7: `/api/plugin-approvals` is `serve` over links, no longer `deny`),
+     * mirroring [showNotices]' `notice` handling: the first read after installing never notifies (those
+     * approvals were already open before this watch started), one already notified does not repeat, and one
+     * that leaves the aggregate — decided elsewhere, or simply timed out — has its notification cancelled.
+     * [hub.allApprovals][PluginHub.allApprovals] only ever holds a server this function has asked to load, so
+     * it keeps every known peer's [riffet.ui.plugins.PluginApprovalStore] loaded for as long as it is linked.
+     */
+    private suspend fun showApprovalNotifications(hub: PluginHub, store: SessionStore, origin: String): Unit = coroutineScope {
+        hub.server().approvals.ensureLoaded()
+        // The servers watched: the entry server and every compatible linked peer.
+        val watched = MutableStateFlow(setOf(""))
+        launch {
+            store.list
+                .map { state -> state.servers.filter { it.self != true && it.outbound && it.compatible }.map { it.id }.toSet() }
+                .distinctUntilChanged()
+                .collect { peerIds ->
+                    for (id in peerIds) hub.server(id).approvals.ensureLoaded()
+                    watched.value = peerIds + ""
+                }
+        }
+        // A server's first loaded list is what was already waiting before this process watched it: those are
+        // recorded as seen, not announced, so a restart or a newly linked peer doesn't post every open approval.
+        val baselined = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
+        val posted = mutableSetOf<String>()
+        combine(hub.allApprovals, watched) { entries, servers -> entries to servers }.collectLatest { (entries, servers) ->
+            val ids = entries.mapTo(mutableSetOf()) { composite(it.serverId, it.approval.key) }
+            for (server in servers) {
+                if (server in baselined || !hub.server(server).approvals.state.value.loaded) continue
+                baselined += server
+                entries.filter { it.serverId == server }.forEach { seen += composite(it.serverId, it.approval.key) }
+            }
+            for (entry in entries) {
+                val id = composite(entry.serverId, entry.approval.key)
+                if (entry.serverId !in baselined || id in seen) continue
+                seen += id
+                if (!viewingApprovals()) {
+                    posted += id
+                    postApprovalNotification(origin, entry.serverId, entry.approval)
+                }
+            }
+            for (id in posted.toList()) {
+                if (id !in ids) {
+                    posted -= id
+                    cancelApprovalNotification(origin, id)
+                }
+            }
+            seen.retainAll(ids)
+        }
+    }
+
+    /** [ServerApproval.serverId] and [PluginApproval.key] together: two servers never collide on one tag or one "already posted" entry. */
+    private fun composite(serverId: String, key: String): String = "$serverId/$key"
+
+    /** `title` = the approval's title, `text` = the plugin's name; tapping opens it (see [PluginApprovalIntentExtras]). */
+    private fun postApprovalNotification(origin: String, serverId: String, approval: PluginApproval) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        // Ensures `riffet.agent`'s channel exists without duplicating its creation here.
+        RiffetHost.notifier
+        val intent = Intent(context, RiffetActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .setData(Uri.parse("riffet://plugin-approval/$origin/$serverId/${approval.pluginId}/${approval.id}"))
+            .putExtra(PluginApprovalIntentExtras.ORIGIN, origin)
+            .putExtra(PluginApprovalIntentExtras.SERVER_ID, serverId)
+            .putExtra(PluginApprovalIntentExtras.PLUGIN_ID, approval.pluginId)
+            .putExtra(PluginApprovalIntentExtras.APPROVAL_ID, approval.id)
+        val tag = approvalNotificationTag(origin, serverId, approval.key)
+        val pending = PendingIntent.getActivity(
+            context,
+            tag.hashCode(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = Notification.Builder(context, CHANNEL_AGENT)
+            .setSmallIcon(riffet.shared.R.drawable.ic_stat_riffet)
+            .setContentTitle(approval.title)
+            .setContentText(approval.pluginLabel())
+            .setContentIntent(pending)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
+        manager.notify(tag, APPROVAL_NOTIFICATION_ID, builder.build())
+    }
+
+    private fun cancelApprovalNotification(origin: String, id: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val (serverId, key) = id.split("/", limit = 2)
+        manager.cancel(approvalNotificationTag(origin, serverId, key), APPROVAL_NOTIFICATION_ID)
+    }
+
+    private fun approvalNotificationTag(origin: String, serverId: String, key: String): String = "$origin/approval/$serverId/$key"
+
     /** The network came back or the app came to the front: redial now. */
     fun kick() {
         channel?.kick()
         feed?.kick()
+        // The lists stream replays nothing on reconnect, so a plugin's approvals, directory and
+        // roster (last read before the gap) are read again explicitly.
+        RiffetHost.plugins?.refreshAll()
     }
 
     /** A permission or the switch changed: the server's copy of the capabilities follows. */
     fun capabilitiesChanged() {
+        if (Looper.myLooper() == Looper.getMainLooper() && channel == null) return
         scope.launch { channel?.reportIfChanged() }
     }
 
@@ -186,18 +386,18 @@ internal object RiffetDevice {
         }
     }
 
-    /** A lease's alarm or a reboot: up the keep-alive service (allowed from those) and restore the pairing. */
+    /** Called only after checking the persisted pairing and the local switch. */
     fun wake(context: Context) {
-        try {
-            context.startForegroundService(Intent(context, RiffetSyncService::class.java))
-        } catch (failure: RuntimeException) {
-            AppLog.log("device", "wake: service refused ${failure::class.simpleName}")
-        }
+        if (!RiffetSyncService.requestStart(context)) return
         RiffetHost.start(null)
         kick()
     }
 
     private const val INSTALLATION_FILE = "riffet-installation-id"
+
+    /** [RiffetNotifier]'s own channel id; its high-importance channel is already created there. */
+    private const val CHANNEL_AGENT = "riffet.agent"
+    private const val APPROVAL_NOTIFICATION_ID = 14
 
     private fun appVersion(): String =
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0"
@@ -206,8 +406,13 @@ internal object RiffetDevice {
 /** The settings page's view of the capabilities, and the system dialogs that grant them. */
 internal class AndroidDevicePlatform(private val context: Context) : DevicePlatform {
     private val preferences by lazy { createAppPreferences() }
-    private val _state = MutableStateFlow(read())
-    override val state: StateFlow<DevicePlatformState> = _state.asStateFlow()
+    // Register the observer immediately. The settings snapshot needs system queries only
+    // after a reader, the device channel or an active service actually needs it.
+    private val permissions = lazy {
+        observePermissions()
+        MutableStateFlow(read())
+    }
+    override val state: StateFlow<DevicePlatformState> by lazy { permissions.value.asStateFlow() }
 
     private fun read() = DevicePlatformState(
         DeviceCapabilities.states(context),
@@ -215,15 +420,21 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
         DeviceAccessibility(AccessibilityControl.state(context), AccessibilityControl.canWriteSecure(context)),
     )
 
-    init {
-        // The system page, adb and this app all edit the enabled list; the settings page follows without a focus change.
-        context.contentResolver.registerContentObserver(
-            Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
-            false,
-            object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) = refresh()
-            },
-        )
+    fun observePermissions() { observer.value }
+
+    // Register once in process scope, or synchronously before the first snapshot
+    // if a service or a settings page gets there first.
+    private val observer = lazy {
+        riffet.ui.state.traced("riffet.start.observePermissions") {
+            // The system page, adb and this app all edit the enabled list; the settings page follows without a focus change.
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+                false,
+                object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) = refresh()
+                },
+            )
+        }
     }
 
     // `riffet.device` holds the device token too, and is excluded from backups and device transfer.
@@ -247,9 +458,14 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
     override suspend fun restartAccessibility(): Boolean = AccessibilityControl.restart(context).also { refresh() }
 
     override fun refresh() {
-        val next = read()
-        if (next == _state.value) return
-        _state.value = next
+        val first = !permissions.isInitialized()
+        if (first && !DeviceControl.allowed.value && !RiffetSyncService.active.value) return
+        val current = permissions.value
+        if (!first) {
+            val next = read()
+            if (next == current.value) return
+            current.value = next
+        }
         RiffetDevice.capabilitiesChanged()
         RiffetSyncService.refreshTypes(context)
     }

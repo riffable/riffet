@@ -1,4 +1,70 @@
 import SwiftUI
+import RiffetKit
+
+/// The snapshot owns the reason and exits; this view only confirms destructive exits and opens the terminal.
+struct ConversationBlockageNotice: View {
+    let workbench: Workbench
+    let sessionID: String
+    let blockage: SessionBlockage
+    var openTerminal: (() -> Void)?
+    @State private var confirming: SessionBlockageAction?
+
+    private var actions: [SessionBlockageAction] {
+        guard blockage.deadline == nil else { return [] }
+        var seen = Set<String>()
+        var result = blockage.actions.filter { action in
+            guard !action.token.isEmpty, L10n.shared.blockageActionTitle(kind: action.kind) != nil, seen.insert(action.kind).inserted else { return false }
+            if action.kind == "end-runtime" || action.kind == "check-status" { return blockage.target?.runId != nil }
+            if action.kind == "open-terminal" {
+                guard openTerminal != nil, let binding = workbench.control?.terminalBinding,
+                      workbench.selected?.terminalId == binding.terminalId else { return false }
+                return action.token == "\(binding.terminalId):\(binding.terminalEpoch)"
+            }
+            return true
+        }
+        if !seen.contains("check-status"), let end = result.first(where: { $0.kind == "end-runtime" }) {
+            result.insert(SessionBlockageAction(kind: "check-status", token: end.token), at: 0)
+        }
+        return result
+    }
+
+    var body: some View {
+        RiffetNotice(kind: .info, message: L10n.shared.blockageTitle(blockage: blockage), boxed: true,
+                     additionalActions: actions.compactMap { action in
+                         guard let title = L10n.shared.blockageActionTitle(kind: action.kind) else { return nil }
+                         return RiffetNoticeAction(id: action.kind, title: title) {
+                             if L10n.shared.blockageConfirmation(kind: action.kind) != nil { confirming = action }
+                             else { perform(action) }
+                         }
+                     })
+            .disabled(!workbench.isConnected || workbench.blockageActionPending)
+            .accessibilityIdentifier("sessionBlockage")
+            .alert(confirming.map { L10n.shared.blockageConfirmationTitle(kind: $0.kind) } ?? "",
+                   isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                   presenting: confirming) { action in
+                Button(String(localized: "取消", bundle: .riffet), role: .cancel) { confirming = nil }
+                Button(L10n.shared.blockageActionTitle(kind: action.kind) ?? "", role: .destructive) { perform(action); confirming = nil }
+            } message: { action in
+                Text(L10n.shared.blockageConfirmation(kind: action.kind) ?? "")
+            }
+    }
+
+    private func perform(_ action: SessionBlockageAction) {
+        guard workbench.selected?.id == sessionID, workbench.control?.blockage == blockage else { return }
+        if action.kind == "open-terminal" {
+            guard let binding = workbench.control?.terminalBinding,
+                  workbench.selected?.terminalId == binding.terminalId,
+                  action.token == "\(binding.terminalId):\(binding.terminalEpoch)" else { return }
+            openTerminal?(); return
+        }
+        Task {
+            do { try await workbench.store.runBlockageAction(blockage: blockage, action: action) }
+            catch is CancellationError {} catch {
+                if workbench.selected?.id == sessionID { RiffetToastCenter.shared.error(error.riffetMessage) }
+            }
+        }
+    }
+}
 
 /// One thing worth saying about the whole session (mobile.md §9.1). Several can hold at once; the page
 /// shows the most severe as its one notice under the bar.

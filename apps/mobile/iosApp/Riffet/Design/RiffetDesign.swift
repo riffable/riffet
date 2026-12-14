@@ -16,12 +16,20 @@ enum RiffetText {
     case barTitle
     /// Section headers, chips, segmented labels, buttons, tool and turn rows.
     case label
+    /// A conversation row's title (mobile.md §3).
+    case rowTitle
+    /// A conversation row's second line.
+    case rowDetail
     /// Subtitles, timestamps, captions.
     case caption
     /// Code in prose and code blocks.
     case mono
-    /// Commands and paths in tool rows, code block language names.
+    /// Commands in tool rows, tool output and code blocks.
     case monoSmall
+    /// The transcript's small type: a code block's language.
+    case meta
+    /// A tool row's counts (`+3 −1`, `×3`).
+    case monoMeta
 
     // BEGIN GENERATED text (scripts/gen-design-tokens.ts)
     fileprivate var size: CGFloat {
@@ -30,9 +38,13 @@ enum RiffetText {
         case .headline: 16
         case .barTitle: 17
         case .label: 15
+        case .rowTitle: 16
+        case .rowDetail: 14
         case .caption: 13
         case .mono: 14
         case .monoSmall: 13
+        case .meta: 12
+        case .monoMeta: 12
         }
     }
     fileprivate var weight: Font.Weight {
@@ -41,45 +53,45 @@ enum RiffetText {
         case .headline: .medium
         case .barTitle: .semibold
         case .label: .medium
+        case .rowTitle: .regular
+        case .rowDetail: .regular
         case .caption: .regular
         case .mono: .regular
         case .monoSmall: .regular
+        case .meta: .regular
+        case .monoMeta: .regular
         }
     }
     // END GENERATED text
-    fileprivate var design: Font.Design { self == .mono || self == .monoSmall ? .monospaced : .default }
+    fileprivate var design: Font.Design { self == .mono || self == .monoSmall || self == .monoMeta ? .monospaced : .default }
     fileprivate var style: Font.TextStyle {
         switch self {
-        case .body, .headline, .mono: .body
+        case .body, .headline, .mono, .rowTitle: .body
+        case .rowDetail: .subheadline
         case .barTitle: .headline
         case .label: .subheadline
         case .caption, .monoSmall: .footnote
+        case .meta, .monoMeta: .caption
         }
     }
 }
 
 extension RiffetText {
+    /// The role's size at the default text size, for a view that scales it itself (`@ScaledMetric`).
+    var baseSize: CGFloat { size }
     /// The role as a UIKit font, scaled with Dynamic Type for `traits` the way `riffetFont` scales it.
     /// For UIKit drawing the transcript does off the main thread (`TranscriptProse`); safe on any thread.
     func uiFont(weight: Font.Weight? = nil, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
-        let resolved = Self.uiWeight(weight ?? self.weight)
-        let base: UIFont = design == .monospaced ? .monospacedSystemFont(ofSize: size, weight: resolved) : .systemFont(ofSize: size, weight: resolved)
+        let resolved = (weight ?? self.weight).uiWeight
+        let base: UIFont = design == .monospaced ? RiffetMono.uiFont(size: size, weight: resolved) : .systemFont(ofSize: size, weight: resolved)
         let textStyle: UIFont.TextStyle = switch style {
         case .headline: .headline
         case .subheadline: .subheadline
         case .footnote: .footnote
+        case .caption: .caption1
         default: .body
         }
         return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: base, compatibleWith: traits)
-    }
-    private static func uiWeight(_ weight: Font.Weight) -> UIFont.Weight {
-        switch weight {
-        case .medium: .medium
-        case .semibold: .semibold
-        case .bold: .bold
-        case .light: .light
-        default: .regular
-        }
     }
 }
 
@@ -93,7 +105,7 @@ struct RiffetFont: ViewModifier {
         _size = ScaledMetric(wrappedValue: role.size, relativeTo: role.style)
     }
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: weight ?? role.weight, design: role.design))
+        content.font(role.design == .monospaced ? RiffetMono.font(size: size, weight: weight ?? role.weight) : .system(size: size, weight: weight ?? role.weight))
     }
 }
 
@@ -113,6 +125,8 @@ enum RiffetMetrics {
     static let pageInset: CGFloat = 16
     static let groupRadius: CGFloat = 16
     static let settingsRowHeight: CGFloat = 52
+    /// A conversation row (mobile.md §3): its least height; the mark starts the title 56 from the screen's edge.
+    static let sessionRowHeight: CGFloat = 64
     static let composerRadius: CGFloat = 24
     static let sendButton: CGFloat = 36
     static let groupInset: CGFloat = 16
@@ -127,8 +141,30 @@ enum RiffetMetrics {
     static let floatingShadowRadius: CGFloat = 7
     static let floatingShadowY: CGFloat = 4
     static let floatingShadowOpacity: Double = 0.12
+    static let tabletMinWidth: CGFloat = 600
+    static let dockedSidebarMinWidth: CGFloat = 880
+    static let smallWindowHeightThreshold: CGFloat = 480
+    static let sidebarWidth: CGFloat = 320
+    static let detailsWidth: CGFloat = 360
+    static let conversationMinWidth: CGFloat = 560
+    static let readingWidth: CGFloat = 760
+    static let switcherWidth: CGFloat = 360
+    static let pickerWidth: CGFloat = 400
+    static let settingsSheetInset: CGFloat = 40
+    static let settingsSheetMaxWidth: CGFloat = 960
+    static let settingsCategoryWidth: CGFloat = 280
+    static let smallWindowApprovalButtonHeight: CGFloat = 44
+    static let smallWindowApprovalButtonMinWidth: CGFloat = 64
     // END GENERATED metrics
     // The iPhone's own: not part of the shared style.
+    /// Tablet settings cover and tablet member switcher.
+    static let settingsCoverTitleSize: CGFloat = 20
+    static let settingsCoverAvatar: CGFloat = 64
+    static let memberPickerRowHeight: CGFloat = 64
+    static let tabletPickerMaxHeight: CGFloat = 448
+    /// The header a long-pressed row shows above its context menu.
+    static let contextPreviewWidth: CGFloat = 320
+    static let windowControlsInset: CGFloat = 68 // design-rules: allow clearance for native iPad window controls
     static let rowMinHeight: CGFloat = 68
     static let avatar: CGFloat = 44
     static let chipHeight: CGFloat = 34
@@ -146,8 +182,6 @@ enum RiffetMetrics {
     /// Between group cards laid out outside a list (a fitted sheet), and from a card to its footnote.
     static let groupGap: CGFloat = 12
     static let footnoteGap: CGFloat = 8
-    /// The conversation column on a wide window (iPad, an unfolded iPhone Duo); narrower windows use their full width.
-    static let readingWidth: CGFloat = 760
     /// A code block's body in a reply, and a tool's command or output: capped, and scrolled inside the
     /// block both ways (lines do not wrap). Android draws the same caps; a block never takes over 65% of
     /// the visible height either.
@@ -167,6 +201,158 @@ enum RiffetMotion {
     /// How long a size holds still before it counts as settled (`onSettledSize`).
     static let settle = Duration.milliseconds(120)
 }
+
+extension RiffetTranscript {
+    /// Opening and closing a row: the list's heights (UIKit) and the chevron's turn (SwiftUI) on one spring that
+    /// does not bounce, so the motion eases into place instead of crawling through a long tail and stopping.
+    static var disclosure: Animation { .spring(duration: motion, bounce: 0) }
+    static var disclosureTiming: UISpringTimingParameters { UISpringTimingParameters(duration: motion, bounce: 0) }
+    /// The detail coming in alongside the height, and rows a fold closes going out; with Reduce Motion, a plain fade.
+    static let detailInTiming = UICubicTimingParameters(animationCurve: .easeOut)
+    static let detailOutTiming = UICubicTimingParameters(animationCurve: .easeIn)
+    static var detailIn: Animation { .easeOut(duration: fadeIn) }
+    static var reducedDetail: Animation { .linear(duration: reducedFade) }
+}
+
+// BEGIN GENERATED scenes (scripts/gen-design-tokens.ts)
+/// The new-session page: the mark, the place under it, and how far the keyboard rises before the page has folded.
+enum RiffetNewSession {
+    static let markSize: CGFloat = 64
+    static let markFoldedSize: CGFloat = 48
+    static let markGap: CGFloat = 22
+    static let placeGap: CGFloat = 6
+    static let foldDistance: CGFloat = 160
+}
+/// One light of the 雾面 field (`MistGlowLayer` in mobile-styles.ts): position as fractions of the page, sizes in points.
+struct MistGlowLayer {
+    let x, y, radius, blur, scaleX, scaleY, rotation, lightness, chroma, hueShift, opacity, driftX, driftY, driftPeriodX, driftPeriodY, breathPeriod: Double
+}
+/// 雾面: four ambient lights round the page (DECISIONS 2026-12-08); colours are resolved by `mistGlow` in Theme/Oklch.swift.
+enum RiffetMistGlow {
+    static let breath: Double = 0.18
+    static let foldedScale: Double = 0.8
+    static let greyFloor: Double = 0.3
+    static let clearance: CGFloat = 16
+    static let warmHueFrom: Double = 15
+    static let warmHueTo: Double = 100
+    static let warmOpacity: Double = 0.75
+    static let warmChroma: Double = 1.25
+    static let warmHueShifts: [Double] = [-18, -30, 8, -12]
+    static let light: [MistGlowLayer] = [
+        MistGlowLayer(x: 0.08, y: 0.13, radius: 150, blur: 105, scaleX: 1.25, scaleY: 0.9, rotation: 20, lightness: 0.895, chroma: 0.05, hueShift: 0, opacity: 0.8, driftX: 22, driftY: 16, driftPeriodX: 34, driftPeriodY: 27, breathPeriod: 10),
+        MistGlowLayer(x: 0.94, y: 0.72, radius: 165, blur: 110, scaleX: 1.2, scaleY: 0.85, rotation: -15, lightness: 0.905, chroma: 0.05, hueShift: -32, opacity: 0.7, driftX: 20, driftY: 18, driftPeriodX: 38, driftPeriodY: 30, breathPeriod: 11),
+        MistGlowLayer(x: 1, y: 0.34, radius: 100, blur: 80, scaleX: 0.9, scaleY: 1.1, rotation: 0, lightness: 0.91, chroma: 0.05, hueShift: 28, opacity: 0.66, driftX: 14, driftY: 24, driftPeriodX: 29, driftPeriodY: 36, breathPeriod: 8.5),
+        MistGlowLayer(x: 0.04, y: 0.6, radius: 90, blur: 75, scaleX: 1, scaleY: 1.15, rotation: 0, lightness: 0.915, chroma: 0.045, hueShift: 12, opacity: 0.46, driftX: 12, driftY: 20, driftPeriodX: 31, driftPeriodY: 40, breathPeriod: 9.5),
+    ]
+    static let dark: [MistGlowLayer] = [
+        MistGlowLayer(x: 0.08, y: 0.13, radius: 150, blur: 105, scaleX: 1.25, scaleY: 0.9, rotation: 20, lightness: 0.4, chroma: 0.1, hueShift: 0, opacity: 0.62, driftX: 22, driftY: 16, driftPeriodX: 34, driftPeriodY: 27, breathPeriod: 10),
+        MistGlowLayer(x: 0.94, y: 0.72, radius: 165, blur: 110, scaleX: 1.2, scaleY: 0.85, rotation: -15, lightness: 0.4, chroma: 0.095, hueShift: -32, opacity: 0.55, driftX: 20, driftY: 18, driftPeriodX: 38, driftPeriodY: 30, breathPeriod: 11),
+        MistGlowLayer(x: 1, y: 0.34, radius: 100, blur: 80, scaleX: 0.9, scaleY: 1.1, rotation: 0, lightness: 0.42, chroma: 0.1, hueShift: 28, opacity: 0.5, driftX: 14, driftY: 24, driftPeriodX: 29, driftPeriodY: 36, breathPeriod: 8.5),
+        MistGlowLayer(x: 0.04, y: 0.6, radius: 90, blur: 75, scaleX: 1, scaleY: 1.15, rotation: 0, lightness: 0.4, chroma: 0.09, hueShift: 12, opacity: 0.4, driftX: 12, driftY: 20, driftPeriodX: 31, driftPeriodY: 40, breathPeriod: 9.5),
+    ]
+}
+/// The settings home's cover; `paperLight` / `paperDark` are OKLCH [lightness, chroma] (`coverPaper` in Theme/Oklch.swift).
+enum RiffetSettingsCover {
+    static let avatar: CGFloat = 92
+    static let tabletAvatar: CGFloat = 64
+    static let avatarFolded: CGFloat = 32
+    static let avatarCenter: CGFloat = 54
+    static let nameTop: CGFloat = 114
+    static let serverTop: CGFloat = 154
+    static let listTop: CGFloat = 208
+    static let solid: CGFloat = 58
+    static let height: CGFloat = 308
+    static let fade: CGFloat = 110
+    static let collapse: CGFloat = 200
+    static let parallax: CGFloat = 0.5
+    static let serverOut: CGFloat = 0.3
+    static let nameOut: CGFloat = 0.45
+    static let nameShrink: CGFloat = 0.08
+    static let coverOut: CGFloat = 0.35
+    static let titleIn: CGFloat = 0.65
+    static let titleRise: CGFloat = 8
+    static let barIn: CGFloat = 0.5
+    static let paperLight: [CGFloat] = [0.91, 0.026]
+    static let paperDark: [CGFloat] = [0.245, 0.026]
+}
+/// The side panels (mobile.md §2.7): where the server line and the cards sit.
+enum RiffetSidePanes {
+    static let serverTop: CGFloat = 4
+    static let serverHeight: CGFloat = 56
+    static let serverDot: CGFloat = 6
+    static let footTop: CGFloat = 8
+    static let fadeTop: CGFloat = 16
+    static let fadeBottom: CGFloat = 28
+    static let recentProjects: CGFloat = 7
+    static let headTop: CGFloat = 16
+    static let mark: CGFloat = 40
+    static let avatar: CGFloat = 56
+    static let titleTop: CGFloat = 12
+    static let titleInset: CGFloat = 40
+    static let roleInset: CGFloat = 32
+    static let subtitleGap: CGFloat = 4
+    static let tintSolid: CGFloat = 120
+    static let tintEnd: CGFloat = 300
+    static let tintLight: [CGFloat] = [0.955, 0.018]
+    static let tintDark: [CGFloat] = [0.23, 0.02]
+    static let tilesTop: CGFloat = 16
+    static let tileHeight: CGFloat = 62
+    static let tileGap: CGFloat = 8
+    static let tileLabelGap: CGFloat = 5
+    static let barMark: CGFloat = 22
+    static let barGap: CGFloat = 10
+    static let barFade: CGFloat = 16
+    static let footnoteTop: CGFloat = 12
+    static let sheetTop: CGFloat = 24
+    static let sheetMark: CGFloat = 28
+}
+/// The transcript (`MOBILE_IOS_TRANSCRIPT` in mobile-styles.ts): measures in points, durations in seconds.
+enum RiffetTranscript {
+    static let inset: CGFloat = 18
+    static let proseSize: CGFloat = 17
+    static let proseLine: CGFloat = 26
+    static let headingSize: CGFloat = 19
+    static let headingTop: CGFloat = 24
+    static let headingBottom: CGFloat = 6
+    static let inlineCodeSize: CGFloat = 15
+    static let paragraphGap: CGFloat = 12
+    static let blockGap: CGFloat = 16
+    static let turnGap: CGFloat = 32
+    static let listIndent: CGFloat = 20
+    static let listItemGap: CGFloat = 4
+    static let listDot: CGFloat = 5
+    static let quoteBar: CGFloat = 2
+    static let quoteIndent: CGFloat = 12
+    static let codeSize: CGFloat = 14
+    static let codeLine: CGFloat = 22
+    static let codePadding: CGFloat = 12
+    static let codeRadius: CGFloat = 10
+    static let codeLabel: CGFloat = 32
+    static let codeFade: CGFloat = 36
+    static let rowPitch: CGFloat = 28
+    static let rowText: CGFloat = 15
+    static let rowLine: CGFloat = 20
+    static let rowIcon: CGFloat = 13
+    static let rowIconSlot: CGFloat = 24
+    static let metaGap: CGFloat = 8
+    static let chevron: CGFloat = 12
+    static let chevronGap: CGFloat = 4
+    static let detailCode: CGFloat = 13
+    static let detailLine: CGFloat = 20
+    static let detailRadius: CGFloat = 10
+    static let detailTop: CGFloat = 10
+    static let detailSide: CGFloat = 12
+    static let detailBottom: CGFloat = 12
+    static let detailAbove: CGFloat = 4
+    static let detailBelow: CGFloat = 8
+    static let outputLines: CGFloat = 10
+    static let outputFade: CGFloat = 48
+    static let motion: Double = 0.35
+    static let fadeIn: Double = 0.15
+    static let fadeOut: Double = 0.165
+    static let reducedFade: Double = 0.12
+}
+// END GENERATED scenes
 
 extension View {
     /// Runs `action` once the view's size has held still: after a sheet that grows into place has finished
@@ -194,9 +380,10 @@ struct SettledSize: ViewModifier {
 
 extension View {
     /// The floating material: Liquid Glass on iOS 26, a thin material with a soft lift before it.
-    @ViewBuilder func riffetGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+    @ViewBuilder func riffetGlass<S: Shape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
         if #available(iOS 26.0, *) {
-            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            let glass = Glass.regular.tint(tint)
+            glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             background(.regularMaterial, in: shape)
                 .overlay(shape.stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
@@ -205,38 +392,43 @@ extension View {
     }
 
     /// The one drop shadow: under what floats over the page (a toast, the glass before iOS 26).
-    func riffetFloatingShadow() -> some View {
-        shadow(color: .black.opacity(RiffetMetrics.floatingShadowOpacity), radius: RiffetMetrics.floatingShadowRadius, y: RiffetMetrics.floatingShadowY)
+    func riffetFloatingShadow(visible: Bool = true) -> some View {
+        shadow(color: .black.opacity(visible ? RiffetMetrics.floatingShadowOpacity : 0), radius: RiffetMetrics.floatingShadowRadius, y: RiffetMetrics.floatingShadowY)
     }
 
-    /// The soft scroll edge under a bar (iOS 26); earlier systems keep their default edge.
-    @ViewBuilder func riffetSoftEdges() -> some View {
+    /// Lists that sit under no bar (a sidebar below fixed rows, a popover): there is nothing for an edge effect to
+    /// separate them from.
+    @ViewBuilder func riffetHideTopScrollEdge() -> some View {
         if #available(iOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .all)
+            scrollEdgeEffectHidden(true, for: .top)
         } else {
             self
         }
+    }
+
+    /// A top bar the page draws itself, where a system navigation bar cannot go (ios.md §2.3). iOS 26 hands it to
+    /// `safeAreaBar`, so the system puts its scroll edge effect under it as it does under a navigation bar; before,
+    /// the system bar material shows while `material` is true.
+    func riffetTopBar<Bar: View>(material: Bool = true, @ViewBuilder _ bar: () -> Bar) -> ModifiedContent<Self, RiffetTopBar<Bar>> {
+        modifier(RiffetTopBar(material: material, bar: bar()))
     }
 }
 
 // MARK: - Edges of a reading page
 
-/// Behind a transparent navigation bar over a scrolling page: content passing under the bar is
-/// blurred, strongest at the screen edge and gone just below the bar, so the title stays legible while
-/// the page still shows through. The system's soft scroll edge alone is too faint for that, so every
-/// top-level scrolling page (conversation, tasks, settings) adds this one.
-struct RiffetBarScrim: View {
-    var body: some View {
-        // Zero high at the safe area's top edge; the blur below it extends up through the bars.
-        Color.clear.frame(height: 20)
-            .background {
-                Rectangle().fill(.ultraThinMaterial)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55), .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .ignoresSafeArea(edges: .top)
+struct RiffetTopBar<Bar: View>: ViewModifier {
+    let material: Bool
+    let bar: Bar
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.safeAreaBar(edge: .top, spacing: 0) { bar }
+        } else {
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                bar.background {
+                    if material { Rectangle().fill(.bar).ignoresSafeArea(edges: .top).allowsHitTesting(false).accessibilityHidden(true) }
+                }
             }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
 
@@ -244,15 +436,22 @@ struct RiffetBarScrim: View {
 
 /// Rows and plain tappable areas: the press fill lands at once and fades out on release.
 struct RiffetRowPressStyle: ButtonStyle {
-    var radius: CGFloat = 0
+    let radius: CGFloat
+    var inset: CGFloat = 0
     @Environment(\.palette) private var palette
+
+    static var rounded: Self { Self(radius: RiffetMetrics.rowRadius) }
+    static var sidebar: Self { Self(radius: RiffetMetrics.rowRadius, inset: RiffetMetrics.floatingGap) }
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
-            .background(
+            .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(palette.press)
+                    .padding(.horizontal, inset)
                     .opacity(configuration.isPressed ? 1 : 0)
+                    .allowsHitTesting(false)
                     .animation(configuration.isPressed ? nil : RiffetMotion.release, value: configuration.isPressed)
             )
     }
@@ -319,7 +518,7 @@ struct RiffetChipBar<Value: Hashable>: View {
                         withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { selection = item.value }
                     } label: {
                         HStack(spacing: 6) {
-                            if let mark = item.mark { AgentMarkView(backend: mark, size: 14, color: item.enabled ? agentMarkColor(mark, palette) : palette.fg3) }
+                            if let mark = item.mark { AgentGlyph(agent: mark, size: 14, color: item.enabled ? agentMarkColor(mark, palette) : palette.fg3) }
                             Text(item.title)
                         }
                             .riffetFont(.label)
@@ -447,63 +646,146 @@ extension RiffetMenuChip where Leading == EmptyView {
 
 // MARK: - Agent avatar
 
-/// What an agent avatar shows about its session.
-enum AgentAvatarState: Equatable {
-    case idle, running, waiting, failed
-}
-
-/// A session's agent: its mark on a tinted disc, with the session's state drawn on the avatar —
-/// a turning accent arc while it runs, a cut-out dot while it waits or after it failed.
+/// A session's agent: its mark on a tinted disc.
 struct AgentAvatar: View {
     let backend: String
-    var state: AgentAvatarState = .idle
     var size: CGFloat = RiffetMetrics.avatar
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let tint = agentMarkColor(backend, palette) ?? palette.fg2
         ZStack {
-            Circle()
-                .fill(tint.opacity(0.12))
-                .padding(state == .running ? size * 3 / 44 : 0)
-                .animation(RiffetMotion.spatial, value: state)
-            AgentMarkView(backend: backend, size: size * 0.48, color: agentMarkColor(backend, palette))
-            if state == .running { RunningArc(color: palette.accent, animated: !reduceMotion) }
+            Circle().fill(tint.opacity(0.12))
+            AgentGlyph(agent: backend, size: size * 0.48, color: agentMarkColor(backend, palette))
         }
         .frame(width: size, height: size)
-        .overlay(alignment: .bottomTrailing) {
-            if state == .waiting || state == .failed {
-                ZStack {
-                    Circle().fill(palette.bg)
-                    Circle().fill(state == .failed ? palette.danger : palette.warning).frame(width: 9, height: 9)
-                    if state == .failed {
-                        Text("!").font(.system(size: 7, weight: .heavy)).foregroundStyle(.white)
-                    }
-                }
-                .frame(width: 18, height: 18)
-                .offset(x: 2, y: 2)
-            }
-        }
         .accessibilityHidden(true)
     }
 }
 
-private struct RunningArc: View {
-    let color: Color
-    let animated: Bool
-    @State private var turning = false
+// MARK: - Session mark
+
+/// A conversation's leading mark in a list (mobile.md §3「会话行」, Android `SessionMark`): the bare Agent mark,
+/// a ring turning round the whole mark while it runs, and on its lower right corner its task's status, cut out of
+/// `cutout`. Waiting and failure are words on the row's second line, not marks.
+struct SessionMark: View {
+    let agent: String
+    /// The status of the task the conversation works on (`WorkItemSummary.status`).
+    var taskStatus: String?
+    var running = false
+    /// What the corner badge is cut out of: the surface the row sits on.
+    var cutout: Color
+    @Environment(\.palette) private var palette
+
+    static let size: CGFloat = 28
+
     var body: some View {
-        Circle()
-            .trim(from: 0, to: 80.0 / 360)
-            .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            .padding(1)
-            .rotationEffect(.degrees(turning ? 270 : -90))
-            .onAppear {
-                guard animated else { return }
-                // motion-loop: running arc, animated is false under Reduce Motion
-                withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) { turning = true }
+        AgentGlyph(agent: agent, size: Self.size, color: agentMarkColor(agent, palette) ?? (agent == "droid" ? palette.fg : palette.fg2))
+            .frame(width: Self.size, height: Self.size)
+            // While running, a ring turns round the whole mark (4 outside it on each side), drawn outside the
+            // mark's frame so the row keeps its geometry.
+            .background {
+                if running {
+                    TurningArc(color: palette.fg3, lineWidth: 2, breathing: true)
+                        .frame(width: Self.size + 8, height: Self.size + 8)
+                }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if let taskStatus {
+                    ZStack {
+                        Circle().fill(cutout)
+                        TaskStatusIcon(status: taskStatus, background: cutout).frame(width: 14, height: 14)
+                    }
+                    .frame(width: 18, height: 18)
+                    .offset(x: 5, y: 5)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(running ? String(localized: "运行中", bundle: .riffet) : "")
+    }
+}
+
+/// A task's status (the web's `StatusIcon`, Android `TaskStatusIcon`, on the same 14-unit grid): a ring that
+/// fills as the work advances, each status in its own colour. 待办 is a dashed grey ring, 进行中 half filled in
+/// the accent, 暂缓 a centre dot, 待验收 three quarters in amber, 完成 a green disc with the check cut out of it in
+/// `background`, 已取消 a grey slash. While a conversation of the task runs the ring is an open arc that turns.
+struct TaskStatusIcon: View {
+    let status: String
+    var running = false
+    /// What the 完成 check is cut out of: the surface the icon sits on.
+    var background: Color
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let tone = self.tone
+        ZStack {
+            // The web's dash 24 / 10.6 on r 5.5: an open arc of about 250 degrees, round at both ends.
+            if running { TurningArc(color: tone, sweep: 24 / 34.6) }
+            Canvas { context, size in
+                let unit = min(size.width, size.height) / 14
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                func circle(_ radius: CGFloat) -> Path {
+                    Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+                }
+                func wedge(_ sweep: Double) -> Path {
+                    var path = Path()
+                    path.move(to: center)
+                    path.addArc(center: center, radius: 3.4 * unit, startAngle: .degrees(-90), endAngle: .degrees(-90 + sweep), clockwise: false)
+                    path.closeSubpath()
+                    return path
+                }
+                let ring = StrokeStyle(lineWidth: 1.25 * unit)
+                if !running && status != "done" {
+                    if Self.solidRings.contains(status) { context.stroke(circle(5.5 * unit), with: .color(tone), style: ring) }
+                    else { context.stroke(circle(5.5 * unit), with: .color(tone), style: StrokeStyle(lineWidth: 1.25 * unit, dash: [1.4 * unit, 2 * unit])) }
+                }
+                switch status {
+                case "doing": context.fill(wedge(180), with: .color(tone))
+                case "watching": context.fill(circle(2 * unit), with: .color(tone))
+                case "review": context.fill(wedge(270), with: .color(tone))
+                case "done":
+                    if !running { context.fill(circle(6.1 * unit), with: .color(tone)) }
+                    var check = Path()
+                    check.move(to: CGPoint(x: 4.5 * unit, y: 7.2 * unit))
+                    check.addLine(to: CGPoint(x: 6.2 * unit, y: 8.9 * unit))
+                    check.addLine(to: CGPoint(x: 9.6 * unit, y: 5.4 * unit))
+                    context.stroke(check, with: .color(running ? tone : background), style: StrokeStyle(lineWidth: 1.3 * unit, lineCap: .round, lineJoin: .round))
+                case "cancelled":
+                    var slash = Path()
+                    slash.move(to: CGPoint(x: 4.6 * unit, y: 9.4 * unit))
+                    slash.addLine(to: CGPoint(x: 9.4 * unit, y: 4.6 * unit))
+                    context.stroke(slash, with: .color(tone), style: StrokeStyle(lineWidth: 1.25 * unit, lineCap: .round))
+                default: break
+                }
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(running ? "\(Self.label(status)) · \(String(localized: "运行中", bundle: .riffet))" : Self.label(status))
+    }
+
+    private var tone: Color {
+        switch status {
+        case "doing": palette.accent
+        case "watching": palette.fg3
+        case "review": palette.warning
+        case "done": palette.success
+        default: palette.fg4
+        }
+    }
+
+    /// The statuses with a solid ring; 待办 (and an unknown status) has the dashed one, 完成 none.
+    private static let solidRings: Set<String> = ["doing", "watching", "review", "cancelled"]
+
+    /// A task's status word (the web's `useStatusLabel`); an unknown value reads as 待办.
+    static func label(_ status: String) -> String {
+        switch status {
+        case "doing": String(localized: "进行中", bundle: .riffet)
+        case "watching": String(localized: "暂缓", bundle: .riffet)
+        case "review": String(localized: "待验收", bundle: .riffet)
+        case "done": String(localized: "完成", bundle: .riffet)
+        case "cancelled": String(localized: "已取消", bundle: .riffet)
+        default: String(localized: "待办", bundle: .riffet)
+        }
     }
 }
 
@@ -536,7 +818,7 @@ struct RiffetModelLabel: View {
                     else {
                         switch icon {
                         case .none: EmptyView()
-                        case let .agent(backend): AgentMarkView(backend: backend, size: 14, color: agentMarkColor(backend, palette)).frame(width: 16, height: 16)
+                        case let .agent(backend): AgentGlyph(agent: backend, size: 14, color: agentMarkColor(backend, palette)).frame(width: 16, height: 16)
                         case let .symbol(name): Image(systemName: name).font(.system(size: 13, weight: .medium)).frame(width: 16, height: 16)
                         }
                     }
@@ -610,20 +892,29 @@ struct RiffetSendButton: View {
         }
         .buttonStyle(RiffetDimPressStyle())
         .disabled(!enabled && !stop)
-        // A hardware keyboard (iPad, Duo) sends with ⌘↩; Return itself stays a new line.
-        .keyboardShortcut(stop ? nil : KeyboardShortcut(.return, modifiers: .command))
     }
 }
 
 extension View {
     /// The composer card: a glass island over the page. What passes behind it is frosted inside the
     /// card only, so the input stays legible while the page keeps showing around and below it.
-    @ViewBuilder func riffetComposerSurface() -> some View {
+    func riffetComposerSurface() -> some View {
+        modifier(RiffetComposerSurface())
+    }
+}
+
+private struct RiffetComposerSurface: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.palette) private var palette
+
+    func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
-            background(.ultraThinMaterial, in: shape).riffetGlass(in: shape)
+            content.background(.ultraThinMaterial, in: shape)
+                .riffetGlass(in: shape, tint: scheme == .dark ? palette.bgElevated : nil)
+                .clipShape(shape)
         } else {
-            riffetGlass(in: shape)
+            content.riffetGlass(in: shape)
         }
     }
 }

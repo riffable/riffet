@@ -21,7 +21,7 @@ struct SessionInfoButton: View {
                 }
         }
         .buttonStyle(IconButtonStyle(size: size, active: open))
-        .help("会话信息")
+        .tip("会话信息")
         .accessibilityLabel("会话信息")
         .stylePopover(isPresented: $open, arrowEdge: .bottom) {
             SessionInfoView(workbench: workbench, session: workbench.selected ?? session, setup: assistantSetup) { open = false }
@@ -64,11 +64,11 @@ private struct SessionInfoView: View {
             VStack(alignment: .leading, spacing: 0) {
                 facts
                 if let project, !workbench.quickChatContext, !assistant {
-                    Divider()
+                    PanelRule()
                     places(project)
                 }
                 if workbench.isAssistantMain(session) {
-                    Divider()
+                    PanelRule()
                     assistantRows
                 }
                 SessionMarksSection(workbench: workbench, session: session, close: close)
@@ -232,7 +232,7 @@ private struct CopyValue<Content: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("复制\(label)")
+        .tip("复制\(label)")
     }
 }
 
@@ -284,7 +284,7 @@ struct InfoSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Divider()
+            PanelRule()
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Space.xs) {
                     Text(title)
@@ -292,7 +292,7 @@ struct InfoSection<Content: View>: View {
                         Image(icon: "info.circle")
                             .font(RiffetFont.caption)
                             .foregroundStyle(palette.fg4)
-                            .help(hint)
+                            .tip(hint)
                             .accessibilityLabel(hint)
                     }
                     Spacer(minLength: 0)

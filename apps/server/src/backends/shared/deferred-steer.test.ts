@@ -4,6 +4,7 @@ import { Store } from '../../store.js';
 import { AppError } from '../../errors.js';
 import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
 import { DeferredSteerInputs, parseSteerContexts } from './deferred-steer.js';
+import { seedNativeRun } from '../../store/testing.js';
 
 const stores: Store[] = [];
 afterEach(() => { for (const store of stores.splice(0)) store.close(); });
@@ -24,12 +25,12 @@ function harness() {
   const inputs = controller();
   const enqueue = (commandId: string, text = '使用中文解释', onFence?: () => void) => {
     const run = store.acceptNativeRun(session.id, commandId, { text, attachmentIds: [], context: [] }, { mode: 'agent' }, undefined, { target });
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'preparing' });
     const request = { session, project, profile: { id: 'default', backendId: 'cursor', name: 'default', config: {} }, commandId, runId: run.id,
       input: run.native!.input, config: run.native!.config, target, commitDispatchFence: (binding) => {
         onFence?.();
         if (store.getSession(session.id).archivedAt) throw new AppError('ARCHIVED_SESSION', 'archived', 409);
-        const fenced = store.transitionNativeRun(run.id, ['preparing'], { ...binding, delivery: 'dispatching' });
+        const fenced = seedNativeRun(store, run.id, ['preparing'], { ...binding, delivery: 'dispatching' });
         if (!fenced) throw new AppError('RUN_CANCELLED', 'cancelled', 409);
         return fenced;
       } } satisfies NativeBackendSendRequest & { target: NativeTurnTarget };
@@ -54,7 +55,7 @@ describe('deferred native hook input', () => {
       data: { content: { text: '使用中文解释' }, sourceNativeId: 'tool-1' } }]);
     expect(h.inputs.receiptEvents(carrier, 'tool-1', 'now')).toEqual(receipt);
     expect(h.controller().receiptEvents(carrier, 'tool-1', 'now')).toEqual(receipt);
-    h.store.transitionNativeRun(run.id, ['dispatching'], { delivery: 'observed', stage: 'acknowledged', nativeMessageId: receipt[0]!.nativeId }, { state: 'completed' });
+    seedNativeRun(h.store, run.id, ['dispatching'], { delivery: 'observed', stage: 'acknowledged', nativeMessageId: receipt[0]!.nativeId }, { state: 'completed' });
     expect(h.controller().receiptEvents(carrier, 'tool-1', 'now')).toEqual([]);
     expect(h.controller().receiptEvents(carrier, 'tool-1', 'now', { includeAcknowledged: true })).toEqual(receipt);
     const other = harness(); other.enqueue('command-1'); other.inputs.claim(other.target);
@@ -64,7 +65,7 @@ describe('deferred native hook input', () => {
   it('does not let a cancelled or archived pending input consume the hook output of another valid input', () => {
     const h = harness();
     const cancelled = h.enqueue('cancelled'); h.enqueue('valid');
-    h.store.transitionNativeRun(cancelled.id, ['preparing'], { delivery: 'cancelled' }, { state: 'cancelled' });
+    seedNativeRun(h.store, cancelled.id, ['preparing'], { delivery: 'cancelled' }, { state: 'cancelled' });
     const context = h.inputs.claim(h.target)!;
     expect(parseSteerContexts(context).map(item => item.commandId)).toEqual(['valid']);
     expect(h.events.map(event => event.type)).toEqual(['native_input_rejected', 'native_input_submitted']);
@@ -85,12 +86,12 @@ describe('deferred native hook input', () => {
   it('recovers a durable owner outcome after restart but does not settle from an uncertain owner', () => {
     const h = harness();
     const owner = h.store.acceptNativeRun(h.session.id, 'owner', { text: 'task', attachmentIds: [], context: [] }, { mode: 'agent' });
-    h.store.transitionNativeRun(owner.id, ['queued'], { delivery: 'uncertain', nativeTurnId: h.target.turnId, nativeMessageId: 'original-user' }, { state: 'interrupted' });
+    seedNativeRun(h.store, owner.id, ['queued'], { delivery: 'uncertain', nativeTurnId: h.target.turnId, nativeMessageId: 'original-user' }, { state: 'interrupted' });
     h.enqueue('steer'); const carrier = h.inputs.claim(h.target)!;
     expect(h.controller().receiptEvents(carrier, 'tool', 'now').map(event => event.type)).toEqual(['native_input_receipt']);
-    h.store.transitionNativeRun(owner.id, ['uncertain'], { delivery: 'observed', stage: 'completed' }, { state: 'completed' });
+    seedNativeRun(h.store, owner.id, ['uncertain'], { delivery: 'observed', stage: 'completed' }, { state: 'completed' });
     expect(h.controller().receiptEvents(carrier, 'tool', 'now').map(event => event.type)).toEqual(['native_input_receipt', 'run_completed']);
-    h.store.transitionNativeRun(owner.id, ['observed'], { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: 'native failure' });
+    seedNativeRun(h.store, owner.id, ['observed'], { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: 'native failure' });
     expect(h.controller().receiptEvents(carrier, 'tool', 'now').at(-1)).toMatchObject({ type: 'run_failed', data: { error: 'native failure' } });
   });
 });

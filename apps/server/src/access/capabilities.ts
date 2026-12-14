@@ -36,6 +36,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/devices/prove', methods: ['POST'], access: 'public' },
   { path: '/api/links/tunnel', methods: READ, access: 'public' },
   { path: '/api/riffet-mcp', prefix: true, access: 'public' },
+  { path: '/api/diagram', methods: READ, access: 'read' },
   { path: '/api/file-sites/*', methods: READ, access: 'public' },
   // An endpoint's signature or token is the credential (docs/WEBHOOKS.md).
   { path: '/api/hooks/:id', methods: ['POST'], access: 'public' },
@@ -79,6 +80,10 @@ const RULES: readonly Rule[] = [
   // Direct execution on this machine.
   { path: '/api/remote/exec', methods: ['POST'], access: 'exec' },
   { path: '/api/remote/shell', methods: READ, access: 'exec' },
+  { path: '/api/remote/info', methods: READ, access: 'read' },
+  { path: '/api/remote/jobs', prefix: true, access: 'exec' },
+  { path: '/api/remote/files', access: 'exec' },
+  { path: '/api/remote/sync', prefix: true, access: 'exec' },
   { path: '/api/terminals/:id/ws', methods: READ, access: 'exec' },
   { path: '/api/terminals', prefix: true, methods: READ, access: 'read' },
   { path: '/api/terminals', prefix: true, access: 'exec' },
@@ -118,10 +123,13 @@ const RULES: readonly Rule[] = [
   { path: '/api/integrations', prefix: true, access: 'admin' },
   { path: '/api/integrations', access: 'admin' },
   { path: '/api/plugin-approvals', prefix: true, methods: READ, access: 'read' },
+  // Deciding is what a linked server may do to an approval (`links/policy.ts`); a link holds read, chat and exec, never admin.
+  { path: '/api/plugin-approvals/:pluginId/:id/decide', methods: ['POST'], access: 'chat' },
   { path: '/api/plugin-approvals', prefix: true, access: 'admin' },
   { path: '/api/inbox', prefix: true, methods: READ, access: 'read' },
   { path: '/api/inbox/notices/:id/read', methods: ['POST'], access: 'read' },
   { path: '/api/inbox/notices/read-all', methods: ['POST'], access: 'read' },
+  { path: '/api/inbox/notices/read-session', methods: ['POST'], access: 'read' },
   { path: '/api/inbox', prefix: true, access: 'chat' },
   { path: '/api/auxiliary-models', prefix: true, methods: READ, access: 'read' },
   { path: '/api/auxiliary-models', prefix: true, access: 'admin' },

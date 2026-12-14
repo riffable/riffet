@@ -49,6 +49,8 @@ data class RiffetSurfaces(
     val hairline: Color,
     /** The ink shadows are cast in: the palette's own text tone in light, so a warm theme casts warm. */
     val shadow: Color,
+    /** The hairline round a floating surface ([floatingShadow]): a step of ink in light, of white in dark. */
+    val floatingEdge: Color,
     val dark: Boolean,
     val input: Color,
     val navigation: Color,
@@ -94,6 +96,7 @@ internal fun riffetSurfaces(colors: RiffetColors, dark: Boolean, recipe: Surface
         focus = color("focus", colors.accent),
         hairline = color("hairline", lines(card)),
         shadow = color("shadow", if (dark) Color.Black else colors.fg),
+        floatingEdge = if (dark) Color.White.copy(alpha = 0.08f) else colors.fg.copy(alpha = 0.06f),
         dark = dark,
         // Neutral fills are a step of ink over whatever they sit on: the palette's muted tone is the card's own in a dark
         // theme, where a field or a quiet button drawn in it has no edge at all.
@@ -101,7 +104,7 @@ internal fun riffetSurfaces(colors: RiffetColors, dark: Boolean, recipe: Surface
             else if (recipe.neutralFills) colors.fg.copy(alpha = if (dark) 0.1f else 0.05f)
             else colors.bgMuted.copy(alpha = if (dark) 0.8f else 0.5f)),
         navigation = color("navigation", floating.copy(alpha = recipe.navigationAlpha)),
-        scrim = color("scrim", Color.Black.copy(alpha = recipe.scrimAlpha)),
+        scrim = color("scrim", Color.Black.copy(alpha = if (dark) (recipe.scrimAlpha * 1.8f).coerceAtMost(0.6f) else recipe.scrimAlpha)),
         // The theme's colour one step deeper (riffet-style.md §4): the solid fill of every primary action and switch.
         primaryAction = color("primaryAction", colors.primary),
         primaryActionContent = color("primaryActionContent", colors.primaryFg),
@@ -128,15 +131,19 @@ internal val surfaces: RiffetSurfaces
 
 /**
  * A grouped page's scope (设置, the drawer, side panes): the page becomes [RiffetSurfaces.groupedPage] and its cards
- * [RiffetSurfaces.groupedCard], so [pageColor][riffet.ui.app.pageColor], [Group] and [Notice] pick them up unchanged.
+ * [RiffetSurfaces.groupedCard], so [pageColor][riffet.ui.page.pageColor], [Group] and [Notice] pick them up unchanged.
  */
 @Composable
-internal fun GroupedSurfaces(content: @Composable () -> Unit) {
+internal fun GroupedSurfaces(
+    page: Color = surfaces.groupedPage,
+    card: Color = surfaces.groupedCard,
+    content: @Composable () -> Unit,
+) {
     val s = surfaces
     val colors = riffet.ui.theme.LocalRiffetColors.current
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalRiffetSurfaces provides s.copy(page = s.groupedPage, card = s.groupedCard, hairline = s.groupedHairline),
-        riffet.ui.theme.LocalRiffetColors provides colors.copy(bg = s.groupedPage, bgElevated = s.groupedCard),
+        LocalRiffetSurfaces provides s.copy(page = page, card = card, groupedPage = page, groupedCard = card, hairline = s.groupedHairline),
+        riffet.ui.theme.LocalRiffetColors provides colors.copy(bg = page, bgElevated = card),
         content = content,
     )
 }
@@ -146,12 +153,13 @@ internal fun GroupedSurfaces(content: @Composable () -> Unit) {
 internal fun Modifier.cardEdge(shape: Shape): Modifier = this
 
 /**
- * Floating chrome (the composer, a menu): a restrained shadow, so it reads as
- * resting above the page rather than printed on it. [lifted] deepens the shadow, e.g. while the
- * composer has focus.
+ * Floating chrome uses one wide soft shadow cast downward. [outlined] adds a hairline edge to the
+ * surfaces that use one. Put it before the surface's clip and fill. No
+ * Material elevation under it: that drew a grey rim round the edge. [lifted] deepens the shadow, e.g.
+ * while the composer has focus.
  */
 @Composable
-internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false): Modifier {
+internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false, outlined: Boolean = true): Modifier {
     val s = surfaces
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -160,6 +168,6 @@ internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false): Mod
         color = s.shadow,
         spread = metrics.floatingShadowSpread,
         offset = DpOffset(0.dp, metrics.floatingShadowOffset),
-        alpha = motion.floatingShadowOpacity,
-    ))
+        alpha = if (s.dark) motion.floatingShadowDarkOpacity else motion.floatingShadowOpacity,
+    )).then(if (outlined) Modifier.border(metrics.hairlineWidth, s.floatingEdge, shape) else Modifier)
 }

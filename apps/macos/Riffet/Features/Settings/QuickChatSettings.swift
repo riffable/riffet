@@ -30,13 +30,12 @@ struct QuickChatSettingsView: View {
                 ) {
                     modelPicker(workbench, settings: settings)
                         .labelsHidden()
-                        .pickerStyle(.menu)
                         .fixedSize()
                         .disabled(save.busy || options == nil)
                 }
 
                 SettingsRow(String(localized: "自动归档"), detail: String(localized: "置顶或有收藏的对话不会归档。")) {
-                    Picker("自动归档", selection: Binding(
+                    FormPicker("自动归档", selection: Binding(
                         get: { retention },
                         set: { days in Task { await saveQuickChat(workbench, retentionDays: days) } }
                     )) {
@@ -46,7 +45,6 @@ struct QuickChatSettingsView: View {
                         Text("永不").tag(0)
                     }
                     .labelsHidden()
-                    .pickerStyle(.menu)
                     .fixedSize()
                     .disabled(save.busy)
                 }
@@ -76,7 +74,7 @@ struct QuickChatSettingsView: View {
     @ViewBuilder
     private func modelPicker(_ workbench: Workbench, settings: AppSettings?) -> some View {
         let current = settings?.auxiliaryModels?.chat
-        Picker("模型", selection: Binding(
+        FormPicker("模型", selection: Binding(
             get: { current.map(modelKey) ?? "" },
             set: { key in Task { await saveModel(workbench, key: key) } }
         )) {

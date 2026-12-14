@@ -369,20 +369,22 @@ struct UsageChart: View {
     }
 
     private func chartMenu<T>(_ title: String, selection: String, options: [(T, String)], choose: @escaping (String) -> Void) -> some View {
-        Menu {
-            Section(title) {
-                ForEach(options, id: \.1) { _, label in
-                    Button(label) { choose(label) }
-                }
-            }
-        } label: {
-            ChipLabel(text: selection)
-        }
-        .menuStyle(.button)
-        .buttonStyle(ChipButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(title)
+        ChipMenu(options: options.map { _, label in ChoiceOption(title: label, selected: label == selection) { choose(label) } }, text: selection)
+            .tip(title)
+    }
+}
+
+/// A chip that opens an app menu of [options] under itself.
+private struct ChipMenu: View {
+    let options: [ChoiceOption]
+    let text: String
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        Button { anchor.popUp(options) } label: { ChipLabel(text: text) }
+            .buttonStyle(ChipButtonStyle())
+            .background(MenuAnchorView(anchor: anchor))
+            .fixedSize()
     }
 }
 
@@ -681,14 +683,14 @@ struct LatencyChart: View {
                             Text("速度窗口 \(windows.count) 种")
                                 .font(.riffet(size: S(11)))
                                 .foregroundStyle(palette.fg4)
-                                .help("速度窗口：\(windows.joined(separator: " · "))")
+                                .tip("速度窗口：\(windows.joined(separator: " · "))")
                         }
                     }
                     if let latency, latency.rows.count > rows.count {
                         Text("另有 \(latency.rows.count - rows.count) 个模型未测量")
                             .font(.riffet(size: S(11)))
                             .foregroundStyle(palette.fg4)
-                            .help("这些模型没有这项测量。缺失不按 0 计入。")
+                            .tip("这些模型没有这项测量。缺失不按 0 计入。")
                     }
                 }
             }
@@ -704,7 +706,7 @@ struct LatencyChart: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(width: statsNameWidth, alignment: .leading)
-                .help(row.label)
+                .tip(row.label)
             GeometryReader { geo in
                 let start = position(min(sample.p50, sample.p90), max: maxValue, width: geo.size.width)
                 let end = position(max(sample.p50, sample.p90), max: maxValue, width: geo.size.width)
@@ -723,7 +725,7 @@ struct LatencyChart: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .frame(minWidth: 64, alignment: .trailing)
-                .help("p50 \(axis(sample.p50)) · p90 \(axis(sample.p90)) · p99 \(axis(sample.p99))")
+                .tip("p50 \(axis(sample.p50)) · p90 \(axis(sample.p90)) · p99 \(axis(sample.p99))")
         }
         .opacity(highlight == nil || highlight == row.key ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
@@ -892,7 +894,7 @@ private struct BarRow: View {
 
     var body: some View {
         HStack(spacing: Space.sm) {
-            Text(title).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).lineLimit(1).truncationMode(.middle).frame(width: statsNameWidth, alignment: .leading).help(title)
+            Text(title).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).lineLimit(1).truncationMode(.middle).frame(width: statsNameWidth, alignment: .leading).tip(title)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(palette.bgMuted)
@@ -914,17 +916,7 @@ private struct BarRow: View {
 
 private extension View {
     func segmented(_ options: [String], selected: String, choose: @escaping (String) -> Void) -> some View {
-        Menu {
-            ForEach(options, id: \.self) { option in
-                Button(option) { choose(option) }
-            }
-        } label: {
-            ChipLabel(text: selected)
-        }
-        .menuStyle(.button)
-        .buttonStyle(ChipButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
+        ChipMenu(options: options.map { option in ChoiceOption(title: option, selected: option == selected) { choose(option) } }, text: selected)
     }
 
     func legendDot(_ color: Color, _ title: String) -> some View {

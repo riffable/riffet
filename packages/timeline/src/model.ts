@@ -1,5 +1,6 @@
 import type { CapturedSessionReference, NativeActivity, NativeJob, ReasoningChannel, Run, TaskNotificationResult, TaskNotificationStatus, UserAttachment, WorkbenchEvent, TimelineRow } from '../../contracts/src/index.js';
 import type { ProjectedEvent } from './projectEvents.js';
+import { hasReceivedInput, isSteerRun } from './standing.js';
 import { isRecord, pixelEdge, records, str } from './values.js';
 
 /*
@@ -74,13 +75,10 @@ export function nativeSourceIds(event: ProjectedEvent): string[] {
 
 /** Whether the provider confirmed receipt of this native run's own input (never borrowed from a parent turn). */
 export function hasNativeInputReceipt(run: Run | undefined): boolean {
-  const native = run?.native;
-  if (!native) return false;
-  return Boolean(native.nativeMessageId || native.timings?.observedAt || native.timings?.providerAcceptedAt)
-    || native.delivery === 'observed' || native.stage === 'provider_failed' || native.stage === 'turn_outcome_unknown';
+  return hasReceivedInput(run);
 }
 
 /** A steer row whose provider receipt has not landed yet must not split or end its target turn's running block. */
 export function isUnreceivedSteer(item: TimelineItem): boolean {
-  return item.kind === 'user' && item.run?.native?.intent === 'steer' && !hasNativeInputReceipt(item.run);
+  return item.kind === 'user' && isSteerRun(item.run) && !hasReceivedInput(item.run);
 }

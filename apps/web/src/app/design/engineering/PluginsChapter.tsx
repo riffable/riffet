@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { THEME_ROLES, VIEW_LOCATIONS, type PluginPageItem, type ViewLocation } from '@contracts';
-import { PLUGIN_BASE_STYLE } from '@riffet/plugin-web';
+import { PLUGIN_STYLE_TOKENS } from '@riffet/plugin-web';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Field, Input, Segmented, Select, Spinner, StatusDot, Switch } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
@@ -16,8 +17,7 @@ import { Tip } from '@/components/ui/tooltip';
 
 /** The `--riffet-*` declarations of the base stylesheet's `:root` rule, as written, in order. */
 function baseTokens(): Array<[string, string]> {
-  const root = PLUGIN_BASE_STYLE.split('\n')[0] ?? '';
-  return root.replace(/^:root\{/, '').replace(/\}$/, '').split(';').filter(Boolean).map((declaration) => {
+  return PLUGIN_STYLE_TOKENS.replace(/^:root\{/, '').replace(/\}$/, '').split(';').filter(Boolean).map((declaration) => {
     const at = declaration.indexOf(':');
     return [declaration.slice(0, at), declaration.slice(at + 1)];
   });
@@ -48,7 +48,7 @@ function Ways() {
       <div className="grid gap-4 md:grid-cols-3">
         <Way title={columns[0]!} drawing={<div className="flex w-full flex-col gap-1.5"><Box label="PluginPage" tone="plugin" /><Box label="SettingsGroup · SettingsRow" className="w-full" /></div>} />
         <Way title={columns[1]!} drawing={<div className="flex w-full flex-col gap-1.5"><Box label="defineWebPlugin" tone="plugin" /><Box label="UiKit · PluginHost" className="w-full" /></div>} />
-        <Way title={columns[2]!} drawing={<div className="flex w-full flex-col gap-1.5"><Box label="iframe · WKWebView" tone="plugin" /><Box label="PLUGIN_BASE_STYLE · bridge" className="w-full" /></div>} />
+        <Way title={columns[2]!} drawing={<div className="flex w-full flex-col gap-1.5"><Box label="iframe · WKWebView" tone="plugin" /><Box label="PLUGIN_BASE_STYLE · bridge" className="w-full" /><Box label="Web · ui.controls · ui.modelPicker · ui.progress" className="w-full" /></div>} />
       </div>
       <Matrix columns={columns} rows={[
         { label: t`谁绘制`, cells: [t`各端的宿主组件`, t`插件的 React 组件`, t`插件自带的页面`] },
@@ -147,6 +147,7 @@ function Kit() {
           <Select key="a" label={t`排序`} value={choice} onChange={setChoice} className="w-40" options={[{ value: 'a', label: t`最近` }, { value: 'b', label: t`名称` }]} />,
           <Segmented key="b" ariaLabel={t`视图`} value={view} onChange={setView} options={[{ value: 'list', label: t`列表` }, { value: 'grid', label: t`网格` }]} />,
         ] },
+        { label: 'ui.controls · Checkbox', cells: [<label key="a" className="flex items-center gap-2 text-sm"><Checkbox defaultChecked />{t`启用`}</label>] },
         { label: 'Field', cells: [<Field key="a" label={t`名称`} hint={t`仅用于显示`} className="w-56"><Input defaultValue="notes" /></Field>] },
         { label: 'Notice', cells: [<Notice key="a" tone="warning" className="w-72">{t`未找到可执行文件`}</Notice>] },
         { label: 'EmptyState', cells: [<EmptyState key="a" title={t`没有记录`} className="py-4" />] },
@@ -182,7 +183,7 @@ function Page() {
     { kind: 'link', id: 'all', label: t`全部群聊`, value: '33', page: 'chats' },
   ];
   return (
-    <Frame className="flex justify-center p-8 max-md:p-4">
+    <Frame className="flex justify-center bg-grouped p-8 max-md:p-4">
       <div className="flex w-full max-w-xl flex-col gap-6">
         <SettingsGroup title={t`浏览器`} note={t`仅保存在这台服务器`}>
           <div role="radiogroup" aria-label={t`浏览器`} className="flex flex-col py-2">

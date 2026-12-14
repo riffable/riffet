@@ -17,7 +17,7 @@ async function main(): Promise<void> {
     return;
   }
   if (command === 'schema') { const out = flag('--out'); const text = `${JSON.stringify(manifestJsonSchema, null, 2)}\n`; if (args.length) throw new Error(`Unknown argument: ${args[0]}`); if (out) { await mkdir(dirname(resolve(out)), { recursive: true }); await writeFile(out, text); } else process.stdout.write(text); return; }
-  if (command === 'check') { const result = await validatePackage(directory('dist/package')); console.log(`${result.manifest.id} ${result.manifest.version}: valid`); return; }
+  if (command === 'check') { const result = await validatePackage(directory('dist/package')); console.log(`${result.manifest.id} ${result.manifest.version}: valid`); for (const warning of result.warnings) console.warn(`warning: ${warning}`); return; }
   if (command === 'pack') {
     const out = flag('--out'), requested = flag('--format');
     const format = requested === 'tar.gz' ? 'tgz' : requested;

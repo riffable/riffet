@@ -1,11 +1,13 @@
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agyProfileEnvironment, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile, prepareAgySession } from './config.js';
+import * as kit from '@riffet/plugin-api/kit';
+import { agyProfileEnvironment, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile, prepareAgySession, rememberPermission } from './config.js';
 import { agyLaunchModel, parseAgyModels } from './models.js';
 const roots: string[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
@@ -34,6 +36,36 @@ async function fixture() {
     }),
   };
 }
+
+function versionResult(version: string): kit.ProcessResult {
+  const stdout = `${version}\n`;
+  return {
+    code: 0, stdout, stderr: '', stdoutData: Buffer.from(stdout), stderrData: Buffer.alloc(0),
+    timedOut: false, truncated: false,
+  };
+}
+
+describe('Antigravity saved permissions', () => {
+  it('adds a grant to the settings a dotfile link points to, once, and leaves other shapes alone', async () => {
+    const f = await fixture();
+    const managed = join(f.root, 'dotfiles', 'agy-settings.json');
+    await mkdir(dirname(managed), { recursive: true });
+    await writeFile(managed, JSON.stringify({ colorScheme: 'dark', permissions: { allow: ['command(printf)'], deny: ['command(rm)'] } }));
+    await mkdir(join(f.source, 'antigravity-cli'), { recursive: true });
+    await symlink(managed, join(f.source, 'antigravity-cli', 'settings.json'));
+    await rememberPermission(f.source, 'command(sleep)');
+    await rememberPermission(f.source, 'command(sleep)');
+    expect((await lstat(join(f.source, 'antigravity-cli', 'settings.json'))).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await readFile(managed, 'utf8'))).toEqual({
+      colorScheme: 'dark',
+      permissions: { allow: ['command(printf)', 'command(sleep)'], deny: ['command(rm)'] },
+    });
+    await writeFile(managed, JSON.stringify({ permissions: { allow: 'command(*)' } }));
+    await expect(rememberPermission(f.source, 'command(sleep)')).rejects.toThrow();
+    expect(JSON.parse(await readFile(managed, 'utf8'))).toEqual({ permissions: { allow: 'command(*)' } });
+  });
+});
+
 describe('Antigravity launch configuration', () => {
   it('keeps profile credentials out of serialization and rejects ambiguous provider settings', () => {
     const profile = parseAgyProfile({
@@ -90,8 +122,8 @@ describe('Antigravity launch configuration', () => {
     });
     const original = await readFile(join(f.source, 'antigravity-cli/settings.json'), 'utf8');
     const first = await prepareAgySession({ ...f.input(), mode: 'plan', approval: 'allowlist', customModel: 'gateway-model' });
-    expect(first.geminiDir).toBe(f.source);
-    expect(first.trustAdded).toBe(true);
+    const canonicalSource = await realpath(f.source);
+    expect(first.geminiDir).toBe(canonicalSource);
     const overlay = JSON.parse(await readFile(first.settingsPath, 'utf8'));
     // Only Riffet's own choices: everything else, including a model saved by /model, stays agy's to read.
     expect(overlay).toEqual({
@@ -99,6 +131,7 @@ describe('Antigravity launch configuration', () => {
       customModelsConfig: { customModels: { mine: { modelName: 'mine' }, 'gateway-model': { modelName: 'gateway-model' } } },
       queuedMessages: 'queue',
       altScreenMode: 'always',
+      showFeedbackSurvey: false,
       agentMode: 'plan',
       toolPermission: 'request-review',
     });
@@ -106,10 +139,29 @@ describe('Antigravity launch configuration', () => {
     expect(await readFile(join(f.source, 'antigravity-cli', 'settings.json'), 'utf8')).toBe(original);
     await expect(stat(join(first.root, 'native'))).rejects.toMatchObject({ code: 'ENOENT' });
     const second = await prepareAgySession(f.input());
-    expect(second.geminiDir).toBe(f.source);
+    expect(second.geminiDir).toBe(canonicalSource);
     expect(second.bridgeDir).toBe(first.bridgeDir);
     expect(second.settingsPath).not.toBe(first.settingsPath);
-    expect(agySessionGeminiDir(f.input().stateDir, 'session-1')).toBe(f.source);
+    expect(agySessionGeminiDir(f.input().stateDir, 'session-1')).toBe(canonicalSource);
+  });
+  it('aligns a conflicting user colorScheme to the terminal appearance without modifying user settings', async () => {
+    const f = await fixture();
+    const dark = { foreground: '#d2d4d7', background: '#141416' };
+    const light = { foreground: '#24292f', background: '#ffffff' };
+    await f.put('antigravity-cli/settings.json', { colorScheme: 'colorblind-friendly light' });
+    const original = await readFile(join(f.source, 'antigravity-cli/settings.json'), 'utf8');
+    const onDark = await prepareAgySession({ ...f.input(), appearance: dark });
+    expect(JSON.parse(await readFile(onDark.settingsPath, 'utf8')).colorScheme).toBe('colorblind-friendly dark');
+    const onLight = await prepareAgySession({ ...f.input(), appearance: light });
+    expect(JSON.parse(await readFile(onLight.settingsPath, 'utf8')).colorScheme).toBeUndefined();
+    await f.put('antigravity-cli/settings.json', { colorScheme: 'tokyo night' });
+    const tokyoOnLight = await prepareAgySession({ ...f.input(), appearance: light });
+    expect(JSON.parse(await readFile(tokyoOnLight.settingsPath, 'utf8')).colorScheme).toBe('light');
+    await f.put('antigravity-cli/settings.json', { colorScheme: 'terminal' });
+    const terminalOnDark = await prepareAgySession({ ...f.input(), appearance: dark });
+    expect(JSON.parse(await readFile(terminalOnDark.settingsPath, 'utf8')).colorScheme).toBeUndefined();
+    await f.put('antigravity-cli/settings.json', { colorScheme: 'colorblind-friendly light' });
+    expect(await readFile(join(f.source, 'antigravity-cli/settings.json'), 'utf8')).toBe(original);
   });
   it('resumes a session started before native history on its private root', async () => {
     const f = await fixture();
@@ -190,7 +242,7 @@ describe('Antigravity launch configuration', () => {
     vi.stubEnv('AGY_ADC_AUTH', undefined);
     const f = await fixture();
     const executable = join(f.root, 'agy');
-    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    const version = vi.spyOn(kit, 'runProcess').mockResolvedValue(versionResult('1.5.18'));
     const cache = join('antigravity-cli', 'cache', 'onboarding.json');
     const done = { onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false };
     const untouched = { onboardingComplete: false, consumerOnboardingComplete: false, enterpriseOnboardingComplete: false };
@@ -229,12 +281,13 @@ describe('Antigravity launch configuration', () => {
     });
     await expect(readFile(join(geminiDirOverride, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(canInheritMemberOnboarding).not.toHaveBeenCalled();
+    expect(version).toHaveBeenCalledWith(executable, ['--version'], expect.objectContaining({ cwd: await realpath(f.project) }));
   });
 
   it('finishes onboarding inheritance once before preparing concurrent topics of the same member', async () => {
     const f = await fixture();
     const executable = join(f.root, 'agy');
-    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    const version = vi.spyOn(kit, 'runProcess').mockResolvedValue(versionResult('1.5.18'));
     const cache = join('antigravity-cli', 'cache', 'onboarding.json');
     const done = { onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false };
     const geminiDirOverride = join(f.input().stateDir, 'standing', 'member');
@@ -251,12 +304,12 @@ describe('Antigravity launch configuration', () => {
     ]);
     expect(JSON.parse(await readFile(join(geminiDirOverride, cache), 'utf8'))).toEqual(done);
     expect(canInheritMemberOnboarding).toHaveBeenCalledTimes(1);
-    await writeFile(executable, '#!/bin/sh\nprintf "1.5.17\\n"\n', { mode: 0o700 });
+    version.mockResolvedValue(versionResult('1.5.17'));
     const olderRoot = join(f.input().stateDir, 'standing', 'older-member');
     await mkdir(olderRoot);
     await prepareAgySession({ ...input, sessionId: 'older-topic', geminiDirOverride: olderRoot });
     await expect(readFile(join(olderRoot, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
-    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    version.mockResolvedValue(versionResult('1.5.18'));
     const externalRoot = join(f.root, 'other-native-root');
     const linkedRoot = join(f.input().stateDir, 'standing', 'linked');
     await mkdir(externalRoot);
@@ -264,5 +317,93 @@ describe('Antigravity launch configuration', () => {
     await prepareAgySession({ ...input, sessionId: 'linked-topic', geminiDirOverride: linkedRoot });
     await expect(readFile(join(externalRoot, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(canInheritMemberOnboarding).toHaveBeenCalledTimes(1);
+  });
+
+  it('seeds onboarding for verified API-key profiles without an owner cache, and leaves unverified versions to the CLI', async () => {
+    const f = await fixture();
+    const executable = join(f.root, 'agy');
+    const version = vi.spyOn(kit, 'runProcess').mockResolvedValue(versionResult('1.5.22'));
+    const cache = join('antigravity-cli', 'cache', 'onboarding.json');
+    const expected = { onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false };
+    const untouched = { onboardingComplete: false, consumerOnboardingComplete: false, enterpriseOnboardingComplete: false };
+
+    // Standing member with an API key when owner sourceDir does not even exist yet.
+    const missingSource = join(f.root, 'missing-owner-gemini');
+    const memberRoot = join(f.input().stateDir, 'standing', 'api-member');
+    await mkdir(dirname(join(memberRoot, cache)), { recursive: true });
+    await writeFile(join(memberRoot, cache), JSON.stringify(untouched));
+    await prepareAgySession({
+      ...f.input(),
+      sessionId: 'api-member',
+      geminiDirOverride: memberRoot,
+      canInheritMemberOnboarding: () => true,
+      profile: parseAgyProfile({ executable, sourceDir: missingSource, apiKey: 'test-key' }),
+    });
+    expect(JSON.parse(await readFile(join(memberRoot, cache), 'utf8'))).toEqual(expected);
+
+    // Regular session with an API key on a fresh sourceDir.
+    await prepareAgySession({
+      ...f.input(),
+      sessionId: 'api-regular',
+      profile: parseAgyProfile({ executable, sourceDir: f.source, apiKey: 'test-key' }),
+    });
+    expect(JSON.parse(await readFile(join(f.source, cache), 'utf8'))).toEqual(expected);
+
+    // Untested future CLI version stays conservative and does not seed onboarding.
+    version.mockResolvedValue(versionResult('1.6.0'));
+    const futureSource = join(f.root, 'future-source');
+    await mkdir(futureSource);
+    await prepareAgySession({
+      ...f.input(),
+      sessionId: 'api-future',
+      profile: parseAgyProfile({ executable, sourceDir: futureSource, apiKey: 'test-key' }),
+    });
+    await expect(readFile(join(futureSource, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('canonicalizes symlinked stateDir, sourceDir, and geminiDirOverride while still rejecting symlinks below stateRoot', async () => {
+    const f = await fixture();
+    const realHome = join(f.root, 'data00-home');
+    const linkedHome = join(f.root, 'home-link');
+    const realSource = join(realHome, '.gemini');
+    const linkedSource = join(linkedHome, '.gemini');
+    const linkedState = join(linkedHome, 'state');
+    const linkedStanding = join(linkedState, 'standing', 'member-1');
+    await mkdir(realSource, { recursive: true });
+    await symlink(realHome, linkedHome);
+
+    const profile = parseAgyProfile({ sourceDir: linkedSource });
+    expect(profile.sourceDir).toBe(await realpath(realSource));
+
+    // Pre-existing initialized.json saved with logical paths before canonicalization still matches.
+    const sessionDir = join(realHome, 'state', 'sessions', 'symlink-session');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(join(sessionDir, 'initialized.json'), JSON.stringify({
+      version: 2,
+      projectCwd: f.project,
+      sourceDir: linkedSource,
+      geminiDir: linkedStanding,
+    }));
+
+    const prepared = await prepareAgySession({
+      stateDir: linkedState,
+      projectCwd: f.project,
+      sessionId: 'symlink-session',
+      profile,
+      geminiDirOverride: linkedStanding,
+    });
+    const canonicalHome = await realpath(realHome);
+    expect(prepared.root).toBe(join(canonicalHome, 'state', 'sessions', 'symlink-session'));
+    expect(prepared.geminiDir).toBe(join(canonicalHome, 'state', 'standing', 'member-1'));
+
+    // A symlink inside managed stateDir is still rejected even when stateDir sits under a symlinked ancestor.
+    const linkedSessionDir = join(realHome, 'state', 'sessions', 'linked-session');
+    await symlink(f.project, linkedSessionDir);
+    await expect(prepareAgySession({
+      stateDir: linkedState,
+      projectCwd: f.project,
+      sessionId: 'linked-session',
+      profile,
+    })).rejects.toThrow('unsafe');
   });
 });

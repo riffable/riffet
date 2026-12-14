@@ -5,7 +5,8 @@ export type MockProtocol =
   | 'openai-responses'
   | 'openai-responses-ws'
   | 'openai-chat'
-  | 'google-generative-ai';
+  | 'google-generative-ai'
+  | 'cursor-agent';
 
 export interface NormalizedToolCall {
   id: string;
@@ -71,6 +72,8 @@ export interface MockThinkingSpec {
 }
 
 export interface MockToolCallSpec {
+  /** Raw input to an OpenAI Responses custom tool, such as TRAE's exec. */
+  input?: string;
   id?: string;
   name: string;
   arguments?: unknown;

@@ -33,6 +33,9 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 - 经 SKIE 使用 `apps/mobile/client` 导出的 `RiffetKit.framework`。
 - 本机服务由 App 内 LaunchAgent、`riffet service install` 或 `riffet start` 之一托管，状态来自服务器健康检查与守护进程记录。
+- 界面默认用 SF Symbols，可选 Riffet（`web`，来自 Lucide）。旧 `lucide` 选择沿用 Riffet，其他已移除的图标包跟随默认。
+
+- Canvas 的阻塞原因在输入面板打开时随输入框显示，关闭时留在页脚，同一时刻只有一个入口。停止结果未确认时，按会话、Run 或原生回合隐藏目标卡片的停止标记，阻塞清除后恢复。
 
 ## 排障
 

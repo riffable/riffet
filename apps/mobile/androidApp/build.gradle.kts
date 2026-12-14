@@ -27,7 +27,7 @@ val releaseSigned = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAli
 // All clients share the root package.json version; see scripts/version.ts.
 val riffetPackage = groovy.json.JsonSlurper().parse(rootDir.resolve("../../package.json")) as Map<*, *>
 
-// AppCompat appends the device's fallback languages. Give Chinese an explicit qualifier so an
+// Android can append the device's fallback languages. Give Chinese an explicit qualifier so an
 // English system fallback cannot beat our unqualified Chinese copy. Keep a single source catalog.
 abstract class ChineseResources : DefaultTask() {
     @get:InputFiles
@@ -92,7 +92,10 @@ android {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".benchmark"
-            proguardFile("benchmark-rules.pro")
+            // Keep production R8 behaviour for measurements. Opt into legible stacks for diagnosis only.
+            if (providers.gradleProperty("riffet.benchmark.readableStacks").orNull == "true") {
+                proguardFile("benchmark-rules.pro")
+            }
             matchingFallbacks += listOf("release")
         }
     }
@@ -114,7 +117,13 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    testImplementation(kotlin("test-junit", libs.versions.kotlin.get()))
+    testImplementation(libs.kotlinx.coroutines.test)
     implementation(project(":shared"))
+    implementation(project(":client"))
+    implementation(project(":contracts"))
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)

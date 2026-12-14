@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '@lingui/core/macro';
-import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, LaneFind, Run, Session, SessionControlSnapshot, SessionOutputsSummary, SyncLane, TimelineRow, TurnOutlineV3 } from '@contracts';
+import type { NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, LaneFind, Run, Session, SessionControlSnapshot, SessionOutputsSummary, SyncLane, TimelineRow, TurnOutlineV3 } from '@contracts';
 import { api, listNativeSendRequests, removeNativeSendRequest } from '@/lib/api';
 import { createStore, useStore } from '@/lib/store';
 import { confirmSessionGone } from '@/lib/session-deletion';
@@ -13,18 +13,20 @@ import { SessionSync, type SessionSyncState } from '@/sync/session';
 import type { TimelineItem } from './model';
 import type { Turn } from './TurnRail';
 import { isLocalCopy, keepsInlineReceipt, mergeRun, OutboxHandoff, settleLocalCopies, snapshotWithLocalOutbox } from './nativeOutbox';
-import { useNativeRunCommands } from './nativeRunCommands';
+import { startingStopRun, useNativeRunCommands } from './nativeRunCommands';
 import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, recordRunMetrics, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
 import { NativeJobStore, SubagentStore } from './subagents';
 import { timelineTurnKeys } from './timelineTurns';
 import { TurnCompletionNotifications } from './turnCompletionNotifications';
 import type { EarlierLoad } from './useEarlierHistory';
+import { holdsUnconfirmed, runAllows, runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 interface Options {
   onSessionChanged: (session: Session) => void;
   onError: (message: string) => void;
   notificationsEnabled: boolean;
   initialRun?: Run;
+  capabilities?: NativeBackendCapabilities;
   /** Where the frames come from and where the window is kept; the transcript replay passes its own, the page the browser's. */
   source?: { transport: SyncTransport; cache?: SyncCache };
 }
@@ -147,9 +149,10 @@ function writeToolSummaries(rows: readonly TimelineRow[], subagents: SubagentSto
       continue;
     }
     consumed.set(summaryKey, row.seq);
-    if (previous?.agentId === summary.agentId && previous.running === summary.running && previous.title === summary.title && previous.model === summary.model && previous.subagentType === summary.subagentType && previous.lane === summary.lane && previous.status === summary.status && previous.activeTurnId === summary.turnId && previous.startedAt === summary.startedAt && previous.endedAt === summary.endedAt) continue;
+    const startedAt = summary.startedAt ?? row.event.createdAt;
+    if (previous?.agentId === summary.agentId && previous.running === summary.running && previous.title === summary.title && previous.model === summary.model && previous.subagentType === summary.subagentType && previous.lane === summary.lane && previous.status === summary.status && previous.activeTurnId === summary.turnId && previous.startedAt === startedAt && previous.endedAt === summary.endedAt) continue;
     subagents.set(toolCallId, {
-      ...previous, events: previous?.events ?? [], agentId: summary.agentId, running: summary.running, lane: summary.lane, status: summary.status, activeTurnId: summary.turnId, startedAt: summary.startedAt, endedAt: summary.endedAt,
+      ...previous, events: previous?.events ?? [], agentId: summary.agentId, running: summary.running, lane: summary.lane, status: summary.status, activeTurnId: summary.turnId, startedAt, endedAt: summary.endedAt,
       ...(summary.title ? { title: summary.title } : {}), ...(summary.model ? { model: summary.model } : {}), ...(summary.subagentType ? { subagentType: summary.subagentType } : {}),
     });
   }
@@ -204,7 +207,7 @@ const syncedSeeds = new WeakSet<Run>();
  * items; status, runs, context and metrics come only from control frames. Sending, steering and
  * interactions are the same requests as before (`nativeRunCommands.ts`).
  */
-export function useSessionSync(session: Session, { onSessionChanged, onError, notificationsEnabled, initialRun, source }: Options, chatActive = true) {
+export function useSessionSync(session: Session, { onSessionChanged, onError, notificationsEnabled, initialRun, capabilities, source }: Options, chatActive = true) {
   const firstInitialRun = useRef(initialRun);
   const seedFor = (sessionId: string) => (firstInitialRun.current?.sessionId === sessionId ? firstInitialRun.current : undefined);
   const [store] = useState(() => createNativeSessionStore(snapshotWithLocalOutbox(session, [], seedFor(session.id))));
@@ -307,7 +310,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       const phase = status.phase;
       const before = previousPhase;
       previousPhase = phase;
-      if (!before || before === phase || phase !== 'attention') return;
+      if (!before || before === phase || phase !== 'attention' || sync.store.get().control?.blockage) return;
       const title = latest.current.title;
       notify(status.requiredAction ? t`「${title}」需要你处理`
         : status.interaction ? t`「${title}」需要你在网页中选择` : t`「${title}」需要你在终端里操作`);
@@ -567,7 +570,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     seed: inlineRun,
   }), [handoff, inlineRun, runs, synced.rows, synced.hasBefore, synced.hasAfter, synced.generation, synced.resumable]);
   const httpPendingKey = useMemo(() => runs
-    .filter((run) => run.native?.stage === 'http_pending' && isLocalCopy(run))
+    .filter((run) => runStatusIn(run, 'submitting') && isLocalCopy(run))
     .map((run) => run.commandId)
     .join(','), [runs]);
   const rows = useMemo(() => withLocalOutbox(synced.rows, outboxRuns), [synced.rows, outboxRuns]);
@@ -612,13 +615,13 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     return settleLocalCopies(store, tracking);
   }, [httpPendingKey, store, tracking]);
 
-  const hasUnknownSubmission = runs.some((run) => run.native?.delivery === 'uncertain' && run.native.stage === 'http_unknown');
+  const hasUnknownSubmission = runs.some((run) => runAllows(run, 'retry'));
   // The server says whether an unconfirmed delivery still holds the conversation (a steer whose turn is over does not); an older server leaves it to the runs.
   const queue = state.status.queue;
   const controlHeld = synced.control?.held;
   const hasUncertainSubmission = hasUnknownSubmission || (synced.control
     ? controlHeld?.reason === 'unconfirmed'
-    : queue ? queue.held?.reason === 'unconfirmed' : runs.some((run) => run.native?.delivery === 'uncertain' && !run.native.queueReleasedAt));
+    : queue ? queue.held?.reason === 'unconfirmed' : runs.some(holdsUnconfirmed));
   const retryConnection = useCallback(() => engine.current?.retry(), []);
   const loadOlder = useCallback((): Promise<EarlierLoad> => engine.current?.pageUp() ?? Promise.resolve('none'), []);
   const loadLater = useCallback((): Promise<EarlierLoad> => engine.current?.pageDown() ?? Promise.resolve('none'), []);
@@ -638,7 +641,9 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   const loadPlace = useCallback(async (pos: number, signal?: AbortSignal) => (await engine.current?.jump(pos, signal)) === 'progress', []);
   const controlNow = useRef(synced.control);
   controlNow.current = synced.control;
-  const commands = useNativeRunCommands({ session, store, tracking, latest, control: controlNow });
+  const commands = useNativeRunCommands({ session, store, tracking, latest, control: controlNow, connected: state.connected, capabilities });
+  const mayStopStartingRun = useMemo(() => Boolean(startingStopRun(runs, state.status, synced.control, seed)),
+    [runs, state.status, synced.control, seed]);
 
   const respondInteraction = useCallback(async (_interaction: NativeInteraction, response: NativeInteractionResponse): Promise<NativeInteractionResult> => {
     const sync = engine.current;
@@ -657,7 +662,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       if (!applied && current?.id === response.interactionId && current.revision === response.revision) {
         // A reset/thread replacement can still leave this card visible. Do not freeze it as
         // success when its receipt was deliberately fenced out; preserve its recovery controls.
-        return { status: 'uncertain', message: t`CLI 已响应，但当前交互已变化。请同步状态或查看终端，不要重复提交。` };
+        return { status: 'uncertain', message: t`界面已更新，请检查状态或查看终端，勿重复提交` };
       }
     }
     return result;
@@ -684,6 +689,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   return {
     ...state, control: synced.control, loaded, timelineVersion, resetVersion: synced.resetVersion, store, timeline, turns, turnsVersion, turnStatusByTurn,
     inlineRun, hasUnknownSubmission, hasUncertainSubmission, subagents, jobs, retryConnection,
+    mayStopStartingRun, interrupting: state.interrupting || synced.control?.stops?.some(item => item.state === 'pending') === true,
     loadOlder, ...commands, respondInteraction, syncInteraction, ...extras,
   };
 }

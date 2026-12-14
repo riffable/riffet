@@ -72,10 +72,15 @@ const ELEVATION = { raised: '--shadow-soft', float: '--shadow-composer', floatFo
 
 function shellBlock(selector: string): Map<string, string> {
   const text = stylesheet.replace(/\/\*[\s\S]*?\*\//g, '');
-  const start = text.search(new RegExp(`^${selector.replace('.', '\\.')}\\s*\\{`, 'm'));
-  if (start < 0) throw new Error(`gen:styles: index.css has no ${selector} block`);
-  const body = text.slice(text.indexOf('{', start) + 1, text.indexOf('}', start));
-  return new Map([...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
+  const blocks = [...text.matchAll(new RegExp(`^${selector.replace('.', '\\.')}\\s*\\{([^}]*)\\}`, 'gm'))];
+  if (!blocks.length) throw new Error(`gen:styles: index.css has no ${selector} block`);
+  const entries: Array<[string, string]> = [];
+  for (const block of blocks) {
+    for (const match of block[1]!.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+      entries.push([match[1]!, match[2]!.trim()]);
+    }
+  }
+  return new Map(entries);
 }
 const shellLight = shellBlock('html:root');
 const shellDark = shellBlock('html.dark');

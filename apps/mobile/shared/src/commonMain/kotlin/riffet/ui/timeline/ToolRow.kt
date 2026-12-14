@@ -53,6 +53,7 @@ import riffet.core.ToolView
 import riffet.core.activeToolStates
 import riffet.core.describeJobRow
 import riffet.core.describeToolRow
+import riffet.core.fileDiffs
 import riffet.core.isCommandTitle
 import riffet.core.splitToolPath
 import riffet.core.stripRoot
@@ -430,7 +431,11 @@ private fun RegularToolRow(
             // reader's finger.
             open = if (opensPage) false else open,
             onToggle = {
-                if (opensPage) subagentOpen?.invoke(view.id, title) else open = !open
+                if (opensPage && subagentOpen != null) {
+                    val laneId = item.subagent?.lane?.removePrefix("sub:")?.takeIf { it.isNotEmpty() }
+                        ?: view.id.removePrefix("subagent-activity:")
+                    subagentOpen(laneId, title)
+                } else open = !open
             },
             danger = failed,
             leading = { RunningMark(running) { ToolIcon(toolIcon(row.icon), tint = if (failed) colors.danger else colors.fg4) } },
@@ -481,7 +486,7 @@ private fun RegularToolRow(
     if (confirming && activity != null && actions != null) StopConfirmation(activityState?.stopWarning, onConfirm = { confirming = false; actions.onStop(activity.id) }, onDismiss = { confirming = false })
 }
 
-/** Adjacent completed tool calls sharing the same `mergeKey`, collapsed into one `×N` row. */
+/** Adjacent tool calls sharing the same `mergeKey`, collapsed into one `×N` row. */
 @Composable
 internal fun MergedToolRow(
     group: ToolRunGroupEntry.Merged,
@@ -493,7 +498,8 @@ internal fun MergedToolRow(
     val environment = rememberResourceEnvironment()
     var open by rememberSaveable(group.key) { mutableStateOf(false) }
     val truncated = LocalTruncatedRows.current
-    LaunchedEffect(open, group.key, truncated) {
+    // A group opened while running may gain calls or receive a truncated result before it settles.
+    LaunchedEffect(open, group.key, group.items.size, group.runningCount, truncated) {
         if (open && truncated != null) {
             val keys = truncated.keys.value
             for (sub in group.items) {
@@ -507,7 +513,7 @@ internal fun MergedToolRow(
         open = open,
         onToggle = { open = !open },
         danger = group.failed,
-        leading = { ToolIcon(toolIcon(group.presentation.icon), tint = if (group.failed) colors.danger else colors.fg4) },
+        leading = { RunningMark(group.running) { ToolIcon(toolIcon(group.presentation.icon), tint = if (group.failed) colors.danger else colors.fg4) } },
         title = { ToolRowHeaderContent(group.presentation, secondaryOverride = secondary) },
         inline = {
             ToolMetaBadges(
@@ -647,7 +653,15 @@ private fun ToolContents(
         }
     }
 
-    view.contents.forEach { item -> ToolContentBlock(item, root, sessionId, onOpenFile) }
+    // A file's diffs are one card, where the first of them is.
+    val files = remember(view.contents) { fileDiffs(view.contents).toMap() }
+    view.contents.forEachIndexed { index, item ->
+        val file = files[index]
+        when {
+            file != null -> DiffBlock(file.path?.let { stripRoot(it, root) }, file, onOpenFile)
+            jsonText(item["type"]) != "diff" -> ToolContentBlock(item, root, sessionId, onOpenFile)
+        }
+    }
 
     val nothingToShow = view.command == null &&
         view.locations.isEmpty() &&
@@ -701,15 +715,6 @@ private fun ToolContentBlock(
                 )
             }
         }
-
-        "diff" -> DiffBlock(
-            path = jsonText(item["path"])?.let { stripRoot(it, root) },
-            before = jsonText(item["oldText"]).orEmpty(),
-            after = jsonText(item["newText"]).orEmpty(),
-            lineOffset = jsonLong(item["lineOffset"]) ?: 0L,
-            trailingLines = jsonLong(item["trailingLines"]) ?: 0L,
-            onOpenFile = onOpenFile,
-        )
 
         "terminal" -> Text(
             text = stringResource(Res.string.timeline_terminal_output, jsonText(item["terminalId"]).orEmpty()),

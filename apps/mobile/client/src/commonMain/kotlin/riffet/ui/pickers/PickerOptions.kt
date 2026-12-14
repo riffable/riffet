@@ -3,6 +3,7 @@ package riffet.ui.pickers
 import kotlin.math.abs
 import riffet.contracts.ModelConfigOption
 import riffet.contracts.ModelInfo
+import riffet.i18n.L10n
 
 /*
  * ============================================================================================
@@ -68,7 +69,9 @@ private val PARAM_CATEGORIES = setOf("thought_level", "model_config")
  * `paramsFromOptions`: the visible parameters a model's config options describe.
  *
  * A `select` with fewer than two usable choices is not a choice, so it is left out rather than
- * rendered as a control with one value.
+ * rendered as a control with one value — except an effort dimension whose catalog publishes no
+ * ladder but a fixed default level (TRAE's Seed-Code family): that single value is shown so the
+ * picker states the level the model runs at.
  */
 fun paramsFromOptions(options: List<ModelConfigOption>): List<ModelParam> = options.mapNotNull { option ->
     val category = option.category
@@ -78,7 +81,8 @@ fun paramsFromOptions(options: List<ModelConfigOption>): List<ModelParam> = opti
     val choices = option.options.mapNotNull { item ->
         item.value.takeIf { it.isNotEmpty() }?.let { ModelParamOption(it, cleanLabel(item.name.ifEmpty { it })) }
     }
-    if (choices.size < 2) return@mapNotNull null
+    val effortDimension = option.id == "effort" || category == "thought_level"
+    if (choices.size < 2 && !(choices.size == 1 && effortDimension)) return@mapNotNull null
     ModelParam(
         id = option.id,
         name = cleanLabel(option.name.ifEmpty { option.id }),
@@ -184,27 +188,26 @@ fun paramNeedsList(param: ModelParam): Boolean = when (paramKind(param)) {
  * `xhigh` keeps Cursor's own token as its label; the CLI reports a friendlier "very high" for it,
  * but the token is what users compare against in the CLI/TUI.
  */
-private val EFFORT_LABELS = mapOf(
-    "none" to "Off",
-    "minimal" to "Minimal",
-    "low" to "Low",
-    "medium" to "Medium",
-    "high" to "High",
-    "xhigh" to "xhigh",
-    "extra-high" to "xhigh",
-    "max" to "Max",
+private val EFFORT_LABEL_KEYS = mapOf(
+    "none" to "modelParam.effortOff",
+    "minimal" to "modelParam.effortMinimal",
+    "low" to "modelParam.effortLow",
+    "medium" to "modelParam.effortMedium",
+    "high" to "modelParam.effortHigh",
+    "max" to "modelParam.effortMax",
 )
 
 fun optionLabel(param: ModelParam, value: String): String {
     if (paramKind(param) == ParamKind.EFFORT) {
-        EFFORT_LABELS[value]?.let { return it }
+        if (value == "xhigh" || value == "extra-high") return "xhigh"
+        EFFORT_LABEL_KEYS[value]?.let { return L10n.uiText(it) }
     }
     return param.options.firstOrNull { it.value == value }?.label ?: value
 }
 
 fun paramTitle(param: ModelParam): String = when (paramKind(param)) {
-    ParamKind.EFFORT -> "Effort"
-    ParamKind.FAST -> "Fast"
+    ParamKind.EFFORT -> L10n.uiText("modelParam.effort")
+    ParamKind.FAST -> L10n.uiText("modelParam.fast")
     ParamKind.MAX -> "Max"
     ParamKind.TOGGLE -> if (param.id == "thinking") "Thinking" else param.name
     ParamKind.SELECT -> if (param.id == "optimize_for") "Routing" else param.name

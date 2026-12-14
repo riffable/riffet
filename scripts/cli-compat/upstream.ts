@@ -56,16 +56,17 @@ const ANTIGRAVITY_MANIFEST_BASE = 'https://antigravity-cli-auto-updater-97416903
 const ANTIGRAVITY_FALLBACK_TARGET = 'darwin_arm64';
 const SUPPORTED_ANTIGRAVITY_TARGETS = new Set([
   'darwin_arm64',
-  'darwin_x64',
+  'darwin_amd64',
   'linux_arm64',
-  'linux_x64',
+  'linux_amd64',
 ]);
 
 export function resolveAntigravityManifestTarget(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): string {
-  const candidate = `${platform}_${arch}`;
+  const goArch = arch === 'x64' ? 'amd64' : arch;
+  const candidate = `${platform}_${goArch}`;
   return SUPPORTED_ANTIGRAVITY_TARGETS.has(candidate) ? candidate : ANTIGRAVITY_FALLBACK_TARGET;
 }
 

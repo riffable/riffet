@@ -1,6 +1,7 @@
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { IncomingHttpHeaders } from 'node:http';
+import { canonicalPathSync, samePathSync } from '@riffet/plugin-api/kit';
 import { compareAgentOrder, type ExternalSession, type ExternalSessionDirectory, type ExternalSessionPage, type NativeBackendId, type Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
@@ -117,7 +118,7 @@ export class ExternalSessions {
     if (!entry) throw new AppError('EXTERNAL_SESSION_NOT_FOUND', 'This conversation is no longer stored on this machine', 404);
     if (!isDirectory(entry.cwd)) throw new AppError('EXTERNAL_SESSION_DIRECTORY_MISSING', 'The directory this conversation ran in no longer exists', 409, { cwd: entry.cwd });
     const cwd = entry.cwd;
-    if (this.deps.store.listProjects().some(project => project.cwd === cwd && project.system)) {
+    if (this.deps.store.listProjects().some(project => project.system && samePathSync(project.cwd, cwd))) {
       throw new AppError('SYSTEM_PROJECT', 'This conversation ran in a directory Riffet keeps for itself', 409);
     }
     const project = this.projectsByCwd().get(cwd) ?? this.deps.store.createProject(cwd, basename(cwd) || cwd);
@@ -141,11 +142,11 @@ export class ExternalSessions {
     if (query.scope === 'all') return undefined;
     if (query.scope === 'project') {
       if (!query.projectId) throw new AppError('INVALID_SCOPE', 'projectId is required');
-      return this.deps.store.getProject(query.projectId).cwd;
+      return canonicalPathSync(this.deps.store.getProject(query.projectId).cwd);
     }
     if (query.scope === 'directory') {
       if (!query.cwd) throw new AppError('INVALID_SCOPE', 'cwd is required');
-      return query.cwd;
+      return canonicalPathSync(query.cwd);
     }
     throw new AppError('INVALID_SCOPE', 'scope must be project, directory or all');
   }
@@ -169,9 +170,9 @@ export class ExternalSessions {
     const items: Found[] = [];
     // Projects keep resolved paths, so a conversation started under a symlink still matches its project.
     const resolved = new Map<string, string>();
-    const real = (path: string) => {
-      let value = resolved.get(path);
-      if (value === undefined) { try { value = realpathSync(path); } catch { value = path; } resolved.set(path, value); }
+    const real = (target: string) => {
+      let value = resolved.get(target);
+      if (value === undefined) { value = canonicalPathSync(target); resolved.set(target, value); }
       return value;
     };
     const failures: Snapshot['failures'] = [];
@@ -197,7 +198,10 @@ export class ExternalSessions {
     // Archived and Riffet's own directories last: an active project of the same directory wins.
     const projects = this.deps.store.listProjects().filter(project => !project.system)
       .sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)));
-    for (const project of projects) if (!map.has(project.cwd)) map.set(project.cwd, project);
+    for (const project of projects) {
+      const key = canonicalPathSync(project.cwd);
+      if (!map.has(key)) map.set(key, project);
+    }
     return map;
   }
 

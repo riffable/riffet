@@ -1,9 +1,10 @@
+import { isAbsolute, relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import type { NativeBackendHost } from '../types.js';
 import type { WorkspaceObserver } from '../shared/workspace-observer.js';
-import type { ClaudeTranscript } from './history.js';
+import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { activeTurnOf, type ClaudeSessionState, type ClaudeSignal } from './session-state.js';
 import { string, asRecord, pause } from './launch.js';
@@ -33,6 +34,8 @@ export interface PendingInteraction {
   toolInput: Record<string, unknown>;
   interaction: NativeInteraction;
   questions?: ClaudeQuestion[];
+  /** Verified terminal bound to this hook when the permission was published. */
+  permissionTerminalId?: string;
   questionIndex: number;
   revision: number;
   answers: Record<string, string>;
@@ -77,13 +80,14 @@ export interface ClaudeInteractionsDeps {
   status(): NativeStatus;
   mainTurn(): ClaudeSessionState['mainTurn'];
   isDisposed(): boolean;
-  transcript(): ClaudeTranscript;
+  transcript(): Pick<ClaudeTranscriptReads, 'state' | 'openToolUses' | 'hasToolCall'>;
   setStatus(status: Omit<NativeStatus, 'phase'>): void;
   /** Say something about this turn alone: withdrawn once the next turn starts. */
   setTurnNotice(status: Omit<NativeStatus, 'phase'>, notice: string): void;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): void;
   refreshTranscript(): Promise<void>;
   refreshScreenState(): Promise<void>;
+  permissionTerminal(): Promise<string | undefined>;
   /** The screen group's note that an AskUserQuestion call still awaits its PermissionRequest hook. */
   clearQuestionHookDue(toolUseId: string): void;
   /** Answering a dialog the CLI drew itself belongs to the screen group. */
@@ -94,11 +98,11 @@ export interface ClaudeInteractionsDeps {
 export class ClaudeInteractions {
   private readonly pending = new Map<string, PendingInteraction>();
   private readonly permissionToolUses = new Map<string, string>();
-  private readonly recentToolUses = new Map<string, string>();
-  /** PreToolUse announces calls ahead of the transcript. Keep each question for ambiguity checks. */
+  /** Hook announcements may arrive before the matching tool row. */
   private readonly announcedToolUses = new Map<string, {
     toolUseId: string;
     question?: { fingerprint: string; promptId?: string; agentId: unknown };
+    permission?: { fingerprint: string; promptId?: string; agentId: unknown };
   }>();
 
   constructor(private readonly deps: ClaudeInteractionsDeps) {}
@@ -124,8 +128,34 @@ export class ClaudeInteractions {
     if (toolName === 'AskUserQuestion') {
       const question = { fingerprint, promptId: this.questionPromptId(payload), agentId: payload.agent_id };
       this.announcedToolUses.set(`question:${toolUseId}`, { toolUseId, question });
-    } else this.announcedToolUses.set(fingerprint, { toolUseId });
+    } else this.announcedToolUses.set(toolUseId, { toolUseId, permission: { fingerprint, promptId: this.questionPromptId(payload), agentId: payload.agent_id } });
     while (this.announcedToolUses.size > 256) this.announcedToolUses.delete(this.announcedToolUses.keys().next().value!);
+  }
+
+  /** The screen has no tool_use_id. Require one open call with this exact preview, even during parallel tool use. */
+  permissionForDialog(request: NativeInteraction, dialog: NativeInteraction): PendingInteraction | undefined {
+    if (request.kind !== 'permission' || dialog.kind !== 'permission' || !request.requestId || !dialog.message) return;
+    const pending = this.pending.get(request.requestId);
+    if (!pending?.permissionTerminalId || pending.permissionTerminalId !== dialog.terminalId
+      || pending.interaction !== request || pending.candidate || this.pending.size !== 1) return;
+    const preview = dialog.message.split('\n');
+    const matches = this.deps.transcript().openToolUses().filter(({ name, input }) => {
+      const target = string(input.command ?? input.file_path ?? input.path ?? input.url);
+      if (!target) return false;
+      if (preview.includes(`${name}(${target})`)) return true;
+      if (name === 'Bash') return preview.includes('Bash command') && preview.includes(target);
+      // File edits put the project-relative path just below the heading, before the diff.
+      if (input.file_path !== target || (name !== 'Write' && name !== 'Edit' && name !== 'MultiEdit')) return false;
+      const path = isAbsolute(target) ? relative(this.deps.project.cwd, target) : target;
+      return preview[1] === path || preview[1] === target;
+    });
+    return matches.length === 1 && matches[0]!.id === pending.toolUseId ? pending : undefined;
+  }
+
+  /** The shared terminal responder takes over. Returning no decision leaves the actual menu in Claude's hands. */
+  releaseToScreen(pending: PendingInteraction): void {
+    pending.resolveHook({});
+    this.removePendingInteraction(pending, false);
   }
 
   async respond(response: NativeInteractionResponse): Promise<NativeInteractionResult> {
@@ -151,8 +181,8 @@ export class ClaudeInteractions {
     }
     if (pending.terminalSettled) return { status: 'uncertain', message: 'Claude already resolved this native interaction. Sync the current request.' };
     if (pending.kind === 'question') return this.respondQuestion(pending, response);
-    const behavior = response.action === 'allow' ? 'allow' : response.action === 'deny' ? 'deny' : undefined;
-    if (!behavior) throw new AppError('INVALID_NATIVE_INTERACTION', 'Choose allow or deny for this Claude permission request');
+    const behavior = response.action === 'allow' || response.action === 'deny' ? response.action : undefined;
+    if (!behavior) throw new AppError('INVALID_NATIVE_INTERACTION', 'Choose one of the actions this Claude permission request offers');
     const reason = response.otherText?.slice(0, 1000);
     // An allow that carries `updatedInput` is checked again against the CLI's own rules, even unchanged, and a
     // safety check no rule may allow (`rm -rf $(…)`) then draws the dialog again; a bare allow is taken as given.
@@ -296,10 +326,29 @@ export class ClaudeInteractions {
       ? (string(toolInput.plan)?.trim() || 'Claude did not provide readable plan content. Open the terminal to review the plan before deciding.')
       : safeToolText(toolInput.command ?? toolInput.file_path ?? toolInput.path ?? toolInput.url ?? toolInput);
     const fingerprint = this.toolFingerprint(toolName, toolInput);
-    const recentToolUse = string(payload.tool_use_id) ?? this.announcedToolUses.get(fingerprint)?.toolUseId ?? this.recentToolUses.get(fingerprint);
+    let toolUseId = string(payload.tool_use_id);
+    if (!toolUseId) {
+      const promptId = this.questionPromptId(payload);
+      if (payload.agent_id === undefined && promptId) {
+        await this.deps.refreshTranscript().catch(() => undefined);
+        if (signal.aborted || this.deps.isDisposed() || activeTurnOf(this.deps.mainTurn())?.promptId !== promptId) return {};
+      }
+      const ids = new Set([...this.announcedToolUses.values()].flatMap(({ toolUseId, permission }) =>
+        promptId && permission?.fingerprint === fingerprint && permission.promptId === promptId
+          && permission.agentId === payload.agent_id ? [toolUseId] : []));
+      if (payload.agent_id === undefined && promptId) {
+        for (const call of this.deps.transcript().openToolUses(promptId)) {
+          if (this.toolFingerprint(call.name, call.input) === fingerprint) ids.add(call.id);
+        }
+      }
+      if (ids.size !== 1) return {};
+      toolUseId = [...ids][0];
+    }
+    // PermissionRequest describes a one-call decision. permission_suggestions are settings
+    // updates, not the menu the CLI offers (it can omit, combine or add choices).
     const interaction: NativeInteraction = {
       id: `claude-permission:${requestId}`, revision: '1', transport: 'protocol', requestId,
-      request: { toolName, toolInput, permissionSuggestions: payload.permission_suggestions },
+      request: { toolName, toolInput },
       kind: plan ? 'plan' : 'permission', title: plan ? 'Review Claude’s plan' : `${toolName} needs permission`, ...(preview ? { message: preview } : {}),
       options: [], actions: [
         { id: 'allow', label: 'Allow', tone: 'primary' },
@@ -308,7 +357,7 @@ export class ClaudeInteractions {
     };
     return await this.createPending({
       kind: 'permission', nativeRequestId: requestId,
-      ...(recentToolUse ? { toolUseId: recentToolUse } : {}),
+      ...(toolUseId ? { toolUseId } : {}),
       toolName, toolInput, interaction, abortSignal: signal, mainThread: payload.agent_id === undefined,
     });
   }
@@ -426,8 +475,16 @@ export class ClaudeInteractions {
       // The card is the last thing to reach a client: the text, the thinking and the earlier tool results in
       // front of it are read from the transcript and delivered first. Claude Code writes the rows of the
       // call a moment after its hooks run, so the tail is awaited until the call itself is in it.
-      void this.settleTranscriptTail(input.toolUseId).then(() => {
-        if (this.deps.isDisposed() || this.pending.get(input.nativeRequestId) !== pending) return;
+      void this.settleTranscriptTail(input.toolUseId).then(async () => {
+        const live = () => !this.deps.isDisposed() && this.pending.get(input.nativeRequestId) === pending;
+        if (!live()) return;
+        if (pending.interaction.kind === 'permission' && pending.mainThread) {
+          const terminalId = await this.deps.permissionTerminal();
+          if (!live()) return;
+          pending.permissionTerminalId = terminalId;
+          if (terminalId) await this.deps.host.refreshScreenDialog?.(this.deps.session().id).catch(() => undefined);
+          if (!live()) return;
+        }
         this.deps.dispatchSignal({ type: 'attention', requestId: input.nativeRequestId, mainThread: pending.mainThread !== false }, { ...this.deps.status(), interaction: pending.interaction });
       });
     });
@@ -450,6 +507,7 @@ export class ClaudeInteractions {
 
   onToolResult(toolUseId: string, failed: boolean): void {
     this.announcedToolUses.delete(`question:${toolUseId}`);
+    this.announcedToolUses.delete(toolUseId);
     // A dialog the CLI drew itself ends when the CLI got its answer, wherever that was typed: the
     // transcript says so before the next screen poll would.
     if (isClaudeScreenInteraction(this.deps.status().interaction)) void this.deps.refreshScreenState().catch(() => undefined);
@@ -506,15 +564,6 @@ export class ClaudeInteractions {
   }
 
   onToolUse(toolUseId: string, toolName: string, toolInput: Record<string, unknown>): void {
-    const fingerprint = this.toolFingerprint(toolName, toolInput);
-    this.recentToolUses.set(fingerprint, toolUseId);
-    while (this.recentToolUses.size > 256) this.recentToolUses.delete(this.recentToolUses.keys().next().value!);
-    const pending = [...this.pending.values()].find(item => item.kind === 'permission' && !item.toolUseId
-      && item.toolName === toolName && stableJson(item.toolInput) === stableJson(toolInput));
-    if (pending) {
-      pending.toolUseId = toolUseId;
-      this.permissionToolUses.set(toolUseId, pending.nativeRequestId);
-    }
     const question = [...this.pending.values()].find(item => item.kind === 'question' && item.candidate && item.toolUseId === toolUseId);
     if (question) {
       const expected = candidateInput(question)?.answers;

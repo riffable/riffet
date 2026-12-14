@@ -1,40 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// Home-screen icon accents. `id` is the contract in `scripts/gen-brand.ts`: every variant but the
-/// default ships as the alternate icon `AppIcon-<id>`.
-struct AppIconVariant: Identifiable, Equatable {
-    let id: String
-    let name: String
-    let accent: Color
-
-    static let all: [AppIconVariant] = [
-        AppIconVariant(id: "blue", name: String(localized: "蓝色", bundle: .riffet), rgb: 0x5b8cff),
-        AppIconVariant(id: "purple", name: String(localized: "紫色", bundle: .riffet), rgb: 0xa78bfa),
-        AppIconVariant(id: "magenta", name: String(localized: "品红", bundle: .riffet), rgb: 0xe879f9),
-        AppIconVariant(id: "pink", name: String(localized: "粉色", bundle: .riffet), rgb: 0xf472b6),
-        AppIconVariant(id: "red", name: String(localized: "红色", bundle: .riffet), rgb: 0xf87171),
-        AppIconVariant(id: "orange", name: String(localized: "橙色", bundle: .riffet), rgb: 0xf5a142),
-        AppIconVariant(id: "yellow", name: String(localized: "黄色", bundle: .riffet), rgb: 0xfacc15),
-        AppIconVariant(id: "lime", name: String(localized: "青柠", bundle: .riffet), rgb: 0xa3e635),
-        AppIconVariant(id: "green", name: String(localized: "绿色", bundle: .riffet), rgb: 0x3fcf8e),
-        AppIconVariant(id: "cyan", name: String(localized: "青色", bundle: .riffet), rgb: 0x22d3ee),
-        AppIconVariant(id: "graphite", name: String(localized: "石墨", bundle: .riffet), rgb: 0x9aa0a8),
-        AppIconVariant(id: "white", name: String(localized: "白色", bundle: .riffet), rgb: 0xf4f4f2),
-    ]
-
+extension AppIconVariant {
     /// The system keeps the choice; nil is the primary icon.
     @MainActor static var current: AppIconVariant {
         let name = UIApplication.shared.alternateIconName
-        return all.first { $0.alternateIconName == name } ?? all[0]
-    }
-
-    var alternateIconName: String? { id == "blue" ? nil : "AppIcon-\(id)" }
-
-    private init(id: String, name: String, rgb: UInt32) {
-        self.id = id
-        self.name = name
-        accent = Color(red: Double(rgb >> 16 & 0xff) / 255, green: Double(rgb >> 8 & 0xff) / 255, blue: Double(rgb & 0xff) / 255)
+        return all.first { $0.assetName == name } ?? all[0]
     }
 }
 
@@ -402,16 +373,16 @@ struct LiveBrandMark: View {
 
 /// The app icon as the home screen draws it, at preview size.
 struct AppIconTile: View {
-    let accent: Color
+    let variant: AppIconVariant
     let size: CGFloat
 
     var body: some View {
         let tile = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
         // The 24-unit grid at 1.06 per unit of a 32-unit tile, as in the favicon.
         let mark = size * 24 * 1.06 / 32
-        tile.fill(Color(red: 0x15 / 255, green: 0x17 / 255, blue: 0x1a / 255))
-            .overlay { tile.strokeBorder(.white.opacity(0.09), lineWidth: 0.5) }
-            .overlay { BrandMark(front: .white, back: accent).frame(width: mark, height: mark) }
+        tile.fill(variant.tile)
+            .overlay { tile.strokeBorder(variant.front.opacity(0.09), lineWidth: 0.5) }
+            .overlay { BrandMark(front: variant.front, back: variant.accent).frame(width: mark, height: mark) }
             .frame(width: size, height: size)
     }
 }
@@ -667,26 +638,8 @@ struct AppIconPicker: View {
         let activeStyle = PermissionIconStyle(rawValue: permissionStyle) ?? .shield
         RiffetForm {
             Section {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 3), spacing: 20) {
-                    ForEach(AppIconVariant.all) { variant in
-                        Button { Task { await select(variant) } } label: {
-                            AppIconTile(accent: variant.accent, size: tileSize)
-                                .padding(ringGap)
-                                .overlay {
-                                    if variant == selection {
-                                        RoundedRectangle(cornerRadius: tileSize * 0.225 + ringGap, style: .continuous)
-                                            .strokeBorder(palette.accent, lineWidth: 2.5)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(variant.name)
-                        .accessibilityAddTraits(variant == selection ? .isSelected : [])
-                    }
-                }
-                .padding(.vertical, 12)
-                .disabled(switching)
+                iconGrid(AppIconVariant.light)
+                iconGrid(AppIconVariant.dark)
             } header: {
                 Text(String(localized: "应用图标", bundle: .riffet))
             }
@@ -707,12 +660,35 @@ struct AppIconPicker: View {
         .navigationTitle(String(localized: "图标", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
     }
 
+    private func iconGrid(_ variants: [AppIconVariant]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 3), spacing: 20) {
+            ForEach(variants) { variant in
+                Button { Task { await select(variant) } } label: {
+                    AppIconTile(variant: variant, size: tileSize)
+                        .padding(ringGap)
+                        .overlay {
+                            if variant.id == selection.id {
+                                RoundedRectangle(cornerRadius: tileSize * 0.225 + ringGap, style: .continuous)
+                                    .strokeBorder(palette.accent, lineWidth: 2.5)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(variant.name)
+                .accessibilityAddTraits(variant.id == selection.id ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 12)
+        .disabled(switching)
+    }
+
     private func select(_ variant: AppIconVariant) async {
-        guard !switching, variant != .current else { return }
+        guard !switching, variant.id != AppIconVariant.current.id else { return }
         switching = true
         defer { switching = false }
         do {
-            try await UIApplication.shared.setAlternateIconName(variant.alternateIconName)
+            try await UIApplication.shared.setAlternateIconName(variant.assetName)
             error = nil
         } catch {
             self.error = String(localized: "无法更换图标：\(error.localizedDescription)", bundle: .riffet)

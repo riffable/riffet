@@ -14,7 +14,7 @@ import { ALIAS_PATTERN, LinkStore, relaysWeb, slugifyAlias, type StoredLink } fr
 import { PinMismatchError, boundedWrites, plain, secure } from './tunnel.js';
 import { sshTransport } from './ssh.js';
 import { LinkWebPorts, webHost } from './web-ports.js';
-import { STALE, WEB_AUTHORITY, answerControl, control, parseHello, readBody, requestJsonOver, respond, serveUnknown, websocketTransport, type Hello } from './wire.js';
+import { STALE, WEB_AUTHORITY, answerControl, control, parseHello, readBody, requestJsonOver, requestStreamOver, respond, serveUnknown, websocketTransport, type Hello, type LinkStream } from './wire.js';
 
 /**
  * Links between this server and others (docs/SERVER-LINKS.md). Each link is a pinned pair of certificates and two
@@ -309,6 +309,11 @@ export class LinkService {
   /** Sends one internal JSON HTTP request to a linked server over its tunnel (e.g. Riffet MCP `remote_*` tools). */
   async requestJson<T>(serverId: string, method: 'GET' | 'POST', path: string, body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; origin?: string }): Promise<T> {
     return requestJsonOver<T>(this.open(serverId), method, path, body, options);
+  }
+
+  /** Opens one raw HTTP/1.1 stream to a linked server over its tunnel (SSE events, binary file/sync streams). */
+  async requestStream(serverId: string, method: 'GET' | 'POST' | 'PUT', path: string, options?: { headers?: Record<string, string>; body?: import('node:stream').Readable | Buffer; signal?: AbortSignal; timeoutMs?: number; origin?: string }): Promise<LinkStream> {
+    return requestStreamOver(this.open(serverId), method, path, options);
   }
 
   /** `GET /api/links/tunnel`: a tunnel the other side dialed. The TLS certificate says which link it belongs to. */

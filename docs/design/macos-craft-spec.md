@@ -1,6 +1,7 @@
 # Riffet macOS 当代原生精工设计规范（草案）
 
 > **定位**：以 **Things 3、Bear、Craft、Linear 与 macOS 26 (Tahoe) 原生范式**为审美坐标系，重新定义 Riffet Mac 客户端的材质、几何、排版、图标、动效与平台手感。
+> **已被推翻的部分**：默认代码字体 SF Mono、深色浮层的顶边内高光、设置窗口用系统控件，见 [DECISIONS](DECISIONS.md) 2026-12-12 两条 Mac 决定。
 > **与旧规范的关系**：本文不把 Web CSS 数值和自绘习惯直接搬运到 Mac。经评审确认后，再将关键取向沉淀入 `DECISIONS.md` 并修订 `docs/design/system/macos.md`。
 
 ---

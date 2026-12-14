@@ -23,13 +23,21 @@
 //       and prints frame pacing and the stalls during it.
 //   node scripts/ios-perf.mjs sample <seconds> [filter]
 //       Samples the main thread with `sample`, then prints the app's frames by inclusive time.
+//   node scripts/ios-perf.mjs stream <dir> [calls] [every-ms]
+//       Appends calls to the seeded long turn (`长回合（进行中）`, default 40, one per 500 ms): a turn still working,
+//       whose open process the page plans in full on every update.
+//   node scripts/ios-perf.mjs trace <seconds> [filter] [--dsym <Riffet.app.dSYM>]
+//       On a connected iPhone (RIFFET_DEVICE_ID, default the first one `xctrace` lists): attaches Time Profiler
+//       to the Riffet already running there — any development-signed build, Release included, no XCTest — then
+//       prints the main thread's busy time, the app's frames by inclusive time, and the bursts of `filter`.
+//       Export crashes on a build whose dSYM it cannot find by itself; pass the one from that build.
 //
 // RIFFET_SIMULATOR_ID picks the simulator (default: the booted one).
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { seed } from './perf-seed.mjs';
+import { appendTools, seed } from './perf-seed.mjs';
 
 const bundle = 'io.github.riffable.iphone';
 const device = process.env.RIFFET_SIMULATOR_ID ?? 'booted';
@@ -46,8 +54,10 @@ else if (command === 'history') await history();
 else if (command === 'stalls') report(await collect(Number(rest[0] ?? 5) * 1000), 'stalls');
 else if (command === 'scroll') for (const spec of rest) await scroll(spec);
 else if (command === 'sample') sample(Number(rest[0] ?? 5), rest[1]);
+else if (command === 'stream') await stream(rest[0], Number(rest[1] ?? 40), Number(rest[2] ?? 500));
+else if (command === 'trace') trace(Number(rest[0] ?? 20), rest[1]?.startsWith('--') ? undefined : rest[1]);
 else {
-  console.error('usage: ios-perf.mjs seed <dir> | launch [--open <id>] [--stall-ms n] | open <id> [s] | type [n,ms] | history | stalls <s> | scroll <speed,distance,cycles>... | sample <s> [filter]');
+  console.error('usage: ios-perf.mjs seed <dir> | launch [--open <id>] [--stall-ms n] | open <id> [s] | type [n,ms] | history | stalls <s> | scroll <speed,distance,cycles>... | sample <s> [filter] | stream <dir> [calls] [ms] | trace <s> [filter]');
   process.exit(2);
 }
 
@@ -142,4 +152,72 @@ function sample(seconds, filter) {
   }
   console.log(`main thread, ${seconds} s, samples in the app's own code (1 sample = 1 ms):`);
   for (const [name, count] of [...totals].sort((a, b) => b[1] - a[1]).slice(2, 32)) console.log(`${String(count).padStart(6)}  ${name.slice(0, 150)}`);
+}
+
+async function stream(dir, calls, everyMs) {
+  const manifest = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'));
+  const session = manifest.sessions.find((s) => s.title.startsWith('长回合'));
+  if (!session) throw new Error('no long turn in this seed: seed again');
+  await appendTools(session, calls, everyMs);
+  session.calls = (session.calls ?? 0) + calls;
+  writeFileSync(join(dir, 'seed.json'), JSON.stringify(manifest, null, 2));
+}
+
+function trace(seconds, filter) {
+  const xctrace = (...args) => execFileSync('xcrun', ['xctrace', ...args], { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] });
+  const target = process.env.RIFFET_DEVICE_ID
+    ?? /== Devices ==\n[^\n]*\n.*?\(([0-9A-F-]{20,})\)/s.exec(xctrace('list', 'devices'))?.[1];
+  if (!target) throw new Error('no device: connect and unlock the iPhone, or set RIFFET_DEVICE_ID');
+  const dir = mkdtempSync(join(tmpdir(), 'riffet-trace-'));
+  let input = join(dir, 'main.trace');
+  let xml;
+  try {
+    xctrace('record', '--template', 'Time Profiler', '--device', target, '--attach', 'Riffet', '--time-limit', `${seconds}s`, '--output', input);
+    const dsym = option('--dsym');
+    if (dsym) {
+      xctrace('symbolicate', '--input', input, '--output', join(dir, 'symbolicated.trace'), '--dsym', dsym);
+      input = join(dir, 'symbolicated.trace');
+    }
+    // `xctrace export` crashes now and then on the same recording; a second try usually reads it.
+    for (let attempt = 1; !xml; attempt++) {
+      try {
+        xml = xctrace('export', '--input', input, '--xpath', '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]');
+      } catch (error) {
+        if (attempt === 3) throw error;
+      }
+    }
+  } catch (error) {
+    console.error(`trace failed (${error.signal ?? error.status}); if the export keeps crashing, pass --dsym <the installed build's Riffet.app.dSYM>`);
+    process.exit(1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // Rows name a thread and a backtrace, each written once with an id and referred to afterwards.
+  const threads = new Map(), frames = new Map(), stacks = new Map();
+  const samples = [];
+  for (const row of xml.split('<row>').slice(1)) {
+    const time = Number(/<sample-time[^>]*>(\d+)</.exec(row)?.[1]);
+    const thread = /<thread id="(\d+)" fmt="([^"]*)"/.exec(row);
+    if (thread) threads.set(thread[1], thread[2]);
+    const threadName = thread?.[2] ?? threads.get(/<thread ref="(\d+)"/.exec(row)?.[1]);
+    for (const [, id, name] of row.matchAll(/<frame id="(\d+)" name="([^"]*)"/g)) frames.set(id, name);
+    const stack = /<backtrace id="(\d+)"[^>]*>(.*?)<\/backtrace>/s.exec(row);
+    if (stack) stacks.set(stack[1], [...stack[2].matchAll(/<frame (?:id|ref)="(\d+)"/g)].map((m) => m[1]));
+    const ids = stack ? stacks.get(stack[1]) : stacks.get(/<backtrace ref="(\d+)"/.exec(row)?.[1]);
+    if (threadName?.startsWith('Main Thread') && ids) samples.push({ time, names: [...new Set(ids.map((id) => frames.get(id) ?? '?'))] });
+  }
+  const totals = new Map();
+  for (const { names } of samples) for (const name of names) totals.set(name, (totals.get(name) ?? 0) + 1);
+  console.log(`main thread busy ${samples.length} ms of ${seconds} s (1 sample = 1 ms); app frames by inclusive time:`);
+  const own = [...totals].filter(([name]) => !/^(0x|kotlin::|AG::|_?CF|__|start$|main$|UIApplicationMain|GSEvent)/.test(name));
+  for (const [name, count] of own.sort((a, b) => b[1] - a[1]).slice(0, 40)) console.log(`${String(count).padStart(6)}  ${name.replaceAll('&gt;', '>').replaceAll('&lt;', '<').slice(0, 150)}`);
+  if (!filter) return;
+  // A gap over 5 ms ends one stretch of work.
+  const bursts = [];
+  for (const { time } of samples.filter(({ names }) => names.some((name) => name.includes(filter))).sort((a, b) => a.time - b.time)) {
+    const last = bursts.at(-1);
+    if (last && time - last.end < 5e6) { last.end = time; last.ms += 1; } else bursts.push({ start: time, end: time, ms: 1 });
+  }
+  const sizes = bursts.map((b) => b.ms).sort((a, b) => a - b);
+  console.log(`\n${filter}: ${bursts.length} bursts, ${sizes.reduce((a, b) => a + b, 0)} ms in all, largest ${sizes.at(-1) ?? 0} ms  [${sizes.join(' ')}]`);
 }

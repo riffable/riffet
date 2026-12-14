@@ -6,6 +6,7 @@ import {
   type BackendCompatSpec,
   type BackendProtocol,
 } from './backends/index.js';
+import { installedExecutable } from './backends/adapters.js';
 import {
   compareVocabulary,
   exportRedactedDriftCandidate,
@@ -36,6 +37,7 @@ import {
 import { checkUpstreamVersions, formatUpstreamTable, upstreamExitCode } from './upstream.js';
 import { parseWeeklyArgs, runWeekly } from './weekly.js';
 import { fetchCandidate } from './candidate.js';
+import { CURSOR_WIRE_USAGE, runCursorWire } from './cursor-wire/index.js';
 
 const VALID_PROTOCOLS = new Set<BackendProtocol>([
   'anthropic-messages',
@@ -57,6 +59,7 @@ function printUsage(): void {
     '  pnpm cli:compat fetch <backend> [version] --into <dir>   install a candidate CLI; prints its path last',
     '  pnpm cli:compat record <report.json>... [--summary <file.md>]   merge passing --out reports into the manifest',
     '  pnpm cli:compat weekly [--run] [--state-dir <dir>]   installed CLIs newer than testedThrough and this machine\'s compatibility signals',
+    ...CURSOR_WIRE_USAGE,
     '',
     'Run options:',
     '  --scenario <id1,id2>     Comma-separated TCK scenario IDs',
@@ -66,6 +69,8 @@ function printUsage(): void {
     '  --protocol <proto>       Protocol for external plugin (anthropic-messages|openai-responses|openai-chat|google-generative-ai|proprietary)',
     '  --model <id>             Override model ID',
     '  --live                   Run against live account/gateway instead of MockLlmHub',
+    '  --hooks <server|none>    Cursor mock: ask the CLI to run backend-driven hooks like the official server (default) or never, like a gateway',
+    '  --installed-only         Skip a backend whose CLI is not on this machine instead of failing it',
     '  --keep                   Keep sandbox directory on disk after completion',
     '  --timeout <sec>          Per-scenario timeout in seconds (default: 120)',
     '  --write-manifest         Merge scenario verdicts back into compat-manifest.json',
@@ -155,7 +160,9 @@ interface ParsedRunOptions {
   protocol?: BackendProtocol;
   model?: string;
   live: boolean;
+  cursorHooks?: 'server' | 'none';
   keep: boolean;
+  installedOnly: boolean;
   timeoutSeconds: number;
   writeManifest: boolean;
   exportDriftDir?: string;
@@ -174,7 +181,9 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
   let protocol: BackendProtocol | undefined;
   let model: string | undefined;
   let live = false;
+  let cursorHooks: 'server' | 'none' | undefined;
   let keep = false;
+  let installedOnly = false;
   let timeoutSeconds = 120;
   let writeManifest = false;
   let exportDriftDir: string | undefined;
@@ -221,6 +230,16 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
       case '--live':
         live = true;
         break;
+      case '--hooks': {
+        const value = nextValue(i, arg);
+        if (value !== 'server' && value !== 'none') throw new Error('--hooks must be "server" or "none"');
+        cursorHooks = value;
+        i += 1;
+        break;
+      }
+      case '--installed-only':
+        installedOnly = true;
+        break;
       case '--keep':
         keep = true;
         break;
@@ -260,6 +279,8 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
     protocol,
     model,
     live,
+    ...(cursorHooks ? { cursorHooks } : {}),
+    installedOnly,
     keep,
     timeoutSeconds,
     writeManifest,
@@ -270,7 +291,7 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
 
 function formatSuiteSummaryTable(report: TckSuiteReport): string {
   const lines: string[] = [
-    `\nBackend: ${report.backendId} (Tier ${report.tier}, mode=${report.mode}, version=${report.cliVersion ?? 'unknown'}, leakedTmux=${report.leakedTmux})`,
+    `\nBackend: ${report.backendId} (Tier ${report.tier}, mode=${report.mode}, version=${report.cliVersion ?? 'unknown'}, leakedMux=${report.leakedMux})`,
   ];
   const headers = ['Scenario', 'Status', 'Duration', 'Note'];
   const rows = report.results.map(r => [
@@ -298,11 +319,11 @@ function vocabularyDiff(report: TckSuiteReport) {
 
 /**
  * Merges a passing run into compat-manifest.json and moves the declared `testedThrough` with it. A run with a
- * failed scenario or a leaked tmux server is not recorded: the manifest only lists versions that work.
+ * failed scenario or a leaked `riffet-mux` daemon is not recorded: the manifest only lists versions that work.
  */
 function recordReport(report: TckSuiteReport): boolean {
-  if (report.summary.fail > 0 || report.leakedTmux || !report.cliVersion) {
-    console.log(`Not recorded: "${report.backendId}" ${report.cliVersion ?? '(unknown version)'} ${report.leakedTmux ? 'leaked a tmux server' : 'has failed scenarios'}.`);
+  if (report.summary.fail > 0 || report.leakedMux || !report.cliVersion) {
+    console.log(`Not recorded: "${report.backendId}" ${report.cliVersion ?? '(unknown version)'} ${report.leakedMux ? 'leaked a riffet-mux daemon' : 'has failed scenarios'}.`);
     return false;
   }
   const scenarios: Partial<Record<ScenarioId, ScenarioVerdict>> = {};
@@ -318,6 +339,7 @@ function recordReport(report: TckSuiteReport): boolean {
     os: report.os,
     mode: report.mode,
     scenarios,
+    ...(report.notes ? { notes: report.notes } : {}),
     ...(report.observedVocabulary ? { vocabulary: report.observedVocabulary.tokens } : {}),
   });
   if (updated === current) return true;
@@ -339,7 +361,7 @@ function reportMarkdown(report: TckSuiteReport): string {
   return [
     `### ${report.backendId} ${report.cliVersion ?? '(unknown version)'}`,
     '',
-    `${report.os}, ${report.mode}: ${counts}${report.leakedTmux ? '; leaked a tmux server' : ''}`,
+    `${report.os}, ${report.mode}: ${counts}${report.leakedMux ? '; leaked a riffet-mux daemon' : ''}`,
     ...failed.length ? ['', '| Scenario | Note |', '|---|---|', ...failed.map(({ id, verdict }) => `| \`${id}\` | ${redactString(verdict.note ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').slice(0, 200)} |`)] : [],
     ...diff.added.length || diff.missing.length ? ['', `Vocabulary: added ${diff.added.map(token => `\`${token}\``).join(' ') || 'none'}; missing ${diff.missing.map(token => `\`${token}\``).join(' ') || 'none'}`] : [],
     '',
@@ -380,8 +402,14 @@ async function cmdRun(args: string[]): Promise<number> {
 
   const reports: TckSuiteReport[] = [];
   let hasFailures = false;
+  const skipped: string[] = [];
 
   for (const spec of specs) {
+    if (opts.installedOnly && !installedExecutable(spec, opts.bin)) {
+      console.log(`\nBackend: ${spec.id} — SKIPPED, no ${spec.defaultCommand} on this machine; nothing was verified for it.`);
+      skipped.push(spec.id);
+      continue;
+    }
     const report = await runTckSuite({
       spec,
       scenarios: opts.scenarios,
@@ -389,13 +417,14 @@ async function cmdRun(args: string[]): Promise<number> {
       prevBin: opts.prevBin,
       model: opts.model,
       live: opts.live,
+      cursorHooks: opts.cursorHooks,
       keep: opts.keep,
       timeoutSeconds: opts.timeoutSeconds,
     });
     reports.push(report);
     console.log(formatSuiteSummaryTable(report));
 
-    if (report.summary.fail > 0 || report.leakedTmux) {
+    if (report.summary.fail > 0 || report.leakedMux) {
       hasFailures = true;
     }
 
@@ -426,6 +455,7 @@ async function cmdRun(args: string[]): Promise<number> {
     console.log(`Wrote JSON report to ${opts.outPath}`);
   }
 
+  if (skipped.length) console.log(`\nNot verified on this machine (CLI not installed): ${skipped.join(', ')}`);
   return hasFailures ? 1 : 0;
 }
 
@@ -478,6 +508,9 @@ async function main(): Promise<void> {
         break;
       case 'record':
         exitCode = cmdRecord(argv.slice(1));
+        break;
+      case 'cursor-wire':
+        exitCode = await runCursorWire(argv.slice(1));
         break;
       case 'weekly':
         exitCode = (await runWeekly({ ...parseWeeklyArgs(argv.slice(1)), runSuite: cmdRun })).exitCode;

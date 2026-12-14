@@ -10,6 +10,15 @@ struct ConversationView: View {
     var assistant: AssistantSetup? = nil
     /// Set for a team member's main conversation: its avatar and name stand in the title.
     var member: AgentMember? = nil
+    /// Set on the phone's 团队 tab (mobile.md §9.12): the team's bar title stands in the principal slot, ⓘ opens the
+    /// details, and the ⋯ menu is left to the details' head.
+    var teamTitle: AnyView? = nil
+    @Environment(\.padLayout) private var padLayout
+    @Environment(\.padScene) private var padScene
+    @Environment(\.teamNavigator) private var teamNavigator
+    @State private var memberPicker = false
+    @State private var inlineSubagent: ConversationSubagentRoute?
+    @State private var branch: (project: String, name: String)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.palette) private var palette
     @Environment(ThemeStore.self) private var themeStore
@@ -33,6 +42,7 @@ struct ConversationView: View {
     @State private var approvalVisible = false
     /// The `/` or `@` token being typed; its menu docks above the composer.
     @State private var menu: ComposerMenuToken?
+    @State private var slash = ComposerSlashCatalog()
     /// Since when the phone has had no connection to the server; the title says how long.
     /// The pinned notice's height; the transcript starts below it.
     @State private var noticeHeight: CGFloat = 0
@@ -69,6 +79,7 @@ struct ConversationView: View {
     @State private var heldProcesses: Set<String> = []
     @State private var disclosureState = ConversationDisclosureState()
     @State private var rowCache = TranscriptRowCache()
+    @State private var toolPresentations = ConversationToolPresentationMemo()
     @State private var presence = PagePresence()
     @State private var selection: ConversationSelection?
     @State private var composerFocus = 0
@@ -86,6 +97,10 @@ struct ConversationView: View {
     private let ledger = ConversationInteractionLedger.shared
     private var ledgerKey: String { "\(workbench.baseURL.absoluteString)|\(sessionID)" }
     private var session: Session? { (workbench.selected?.id == sessionID ? workbench.selected : nil) ?? workbench.listedSession(sessionID) }
+    private var blockage: SessionBlockage? {
+        guard workbench.selected?.id == sessionID, session?.archivedAt == nil else { return nil }
+        return workbench.control?.blockage
+    }
     private var rows: [any TimelineRow] { workbench.presentation?.sessionId == sessionID ? workbench.grouping?.rows ?? [] : [] }
     private var ready: Bool { workbench.presentation?.sessionId == sessionID && workbench.presentation?.loaded == true }
     private var lastVersion: String { guard workbench.presentation?.sessionId == sessionID, let item = workbench.grouping?.items.last else { return "" }; return "\(item.key)|\(ObjectIdentifier(item as AnyObject))" }
@@ -144,12 +159,15 @@ struct ConversationView: View {
         guard keys.contains(found.key) else { return nil }
         return keys.count == 1 && entry.marksFindWords ? found.value : ConversationFindHighlight(needle: "", nth: 0, request: found.value.request)
     }
-    private var supportsTerminal: Bool { catalog?.capabilities.supportsTerminal?.boolValue ?? ((session?.backendId ?? .cursor) == .cursor) }
+    private var supportsTerminal: Bool { catalog?.capabilities.supportsTerminal?.boolValue ?? ((session?.agentID ?? "cursor") == "cursor") }
     private var waitingForInteraction: Bool { workbench.waitingSessionID == sessionID }
     private var liveInteraction: NativeInteraction? {
         guard waitingForInteraction, let interaction = workbench.interaction else { return nil }
-        if interaction.actions.isEmpty, let action = workbench.status?.requiredAction,
-           L10n.shared.requiredActionTitle(reason: action.reason, target: action.target, agent: "") != nil { return nil }
+        if interaction.actions.isEmpty {
+            if blockage != nil { return nil }
+            if let action = workbench.status?.requiredAction,
+               L10n.shared.requiredActionTitle(reason: action.reason, target: action.target, agent: "") != nil { return nil }
+        }
         return interaction
     }
     private var interactionVersion: String { liveInteraction.map { $0.id + "|" + $0.revision } ?? "" }
@@ -158,15 +176,17 @@ struct ConversationView: View {
         SessionCatalogCache.entries[catalogCacheKey] ?? loadedCatalog.flatMap { $0.key == catalogCacheKey ? $0.entry : nil }
     }
     private var catalogCacheKey: String { workbench.baseURL.absoluteString + "|" + catalogKey }
-    private var catalogKey: String { "\(sessionID)|\(session?.backendId?.name ?? "")|\(session?.backendProfileId ?? "")|\(workbench.list.backendRevision)" }
+    private var catalogKey: String { "\(sessionID)|\(session?.agentID ?? "")|\(session?.backendProfileId ?? "")|\(workbench.list.backendRevision)" }
     private var connectionStatus: ConversationStatus? {
         session.map { conversationStatus(session: $0, status: workbench.status, connection: workbench.connection,
             runs: workbench.runs, interaction: liveInteraction, reopening: resuming, supportsTerminal: supportsTerminal,
             requiresLiveTerminal: catalog?.capabilities.requiresLiveTerminal?.boolValue == true) }
     }
+    /// Until the status arrives, `live` is the list's guess: a session the list shows asleep gets 恢复 on the first
+    /// frame instead of after the sync, so the bar does not change twice as the page opens (Android: `SessionScreen`).
     private var needsResume: Bool {
         guard let state = connectionStatus else { return false }
-        return state.statusKnown && !state.live && !state.archived && !state.starting && !state.syncing && state.connectionNotice == nil
+        return !state.live && !state.archived && !state.starting && state.connectionNotice == nil
     }
 
     private var feedbackSource: [ConversationFeedbackValue] {
@@ -190,7 +210,7 @@ struct ConversationView: View {
         }
         // Info is routine progress and lives in the information sheet; a missing level is a warning.
         let progressDetail = workbench.connection is RiffetConnectionStateLive ? workbench.control?.activeTurn?.progress?.retryDetail : nil
-        if let notice = status?.notice ?? progressDetail, !notice.isEmpty, status?.noticeLevel != "info", notice != connectionMessage, notice != historyMessage {
+        if blockage == nil, let notice = status?.notice ?? progressDetail, !notice.isEmpty, status?.noticeLevel != "info", notice != connectionMessage, notice != historyMessage {
             result.append(.init(key: "notice:" + notice, text: notice, error: status?.noticeLevel == "error", warning: true))
         }
         return result
@@ -218,6 +238,7 @@ struct ConversationView: View {
         }
         for entry in feedback.presented(in: ledgerKey) {
             let value = entry.value
+            if blockage != nil && value.key != "connection" && value.key != "history" { continue }
             if entry.current && source.contains(where: { $0.key == value.key && $0.text == value.text }) {
                 let severity = value.key == "connection" ? 80 : value.key == "history" ? 70 : value.error ? 75 : 40
                 result.append(.init(id: "feedback." + value.key, severity: severity, kind: value.error ? .error : .warning, message: value.text,
@@ -232,10 +253,11 @@ struct ConversationView: View {
         }
         if let current = session, current.archivedAt == nil, liveInteraction == nil,
            let required = workbench.status?.requiredAction,
-           let title = L10n.shared.requiredActionTitle(reason: required.reason, target: required.target, agent: catalog?.label ?? managementBackendName(current.backendId ?? .cursor, workbench)) {
+           blockage == nil || required.reason != "terminal",
+           let title = L10n.shared.requiredActionTitle(reason: required.reason, target: required.target, agent: catalog?.label ?? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id))) {
             let canOpenTerminal = required.target == "terminal" && supportsTerminal && current.terminalId != nil && workbench.status?.phase != .offline
             let canOpenSettings = (required.target == "settings" || required.target == "provider")
-                && workbench.serverOf(current.id).isEmpty && managementBackends.contains(current.backendId ?? .cursor)
+                && workbench.serverOf(current.id).isEmpty && AgentID.builtin(current.agentID).map(availableManagementBackends(workbench).contains) == true
             let queued = workbench.status?.phase == .attention
                 && (workbench.status?.queue?.next != nil || workbench.control?.inbox.contains { $0.placement == "queued" } == true)
             let detail = L10n.shared.requiredActionDetail(target: required.target, canOpen: canOpenTerminal || canOpenSettings, hasQueuedMessages: queued)
@@ -243,19 +265,19 @@ struct ConversationView: View {
                                 message: detail ?? title,
                                 actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : canOpenSettings ? L10n.shared.requiredSettingsLabel(agentSettings: required.target == "settings") : nil,
                                 action: canOpenTerminal ? { terminal = true } : canOpenSettings ? { requiredSettings = required.target } : nil))
-        } else if let current = session, current.archivedAt == nil, workbench.status?.phase == .starting,
+        } else if blockage == nil, let current = session, current.archivedAt == nil, workbench.status?.phase == .starting,
                   workbench.status?.noticeLevel == "info", let notice = workbench.status?.notice, !notice.isEmpty {
             let canOpenTerminal = supportsTerminal && current.terminalId != nil
             result.append(.init(id: "slowStartup", severity: 45, kind: .info, message: L10n.shared.startupNotice(text: notice),
                                 actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : String(localized: "重新同步", bundle: .riffet),
                                 action: canOpenTerminal ? { terminal = true } : { workbench.store.retry() }))
-        } else if liveInteraction == nil && waitingForInteraction && dockedInteraction == nil {
+        } else if blockage == nil && liveInteraction == nil && waitingForInteraction && dockedInteraction == nil {
             result.append(.init(id: "attention", severity: 60, kind: .warning, title: String(localized: "Agent 正在等待操作", bundle: .riffet),
                                 message: supportsTerminal ? String(localized: "这个交互需要在原生终端里继续。", bundle: .riffet) : String(localized: "正在同步可处理的交互。若持续等待，可重试同步或到电脑查看。", bundle: .riffet),
                                 actionTitle: supportsTerminal ? String(localized: "打开终端", bundle: .riffet) : String(localized: "重新同步", bundle: .riffet),
                                 action: supportsTerminal ? { terminal = true } : { Task { await workbench.perform { _ = try await workbench.store.syncInteraction() } } }))
         }
-        if let notice = workbench.runtimeControl?.notice, !workbench.runtimeActionPending {
+        if blockage == nil, let notice = workbench.runtimeControl?.notice, !workbench.runtimeActionPending {
             let label = localizedText(notice.label, fallback: "")
             if !label.isEmpty {
                 let action = notice.action
@@ -265,7 +287,7 @@ struct ConversationView: View {
             }
         }
         // New provider settings wait for a restart; the notice carries it (Android's bar under the composer).
-        if workbench.status?.profilePending?.boolValue == true, let current = session, current.archivedAt == nil, let binding = current.nativeRuntime, !resuming {
+        if blockage == nil, workbench.status?.profilePending?.boolValue == true, let current = session, current.archivedAt == nil, let binding = current.nativeRuntime, !resuming {
             result.append(.init(id: "profile", severity: 50, kind: .info, message: String(localized: "新配置将在后端重启后生效", bundle: .riffet),
                                 actionTitle: String(localized: "重启并应用", bundle: .riffet), action: { restartBinding = binding }))
         }
@@ -290,7 +312,9 @@ struct ConversationView: View {
     /// `ConnectionIndicator`, not words here.
     private func connectionCaption(at now: Date, serverBadge: ServerBadgeInfo? = nil) -> String? {
         if serverBadge?.offline == true { return serverBadge?.label }
-        if connectionStatus?.badge?.loading == true { return connectionStatus?.badge?.text }
+        // Starting and reconnecting say so; the sync every open begins with does not, as on Android: it showed for a
+        // moment and took the line away again, moving the title twice.
+        if let state = connectionStatus, state.badge?.loading == true, state.starting || state.connectionNotice != nil { return state.badge?.text }
         if focusSequence != nil && !didFocusMessage && focusError == nil { return String(localized: "正在定位搜索结果…", bundle: .riffet) }
         return serverBadge?.label
     }
@@ -319,7 +343,7 @@ struct ConversationView: View {
                 ContentUnavailableView { Label("无法打开会话", systemImage: "exclamationmark.bubble") } description: { Text(AppModel.connectionMessage(error)) } actions: { Button("重试") { Task { await workbench.open(sessionID: sessionID) } } }
             } else { ProgressView() }
         }
-        .modifier(ComposerToastClearance(height: composerHeight))
+        .modifier(ComposerToastClearance(height: composerHeight)).environment(\.agentServer, workbench.serverOf(sessionID)) // its server names its Agent
         .onAppear {
             presence.shown = true
             // When another tab pushes a page, SwiftUI shows this tab's page for an instant and hides it again
@@ -364,6 +388,7 @@ struct ConversationView: View {
                     currentApprovalID: nil,
                     bottomInset: composerHeight,
                     topInset: topInset,
+                    anchorsAcrossResize: padLayout.isTablet || padLayout.previousWidth >= RiffetMetrics.tabletMinWidth,
                     topKey: rows.first?.key,
                     onPosition: { near, at, approval, topKey in
                         nearBottom = near; atBottom = at; approvalVisible = approval
@@ -383,7 +408,7 @@ struct ConversationView: View {
                     origin: workbench.baseURL,
                     codeTheme: themeStore.codeTheme
                 )
-                // Under the bars: the system's soft edge fades what scrolls beneath them.
+                // Transcript rows scroll under the bar and the composer.
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
                 .environment(\.conversationReadAction, { followsTail = false; userScrolled = true })
                 .environment(\.conversationDisclosureState, disclosureState)
@@ -391,11 +416,13 @@ struct ConversationView: View {
                 .environment(\.conversationQuote, { quote($0, into: draft) })
                 .environment(\.conversationFeedbackActive, feedbackVisible)
                 .environment(\.conversationFindProbe, probe)
+                .environment(\.openInlineSubagent, PadLayout.canDockInspector(padLayout.width) ? { route in
+                    inlineSubagent = route
+                    padScene?.inspectorOpen = true
+                } : nil)
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .background(palette.bg)
-        // Rows passing under the bar are blurred, fading out just below it, so the title never sits on bare prose.
-        .overlay(alignment: .top) { RiffetBarScrim() }
         .modifier(SessionNoticeLayer(notice: pinnedNotice, feedback: feedback, top: noticeTop, height: $noticeHeight))
         .modifier(ConversationLinkSheets(target: $linkTarget, workbench: workbench, projectID: session.projectId))
         .modifier(ConversationFindLayer(find: workbench.store.find, state: $findState, land: landFind, topRowKey: { probe.topRowKey() }, window: findWindow, retry: resolveFind, reach: $findReach))
@@ -440,12 +467,10 @@ struct ConversationView: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $terminal) { TerminalPage(workbench: workbench, projectID: session.projectId, sessionID: session.id, terminalID: session.terminalId).id(session.id) }
         .navigationDestination(item: $requiredSettings) { target in
-            NativeProvidersView(workbench: workbench, agentSettings: target == "settings", initialBackend: session.backendId)
+            NativeProvidersView(workbench: workbench, agentSettings: target == "settings", initialBackend: AgentID.builtin(session.agentID))
         }
         .sheet(isPresented: $information, onDismiss: { afterDetails?(); afterDetails = nil }) {
-            ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus, supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
-                                find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { terminal = true }, rename: { renameTitle = session.title; renaming = true },
-                                afterClose: { afterDetails = $0 })
+            details(session)
         }
         .sheet(isPresented: $outline) { turnOutline }
         .sheet(isPresented: $terminalResume) { TerminalResumeSheet(workbench: workbench, sessionID: sessionID) }
@@ -489,7 +514,98 @@ struct ConversationView: View {
             return nil
         }
         .toolbar(.hidden, for: .bottomBar)
-        .toolbar { conversationToolbar(session) }
+        .toolbar { if !padLayout.isTablet { conversationToolbar(session) } }
+        .toolbar(padLayout.isTablet ? .hidden : .automatic, for: .navigationBar)
+        .navigationBarBackButtonHidden(padLayout.isTablet)
+        .focusedSceneValue(\.workbenchInspector, toggleDetails)
+        // The tablet's bar is the page's own; on a phone it is only the member picker's anchor.
+        .riffetTopBar(material: padLayout.isTablet) {
+            if padLayout.isTablet || memberPicker {
+                padToolbar(session).riffetTypeBoundary()
+                    .frame(height: padLayout.isTablet ? nil : 0)
+                    .opacity(padLayout.isTablet ? 1 : 0)
+            }
+        }
+        .padding(.trailing, padLayout.inspectorDocked ? RiffetMetrics.detailsWidth : 0)
+        .overlay(alignment: .trailing) {
+            if padLayout.showsInspector {
+                ZStack(alignment: .trailing) {
+                    if !padLayout.inspectorDocked { PadScrim { padScene?.inspectorOpen = false } }
+                    details(session, embedded: true)
+                        .frame(width: RiffetMetrics.detailsWidth)
+                        .background(palette.bgSidebar.ignoresSafeArea())
+                        .modifier(PadPaneShadow(floating: !padLayout.inspectorDocked))
+                }
+            }
+        }
+        .onChange(of: padLayout.showsInspector) { _, visible in if !visible { inlineSubagent = nil } }
+    }
+
+    private func toggleDetails() {
+        if padLayout.isTablet { padScene?.inspectorOpen.toggle() } else { information.toggle() }
+    }
+
+    private func details(_ session: Session, embedded: Bool = false) -> some View {
+        ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus,
+                            supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
+                            find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { terminal = true },
+                            rename: { renameTitle = session.title; renaming = true }, resumeInTerminal: { terminalResume = true },
+                            afterClose: { afterDetails = $0 },
+                            embedded: embedded, docked: embedded && padLayout.inspectorDocked,
+                            dismissPane: { padScene?.inspectorOpen = false },
+                            menuExtras: teamTitle == nil ? nil : ConversationMenuExtras(openOutline: { outline = true }, hasTurns: workbench.presentation?.turns.isEmpty == false,
+                                                                                         blocked: blockage != nil, resync: resyncOffered),
+                            paneSubagent: $inlineSubagent)
+    }
+
+    private func padToolbar(_ session: Session) -> some View {
+        let project = workbench.project(session.projectId)
+        let shownMember = member ?? workbench.member(of: session)
+        let subtitle = [project?.name, project?.worktree?.branch ?? (branch?.project == project?.id ? branch?.name : nil)]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return HStack(spacing: RiffetMetrics.floatingGap) {
+            if !padLayout.sidebarDocked {
+                padButton(String(localized: "会话", bundle: .riffet), "line.3.horizontal") { padScene?.sidebarOpen.toggle() }
+                    .accessibilityIdentifier("ipadSidebar")
+            }
+            if let member = shownMember {
+                Button { memberPicker = true } label: {
+                    MemberBarTitle(workbench: workbench, member: member)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ipadMemberSwitcher")
+                .riffetAdaptivePicker(isPresented: $memberPicker, height: TeamMemberSwitcher.height(for: workbench)) {
+                    TeamMemberSwitcher(workbench: workbench, selectedID: member.id, select: teamNavigator.switchMember)
+                }
+            } else {
+                let title = assistant == nil ? session.shownTitle : String(localized: "个人助理", bundle: .riffet)
+                RiffetBarTitle(title: title, status: subtitle.isEmpty ? nil : subtitle, alignment: .leading, weight: .medium)
+            }
+            Spacer(minLength: 0)
+            if !(shownConnection is ConnectionViewCurrent) {
+                ConnectionIndicator(view: shownConnection) { workbench.store.retryConnection() }
+            }
+            padButton(String(localized: "详情", bundle: .riffet), "info.circle", action: toggleDetails)
+                .accessibilityIdentifier("ipadInspector")
+                .accessibilityAddTraits(padLayout.showsInspector ? .isSelected : [])
+        }
+        .padding(.horizontal, RiffetMetrics.pageInset)
+        .padding(.leading, padLayout.sidebarDocked ? 0 : padLayout.controlInset)
+        .frame(minHeight: RiffetMetrics.hitTarget)
+        .task(id: project?.id) {
+            guard let project, project.worktree == nil, !inAssistant(session),
+                  let value = try? await workbench.apiForServer(workbench.serverOf(session.id))?.gitBranch(projectId: project.id),
+                  !Task.isCancelled else { return }
+            branch = (project.id, value.branch)
+        }
+    }
+
+    private func padButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).riffetFont(.barTitle)
+                .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+                .contentShape(Rectangle())
+        }.buttonStyle(RiffetDimPressStyle()).foregroundStyle(palette.fg).accessibilityLabel(title)
     }
 
     private func transcriptRows(_ session: Session, draft: MessageDraft) -> [ConversationTranscriptList.Row] {
@@ -502,7 +618,8 @@ struct ConversationView: View {
         // native once rather than compared slowly for every entry.
         let speeds = (presentation?.speeds ?? [:]).reduce(into: [String: SpeedTag]()) { $0[ConversationRenderPlan.nativeKey($1.key)] = $1.value }
         let entries = ConversationRenderPlan.entries(rows: rows, compactAbove: compactAbove, expanded: effectiveProcessExpansion(), focusedRow: focusedRow,
-                                                     scope: workbench.baseURL.absoluteString + "|" + sessionID, readingAbove: !nearBottom, disclosureState: disclosureState, root: workbench.projectRoot(session.projectId))
+                                                     scope: workbench.baseURL.absoluteString + "|" + sessionID, readingAbove: !nearBottom,
+                                                     disclosureState: disclosureState, root: workbench.projectRoot(session.projectId), tools: toolPresentations)
         var result: [ConversationTranscriptList.Row] = []
         let find = findHighlight
         // A row whose revision and spacing are unchanged keeps the view built for it last pass: the list
@@ -562,8 +679,22 @@ struct ConversationView: View {
             case let .row(row): row is TimelineRowProcess
             default: false
             }
+            let blockageRevision: String = {
+                guard let blockage else { return "" }
+                switch entry.content {
+                case let .row(row):
+                    if let user = (row as? TimelineRowSingle)?.item as? TimelineItemUser, let runId = user.run?.id,
+                       blockage.target?.runId == runId {
+                        return "\(blockage.id)|\(blockage.reason)|\(blockage.operation)|\(blockage.deadline ?? "")|\(blockage.actions.map(\.kind).joined(separator: ","))"
+                    }
+                    return ""
+                case let .processHeader(process, _):
+                    return process.stopped && blockage.reason == "stop_release_unconfirmed" ? "\(blockage.id)|\(blockage.target?.runId ?? "")|\(blockage.target?.nativeTurnId ?? "")" : ""
+                default: return ""
+                }
+            }()
             let highlight = find.flatMap { found in Self.findHighlight(found, in: entry) }
-            let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed), historySensitive ? !nearBottom : false, focusedRow ?? "")
+            let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed), historySensitive ? !nearBottom : false, focusedRow ?? "", blockageRevision)
             if let prose = Self.proseContent(entry, speed: speed, highlight: highlight) {
                 appendProse(entry.id, revision: revision, highlight: highlight, content: prose)
             } else {
@@ -593,7 +724,7 @@ struct ConversationView: View {
                 : String(localized: "\(workflows) 个工作流运行中", bundle: .riffet)
             // Opens the information sheet, where the subagents and background tasks are listed.
             append("background", revision: rowRevision(agents, workflows), top: 12,
-                   content: Button { information = true } label: {
+                   content: Button { if padLayout.isTablet { padScene?.inspectorOpen = true } else { information = true } } label: {
                 HStack(spacing: 8) {
                     Circle().fill(palette.fg4).frame(width: 8, height: 8).frame(width: 18)
                     Text(label).riffetFont(.label, weight: .regular)
@@ -617,7 +748,7 @@ struct ConversationView: View {
         // The interaction card and the compaction row already show progress.
         let busy = control == nil ? workbench.status?.phase == .busy : turn != nil && turn?.phase != "attention"
         guard busy, liveInteraction == nil, !workbench.dock.compacting else { return nil }
-        let agent = catalog?.label ?? session?.backendId.map { conversationBackendLabel(workbench, $0) }
+        let agent = catalog?.label ?? session.map { workbench.agentLabel($0.agentID, serverID: workbench.serverOf($0.id)) }
         return L10n.shared.turnProgressTitle(kind: turn?.progress?.kind, agent: agent) ?? String(localized: "正在处理", bundle: .riffet)
     }
 
@@ -630,16 +761,16 @@ struct ConversationView: View {
             let active = single.footer == .held
             let footer = single.footer == .shown && !active ? TranscriptProseFooter(text: assistant.text) : nil
             return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: active, footer: footer,
-                                          nested: false, top: entry.topSpacing, highlight: highlight)
-        case let .item(item, process, nested):
+                                          top: entry.topSpacing, highlight: highlight)
+        case let .item(item, process, _):
             guard let assistant = item as? TimelineItemAssistant else { return nil }
             return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: process.turnActive, footer: nil,
-                                          nested: nested, top: entry.topSpacing, highlight: highlight)
+                                          top: entry.topSpacing, highlight: highlight)
         case let .footer(process):
             guard let answer = process.answerText else { return nil }
             let parts = [ServerTime.date(process.endedAt)?.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.shared.locale)), speed?.label].compactMap { $0 }
             return TranscriptProseContent(source: "", stateID: entry.id, live: false, footer: TranscriptProseFooter(text: answer, time: parts.isEmpty ? nil : parts.joined(separator: " · ")),
-                                          nested: false, top: entry.topSpacing, highlight: nil)
+                                          top: entry.topSpacing, highlight: nil)
         default:
             return nil
         }
@@ -685,7 +816,7 @@ struct ConversationView: View {
     }
 
     private func transcriptEntry(_ entry: ConversationRenderPlan.Entry, session: Session, speed: SpeedTag?) -> some View {
-        ConversationEntryView(entry: entry, workbench: workbench, projectID: session.projectId, backend: session.backendId ?? .cursor, speed: speed) { process, open in
+        ConversationEntryView(entry: entry, workbench: workbench, projectID: session.projectId, speed: speed) { process, open in
             followsTail = false; userScrolled = true; processExpansion[process.key] = !open
         }
     }
@@ -703,9 +834,8 @@ struct ConversationView: View {
         let processes = rows.compactMap { $0 as? TimelineRowProcess }
         let stopped = heldProcesses.subtracting(processes.filter { !$0.canAutoFold }.map(\.key))
         guard !stopped.isEmpty else { return expanded }
-        let scope = workbench.baseURL.absoluteString + "|" + sessionID
         for process in processes where stopped.contains(process.key) {
-            if disclosureState.hasOpenDetail(in: process, scope: scope) && expanded[process.key] != false {
+            if disclosureState.hasOpenDetail(in: process) && expanded[process.key] != false {
                 expanded[process.key] = true
             }
         }
@@ -714,7 +844,6 @@ struct ConversationView: View {
 
     private func updateProcessExpansion() {
         let processes = rows.compactMap { $0 as? TimelineRowProcess }
-        let scope = workbench.baseURL.absoluteString + "|" + sessionID
         let held = Set(processes.filter { !$0.canAutoFold }.map(\.key))
         if !processExpansion.isEmpty {
             let keys = Set(processes.map(\.key))
@@ -723,7 +852,7 @@ struct ConversationView: View {
         let stopped = heldProcesses.subtracting(held)
         for process in stopped.isEmpty ? [] : processes {
             if stopped.contains(process.key), processExpansion[process.key] == nil {
-                if disclosureState.hasOpenDetail(in: process, scope: scope) {
+                if disclosureState.hasOpenDetail(in: process) {
                     processExpansion[process.key] = true
                 }
             }
@@ -770,19 +899,32 @@ struct ConversationView: View {
         submittedInteractionRevision += 1
     }
     private func composer(_ session: Session, draft: MessageDraft) -> some View {
-        VStack(spacing: 0) {
+        let slashKey = catalogCacheKey + "|" + workbench.serverOf(session.id) + "|" + session.projectId
+        return VStack(spacing: 0) {
+            if let blockage, blockage.operation != "release_input" || blockage.deadline != nil || blockage.target?.runId == nil
+                || blockage.actions.isEmpty || !blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) {
+                ConversationBlockageNotice(workbench: workbench, sessionID: sessionID, blockage: blockage,
+                                           openTerminal: supportsTerminal ? { terminal = true } : nil)
+                    .id(blockage.id).padding(.horizontal, RiffetMetrics.pageInset)
+                    .riffetTypeBoundary()
+                    // The reason sits above what it holds: the queued rows in the dock below it.
+                    .padding(.bottom, RiffetMetrics.floatingGap)
+            }
             ConversationDock(workbench: workbench, session: session, draft: draft, interaction: dockedInteraction,
                              openTerminal: supportsTerminal ? { terminal = true } : nil,
                              onSubmitted: interactionSubmitted,
                              supportsSteer: catalog?.capabilities.supportsSteer == true,
                              supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true,
                              supportsSessionReferences: catalog?.capabilities.supportsSessionReferences == true,
-                             menu: $menu, onMenuPicked: { composerFocus += 1 })
+                             menu: $menu, slashKey: slashKey, slash: $slash, onMenuPicked: { composerFocus += 1 })
             ConversationComposer(workbench: workbench, session: session, draft: draft, supportsInterrupt: catalog?.capabilities.supportsInterrupt == true, catalog: catalog,
                                  catalogLoading: catalogLoading, catalogError: catalogError,
                                  onOptionsClosed: { if catalogError != nil, !catalogLoading { Task { await loadCatalog(session) } } },
-                                 focusRequest: composerFocus, menu: $menu) { sendingScroll += 1 }
+                                 focusRequest: composerFocus, menu: $menu, slash: slash.catalog(for: slashKey)) { sendingScroll += 1 }
         }
+        .modifier(ComposerSlashLoader(key: slashKey, draft: draft, token: menu, slash: $slash) {
+            try await workbench.store.slashCatalog(session: session)
+        })
         // The transcript's column (see `TranscriptLayout.columnWidth`).
         .frame(maxWidth: RiffetMetrics.readingWidth)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight.value = $0 }
@@ -821,9 +963,14 @@ struct ConversationView: View {
         // until the request returns. A restart has its own entry and shows the title's badge instead.
         let serverBadge = workbench.serverBadge(for: session.id)
         let resumingHere = resuming && !restarting
-        let resumes = resumingHere || (needsResume && catalog?.capabilities.supportsResume == true && serverBadge?.offline != true)
+        // A connection that is gone takes the place: 恢复 could not reach the server anyway.
+        let connectionLost = shownConnection is ConnectionViewOffline || shownConnection is ConnectionViewNoNetwork
+        let resumes = resumingHere || (needsResume && catalog?.capabilities.supportsResume == true && !connectionLost)
         // The principal slot spans from the back button to the trailing buttons; a leading item
         // would only get its content's width and cut the title to a character or two.
+        if let teamTitle {
+            ToolbarItem(placement: .principal) { teamTitle }.sharedBackgroundHidden()
+        } else {
         ToolbarItem(placement: .principal) {
             Button { information = true } label: {
                 // A generated sentence, not a page name: list-title size, so it reads as content and truncates later.
@@ -840,11 +987,22 @@ struct ConversationView: View {
                 .accessibilityIdentifier("conversationInformation")
         }
         .sharedBackgroundHidden()
+        }
         if resumes {
             ToolbarItem(placement: .topBarTrailing) {
+                // The same place as the connection symbol, and as quiet: an icon, a spinner while it resumes, dimmed
+                // while the server it lives on is offline (mobile.md §9.8).
                 Button { Task { await resume() } } label: {
-                    ZStack { Text("恢复").opacity(resumingHere ? 0 : 1); if resumingHere { ProgressView().controlSize(.mini) } }
-                }.tint(palette.accent).disabled(resuming).accessibilityIdentifier("conversationResume")
+                    ZStack {
+                        Image(systemName: "arrow.clockwise").foregroundStyle(serverBadge?.offline == true ? palette.fg4 : palette.fg2)
+                            .opacity(resumingHere ? 0 : 1)
+                        if resumingHere { ProgressView().controlSize(.small).tint(palette.fg3) }
+                    }
+                }
+                .disabled(resuming || serverBadge?.offline == true)
+                .accessibilityLabel(String(localized: "恢复", bundle: .riffet))
+                .accessibilityValue(resumingHere ? String(localized: "启动中", bundle: .riffet) : "")
+                .accessibilityIdentifier("conversationResume")
             }
         }
         if !resumes && !(shownConnection is ConnectionViewCurrent) {
@@ -854,9 +1012,11 @@ struct ConversationView: View {
         }
         if member != nil {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { information = true } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel(String(localized: "成员信息", bundle: .riffet))
+                Button { information = true } label: { Image(systemName: teamTitle == nil ? "person.crop.circle" : "info.circle") }
+                    .accessibilityLabel(teamTitle == nil ? String(localized: "成员信息", bundle: .riffet) : String(localized: "会话信息", bundle: .riffet))
             }
         }
+        if teamTitle == nil {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 // Behind a type boundary so the page type stays shallow (riffetTypeBoundary). The first level stays
@@ -871,29 +1031,23 @@ struct ConversationView: View {
                     if supportsTerminal { Button("终端", systemImage: "terminal") { terminal = true } }
                 }
                 // A quick chat's project is the server's own empty directory, not something to browse.
-                if session.backendId != .chat, !codeless, let project = workbench.project(session.projectId) {
+                if session.agentID != AgentID.chat, !codeless, let project = workbench.project(session.projectId) {
                     NavigationLink { ProjectFilesView(workbench: workbench, project: project) } label: { Label("项目文件", systemImage: "folder") }
                     NavigationLink { ProjectChangesView(workbench: workbench, project: project) } label: { Label("项目变更", systemImage: "point.3.connected.trianglepath.dotted") }
                 }
-                if let actions = workbench.runtimeControl?.actions, !actions.isEmpty {
-                    if actions.count > 2 {
-                        Menu("插件", systemImage: "puzzlepiece.extension") { runtimeActions(actions) }
-                    } else { runtimeActions(actions) }
-                }
+                ConversationPluginItems(workbench: workbench, sessionID: sessionID, blocked: blockage != nil)
                 Divider()
                 if !codeless {
                     Button("重命名", systemImage: "pencil") { renameTitle = session.title; renaming = true }
                     Button(session.pinnedAt != nil ? "取消置顶" : "置顶会话", systemImage: session.pinnedAt != nil ? "pin.slash" : "pin") { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } }
                 }
                 Menu("更多", systemImage: "ellipsis.circle") {
-                    NavigationLink { SessionOptionsView(workbench: workbench, session: session) } label: { Label("会话选项", systemImage: "slider.horizontal.3") }
-                    if session.backendId != .chat, !codeless, session.archivedAt == nil, session.nativeSessionId != nil, session.terminalHold == nil {
+                    ConversationOptionsLink(workbench: workbench, session: session)
+                    if session.agentID != AgentID.chat, !codeless, session.archivedAt == nil, session.nativeSessionId != nil, session.terminalHold == nil {
                         Button("在终端恢复…", systemImage: "apple.terminal") { terminalResume = true }
                     }
                     // The notice's one action is 打开终端 then; syncing again stays reachable here.
-                    if supportsTerminal, liveInteraction == nil, waitingForInteraction {
-                        Button(String(localized: "重新同步", bundle: .riffet), systemImage: "arrow.triangle.2.circlepath") { Task { await workbench.perform { _ = try await workbench.store.syncInteraction() } } }
-                    }
+                    if resyncOffered { ConversationResyncItem(workbench: workbench) }
                 }
                 Divider()
                 Button(session.archivedAt == nil ? "归档会话" : "恢复会话", systemImage: session.archivedAt == nil ? "archivebox" : "arrow.uturn.backward") { Task { await workbench.update(session, archived: session.archivedAt == nil) } }
@@ -903,18 +1057,10 @@ struct ConversationView: View {
             }.riffetTypeBoundary()
             } label: { Image(systemName: "ellipsis") }.accessibilityLabel("会话菜单")
         }
-    }
-    /// The runtime plugin's actions for this conversation, each with its hint as the item's subtitle.
-    @ViewBuilder private func runtimeActions(_ actions: [NativeRuntimeAction]) -> some View {
-        ForEach(actions, id: \.id) { action in
-            Button { Task { await workbench.runRuntimeAction(action, sessionID: sessionID) } } label: {
-                Label {
-                    Text(localizedText(action.label, fallback: action.id))
-                    if let hint = action.hint { Text(localizedText(hint, fallback: "")) }
-                } icon: { Image(systemName: "puzzlepiece.extension") }
-            }.disabled(action.disabled?.boolValue == true || workbench.runtimeActionPending)
         }
     }
+    /// The notice's one action is 打开终端 then; syncing again stays reachable in the ⋯ menu.
+    private var resyncOffered: Bool { supportsTerminal && liveInteraction == nil && waitingForInteraction }
     /// A picker sheet of the conversation's prompts (mobile.md §2.5): one line each with its time; a choice
     /// jumps there and closes the sheet.
     private var turnOutline: some View {

@@ -1,13 +1,16 @@
+import type { AgentRunRef } from '@riffet/plugin-api/experimental/agent';
+import { cursorTerminalSteerReceipt, isCursorSteerBoundary, type CursorSteerReceipt } from './terminal-steer.js';
 import { createHash, type Hash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { NativeActivity, NativeWorkbenchEvent } from '@contracts';
+import { samePromptText, type NativeActivity, type NativeWorkbenchEvent } from '@contracts';
 import { activityId, clipDetail, isLiveActivity } from '@riffet/plugin-api/kit';
 import { type AgentLaneWriter, type AgentSubagentInfo, type AgentTranscriptSource, type AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
-import { ChatReader, TranscriptMapper, type ChatCompaction, type ChatMessage, type ChatMeta, type ChatSnapshot, type TranscriptEvent, type TranscriptMapperState } from '../native/chat-store.js';
+import { ChatReader, TranscriptMapper, userQuery, type ChatCompaction, type ChatMessage, type ChatMeta, type ChatSnapshot, type TranscriptEvent, type TranscriptMapperState } from '../native/chat-store.js';
 import { cursorLiveChain, cursorLiveTurnIs, cursorPromptAlias, type CursorLive, type CursorLiveStep } from '../native/live.js';
 import { historyStartSteps, sameStep } from '../native/transcript.js';
+import { withoutStandingMemberContext } from './standing.js';
 
 /**
  * Cursor's transcript as the session journal reads it (sync v3, docs/SYNC-V3.md 写入契约). The CLI's
@@ -67,8 +70,11 @@ export interface CursorTranscriptOptions {
   observedChanges?(toolCallId: string): readonly Record<string, unknown>[] | undefined;
   /** Turns a persisted `<riffet-steer>` tool-result carrier into its verified `native_input_receipt` events. */
   additionalContext?(text: string, sourceNativeId: string, createdAt: string): NativeWorkbenchEvent[];
+  terminalSteers?(): Promise<AgentRunRef[]>;
   /** The step each chat's CLI is streaming, ahead of its checkpoint in the store. */
   live?: Pick<CursorLive, 'read' | 'watch'>;
+  /** Reconciles any unbound run against the live step before the serving lane drafts it onto the timeline. */
+  onLiveRead?(chatId: string): Promise<void>;
   limits?: Partial<CursorTranscriptLimits>;
 }
 
@@ -378,7 +384,7 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
     try {
       if (signal.aborted) return { caughtUp: false };
       const slice = new Slice(this.limits.sliceMs, signal);
-      if (!await this.importEarlierChats(w, view.chatId, slice)) return { caughtUp: false };
+      if (!await this.importEarlierChats(w, view, slice)) return { caughtUp: false };
       return { caughtUp: await this.readWithTail(w, view, 0, true, slice) };
     } finally { view.close(); }
   }
@@ -387,13 +393,26 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
    * Imports archived chats from `previousChatIds` ahead of the active chat so `/new` keeps the full
    * conversation history readable in one lane without conflicting positional ids.
    */
-  private async importEarlierChats(w: AgentLaneWriter, currentChatId: string, slice: Slice): Promise<boolean> {
-    const previous = (this.options.previousChatIds?.() ?? []).filter(id => id && id !== currentChatId && CHAT_ID.test(id));
+  private async importEarlierChats(w: AgentLaneWriter, current: ChatView, slice: Slice): Promise<boolean> {
+    const previous = (this.options.previousChatIds?.() ?? []).filter(id => id && id !== current.chatId && CHAT_ID.test(id));
     if (!previous.length) return true;
     const saved = w.cursor === null ? undefined : parseState(w.cursor);
     const alreadyDone = saved?.earlierDone ?? 0;
     if (alreadyDone >= previous.length) return true;
     let state = saved ?? emptyState(0, '');
+    // `/fork` and `/resume` start the next chat with a copy of the history so far (the same content-addressed blobs, in
+    // order), and that chat reads its copy itself: an earlier chat skips the prefix a later chat shares with it, so the
+    // same turn does not arrive from two chats. Equal messages outside that prefix are separate messages and stay.
+    const idsOf = (chatId: string): readonly string[] => {
+      const other = new ChatView(this.storePath(chatId), chatId);
+      try { return other.snapshot()?.messageIds ?? []; } catch { return []; } finally { other.close(); }
+    };
+    const later = [...previous.slice(alreadyDone + 1).map(idsOf), current.snapshot()?.messageIds ?? []];
+    const shared = (ids: readonly string[], from: number) => later.slice(from).reduce((most, next) => {
+      let n = 0;
+      while (n < ids.length && n < next.length && ids[n] === next[n]) n += 1;
+      return Math.max(most, n);
+    }, 0);
     for (let index = alreadyDone; index < previous.length; index += 1) {
       if (slice.stopped) return false;
       const prevId = previous[index]!;
@@ -401,6 +420,7 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
       try {
         const snapshot = view.snapshot();
         if (snapshot?.rootAvailable) {
+          const copiedPrefix = shared(snapshot.messageIds, index - alreadyDone);
           const mapper = new TranscriptMapper();
           mapper.observedChanges = this.options.observedChanges;
           const prefix = `prev:${prevId}:`;
@@ -413,6 +433,7 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
           };
           for (let pos = 0; pos < snapshot.messageIds.length; pos += 1) {
             const blob = snapshot.messageIds[pos]!;
+            if (pos < copiedPrefix) continue;
             const read = view.reader.readMessage(blob);
             if (read.status !== 'ok') continue;
             const mapped = expandMessage(mapper, pos, blob, read.message, undefined, this.options.additionalContext);
@@ -420,8 +441,8 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
               const opens = event.type === 'user_message_chunk' || event.type === 'task_notification';
               if (opens && event.runId !== activeTurn?.run) {
                 if (activeTurn) { flushBatch(); w.turnEnded(activeTurn.id, 'completed', activeTurn.at || new Date().toISOString()); }
-                const rawTurn = event.nativeTurnId ?? event.runId ?? `turn:${pos}:${blob}`;
-                activeTurn = { id: `${prefix}${rawTurn}`, ...(event.runId ? { run: event.runId } : {}), at: event.createdAt };
+                // A request id is the turn id the run of that prompt is paired by, so it stays as the chat wrote it.
+                activeTurn = { id: event.nativeTurnId ?? `${prefix}${event.runId ?? `turn:${pos}:${blob}`}`, ...(event.runId ? { run: event.runId } : {}), at: event.createdAt };
               } else if (!activeTurn) {
                 activeTurn = { id: `${prefix}turn:${pos}:${blob}`, ...(event.runId ? { run: event.runId } : {}), at: event.createdAt };
               }
@@ -509,27 +530,77 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
 
   /**
    * Read-only check for recovery (`canReleaseInput` / `canReleaseAfterLaterTurn`): true only while
-   * the serving lane has no open turn or active draft. When `later` is supplied, also proves that
-   * the later turn ended as `completed` in the serving journal and the store root has not advanced.
+   * the serving lane has no open turn or active draft (unless `later.allowActive` proves a later
+   * distinct turn is already executing). When `later` is supplied, proves a later distinct turn
+   * ended as `completed` (or is actively executing under `allowActive`) after `sentAt`.
    */
-  canReleaseInput(w: AgentLaneWriter, later?: { chatId: string; turnId: string }): boolean {
+  canReleaseInput(w: AgentLaneWriter, later?: {
+    chatId: string;
+    turnId?: string;
+    stepAt?: number;
+    sentAt: number;
+    livePrompt?: string;
+    allowActive?: boolean;
+    rejectTurnIds?: readonly string[];
+    rejectMessageIds?: readonly string[];
+    rejectPrompts?: readonly string[];
+  }): boolean {
     const serving = w.scratch ?? w;
     const cursor = serving.cursor;
     if (!cursor) {
-      if (later) return false;
+      if (later) {
+        if (!later.allowActive || !later.turnId || !later.livePrompt) return false;
+        if (later.rejectTurnIds?.includes(later.turnId) || later.rejectMessageIds?.includes(cursorPromptAlias(later.turnId))) return false;
+        if (later.stepAt === undefined || !Number.isFinite(later.stepAt) || !(later.stepAt > later.sentAt)) return false;
+        const normalized = withoutStandingMemberContext(later.livePrompt);
+        return !later.rejectPrompts?.some(rejected => samePromptText(rejected, normalized));
+      }
       const view = this.open();
       if (!view) return view === undefined;
       try { return !view.meta(); } finally { view.close(); }
     }
     const state = parseState(cursor);
-    if (!state || (state.turn && !state.turn.ended) || state.draft) return false;
+    if (!state) return false;
+    if (!later?.allowActive && ((state.turn && !state.turn.ended) || state.draft)) return false;
     if (!later) return true;
-    if (serving.turnEndStatus(later.turnId) !== 'completed') return false;
+    const candidateTurnId = later.turnId ?? state.turn?.id;
+    const turnId = candidateTurnId ? state.chains?.find(([, resent]) => resent === candidateTurnId)?.[0] ?? candidateTurnId : undefined;
+    if (!turnId || later.rejectTurnIds?.includes(turnId) || later.rejectMessageIds?.includes(cursorPromptAlias(turnId))) return false;
+    if (!later.allowActive && serving.turnEndStatus(turnId) !== 'completed') return false;
+    const turnAt = later.stepAt !== undefined ? later.stepAt : (state.turn?.id === turnId ? Date.parse(state.turn.at) : Number.NaN);
+    if (!Number.isFinite(turnAt) || !(turnAt > later.sentAt)) return false;
+    if (later.allowActive && later.livePrompt) {
+      const normalized = withoutStandingMemberContext(later.livePrompt);
+      return !later.rejectPrompts?.some(rejected => samePromptText(rejected, normalized));
+    }
     const view = this.open();
     if (!view || view.chatId !== later.chatId) { view?.close(); return false; }
     try {
       const meta = view.meta();
-      return Boolean(meta && state.root === meta.latestRootBlobId);
+      if (!meta || (!later.allowActive && state.root !== meta.latestRootBlobId)) return false;
+      let turnPrompt = later.livePrompt;
+      if (!turnPrompt) {
+        const ids = view.snapshot()?.messageIds;
+        if (!ids?.length) return false;
+        const turnIds = new Set<string>([turnId]);
+        for (const [origin, resent] of state.chains ?? []) {
+          if (origin === turnId || resent === turnId) { turnIds.add(origin); turnIds.add(resent); }
+        }
+        for (let index = ids.length - 1; index >= 0; index -= 1) {
+          const read = view.reader.readMessage(ids[index]!);
+          if (read.status !== 'ok') continue;
+          const message = read.message;
+          if (message.role !== 'user' || message.providerOptions?.cursor?.turnSteer === true) continue;
+          const requestId = message.providerOptions?.cursor?.requestId;
+          if (typeof requestId === 'string' && turnIds.has(requestId)) {
+            turnPrompt = userQuery(message)?.text;
+            break;
+          }
+        }
+      }
+      if (!turnPrompt) return false;
+      const normalized = withoutStandingMemberContext(turnPrompt);
+      return !later.rejectPrompts?.some(rejected => samePromptText(rejected, normalized));
     } finally { view.close(); }
   }
 
@@ -585,8 +656,37 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
     return this.read(w, view, { bounded: true, origin: 'start', serving: serving && !behind, behind, depth, slice, stopped });
   }
 
+  canReleaseTerminalSteer(run: AgentRunRef, stoppedTarget = false): boolean {
+    const view = this.open();
+    if (!view) return false;
+    try {
+      const snapshot = view.snapshot();
+      // The root's pending field contains only an assistant step. A confirmed stop can leave
+      // that old step in place. The message prefix and suffix still have to prove no user input.
+      return view.chatId === run.nativeSessionId && (!snapshot?.pending || stoppedTarget)
+        && cursorTerminalSteerReceipt(view.reader, snapshot, run, () => false) === 'empty';
+    } finally { view.close(); }
+  }
+
+  async terminalSteerReceipts(view: ChatView, originOf: (turn: string) => string | undefined): Promise<CursorSteerReceipt[]> {
+    const runs = await this.options.terminalSteers?.() ?? [];
+    return runs.flatMap(run => {
+      if ((run.intent !== 'steer' && !['queued', 'preparing'].includes(run.delivery ?? ''))
+        || run.nativeSessionId !== view.chatId || run.nativeMessageId || run.queueReleasedAt
+        || !isCursorSteerBoundary(run.nativeInputBoundary)) return [];
+      const receipt = cursorTerminalSteerReceipt(view.reader, view.snapshot(), run, turn => {
+        const origin = originOf(turn);
+        return origin !== undefined && (origin === run.nativeTurnId || run.previousTurnIds?.includes(origin) === true);
+      });
+      return typeof receipt === 'object' ? [receipt] : [];
+    });
+  }
+
   /** Reads `view` into `w` from its cursor on, then the subagents it follows; true once nothing readable is left. */
   private async read(w: AgentLaneWriter, view: ChatView, options: ReadOptions, end?: TurnEnd): Promise<boolean> {
+    if (options.depth === 0 && options.serving) {
+      await this.options.onLiveRead?.(view.chatId);
+    }
     if (!view.meta()) return !end;
     const saved = w.cursor === null ? undefined : parseState(w.cursor);
     if (w.cursor !== null && !saved) {
@@ -721,7 +821,12 @@ class LaneRead {
     return count > oldParts && maxRetired > position;
   }
 
+  private terminalSteerMatches: CursorSteerReceipt[] = [];
+
   async run(end?: TurnEnd): Promise<boolean> {
+    if (this.options.depth === 0) {
+      this.terminalSteerMatches = await this.source.terminalSteerReceipts(this.view, turn => this.chainOrigin(turn));
+    }
     this.restoreCompactions();
     if (!await this.reprojectHistory()) return false;
     const meta = this.view.meta()!;
@@ -1273,12 +1378,15 @@ class LaneRead {
   /** What one message means for the lane: its events under their ids and turn, the turns it ends, the subagents it names. */
   private step(position: number, blob: string, message: ChatMessage): Step[] {
     const steps: Step[] = [];
+    const turnSteer = message.providerOptions?.cursor?.turnSteer === true;
     const mapped = expandMessage(this.mapper, position, blob, message, this.seenAt, this.additionalContext);
     mapped.forEach(({ event, aliasPart, extraAlias }, part) => {
       let turn = this.state.turn;
       const opens = event.type === 'user_message_chunk' || event.type === 'task_notification';
       let origin: string | undefined;
+      let opened = false;
       if (opens && event.runId !== turn?.run) {
+        opened = true;
         const requestId = event.nativeTurnId;
         // A prompt filed under a request that re-sent an earlier one goes on with that turn rather than ending it (T7).
         origin = requestId && !this.state.recent.includes(requestId) ? this.chainOrigin(requestId) : undefined;
@@ -1300,10 +1408,22 @@ class LaneRead {
       }
       if (event.createdAt) turn.at = event.createdAt;
       this.noteTask(event);
-      const claims = event.type === 'user_message_chunk' && Boolean(event.nativeTurnId) && turn.id === event.nativeTurnId;
+      const claims = opened && !turnSteer && event.type === 'user_message_chunk' && Boolean(event.nativeTurnId) && turn.id === event.nativeTurnId;
       const mappedEvent = this.eventOf(event, position, blob, part, turn.id, claims, aliasPart, extraAlias);
       // The prompt is also the origin's: the run its receipt bound under the origin's id keeps its one row.
       if (origin && claims) mappedEvent.nativeAliases = [...(mappedEvent.nativeAliases ?? []), cursorPromptAlias(origin)];
+      const receipt = event.type === 'user_message_chunk'
+        ? this.terminalSteerMatches.find(item => item.position === position && item.blob === blob) : undefined;
+      if (receipt) {
+        mappedEvent.type = 'native_input_receipt';
+        mappedEvent.runId = receipt.run.id;
+        mappedEvent.nativeTurnId = receipt.turn;
+        mappedEvent.data = { ...mappedEvent.data, commandId: receipt.run.commandId,
+          receiptKind: 'fenced_steer', targetTurnId: receipt.run.nativeTurnId,
+          nativeSessionId: this.view.chatId, fallback: receipt.fallback,
+          ...(receipt.run.fallbackAt !== undefined ? { afterSafeRelease: true } : {}),
+        };
+      }
       steps.push({ op: 'event', event: mappedEvent });
       const result = event.type === 'tool_call_update' && isRecord(event.data.subagentResult) ? event.data.subagentResult : undefined;
       const toolCallId = typeof event.data.toolCallId === 'string' ? event.data.toolCallId : undefined;
@@ -1313,7 +1433,8 @@ class LaneRead {
     });
     const turn = this.state.turn;
     if (turn) {
-      if (this.mapper.awaitingReply && message.role !== 'user') turn.owes = true;
+      // A prompt nothing answered owes too: the next prompt ending its turn finds it stopped, not completed.
+      if (this.mapper.awaitingReply) turn.owes = true;
       else delete turn.owes;
     }
     return steps;

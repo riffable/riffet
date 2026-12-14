@@ -31,6 +31,7 @@ struct DictationBar: View {
                     Text(dictationClock(elapsedMs: state.elapsedMs)).riffetFont(.caption).monospacedDigit().foregroundStyle(palette.fg3)
                 }
                 RiffetSendButton(enabled: !finishing, symbol: "checkmark", busy: finishing, action: finish)
+                    .keyboardShortcut(IOSShortcut.send)
                     .accessibilityLabel(String(localized: "完成", bundle: .riffet)).accessibilityIdentifier("dictationFinish")
             }
         }

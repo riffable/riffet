@@ -1,13 +1,15 @@
 import { stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
+import { isWithinCanonicalSync } from '@riffet/plugin-api/kit';
 import type { NativeContext, NativeStatus, NativeTurnTarget, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
+import { ModuleContextInjector } from '../shared/module-context.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import { ClaudeTranscript, findClaudeTranscript } from './history.js';
+import { findClaudeTranscript } from './transcript-files.js';
 import { claudeFailureText, stripPastedContent } from './rows.js';
 import { ClaudeTranscriptChanges } from './transcript-source.js';
 import { claudeNativeContext } from './context.js';
-import { activeTurnOf, type ClaudeSessionState, type ClaudeSignal, type ClaudeTurnOrigin, type Transition } from './session-state.js';
+import { activeTurnOf, type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
 import { string, asRecord, configDirOf } from './launch.js';
 import { ClaudeInteractions } from './interactions.js';
 import { ReadyGate } from './ready-gate.js';
@@ -29,19 +31,22 @@ function editedPath(payload: Record<string, unknown>, fallbackCwd?: string): str
   return base ? resolve(base, raw) : raw;
 }
 
+/** Merge additional context into a PreToolUse allow reply without disturbing existing fields. */
+function attachPreToolUseContext(reply: Record<string, unknown>, additionalContext: string): Record<string, unknown> {
+  const existing = asRecord(reply.hookSpecificOutput) ?? {};
+  const prior = string(existing.additionalContext);
+  return {
+    ...reply,
+    hookSpecificOutput: {
+      ...existing,
+      hookEventName: 'PreToolUse',
+      additionalContext: prior ? `${prior}\n\n${additionalContext}` : additionalContext,
+    },
+  };
+}
+
 /** A prompt as the CLI echoes it back: without the paste wrapper newer versions add, and trimmed. */
 function shellPrompt(value: string): string { return stripPastedContent(value).replace(/\r\n/g, '\n').trim(); }
-
-/** Who opened the turn, as the hook payload names it; a prompt that names nobody was typed. */
-function originOf(payload: Record<string, unknown>): ClaudeTurnOrigin {
-  const kind = string(asRecord(payload.origin)?.kind);
-  return kind === undefined || kind === 'human' ? 'human' : kind === 'task-notification' ? 'task-notification' : kind === 'peer' ? 'peer' : 'other';
-}
-
-function isInside(root: string, target: string): boolean {
-  const rel = relative(resolve(root), resolve(target));
-  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
-}
 
 /** One hook as its route sees it: the payload, who posted it, and whether it belongs to the published turn. */
 interface HookCall {
@@ -64,6 +69,7 @@ export interface ClaudeHookRoutesDeps {
   changes: ClaudeTranscriptChanges | undefined;
   host: NativeBackendHost;
   interactions: ClaudeInteractions;
+  moduleContext?: ModuleContextInjector;
   nativeSessionId: string;
   observer: WorkspaceObserver | undefined;
   project: Project;
@@ -73,13 +79,13 @@ export interface ClaudeHookRoutesDeps {
   steerTools: Set<string>;
   steering: DeferredSteerInputs;
   stops: ClaudeStops;
-  transcript: ClaudeTranscript;
+  transcript: ClaudeTranscriptReads;
   watch: ClaudeScreenWatch;
   adoptClear(id: string): Promise<ClaudeHookRoutes | undefined>;
   disposed(): boolean;
   nativeTurn(): NativeTurnTarget & { ownerRunId?: string } | undefined;
   session(): Session;
-  state(): ClaudeSessionState;
+  state(): ClaudeHookState;
   status(): NativeStatus;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
   emit(message: NativeControlMessage): void;
@@ -87,6 +93,7 @@ export interface ClaudeHookRoutesDeps {
   markTurnOutput(promptId: string | undefined): void;
   adoptPublishedTurn(promptId: string): void;
   noteActivity(): void;
+  noteObservedModel(model: string): void;
   setSession(session: Session): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>): void;
   steerTarget(): NativeTurnTarget | undefined;
@@ -111,7 +118,11 @@ export class ClaudeHookRoutes {
     ['PermissionDenied', hook => this.onToolSettled(hook)],
   ]);
 
-  constructor(private readonly deps: ClaudeHookRoutesDeps) {}
+  private readonly moduleContext: ModuleContextInjector;
+
+  constructor(private readonly deps: ClaudeHookRoutesDeps) {
+    this.moduleContext = deps.moduleContext ?? new ModuleContextInjector();
+  }
 
   /**
    * Publish the window and occupancy the CLI stated to its status line.
@@ -123,6 +134,8 @@ export class ClaudeHookRoutes {
    */
   private noteStatusLine(payload: Record<string, unknown>): void {
     if (string(payload.session_id) !== this.deps.nativeSessionId) return;
+    const modelId = string(asRecord(payload.model)?.id);
+    if (modelId && modelId !== '<synthetic>') this.deps.noteObservedModel(modelId);
     const next = claudeNativeContext(payload);
     if (!next) return;
     if (
@@ -182,7 +195,7 @@ export class ClaudeHookRoutes {
     const hookSessionId = string(payload.session_id);
     const transcriptPath = string(payload.transcript_path);
     const root = join(configDirOf(this.deps.binding.profile), 'projects');
-    if (hookSessionId === this.deps.nativeSessionId && transcriptPath && basename(transcriptPath) === `${this.deps.nativeSessionId}.jsonl` && isInside(root, transcriptPath)) {
+    if (hookSessionId === this.deps.nativeSessionId && transcriptPath && basename(transcriptPath) === `${this.deps.nativeSessionId}.jsonl` && isWithinCanonicalSync(root, transcriptPath)) {
       // The path is derived from the CLI's working directory. After a worktree switch
       // (EnterWorktree / ExitWorktree) it names the other directory's project folder, where
       // nothing is written: the conversation stays in the file it started in. A path with no file
@@ -190,10 +203,10 @@ export class ClaudeHookRoutes {
       const reported = await stat(transcriptPath).then(info => info.isFile(), () => false);
       const file = reported ? transcriptPath : (await findClaudeTranscript(configDirOf(this.deps.binding.profile), this.deps.nativeSessionId)) ?? transcriptPath;
       if (this.deps.disposed()) return {};
-      await this.deps.transcript.setFile(file);
+      this.deps.transcript.setFile(file);
       if (this.deps.disposed()) return {};
       this.deps.setSession({ ...this.deps.session(), nativeSessionId: this.deps.nativeSessionId });
-      const fields = { model: this.deps.session().model ?? string(this.deps.binding.profile.config.defaultModel), approval: this.deps.binding.adoptApproval(payload.permission_mode) };
+      const fields = { model: this.deps.status().model ?? this.deps.session().model ?? string(this.deps.binding.profile.config.defaultModel), approval: this.deps.binding.adoptApproval(payload.permission_mode) };
       // A session start never says anything about the turn: Claude Code starts one inside a running
       // turn too (it compacts its own context and continues, or restarts on resume), and a server that
       // took over a CLI sees it as often as a launch does. It only says the CLI is up. For our own
@@ -206,6 +219,18 @@ export class ClaudeHookRoutes {
         // The composer is read now, after the gate opened, rather than at the next poll.
         while (this.deps.watch.screenDialogTask) await this.deps.watch.screenDialogTask.catch(() => undefined);
         await this.deps.watch.refreshScreenState();
+      }
+    }
+    if (payload.source === 'compact' && payload.agent_id === undefined) {
+      this.moduleContext.resetSession(this.deps.session().id);
+      const rulesText = this.deps.host.conversationRulesText?.(this.deps.session().id);
+      if (rulesText) {
+        return {
+          hookSpecificOutput: {
+            hookEventName: 'SessionStart',
+            additionalContext: rulesText,
+          },
+        };
       }
     }
     return {};
@@ -229,11 +254,12 @@ export class ClaudeHookRoutes {
     if (promptId && this.deps.nativeTurn()?.turnId === promptId && !claimant) return {};
     if (promptId) this.deps.sends.rememberPrompt(promptId);
     this.deps.dispatchSignal({
-      type: 'prompt', source: 'hook', ...(promptId ? { promptId } : {}), origin: originOf(payload),
+      type: 'prompt', ...(promptId ? { promptId } : {}),
       ...(/^\/compact(?:\s|$)/.test(text) ? { compact: true } : {}), ...(text.startsWith('/') ? { slash: true } : {}),
     }, { ...this.deps.status(), approval: this.deps.binding.adoptApproval(payload.permission_mode) });
     if (claimant) {
       this.deps.sends.promptSubmitted(claimant, promptId);
+      this.deps.host.transcript?.wake(this.deps.session().id);
       this.deps.setStatus(this.deps.status());
     }
     return {};
@@ -248,7 +274,9 @@ export class ClaudeHookRoutes {
     // Our Stop hook is one of several the CLI runs side by side; the turn is over once the slowest returns and
     // none sent the model on, which the transcript's Stop summary says. A turn the transcript has not shown (or
     // cannot) would never see that summary taken as its own, so the hook ends it.
-    if (event === 'Stop' && this.deps.transcript.state === 'ok' && activeTurnOf(this.deps.state().mainTurn)?.transcriptSeen) return {};
+    const live = activeTurnOf(this.deps.state().mainTurn);
+    const journal = this.deps.reads.journalTurn;
+    if (event === 'Stop' && live?.promptId && (journal?.promptId === live.promptId || journal?.turnId === live.promptId)) return {};
     this.deps.dispatchSignal({
       type: 'turn_end', source: 'hook', reason: event === 'Stop' ? 'stop' : 'stop_failure', ...(hookPromptId ? { promptId: hookPromptId } : {}),
       ...(event === 'StopFailure' ? { error: claudeFailureText(string(payload.last_assistant_message)) } : {}),
@@ -257,6 +285,7 @@ export class ClaudeHookRoutes {
   }
 
   private async onSessionEnd(): Promise<HookReply> {
+    this.moduleContext.resetSession(this.deps.session().id);
     const { ended } = this.deps.dispatchSignal({ type: 'turn_end', source: 'hook', reason: 'session_end' }, { ...this.deps.status(), interaction: undefined });
     // The session ends under a turn the CLI writes no end for; one it never named is ended by the exit that follows.
     if (ended?.promptId) await this.deps.stops.endJournalTurn('interrupted', ended.promptId);
@@ -265,13 +294,14 @@ export class ClaudeHookRoutes {
 
   /**
    * A tool hook of a prompt nobody announced proves a turn this process missed the start of. A prompt
-   * that already ended is remembered, so a late hook of it opens nothing. A tool hook of the running
+   * that already ended is checked against the Journal, so a late hook of it opens nothing. A tool hook of the running
    * prompt publishes it as the guidance target if nothing is published; a `PreToolUse` that does so
    * is already one guidance waits on (`onPreToolUse` reads the target after this).
    */
   private noteToolHook({ event, mainThread, promptId: hookPromptId }: HookCall): void {
-    if (mainThread && hookPromptId && !activeTurnOf(this.deps.state().mainTurn) && ['PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure'].includes(event)) {
-      this.deps.dispatchSignal({ type: 'prompt', source: 'hook', promptId: hookPromptId, origin: 'other' });
+    if (mainThread && hookPromptId && !activeTurnOf(this.deps.state().mainTurn)
+      && (event === 'PreToolUse' || event === 'PermissionRequest')) {
+      this.deps.dispatchSignal({ type: 'tool_activity', promptId: hookPromptId });
     }
     if (mainThread && hookPromptId && hookPromptId === activeTurnOf(this.deps.state().mainTurn)?.promptId
       && ['PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure'].includes(event)) {
@@ -365,6 +395,20 @@ export class ClaudeHookRoutes {
     if (toolId && toolName === 'Bash' && asRecord(payload.tool_input)?.run_in_background !== true) {
       await this.deps.observer?.begin(toolId, string(payload.cwd) ?? this.deps.project.cwd, string(asRecord(payload.tool_input)?.command), sessionId);
     }
-    return {};
+    const reply: Record<string, unknown> = {};
+    if (editing) {
+      try {
+        const hookCwd = string(payload.cwd);
+        const projectCwd = this.deps.project.cwd;
+        const workspaceRoot = projectCwd && (!hookCwd || isWithinCanonicalSync(projectCwd, hookCwd))
+          ? projectCwd
+          : (hookCwd ?? projectCwd);
+        const injected = this.moduleContext.contextForTool(sessionId, editing, workspaceRoot, string(payload.agent_id));
+        if (injected) return attachPreToolUseContext(reply, injected);
+      } catch {
+        // Module context lookup must never delay or break tool execution.
+      }
+    }
+    return reply;
   }
 }

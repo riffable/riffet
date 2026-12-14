@@ -8,7 +8,7 @@
  * closed: the frames carry them, and a new strict value would fail decoding.
  */
 import { z } from 'zod/v4';
-import { AgentMentionSchema, CapturedSessionReferenceSchema, NativeRunInputSchema, RunMetricsSchema, RunSchema, RunMetricsTokenSourceSchema, StepMetricsSchema, MetricsWindowSchema, TextRefSchema } from './run.js';
+import { AgentMentionSchema, CapturedSessionReferenceSchema, NativeRunInputSchema, RunMetricsSchema, RunSchema, RunStandingSchema, RunMetricsTokenSourceSchema, StepMetricsSchema, MetricsWindowSchema, TextRefSchema } from './run.js';
 import { SessionSchema } from './session.js';
 
 /** `main`, or a subagent's lane keyed by the tool call that started it. */
@@ -68,7 +68,17 @@ export const NativeJobSchema = z.object({
   outputPath: z.string().optional(),
 });
 
-export const NativeActivityKindSchema = z.enum(['compaction', 'background_task', 'local_command']).meta({ open: true });
+const NativeModeFallbackSchema = z.object({ requestedMode: z.string(), actualMode: z.string() });
+
+export const NativeModelFallbackSchema = z.object({
+  model: z.string(),
+  originalModel: z.string().optional(),
+  trigger: z.string().optional(),
+  scope: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+export const NativeActivityKindSchema = z.enum(['compaction', 'background_task', 'local_command', 'model_fallback']).meta({ open: true });
 export const NativeActivityStatusSchema = z.enum(['running', 'stopping', 'completed', 'failed', 'stopped', 'unknown']).meta({ open: true });
 export const NativeActivityStopSchema = z.object({ via: z.enum(['protocol', 'session']).meta({ open: true }) });
 export const NativeActivityCompactionSchema = z.object({
@@ -96,6 +106,7 @@ export const NativeActivitySchema = z.object({
   compaction: NativeActivityCompactionSchema.optional(),
   task: NativeActivityTaskSchema.optional(),
   command: z.object({ name: z.string() }).optional(),
+  modelFallback: NativeModelFallbackSchema.optional(),
 });
 
 export const NativeContextSchema = z.object({
@@ -203,8 +214,11 @@ export const NativeStatusSchema = z.object({
   connection: z.object({ state: z.enum(['connected', 'disconnected', 'reconnecting', 'conflict', 'failed']).meta({ open: true }), message: z.string().optional(), messageRef: TextRefSchema.optional() }).optional(),
   history: z.object({ state: z.enum(['loading', 'ready', 'error']).meta({ open: true }), message: z.string().optional(), messageRef: TextRefSchema.optional() }).optional(),
   model: z.string().optional(),
+  modeFallback: NativeModeFallbackSchema.optional(),
+  modelFallback: NativeModelFallbackSchema.optional(),
   permission: z.string().optional(),
   approval: z.string().optional(),
+  approvalWarning: z.record(z.string(), z.string()).optional(),
   transcript: z.enum(['ok', 'unavailable', 'unparsed']).meta({ open: true }).optional(),
   notice: z.string().optional(),
   noticeLevel: z.enum(['info', 'warning', 'error']).meta({ open: true }).optional(),
@@ -361,6 +375,7 @@ export const InboxEntrySchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   error: z.string().optional(),
+  errorRef: TextRefSchema.optional(),
   diagnostic: z.object({
     code: z.string().optional(),
     message: z.string(),
@@ -368,15 +383,34 @@ export const InboxEntrySchema = z.object({
     at: z.string(),
   }).optional(),
   actions: z.array(InboxActionSchema),
+  standing: RunStandingSchema,
 });
+
+const SessionBlockageSchema = z.object({
+  id: z.string(),
+  operation: z.enum(['send', 'stop', 'reconfigure', 'release_input']),
+  reason: z.string(),
+  // ISO timestamps, declared as the rest of the registry declares them: fixtures and released snapshots carry no string format.
+  since: z.string(),
+  deadline: z.string().optional(),
+  target: z.object({ runId: z.string().optional(), stopRequestId: z.string().optional(), configRevision: z.string().optional(), nativeTurnId: z.string().optional() }).optional(),
+  context: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+  actions: z.array(z.object({ kind: z.string(), token: z.string() })),
+}).refine(blockage => blockage.deadline !== undefined || blockage.actions.length > 0, 'An unbounded blockage must offer an action');
 
 export const SessionControlSnapshotSchema = z.object({
   requiredAction: NativeRequiredActionSchema.optional(),
   revision: z.number(),
   runtime: ControlRuntimeSchema,
   activeTurn: ActiveTurnStateSchema.nullable(),
+  stops: z.array(z.object({
+    requestId: z.string(), state: z.enum(['pending', 'stopped', 'input_retracted', 'already_ended', 'unconfirmed', 'rejected']),
+    commandId: z.string().optional(), runId: z.string().optional(), turnId: z.string().optional(), replacementRunId: z.string().optional(),
+  })).readonly().optional(),
+  terminalBinding: z.object({ terminalId: z.string(), terminalEpoch: z.number() }).optional(),
   inbox: z.array(InboxEntrySchema),
   held: QueueHeldSchema.optional(),
+  blockage: SessionBlockageSchema.nullable().optional(),
   capabilities: z.object({ canStop: z.boolean(), canSteer: z.boolean(), canSendNow: z.boolean() }),
   interaction: NativeInteractionSchema.nullable(),
   activity: StatusActivitySchema,
@@ -387,8 +421,11 @@ export const SessionControlSnapshotSchema = z.object({
   notice: z.string().optional(),
   noticeLevel: NoticeLevelSchema.optional(),
   model: z.string().optional(),
+  modeFallback: NativeModeFallbackSchema.optional(),
+  modelFallback: NativeModelFallbackSchema.optional(),
   permission: z.string().optional(),
   approval: z.string().optional(),
+  approvalWarning: z.record(z.string(), z.string()).optional(),
   profilePending: z.boolean().optional(),
   transcript: TranscriptStateSchema.optional(),
 });

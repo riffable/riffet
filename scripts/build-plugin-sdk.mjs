@@ -44,7 +44,7 @@ try {
       const file = join(dist, name);
       await writeFile(file, (await readFile(file, 'utf8')).replaceAll("'@contracts'", "'@riffet/contracts'"));
     }
-    await build({ absWorkingDir: root, entryPoints: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, join(source, file)])), outdir: dist, bundle: true, format: 'esm', platform: folder === 'plugin-web' ? 'browser' : 'node', target: folder === 'plugin-web' ? 'es2023' : 'node24', packages: 'external', alias: { '@contracts': join(root, 'packages/contracts/src/index.ts'), '@riffet/contracts': join(root, 'packages/contracts/src/index.ts') }, external: ['@riffet/contracts'], legalComments: 'linked' });
+    await build({ absWorkingDir: root, entryPoints: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, join(source, file)])), outdir: dist, bundle: true, format: 'esm', platform: folder === 'plugin-web' ? 'browser' : 'node', target: folder === 'plugin-web' ? 'es2023' : 'node22', packages: 'external', alias: { '@contracts': join(root, 'packages/contracts/src/index.ts'), '@riffet/contracts': join(root, 'packages/contracts/src/index.ts') }, external: ['@riffet/contracts'], legalComments: 'linked' });
     if (folder === 'plugin-api') {
       await chmod(join(dist, 'cli.js'), 0o755);
       const manifest = await import(pathToFileURL(join(dist, 'manifest.js')).href);

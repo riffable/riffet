@@ -81,7 +81,8 @@ struct SessionHoverCardView: View {
 
 /// Holds the AppKit view behind a row so the card can anchor to its screen rectangle.
 final class HoverAnchorBox {
-    weak var view: NSView?
+    let slot = ViewSlot()
+    @MainActor var view: NSView? { slot.view }
 }
 
 /// An invisible background view that reports the row's AppKit frame. It never takes hits, so it
@@ -91,12 +92,12 @@ struct HoverAnchor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
-        box.view = view
+        box.slot.attach(view)
         return view
     }
 
     func updateNSView(_ view: AnchorView, context: Context) {
-        box.view = view
+        box.slot.attach(view)
     }
 
     static func dismantleNSView(_ view: AnchorView, coordinator: ()) {

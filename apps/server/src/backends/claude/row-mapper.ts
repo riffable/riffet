@@ -1,11 +1,12 @@
 import { isAbsolute } from 'node:path';
-import type { FileSnapshotRecord, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
+import type { FileSnapshotRecord, NativeModelFallback, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
 import { describeCommandActions } from '../../../../../packages/timeline/src/toolTitle.js';
 import { canServeSessionImage } from '../../timeline/media.js';
 import { commandActions } from '../shared/command-actions.js';
 import { isImagePath, toolImageContent } from '../shared/tool-images.js';
 import { ClaudeActivities, commandNameOf, exitCodeOf, localCommandOutput, noticeRowKind, shellInputOf, shellOutputOf, taskNotification, type ClaudeActivityHooks } from './activity.js';
-import { clip, record, recordedImageBytes, string, INTERRUPTED_MARKER, claudeApiFailure, isClaudeSyntheticPlaceholder, readableThinking, isNarration, type ClaudeRow, isTranscriptOnly, promptIdOf, hiddenTurnPrompt, subagentWake, rowText, stripPastedContent, commandPrompt, toolResultImages, toolResultsOf } from './rows.js';
+import { sameConcreteClaudeModel } from './models.js';
+import { clip, record, recordedImageBytes, string, INTERRUPTED_MARKER, claudeApiFailure, claudeModelFallback, isClaudeSyntheticPlaceholder, readableThinking, isNarration, type ClaudeRow, isTranscriptOnly, promptIdOf, hiddenTurnPrompt, subagentWake, rowText, stripPastedContent, commandPrompt, toolResultImages, toolResultsOf } from './rows.js';
 
 /** Edits are whole-file sized: `Write` sends the file's full text. Matches the other backends' limit. */
 export const EDIT_LIMIT = 256 * 1024;
@@ -51,23 +52,28 @@ export function agentMessageOf(row: ClaudeRow): { text: string; from: 'coordinat
 }
 
 /** `runId` is the turn the call was issued in: its result keeps it, whatever turn the result row lands in. */
-export interface ToolCall { name: string; input: Record<string, unknown>; runId?: string; nativeTurnId?: string; }
+export interface ToolCall { name: string; input: Record<string, unknown>; matchInput?: Record<string, unknown> | null; matchTurn?: string; runId?: string; nativeTurnId?: string; }
 
 export interface ClaudeTask { id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; }
 
 /** `turnPromptId` is the CLI prompt id of the row that opened `turnId`, kept even when its rows carry no `nativeTurnId`. */
-export interface MapperState { nativeTurnId?: string; turnId?: string; turnPromptId?: string; turnAt: string; calls: Map<string, ToolCall>; tasks: Map<string, ClaudeTask>; activities?: ClaudeActivities; }
+export interface MapperState {
+  nativeTurnId?: string; turnId?: string; turnPromptId?: string; turnAt: string; calls: Map<string, ToolCall>; tasks: Map<string, ClaudeTask>; activities?: ClaudeActivities; modelFallback?: NativeModelFallback;
+  /**
+   * A subagent's lane: its compactions, mapped as the conversation's are (boundary and summary as one row). Its
+   * other activities are not tracked there: its background work is reported and settled in the conversation's lane.
+   */
+  compactions?: ClaudeActivities;
+}
 
 export interface ClaudeTranscriptHooks {
   /** Complete static export; live/browser reads retain their existing payload bounds. */
   unbounded?: boolean;
-  /** Reading-only shares do not need separate child transcripts. */
-  skipSubagents?: boolean;
   /** Only genuine native hook attachments are eligible for delivery receipts. */
   additionalContext?: (text: string, sourceNativeId: string, createdAt: string) => NativeWorkbenchEvent[];
   commandForUserMessage?: (message: { uuid: string; promptId?: string; text: string }) => string | undefined;
   /** The user's own text for a prompt the workbench rewrote before typing it, given as read back. */
-  promptText?: (prompt: string) => string | undefined;
+  promptText?: (prompt: string, uuid?: string) => string | undefined;
   onToolUse?: (toolUseId: string, toolName: string, input: Record<string, unknown>) => void;
   onToolResult?: (toolUseId: string, failed: boolean) => void;
   /** What a command changed in the working tree, seen around it (`workspace-observer.ts`); appended to its result. */
@@ -80,11 +86,6 @@ export interface ClaudeTranscriptHooks {
   onMessageModel?: (nativeId: string, model: string) => void;
   /** Stores a full text (a compaction summary, a task's output) for the conversation to fetch later; returns its reference. */
   putBlob?: ClaudeActivityHooks['putBlob'];
-  /**
-   * Where to find the transcripts of `session.previousNativeSessionIds`. When set, their rows lead the
-   * conversation, so a launch that had to start under a new id still shows what came before it.
-   */
-  precedingConfigDir?: string;
 }
 
 function structuredPatchDiffs(path: string, patch: unknown, resultType: unknown, unbounded: boolean): Array<Record<string, unknown>> | undefined {
@@ -355,9 +356,20 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
     if (queued && row.operation === 'remove') state.activities.dequeuedWithoutRow(queued);
     return [];
   }
-  if (type === 'system' && state.activities && !allowSidechain && row.agentId === undefined) {
-    if (row.subtype === 'compact_boundary') return state.activities.compactionBoundary(uuid, record(row.compactMetadata), createdAt, state.turnId);
-    if (row.subtype === 'agents_killed') return state.activities.agentsKilled(createdAt, state.turnId);
+  if (type === 'system' && allowSidechain && row.subtype === 'compact_boundary' && state.compactions) {
+    return state.compactions.compactionBoundary(uuid, record(row.compactMetadata), createdAt, state.turnId);
+  }
+  if (type === 'system' && !allowSidechain && row.agentId === undefined) {
+    const fallback = claudeModelFallback(row);
+    if (fallback) {
+      state.modelFallback = fallback;
+      if (state.activities) return state.activities.modelFallback(uuid, fallback, createdAt, state.turnId);
+      return [];
+    }
+    if (state.activities) {
+      if (row.subtype === 'compact_boundary') return state.activities.compactionBoundary(uuid, record(row.compactMetadata), createdAt, state.turnId);
+      if (row.subtype === 'agents_killed') return state.activities.agentsKilled(createdAt, state.turnId);
+    }
   }
   if (!message) return [];
   const content = message.content;
@@ -444,7 +456,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
     const raw = stripPastedContent(rowText(content)).trim();
     const typed = commandPrompt(raw);
     // `/clear` is shared with the terminal. Only an attributed Run supplies its Riffet text.
-    const text = typed === '/clear' ? typed : hooks.promptText?.(typed) ?? typed;
+    const text = typed === '/clear' ? typed : hooks.promptText?.(typed, uuid) ?? typed;
     if (text && !toolResults.length) {
       // A task's report is stored as a user-role row the CLI injected. Unless it is transcript-only,
       // it opens the turn the reply belongs to, but it is not a human prompt: rendering its XML as one buries
@@ -475,10 +487,11 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
       if (!notice && row.isMeta === true) return events;
       const activities = state.activities;
       const promptId = promptIdOf(row);
+      // The summary a compaction left behind, and what a local command printed, are system activities: they
+      // are neither something the reader said nor a turn, and must not move the turn the next reply belongs to.
+      const compactions = activities ?? state.compactions;
+      if (compactions && !notice && row.isCompactSummary === true) return [...events, ...compactions.compactionSummary(uuid, raw, createdAt, state.turnId)];
       if (activities && !notice) {
-        // The summary a compaction left behind, and what a local command printed, are system activities: they
-        // are neither something the reader said nor a turn, and must not move the turn the next reply belongs to.
-        if (row.isCompactSummary === true) return [...events, ...activities.compactionSummary(uuid, raw, createdAt, state.turnId)];
         const output = localCommandOutput(raw);
         if (output) return [...events, ...activities.localOutput(output, uuid, promptId, createdAt, state.turnId)];
         // A `!` command is typed the way `/cost` is: the reader's message, and one command row for it and what it
@@ -558,7 +571,16 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
   // unanswered or interrupted user turn in its history; it is neither model output nor a turn.
   if (isClaudeSyntheticPlaceholder(row)) return [];
   const model = string(message.model);
-  if (model && model !== '<synthetic>') hooks.onModel?.(model);
+  if (model && model !== '<synthetic>') {
+    hooks.onModel?.(model);
+    if (!allowSidechain && row.agentId === undefined && state.modelFallback && !sameConcreteClaudeModel(state.modelFallback.model, model)) {
+      state.modelFallback = undefined;
+    }
+  }
+  const activeFallback = !allowSidechain && row.agentId === undefined ? state.modelFallback : undefined;
+  const fallbackData = activeFallback && model && model !== '<synthetic>'
+    ? { model, ...(activeFallback.originalModel ? { modelFallbackFrom: activeFallback.originalModel } : {}) }
+    : undefined;
   if (!state.turnId) {
     state.turnId = `claude-turn:${uuid}`;
     state.turnAt = createdAt;
@@ -572,7 +594,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
   for (const part of parts) {
     if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
       if (model && model !== '<synthetic>') hooks.onMessageModel?.(base(ordinal).nativeId, model);
-      events.push({ ...base(ordinal++), type: 'agent_message_chunk', data: { sessionUpdate: 'agent_message_chunk', ...(phase ? { phase } : {}), content: { type: 'text', text: hooks.unbounded ? part.text : clip(part.text) } } });
+      events.push({ ...base(ordinal++), type: 'agent_message_chunk', data: { sessionUpdate: 'agent_message_chunk', ...(phase ? { phase } : {}), ...fallbackData, content: { type: 'text', text: hooks.unbounded ? part.text : clip(part.text) } } });
       continue;
     }
     if ((part.type === 'thinking' || part.type === 'reasoning') && typeof (part.thinking ?? part.text) === 'string') {
@@ -588,7 +610,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
       const report = part.name === 'SubagentHandback' ? string(input.message) : undefined;
       if (report?.trim()) {
         if (model && model !== '<synthetic>') hooks.onMessageModel?.(base(ordinal).nativeId, model);
-        events.push({ ...base(ordinal++), type: 'agent_message_chunk', data: { sessionUpdate: 'agent_message_chunk', phase: 'final_answer', content: { type: 'text', text: hooks.unbounded ? report : clip(report) } } });
+        events.push({ ...base(ordinal++), type: 'agent_message_chunk', data: { sessionUpdate: 'agent_message_chunk', phase: 'final_answer', ...fallbackData, content: { type: 'text', text: hooks.unbounded ? report : clip(report) } } });
         continue;
       }
       events.push({ ...base(ordinal++), type: 'tool_call', data: { sessionUpdate: 'tool_call', toolCallId: part.id, toolName: part.name, status: 'in_progress', ...describeTool(part.name, input, hooks.unbounded) } });

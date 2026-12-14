@@ -88,7 +88,7 @@ class TimelineRowsTest {
         val refresh = TranscriptRefresh()
         val native = NativeRunDetails(
             input = NativeRunInput("Build", emptyList(), emptyList()), config = NativeRunConfig(mode = "default"),
-            fingerprint = "build", delivery = NativeDeliveryState.FAILED, attempt = 1, configRevision = 0,
+            fingerprint = "build", standing = riffet.ui.state.standingOfStatus(riffet.contracts.RunStatus.SEND_FAILED), delivery = NativeDeliveryState.FAILED, attempt = 1, configRevision = 0,
         )
         val run = Run(
             id = "turn-1", sessionId = "session-1", commandId = "build", prompt = "Build",
@@ -330,5 +330,45 @@ class TimelineRowsTest {
         )
         assertEquals(listOf("user:1:NONE", "process(asst:2)", "tool:3:NONE", "asst:4:SHOWN"), describe(withAnswer))
         assertEquals(true, (withAnswer[1] as TimelineRow.Process).canAutoFold)
+    }
+
+    @Test
+    fun `split turn keeps stable process key across older history prepends and multi-segment separators`() {
+        // Initially only the tail of turn-1 is inside the resident window (tools 4..5 + answer 6).
+        val tailOnly = buildTimelineRows(
+            listOf(tool(4, "read", "Read"), tool(5, "edit", "Edit"), assistant(6, "Done")),
+            sessionRunning = false,
+        )
+        val tailProcess = tailOnly.filterIsInstance<TimelineRow.Process>().single()
+        assertEquals("turn-process:$turn", tailProcess.key)
+
+        // Prepending older tools 2..3 into the same split turn must keep the exact same Process key.
+        val prepended = buildTimelineRows(
+            listOf(tool(2, "search", "Grep"), tool(3, "read", "Read"), tool(4, "read", "Read"), tool(5, "edit", "Edit"), assistant(6, "Done")),
+            sessionRunning = false,
+        )
+        assertEquals(tailProcess.key, prepended.filterIsInstance<TimelineRow.Process>().single().key)
+
+        // Prepending the opening prompt 1 must still keep the exact same Process key.
+        val fullTurn = buildTimelineRows(
+            listOf(user(1, "Fix it"), tool(2, "search", "Grep"), tool(3, "read", "Read"), tool(4, "read", "Read"), tool(5, "edit", "Edit"), assistant(6, "Done")),
+            sessionRunning = false,
+        )
+        assertEquals(tailProcess.key, fullTurn.filterIsInstance<TimelineRow.Process>().single().key)
+
+        // A turn split by a standalone interaction tool keeps distinct, stable keys for both segments.
+        val afterQuestionOnly = buildTimelineRows(
+            listOf(tool(3, "question", "AskQuestion"), tool(4, "edit", "Edit"), assistant(5, "Applied")),
+            sessionRunning = false,
+        )
+        val secondSegmentKey = afterQuestionOnly.filterIsInstance<TimelineRow.Process>().single().key
+        assertEquals("turn-process:$turn:after:tool:3", secondSegmentKey)
+
+        val bothSegments = buildTimelineRows(
+            listOf(user(1, "Fix it"), tool(2, "read", "Read"), tool(3, "question", "AskQuestion"), tool(4, "edit", "Edit"), assistant(5, "Applied")),
+            sessionRunning = false,
+        )
+        val processes = bothSegments.filterIsInstance<TimelineRow.Process>()
+        assertEquals(listOf("turn-process:$turn", secondSegmentKey), processes.map { it.key })
     }
 }

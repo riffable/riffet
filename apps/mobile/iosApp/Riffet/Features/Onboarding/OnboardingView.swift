@@ -183,7 +183,7 @@ struct OnboardingView: View {
     /// What the permission is for, drawn as the banner it will be.
     private var sampleNotification: some View {
         HStack(spacing: 12) {
-            AppIconTile(accent: palette.accent, size: 40)
+            AppIconTile(variant: .current, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "kiln · 运行命令", bundle: .riffet)).riffetFont(.headline).foregroundStyle(palette.fg).lineLimit(1)
                 Text(String(localized: "pnpm install 等待确认", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg2).lineLimit(1)

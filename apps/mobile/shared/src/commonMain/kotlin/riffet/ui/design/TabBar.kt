@@ -1,14 +1,14 @@
 package riffet.ui.design
 
+import androidx.compose.ui.graphics.CompositingStrategy
 import riffet.ui.theme.LocalRiffetMotion
-import androidx.compose.animation.animateColorAsState
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,17 +25,16 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.core.animateFloatAsState
@@ -45,10 +44,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -58,7 +55,8 @@ import riffet.ui.theme.LocalAppearanceResources
 import riffet.ui.theme.LocalRiffetColors
 
 /** One destination of a [RiffetTabBar]. */
-internal class TabBarItem(val icon: ImageVector, val selectedIcon: ImageVector, val label: String, val badge: Int = 0)
+@Immutable
+internal data class TabBarItem(val icon: ImageVector, val selectedIcon: ImageVector, val label: String, val badge: Int = 0)
 
 /** The bar's visible height, and its gap to the page's bottom edge. */
 internal val DesignMetrics.tabBarPanelHeight: Dp get() = maxOf(56.dp, controlHeight)
@@ -83,8 +81,10 @@ internal val DesignMetrics.composerBottomGap: Dp get() = maxOf(12.dp, tabBarBott
 internal val DesignMetrics.tabDockBottomPadding: Dp
     get() = (tabBarGap + (tabBarPanelHeight - tabDockSize) / 2 - composerBottomGap).coerceAtLeast(0.dp)
 
-/** The whole bar's width, measured by the bar and read by its row in the same pass. */
-private class BarGeometry { var full = 0 }
+/** Active row width (interpolated between full and merged), written by outer Measure and read in the same pass. */
+private class BarGeometry {
+    var activeFull = 0
+}
 
 /**
  * Destination hit regions fill the bar; selected faces stay at icon scale.
@@ -105,6 +105,13 @@ internal fun RiffetTabBar(
     onUnfold: () -> Unit = {},
     /** Where the selection stands, in items, while the pages behind the bar move; null springs to [selected]. */
     position: (() -> Float)? = null,
+    /**
+     * How far the bar has become the lower half of the page's composer card (the 团队 tab's dock, mobile.md §1.1):
+     * 0 its own island, 1 bare icons over the card, as wide as the card. Read while laying out and drawing only.
+     */
+    merge: () -> Float = { 0f },
+    /** The underlying tab page's surface tone for the bottom scrim fade (e.g. groupedPage on Settings). */
+    scrimColor: androidx.compose.ui.graphics.Color = surfaces.page,
 ) {
     val style = LocalInterfaceStyle.current
     val recipe = style.components.navigation
@@ -120,96 +127,131 @@ internal fun RiffetTabBar(
     // The island's geometry is the same under every material; SOLID only swaps blur for a plain fill.
     val panelShape = RoundedCornerShape(50)
     val geometry = remember { BarGeometry() }
-    val spring = animateFloatAsState(selected.toFloat(), motion.spatial(), label = "tabPill")
-    val pill: () -> Float = position ?: { spring.value }
+    val pill: () -> Float = if (position != null) position else {
+        val spring = animateFloatAsState(selected.toFloat(), motion.spatialFraction(), label = "tabPill")
+        remember(spring) { { spring.value } }
+    }
     // Keep the selection pill translucent over live backdrop materials so blur and refraction show through.
     val faceBase = when {
         !backdropEnabled -> s.selected
         else -> s.selected.copy(alpha = 0.72f)
     }
     // Folded, the disc itself says where you are; the face would only repeat its outline.
-    val face = animateColorAsState(if (folded) faceBase.copy(alpha = 0f) else faceBase, motion.effects(), label = "tabFace")
+    val face = animatePremultipliedColorAsState(if (folded) faceBase.copy(alpha = 0f) else faceBase, motion.effects(), label = "tabFace")
     // What the folded disc hides: the other destinations' counts.
     val elsewhere = items.sumOf { it.badge } - (items.getOrNull(selected)?.badge ?: 0)
-    val shadowAlpha = (motion.floatingShadowOpacity * if (s.dark) 3.2f else 1.7f).coerceIn(0f, 0.36f)
     Layout(
         content = {
             Box(Modifier
-                // One tighter, less-inset drop shadow keeps the light capsule distinct without a second blur pass while folding.
-                .dropShadow(panelShape, Shadow(
-                    radius = (metrics.floatingShadowRadius * 0.78f).coerceAtLeast(10.dp),
-                    color = s.shadow,
-                    spread = metrics.floatingShadowSpread / 3,
-                    offset = DpOffset(0.dp, (metrics.floatingShadowOffset * 0.67f).coerceAtLeast(2.dp)),
-                    alpha = shadowAlpha,
-                ))
+                // The island's own surface, given up to the card it merges into. The alpha goes on each draw rather than
+                // on an offscreen buffer: a buffer is only as big as the island, and while the merge is partial it cut the
+                // island's shadow into a rectangle.
+                .graphicsLayer {
+                    alpha = 1f - merge()
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+                .floatingShadow(panelShape, outlined = false)
                 .clip(panelShape)
-                .riffetMaterial(MaterialRole.NAVIGATION, panelShape, if (recipe.cardSurface) s.card else s.navigation)
-                // One face for the whole bar: it travels to the chosen destination on the spatial spring.
+                // Without a backdrop material the island is solid: a translucent fill would only grey what is under it.
+                .riffetMaterial(MaterialRole.NAVIGATION, panelShape, when {
+                    recipe.cardSurface -> s.card
+                    !backdropEnabled -> s.floating
+                    else -> s.navigation
+                }))
+            Box(Modifier
+                .clip(panelShape)
+                // One face for the whole bar: it travels to the chosen destination purely in Draw phase.
                 .drawBehind {
-                    val full = geometry.full.toFloat()
-                    if (full <= 0f || items.isEmpty()) return@drawBehind
-                    val slot = full / items.size
-                    val inset = 4.dp.toPx()
-                    val leading = slot * pill() + slot / 2f
-                    val centre = if (layoutDirection == LayoutDirection.Rtl) full - leading else leading
-                    val shift = (centre - size.width / 2f) * fold()
-                    val start = slot * pill()
-                    val x = (if (layoutDirection == LayoutDirection.Rtl) full - start - slot else start) - shift
-                    drawRoundRect(face.value, topLeft = Offset(x + inset, inset), size = Size(slot - inset * 2, size.height - inset * 2),
-                        cornerRadius = CornerRadius(size.height / 2f))
+                    val activeFull = geometry.activeFull.toFloat()
+                    if (activeFull <= 0f || items.isEmpty()) return@drawBehind
+                    val t = fold().coerceIn(0f, 1f)
+                    val slot = activeFull / items.size
+                    val faceInset = TabBarFaceInset.dp.toPx()
+                    val p = pill()
+                    val shift = if (t > 0f) {
+                        val leading = slot * p + slot / 2f
+                        val centre = if (layoutDirection == LayoutDirection.Rtl) activeFull - leading else leading
+                        (centre - size.width / 2f) * t
+                    } else 0f
+                    val start = slot * p
+                    val x = (if (layoutDirection == LayoutDirection.Rtl) activeFull - start - slot else start) - shift
+                    drawRoundRect(
+                        color = face.value,
+                        topLeft = Offset(x + faceInset, faceInset),
+                        size = Size((slot - faceInset * 2).coerceAtLeast(0f), (size.height - faceInset * 2).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(size.height / 2f),
+                    )
                 }) {
-                // The row keeps the whole bar's width while the panel narrows around it, and slides
-                // so the current destination ends up in the disc's centre.
-                Row(Modifier.selectableGroup().layout { measurable, constraints ->
-                    val full = geometry.full
-                    val placeable = measurable.measure(Constraints.fixed(full, constraints.maxHeight))
-                    val slot = full / items.size.coerceAtLeast(1)
-                    val leading = slot * pill() + slot / 2f
-                    val centre = if (layoutDirection == LayoutDirection.Rtl) full - leading else leading
-                    val shift = ((centre - constraints.maxWidth / 2f) * fold()).roundToInt()
-                    layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(-shift, 0) }
-                }) {
-                    RiffetMaterialContent {
-                        items.forEachIndexed { index, item ->
-                            val on = selected == index
-                            val source = remember { MutableInteractionSource() }
-                            val focused by source.collectIsFocusedAsState()
-                            val faceShape = RoundedCornerShape(50)
-                            // The chosen icon settles to full size on the same spring the face arrives on.
-                            val settle = animateFloatAsState(if (on) 1.04f else 0.96f, motion.spatial(), label = "tabSettle")
-                            val tint = animateColorAsState(
-                                when {
-                                    on && folded -> s.selectedContent
-                                    on && recipe.accentSelection -> s.primaryAction
-                                    on -> s.selectedContent
-                                    else -> colors.fg3
-                                },
-                                motion.effects(), label = "tabInk",
-                            )
-                            Box(Modifier.weight(1f).fillMaxHeight()
-                                // The destination the selection stands on stays; the rest fade as the bar folds.
-                                .graphicsLayer { alpha = 1f - fold() * (abs(pill() - index)).coerceIn(0f, 1f) }
-                                // Folded, the current destination's slot is the whole disc. A disabled slot still takes
-                                // its touches, so the others cannot be reached through the disc's edge.
-                                .selectable(on, enabled = on || !folded, role = Role.Tab, interactionSource = source, indication = null,
-                                    onClick = { if (folded) onUnfold() else if (on) onReselect() else onSelect(index) }), contentAlignment = Alignment.Center) {
-                                // Equal slot insets keep each end face concentric with the outer capsule.
-                                Box(Modifier.fillMaxSize().padding(4.dp)
-                                    .clip(faceShape)
-                                    .then(if (focused) Modifier.border(metrics.focusWidth, s.focus, faceShape) else Modifier)
-                                    .indication(source, androidx.compose.foundation.LocalIndication.current), contentAlignment = Alignment.Center) {
-                                    BadgedBox(badge = { if (item.badge > 0) Badge { Text(if (item.badge > 99) "99+" else item.badge.toString()) } }) {
-                                        Icon(
-                                            imageVector = if (on) item.selectedIcon else item.icon,
-                                            tint = { tint.value },
-                                            contentDescription = item.label,
-                                            modifier = Modifier.size(metrics.iconSize).graphicsLayer { scaleX = settle.value; scaleY = settle.value },
-                                            strokeWidth = if (on) 1.9.dp else 1.5.dp,
-                                        )
+                // Items are measured at the active slot width so hit targets, ripples and focus outlines
+                // align pixel-for-pixel with the pill; pill() is read only in Placement when folding.
+                Layout(
+                    content = {
+                        RiffetMaterialContent {
+                            items.forEachIndexed { index, item ->
+                                val on = selected == index
+                                val source = remember { MutableInteractionSource() }
+                                val focused by source.collectIsFocusedAsState()
+                                val faceShape = RoundedCornerShape(50)
+                                // The chosen icon settles to full size on the same spring the face arrives on.
+                                val settle = animateFloatAsState(if (on) 1.04f else 0.96f, motion.spatial(), label = "tabSettle")
+                                val tint = animatePremultipliedColorAsState(
+                                    when {
+                                        on && folded -> s.selectedContent
+                                        on && recipe.accentSelection -> s.primaryAction
+                                        on -> s.selectedContent
+                                        else -> colors.fg3
+                                    },
+                                    motion.effects(), label = "tabInk",
+                                )
+                                Box(Modifier.fillMaxSize()
+                                    // The destination the selection stands on stays; the rest fade as the bar folds.
+                                    .graphicsLayer {
+                                        val t = fold()
+                                        alpha = if (t > 0f) 1f - t * (abs(pill() - index)).coerceIn(0f, 1f) else 1f
+                                    }
+                                    // Folded, the current destination's slot is the whole disc. A disabled slot still takes
+                                    // its touches, so the others cannot be reached through the disc's edge.
+                                    .selectable(on, enabled = on || !folded, role = Role.Tab, interactionSource = source, indication = null,
+                                        onClick = { if (folded) onUnfold() else if (on) onReselect() else onSelect(index) }), contentAlignment = Alignment.Center) {
+                                    // Equal slot insets keep each end face concentric with the outer capsule.
+                                    Box(Modifier.fillMaxSize().padding(TabBarFaceInset.dp)
+                                        .clip(faceShape)
+                                        .then(if (focused) Modifier.border(metrics.focusWidth, s.focus, faceShape) else Modifier)
+                                        .indication(source, androidx.compose.foundation.LocalIndication.current), contentAlignment = Alignment.Center) {
+                                        BadgedBox(badge = { if (item.badge > 0) Badge { Text(if (item.badge > 99) "99+" else item.badge.toString()) } }) {
+                                            Icon(
+                                                imageVector = if (on) item.selectedIcon else item.icon,
+                                                tint = { tint.value },
+                                                contentDescription = item.label,
+                                                modifier = Modifier.size(metrics.iconSize).graphicsLayer { scaleX = settle.value; scaleY = settle.value },
+                                                strokeWidth = if (on) 1.9.dp else 1.5.dp,
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize().selectableGroup(),
+                ) { itemMeasurables, itemConstraints ->
+                    val count = itemMeasurables.size.coerceAtLeast(1)
+                    val activeFull = geometry.activeFull.takeIf { it > 0 } ?: itemConstraints.maxWidth
+                    val itemWidth = (activeFull.toFloat() / count).roundToInt().coerceAtLeast(0)
+                    val itemHeight = itemConstraints.maxHeight
+                    val placeables = itemMeasurables.map { it.measure(Constraints.fixed(itemWidth, itemHeight)) }
+                    layout(itemConstraints.maxWidth, itemHeight) {
+                        val slot = activeFull.toFloat() / count
+                        val t = fold().coerceIn(0f, 1f)
+                        val shift = if (t > 0f) {
+                            val leading = slot * pill() + slot / 2f
+                            val centre = if (layoutDirection == LayoutDirection.Rtl) activeFull - leading else leading
+                            (centre - itemConstraints.maxWidth / 2f) * t
+                        } else 0f
+                        placeables.forEachIndexed { index, placeable ->
+                            val itemLeading = slot * index + slot / 2f
+                            val itemCenter = if (layoutDirection == LayoutDirection.Rtl) activeFull - itemLeading else itemLeading
+                            val itemX = (itemCenter - shift - placeable.width / 2f).roundToInt()
+                            placeable.place(itemX, 0)
                         }
                     }
                 }
@@ -225,40 +267,63 @@ internal fun RiffetTabBar(
                 val top = -18.dp.toPx()
                 val bottom = size.height + gesture
                 val scrimBrush = Brush.verticalGradient(
-                    0f to s.page.copy(alpha = 0f),
-                    0.42f to s.page.copy(alpha = 0.68f),
-                    0.78f to s.page.copy(alpha = 0.92f),
-                    1f to s.page.copy(alpha = 0.96f),
+                    0f to scrimColor.copy(alpha = 0f),
+                    0.35f to scrimColor.copy(alpha = 0.72f),
+                    0.68f to scrimColor.copy(alpha = 0.96f),
+                    0.82f to scrimColor,
+                    1f to scrimColor,
                     startY = top,
                     endY = bottom,
                 )
                 val rectTopLeft = Offset(0f, top)
                 val rectSize = Size(size.width, bottom - top)
+                // The composer's card ends with the panel (`TabComposerDock`); the fade starts there from nothing, so its
+                // top edge shows no step beside the card across the screen's width.
+                val below = size.height - metrics.tabBarGap.toPx()
+                val belowBrush = Brush.verticalGradient(
+                    0f to scrimColor.copy(alpha = 0f),
+                    0.6f to scrimColor,
+                    1f to scrimColor,
+                    startY = below,
+                    endY = bottom,
+                )
+                val belowTopLeft = Offset(0f, below)
+                val belowSize = Size(size.width, bottom - below)
                 onDrawBehind {
-                    if (hasWallpaper || refractive) return@onDrawBehind
+                    // Only a blurred bar fades the page into itself; a solid one sits on crisp content.
+                    if (hasWallpaper || refractive || !backdropEnabled) return@onDrawBehind
                     val scrimAlpha = (1f - fold()).coerceIn(0f, 1f)
                     if (scrimAlpha <= 0.01f) return@onDrawBehind
-                    drawRect(brush = scrimBrush, topLeft = rectTopLeft, size = rectSize, alpha = scrimAlpha)
+                    // Merged into the composer's card, the page fades only below it, under the gesture area.
+                    val m = merge().coerceIn(0f, 1f)
+                    if (m < 1f) drawRect(brush = scrimBrush, topLeft = rectTopLeft, size = rectSize, alpha = scrimAlpha * (1f - m))
+                    if (m > 0f) drawRect(brush = belowBrush, topLeft = belowTopLeft, size = belowSize, alpha = scrimAlpha * m)
                 }
             }
             .padding(bottom = metrics.tabBarGap),
     ) { measurables, constraints ->
-        val t = fold()
+        val t = fold().coerceIn(0f, 1f)
         val side = maxOf(24.dp, metrics.tabBarInset).roundToPx()
         val full = minOf(400.dp.roundToPx(), ((constraints.maxWidth - 2 * side) * 0.94f).roundToInt()).coerceAtLeast(0)
-        geometry.full = full
         val height = metrics.tabBarPanelHeight.roundToPx()
         val disc = metrics.tabDockSize.roundToPx()
         val width = lerp(full, disc, t)
         val panelHeight = lerp(height, disc, t)
-        val panel = measurables[0].measure(Constraints.fixed(width, panelHeight))
-        val badge = measurables[1].measure(Constraints())
+        // Merged, the row spreads over the card's width, the page inset on each side.
+        val inset = metrics.pageInset.roundToPx()
+        val m = merge().coerceIn(0f, 1f)
+        val merged = (constraints.maxWidth - 2 * inset).coerceAtLeast(0)
+        val span = lerp(width, merged, m)
+        geometry.activeFull = lerp(full, merged, m)
+        val surface = measurables[0].measure(Constraints.fixed(width, panelHeight))
+        val panel = measurables[1].measure(Constraints.fixed(span, panelHeight))
+        val badge = measurables[2].measure(Constraints())
         layout(constraints.maxWidth, height) {
-            val inset = metrics.pageInset.roundToPx()
             val docked = if (layoutDirection == LayoutDirection.Rtl) constraints.maxWidth - inset - disc else inset
             val x = lerp((constraints.maxWidth - full) / 2, docked, t)
             val y = (height - panelHeight) / 2
-            panel.place(x, y)
+            surface.place(x, y)
+            panel.place(lerp(x, inset, m), y)
             badge.place(x + width - badge.width * 3 / 4, y - badge.height / 4)
         }
     }

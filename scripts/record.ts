@@ -1,8 +1,14 @@
 /**
  * Records a scenario against a real agent CLI for the replay tests (docs/guide/aif.md §5.4).
  *
+ *   pnpm record antigravity auto-mode-fallback < agy.log
+ *   pnpm record antigravity file-edit <conversation.db> <step-index> <cli-version>
  *   pnpm record <codex|traex> <scenario|all> [--out <dir> | --check]
  *   pnpm record claude <scenario|all> [--profile <name>] [--model <id>] [--out <dir> | --check]   (scripts/record-claude.ts)
+ *   pnpm record cursor frames <scenario> --from <capture.json> [--out <dir>]
+ *   pnpm record grok screen --from <cli-compat-report.json>
+ *   pnpm record claude frames [--out <dir>] [--scenes <group,...>]   (scripts/probe-claude-e2e.ts --mock)
+ *   pnpm record claude screen <cli-version> <scenario> < redacted-screen.txt
  *
  * `traex` is TRAE CLI, a fork of Codex that runs through the same driver (`traexFlavor`); it records the
  * scenarios listed for it in `RECORDED_CLIS`, into fixtures/traex/. It has no observation, so no hooks.
@@ -40,6 +46,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { open, rename, rm } from 'node:fs/promises';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { CodexAppServer } from '../apps/server/src/backends/shared/codex-app-server.js';
 import { resolveCliExecutable } from '../apps/server/src/backends/shared/cli-resolve.js';
 import { transcriptLines } from '../apps/server/src/backends/shared/transcript-file.js';
@@ -50,7 +57,74 @@ import type { JournalRow } from '../apps/server/src/journal/journal.js';
 
 const root = join(import.meta.dirname, '..');
 const [backend, scenarioName, ...rest] = process.argv.slice(2);
+if (backend === 'antigravity' && scenarioName === 'auto-mode-fallback') {
+  // A launch log can include paths and credentials. Retain only these two native diagnostics.
+  let requested: string | undefined;
+  for await (const line of createInterface({ input: process.stdin })) {
+    const event = /^I\d{4} [\d:.]+ +\d+ (manager\.go:\d+\] (SetCycleMode called: auto|auto mode is unavailable, falling back to default))$/.exec(line);
+    if (!event) continue;
+    const sanitized = `I0101 00:00:00.000000 1 ${event[1]}`;
+    if (event[2] === 'SetCycleMode called: auto') requested = sanitized;
+    else if (requested) {
+      writeFileSync(join(root, 'plugins/riffet/antigravity/fixtures/auto-mode-fallback.txt'), `${requested}\n${sanitized}\n`);
+      process.exit(0);
+    }
+  }
+  throw new Error('The log contains no confirmed Auto mode fallback');
+}
+if (backend === 'antigravity' && scenarioName === 'file-edit') {
+  const { recordFileEdit } = await import('./record-antigravity.js');
+  recordFileEdit(rest, join(root, 'plugins/riffet/antigravity/fixtures/file-edit.json'));
+  process.exit(0);
+}
+if (backend === 'cursor' && scenarioName === 'frames') {
+  const { recordCursorFrames } = await import('./record-cursor-frames.js');
+  await recordCursorFrames(rest, join(root, 'plugins/riffet/cursor/fixtures/frames'));
+  process.exit(0);
+}
+if (backend === 'grok' && scenarioName === 'screen') {
+  const from = rest.indexOf('--from');
+  if (from < 0 || !rest[from + 1]) throw new Error('usage: pnpm record grok screen --from <cli-compat-report.json>');
+  const report = JSON.parse(readFileSync(rest[from + 1]!, 'utf8'));
+  if (report.backendId !== 'riffet.grok' || report.mode !== 'mock-llm') throw new Error('Only an isolated Grok TCK report can supply this recording');
+  const version = /^\d+\.\d+\.\d+$/.test(report.cliVersion ?? '') ? report.cliVersion : undefined;
+  const raw = report.results?.flatMap((result: { checks: Array<{ detail?: { grokScreen?: string } }> }) => result.checks)
+    .find((check: { detail?: { grokScreen?: string } }) => check.detail?.grokScreen?.includes('LONG_PASTE_END'))?.detail?.grokScreen;
+  if (!version || typeof raw !== 'string') throw new Error('The report has no versioned Grok paste screen');
+  // Retain only the framed synthetic TCK input and footer; the workspace and transcript stay out.
+  const rows = raw.split('\n');
+  const start = rows.findIndex((line: string) => line.includes('╭'));
+  const end = rows.findIndex((line: string) => line.includes('Enter:send'));
+  if (start < 0 || end <= start) throw new Error('The screen has no framed composer and send footer');
+  const dir = join(root, 'plugins/riffet/grok/fixtures/screens', version);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'pasted-composer.txt'), rows.slice(start, end + 1).join('\n') + '\n');
+  process.exit(0);
+}
 if (backend === 'claude') {
+  // Import a plain, already scrubbed pane from a real CLI when the model stub cannot reproduce it.
+  if (scenarioName === 'screen') {
+    const [version, name] = rest;
+    if (rest.length !== 2 || !version || !/^\d+\.\d+\.\d+$/.test(version) || !name || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+      throw new Error('usage: pnpm record claude screen <cli-version> <scenario> < redacted-screen.txt');
+    }
+    const { assertRedacted } = await import('./terminal-fixture-guards.js');
+    const screen = readFileSync(0, 'utf8');
+    if (!screen.trim()) throw new Error('Empty Claude screen');
+    assertRedacted(screen);
+    const dir = join(root, 'apps/server/src/backends/claude/fixtures/screens', version);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${name}.txt`), screen);
+    process.exit(0);
+  }
+  if (scenarioName === 'frames') {
+    const out = rest.indexOf('--out');
+    const capture = out < 0 ? join(root, 'apps/server/src/backends/claude/fixtures/frames') : rest[out + 1];
+    if (!capture || capture.startsWith('--')) throw new Error('--out requires a directory');
+    const options = out < 0 ? rest : [...rest.slice(0, out), ...rest.slice(out + 2)];
+    process.exit(spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'probe-claude-e2e.ts'),
+      '--mock', '--capture', capture, ...options], { stdio: 'inherit' }).status ?? 1);
+  }
   // Claude Code runs as a TUI under tmux, so it records through an isolated server: scripts/record-claude.ts.
   process.exit(spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'record-claude.ts'), ...process.argv.slice(3)], { stdio: 'inherit' }).status ?? 1);
 }

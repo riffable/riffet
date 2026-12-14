@@ -137,10 +137,16 @@
     <string name="composer_goal_expand">Expand goal</string>
     <string name="composer_todos">Todos</string>
     <string name="composer_restore_failed">Could not restore unsent content</string>
+    <string name="composer_chat_attachment_limit">Quick chat limits each attachment to 24 MiB.</string>
     <string name="composer_attachment_uploading">Attachments are uploading; add more later</string>
     <string name="composer_attachment_upload_failed">Could not upload attachment</string>
     <string name="composer_placeholder_online">Send a message…</string>
     <string name="composer_placeholder_offline">Offline; you can draft a message</string>
+    <string name="composer_placeholder_archived">Session archived</string>
+    <string name="composer_steer_unavailable">Cannot add to the current task right now</string>
+    <string name="composer_queue_instead">Queue instead</string>
+    <string name="composer_mention_files">Files</string>
+    <string name="composer_compact_context">Compact context</string>
     <string name="composer_steer_action">Add to current task</string>
     <string name="composer_send_queued">Queue send</string>
     <string name="composer_send">Send</string>
@@ -197,7 +203,7 @@
     <string name="pickers_tools_default">Default</string>
     <string name="pickers_tools_count">%1$d on</string>
     <string name="pickers_tools_off">Off</string>
-    <string name="pickers_tools_next_launch">Takes effect on next launch</string>
+    <string name="pickers_tools_next_launch">Applies when the agent restarts after it goes idle</string>
     <string name="pickers_tools_closed">%1$d off</string>
     <string name="pickers_tools_count_closed">%1$d on · %2$d off</string>
     <string name="pickers_tools_mcp">MCP</string>
@@ -239,6 +245,7 @@
     <string name="pickers_context_estimated">Estimated content · ~%1$s</string>
 
     <!-- Downloads -->
+    <string name="downloads_queue_full">Download queue full. Try again later.</string>
     <string name="downloads_title">Downloads</string>
     <string name="downloads_clear_history">Clear history</string>
     <string name="downloads_group_running">In progress</string>

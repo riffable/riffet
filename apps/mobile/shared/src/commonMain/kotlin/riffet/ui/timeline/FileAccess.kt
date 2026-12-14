@@ -125,7 +125,12 @@ internal sealed interface MarkdownLinkTarget {
 }
 
 internal fun markdownLinkTarget(href: String): MarkdownLinkTarget {
-    val value = markdownLinkDestination(href)
+    val destination = markdownLinkDestination(href)
+    val value = if (destination.startsWith("sandbox:", ignoreCase = true)) {
+        val path = destination.substring("sandbox:".length)
+        if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/api/")) return MarkdownLinkTarget.Text
+        path
+    } else destination
     if (value.isEmpty()) return MarkdownLinkTarget.Text
     if (schemePattern.containsMatchIn(value) && !value.startsWith("file://", ignoreCase = true)) return MarkdownLinkTarget.Web
     if (value.startsWith("#") || value.startsWith("?") || value.startsWith("//") || value.startsWith("/api/")) return MarkdownLinkTarget.Web

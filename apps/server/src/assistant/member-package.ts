@@ -425,8 +425,7 @@ function readManifest(data: Uint8Array): MemberPackageManifest {
         ? { target: { ...(typeof target.backendId === 'string' ? { backendId: target.backendId as NativeBackendId } : {}), ...(typeof target.model === 'string' ? { model: target.model.slice(0, 200) } : {}) } }
         : {}),
       capabilities: {
-        workspace: flag('workspace'), taskBoard: flag('taskBoard'), delegations: flag('delegations'),
-        memberCalls: flag('memberCalls'), externalTools: flag('externalTools'), workbenchAdmin: flag('workbenchAdmin'),
+        workspace: flag('workspace'), orchestrate: flag('orchestrate'), delegations: flag('delegations'), workbenchAdmin: flag('workbenchAdmin'),
       },
       ...(groups.length ? { toolGroups: groups } : {}),
       memory: { consolidation: (member.memory as Json | undefined)?.consolidation !== false },
@@ -595,10 +594,9 @@ export async function importMemberPackage(team: AgentTeamService, bytes: Uint8Ar
   const asked = manifest.member.capabilities;
   const capabilities: AgentMemberCapabilities = {
     workspace: asked.workspace && base.workspace,
-    taskBoard: asked.taskBoard && base.taskBoard,
+    // 调度 reads every conversation and calls any Agent on its own: the owner switches it on after import.
+    orchestrate: false,
     delegations: asked.delegations && base.delegations,
-    externalTools: asked.externalTools && base.externalTools,
-    memberCalls: false,
     workbenchAdmin: false,
   };
 

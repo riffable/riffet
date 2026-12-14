@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { text } from 'node:stream/consumers';
 import { crc32, inflateRawSync } from 'node:zlib';
 import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { registerWorkspaceRoutes } from '../routes/workspace.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { contentDisposition, rawFileType } from './download.js';
@@ -60,6 +61,23 @@ describe('file downloads', () => {
     workspace = new WorkspaceService({ stateDir: path.join(dir, '.state') });
   });
   afterEach(async () => { testHome.value = undefined; await rm(dir, { recursive: true, force: true }); });
+
+  it('keeps incomplete files private and releases them on cancellation or shutdown', async () => {
+    const data = Buffer.alloc(FILE_BUDGET.attachmentChunkBytes);
+    const part = { key: 'upload', offset: 0, size: data.length + 1, name: 'clip.mov', mimeType: 'video/quicktime', abort: false };
+    const files = () => readdir(path.join(workspace.stateDir, 'attachments'));
+    await expect(workspace.uploads.chunk(undefined, { ...part, size: FILE_BUDGET.attachmentBytes + 1 }, data)).rejects.toMatchObject({ statusCode: 413 });
+    await workspace.uploads.chunk(undefined, part, data);
+    expect(await files()).toEqual([expect.stringMatching(/\.tmp$/)]);
+    const tail = { ...part, offset: data.length };
+    await expect(workspace.uploads.chunk(undefined, { ...tail, name: 'other' }, Buffer.of(1))).rejects.toMatchObject({ statusCode: 409 });
+    await workspace.uploads.chunk(undefined, { ...part, abort: true }, Buffer.alloc(0));
+    expect(await files()).toEqual([]);
+    await expect(workspace.uploads.chunk(undefined, tail, Buffer.of(1))).rejects.toMatchObject({ statusCode: 409 });
+    await workspace.uploads.chunk(undefined, { ...part, key: 'retry' }, data);
+    await workspace.close();
+    expect(await files()).toEqual([]);
+  });
 
   it('serves media and text inline and everything else as a download', () => {
     expect(rawFileType('report.pdf', Buffer.from('%PDF'))).toEqual({ contentType: 'application/pdf', inline: true });
@@ -170,13 +188,13 @@ describe('file downloads', () => {
     await mkdir(path.dirname(object), { recursive: true });
     await writeFile(object, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]));
     let outside = true;
-    const profileSettings = vi.fn(() => ({ profiles: [{ configDir: home }] }));
+    const imageHomes = vi.fn(() => ({ attachments: [home], generated: [] }));
     const app = Fastify();
     try {
-      registerWorkspaceRoutes(app, { workspace, store: { getProject: () => project }, nativeBackends: { catalog: { profileSettings } }, allowOutsideRead: () => outside } as unknown as RouteDeps);
+      registerWorkspaceRoutes(app, { workspace, store: { getProject: () => project }, nativeBackends: { catalog: { imageHomes } }, allowOutsideRead: () => outside } as unknown as RouteDeps);
       const url = `/api/projects/test/file/image?path=${encodeURIComponent(object)}`;
       expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
-      expect(profileSettings).toHaveBeenCalledWith('dsh');
+      expect(imageHomes).toHaveBeenCalled();
       outside = false;
       expect((await app.inject({ method: 'GET', url })).statusCode).toBe(403);
     } finally { await app.close(); }
@@ -189,7 +207,7 @@ describe('file downloads', () => {
     const attachment = await workspace.upload(project, { name: 'image.png', mimeType: 'image/png', dataBase64: image.toString('base64') });
     const app = Fastify();
     try {
-      registerWorkspaceRoutes(app, { workspace, store: { getProject: () => project }, nativeBackends: { catalog: { profileSettings: () => ({ profiles: [] }) } }, allowOutsideRead: () => false } as unknown as RouteDeps);
+      registerWorkspaceRoutes(app, { workspace, store: { getProject: () => project }, nativeBackends: { catalog: { imageHomes: () => ({ attachments: [], generated: [] }) } }, allowOutsideRead: () => false } as unknown as RouteDeps);
       const response = await app.inject({ method: 'GET', url: `/api/projects/test/file/image?path=${encodeURIComponent(attachment.path)}` });
       expect(response.statusCode).toBe(200);
       expect(response.headers['content-type']).toBe('image/png');

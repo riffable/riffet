@@ -1,7 +1,8 @@
 import { basename } from 'node:path';
+import { AppError } from '../../errors.js';
 import type { ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
-import { EXTERNAL_CACHE_MS, holderOf, listExternalThreads, scanProcesses, type ProcessRow } from './external.js';
+import { EXTERNAL_CACHE_MS, holderOf, listExternalThreads, scanProcesses } from './external.js';
 import { executableOf } from './config.js';
 import type { CodexFlavor } from './flavors.js';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
@@ -39,22 +40,24 @@ export class CodexExternalSessions {
       cached = { at: Date.now(), entries };
       this.scans.set(key, cached);
     }
-    // Who holds a thread changes faster than the list, so it is read on every call, in one `ps` scan.
-    const rows = await scanProcesses();
+    const { executables, own } = this.targets(profile);
+    const { rows } = await scanProcesses(executables, new Set(cached.entries.map(entry => entry.nativeSessionId)));
     return cached.entries.map(entry => {
-      const live = this.holderIn(rows, profile, entry.nativeSessionId);
+      const live = holderOf(rows, entry.nativeSessionId, executables, own);
       return live ? { ...entry, live } : entry;
     });
   }
 
   async holder(_host: NativeBackendHost, profile: NativeBackendProfileConfig, threadId: string): Promise<ExternalHolder | undefined> {
-    return this.holderIn(await scanProcesses(), profile, threadId);
+    const { executables, own } = this.targets(profile);
+    const { rows, complete } = await scanProcesses(executables, new Set([threadId]));
+    const holder = holderOf(rows, threadId, executables, own);
+    if (!holder && !complete) throw new AppError('PROCESS_UNVERIFIED', 'Could not verify the external CLI process', 409);
+    return holder;
   }
 
-  private holderIn(rows: readonly ProcessRow[], profile: NativeBackendProfileConfig, threadId: string): ExternalHolder | undefined {
+  private targets(profile: NativeBackendProfileConfig) {
     const executables = new Set([this.ctx.flavor.command, basename(executableOf(profile, this.ctx.flavor))]);
-    const own = new Set<string>();
-    for (const address of this.ctx.ownAddresses()) own.add(address);
-    return holderOf(rows, threadId, executables, own);
+    return { executables, own: new Set(this.ctx.ownAddresses()) };
   }
 }

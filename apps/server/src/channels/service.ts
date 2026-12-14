@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, type AgentMember, type NativeBackendCatalogEntry, type NativeInteraction, type NativeSessionInput, type Project, type Run } from '../../../../packages/contracts/src/index.js';
+import { DEFAULT_AGENT_MEMBER_ID, type AgentMember, type NativeBackendCatalogEntry, type NativeInteraction, type NativeSessionInput, type Project, type Run } from '../../../../packages/contracts/src/index.js';
 import type {
-  ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRules, ChannelRulesPatch,
+  ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRules, ChannelRulesPatch,
   ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState,
 } from '../../../../packages/contracts/src/channels.js';
 import { AppError } from '../errors.js';
@@ -25,8 +25,9 @@ import {
 } from './shared.js';
 import type {
   ActionReply, ChannelAddress, ChannelConnection, ChannelProvider, ImChannelProvider,
-  InboundAction, InboundMessage, ReplyAnchor,
+  InboundAction, InboundAttachment, InboundMessage, ReplyAnchor,
 } from './types.js';
+import { createChatReading, gatherMaterial, promptOf } from './reading.js';
 
 /** What a message resolves to under the rules: where it runs and who takes it. */
 type Plan =
@@ -143,6 +144,18 @@ export class ChannelService {
   private provider(kind: string): ChannelProvider | undefined { return this.deps.providers().find(item => item.kind === kind); }
   private connectionOf(account: string): ChannelConnection | undefined { return this.runtimes.get(account)?.connection; }
 
+  /** The chat a session is bound to, on its live connection: all `im_history` / `im_message` may read. */
+  chatOf(sessionId: string): { connection: ChannelConnection; chatId: string; threadId?: string } | undefined {
+    const address = this.bindings.addressOf(sessionId);
+    const connection = address ? this.connectionOf(address.account) : undefined;
+    if (!address || !connection) return undefined;
+    const threadId = this.bindings.threadOf(sessionId);
+    return { connection, chatId: address.chatId, ...(threadId ? { threadId } : {}) };
+  }
+
+  /** The chat-reading tools of the Riffet MCP (docs/design/channels.md「读取聊天」). */
+  readonly chatReading = createChatReading(this);
+
   private providersChanged(): void {
     if (this.closed) return;
     let changed = false;
@@ -172,6 +185,7 @@ export class ChannelService {
       chats: this.bindings.chats(),
       grants: this.bindings.grants(),
       requests: this.access.list(),
+      bindCandidates: this.identities.candidates(),
     };
   }
 
@@ -181,6 +195,7 @@ export class ChannelService {
   updateAccount(id: string, patch: Partial<ChannelAccountInput>): Promise<ChannelAccountInfo> { return this.accounts.updateAccount(id, patch); }
   async deleteAccount(id: string): Promise<void> {
     await this.accounts.deleteAccount(id);
+    this.identities.clearCandidates(id);
     this.access.forgetAccount(id);
     for (const key of this.held.keys()) if (key.startsWith(`${id}:`)) this.held.delete(key);
   }
@@ -190,6 +205,22 @@ export class ChannelService {
   cancelRegistration(id: string): void { this.accounts.cancelRegistration(id); }
 
   bindCode(accountId: string): ChannelBindCode { this.accounts.account(accountId); return this.identities.issueCode(accountId); }
+  decideBindCandidate(id: string, input: ChannelBindCandidateDecision): void {
+    if (input.decision !== 'confirm' && input.decision !== 'dismiss') throw new AppError('INVALID_INPUT', 'decision must be confirm or dismiss');
+    const item = this.identities.takeCandidate(id);
+    if (!item) throw new AppError('CHANNEL_BIND_CANDIDATE_NOT_FOUND', 'This binding request has expired or was already handled', 404);
+    if (input.decision === 'confirm') {
+      this.accounts.account(item.view.account);
+      // Persist dedupe on the triggering message so a restart or redelivery cannot replay it as a new turn.
+      this.bindings.claim(`${item.view.account}:${item.message.messageId}`, Date.now());
+      const name = item.view.name ?? this.deps.owner.get().name;
+      this.identities.bindKnown(item.view.account, { id: item.view.userId, ...(name ? { name } : {}) });
+      this.touch(item.message, this.bindings.chat(chatKey(item.view.account, item.message.address.chatId)));
+      const connection = this.connectionOf(item.view.account);
+      if (connection) void this.reply(connection, item.message.address, item.message.anchor, REPLY.bound);
+    }
+    this.changed();
+  }
   unbind(identityId: string): void {
     if (!this.identities.remove(identityId)) throw new AppError('CHANNEL_IDENTITY_NOT_FOUND', 'No such bound account', 404);
     this.changed();
@@ -327,7 +358,13 @@ export class ChannelService {
     if (m.address.chatType === 'group' && !this.triggered(rules, m)) return;
     if (!bound) {
       const mode = m.address.chatType === 'p2p' ? rules.access : rules.groupAccess;
-      if (mode === 'owners') return;
+      if (mode === 'owners') {
+        this.bindings.claim(key, now);
+        if (m.address.chatType === 'p2p' && !this.identities.hasAny(m.account)) {
+          if (this.identities.noteCandidate(m)) this.changed();
+        }
+        return;
+      }
       chat = this.touch(m, chat);
       if (mode === 'request' && !this.access.granted(m.account, m.sender.id, chat.key)) {
         if (this.bindings.claim(key, now)) await this.access.ask(m, chat, connection);
@@ -350,7 +387,7 @@ export class ChannelService {
     const parsed = parseCommand(m.text);
     const command = parsed && (!guest || GUEST_COMMANDS.has(parsed.name)) ? parsed : undefined;
     if (command) { await this.command(command, m, chat, conversation?.sessionId, connection); return; }
-    if (!m.text.trim() && !m.attachments.length) return;
+    if (!m.text.trim() && !m.attachments.length && !m.nested) return;
     void connection.acknowledge(m.anchor, 'received').catch(() => undefined);
     await this.submit(m, connection);
   }
@@ -481,14 +518,12 @@ export class ChannelService {
       const base = { projectId: plan.projectId, agentMemberId: null };
       return fallback(resolveNativeSessionInput(this.deps, { ...base, ...explicit }, undefined), () => resolveNativeSessionInput(this.deps, { ...base, ...kept }, undefined));
     }
-    // A member's own defaults are its `target`; the personal assistant without one follows the assistant settings.
+    // A member's own defaults are its `target`.
     const { member } = plan;
-    const choice = member.id === DEFAULT_AGENT_MEMBER_ID && !member.target?.backendId ? assistantChoice(this.deps.settings.getSettings().assistant, await this.deps.nativeBackends.catalog.listBackends()) : undefined;
-    const own = choice ? { backendId: choice.backendId, ...(choice.model ? { model: choice.model } : {}), ...(choice.profileId ? { backendProfileId: choice.profileId } : {}) } : {};
     const base = { ...(plan.projectId ? { projectId: plan.projectId } : {}), agentMemberId: member.id };
     return fallback(
-      resolveNativeSessionInput(this.deps, { ...base, ...(backendId ? explicit : { ...own, ...explicit }) }, undefined, reserved),
-      () => resolveNativeSessionInput(this.deps, { ...base, ...own, ...kept }, undefined, reserved),
+      resolveNativeSessionInput(this.deps, { ...base, ...explicit }, undefined, reserved),
+      () => resolveNativeSessionInput(this.deps, { ...base, ...kept }, undefined, reserved),
     );
   }
 
@@ -502,16 +537,24 @@ export class ChannelService {
       const plan = this.resolve(m, chat);
       const existing = this.bindings.conversation(m.address, flat);
       let session = existing ? (() => { try { return store.getSession(existing.sessionId); } catch { return undefined; } })() : undefined;
+      // The last message the conversation admitted, read before this one becomes the anchor.
+      let previous = session && existing?.anchorMessageId ? { id: existing.anchorMessageId, ...(existing.anchorAt ? { at: existing.anchorAt } : {}) } : undefined;
+      const anchor = { messageId: m.anchor.messageId, ...(m.time ? { at: m.time } : {}), ...(m.threadId ? { threadId: m.threadId } : {}) };
       if (!('problem' in plan) && this.continuous(plan)) {
         const main = this.mainOf(plan.member);
         if (!session || session.archivedAt || session.id !== main?.id) {
           session = main;
-          if (main) this.bindings.bind(m.address, flat, main.id, m.anchor.messageId);
+          previous = main ? this.bindings.admittedOf(main.id) : undefined;
+          if (main) this.bindings.bind(m.address, flat, main.id, anchor);
         }
       }
       if (!session && 'problem' in plan) { await this.hold(m, chat, plan.problem, connection); return; }
-      const attachmentIds = await this.upload(m, session?.projectId ?? (!('problem' in plan) ? plan.projectId : undefined));
-      const input = { text: m.text.trim() || '请查看附件', attachmentIds, context: [] };
+      if (m.attachments.length > MAX_ATTACHMENTS) throw new AppError('TOO_MANY_ATTACHMENTS', `Use at most ${MAX_ATTACHMENTS} attachments`);
+      const material = await gatherMaterial({ message: m, connection, ...(previous ? { previous } : {}), flat, slots: MAX_ATTACHMENTS - m.attachments.length });
+      const projectId = session?.projectId ?? (!('problem' in plan) ? plan.projectId : undefined);
+      // The sender's own attachments must all arrive; a file read from the chat is left out if it fails.
+      const attachmentIds = [...await this.upload(m.attachments, projectId), ...await this.upload(material.files, projectId, true)];
+      const input = { text: promptOf(m.text, material, m.attachments.length > 0) || '请查看附件', attachmentIds, context: [] };
       this.anchors.set(m.messageId, m.anchor);
       if (!session) {
         if ('problem' in plan) throw new AppError('INVALID_PROJECT', 'Choose a project');
@@ -519,7 +562,7 @@ export class ChannelService {
         // Only the bound person's own private chat is private; anywhere else others read the replies or write the prompts.
         const shared = !(m.address.chatType === 'p2p' && this.identities.isBound(m.account, m.sender.id));
         const origin = { kind: 'channel' as const, channel: { kind: this.accounts.account(m.account).kind, account: m.account, chatId: m.address.chatId, ...(shared ? { audience: 'public' as const } : {}) } };
-        this.bindings.bind(m.address, flat, sessionId, m.anchor.messageId);
+        this.bindings.bind(m.address, flat, sessionId, anchor);
         created = sessionId;
         let run: Run;
         if (plan.kind === 'member' && plan.workspace) {
@@ -540,7 +583,7 @@ export class ChannelService {
         dispatch.kick();
         this.turnTracker.track(run);
       } else {
-        this.bindings.setAnchor(session.id, m.anchor.messageId);
+        this.bindings.setAnchor(session.id, m.address.chatId, anchor);
         const found = store.findRunByCommand(session.id, m.messageId);
         const run = found ? store.acceptNativeRun(session.id, m.messageId, input, found.native!.config) : (() => {
           sessionCommands.admit(session!);
@@ -576,15 +619,20 @@ export class ChannelService {
   }
 
   /** Attachments go to the project the conversation runs in; without one yet (a fresh task workspace) they are kept on their own. */
-  private async upload(m: InboundMessage, projectId: string | undefined): Promise<string[]> {
-    if (!m.attachments.length) return [];
-    if (m.attachments.length > MAX_ATTACHMENTS) throw new AppError('TOO_MANY_ATTACHMENTS', `Use at most ${MAX_ATTACHMENTS} attachments`);
+  private async upload(attachments: InboundAttachment[], projectId: string | undefined, skipFailures = false): Promise<string[]> {
+    if (!attachments.length) return [];
     const project = projectId ? this.deps.store.getProject(projectId) : undefined;
     const ids: string[] = [];
-    for (const attachment of m.attachments) {
-      const file = await attachment.download();
-      if (file.data.byteLength > MAX_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', 'An attachment is larger than 24 MB');
-      ids.push((await this.deps.workspace.upload(project, { name: file.name, mimeType: file.mimeType, dataBase64: file.data.toString('base64') })).id);
+    for (const attachment of attachments) {
+      try {
+        let file;
+        try { file = await attachment.download(); }
+        catch (error) { throw new AppError('ATTACHMENT_UNAVAILABLE', `An attachment could not be downloaded: ${errorMessage(error)}`); }
+        if (file.data.byteLength > MAX_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', 'An attachment is larger than 24 MB');
+        ids.push((await this.deps.workspace.upload(project, { name: file.name, mimeType: file.mimeType, dataBase64: file.data.toString('base64') })).id);
+      } catch (error) {
+        if (!skipFailures) throw error;
+      }
     }
     return ids;
   }
@@ -592,7 +640,7 @@ export class ChannelService {
   private async stop(sessionId: string): Promise<boolean> {
     const { store, nativeBackends, dispatch } = this.deps;
     const session = store.getSession(sessionId);
-    if (!store.listUnfinishedNativeRuns(sessionId).some(run => !run.native?.queueReleasedAt)) return false;
+    if (!store.listActiveRuns(sessionId).length) return false;
     const active = nativeBackends.status(sessionId).activeTurn;
     const nativeSessionId = active?.nativeSessionId ?? session.nativeSessionId;
     if (!nativeSessionId) return false;

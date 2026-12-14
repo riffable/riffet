@@ -36,6 +36,8 @@ export const TCK_SCENARIO_IDS = [
   'basic-turn',
   'multi-turn',
   'multiline-boundary',
+  'long-paste',
+  'paste-boundaries',
   'image-attachment',
   'rich-stream',
   // 3. 工具与审批闭环
@@ -51,13 +53,17 @@ export const TCK_SCENARIO_IDS = [
   'steer-valid',
   'steer-stale',
   'busy-queue',
+  'shared-root-no-takeover',
   'interrupt-before-first-token',
   'interrupt-mid-stream',
+  'stop-always-releases',
+  'healthy-stop',
   'interrupt-during-tool',
   'interrupt-and-send',
   // 5. Subagent 与后台任务
   'subagent-sync',
   'subagent-bg-unblocked',
+  'bg-send-after-prose',
   'bg-stop-single-and-multi',
   'bg-shell-stop',
   // 6. 斜杠、压缩与动态配置
@@ -69,8 +75,10 @@ export const TCK_SCENARIO_IDS = [
   'restart-idle',
   'restart-mid-turn',
   'cli-sigkill-recovery',
+  'zero-output-disconnect',
   'stream-disconnect',
   'http-error-recovery',
+  'turn-error-settles',
   'cross-version-resume',
   // 8. 扩展、MCP 与辅助对话
   'skills-discovery',
@@ -244,7 +252,7 @@ const BUILTIN_CLI_VERSION_SOURCES: Record<BuiltinCliBackendId, DeclaredSourceSpe
   traex: { file: 'apps/server/src/backends/codex/flavors.ts', kind: 'object-property', container: 'traexFlavor', property: 'cliVersions' },
   pi: { file: 'apps/server/src/backends/pi/index.ts', kind: 'variable', container: 'PI_CLI_VERSIONS' },
   dsh: { file: 'apps/server/src/backends/dsh/settings.ts', kind: 'variable', container: 'DSH_CLI_VERSIONS' },
-  droid: { file: 'apps/server/src/backends/droid/index.ts', kind: 'variable', container: 'DROID_CLI_VERSIONS' },
+  droid: { file: 'plugins/riffet/droid/backend.ts', kind: 'variable', container: 'DROID_CLI_VERSIONS' },
   antigravity: { file: 'plugins/riffet/antigravity/backend.ts', kind: 'class-property', container: 'AntigravityBackend', property: 'cliVersions' },
   cursor: { file: 'plugins/riffet/cursor/cli-adapter.ts', kind: 'variable', container: 'CURSOR_CLI_VERSIONS' },
 };

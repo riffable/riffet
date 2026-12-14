@@ -1,4 +1,4 @@
-import type { ChannelAccountIdentity, ChannelCardCapabilities, ChannelCardOptions, ChannelConnectionStatus, ChannelFieldSpec, ChannelKind, ChannelProviderHints, NativeInteraction } from '@riffet/contracts';
+import type { ChannelAccountIdentity, ChannelCardCapabilities, ChannelCardOptions, ChannelConnectionStatus, ChannelFieldSpec, ChannelKind, ChannelProviderHints, LocalizedText, NativeInteraction } from '@riffet/contracts';
 export type { ChannelAccountIdentity, ChannelCardCapabilities, ChannelConnectionStatus, ChannelFieldSpec, ChannelKind, ChannelProviderHints, };
 /** One configured bot, with its private secrets. Secrets never leave the server. */
 export interface ChannelAccount {
@@ -75,6 +75,67 @@ export interface InboundMessage {
     inThread: boolean;
     /** Where a reply to this message goes. */
     anchor: ReplyAnchor;
+    /** Platform send time, ISO 8601. */
+    time?: string;
+    /** The message this one quotes: a reply outside a thread, or to a particular message inside one. */
+    replyTo?: string;
+    /** The platform thread the message is in, the `threadId` that `readMessages` takes. */
+    threadId?: string;
+    /** The body holds more than `text`, such as a forwarded bundle or a card: `readMessage` returns it in full. */
+    nested?: boolean;
+}
+/**
+ * One message read back from a chat, written for an Agent: rich text and cards as Markdown, images
+ * and files as `[图片]` / `[文件 名称]` marks backed by `attachments`, a forwarded bundle's messages
+ * as `children`. Read only after the gate admitted the conversation, and only from that chat.
+ */
+export interface ChannelMessage {
+    id: string;
+    /** ISO 8601. */
+    time: string;
+    /** `self`: sent by this bot. `name` is the platform's display name when it could be resolved. */
+    sender: {
+        id: string;
+        name?: string;
+        bot?: boolean;
+        self?: boolean;
+    };
+    markdown: string;
+    attachments: InboundAttachment[];
+    /** A forwarded bundle's messages in order. Their attachments download through the outermost message. */
+    children?: ChannelMessage[];
+    /** Children left out by the read limits. */
+    omitted?: number;
+    /** Holds content that only `readMessage` returns (a page of `readMessages` does not expand bundles). */
+    nested?: boolean;
+    replyTo?: string;
+    threadId?: string;
+    /** Withdrawn or deleted on the platform; `markdown` is then a short mark. */
+    deleted?: boolean;
+}
+/** A page of a chat's messages, newest first. */
+export interface ChannelReadQuery {
+    /** A thread of the chat; the chat's top level otherwise, where a thread shows only its first message. */
+    threadId?: string;
+    limit: number;
+    /** From the previous page. */
+    cursor?: string;
+    /** ISO 8601 bounds for the chat's top level; a thread is read whole. */
+    since?: string;
+    until?: string;
+}
+export interface ChannelReadPage {
+    messages: ChannelMessage[];
+    cursor?: string;
+}
+/**
+ * Why a read failed, thrown as an `Error` with this under `readFailure`. `permission`: the bot lacks
+ * `scopes` (named as the platform names them); `absent`: the message or thread is not in that chat,
+ * or no longer exists.
+ */
+export interface ChannelReadFailure {
+    reason: 'permission' | 'absent' | 'failed';
+    scopes?: string[];
 }
 /**
  * A press on something the core rendered. `ref` is the opaque id the core put on the control
@@ -101,12 +162,18 @@ export interface ActionReply {
     /** Redraw the pressed message with this state; the provider renders it. */
     redraw?: InteractionView | ProjectPickerView | PanelView;
 }
+/** Canonical tool category a channel provider maps to its own icon set. */
+export type TurnToolIcon = 'read' | 'write' | 'edit' | 'search' | 'bash' | 'doc' | 'calendar' | 'meeting' | 'task' | 'default';
 /** One step of the process, keyed by the timeline row it came from; text only ever grows. */
 export interface TurnStep {
     id: string;
     kind: 'thought' | 'narration' | 'tool' | 'plan';
-    /** Tool: its one-line label ("Read src/app.ts"); plan: "计划". */
+    /** Tool: its one-line label ("Read · src/app.ts"); plan: "计划". */
     title?: string;
+    /** Tool: short verb or canonical tool name ("Read", "Run", "Agent"), separate from its target detail. */
+    toolName?: string;
+    /** Tool: canonical icon hint derived from the tool's structured kind. */
+    toolIcon?: TurnToolIcon;
     text: string;
     state: 'running' | 'done' | 'failed';
     /** Tool output, already trimmed and redacted by the core. */
@@ -114,11 +181,18 @@ export interface TurnStep {
 }
 /** What the card's footer may show; the provider lays it out and `card.footer` picks the parts. */
 export interface TurnFooter {
+    /** The Agent's display name ("Claude Code", "Cursor", "Codex"). */
+    agent?: string;
     /** The model's display name ("Opus 5.5"), never the raw selection string. */
     model?: string;
     /** Marks of the model selection worth showing beside it: "fast", an effort like "high". */
     modelMarks?: string[];
     elapsedMs?: number;
+    /** Context window use in tokens, when the backend reports it. */
+    context?: {
+        used: number;
+        size: number;
+    };
     /** Context window use, 0-100, when the backend reports it. */
     contextPercent?: number;
     /** Lines added / removed by the turn's edits, when it made any. */
@@ -126,6 +200,27 @@ export interface TurnFooter {
         added: number;
         removed: number;
     };
+}
+/** Summary of one subagent spawned during the turn, for COT details and card disclosure. */
+export interface TurnSubagent {
+    id: string;
+    /** Display name or short task description ("Inspect workspace layout and skills"). */
+    title: string;
+    /** Subagent role or type when reported ("explore", "general", "plan"). */
+    type?: string;
+    /** Model display name or id used by the subagent, when reported. */
+    model?: string;
+    state: 'running' | 'done' | 'failed' | 'cancelled';
+    /** Number of steps/rows recorded on the subagent's lane, when available. */
+    steps?: number;
+    elapsedMs?: number;
+    /** Net lines added / removed by the subagent's edits, when it made any. */
+    changes?: {
+        added: number;
+        removed: number;
+    };
+    /** Recent key tool calls inside the subagent (compact one-line labels, bounded). */
+    recentTools?: string[];
 }
 /** Everything a provider needs to draw one turn. Rebuilt whole on every change; providers diff. */
 export interface TurnView {
@@ -137,6 +232,8 @@ export interface TurnView {
     source: 'channel' | 'other-client';
     prompt?: string;
     steps: TurnStep[];
+    /** Subagents spawned during this turn, in appearance order; absent when none. */
+    subagents?: TurnSubagent[];
     /** Markdown. */
     answer: string;
     error?: string;
@@ -145,6 +242,27 @@ export interface TurnView {
     card: ChannelCardOptions;
     /** Opaque ref for the stop control; absent once the turn ended. */
     stopRef?: string;
+    /**
+     * Local files the answer names, on the final view of a completed turn only; already checked
+     * against what the conversation may share. Absent otherwise.
+     */
+    files?: TurnFile[];
+}
+/**
+ * A local file named in `answer`. `image`: an `![…](ref)` target, shown in place. `file`: a
+ * `[…](ref)` target, sent after the answer as its own message, the link kept as its label.
+ */
+export interface TurnFile {
+    kind: 'image' | 'file';
+    /** The Markdown target as parsed (mdast `url`), to find the image or link in `answer`. */
+    ref: string;
+    name: string;
+    mimeType: string;
+    size: number;
+    /** Pixel size of an image as `read()` returns it (already shrunk to the send limit); absent when unknown. */
+    width?: number;
+    height?: number;
+    read(): Promise<Buffer>;
 }
 export interface TurnSurface {
     /** Coalesced and throttled by the provider; never throws. */
@@ -310,12 +428,26 @@ export interface ChannelConnection {
     send(address: ChannelAddress, markdown: string, anchor?: ReplyAnchor): Promise<SentRef>;
     /** Marks the user's message as received / done (Feishu: a reaction). Best effort. */
     acknowledge(anchor: ReplyAnchor, state: 'received' | 'done' | 'failed'): Promise<void>;
+    /**
+     * Reads one message of `chatId` with its nested content expanded; fails with a `ChannelReadFailure`
+     * (`absent` when it belongs to another chat). Optional, as is `readMessages`: a platform without
+     * them gets no quotes, thread catch-up or chat-reading tools.
+     */
+    readMessage?(chatId: string, messageId: string): Promise<ChannelMessage>;
+    /** A page of `chatId`'s messages, newest first; fails with a `ChannelReadFailure`. */
+    readMessages?(chatId: string, query: ChannelReadQuery): Promise<ChannelReadPage>;
     close(): Promise<void>;
 }
 /** What a provider reports for the checklist; undefined fields are checks it could not make. */
 export interface ProviderHealth {
     activated?: boolean;
     missingScopes?: string[];
+    /** Scopes the bot works without but reads less, typically ones a tenant admin must approve; `title` says what each adds. */
+    optionalScopes?: Array<{
+        scope: string;
+        granted: boolean;
+        title?: LocalizedText;
+    }>;
     botName?: string;
     avatarUrl?: string;
 }

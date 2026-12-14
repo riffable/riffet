@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { expandHome, isExecutableFile, mergePath, nodeDirectories, pathEntries } from '../../../packages/plugin-api/src/kit/environment.js';
+import { inWsl, onWindowsDrive } from './wsl.js';
 
 export { expandHome, isExecutableFile, mergePath, nodeDirectories, pathEntries };
 
@@ -28,8 +29,11 @@ const execFile = promisify(execFileCallback);
 
 /** Agent-runtime variables that must never reach a daemon or a terminal it starts. */
 const LEAKED_PREFIXES = ['ANTHROPIC_', 'CLAUDE_', 'CLAUDE_CODE_', 'CURSOR_', 'MIRAGE_', 'SSH_', 'RIFFET_RESTART_'];
-/** Shell/session bookkeeping that would confuse a fresh login inside a terminal. */
-const LEAKED_KEYS = new Set(['TMUX', 'TMUX_PANE', 'OLDPWD', 'SHLVL', '_', 'PROMPT_COMMAND', 'RIFFET_RESTART_DETACHED']);
+/** Shell/session bookkeeping and caller terminal identity that would confuse a fresh login or colour detection inside a terminal. */
+const LEAKED_KEYS = new Set([
+  'TMUX', 'TMUX_PANE', 'OLDPWD', 'SHLVL', '_', 'PROMPT_COMMAND', 'RIFFET_RESTART_DETACHED',
+  'COLORFGBG', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'TERM_SESSION_ID',
+]);
 
 export type PathSource = 'explicit' | 'login-shell' | 'cache' | 'inherited' | 'default';
 
@@ -302,8 +306,14 @@ export async function resolveEnvironmentPath(options: ResolveOptions = {}): Prom
   const base = pathEntries(chosen.value);
   const additions = pathAdditions(env, options.home, options.executablePath);
   const added = additions.filter(entry => !base.includes(entry));
+  // Windows npm shims can shadow Linux CLIs even when they have no .exe extension.
+  // Keep Windows tools reachable for interop and respect an explicitly configured RIFFET_PATH.
+  const entries = [...base, ...added];
+  if (chosen.source !== 'explicit' && inWsl(env)) {
+    entries.sort((a, b) => Number(onWindowsDrive(a)) - Number(onWindowsDrive(b)));
+  }
   return {
-    value: mergePath([chosen.value, ...additions]),
+    value: mergePath(entries),
     source: chosen.source,
     added,
     ...(chosen.note ? { note: chosen.note } : {}),

@@ -30,9 +30,12 @@ co-change:
 
 ## 外部行为
 
+- 工具行和文件变更汇总优先使用 diff 块记录的增删行数。只有缺少计数时才用前后文本计算，预览可能只包含部分正文。
+
 - 折叠规则被服务端 `apps/server/src/timeline/` 持久化并经同步协议 v3 推送给各端；工具呈现规则同时被 Web `apps/web/src/app/session/toolView.ts` 直接消费。
 
 ## 排障
 
 - 工具行展示或合并在 Web 与移动端表现不一致：对比 `toolPresentation.ts#describeToolRow` 与 `apps/mobile/core/src/commonMain/kotlin/riffet/core/ToolRowPresentation.kt`，补齐回归用例。
+- 软链接 `$HOME`（如 `/home/<user>` -> `/data00/home/<user>`）下点击文件预览路径被截坏（如 `/data00files/...`）：`toolTitle.ts#stripRoot` 与 Kotlin `apps/mobile/core/src/commonMain/kotlin/riffet/core/Model.kt#stripRoot` 必须只在路径起止边界处剥离项目根，禁止无边界的全局子串替换。
 - 回合内 steer 或错误行位置错乱：跑 `npx vitest run packages/timeline/src/projectEvents.test.ts` 排查 `buildTimeline.ts` 的放置逻辑。

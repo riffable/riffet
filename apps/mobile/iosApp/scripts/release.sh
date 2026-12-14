@@ -145,7 +145,12 @@ fi
 if [[ "$UNSIGNED" -eq 0 ]]; then
   codesign --verify --deep --strict --verbose=1 "$APP"
   APS="$(codesign -d --entitlements :- "$APP" 2>/dev/null | plutil -extract aps-environment raw - 2>/dev/null || true)"
-  [[ "$APS" == "production" ]] || { echo "release: expected aps-environment=production (got: ${APS:-missing})" >&2; exit 1; }
+  # Automatic signing uses a development profile during `archive` and re-signs with the App Store
+  # Distribution profile (`aps-environment=production`) during `-exportArchive`.
+  [[ "$APS" == "production" || "$APS" == "development" ]] || {
+    echo "release: expected aps-environment entitlement in archive (got: ${APS:-missing})" >&2
+    exit 1
+  }
 fi
 
 echo
@@ -187,7 +192,8 @@ EOF
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-xcodebuild -exportArchive \
+# Put /usr/bin first so Apple's /usr/bin/rsync (-E) does not spawn a Homebrew rsync 3.x server.
+PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH" xcodebuild -exportArchive \
   -archivePath "$ARCHIVE" \
   -exportOptionsPlist "$EXPORT_PLIST" \
   -exportPath "$OUT" \

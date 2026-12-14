@@ -7,7 +7,7 @@ import { PLUGIN_API_VERSION, type Plugin } from '@riffet/plugin-api';
 
 export const trace: Plugin = {
   manifest: {
-    id: 'riffet.trace', vendor: 'riffet', name: 'trace', apiVersion: PLUGIN_API_VERSION, defaultEnabled: true, version: '1.0.0',
+    id: 'riffet.trace', vendor: 'riffet', name: 'trace', apiVersion: PLUGIN_API_VERSION, defaultEnabled: false, version: '1.0.0',
     title: { 'zh-Hans': 'Trace', en: 'Trace' },
     description: { 'zh-Hans': '逐条查看会话日志、工具调用、模型请求与耗时。', en: 'Inspect a conversation’s log, tool calls, model requests and timings row by row.' },
     contributes: {

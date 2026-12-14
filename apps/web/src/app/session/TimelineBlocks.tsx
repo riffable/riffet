@@ -21,13 +21,14 @@ import { previewOnPlainClick, useFileAccess } from './fileAccess';
 import { FailureDetails } from './FailureDetails';
 import { presentFailure } from './failurePresentation';
 import { ZoomableImage } from './ImageViewer';
-import { lineDiff } from './lineDiff';
+import { fileDiffLines } from './lineDiff';
+import type { FileDiff } from '../../../../../packages/timeline/src/lineDiff';
 import { useRemembered } from './rememberedState';
 import { outputRateDescription, outputTokensPerSecond, formatTokensPerSecond } from './speed';
 import { useSessionViewShows } from './sessionViewPrefs';
 import { useTranscriptResources } from './transcriptResources';
 
-export function Disclosure({ icon, title, detail, inline, status, open, onToggle, children, expandable = true, tone, failed = false, opensPage, touchCompact = false }: {
+export function Disclosure({ icon, title, detail, inline, status, open, onToggle, children, expandable = true, tone, failed = false, opensPage, current = false, touchCompact = false }: {
   icon: ReactNode; title: ReactNode; detail?: ReactNode;
   /** Content that belongs with the title (a tool's diff counts): after the detail, ahead of the chevron. The row's state stays in `status`, at the right edge. */
   inline?: ReactNode;
@@ -36,6 +37,8 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
   failed?: boolean;
   /** The row leads to its own page (a subagent's transcript) instead of folding out. */
   opensPage?: boolean;
+  /** That page is open beside the conversation. */
+  current?: boolean;
   touchCompact?: boolean;
 }) {
   if (opensPage) {
@@ -43,8 +46,9 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
       <button
         type="button"
         data-slot="disclosure"
+        aria-current={current || undefined}
         onClick={onToggle}
-        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-md text-left text-sm text-fg-3 transition-colors hover:text-fg-2', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', tone === 'danger' && 'text-danger hover:text-danger')}
+        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-control text-left text-sm text-fg-3 transition-colors hover:text-fg-2', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', current && 'text-fg hover:text-fg', tone === 'danger' && 'text-danger hover:text-danger')}
       >
         <span className="grid size-4 shrink-0 place-items-center text-fg-4 [&_svg]:size-[15px]">{icon}</span>
         {failed && <span className="sr-only"><Trans>失败</Trans></span>}
@@ -56,7 +60,7 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
               : <span className="flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs text-fg-2">{detail}</span>)}
           </span>
           {inline}
-          <IconChevronRight className="size-3.5 shrink-0 text-fg-4 transition-[opacity,transform] duration-[var(--duration-base)] can-hover:opacity-0 can-hover:group-hover/row:translate-x-0.5 can-hover:group-hover/row:opacity-100" />
+          <IconChevronRight className={cn('size-3.5 shrink-0 text-fg-4 transition-[opacity,transform] duration-[var(--duration-base)] can-hover:group-hover/row:translate-x-0.5 can-hover:group-hover/row:opacity-100', current ? 'text-fg-3' : 'can-hover:opacity-0')} />
         </span>
         {status && <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">{status}</span>}
       </button>
@@ -68,7 +72,7 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
       <Header
         {...(expandable ? { type: 'button' as const, 'aria-expanded': open, onClick: onToggle } : {})}
         data-slot="disclosure"
-        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-md text-left text-sm text-fg-3 transition-colors', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', expandable && 'hover:text-fg-2', tone === 'danger' && 'text-danger hover:text-danger')}
+        className={cn('group/row flex min-h-[calc(24px*var(--text-scale))] w-full min-w-0 items-center gap-2 rounded-control text-left text-sm text-fg-3 transition-colors', touchCompact ? 'no-hover:min-h-9' : 'no-hover:min-h-11', expandable && 'hover:text-fg-2', tone === 'danger' && 'text-danger hover:text-danger')}
       >
         {/* On a pointer device the leading icon swaps to the chevron on hover, which keeps an idle
             row down to one glyph. A touch screen never reaches that state, so there the chevron is
@@ -137,12 +141,12 @@ export function CodeBlock({ children, className, maxHeight = 'max-h-72', copy, r
   const [full, setFull] = useRemembered(`${remember}:full`, false);
   const clip = useMemo(() => (typeof children === 'string' ? clipOutput(children) : undefined), [children]);
   // The copy button keeps a corner of its own rather than covering the end of the first line.
-  const pre = cn('overflow-auto rounded-lg bg-subtle text-fg-2 whitespace-pre-wrap break-words', CODE_PADDING, CODE_TEXT, copy && 'pr-9 no-hover:min-h-11 no-hover:pr-12', maxHeight, className);
+  const pre = cn('overflow-auto rounded-container bg-subtle text-fg-2 whitespace-pre-wrap break-words', CODE_PADDING, CODE_TEXT, copy && 'pr-9 no-hover:min-h-11 no-hover:pr-12', maxHeight, className);
   const block = !clip || full ? <pre className={pre}>{children}</pre> : (
     <pre className={pre}>
       {clip.head}
       <Tip label={t`下载文件`}>
-        <button type="button" onClick={() => setFull(true)} className="my-1 block rounded bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
+        <button type="button" onClick={() => setFull(true)} className="my-1 block rounded-piece bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
           {clip.hiddenLines > 0 ? t`省略 ${formatNumber(clip.hiddenLines)} 行 · 展开全部` : t`中间部分已省略 · 展开全部`}
         </button>
       </Tip>
@@ -170,27 +174,43 @@ const DIFF_ROW: Record<'same' | 'add' | 'del', { row: string; gutter: string; si
  */
 const DIFF_PREVIEW_LINES = 300;
 
-export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOffset, trailingLines, onOpenPath, onRevealPath, outside, remember = 'diff' }: { path?: string; /** The row above already spells the path out; the card names the file alone. */ nameOnly?: boolean; before: string; after: string; lineOffset?: number; newLineOffset?: number; trailingLines?: number; onOpenPath?: (path: string) => void; onRevealPath?: (path: string) => void; outside?: boolean; remember?: string }) {
+type DiffCardProps = { /** The row above already spells the path out; the card names the file alone. */ nameOnly?: boolean; onOpenPath?: (path: string) => void; onRevealPath?: (path: string) => void; outside?: boolean; remember?: string };
+
+/** One edit as a diff card; a file with no old text is shown as made by it. */
+export function DiffView({ path, before, after, lineOffset, newLineOffset, trailingLines, ...card }: DiffCardProps & { path?: string; before: string; after: string; lineOffset?: number; newLineOffset?: number; trailingLines?: number }) {
+  const file = useMemo<FileDiff>(() => ({
+    ...(path ? { path } : {}), status: before ? 'modified' : 'created', binary: false,
+    hunks: [{ before, after, ...(lineOffset !== undefined ? { lineOffset } : {}), ...(newLineOffset !== undefined ? { newLineOffset } : {}), ...(trailingLines !== undefined ? { trailingLines } : {}) }],
+  }), [path, before, after, lineOffset, newLineOffset, trailingLines]);
+  return <FileDiffView file={file} {...card} />;
+}
+
+/** One file's changes in a tool call: its hunks in one card, the unchanged lines between them folded. */
+export function FileDiffView({ file, nameOnly, onOpenPath, onRevealPath, outside, remember = 'diff' }: DiffCardProps & { file: FileDiff }) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
+  const { path } = file;
   const canOpen = !resources || Boolean(path && resources.resources[path]);
-  const diff = useMemo(() => lineDiff(before, after, 3, lineOffset, trailingLines, newLineOffset ?? lineOffset), [before, after, lineOffset, newLineOffset, trailingLines]);
+  const diff = useMemo(() => file.hunks.length || file.omitted ? fileDiffLines(file) : undefined, [file]);
   const [expanded, setExpanded] = useRemembered(`${remember}:all`, false);
   const hiddenLines = diff && !expanded ? Math.max(0, diff.lines.length - DIFF_PREVIEW_LINES) : 0;
   const shownLines = diff ? (hiddenLines ? diff.lines.slice(0, DIFF_PREVIEW_LINES) : diff.lines) : [];
   // Prose is read, not scanned by column: its lines run to a paragraph each, so they fold instead of scrolling sideways.
   const wrap = Boolean(path && /\.(md|mdx|mdc|markdown|txt|rst)$/i.test(path));
   // A file that did not exist has no old line numbers to show.
-  const created = !before;
-  const stats = (diff || created) && (
+  const created = file.status === 'created';
+  const added = (diff?.added ?? 0) + (diff ? 0 : file.counted?.added ?? 0);
+  const removed = (diff?.removed ?? 0) + (diff ? 0 : file.counted?.removed ?? 0);
+  const stats = (
     <span className="ml-1 flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
       {created && <span className="font-sans text-fg-3"><Trans>新文件</Trans></span>}
-      {diff && diff.added > 0 && <span className="text-[var(--diff-add-marker)]">+{diff.added}</span>}
-      {diff && diff.removed > 0 && <span className="text-[var(--diff-del-marker)]">−{diff.removed}</span>}
+      {file.status === 'deleted' && <span className="font-sans text-fg-3"><Trans>已删除</Trans></span>}
+      {added > 0 && <span className="text-[var(--diff-add-marker)]">+{added}</span>}
+      {removed > 0 && <span className="text-[var(--diff-del-marker)]">−{removed}</span>}
     </span>
   );
   return (
-    <div className="overflow-hidden rounded-lg bg-subtle">
+    <div className="overflow-hidden rounded-container bg-subtle">
       <div className="flex min-h-8 items-center gap-2 edge-b bg-subtle px-3 text-xs no-hover:min-h-11">
         {path ? (
           <span className="group/diffpath flex min-w-0 flex-1 items-center gap-1 max-md:flex-wrap">
@@ -221,13 +241,15 @@ export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOff
           </div>
           {hiddenLines > 0 && (
             <Tip label={t`在 Finder 中显示`}>
-              <button type="button" onClick={() => setExpanded(true)} className="mx-3 my-1 block rounded bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
+              <button type="button" onClick={() => setExpanded(true)} className="mx-3 my-1 block rounded-piece bg-hover px-2 py-0.5 font-sans text-2xs text-fg-3 hover:text-fg-2 no-hover:min-h-11">
                 {t`省略 ${formatNumber(hiddenLines)} 行 · 展开全部`}
               </button>
             </Tip>
           )}
         </div>
-      ) : <CodeBlock className="rounded-none border-0" maxHeight="max-h-80" copy={after} remember={`${remember}:file`}>{after}</CodeBlock>}
+      ) : (file.binary || file.counted) && (
+        <div className={cn('font-sans text-2xs text-fg-3', CODE_PADDING)}>{file.binary ? <Trans>二进制文件</Trans> : <Trans>改动过大，未保留内容</Trans>}</div>
+      )}
     </div>
   );
 }
@@ -329,7 +351,7 @@ export const PlanBlock = memo(function PlanBlock({ entries }: { entries: Record<
   if (!entries.length) return null;
   const done = entries.filter((entry) => entry.status === 'completed').length;
   return (
-    <div className="rounded-xl bg-subtle px-4 py-3">
+    <div className="rounded-container bg-subtle px-4 py-3">
       <div className="mb-2.5 flex items-center gap-2 text-sm">
         <IconListTodo className="size-4 text-fg-3" />
         <span className="font-medium text-fg">{t`待办`}</span>
@@ -448,13 +470,13 @@ export const StatusRow = memo(function StatusRow({
                 aria-expanded={detailOpen}
                 aria-controls={detailId}
                 onClick={() => setDetailOpen(!detailOpen)}
-                className="inline-flex min-h-6 items-center gap-1 rounded-sm px-1 -ml-1 text-2xs text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
+                className="inline-flex min-h-6 items-center gap-1 rounded-small px-1 -ml-1 text-2xs text-fg-3 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
               >
                 <IconChevronRight aria-hidden className={cn('size-3 transition-transform duration-[var(--duration-fast)]', detailOpen && 'rotate-90')} />
                 <span>{detailOpen ? t`隐藏原始错误` : t`查看原始错误`}</span>
               </button>
               <Collapse open={detailOpen}>
-                <div id={detailId} className="relative mt-1.5 rounded-lg bg-bg/75 text-xs text-fg-3">
+                <div id={detailId} className="relative mt-1.5 rounded-container bg-bg/75 text-xs text-fg-3">
                   <pre className="max-h-48 select-text overflow-auto whitespace-pre-wrap break-words p-2.5 pr-10 font-mono no-hover:pr-12">{presented.detail}</pre>
                   <CopyButton text={presented.detail} className="absolute right-1 top-1 no-hover:right-0 no-hover:top-0" />
                 </div>
@@ -473,7 +495,7 @@ export const ImageBlock = memo(function ImageBlock({ src }: { src: string }) {
   const resources = useTranscriptResources();
   const source = resources ? resources.resources[src]?.url ?? (/^(?:https?:|data:image\/)/i.test(src) ? src : undefined) : src;
   if (!source) return <span className="text-xs text-fg-3"><Trans>图片不可用</Trans></span>;
-  return <ZoomableImage src={source} name={t`Agent 附加的图片`} maxHeight={448} className="rounded-xl" placeholder="large" />;
+  return <ZoomableImage src={source} name={t`Agent 附加的图片`} maxHeight={448} className="rounded-container" placeholder="large" />;
 });
 
 /** A notice's own numbers, in the same compact shape the subagent list uses. */

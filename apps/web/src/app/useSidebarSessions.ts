@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { isDoneUnseen, type Session } from '@contracts';
+import { isDoneUnseen, isUnlistedPluginSession, type Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { isAssistantProject, sidebarProjectMap } from '@/lib/project-family';
 import { isActiveSession } from '@/lib/session-order';
@@ -27,6 +27,20 @@ interface Filters {
   activeOnly?: boolean;
 }
 
+/** Whether an `agent_call` session currently depends on `listed` to appear in the main sidebar list. */
+export function canToggleCallListed(
+  session: Session | undefined,
+  sessions: readonly Session[],
+  projects: readonly ProjectRecord[],
+): boolean {
+  if (!session || session.archivedAt || session.pinnedAt || session.agentMemberId) return false;
+  if (session.origin?.kind !== 'call' || !session.origin.sessionId) return false;
+  const caller = sessions.find((item) => item.id === session.origin!.sessionId);
+  if (!caller || caller.archivedAt || caller.agentMemberId) return false;
+  if (projects.some((project) => project.id === caller.projectId && isAssistantProject(project))) return false;
+  return !projects.some((project) => project.id === session.projectId && isAssistantProject(project));
+}
+
 /** The timeline and project groups show these same rows. Count unread before either layout folds its rows. */
 export function selectSidebarSessions(sessions: readonly Session[], visibleProjects: ReadonlyMap<string, ProjectRecord>, filters: Filters, assistantProjectIds?: ReadonlySet<string>) {
   const sessionsById = new Map(sessions.map((session) => [session.id, session]));
@@ -36,14 +50,14 @@ export function selectSidebarSessions(sessions: readonly Session[], visibleProje
   for (const session of sessions) {
     if (!visibleProjects.has(session.projectId)) continue;
     // Standing team member conversations live under the 团队 section, like the 个人助理's (docs/TEAM.md).
-    if (session.agentMemberId) continue;
+    if (session.agentMemberId || isUnlistedPluginSession(session)) continue;
     const origin = session.origin;
     if (origin?.kind === 'assistant' || origin?.kind === 'council' || origin?.kind === 'discussion') continue;
     const selected = session.id === filters.selectedSessionId;
     if (origin?.kind === 'call' && origin.sessionId) {
       const caller = sessionsById.get(origin.sessionId);
       if (caller && (caller.agentMemberId || assistantProjectIds?.has(caller.projectId))) continue;
-      if (caller && !caller.archivedAt && !selected) continue;
+      if (caller && !caller.archivedAt && !session.listed && !session.pinnedAt) continue;
     }
     const inScope = inSidebarServerScope(session, filters.serverFilter, filters.selfServerId);
     // Keep the open row reachable without admitting an out-of-scope session to the unread count.

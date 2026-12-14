@@ -1,68 +1,92 @@
 import { gunzipSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
-import * as XLSX from 'xlsx';
 import { escapeHtml } from './document.js';
 import { decodePreviewText, extensionOf, MAX_PREVIEW_FILE_BYTES } from './formats.js';
 import type { PreviewFragment, PreviewParseInput } from './parse.js';
 
-const ROWS = 1000, COLS = 100, SHEETS = 12, CELLS = 100_000, ENTRIES = 10_000;
-const tableScript = `document.addEventListener('click',event=>{const button=event.target.closest('button[data-sheet]');if(!button)return;document.querySelectorAll('[data-sheet-panel]').forEach(panel=>{panel.hidden=panel.dataset.sheetPanel!==button.dataset.sheet});document.querySelectorAll('button[data-sheet]').forEach(tab=>tab.setAttribute('aria-selected',String(tab===button)))})`;
+const ROWS = 1000, COLS = 100, CELL_CHARACTERS = 32_768, CHARACTERS = 2_000_000, ENTRIES = 10_000;
 
-/** ZIP-backed workbooks get an expansion preflight before SheetJS touches any member. Listing
- * through a false filter reads only the central directory, never inflating attacker-supplied data. */
-function checkWorkbookZip(data: Uint8Array): void {
-  if (data[0] !== 0x50 || data[1] !== 0x4b) return;
-  let bytes = 0, entries = 0;
-  unzipSync(data, { filter(file) {
-    bytes += file.originalSize;
-    if (++entries > ENTRIES || bytes > 64 * 1024 * 1024) throw new Error('工作簿解压后超过预览限制');
-    return false;
-  } });
+function columnLabel(index: number): string {
+  let label = '';
+  for (let column = index + 1; column > 0; column = Math.floor((column - 1) / 26)) {
+    label = String.fromCharCode(65 + (column - 1) % 26) + label;
+  }
+  return label;
 }
 
-export async function spreadsheetPreview({ data, name }: PreviewParseInput): Promise<PreviewFragment> {
-  checkWorkbookZip(data);
-  const ext = extensionOf(name);
-  const source = ext === 'csv' || ext === 'tsv' ? decodePreviewText(data) : data;
+export function tablePreview({ data, name }: PreviewParseInput): PreviewFragment {
+  const source = decodePreviewText(data);
   if (source === undefined) throw new Error('无法读取表格文本编码');
-  const options: XLSX.ParsingOptions = {
-    type: typeof source === 'string' ? 'string' : 'array', dense: true, raw: true,
-    cellHTML: false, cellStyles: false, cellFormula: false, cellNF: false,
-    bookVBA: false, bookDeps: false, sheetRows: ROWS + 1,
-    ...(ext === 'tsv' ? { FS: '\t' } : {}),
+  const separator = extensionOf(name) === 'tsv' ? '\t' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let columns = 0;
+  let field = '';
+  let fieldStart = true;
+  let fieldClipped = false;
+  let quoted = false;
+  let clipped = false;
+  let remaining = CHARACTERS;
+
+  const finishField = () => {
+    if (row.length < COLS) {
+      row.push(escapeHtml(field) + (fieldClipped ? '…' : ''));
+      remaining -= field.length;
+    } else clipped = true;
+    clipped ||= fieldClipped;
+    field = '';
+    fieldStart = true;
+    fieldClipped = false;
   };
-  const metadata = XLSX.read(source, { ...options, bookSheets: true });
-  const names = metadata.SheetNames.slice(0, SHEETS);
-  const workbook = XLSX.read(source, { ...options, sheets: names });
-  let budget = CELLS;
-  let characters = 2_000_000;
-  let clipped = metadata.SheetNames.length > SHEETS;
-  const cellText = (value: unknown): string => {
-    const raw = String(value ?? '');
-    const shown = raw.slice(0, Math.min(32_768, characters));
-    characters -= shown.length;
-    if (shown.length < raw.length) clipped = true;
-    return escapeHtml(shown) + (shown.length < raw.length ? '…' : '');
+  const finishRow = () => {
+    finishField();
+    columns = Math.max(columns, row.length);
+    rows.push(row);
+    row = [];
   };
-  const panels = names.map((title, index) => {
-    const sheet = workbook.Sheets[title];
-    let table = '';
-    if (sheet?.['!ref'] && budget > 0) {
-      const range = XLSX.utils.decode_range(sheet['!ref']);
-      const columns = Math.min(COLS, range.e.c - range.s.c + 1);
-      const rows = Math.min(ROWS, range.e.r - range.s.r + 1, Math.floor(budget / Math.max(1, columns)));
-      if (columns <= 0 || rows <= 0) return '';
-      const end = { r: range.s.r + rows - 1, c: range.s.c + columns - 1 };
-      clipped ||= end.r < range.e.r || end.c < range.e.c || !!sheet['!fullref'];
-      const values = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '', blankrows: true, range: { s: range.s, e: end } });
-      budget -= rows * columns;
-      table = `<div class="table-scroll"><table><thead><tr><th></th>${Array.from({ length: columns }, (_, c) => `<th>${XLSX.utils.encode_col(range.s.c + c)}</th>`).join('')}</tr></thead><tbody>${values.map((row, r) => `<tr><th>${range.s.r + r + 1}</th>${Array.from({ length: columns }, (_, c) => `<td>${cellText(row[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+
+  // RFC 4180 quoting, with LF and bare CR accepted alongside CRLF. Scan discarded
+  // columns too so their quoted line breaks never become the next record.
+  for (let i = 0; i < source.length; i++) {
+    if (rows.length === ROWS) {
+      clipped = true;
+      break;
     }
-    return `<section class="sheet" data-sheet-panel="${index}" role="tabpanel" id="sheet-${index}"${index ? ' hidden' : ''}>${table}</section>`;
-  });
-  if (budget <= 0) clipped = true;
-  const nav = `<nav role="tablist">${names.map((title, index) => `<button type="button" role="tab" data-sheet="${index}" aria-controls="sheet-${index}" aria-selected="${index === 0}">${escapeHtml(title)}</button>`).join('')}</nav>`;
-  return { body: `<main>${nav}${panels.join('')}${clipped ? `<p class="muted">仅显示前 ${SHEETS} 个工作表、每表 ${ROWS} 行及 ${COLS} 列，合计最多 ${CELLS} 个单元格</p>` : ''}</main>`, scripts: [tableScript] };
+    const char = source[i]!;
+    if (quoted && char === '"') {
+      if (source[i + 1] === '"') i++;
+      else {
+        quoted = false;
+        continue;
+      }
+    } else if (!quoted) {
+      if (fieldStart && char === '"') {
+        quoted = true;
+        fieldStart = false;
+        continue;
+      }
+      if (char === separator) {
+        finishField();
+        continue;
+      }
+      if (char === '\r' || char === '\n') {
+        if (char === '\r' && source[i + 1] === '\n') i++;
+        finishRow();
+        continue;
+      }
+    }
+    fieldStart = false;
+    if (row.length < COLS) {
+      if (field.length < Math.min(CELL_CHARACTERS, remaining)) field += char;
+      else fieldClipped = true;
+    }
+  }
+  if (row.length || !fieldStart) finishRow();
+
+  const header = Array.from({ length: columns }, (_, index) => `<th>${columnLabel(index)}</th>`).join('');
+  const body = rows.map((cells, index) => `<tr><th>${index + 1}</th>${Array.from({ length: columns }, (_, column) => `<td>${cells[column] ?? ''}</td>`).join('')}</tr>`).join('');
+  const table = columns ? `<div class="table-scroll delimited-table"><table><thead><tr><th></th>${header}</tr></thead><tbody>${body}</tbody></table></div>` : '';
+  return { body: `<main>${table}${clipped ? `<p class="muted">预览已截断，最多显示 ${ROWS} 行、${COLS} 列及 ${CHARACTERS.toLocaleString('en-US')} 个字符</p>` : ''}</main>`, styles: '.delimited-table td{white-space:pre-wrap}' };
 }
 
 interface ArchiveEntry { name: string; size: number; compressed?: number; type?: string }

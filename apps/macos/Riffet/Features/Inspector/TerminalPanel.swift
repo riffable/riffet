@@ -3,107 +3,51 @@ import UniformTypeIdentifiers
 import SwiftUI
 import RiffetKit
 
-/// The conversation's terminal (the CLI's own TUI) or a shell in the project, rendered behind
-/// [TerminalSurfaceBackend] over `WS /api/terminals/:id/ws`. Control and resize follow the phone's
-/// `TerminalConnection`: this Mac watches until it types, and only the controlling client resizes the pane.
-struct TerminalPanel: View {
+/// A terminal tab of the side panel: a shell of the project, or the conversation's own terminal (the
+/// CLI's own TUI). Rendered behind [TerminalSurface] over `WS /api/terminals/:id/ws`. Control and resize
+/// follow the phone's `TerminalConnection`: this Mac watches until it types, and only the controlling
+/// client resizes the pane.
+struct TerminalTabPane: View {
     let workbench: Workbench
-    let project: Project
-    let session: Session?
+    let projectId: String
+    let terminalId: String
+    let title: String
+    /// A shell of the project: closing its tab ends it. The conversation's terminal only leaves the panel.
+    let isShell: Bool
+    let end: () -> Void
     @Environment(\.palette) private var palette
-    @State private var shells: [TerminalInfo] = []
-    @State private var error: String?
 
-    private var selection: String? { workbench.terminalDock.selections[project.id] }
-
-    private var options: [(id: String, title: String)] {
-        var result: [(String, String)] = []
-        if let id = session?.terminalId { result.append((id, String(localized: "Agent 终端"))) }
-        result += shells.map { shell in
-            let name = [shell.paneTitle, shell.foregroundCommand, shell.title]
-                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first { !$0.isEmpty } ?? "Shell"
-            return (shell.id, name)
-        }
-        return result
-    }
+    private var dock: TerminalDock { workbench.terminalDock }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let error { Text(error).font(RiffetFont.caption).foregroundStyle(palette.danger).padding(6) }
-            if let selection {
-                TerminalSurface(
-                    workbench: workbench, terminalId: selection,
-                    title: options.first { $0.id == selection }?.title ?? "Shell", options: options,
-                    onSelect: { workbench.terminalDock.select($0, projectId: project.id) },
-                    onNew: { Task { await workbench.terminalDock.openShell(projectId: project.id, createNew: true) } },
-                    onTerminate: shells.contains { $0.id == selection } ? { Task { await close(selection) } } : nil,
-                    onCollapse: hide, focusRequest: workbench.terminalDock.focusRequest
-                )
-                    .id(selection)
-            } else {
-                HStack {
-                    Text("终端").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                    Spacer()
-                    Button(action: hide) { Image(icon: "chevron.down").font(.riffet(size: S(11))) }
-                        .buttonStyle(IconButtonStyle(size: 24)).help("收起终端面板")
-                        .accessibilityLabel("收起终端面板")
-                }
-                .padding(.horizontal, Space.sm).frame(height: InspectorMetrics.headerHeight)
-                ContentUnavailableView {
-                    Label("没有终端", icon: "terminal")
-                } actions: {
-                    Button("新建 Shell") { Task { await workbench.terminalDock.openShell(projectId: project.id, createNew: true) } }
-                        .buttonStyle(ChipButtonStyle()).disabled(workbench.terminalDock.openingShell)
-                }
+        if workbench.showsTerminalPage, terminalId == workbench.selected?.terminalId {
+            // The conversation's terminal page shows this terminal: one surface cannot sit in two hosts.
+            ContentUnavailableView {
+                Label("终端在对话页中显示", icon: "terminal")
+            } actions: {
+                Button("返回对话") { workbench.showsTerminalPage = false }.buttonStyle(SolidButtonStyle(kind: .secondary))
+            }
+        } else {
+            TerminalSurface(
+                workbench: workbench, terminalId: terminalId, title: title,
+                onNew: { Task { await dock.openShell(projectId: projectId, createNew: true) } },
+                onTerminate: isShell ? end : nil,
+                onPopOut: { workbench.closeInspectorTab(.terminal(terminalId)) }
+            )
+            .id(terminalId)
+            // Only an explicit request takes the keys: a new shell, ⌃`, the reader picking the tab.
+            .task(id: dock.focusTarget) {
+                guard dock.focusTarget == terminalId else { return }
+                dock.focusTarget = nil
+                await Task.yield()
+                dock.controller(for: terminalId).focus()
             }
         }
-        .onChange(of: session?.terminalId) { _, id in
-            if selection == nil { workbench.terminalDock.selections[project.id] = id }
-        }
-        .task(id: project.id) { await loadShells() }
-        .onChange(of: workbench.terminalDock.focus?.id, initial: true) { _, _ in
-            guard let terminal = workbench.terminalDock.focus, terminal.projectId == project.id else { return }
-            if !shells.contains(where: { $0.id == terminal.id }) { shells.append(terminal) }
-            workbench.terminalDock.selections[project.id] = terminal.id
-            workbench.terminalDock.focus = nil
-        }
-    }
-
-    /// Shells already running in this project, so a reopened panel finds them again.
-    private func loadShells() async {
-        let knownIds = Set(shells.map(\.id))
-        guard let all = try? await workbench.host.api?.terminals(), !Task.isCancelled else { return }
-        let loaded = all.filter { $0.projectId == project.id && $0.kind == .shell && $0.state != .exited }
-        // A create/open action can add a shell while this older list request is in flight.
-        let added = shells.filter { shell in !knownIds.contains(shell.id) && !loaded.contains { $0.id == shell.id } }
-        shells = loaded + added
-        if !options.contains(where: { $0.id == selection }) {
-            workbench.terminalDock.selections[project.id] = options.first?.id
-        }
-    }
-
-    private func close(_ id: String) async {
-        do {
-            guard let api = workbench.host.api else { throw LocalPairing.Failure(message: String(localized: "服务器未连接，请稍后重试")) }
-            _ = try await api.closeTerminal(id: id)
-            workbench.terminalDock.evictController(for: id)
-            shells.removeAll { $0.id == id }
-            error = nil
-            if selection == id { workbench.terminalDock.select(options.first?.id, projectId: project.id) }
-        } catch {
-            self.error = error.riffetMessage
-        }
-    }
-
-    private func hide() {
-        workbench.terminalDock.hide()
-        NotificationCenter.default.post(name: .riffetFocusComposer, object: workbench)
     }
 }
 
-/// One title row: the menu manages terminals, the chevron collapses the dock, and X ends
-/// the selected shell. Agent terminals expose only collapse, keeping the session running.
+/// One title row: the menu manages the terminal, search and a window of its own. Ending a shell is
+/// the tab's close; the agent's terminal has no end, keeping the session running.
 struct TerminalSurface<Accessory: View>: View {
     let workbench: Workbench
     let terminalId: String
@@ -112,8 +56,8 @@ struct TerminalSurface<Accessory: View>: View {
     var onSelect: ((String) -> Void)?
     var onNew: (() -> Void)?
     var onTerminate: (() -> Void)?
-    var onCollapse: (() -> Void)?
-    var focusRequest = 0
+    /// Runs before the terminal opens in a window of its own, to take it out of the panel.
+    var onPopOut: (() -> Void)?
     var allowPopOut = true
     var clientIdOverride: String?
     var controllerOverride: TerminalController?
@@ -121,7 +65,6 @@ struct TerminalSurface<Accessory: View>: View {
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var colorScheme
     @State private var confirmInterrupt = false
-    @State private var confirmTerminate = false
     @State private var error: String?
     @State private var menuAnchor = MenuAnchor()
     @State private var searchQuery = ""
@@ -141,14 +84,14 @@ struct TerminalSurface<Accessory: View>: View {
                     HStack(spacing: 6) {
                         Image(icon: "terminal")
                         Text(displayTitle).lineLimit(1)
-                        Image(icon: "ellipsis").font(.riffet(size: S(11), weight: .semibold))
+                        Image(icon: "ellipsis").font(.riffet(size: S(11), weight: .medium))
                     }
                     .font(.riffet(size: S(12)))
                     .foregroundStyle(palette.fg3)
                 }
                 .buttonStyle(ChipButtonStyle())
                 .background(MenuAnchorView(anchor: menuAnchor))
-                .help(controller.cwd.map { "\($0) · \(controller.status)" } ?? "终端菜单 · \(controller.status)")
+                .tip(controller.cwd.map { "\($0) · \(controller.status)" } ?? "终端菜单 · \(controller.status)")
                 .accessibilityLabel("\(displayTitle)菜单")
                 if let code = controller.lastExitCode, code != 0 {
                     Text("\(code)")
@@ -157,48 +100,31 @@ struct TerminalSurface<Accessory: View>: View {
                         .padding(.horizontal, Space.xs)
                         .padding(.vertical, Space.xxs)
                         .background(palette.danger.opacity(0.12), in: RoundedRectangle(cornerRadius: Radius.control))
-                        .help("上一条命令退出码")
+                        .tip("上一条命令退出码")
                 }
                 if !controller.live { Text(controller.status).font(.riffet(size: S(11))).foregroundStyle(palette.fg4).lineLimit(1) }
                 if controller.pasting { Spinner(size: .small) }
                 Spacer(minLength: Space.sm)
                 Button { toggleSearch() } label: {
-                    Image(icon: "magnifyingglass").font(RiffetFont.caption)
+                    Image(icon: "magnifyingglass").font(.riffet(size: S(12)))
                 }
-                .buttonStyle(IconButtonStyle(size: 24))
-                .help("在终端中查找 (⌘F)")
+                .buttonStyle(IconButtonStyle())
+                .tip("在终端中查找 (⌘F)")
                 .accessibilityLabel("在终端中查找")
                 if allowPopOut {
                     Button { popOutWindow() } label: {
-                        Image(icon: "macwindow.badge.plus").font(RiffetFont.caption)
+                        Image(icon: "macwindow.badge.plus").font(.riffet(size: S(12)))
                     }
-                    .buttonStyle(IconButtonStyle(size: 24))
-                    .help("在新窗口中打开")
+                    .buttonStyle(IconButtonStyle())
+                    .tip("在新窗口中打开")
                     .accessibilityLabel("在新窗口中打开")
-                }
-                if let onCollapse {
-                    Button(action: onCollapse) { Image(icon: "chevron.down").font(.riffet(size: S(11), weight: .semibold)) }
-                        .buttonStyle(IconButtonStyle(size: 24))
-                        .help("收起终端面板（进程继续运行）")
-                        .accessibilityLabel("收起终端面板")
-                }
-                if onTerminate != nil {
-                    Button { confirmTerminate = true } label: {
-                        Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold))
-                    }
-                    .buttonStyle(IconButtonStyle(size: 24))
-                    .help("关闭当前 Shell")
-                    .accessibilityLabel("关闭当前 Shell")
                 }
                 accessory
             }
-            .padding(.horizontal, Space.md)
+            .padding(.leading, Space.md)
+            .padding(.trailing, Space.sm)
             .frame(height: InspectorMetrics.headerHeight)
-            PanelRule()
-            if controller.searchOpen {
-                searchBar
-                PanelRule()
-            }
+            if controller.searchOpen { searchBar }
             if let error { Text(error).font(RiffetFont.caption).foregroundStyle(palette.danger).padding(6) }
             if let notice = controller.pasteNotice { Text(notice).font(RiffetFont.caption).foregroundStyle(palette.danger).padding(6) }
             ZStack(alignment: .bottomTrailing) {
@@ -258,19 +184,12 @@ struct TerminalSurface<Accessory: View>: View {
         .onChange(of: searchQuery) { _, _ in if controller.searchOpen { runSearch(forward: true) } }
         .onChange(of: searchCaseSensitive) { _, _ in if controller.searchOpen { runSearch(forward: true) } }
         .onChange(of: searchRegex) { _, _ in if controller.searchOpen { runSearch(forward: true) } }
-        .onChange(of: focusRequest, initial: true) { _, request in
-            if request > 0, !workbench.terminalDock.automatic { controller.focus() }
-        }
-        .confirmationDialog("中断当前进程？", isPresented: $confirmInterrupt) {
-            Button("中断", role: .destructive) { Task { await interrupt() } }
-        } message: {
-            Text("会向终端发送 Ctrl+C。Agent 会停止当前任务，并可能接着发送它自己排队的消息。")
-        }
-        .confirmationDialog("关闭当前 Shell？", isPresented: $confirmTerminate) {
-            Button("关闭 Shell", role: .destructive) { onTerminate?() }
-        } message: {
-            Text("这个 Shell 及其中运行的进程将结束。")
-        }
+        .confirmSheet(
+            "中断当前进程？",
+            isPresented: $confirmInterrupt,
+            message: Text("会向终端发送 Ctrl+C。Agent 会停止当前任务，并可能接着发送它自己排队的消息。"),
+            action: SheetAction("中断", kind: .danger) { Task { await interrupt() } }
+        )
     }
 
     private var searchBar: some View {
@@ -294,30 +213,30 @@ struct TerminalSurface<Accessory: View>: View {
                     .foregroundStyle(searchCaseSensitive ? palette.accent : palette.fg3)
             }
             .buttonStyle(IconButtonStyle(size: 22))
-            .help("区分大小写")
+            .tip("区分大小写")
             Button { searchRegex.toggle() } label: {
                 Text(verbatim: ".*").font(RiffetFont.codeSmall)
                     .foregroundStyle(searchRegex ? palette.accent : palette.fg3)
             }
             .buttonStyle(IconButtonStyle(size: 22))
-            .help("正则表达式")
+            .tip("正则表达式")
             Button { runSearch(forward: false) } label: {
                 Image(icon: "arrow.up").font(RiffetFont.caption)
             }
             .buttonStyle(IconButtonStyle(size: 22))
             .disabled(searchQuery.isEmpty)
-            .help("上一个匹配")
+            .tip("上一个匹配")
             Button { runSearch(forward: true) } label: {
                 Image(icon: "arrow.down").font(RiffetFont.caption)
             }
             .buttonStyle(IconButtonStyle(size: 22))
             .disabled(searchQuery.isEmpty)
-            .help("下一个匹配")
+            .tip("下一个匹配")
             Button { closeSearch() } label: {
                 Image(icon: "xmark").font(RiffetFont.caption)
             }
             .buttonStyle(IconButtonStyle(size: 22))
-            .help("关闭查找")
+            .tip("关闭查找")
         }
         .padding(.horizontal, Space.md)
         .frame(height: InspectorMetrics.headerHeight)
@@ -330,7 +249,7 @@ struct TerminalSurface<Accessory: View>: View {
     }
 
     private func popOutWindow() {
-        if let onCollapse { onCollapse() }
+        onPopOut?()
         WindowRouter.shared.openTerminal(terminalId)
     }
 
@@ -408,7 +327,7 @@ struct TerminalSurface<Accessory: View>: View {
         }
         if onTerminate != nil {
             menu.addItem(.separator())
-            add(String(localized: "关闭当前 Shell")) { confirmTerminate = true }
+            add(String(localized: "关闭当前 Shell")) { onTerminate?() }
         }
         if menuAnchor.popUp(menu) { selected?() }
     }
@@ -426,11 +345,11 @@ struct TerminalSurface<Accessory: View>: View {
 extension TerminalSurface where Accessory == EmptyView {
     init(workbench: Workbench, terminalId: String, title: String = String(localized: "Agent 终端"), options: [(id: String, title: String)] = [],
          onSelect: ((String) -> Void)? = nil, onNew: (() -> Void)? = nil, onTerminate: (() -> Void)? = nil,
-         onCollapse: (() -> Void)? = nil, focusRequest: Int = 0, allowPopOut: Bool = true,
+         onPopOut: (() -> Void)? = nil, allowPopOut: Bool = true,
          clientIdOverride: String? = nil, controllerOverride: TerminalController? = nil) {
         self.init(workbench: workbench, terminalId: terminalId, title: title, options: options,
-                  onSelect: onSelect, onNew: onNew, onTerminate: onTerminate, onCollapse: onCollapse,
-                  focusRequest: focusRequest, allowPopOut: allowPopOut, clientIdOverride: clientIdOverride,
+                  onSelect: onSelect, onNew: onNew, onTerminate: onTerminate, onPopOut: onPopOut,
+                  allowPopOut: allowPopOut, clientIdOverride: clientIdOverride,
                   controllerOverride: controllerOverride, accessory: { EmptyView() })
     }
 }
@@ -504,7 +423,7 @@ final class TerminalController {
     /// NSColors against whichever window happens to be current during SwiftUI's update.
     func applyAppearance(theme: ThemeEntry, dark appDark: Bool, fontSize: CGFloat) {
         appearanceConfiguration = (theme, appDark, fontSize)
-        // Without a recorded appearance the pane keeps tmux's default colours, painted with this theme.
+        // Without a recorded appearance the pane keeps riffet-mux's default colours, painted with this theme.
         let page = appDark ? theme.values.dark : theme.values.light
         let appearance = launchAppearance ?? TerminalAppearance(foreground: String(page.fg.hex.prefix(7)), background: String(page.bg.hex.prefix(7)))
         let dark = appearance.dark

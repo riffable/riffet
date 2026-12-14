@@ -15,7 +15,7 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendProfileSettingsUpdate
 import riffet.contracts.PatchValue
-import riffet.ui.app.LocalPageBack
+import riffet.ui.page.LocalPageBack
 import riffet.ui.design.GroupField
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.settings.*
@@ -61,7 +61,7 @@ internal fun AddProviderPage(controller: SettingsController, backendId: NativeBa
     ) {
         ControllerMessages(controller)
         SettingsGroup("") {
-            ProviderConnectionChoices(connection, sources, !busy && sourcesLoaded, availableSources) { next ->
+            ProviderConnectionChoices(connection, sources, !busy && sourcesLoaded, availableSources, allowCustomApi = hasEndpoint(backendId)) { next ->
                 if (connectionChoice(next, sources) != choice) { apiEndpoint = ""; apiKey = "" }
                 connection = next
             }

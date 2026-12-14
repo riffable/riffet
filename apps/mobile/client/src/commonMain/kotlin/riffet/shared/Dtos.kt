@@ -10,6 +10,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -354,6 +355,8 @@ data class PluginDescriptor(
     val requires: List<PluginRequirement>? = null,
     /** What the package declares statically, read without running its code; absent on an older server. */
     val declared: PluginDeclarations? = null,
+    /** The plugin list's group (`PluginGroup.wire`), when the server sends it from the unfiltered declarations; see [placement]. */
+    val group: String? = null,
     /** Per entry, whether the package's `hostApi` ranges match this host; a client skips an entry whose `ok` is false. */
     val compatibility: PluginCompatibility? = null,
     /** A development or installed package's web entry, a script served at `/api/integrations/<id>/files/<path>`; [WebEntry.integrity] is `sha256-<hex>`. */
@@ -394,6 +397,15 @@ data class PluginDeclarations(
     val page: PluginPageDeclaration? = null,
     /** Model uses the plugin asks the user to choose in Settings; see [ModelUseDeclaration]. */
     val modelUses: List<ModelUseDeclaration>? = null,
+    // Kinds this client does not draw, kept raw so [pluginGroupOf] places the plugin as the server does.
+    val speechRecognizer: JsonElement? = null,
+    val imChannels: JsonElement? = null,
+    val avatarStyles: JsonElement? = null,
+    val diagrams: JsonElement? = null,
+    val queries: JsonElement? = null,
+    val assistantEvents: JsonElement? = null,
+    val assistantPack: JsonElement? = null,
+    val channels: JsonElement? = null,
 )
 
 /** A model choice a plugin declares: [id] is `<pluginId>/<name>`; [fallback] `chat` follows the Quick chat model when none is set. */
@@ -412,7 +424,7 @@ data class PluginPageDeclaration(val title: Map<String, String>? = null)
 data class PluginPageResponse(val page: PluginPage = PluginPage(), val message: String? = null)
 
 @Serializable
-data class PluginPage(val sections: List<PluginPageSection> = emptyList(), val refreshMs: Int? = null)
+data class PluginPage(val sections: List<PluginPageSection> = emptyList(), val refreshMs: Int? = null, val title: String? = null)
 
 @Serializable
 data class PluginPageSection(val id: String, val title: String? = null, val footer: String? = null, val items: List<PluginPageItem> = emptyList())
@@ -433,10 +445,34 @@ data class PluginPageItem(
     val set: Boolean = false,
     val options: List<PluginPageOption> = emptyList(),
     val buttons: List<PluginPageButton> = emptyList(),
+    /** `row`: `ok`, `warning`, `danger` or `neutral`. */
+    val tone: String? = null,
+    val badges: List<String> = emptyList(),
+    /** `row`: a host object the row opens. */
+    val ref: PluginPageRef? = null,
+    /** `link`: the subpage path, or an https address in [url]. */
+    val page: String? = null,
+    val url: String? = null,
+    /** `meter`: 0-100, and `quota` or `progress`. */
+    val percent: Double? = null,
+    val sense: String? = null,
+    val multiline: Boolean = false,
+    val secretHint: String? = null,
+    /** `agent`: the host-drawn Agent, provider and model picker. */
+    val projectId: String? = null,
+    val includeMembers: Boolean = false,
 )
 
+/** A host object a page row stands for. */
 @Serializable
-data class PluginPageOption(val value: String, val label: String, val detail: String? = null, val disabled: Boolean = false, val button: PluginPageButton? = null)
+data class PluginPageRef(val kind: String, val id: String)
+
+/** A host-drawn icon for a known subject of an option, e.g. an Agent. */
+@Serializable
+data class PluginPageOptionIcon(val kind: String, val id: String)
+
+@Serializable
+data class PluginPageOption(val value: String, val label: String, val detail: String? = null, val disabled: Boolean = false, val button: PluginPageButton? = null, val icon: PluginPageOptionIcon? = null)
 
 @Serializable
 data class PluginPageButton(
@@ -489,7 +525,11 @@ data class ViewDeclaration(
     val requires: List<String> = emptyList(),
 )
 
-/** `kind` is `tasks` today; [provider] is a task provider of the same plugin. */
+/**
+ * `kind` is `tasks`, `list`, `form`, `detail` or `page`. [provider] is a task provider of the same plugin
+ * (`tasks`); [items] (`list`), [fields] + [command] + [submit] (`form`), [fields] + [actions] (`detail`),
+ * [root] (`page`, the plugin's own page opened at that path) each apply only to their own kind.
+ */
 @Serializable
 data class ViewRenderer(
     val kind: String,
@@ -499,6 +539,8 @@ data class ViewRenderer(
     val actions: List<DeclaredViewItem> = emptyList(),
     val command: String = "",
     val submit: Map<String, String>? = null,
+    /** `page`: the subpage this view opens at; null opens the plugin's page at its own root. */
+    val root: String? = null,
 )
 @Serializable
 data class DeclaredViewItem(val id: String, val title: Map<String, String> = emptyMap(), val description: Map<String, String>? = null, val command: String? = null, val args: Map<String, JsonPrimitive> = emptyMap()) {

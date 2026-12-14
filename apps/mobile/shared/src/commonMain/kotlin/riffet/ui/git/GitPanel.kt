@@ -26,8 +26,8 @@ import riffet.ui.settings.SettingsFootnote
 import riffet.ui.settings.SettingsGroup
 import riffet.ui.settings.SettingsPage
 import riffet.ui.settings.SettingsValueRow
-import riffet.ui.app.LocalPageActive
-import riffet.ui.app.PageStack
+import riffet.ui.theme.LocalPageActive
+import riffet.ui.page.PageStack
 import riffet.ui.theme.rememberVisualHostResumed
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.RiffetIconButton
@@ -36,18 +36,18 @@ import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.design.EmptyState
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.app.pageColor
-import riffet.ui.app.cardColor
-import riffet.ui.app.pageBackground
-import riffet.ui.app.coverSystemBars
+import riffet.ui.page.pageColor
+import riffet.ui.page.cardColor
+import riffet.ui.page.pageBackground
+import riffet.ui.page.coverSystemBars
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.itemsIndexed
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.SnackbarNotice
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.SnackbarNotice
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -123,7 +123,7 @@ import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.timeline.CodeBlock
 import riffet.ui.timeline.DiffBlock
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.timeline.formatDateTime
 
 /*
@@ -274,10 +274,10 @@ fun GitPanel(
     }
 
     val busy = state.busy || historyState.busy
-    riffet.ui.app.PageLeaveGuard { !busy }
-    riffet.ui.app.PageHost(pages, modifier) { page, back ->
-        riffet.ui.app.PageLeaveGuard { !busy }
-        val gitBars = riffet.ui.app.systemBarsPadding(includeDisplayCutout = false)
+    riffet.ui.page.PageLeaveGuard { !busy }
+    riffet.ui.page.PageHost(pages, modifier) { page, back ->
+        riffet.ui.page.PageLeaveGuard { !busy }
+        val gitBars = riffet.ui.page.systemBarsPadding(includeDisplayCutout = false)
         when (page) {
             is GitPage.Checkpoint -> GitCheckpointPage(page.id, state, controller, back)
 
@@ -355,7 +355,7 @@ fun GitPanel(
                 }
             }
 
-            riffet.ui.app.PageBody(Modifier.weight(1f).fillMaxWidth()) {
+            riffet.ui.page.PageBody(Modifier.weight(1f).fillMaxWidth()) {
                 when (page) {
                     is GitPage.Diff -> GitDiffPage(
                         target = page.target,
@@ -454,7 +454,7 @@ fun GitPanel(
     }
 
     state.confirmDiscard?.let { path ->
-        if (pageActive) riffet.ui.app.PageBackHandler { controller.cancelPermanentDiscard() }
+        if (pageActive) riffet.ui.page.PageBackHandler { controller.cancelPermanentDiscard() }
         ConfirmDialog(
             title = stringResource(Res.string.git_discard_title, fileBasename(path)),
             message = stringResource(Res.string.git_discard_body),
@@ -489,8 +489,8 @@ private fun RowScope.GitTabActions(
         GitPanelTab.CHECKPOINTS -> PageBarAction(RiffetIcons.Plus, stringResource(Res.string.gitp_new_checkpoint), { onPrompt(GitPrompt.NewCheckpoint) }, enabled = !busy)
         GitPanelTab.WORKTREES -> PageBarAction(RiffetIcons.Plus, stringResource(Res.string.gitp_new_worktree), onNewWorktree, enabled = !busy)
     }
-    if (busy) riffet.ui.app.PageBarProgress()
-    riffet.ui.app.PageMoreAction { close ->
+    if (busy) riffet.ui.page.PageBarProgress()
+    riffet.ui.page.PageMoreAction { close ->
         if (tab == GitPanelTab.CHANGES) {
             RiffetMenuItem(text = stringResource(Res.string.git_stage_all), enabled = canStage, onClick = { close(); controller.stage(allPaths) })
             RiffetMenuItem(text = stringResource(Res.string.git_unstage_all), enabled = canUnstage, onClick = { close(); controller.unstage(allPaths) })
@@ -518,7 +518,7 @@ private fun RowScope.GitTabActions(
 @Composable
 private fun RowScope.GitCommitActions(hash: String, busy: Boolean, onNewBranch: () -> Unit) {
     val clipboard = LocalClipboardManager.current
-    riffet.ui.app.PageMoreAction { close ->
+    riffet.ui.page.PageMoreAction { close ->
         RiffetMenuItem(text = stringResource(Res.string.git_copy_hash), onClick = { close(); clipboard.setText(AnnotatedString(hash)) })
         RiffetMenuItem(text = stringResource(Res.string.git_new_branch_here), enabled = !busy, onClick = { close(); onNewBranch() })
     }
@@ -620,9 +620,9 @@ private fun ChangesTab(
                 Box {
                     ChipButton(label = scopeLabel, active = !working, onClick = { scopeMenu = true })
                     RiffetDropdownMenu(expanded = scopeMenu, onDismissRequest = { scopeMenu = false }) {
-                        RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.UNCOMMITTED) }, selected = working, showCheck = true) { Text(stringResource(Res.string.git_scope_uncommitted), style = typography.body, color = colors.fg) }
-                        if (state.turn != null) RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.TURN) }, selected = scope == GitScope.TURN, showCheck = true) { Text(stringResource(Res.string.git_scope_turn), style = typography.body, color = colors.fg) }
-                        if (status?.base != null) RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.BRANCH) }, selected = scope == GitScope.BRANCH, showCheck = true) { Text(stringResource(Res.string.git_scope_branch), style = typography.body, color = colors.fg) }
+                        RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.UNCOMMITTED) }, selected = working, showCheck = true) { Text(stringResource(Res.string.git_scope_uncommitted), style = typography.menu, color = colors.fg) }
+                        if (state.turn != null) RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.TURN) }, selected = scope == GitScope.TURN, showCheck = true) { Text(stringResource(Res.string.git_scope_turn), style = typography.menu, color = colors.fg) }
+                        if (status?.base != null) RiffetMenuItem(onClick = { scopeMenu = false; controller.selectScope(GitScope.BRANCH) }, selected = scope == GitScope.BRANCH, showCheck = true) { Text(stringResource(Res.string.git_scope_branch), style = typography.menu, color = colors.fg) }
                     }
                 }
             }) else null,
@@ -631,21 +631,21 @@ private fun ChangesTab(
         when {
             status == null && !state.statusLoaded -> CenteredBox { Spinner(size = 20.dp) }
 
-            status == null -> CenteredBox { Text(stringResource(Res.string.git_not_repo), style = typography.body, color = colors.fg3) }
+            status == null -> CenteredBox { Text(stringResource(Res.string.git_not_repo), style = typography.row, color = colors.fg3) }
 
-            working && entries.isEmpty() -> CenteredBox { Text(stringResource(Res.string.git_clean), style = typography.body, color = colors.fg) }
+            working && entries.isEmpty() -> CenteredBox { Text(stringResource(Res.string.git_clean), style = typography.row, color = colors.fg) }
 
-            working && visible.isEmpty() -> CenteredBox { Text(stringResource(Res.string.gitp_no_files), style = typography.body, color = colors.fg3) }
+            working && visible.isEmpty() -> CenteredBox { Text(stringResource(Res.string.gitp_no_files), style = typography.row, color = colors.fg3) }
 
             state.scopedFailed || (!working && scoped == null) -> CenteredBox {
-                if (state.scopedFailed) Text(stringResource(Res.string.git_diff_failed), style = typography.body, color = colors.fg3) else Spinner(size = 20.dp)
+                if (state.scopedFailed) Text(stringResource(Res.string.git_diff_failed), style = typography.row, color = colors.fg3) else Spinner(size = 20.dp)
             }
 
             !working && scoped != null && scoped.files.isEmpty() -> CenteredBox {
                 Text(
                     text = if (scope == GitScope.TURN) stringResource(Res.string.git_no_turn_changes)
                     else stringResource(Res.string.git_no_differences, scoped.ref ?: scoped.base ?: ""),
-                    style = typography.body,
+                    style = typography.row,
                     color = colors.fg,
                 )
             }
@@ -977,7 +977,7 @@ private fun ColumnScope.GitErrorBanner(message: String?) {
 /** A confirmation whose back press closes the dialog, not the page under it. */
 @Composable
 private fun GitConfirm(title: String, message: String?, confirmLabel: String, enabled: Boolean = true, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    if (LocalPageActive.current) riffet.ui.app.PageBackHandler { onDismiss() }
+    if (LocalPageActive.current) riffet.ui.page.PageBackHandler { onDismiss() }
     ConfirmDialog(title = title, confirmLabel = confirmLabel, onConfirm = onConfirm, onDismiss = onDismiss, message = message, danger = true, enabled = enabled)
 }
 
@@ -1001,7 +1001,7 @@ private fun GitCheckpointPage(id: String, state: GitPanelState, controller: GitP
         }
     }
 
-    SettingsPage(title = checkpoint?.title ?: "", onBack = onBack, actions = { if (state.busy) riffet.ui.app.PageBarProgress() }) {
+    SettingsPage(title = checkpoint?.title ?: "", onBack = onBack, actions = { if (state.busy) riffet.ui.page.PageBarProgress() }) {
         GitErrorBanner(state.error)
         if (checkpoint != null) {
             SettingsGroup(title = "") {
@@ -1066,7 +1066,7 @@ private fun GitWorktreePage(
     var confirm by remember { mutableStateOf(false) }
     val detached = stringResource(Res.string.git_detached_head)
 
-    SettingsPage(title = worktree?.let { it.branch ?: detached } ?: "", onBack = onBack, actions = { if (state.busy) riffet.ui.app.PageBarProgress() }) {
+    SettingsPage(title = worktree?.let { it.branch ?: detached } ?: "", onBack = onBack, actions = { if (state.busy) riffet.ui.page.PageBarProgress() }) {
         GitErrorBanner(state.error)
         if (worktree != null) {
             SettingsGroup(title = "") {
@@ -1099,7 +1099,7 @@ private fun GitNewWorktreePage(state: GitPanelState, controller: GitPanelControl
     var base by remember { mutableStateOf("") }
     // The create call reports success while it is still busy refreshing the list, so the guard
     // would refuse an ordinary back; leave as a confirmed save instead.
-    val pageBack = riffet.ui.app.LocalPageBack.current
+    val pageBack = riffet.ui.page.LocalPageBack.current
     EditPage(
         title = stringResource(Res.string.gitp_new_worktree),
         onBack = onBack,

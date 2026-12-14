@@ -207,4 +207,79 @@ describe('Antigravity observation bridge', () => {
     });
     expect(JSON.parse(fallback.stdout)).toEqual({ decision: 'allow' });
   });
+  it('allows symlinked host ancestors outside managed state while still rejecting symlinks inside bridge state', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'riffet-agy-symlink-home-'));
+    roots.push(base);
+    const realHome = join(base, 'data00-home');
+    const linkedHome = join(base, 'home-link');
+    await mkdir(realHome, { recursive: true });
+    await symlink(realHome, linkedHome);
+
+    const paths = agySessionPaths(join(linkedHome, 'state'), 'session');
+    await writeJson(paths.settingsPath, { statusLine: { type: 'command', command: "printf 'via-link\\n'; cat" } }, paths.root);
+    await mkdir(paths.bridgeDir, { recursive: true });
+    const nonce = 'b'.repeat(48);
+    await prepareBridge(paths, nonce);
+
+    const script = join(paths.root, 'bridge', 'capture.cjs');
+    const scriptText = await readFile(script, 'utf8');
+    const canonicalHome = await realpath(realHome);
+    expect(scriptText).toContain(`root=${JSON.stringify(join(canonicalHome, 'state', 'sessions', 'session', 'bridge'))}`);
+    expect(scriptText).toContain(`endpointPath=${JSON.stringify(join(canonicalHome, 'state', 'sessions', 'session', 'launches', 'current', 'steer-hook.json'))}`);
+
+    // Status and steer hook capture work when invoked under the symlinked ancestor path.
+    const conversationId = '11111111-1111-1111-1111-111111111111';
+    const statusResult = await runProcess(process.execPath, [script, 'status'], {
+      cwd: paths.bridgeDir,
+      input: Buffer.from(JSON.stringify({ agent_state: 'idle', conversation_id: conversationId })),
+      timeoutMs: 6000,
+    });
+    expect(statusResult.code).toBe(0);
+    expect(statusResult.stdout).toContain('via-link\n');
+    expect((await readJson(join(paths.root, 'bridge', 'status.json'), paths.root))?.payload.agent_state).toBe('idle');
+
+    const server = new AgySteerHookServer(async (session, gotNonce) => {
+      expect(session).toBe('session');
+      expect(gotNonce).toBe(nonce);
+      return { injectSteps: [{ userMessage: 'via-linked-home' }], terminationBehavior: 'force_continue' };
+    });
+    try {
+      await server.bind({ ...paths, nonce }, 'session');
+      const hookResult = await runProcess(process.execPath, [script, 'hook'], {
+        cwd: paths.bridgeDir,
+        input: Buffer.from(JSON.stringify({ conversationId, hookEventName: 'PostInvocation', initialNumSteps: 1 })),
+        timeoutMs: 6000,
+      });
+      expect(JSON.parse(hookResult.stdout)).toEqual({
+        injectSteps: [{ userMessage: 'via-linked-home' }],
+        terminationBehavior: 'force_continue',
+      });
+    } finally {
+      await server.close();
+    }
+
+    // A leaf symlink inside bridge state is refused by capture.cjs without overwriting its target.
+    const externalFile = join(base, 'outside.json');
+    await writeFile(externalFile, '{"untouched":true}\n');
+    await rm(join(paths.root, 'bridge', 'status.json'), { force: true });
+    await symlink(externalFile, join(paths.root, 'bridge', 'status.json'));
+    await runProcess(process.execPath, [script, 'status'], {
+      cwd: paths.bridgeDir,
+      input: Buffer.from(JSON.stringify({ agent_state: 'working' })),
+      timeoutMs: 6000,
+    });
+    expect(await readFile(externalFile, 'utf8')).toBe('{"untouched":true}\n');
+
+    // A symlink inside the managed bridge directory is still rejected by bridge.ts.
+    const externalDir = join(base, 'external-target');
+    await mkdir(externalDir);
+    await symlink(externalDir, join(paths.root, 'bridge', 'linked-sub'));
+    await expect(writeJson(join(paths.root, 'bridge', 'linked-sub', 'data.json'), {}, paths.root)).rejects.toThrow('linked');
+    expect(await readJson(join(paths.root, 'bridge', 'linked-sub', 'data.json'), paths.root)).toBeUndefined();
+
+    // Replacing a managed directory under paths.root with a symlink is also rejected.
+    await rm(join(paths.root, 'bridge'), { recursive: true, force: true });
+    await symlink(externalDir, join(paths.root, 'bridge'));
+    await expect(prepareBridge(paths, nonce)).rejects.toThrow('linked');
+  });
 });

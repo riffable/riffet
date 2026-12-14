@@ -8,6 +8,8 @@ enum WebPage: Equatable {
     case plugins(id: String? = nil)
     /// A settings section by its Web id (`settingsSections.ts`); nil opens the dialog where it was.
     case settings(section: String? = nil)
+    /// One provider of an Agent in the Web's provider editor.
+    case provider(agent: String, profile: String)
 
     var path: String {
         switch self {
@@ -19,12 +21,16 @@ enum WebPage: Equatable {
         case .council: "/council"
         case .plugins: "/plugins"
         case .settings(let section): section.map { "/settings/\($0)" } ?? "/settings"
+        case .provider: "/settings/providers"
         }
     }
 
     var query: [URLQueryItem] {
-        if case .plugins(let id?) = self { return [URLQueryItem(name: "id", value: id)] }
-        return []
+        switch self {
+        case .plugins(let id?): return [URLQueryItem(name: "id", value: id)]
+        case let .provider(agent, profile): return [URLQueryItem(name: "backend", value: agent), URLQueryItem(name: "profile", value: profile)]
+        default: return []
+        }
     }
 }
 
@@ -78,6 +84,7 @@ struct WebSettingsRow: Identifiable {
     @MainActor static var all: [WebSettingsRow] {
         [
             WebSettingsRow(section: "titles", title: String(localized: "标题规则"), symbol: "pencil.line", group: .behavior),
+            WebSettingsRow(section: "rules", title: String(localized: "对话规则"), symbol: "list.bullet.rectangle", group: .behavior),
             WebSettingsRow(section: "interaction", title: String(localized: "语音输入"), symbol: "mic", group: .behavior),
         ]
     }
@@ -132,7 +139,7 @@ struct WebHandoffButton: View {
             let title = String(localized: "在 Web 中打开")
             Button { WebHandoff.open(page, in: workbench) } label: { Image(icon: "arrow.up.right.square") }
                 .buttonStyle(IconButtonStyle())
-                .help(title)
+                .tip(title)
                 .accessibilityLabel(title)
         }
     }

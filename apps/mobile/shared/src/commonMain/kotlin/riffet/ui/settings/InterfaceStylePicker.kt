@@ -1,5 +1,7 @@
 package riffet.ui.settings
 
+import riffet.ui.theme.EmphasisWeight
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -101,7 +103,7 @@ private fun StyleCard(style: InterfaceStyle, selected: Boolean, onSelect: () -> 
             interfaceStyleLabel(style),
             style = LocalRiffetTypography.current.subhead,
             color = colors.fg,
-            fontWeight = if (selected) FontWeight.SemiBold else null,
+            fontWeight = if (selected) EmphasisWeight else null,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = ring + gap),
@@ -144,8 +146,7 @@ private fun StylePreview(style: InterfaceStyle, shape: RoundedCornerShape, modif
         val barShape = if (floating) CircleShape else RoundedCornerShape(0.dp)
         Box(Modifier.fillMaxWidth().padding(horizontal = if (floating) inset * 2 else 0.dp).padding(bottom = if (floating) inset else 0.dp)) {
             Row(
-                Modifier.fillMaxWidth().height(metrics.controlHeight * 0.5f).clip(barShape).background(look.card)
-                    .then(if (recipe.navigation.divider || !floating) Modifier.border(metrics.hairlineWidth, look.hairline, barShape) else Modifier),
+                Modifier.fillMaxWidth().height(metrics.controlHeight * 0.5f).clip(barShape).background(look.card),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {

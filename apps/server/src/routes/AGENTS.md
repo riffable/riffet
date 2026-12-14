@@ -31,8 +31,15 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 外部行为
 
+- 附件的两个 POST 入口同时接受旧 JSON 和普通文件的二进制分块。仅在这两个路由的作用域内解析 `application/octet-stream`，上限取 `FILE_BUDGET.attachmentChunkBytes`。请求头和响应见 [上传协议](../../../../docs/guide/workspace.md#上传协议)。
+
+- `GET /api/remote/shell` 由目标服务器的 `riffet-mux pty-stdio` 提供登录终端。断线或授权撤销时关闭控制管道，由宿主收回自己的 Shell。
+
+- `GET /api/backends/:id/loaded-extensions` 带 `sessionId` 时核对会话的可见性、Agent、项目和配置。响应存在 `runtimeMcp` 时使用该会话的实测清单，空数组也有效。缺省时 `mcp` 只表示当前项目的启动清单。
+- 插件会话的 `PATCH listed: false` 要原样保留 false，其他来源仍按原规则清除显式加入列表的标志。
 - `GET /api/terminals` 和 `/api/bootstrap` 的终端字段共用 `terminal.listSnapshot()`，只列活跃终端，排除预热终端。已退出记录仍可按 id 读取。
 - 外部输入是 Web、Mac、iOS、Android 客户端的 HTTP、SSE 与 WebSocket 请求，以及带 `?features=` 的 EventSource（不能设头）。
+- `POST /api/sessions/:id/native/runtime-control` 遇到 `discard-pending-config` 时在会话锁内校验配置 revision，恢复存下的原设置并返回会话记录。其他动作继续交给驱动。
 - 契约来源是 `packages/contracts/src/`。`pnpm gen:contracts` 生成 JSON Schema 快照到 `packages/contracts/schema/released/<版本>.json`，`pnpm gen:contracts:check` 在 CI 里要求相对最新快照只增不破；破坏性变更需要 `pnpm version:bump` 后重新生成。
 - 服务端忽略未知的输入字段，所以新增可选字段对旧客户端是安全的；删字段或改类型不是。
 - 调用列表的 ETag 取自实际响应，包含进行中的最新进展。路由先校验调用方会话的可见性，再处理条件请求。
@@ -43,10 +50,12 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 排障
 
+- WSL 的项目目录在目标服务器用 `wslHostPath` 转换后再取真实路径。仅在添加项目、浏览宿主目录与收藏宿主目录时转换，项目内相对路径仍走原有边界检查。
 - 旧客户端整页报错或看不到会话：确认请求头 `CLIENT_FEATURES_HEADER`，再看 `apps/server/src/native/client-features.ts#sessionVisibleToClient`；多半是新 Agent 没进过滤。
 - 令牌模式下被拒、反向代理后无法登录：`apps/server/src/auth.ts#proxiedRequest` 与 `apps/server/src/routes/auth.ts` 里的 Host 校验，错误码在响应体的 `code` 上。
 - 手机换地址后找不到服务：`POST /api/devices/prove`（`apps/server/src/routes/devices.ts`），以及配对二维码里的 `hosts`（`apps/server/src/routes/auth.ts`）。
 - 文件面板的 HTML 预览里样式、脚本或链接返回 401：令牌已过期（约 13 小时，页面导航时面板会自动换新）或签发它的登录已退出，重新打开文件即重新签发（`apps/server/src/auth.ts#issueFileSite`）；返回 404 先看路径是否以 `.` 开头或跳出了页面所在文件夹（`apps/server/src/workspace/index.ts#siteFile`）。
+- 对话里改了「技能与工具」，Agent 仍说没有那个工具或找不到那台机器：工具列表只在 CLI 启动时读一次（Riffet MCP 声明 `listChanged: false`）。`sessions.ts#patchSession` 对带 `relaunchesForPendingConfig` 的后端置 `configPending`，其余调 `restartWhenRested` 等空闲停掉 CLI；查 CLI 是否真的重启过，Codex 看 rollout 里最近一次 `additional_tools` 是否含新工具。
 - 自动化页「最近运行」出现找不到名字的记录：`/api/automation-runs` 与 `/api/automations` 共用 `orchestration.ts` 里的 `listedAutomations` 过滤；已执行的唤醒和稍后发送不在列表里，它们的运行记录也不能返回。
 - 浏览器崩溃报告：服务日志 `[riffet] browser crash report received`（`browser-diagnostics.ts`）。
 - 终端交互归因：服务日志 `[riffet] native interaction` / `[riffet] native interaction failed` 记录会话、交互 id、动作、来源与设备（`native.ts`）。

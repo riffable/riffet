@@ -3,7 +3,10 @@ import { LEGACY_DEFAULT_BACKEND_ID } from '../session-identity.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import type { FastifyInstance } from 'fastify';
 import { AppError, requireString } from '../errors.js';
-import { TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, type TerminalClientMessage, type TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
+import {
+  TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, TERMINAL_NO_REPLIES_PROTOCOL, TERMINAL_PROTOCOL, TERMINAL_SCROLLBACK_ROWS,
+  type TerminalClientMessage, type TerminalServerMessage,
+} from '../../../../packages/contracts/src/index.js';
 import { revisionedList } from './params.js';
 import type { RouteDeps } from './deps.js';
 import { localRequest } from '../auth.js';
@@ -14,6 +17,15 @@ import { guardWebSocket } from '../safe-boundary.js';
 
 /** A protocol 3 socket may hold this much unsent data before it is closed: a few seeds and the output between them. */
 const TERMINAL_SOCKET_BUFFER_LIMIT=32*1024*1024;
+
+function parseQueryInt(raw:unknown,name:string,min:number):number{
+  if(typeof raw!=='string')throw new AppError('INVALID_TERMINAL_QUERY',`${name} must be an integer`,400);
+  const trimmed=raw.trim();
+  if(!trimmed||!/^-?\d+$/.test(trimmed))throw new AppError('INVALID_TERMINAL_QUERY',`${name} must be an integer`,400);
+  const parsed=Number(trimmed);
+  if(!Number.isSafeInteger(parsed)||parsed<min)throw new AppError('INVALID_TERMINAL_QUERY',`${name} must be a safe integer >= ${min}`,400);
+  return parsed;
+}
 
 export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): void {
   registerTerminalAttachmentRoutes(app, deps);
@@ -57,19 +69,45 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
     return terminal.setAppearance(current.id,appearance);
   });
   app.post<{Params:{id:string};Body:{clientId:string;takeover?:boolean}}>('/api/terminals/:id/claim',async(request)=>terminal.claim(request.params.id,requireString(request.body?.clientId,'clientId',200),Boolean(request.body.takeover)));
-  app.get<{Params:{id:string};Querystring:{known?:string;mode?:string}}>('/api/terminals/:id/history',async(request)=>terminal.history(request.params.id,typeof request.query.known==='string'?request.query.known:undefined,request.query.mode==='tail'));
+  app.get<{Params:{id:string};Querystring:{startRow?:string;rowCount?:string;mode?:string;screen?:string;unwrap?:string;trim?:string}}>('/api/terminals/:id/scrollback',async(request)=>{
+    const startRow=request.query.startRow!==undefined?parseQueryInt(request.query.startRow,'startRow',0):0;
+    const rowCount=request.query.rowCount!==undefined?Math.min(parseQueryInt(request.query.rowCount,'rowCount',0),5000):200;
+    let mode:'vt'|'plain'|undefined;
+    if(request.query.mode!==undefined){
+      if(request.query.mode!=='vt'&&request.query.mode!=='plain')throw new AppError('INVALID_TERMINAL_QUERY','mode must be vt or plain',400);
+      mode=request.query.mode;
+    }
+    let screen:'primary'|'alternate'|undefined;
+    if(request.query.screen!==undefined){
+      if(request.query.screen!=='primary'&&request.query.screen!=='alternate')throw new AppError('INVALID_TERMINAL_QUERY','screen must be primary or alternate',400);
+      screen=request.query.screen;
+    }
+    const unwrap=request.query.unwrap!==undefined?(request.query.unwrap==='true'||request.query.unwrap==='1'):undefined;
+    const trim=request.query.trim!==undefined?(request.query.trim==='true'||request.query.trim==='1'):undefined;
+    return terminal.readScrollbackRange(request.params.id,{startRow,rowCount,...(mode!==undefined?{mode}:{}),...(screen!==undefined?{screen}:{}),...(unwrap!==undefined?{unwrap}:{}),...(trim!==undefined?{trim}:{})});
+  });
+  app.get<{Params:{id:string};Querystring:{q?:string;maxMatches?:string}}>('/api/terminals/:id/search',async(request)=>{
+    const q=typeof request.query.q==='string'?request.query.q:'';
+    const maxMatches=request.query.maxMatches!==undefined?Math.min(parseQueryInt(request.query.maxMatches,'maxMatches',1),5000):undefined;
+    return terminal.search(request.params.id,q,maxMatches);
+  });
+  app.get<{Params:{id:string};Querystring:{limit?:string}}>('/api/terminals/:id/commands',async(request)=>{
+    const limit=request.query.limit!==undefined?Math.min(parseQueryInt(request.query.limit,'limit',1),256):undefined;
+    const blocks=await terminal.commandBlocks(request.params.id,limit);
+    return {blocks};
+  });
   app.get<{Params:{id:string}}>('/api/terminals/:id/diagnostics',async(request)=>terminal.gridDiagnostics(request.params.id));
   app.post<{Params:{id:string}}>('/api/terminals/:id/interrupt',async(request)=>{await terminal.interrupt(request.params.id);return terminal.get(request.params.id);});
   app.delete<{Params:{id:string}}>('/api/terminals/:id',async(request)=>{
     const current=await terminal.get(request.params.id);
     if(current.sessionId&&current.kind==='native'){
-      const activeRuns=store.listUnfinishedNativeRuns(current.sessionId).some(run=>!run.native?.queueReleasedAt&&!['queued','preparing'].includes(run.native!.delivery));
+      const activeRuns=store.listActiveRuns(current.sessionId).some(run=>!['queued','preparing'].includes(run.native!.delivery));
       if(activeRuns)await dispatch.interrupt(current.sessionId);
       await nativeBackends.dispose(current.sessionId);
     }
     await terminal.stop(request.params.id);return terminal.get(request.params.id);
   });
-  app.get<{Params:{id:string};Querystring:{protocol?:string}}>('/api/terminals/:id/ws',{websocket:true},guardWebSocket('terminal-ws',(socket,request)=>{
+  app.get<{Params:{id:string};Querystring:{protocol?:string;streamMode?:string;paceMs?:string;maxScrollbackRows?:string}}>('/api/terminals/:id/ws',{websocket:true},guardWebSocket('terminal-ws',(socket,request)=>{
     const id=request.params.id;store.getTerminal(id);
     // This machine's own windows open terminals all day; one from elsewhere is worth a line (docs/TRANSPORT-SECURITY.md §7).
     if(!localRequest(request))deps.recordSecurity(request,'terminal-opened',{subjectId:id,once:id});
@@ -82,8 +120,18 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
       const e=error as AppError;
       if(socket.readyState===1)socket.send(JSON.stringify({type:'error',code:e.code??'TERMINAL_ERROR',message:e.message,...(requestType?{request:requestType}:{})} satisfies TerminalServerMessage));
     };
-    const protocol=Number(request.query.protocol)||1;
+    const rawProtocol=Number(request.query.protocol);
+    const protocol=Number.isInteger(rawProtocol)&&rawProtocol>=TERMINAL_PROTOCOL
+      ? Math.min(rawProtocol,TERMINAL_NO_REPLIES_PROTOCOL)
+      : TERMINAL_PROTOCOL;
     const binaryProtocol=protocol>=TERMINAL_BINARY_PROTOCOL;
+    const streamMode:'raw'|'sync_paced'=request.query.streamMode==='sync_paced'?'sync_paced':'raw';
+    const rawPaceMs=typeof request.query.paceMs==='string'&&request.query.paceMs.trim()!==''?Number(request.query.paceMs):undefined;
+    const paceMs=rawPaceMs!==undefined&&Number.isInteger(rawPaceMs)&&rawPaceMs>=4&&rawPaceMs<=250?rawPaceMs:undefined;
+    const rawMaxScrollbackRows=typeof request.query.maxScrollbackRows==='string'&&request.query.maxScrollbackRows.trim()!==''?Number(request.query.maxScrollbackRows):undefined;
+    const maxScrollbackRows=rawMaxScrollbackRows!==undefined&&Number.isInteger(rawMaxScrollbackRows)&&rawMaxScrollbackRows>=0&&rawMaxScrollbackRows<=TERMINAL_SCROLLBACK_ROWS
+      ? rawMaxScrollbackRows
+      : undefined;
     let heartbeatTimer:NodeJS.Timeout|undefined;
     let heartbeatTimeout:NodeJS.Timeout|undefined;
     const clearHeartbeatTimeout=()=>{if(heartbeatTimeout){clearTimeout(heartbeatTimeout);heartbeatTimeout=undefined;}};
@@ -100,22 +148,30 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
       },TERMINAL_BUDGET.heartbeatMs);
       heartbeatTimer.unref?.();
     }
-    const unsubscribe=terminal.subscribe(id,event=>{
-      if(socket.readyState!==1)return;
+    const checkSocketReady=()=>{
+      if(socket.readyState!==1)return false;
       // Protocol 3+ sheds a viewer that stops reading by reseeding it (see TerminalService.subscribe);
       // this is only the bound on what a stalled socket may hold, since each reseed queues a snapshot.
-      if(socket.bufferedAmount>(protocol>=3?TERMINAL_SOCKET_BUFFER_LIMIT:4*1024*1024)){socket.close(1013,'Terminal output exceeded this connection buffer; reconnect to restore the screen');return;}
+      if(socket.bufferedAmount>TERMINAL_SOCKET_BUFFER_LIMIT){socket.close(1013,'Terminal output exceeded this connection buffer; reconnect to restore the screen');return false;}
+      return true;
+    };
+    const unsubscribe=terminal.subscribe(id,event=>{
+      if(!checkSocketReady())return;
       if(binaryProtocol){
         if(event.type==='output'){socket.send(encodeOutputFrame(event.sequence,event.streamId??'',event.data));return;}
         if(event.type==='snapshot'){socket.send(encodeSnapshotFrame(event.sequence,event.cols,event.rows,event.streamId,event.data));return;}
       }
-      // Older clients only understand output frames. New clients opt into explicit replacement
-      // boundaries and geometry; the pane bytes are compatible with legacy viewers.
-      const message = protocol>=2 ? event
-        : event.type === 'snapshot' ? { type: 'output', data: event.data, sequence: event.sequence }
-        : event.type === 'exit' ? { ...event, exitCode: event.exitCode ?? -1 } : event;
-      socket.send(JSON.stringify(message));
-    },{protocol});
+      socket.send(JSON.stringify(event));
+    },{
+      protocol,
+      streamMode,
+      ...(paceMs!==undefined?{paceMs}:{}),
+      ...(maxScrollbackRows!==undefined?{maxScrollbackRows}:{}),
+      ...(binaryProtocol?{
+        sendBinaryOutput:(seq,streamId,bytes)=>{if(!checkSocketReady())return;socket.send(encodeOutputFrame(seq,streamId,bytes));},
+        sendBinarySnapshot:(seq,cols,rows,streamId,bytes)=>{if(!checkSocketReady())return;socket.send(encodeSnapshotFrame(seq,cols,rows,streamId,bytes));},
+      }:{}),
+    });
     socket.on('message',(raw,isBinary)=>{
       clearHeartbeatTimeout();
       if(binaryProtocol&&isBinary){

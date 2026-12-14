@@ -6,15 +6,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeWorkbenchEvent, Run, Session } from '../../../../../packages/contracts/src/index.js';
 import { ActivityLedger, activityOfEvent } from '../../journal/activity.js';
 import { projectEvents } from '../../../../../packages/timeline/src/projectEvents.js';
-import { ClaudeActivities } from './activity.js';
+import { ClaudeActivities, taskOutputPath } from './activity.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
 import { JournalLaneWriter, pullLane, turnMetaId } from '../../journal/ingest.js';
 import { assertUnchanged, checkSession, rowsOf, runIngestContract, snapshot, visibleLanes, type IngestContractFixture } from '../../journal/ingest-contract.js';
 import { Journal, laneKey } from '../../journal/journal.js';
-import { ClaudeTranscript } from './history.js';
+import { TranscriptIngest } from '../../sync/ingest.js';
+import * as transcriptFile from '../shared/transcript-file.js';
+import { readClaudeShare } from './share-read.js';
+import * as transcriptFiles from './transcript-files.js';
 import { readClaudeImage } from './image-snapshots.js';
 import { RETAIN_ENDED } from './lane-read.js';
-import { activeTurnOf, initialState, phaseOf, reduce } from './session-state.js';
+import { readClaudeMeasurements } from './step-meter.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 
 /** A Claude Code session file as the CLI writes it, with its subagents beside it in `<id>/subagents/`. */
@@ -76,12 +79,17 @@ const notice = (fields: string) => `<task-notification>\n${fields}\n</task-notif
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-/** What the live view's mapping of the same files shows (`ClaudeTranscript`): each entity once, where it first appears. */
+async function shareOf(file: SessionFile, session = { id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session) {
+  const locate = vi.spyOn(transcriptFiles, 'findClaudeTranscript').mockResolvedValue(file.path);
+  try { return await readClaudeShare(session, file.dir); }
+  finally { locate.mockRestore(); }
+}
+
+/** The static share of the same files gives each entity once, where it first appears. */
 async function historyOrder(file: SessionFile): Promise<Record<string, string[]>> {
-  const transcript = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-  await transcript.setFile(file.path);
+  const share = await shareOf(file);
   const ids = (events: NativeWorkbenchEvent[]) => [...new Set(events.filter(event => event.type !== 'run_completed' && event.type !== 'run_cancelled').map(event => event.nativeId))];
-  return Object.fromEntries([['main', ids(transcript.allEvents())], ...transcript.subagentFrames().map(frame => [`sub:${frame.toolCallId}`, ids(frame.events)])]);
+  return Object.fromEntries([['main', ids(share.events)], ...share.subagents.map(child => [`sub:${child.toolCallId}`, ids(child.events)])]);
 }
 
 function scenario() {
@@ -116,7 +124,7 @@ function scenario() {
     .write({ type: 'user', uuid: 'cost-out', promptId: 'p-cost', message: { role: 'user', content: '<local-command-stdout>Total cost: $0.12</local-command-stdout>' } })
     .turn('mon', file => file.call('mon', 'Monitor', { command: 'tail -f log', description: 'watch log' }).result('mon', 'ok', { taskId: 'bmon1' })
       .write({ type: 'queue-operation', operation: 'enqueue', content: notice('<task-id>bmon1</task-id>\n<summary>Monitor event: "watch log"</summary>\n<event>line 1</event>') }))
-    // An older CLI writes no end for a turn: the next prompt ends it.
+    // An older CLI writes no end for a turn before the next prompt.
     .prompt('old').answer('old')
     .turn('agent', file => file.subagent('tool-a1', 'agent-1'));
   // Past one pull, and mostly records no row shows, so the first import serves a tail window meanwhile.
@@ -164,6 +172,14 @@ async function importAll(source: ClaudeTranscriptSource, journal: Journal): Prom
 }
 
 describe('Claude transcript source', () => {
+  it('restricts task output to Claude’s own task directories', () => {
+    expect(taskOutputPath('/private/tmp/claude-501/-repo/sess/tasks/b1.output')).toBeDefined();
+    expect(taskOutputPath('/tmp/claude-1000/p/s/tasks/b1.output')).toBeDefined();
+    for (const bad of ['/etc/passwd', '/private/tmp/claude-501/../../etc/passwd', '/private/tmp/other/s/tasks/b1.output', '/private/tmp/claude-501/s/notes/b1.output', 'tasks/b1.output']) {
+      expect(taskOutputPath(bad)).toBeUndefined();
+    }
+  });
+
   it('repairs an old image result and reads each version from its own transcript row', async () => {
     const configDir = mkdtempSync(join(tmpdir(), 'riffet-claude-read-images-'));
     dirs.push(configDir);
@@ -263,7 +279,7 @@ describe('Claude transcript source', () => {
     writeFileSync(metaPath, JSON.stringify({ agentType: 'general-purpose', description: '/code-review high', finished: true }));
     writer = await importAll(source(), journal);
     expect(activityOfEvent(journal.entity('wb', 'claude:review')?.payload)?.status).toBe(outcome === 'stopped' ? 'stopped' : 'completed');
-    expect(rowsOf(journal, laneKey('wb', 'sub:skill')).find(row => row.kind === 'meta.turn_ended')?.payload).toMatchObject({ status: 'completed' });
+    expect(rowsOf(journal, laneKey('wb', 'sub:skill')).find(row => row.kind === 'meta.turn_ended')?.payload).toMatchObject({ status: outcome === 'stopped' ? 'cancelled' : 'completed' });
     expect(writer.activities.live()).toEqual([]);
     const settled = snapshot(journal, 'wb');
     await importAll(source(), journal);
@@ -300,6 +316,34 @@ describe('Claude transcript source', () => {
     assertUnchanged(held, snapshot(journal, 'wb'), 'nested fork restart');
   });
 
+  it('reads a forked conversation from after the history it copied, in the journal, a share and the usage ledger', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-inherited-'));
+    dirs.push(dir);
+    const priced = (id: string) => ({ type: 'assistant', uuid: `a-${id}`, message: { id: `m-a-${id}`, role: 'assistant', model: 'claude-test',
+      content: [{ type: 'text', text: `answer ${id}` }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } } });
+    const file = new SessionFile(dir, '22222222-3333-4444-8555-666666666666').prompt('old').write(priced('old')).duration('old');
+    // Past a pull, so a first import would open a tail window inside the copy.
+    for (let i = 0; i < 5; i += 1) file.request(1024 * 1024);
+    const session = { id: 'wb', nativeSessionId: file.id, updatedAt: '', inheritedHistory: { nativeSessionId: file.id, bytes: statSync(file.path).size } } as Session;
+    file.prompt('new').write(priced('new')).duration('new');
+    const prompts = (text: string) => [text.includes('question old'), text.includes('question new')];
+
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path,
+      inheritedBytes: id => id === file.id ? session.inheritedHistory!.bytes : 0 });
+    await importAll(source(), journal);
+    expect(prompts(JSON.stringify(rowsOf(journal, 'wb')))).toEqual([false, true]);
+    // A rebuild starts over at the same place.
+    const held = snapshot(journal, 'wb');
+    await importAll(source(), journal);
+    assertUnchanged(held, snapshot(journal, 'wb'), 'inherited restart');
+
+    expect(prompts(JSON.stringify((await shareOf(file, session)).events))).toEqual([false, true]);
+
+    const steps = await readClaudeMeasurements(file.path, session);
+    expect(steps.map(step => step.nativeMessageId)).toEqual([expect.stringContaining(':u-new:')]);
+  });
+
   it('binds a fork to its issuing turn after a multi-pull import reaches the launch', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-fork-import-'));
     dirs.push(dir);
@@ -331,45 +375,27 @@ describe('Claude transcript source', () => {
     writeFileSync(join(root, 'agent-review.jsonl'), `${JSON.stringify({ type: 'user', uuid: 'review-u', agentId: 'review', isSidechain: true, timestamp: '2026-10-20T00:00:01.000Z', message: { role: 'user', content: 'Review' } })}\n`);
     const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
     const journal = new Journal(new DatabaseSync(':memory:'));
-    const live = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-    await live.setFile(file.path);
     await importAll(source(), journal);
-    let time = Date.now();
-    const now = vi.spyOn(Date, 'now').mockImplementation(() => time);
-    const refresh = async () => { time += 1100; await live.refresh(); return importAll(source(), journal); };
-    try {
-      writeFileSync(meta, '{');
-      let writer = await refresh();
-      expect(writer.subagents).toHaveLength(1);
-      expect(live.subagentFrames()).toHaveLength(1);
-      expect(live.backgroundAgents()).toHaveLength(1);
-      writeFileSync(meta, JSON.stringify({ description: '/code-review' }));
-      if (change === 'rewrite') {
-        writeFileSync(file.path, '{"type":"user","tool_result":\n');
-        await live.refresh();
-        time += 1100; await live.refresh();
-        expect(live.subagentFrames()).toHaveLength(1); // Complete newline is not valid evidence.
-        writeFileSync(file.path, `${JSON.stringify({ type: 'user', uuid: 'replacement', promptId: 'replacement', origin: { kind: 'human' }, timestamp: '2026-10-20T00:01:00.000Z', message: { role: 'user', content: 'New conversation' } })}\n`);
-      } else launch('second');
-      writer = await refresh();
-      expect(live.subagentFrames()).toEqual([]);
-      expect(live.backgroundAgents()).toEqual([]);
-      expect(live.activities().filter(activity => activity.task?.kind === 'agent')).toEqual([]);
-      expect(writer.subagents).toEqual([]);
-      expect(writer.activities.live()).toEqual([]);
-      if (change === 'conflict') {
-        expect(journal.entity('wb', 'meta:subagent:first')?.kind).toBe('tombstone');
-        expect(journal.entity('wb', `claude:${file.id}:c-first:0`)?.kind).toBe('tool_call');
-        expect(journal.entity('wb', `claude:${file.id}:r-first:0`)?.kind).toBe('tool_call_update');
-      }
-      const cold = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-      await cold.setFile(file.path);
-      expect(cold.subagentFrames()).toEqual(live.subagentFrames());
-      expect(cold.backgroundAgents()).toEqual(live.backgroundAgents());
-      const held = snapshot(journal, 'wb');
-      await importAll(source(), journal);
-      assertUnchanged(held, snapshot(journal, 'wb'), 'invalid fork after restart');
-    } finally { now.mockRestore(); }
+    writeFileSync(meta, '{');
+    const refresh = () => importAll(source(), journal);
+    let writer = await refresh();
+    expect(writer.subagents).toHaveLength(1);
+    writeFileSync(meta, JSON.stringify({ description: '/code-review' }));
+    if (change === 'rewrite') {
+      writeFileSync(file.path, `${JSON.stringify({ type: 'user', uuid: 'replacement', promptId: 'replacement', origin: { kind: 'human' }, timestamp: '2026-10-20T00:01:00.000Z', message: { role: 'user', content: 'New conversation' } })}\n`);
+    } else launch('second');
+    writer = await refresh();
+    expect(writer.subagents).toEqual([]);
+    expect(writer.activities.live()).toEqual([]);
+    if (change === 'conflict') {
+      expect(journal.entity('wb', 'meta:subagent:first')?.kind).toBe('tombstone');
+      expect(journal.entity('wb', `claude:${file.id}:c-first:0`)?.kind).toBe('tool_call');
+      expect(journal.entity('wb', `claude:${file.id}:r-first:0`)?.kind).toBe('tool_call_update');
+    }
+    expect((await shareOf(file)).subagents).toEqual([]);
+    const held = snapshot(journal, 'wb');
+    await importAll(source(), journal);
+    assertUnchanged(held, snapshot(journal, 'wb'), 'invalid fork after restart');
   });
 
   it('keeps a turn running through a tool-use stream error, retries and an absorbed input across restart', async () => {
@@ -378,22 +404,13 @@ describe('Claude transcript source', () => {
     const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').prompt('original').call('first', 'Bash', {});
     const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
     const journal = new Journal(new DatabaseSync(':memory:'));
-    let live = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-    await live.setFile(file.path);
-    let state = initialState('alive');
-    const refresh = async () => {
-      const { lifecycle } = await live.refresh();
-      if (lifecycle.replay) state = initialState('alive');
-      for (const signal of lifecycle.signals) state = reduce(state, signal).state;
-      return importAll(source(), journal);
-    };
+    const refresh = () => importAll(source(), journal);
     await refresh();
     // Claude Code 2.1.322: the stream cuts after a tool call, then the CLI retries under the same prompt.
     const error = 'API Error: Connection lost mid-response. The response above may be incomplete.';
     file.write({ type: 'assistant', uuid: 'stream-error', isApiErrorMessage: true, apiError: 'connection_failed', streamCutCause: 'stale_connection',
       message: { id: 'm-stream-error', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: error }], stop_reason: 'tool_use' } });
     await refresh();
-    expect(phaseOf(state)).toBe('busy');
     expect(rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_ended')).toEqual([]);
     file.result('first', 'Transient classifier failure', {}, true)
       .write({ type: 'queue-operation', operation: 'enqueue', content: 'continue' })
@@ -401,23 +418,17 @@ describe('Claude transcript source', () => {
       .write({ type: 'queue-operation', operation: 'remove', content: 'continue', reason: 'absorbed_mid_turn' })
       .result('retry', 'done');
     let writer = await refresh();
-    expect(activeTurnOf(state.mainTurn)?.promptId).toBe('p-original');
-    expect(state.cliQueue).toEqual([]);
     expect(source().activeTurn(writer)).toEqual({ turnId: 'p-original', promptId: 'p-original' });
     expect(rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_started')).toHaveLength(1);
     expect(journal.entity('wb', `claude:${file.id}:c-retry:0`)?.turnId).toBe('p-original');
     expect(rowsOf(journal, 'wb').filter(row => JSON.stringify(row.payload).includes(error))).toHaveLength(1);
 
-    live = new ClaudeTranscript({ id: 'wb', nativeSessionId: file.id, updatedAt: '' } as Session, file.id);
-    await live.setFile(file.path);
     writer = await refresh();
-    expect(phaseOf(state)).toBe('busy');
     expect(source().activeTurn(writer)?.promptId).toBe('p-original');
-    expect(live.allEvents().filter(event => event.type === 'run_failed')).toEqual([]);
+    expect((await shareOf(file)).events.filter(event => event.type === 'run_failed')).toEqual([]);
     file.answer('original').duration('original');
     await refresh();
-    expect(phaseOf(state)).toBe('idle');
-    expect(live.allEvents().filter(event => event.type === 'run_completed')).toHaveLength(1);
+    expect((await shareOf(file)).events.filter(event => event.type === 'run_completed')).toHaveLength(1);
     const ended = rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_ended');
     expect(ended).toHaveLength(1);
     expect(ended[0]?.payload).toEqual({ turnId: 'p-original', status: 'completed' });
@@ -449,29 +460,26 @@ describe('Claude transcript source', () => {
     expect(rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_ended')).toHaveLength(1);
   });
 
-  it('uses the same Stop boundary for live state and the journal, including blocked hooks across restart', async () => {
+  it('checks Stop ancestry and blocked hooks in the journal across restart', async () => {
     const { file, source, fixture } = scenario();
     const journal = new Journal(new DatabaseSync(':memory:'));
     await fixture.append();
+    file().prompt('missing-stop').answer('missing-stop');
+    await importAll(source(), journal);
     file().prompt('stop-boundary').answer('stop-boundary').write({ type: 'system', uuid: 'stop-summary', subtype: 'stop_hook_summary' });
     let writer = await importAll(source(), journal);
     expect(source().activeTurn(writer)).toBeUndefined();
+    // No record of its end: dropped, not finished (T8).
+    expect(writer.turnEndStatus('p-missing-stop')).toBe('interrupted');
     expect(writer.turnEndStatus('p-stop-boundary')).toBe('completed');
 
     file().prompt('next-after-stop').write({ type: 'system', uuid: 'old-duration', parentUuid: 'stop-summary', subtype: 'turn_duration' });
     writer = await importAll(source(), journal);
     expect(source().activeTurn(writer)?.promptId).toBe('p-next-after-stop');
-    const live = new ClaudeTranscript({ id: 'wb', nativeSessionId: file().id, updatedAt: '' } as Session, file().id);
-    await live.setFile(file().path);
-    const state = (await live.refresh()).lifecycle.signals.reduce((state, signal) => reduce(state, signal).state, initialState('alive'));
-    expect(activeTurnOf(state.mainTurn)?.promptId).toBe('p-next-after-stop');
-
     // A bounded parent cache must not assign an evicted old Stop's duration to this new prompt.
     for (let index = 0; index < 257; index += 1) file().write({ type: 'attachment', uuid: `between-${index}` });
     file().write({ type: 'system', uuid: 'evicted-duration', parentUuid: 'stop-summary', subtype: 'turn_duration' });
     await importAll(source(), journal);
-    const afterEviction = (await live.refresh()).lifecycle.signals.reduce((state, signal) => reduce(state, signal).state, state);
-    expect(activeTurnOf(afterEviction.mainTurn)?.promptId).toBe('p-next-after-stop');
     expect(source().activeTurn(writer)?.promptId).toBe('p-next-after-stop');
     file().write({ type: 'system', uuid: 'next-stop', parentUuid: 'between-256', subtype: 'stop_hook_summary' });
     await importAll(source(), journal);
@@ -493,6 +501,32 @@ describe('Claude transcript source', () => {
     await importAll(source(), journal);
     expect(writer.turnEndStatus('p-blocked')).toBe('completed');
     assertUnchanged(before, snapshot(journal, 'wb'), 'late duration after Stop');
+    checkSession(journal, 'wb');
+  });
+
+  it('shows a subagent\'s auto compaction as one compaction row, not its summary as a prompt', async () => {
+    const { file, source, dir } = scenario();
+    const root = join(dir, file().id, 'subagents');
+    mkdirSync(root, { recursive: true });
+    const sidechain = { isSidechain: true, agentId: 'long' };
+    const child = new SessionFile(root, 'agent-long').prompt('child', 'Build the page', sidechain).answer('child');
+    writeFileSync(join(root, 'agent-long.meta.json'), JSON.stringify({ toolUseId: 'long-call' }));
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    await importAll(source(), journal);
+    // Read in two passes, so the boundary's activity and the summary it waits for cross a cursor.
+    child.write({ type: 'system', subtype: 'compact_boundary', uuid: 'cb', ...sidechain, compactMetadata: { trigger: 'auto', preTokens: 477494, postTokens: 11562, durationMs: 126229 } });
+    await importAll(source(), journal);
+    child.write({ type: 'user', uuid: 'cs', ...sidechain, isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context.' } })
+      .answer('after');
+    await importAll(source(), journal);
+    const key = laneKey('wb', 'sub:long-call');
+    const compactions = rowsOf(journal, key).flatMap(row => activityOfEvent(row.payload) ?? []).filter(activity => activity.kind === 'compaction');
+    expect(compactions.at(-1)).toMatchObject({ id: 'claude:compaction:cb', status: 'completed', compaction: { trigger: 'auto', preTokens: 477494, postTokens: 11562 }, detail: expect.stringContaining('continued from a previous conversation') });
+    expect(new Set(compactions.map(activity => activity.id))).toEqual(new Set(['claude:compaction:cb']));
+    const prompts = rowsOf(journal, key).filter(row => row.kind === 'user_message_chunk').map(row => JSON.stringify(row.payload));
+    expect(prompts.some(text => text.includes('continued from a previous conversation'))).toBe(false);
+    // The conversation's own lane knows nothing of it.
+    expect(rowsOf(journal, 'wb').some(row => activityOfEvent(row.payload)?.id === 'claude:compaction:cb')).toBe(false);
   });
 
   it('records a child API failure as failed without treating a recoverable stream error as its end', async () => {
@@ -587,6 +621,52 @@ describe('Claude transcript source', () => {
     }
   });
 
+  it('advances the main tail while a legacy lifecycle scan is paused', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-legacy-tail-'));
+    dirs.push(dir);
+    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('original');
+    const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
+    const database = new DatabaseSync(':memory:');
+    const journal = new Journal(database);
+    const ingest = new TranscriptIngest({ journal, source });
+    await ingest.pullMainTail('wb');
+    const writer = ingest.writer('wb');
+    const legacy = JSON.parse(writer.cursor!);
+    delete legacy.lifecycle;
+    writer.commit({ events: [], cursor: JSON.stringify(legacy) });
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const scanning = new Promise<void>(resolve => { entered = resolve; });
+    const lines = transcriptFile.transcriptLines;
+    let held = false;
+    const scan = vi.spyOn(transcriptFile, 'transcriptLines').mockImplementation(async function* (...args) {
+      if (!held && args[0] === file.path && args[1]?.end === legacy.o) {
+        held = true;
+        entered();
+        await gate;
+      }
+      yield* lines(...args);
+    });
+    const off = ingest.follow('wb');
+    try {
+      await scanning;
+      file.prompt('during-repair');
+      await ingest.pullMainTail('wb');
+      expect(writer.event(`claude:${file.id}:u-during-repair:0`)).toBeDefined();
+      release();
+      await ingest.read('wb');
+      expect(JSON.parse(writer.cursor!).lifecycle).toBe(1);
+    } finally {
+      release();
+      off();
+      await ingest.read('wb');
+      ingest.close();
+      scan.mockRestore();
+      database.close();
+    }
+  });
+
   it.each(['remove', 'dequeue'])('preserves external queue order across restart before associating an identical queued prompt: %s', async operation => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-queue-'));
     dirs.push(dir);
@@ -602,7 +682,11 @@ describe('Claude transcript source', () => {
       } },
     });
     const journal = new Journal(new DatabaseSync(':memory:'));
-    await importAll(source(), journal);
+    const writer = await importAll(source(), journal);
+    // Before queue entries carried their category, the cursor stored only the content key and receipt.
+    const legacy = JSON.parse(writer.cursor!);
+    for (const input of legacy.s.q) delete input.kind;
+    writer.commit({ events: [], cursor: JSON.stringify(legacy) });
     file.write({ type: 'queue-operation', operation, content: 'same input', reason: 'absorbed_mid_turn' });
     if (operation === 'dequeue') file.prompt('external', 'same input');
     await importAll(source(), journal);
@@ -618,31 +702,44 @@ describe('Claude transcript source', () => {
     assertUnchanged(before, snapshot(journal, 'wb'), 'queued prompt after restart');
   });
 
-  it('consumes a dequeued task notification across restart before associating the next human input', async () => {
+  it.each(['orphaned enqueues', 'notification dequeue'] as const)('keeps a queued message paired with its Run across %s', async scenario => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-notification-queue-'));
     dirs.push(dir);
-    const notification = notice('<task-id>background</task-id><status>completed</status><summary>Background complete</summary>');
-    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').prompt('original')
-      .write({ type: 'queue-operation', operation: 'enqueue', content: notification }, { type: 'queue-operation', operation: 'dequeue' });
+    const notification = (id: string) => notice(`<task-id>${id}</task-id><status>completed</status><summary>Background complete</summary>`);
+    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('original');
     const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path,
       hooks: { queuedInput: row => row.tracked === true ? [{ sequence: 0, sessionId: 'wb', runId: 'riffet-run', nativeId: 'queue-receipt',
         createdAt: row.timestamp as string, type: 'native_input_receipt', data: { commandId: 'riffet-command', content: { type: 'text', text: 'human input' } } }] : [] } });
     const journal = new Journal(new DatabaseSync(':memory:'));
+    if (scenario === 'orphaned enqueues') {
+      file.write(
+        { type: 'queue-operation', operation: 'enqueue', content: notification('orphan-1') },
+        { type: 'queue-operation', operation: 'enqueue', content: notification('orphan-2') },
+      );
+    }
+    file.write({ type: 'queue-operation', operation: 'enqueue', content: 'human input', tracked: true });
+    if (scenario === 'notification dequeue') {
+      file.write(
+        { type: 'queue-operation', operation: 'enqueue', content: notification('background') },
+        { type: 'queue-operation', operation: 'dequeue', content: notification('background') },
+      );
+    } else {
+      file.write({ type: 'queue-operation', operation: 'dequeue' });
+    }
     await importAll(source(), journal);
-    file.prompt('notification', notification, { origin: { kind: 'task-notification' } });
-    let writer = await importAll(source(), journal);
-    expect(JSON.parse(writer.cursor!).s.q ?? []).toEqual([]);
-    file.write({ type: 'queue-operation', operation: 'enqueue', content: 'human input', tracked: true }, { type: 'queue-operation', operation: 'dequeue' })
-      .prompt('human', 'human input');
-    writer = await importAll(source(), journal);
-    expect(journal.entity('wb', `claude:${file.id}:u-human:0`)!.payload).toMatchObject({ data: { commandId: 'riffet-command' } });
-    expect((JSON.parse(writer.cursor!).s.q ?? []).filter((input: { consumed?: number }) => !input.consumed)).toEqual([]);
+    if (scenario === 'notification dequeue') {
+      file.prompt('notification', notification('background'), { origin: { kind: 'task-notification' } })
+        .write({ type: 'queue-operation', operation: 'dequeue' });
+    }
+    file.prompt('human', 'human input');
+    const writer = await importAll(source(), journal);
+    expect(writer.event(`claude:${file.id}:u-human:0`)).toMatchObject({ data: { commandId: 'riffet-command' } });
   });
 
   it('holds the journal write contract, in the order the live view maps the same files', async () => {
     const { fixture, settle } = scenario();
     await settle();
-    const report = await runIngestContract(fixture, { sessionId: 'wb', openLastTurn: true });
+    const report = await runIngestContract(fixture, { sessionId: 'wb' });
     expect(report.served.map(item => item.scratch)).toEqual([true, false]);
     expect(Object.keys(report.lanes).sort()).toEqual(['main']);
   });
@@ -864,7 +961,7 @@ describe('Claude transcript source', () => {
     dirs.push(dir);
     const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('t1');
     // The send whose receipt never came (no prompt hook fires for a `!` command): only its row can confirm it.
-    const run = { id: 'run-sent', commandId: 'riffet-command', sessionId: 'wb', native: {
+    const run = { id: 'run-sent', commandId: 'riffet-command', sessionId: 'wb', state: 'interrupted', native: {
       backendId: 'claude', nativeSessionId: file.id, input: { text: '! kill 1', attachmentIds: [], context: [] }, renderedText: '! kill 1',
       delivery: 'uncertain', timings: { dispatchAt: Date.UTC(2026, 9, 20) },
     } } as unknown as Run;
@@ -904,11 +1001,11 @@ describe('Claude transcript source', () => {
     checkSession(journal, 'wb');
   });
 
-  it('confirms a send whose prompt follows a task report the CLI took from its queue without opening a turn', async () => {
+  it('keeps the old fence and queue state when the prompt arrives after a task report', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-report-'));
     dirs.push(dir);
     const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('t1');
-    const run = { id: 'run-sent', commandId: 'riffet-command', sessionId: 'wb', native: {
+    const run = { id: 'run-sent', commandId: 'riffet-command', sessionId: 'wb', state: 'interrupted', native: {
       backendId: 'claude', nativeSessionId: file.id, input: { text: 'resume all tasks', attachmentIds: [], context: [] }, renderedText: 'resume all tasks',
       delivery: 'uncertain', timings: { dispatchAt: Date.UTC(2026, 9, 20) },
     } } as unknown as Run;
@@ -920,13 +1017,22 @@ describe('Claude transcript source', () => {
     run.native!.nativeInputBoundary = JSON.stringify({ type: 'claude-transcript', nativeSessionId: file.id, offset: statSync(file.path).size });
     // A resumed CLI reports a shell the previous process left behind, then takes the message just sent.
     const report = '<task-notification>\n<task-id>bsh1</task-id>\n<status>stopped</status>\n</task-notification>';
-    file.write(
+    file.request(5 * 1024 * 1024).write(
       { type: 'queue-operation', operation: 'enqueue', content: report },
       { type: 'queue-operation', operation: 'dequeue' },
       { type: 'user', uuid: 'u-report', promptId: 'p-report', origin: { kind: 'task-notification' }, queueTranscriptOnly: true, message: { role: 'user', content: report } },
-      { type: 'user', uuid: 'u-sent', promptId: 'p-sent', origin: { kind: 'human' }, message: { role: 'user', content: 'resume all tasks' } },
-    ).answer('sent').duration('sent');
-    await importAll(source, new Journal(new DatabaseSync(':memory:')));
+      { type: 'queue-operation', operation: 'enqueue', content: 'resume all tasks' },
+      { type: 'queue-operation', operation: 'dequeue', content: 'resume all tasks' },
+    );
+    const database = new DatabaseSync(':memory:');
+    const journal = new Journal(database);
+    try {
+      await importAll(source, journal);
+      expect(receipts).toEqual([]);
+      file.write({ type: 'user', uuid: 'u-sent', promptId: 'p-sent', origin: { kind: 'human' }, message: { role: 'user', content: 'resume all tasks' } })
+        .answer('sent').duration('sent');
+      await importAll(source, journal);
+    } finally { database.close(); }
     expect(receipts).toMatchObject([{ type: 'native_input_receipt', runId: run.id, nativeTurnId: 'p-sent', data: { commandId: run.commandId } }]);
   });
 
@@ -1037,9 +1143,10 @@ describe('Claude transcript source', () => {
     }).duration('failed');
     const journal = new Journal(new DatabaseSync(':memory:'));
     const writer = await importAll(source(), journal);
-    checkSession(journal, 'wb', { openLastTurn: true });
+    checkSession(journal, 'wb');
     const ends = Object.fromEntries(rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_ended').map(row => [row.turnId, (row.payload as { status: string }).status]));
-    expect(ends).toMatchObject({ 'p-t1': 'completed', 'p-compact': 'completed', 'p-compact-late': 'completed', 'p-cost': 'completed', 'p-old': 'completed', 'p-typed': 'cancelled', 'p-failed': 'failed' });
+    expect(ends).toMatchObject({ 'p-t1': 'completed', 'p-compact': 'completed', 'p-compact-late': 'completed', 'p-cost': 'completed', 'p-typed': 'cancelled', 'p-failed': 'failed' });
+    expect(ends['p-old']).toBe('interrupted');
     const failed = rowsOf(journal, 'wb').filter(row => row.turnId === 'p-failed');
     expect(failed.find(row => row.kind === 'meta.turn_ended')?.payload).toMatchObject({ error: failure });
     expect(failed.filter(row => JSON.stringify(row.payload).includes(failure))).toHaveLength(1);
@@ -1079,5 +1186,56 @@ describe('Claude transcript source', () => {
     const mainRows = rowsOf(journal, 'wb');
     expect(mainRows.filter(row => JSON.stringify(row.payload).includes('No response requested.'))).toEqual([]);
     expect(mainRows.filter(row => row.kind === 'meta.turn_started').map(row => row.turnId)).toEqual(['p-interrupted', 'p-next']);
+  });
+
+  it('closes an open subagent lane from owner terminal activity without closing a re-woken round', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-sub-close-'));
+    dirs.push(dir);
+    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555');
+    const source = new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
+    const root = join(dir, file.id, 'subagents');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'agent-bg2.meta.json'), JSON.stringify({
+      toolUseId: 'agent2', agentType: 'Explore', description: 'Check', requestShape: 'background', model: 'sonnet',
+    }));
+    const childFile = join(root, 'agent-bg2.jsonl');
+    writeFileSync(childFile, `${JSON.stringify({
+      type: 'user', uuid: 'bg2-u1', isSidechain: true, agentId: 'bg2',
+      timestamp: '2026-10-20T00:00:01.000Z', message: { role: 'user', content: 'Check' },
+    })}\n`);
+    file.prompt('t1')
+      .call('agent2', 'Agent', { description: 'Check', prompt: 'Check', subagent_type: 'Explore', run_in_background: true })
+      .result('agent2', 'Async agent launched', { isAsync: true, status: 'async_launched', agentId: 'bg2', description: 'Check' })
+      .answer('t1').duration('t1');
+
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    await importAll(source, journal);
+    const childKey = laneKey('wb', 'sub:agent2');
+    const childEnds = () => rowsOf(journal, childKey).filter(row => row.kind === 'meta.turn_ended');
+    expect(childEnds()).toEqual([]);
+
+    // Owner receives terminal notification while the subagent file and `.meta.json` do not change.
+    file.write({
+      type: 'user', uuid: 'n-bg2', promptId: 'p-n2', origin: { kind: 'task-notification' },
+      timestamp: '2026-10-20T00:00:10.000Z',
+      message: { role: 'user', content: notice('<task-id>bg2</task-id>\n<tool-use-id>agent2</tool-use-id>\n<status>failed</status>\n<summary>Agent "Check" failed</summary>') },
+    }).answer('n2').duration('n2');
+    await importAll(source, journal);
+    expect(childEnds().map(row => row.payload)).toEqual([
+      expect.objectContaining({ turnId: 'claude-turn:bg2-u1', status: 'failed' }),
+    ]);
+
+    // A second execution wakes the same subagent (new round opens AFTER owner's prior endedAt).
+    // Even before the owner ingests the SendMessage resume, the new open round must NOT be falsely closed.
+    writeFileSync(childFile, `${JSON.stringify({
+      type: 'user', uuid: 'bg2-u1', isSidechain: true, agentId: 'bg2',
+      timestamp: '2026-10-20T00:00:01.000Z', message: { role: 'user', content: 'Check' },
+    })}\n${JSON.stringify({
+      type: 'user', uuid: 'bg2-u2', isSidechain: true, agentId: 'bg2',
+      timestamp: '2026-10-20T00:00:20.000Z', message: { role: 'user', content: 'Check again' },
+    })}\n`);
+    await importAll(source, journal);
+    expect(childEnds().map(row => (row.payload as { turnId: string }).turnId)).toEqual(['claude-turn:bg2-u1']);
+    expect(journal.head(childKey)).toBeDefined();
   });
 });

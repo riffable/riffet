@@ -1,10 +1,13 @@
 #!/bin/bash
 # Builds what Riffet.app carries in Contents/Resources/server (docs/MACOS.md, S1): the official
-# Node runtime, the server's dist/ and only the server's production dependencies.
+# Node runtime, the bundled arm64 riffet-mux and riffet-index single binaries, the server's dist/
+# and only the server's production dependencies.
 #
 #   apps/macos/scripts/build-server-payload.sh [--skip-build]
 #
 # The Node version comes from the repository's .node-version; NODE_VERSION overrides it.
+# Set RIFFET_MUX_BIN to pick a specific arm64 riffet-mux binary, or RIFFET_BUNDLE_MUX=0|1|auto.
+# Set RIFFET_INDEX_BIN to pick a specific arm64 riffet-index binary, or RIFFET_BUNDLE_INDEX=0|1|auto.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -15,6 +18,115 @@ CACHE="$MACOS/build/cache"
 NODE_VERSION="${NODE_VERSION:-$(cat "$REPO/.node-version")}"
 NODE_VERSION="v${NODE_VERSION#v}"
 ARCH=arm64
+BUNDLE_MUX="${RIFFET_BUNDLE_MUX:-auto}"
+BUNDLE_INDEX="${RIFFET_BUNDLE_INDEX:-auto}"
+SKIP_BUILD=0
+[[ "${1:-}" == "--skip-build" ]] && SKIP_BUILD=1
+
+list_non_system_deps() {
+  otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/|@executable_path/|@loader_path/|@rpath/)' || true
+}
+
+resolve_mux_bin() {
+  local candidate
+  for candidate in \
+    "${RIFFET_MUX_BIN:-}" \
+    "$REPO/bin/mux/riffet-mux-darwin-arm64" \
+    "$REPO/crates/riffet-mux/target/release/riffet-mux" \
+    "$REPO/crates/riffet-mux/dist/riffet-mux-darwin-arm64"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Resolve the arm64 riffet-mux binary and reject a wrong slice or non-system dylibs. On success
+# sets MUX_BIN and MUX_VERSION; returns 1 when no candidate is executable.
+resolve_and_check_mux() {
+  local leftover
+  MUX_BIN="$(resolve_mux_bin || true)"
+  MUX_VERSION=""
+  [[ -n "$MUX_BIN" ]] || return 1
+  if ! lipo -archs "$MUX_BIN" 2>/dev/null | grep -qw "$ARCH"; then
+    echo "error: bundled riffet-mux at $MUX_BIN does not contain $ARCH slice" >&2
+    exit 1
+  fi
+  leftover="$(list_non_system_deps "$MUX_BIN")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: bundled riffet-mux at $MUX_BIN links non-system dylibs: $leftover" >&2
+    exit 1
+  fi
+  MUX_VERSION="$("$MUX_BIN" version 2>/dev/null || "$MUX_BIN" --version 2>/dev/null || true)"
+  MUX_VERSION="$(printf '%s\n' "$MUX_VERSION" | head -n 1)"
+  return 0
+}
+
+MUX_BIN=""
+MUX_VERSION=""
+if [[ "$BUNDLE_MUX" != "0" ]]; then
+  if ! resolve_and_check_mux; then
+    if [[ "$BUNDLE_MUX" == "1" && "$SKIP_BUILD" -eq 1 ]]; then
+      echo "error: arm64 riffet-mux binary is required (run \`pnpm build:mux\`, set RIFFET_MUX_BIN, or place crates/riffet-mux/dist/riffet-mux-darwin-arm64)" >&2
+      exit 1
+    fi
+    # With a build ahead of us, `pnpm build` stages bin/mux/riffet-mux-darwin-arm64; the
+    # post-build pass resolves it (and enforces BUNDLE_MUX=1). With --skip-build there is no
+    # such chance for `auto`, so report the optional miss now.
+    if [[ "$BUNDLE_MUX" != "1" ]]; then
+      echo "note: riffet-mux binary not found; building payload without bundled riffet-mux (set RIFFET_BUNDLE_MUX=1 to require it)" >&2
+    fi
+  fi
+fi
+
+resolve_index_bin() {
+  local candidate
+  for candidate in \
+    "${RIFFET_INDEX_BIN:-}" \
+    "$REPO/bin/index/riffet-index-darwin-arm64" \
+    "$REPO/crates/riffet-index/target/release/riffet-index" \
+    "$REPO/crates/riffet-index/dist/riffet-index-darwin-arm64"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+resolve_and_check_index() {
+  local leftover
+  INDEX_BIN="$(resolve_index_bin || true)"
+  INDEX_VERSION=""
+  [[ -n "$INDEX_BIN" ]] || return 1
+  if ! lipo -archs "$INDEX_BIN" 2>/dev/null | grep -qw "$ARCH"; then
+    echo "error: bundled riffet-index at $INDEX_BIN does not contain $ARCH slice" >&2
+    exit 1
+  fi
+  leftover="$(list_non_system_deps "$INDEX_BIN")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: bundled riffet-index at $INDEX_BIN links non-system dylibs: $leftover" >&2
+    exit 1
+  fi
+  INDEX_VERSION="$("$INDEX_BIN" version 2>/dev/null || true)"
+  INDEX_VERSION="$(printf '%s\n' "$INDEX_VERSION" | head -n 1)"
+  return 0
+}
+
+INDEX_BIN=""
+INDEX_VERSION=""
+if [[ "$BUNDLE_INDEX" != "0" ]]; then
+  if ! resolve_and_check_index; then
+    if [[ "$BUNDLE_INDEX" == "1" && "$SKIP_BUILD" -eq 1 ]]; then
+      echo "error: arm64 riffet-index binary is required (run \`pnpm build:index\`, set RIFFET_INDEX_BIN, or place crates/riffet-index/dist/riffet-index-darwin-arm64)" >&2
+      exit 1
+    fi
+    if [[ "$BUNDLE_INDEX" != "1" ]]; then
+      echo "note: riffet-index binary not found; building payload without bundled riffet-index (set RIFFET_BUNDLE_INDEX=1 to require it)" >&2
+    fi
+  fi
+fi
 
 # Freeze the same identity for the App and its payload, including tag-only changes in the cache key.
 mkdir -p "$MACOS/build"
@@ -31,22 +143,71 @@ fi
 fingerprint() {
   {
     echo "$NODE_VERSION"
+    echo "bundle-mux=$BUNDLE_MUX"
+    [[ -n "$MUX_BIN" ]] && echo "mux=$MUX_VERSION" && stat -L -f '%m %z' "$MUX_BIN" 2>/dev/null
+    echo "bundle-index=$BUNDLE_INDEX"
+    if [[ -n "$INDEX_BIN" ]]; then
+      echo "index=$INDEX_VERSION"
+      stat -L -f '%m %z' "$INDEX_BIN" 2>/dev/null || true
+    fi
+    echo "process-prebuilt=${RIFFET_PROCESS_PREBUILT:-}"
+    if [[ -n "${RIFFET_PROCESS_PREBUILT:-}" ]]; then
+      for f in "$RIFFET_PROCESS_PREBUILT/riffet-task-darwin-$ARCH" "$RIFFET_PROCESS_PREBUILT/riffet-process-darwin-$ARCH.node"; do
+        if [[ -e "$f" ]]; then
+          stat -L -f '%m %z %N' "$f" 2>/dev/null || true
+        fi
+      done
+    fi
+    for f in "$REPO"/bin/process/riffet-task-darwin-"$ARCH"* "$REPO"/bin/process/riffet-process-darwin-"$ARCH"*; do
+      if [[ -e "$f" ]]; then
+        stat -L -f '%m %z %N' "$f" 2>/dev/null || true
+      fi
+    done
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
-    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages 2>/dev/null \
+    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-mux crates/riffet-process crates/riffet-proc-core crates/riffet-index 2>/dev/null \
       | xargs -0 stat -f '%m %z %N' 2>/dev/null)
   } | shasum | awk '{print $1}'
 }
 STAMP="$MACOS/build/server-payload.fingerprint"
 CURRENT="$(fingerprint)"
 if [[ "${RIFFET_PAYLOAD_FORCE:-0}" != "1" && -x "$OUT/bin/node" && -f "$STAMP" && "$(cat "$STAMP")" == "$CURRENT" ]]; then
-  echo "server payload: unchanged, reusing $OUT"
-  exit 0
+  # A missing mux or index can be staged by the `pnpm build` below (build-mux/build-index run
+  # inside it). Reuse a payload missing either binary only when no build will run, when that
+  # binary is disabled, or when it is already present; otherwise fall through so the build gets
+  # a chance to stage and bundle it.
+  if [[ "$SKIP_BUILD" -eq 1 || ( ( "$BUNDLE_MUX" == "0" || -n "$MUX_BIN" ) && ( "$BUNDLE_INDEX" == "0" || -n "$INDEX_BIN" ) ) ]]; then
+    echo "server payload: unchanged, reusing $OUT"
+    exit 0
+  fi
 fi
 
-if [[ "${1:-}" != "--skip-build" ]]; then
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
   (cd "$REPO" && pnpm build)
+  # On a clean checkout the pre-build lookup above ran before build-mux staged
+  # bin/mux/riffet-mux-darwin-arm64. Resolve and validate it now so it is copied below and the
+  # final fingerprint records its identity.
+  if [[ "$BUNDLE_MUX" != "0" && -z "$MUX_BIN" ]]; then
+    if resolve_and_check_mux; then
+      echo "note: riffet-mux staged by pnpm build at $MUX_BIN" >&2
+    elif [[ "$BUNDLE_MUX" == "1" ]]; then
+      echo "error: arm64 riffet-mux binary is required but none was staged after \`pnpm build\` (run \`pnpm build:mux\`, set RIFFET_MUX_BIN, or place crates/riffet-mux/dist/riffet-mux-darwin-arm64)" >&2
+      exit 1
+    else
+      echo "note: riffet-mux binary still not found after pnpm build; building payload without bundled riffet-mux (set RIFFET_BUNDLE_MUX=1 to require it)" >&2
+    fi
+  fi
+  if [[ "$BUNDLE_INDEX" != "0" && -z "$INDEX_BIN" ]]; then
+    if resolve_and_check_index; then
+      echo "note: riffet-index staged by pnpm build at $INDEX_BIN" >&2
+    elif [[ "$BUNDLE_INDEX" == "1" ]]; then
+      echo "error: arm64 riffet-index binary is required but none was staged after \`pnpm build\` (run \`pnpm build:index\`, set RIFFET_INDEX_BIN, or place crates/riffet-index/dist/riffet-index-darwin-arm64)" >&2
+      exit 1
+    else
+      echo "note: riffet-index binary still not found after pnpm build; building payload without bundled riffet-index (set RIFFET_BUNDLE_INDEX=1 to require it)" >&2
+    fi
+  fi
 fi
 
 # --skip-build is only valid when dist was built from this exact frozen identity.
@@ -61,6 +222,27 @@ JS
 
 rm -rf "$OUT"
 mkdir -p "$OUT/bin" "$OUT/dist" "$CACHE"
+
+mkdir -p "$OUT/bin/process"
+PROCESS_TASK="$REPO/bin/process/riffet-task-darwin-$ARCH"
+PROCESS_ADDON="$REPO/bin/process/riffet-process-darwin-$ARCH.node"
+for bin in "$PROCESS_TASK" "$PROCESS_ADDON"; do
+  if [[ ! -f "$bin" ]]; then
+    echo "error: native process binary is missing at $bin (run \`pnpm build:process\` or set RIFFET_PROCESS_PREBUILT)" >&2
+    exit 1
+  fi
+  if ! lipo -archs "$bin" 2>/dev/null | grep -qw "$ARCH"; then
+    echo "error: native process binary at $bin does not contain $ARCH slice" >&2
+    exit 1
+  fi
+  leftover="$(list_non_system_deps "$bin")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: native process binary at $bin links non-system dylibs: $leftover" >&2
+    exit 1
+  fi
+done
+cp "$PROCESS_TASK" "$PROCESS_ADDON" "$OUT/bin/process/"
+chmod 755 "$OUT/bin/process/riffet-task-darwin-$ARCH" "$OUT/bin/process/riffet-process-darwin-$ARCH.node"
 
 # Official runtime, verified against the release's SHASUMS256.txt.
 TARBALL="node-$NODE_VERSION-darwin-$ARCH.tar.xz"
@@ -78,6 +260,127 @@ fi
 [[ -x "$CACHE/node-$NODE_VERSION-darwin-$ARCH/bin/node" ]] || tar -xJf "$CACHE/$TARBALL" -C "$CACHE"
 cp "$CACHE/node-$NODE_VERSION-darwin-$ARCH/bin/node" "$OUT/bin/node"
 cp "$CACHE/node-$NODE_VERSION-darwin-$ARCH/LICENSE" "$OUT/bin/NODE-LICENSE"
+
+# Private riffet-mux single binary (zero non-system dylibs, ad-hoc signed before app signing).
+# Kept out of PATH; the launcher passes RIFFET_BUNDLED_MUX and the server scrubs it from child env.
+write_mux_licenses() {
+  local dir="$1"
+  mkdir -p "$dir"
+  cat > "$dir/libghostty-vt.txt" <<'EOF'
+MIT License
+
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+EOF
+  cat > "$dir/uucode.txt" <<'EOF'
+uucode (https://github.com/jacobsandlund/uucode)
+License: MIT AND Unicode-3.0
+
+--- MIT License ---
+
+Copyright (c) Jacob Sandlund and uucode contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- UNICODE LICENSE V3 (Unicode-3.0) ---
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2025 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+EOF
+}
+
+if [[ -n "$MUX_BIN" ]]; then
+  cp -L "$MUX_BIN" "$OUT/bin/riffet-mux"
+  chmod 755 "$OUT/bin/riffet-mux"
+  leftover="$(list_non_system_deps "$OUT/bin/riffet-mux")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: unresolved non-system dylib in $OUT/bin/riffet-mux: $leftover" >&2
+    exit 1
+  fi
+  codesign --force --sign - "$OUT/bin/riffet-mux" >/dev/null
+  "$OUT/bin/riffet-mux" version >/dev/null 2>&1 || "$OUT/bin/riffet-mux" --version >/dev/null
+  write_mux_licenses "$OUT/bin/MUX-LICENSES"
+fi
+
+if [[ -n "$INDEX_BIN" ]]; then
+  cp -L "$INDEX_BIN" "$OUT/bin/riffet-index"
+  chmod 755 "$OUT/bin/riffet-index"
+  leftover="$(list_non_system_deps "$OUT/bin/riffet-index")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: unresolved non-system dylib in $OUT/bin/riffet-index: $leftover" >&2
+    exit 1
+  fi
+  codesign --force --sign - "$OUT/bin/riffet-index" >/dev/null
+  "$OUT/bin/riffet-index" version >/dev/null
+fi
 
 # The server and the assets it serves; source maps stay out of the app.
 rsync -a --exclude '*.map' "$REPO/dist/" "$OUT/dist/"
@@ -110,6 +413,6 @@ find "$OUT/node_modules" -name '*.md' -not -iname 'licen[cs]e*' -not -iname 'not
 node "$REPO/scripts/build-info.mjs" --verify "$RIFFET_BUILD_INFO_FILE"
 # Keep the frozen record with the payload so bundle-server can verify both identities.
 cp "$RIFFET_BUILD_INFO_FILE" "$OUT/RiffetBuildInfo.json"
-echo "$CURRENT" > "$STAMP"
+fingerprint > "$STAMP"
 
-echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION)"
+echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION${MUX_VERSION:+, $MUX_VERSION}${INDEX_VERSION:+, $INDEX_VERSION})"

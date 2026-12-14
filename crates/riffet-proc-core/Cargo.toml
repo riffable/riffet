@@ -1,0 +1,9 @@
+[package]
+name = "riffet-proc-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Shared zero-privilege OS process identity, memory footprint, peer-UID and Linux cgroup v2 scope primitives for riffet-mux and riffet-process"
+
+[dependencies]
+libc = "0.2"

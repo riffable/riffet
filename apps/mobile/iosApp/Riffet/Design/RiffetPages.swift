@@ -140,9 +140,15 @@ struct RiffetPickerRow<ID: Hashable>: View {
             .pickerStyle(.menu)
             .tint(palette.fg3)
         } else {
+            // Up and down, not the › of a row that goes to a page: the value is chosen here (mobile.md §2.4).
+            // The system menu's picker above draws the same mark itself.
             Button { open = true } label: {
-                SettingsRowLabel(title: title, symbol: symbol, value: options.first { $0.id == selection }?.title)
-                    .contentShape(Rectangle())
+                HStack(spacing: RiffetMetrics.terminalInset) {
+                    SettingsRowLabel(title: title, symbol: symbol, value: options.first { $0.id == selection }?.title)
+                    Image(systemName: "chevron.up.chevron.down").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .sheet(isPresented: $open) { RiffetPickerSheet(title: title, options: options, selection: $selection) }
@@ -186,6 +192,56 @@ struct RiffetPanelSheet<Panel: View>: ViewModifier {
 extension View {
     func riffetPanelSheet<Panel: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder panel: @escaping () -> Panel) -> ModifiedContent<Self, RiffetPanelSheet<Panel>> {
         modifier(RiffetPanelSheet(isPresented: isPresented, onDismiss: onDismiss, panel: panel))
+    }
+}
+
+/// The system adapts the anchored presentation to a sheet in compact windows.
+struct RiffetAdaptivePicker<Panel: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let modelPanel: Bool
+    let height: CGFloat?
+    var onDismiss: (() -> Void)?
+    @ViewBuilder let panel: () -> Panel
+    @Environment(\.padLayout) private var layout
+    @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        let maximum = min(layout.height * RiffetPanelMetrics.fraction, RiffetMetrics.tabletPickerMaxHeight)
+        let anchoredHeight = height.map { min($0, maximum) } ?? (modelPanel ? maximum : nil)
+        let opaque = layout.isTablet || layout.windowed
+        content.popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
+            Group {
+                if modelPanel {
+                    NavigationStack { panel() }
+                        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(RiffetPanelMetrics.fraction), .large])
+                        .presentationDragIndicator(.hidden)
+                        .presentationContentInteraction(.scrolls)
+                } else { panel() }
+            }
+            .frame(width: layout.isTablet ? RiffetMetrics.pickerWidth : nil,
+                   height: layout.isTablet ? anchoredHeight : nil)
+            .frame(maxHeight: layout.isTablet ? maximum : nil)
+            .background(opaque ? palette.bgPopover : .clear)
+            .presentationBackground(opaque ? AnyShapeStyle(palette.bgPopover) : AnyShapeStyle(.regularMaterial))
+            .presentationCompactAdaptation(horizontal: .sheet, vertical: .sheet)
+        }
+        .onChange(of: isPresented) { _, shown in
+            if !shown, let onDismiss {
+                Task { @MainActor in
+                    await Task.yield()
+                    onDismiss()
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func riffetAdaptivePicker<Panel: View>(isPresented: Binding<Bool>, modelPanel: Bool = false,
+                                        height: CGFloat? = nil, onDismiss: (() -> Void)? = nil,
+                                        @ViewBuilder panel: @escaping () -> Panel) -> ModifiedContent<Self, RiffetAdaptivePicker<Panel>> {
+        modifier(RiffetAdaptivePicker(isPresented: isPresented, modelPanel: modelPanel, height: height, onDismiss: onDismiss, panel: panel))
     }
 }
 
@@ -262,10 +318,12 @@ struct RiffetFittedSheet<Body: View>: View {
 struct RiffetBarTitle: View {
     let title: String
     var status: String? = nil
+    var alignment: HorizontalAlignment = .center
+    var weight: Font.Weight?
     @Environment(\.palette) private var palette
     var body: some View {
-        VStack(spacing: 0) {
-            Text(title).riffetFont(.barTitle).foregroundStyle(palette.fg).lineLimit(1)
+        VStack(alignment: alignment, spacing: 0) {
+            Text(title).riffetFont(.barTitle, weight: weight).foregroundStyle(palette.fg).lineLimit(1)
             if let status, !status.isEmpty {
                 Text(status).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
             }
@@ -304,7 +362,7 @@ struct RiffetPaneActionBar: View {
                     .frame(maxWidth: .infinity, minHeight: RiffetMetrics.settingsRowHeight * 3 / 2)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(RiffetRowPressStyle())
+                .buttonStyle(RiffetDimPressStyle())
                 .disabled(!item.enabled)
                 .opacity(item.enabled ? 1 : 0.4)
             }
@@ -314,12 +372,13 @@ struct RiffetPaneActionBar: View {
 }
 
 /// A fact in a panel or detail page (mobile.md §2.7): the label, then the value at the end in the third
-/// text colour on one line. `mono` for what is code (a path, a branch), which keeps its end; a long
-/// press copies the value.
+/// text colour on one line. `mono` for what is code (a hash, a command); a path keeps its end
+/// (`truncation: .head`). A long press copies the value.
 struct RiffetValueRow: View {
     let label: String
     let value: String
     var mono = false
+    var truncation: Text.TruncationMode = .tail
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -327,7 +386,7 @@ struct RiffetValueRow: View {
             Text(label).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 8)
             Text(value).riffetFont(mono ? .monoSmall : .body).foregroundStyle(palette.fg3)
-                .lineLimit(1).truncationMode(mono ? .head : .tail)
+                .lineLimit(1).truncationMode(truncation)
         }
         .accessibilityElement(children: .combine)
         .contextMenu {

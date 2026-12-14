@@ -32,7 +32,11 @@ interface TranscriptIndex {
     fun forget(sessionId: String)
     fun clear()
 
-    /** Every session that has entries; a stored transcript missing here is indexed on start. */
+    /** The committed main-lane version for each session, including empty searchable results. */
+    fun versions(): Map<String, String> = sessions().associateWith { "" }
+    fun replaceVersioned(sessionId: String, entries: List<IndexEntry>, version: String) = replace(sessionId, entries)
+
+    /** Every session that has entries. */
     fun sessions(): Set<String>
 
     /** The newest matches of every term of [query], at most [limit]. */
@@ -144,15 +148,28 @@ private const val SNIPPET_RADIUS = 24
 class MemoryTranscriptIndex : TranscriptIndex {
     private val entries = mutableMapOf<String, List<IndexEntry>>()
 
+    private val versions = mutableMapOf<String, String>()
+
     override fun replace(sessionId: String, entries: List<IndexEntry>) {
-        if (entries.isEmpty()) this.entries.remove(sessionId) else this.entries[sessionId] = entries
+        if (entries.isEmpty()) forget(sessionId) else replaceVersioned(sessionId, entries, "")
     }
+
+    override fun replaceVersioned(sessionId: String, entries: List<IndexEntry>, version: String) {
+        if (entries.isEmpty()) this.entries.remove(sessionId) else this.entries[sessionId] = entries
+        versions[sessionId] = version
+    }
+
+    override fun versions(): Map<String, String> = versions.toMap()
 
     override fun forget(sessionId: String) {
         entries.remove(sessionId)
+        versions.remove(sessionId)
     }
 
-    override fun clear() = entries.clear()
+    override fun clear() {
+        entries.clear()
+        versions.clear()
+    }
 
     override fun close() = Unit
 

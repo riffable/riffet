@@ -65,6 +65,12 @@ suspend fun RiffetApi.importExternalSession(backendId: String, backendProfileId:
 suspend fun RiffetApi.releaseTerminalHold(sessionId: String, force: Boolean = false): Session =
     delete("/api/sessions/${sessionId.enc()}/terminal-hold" + if (force) "?force=1" else "").decode<TerminalHoldRelease>().session
 
+/** Releases a hold after the terminal exits, with the actor's exact action version. */
+@Throws(Exception::class)
+suspend fun RiffetApi.releaseTerminalHoldForBlockage(sessionId: String, token: String) {
+    delete("/api/sessions/${sessionId.enc()}/terminal-hold?releaseToken=${token.enc()}").discard()
+}
+
 /** The provider session id and the shell command that resumes it; reading it starts and stops nothing. */
 @Throws(Exception::class)
 suspend fun RiffetApi.resumeCommand(sessionId: String): SessionResumeCommand =

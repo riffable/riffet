@@ -2,122 +2,39 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ExecFileException } from 'node:child_process';
 import { Store } from '../../store.js';
+import { MuxHost } from '../../terminal/mux-host.js';
 import { TerminalService } from '../../terminal/service.js';
 import { codexInvocationFingerprint, codexTerminalEndpoint } from './endpoint.js';
 
 const state = vi.hoisted(() => ({
-  execFile: vi.fn(),
   processChildren: {} as Record<string, number[]>,
   processErrors: {} as Record<string, string | number>,
   processArgv: {} as Record<string, string[]>,
   processCwd: {} as Record<string, string>,
   marker: undefined as string | undefined,
-  /** The pane process the marker was written for (`@riffet-launch-pid`). */
   launchPid: undefined as number | undefined,
   panePid: 101,
   calls: [] as Array<{ command: string; args: string[] }>,
 }));
 
-vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
-  return { ...actual, execFile: state.execFile as unknown as typeof actual.execFile };
-});
-
-// The terminal service runs its commands through `exec` (a worker thread, which a module mock does not reach): hand them to the same fake.
-vi.mock('../../exec.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../exec.js')>();
-  return {
-    ...actual,
-    exec: (command: string, args: string[], options: unknown) => new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-      state.execFile(command, args, options, (error: ExecFileException | null, stdout: string, stderr: string) => {
-        if (error) reject(new actual.ExecError({ message: error.message, code: error.code ?? undefined, killed: Boolean(error.killed) }, stdout, stderr));
-        else resolve({ stdout, stderr });
-      });
-    }),
-  };
-});
-
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return {
-    ...actual,
-    readFile: async (path: string | Buffer | URL, ...args: unknown[]) => {
-      const match = /\/proc\/(\d+)\/cmdline$/.exec(String(path));
-      if (match) {
-        const argv = state.processArgv[match[1]!];
-        if (!argv) throw Object.assign(new Error('No such process'), { code: 'ENOENT' });
-        return Buffer.from(`${argv.join('\0')}\0`);
-      }
-      return await actual.readFile(path as never, ...(args as [never]));
-    },
-    readlink: async (path: string | Buffer | URL, ...args: unknown[]) => {
-      const match = /\/proc\/(\d+)\/cwd$/.exec(String(path));
-      if (match) {
-        const cwd = state.processCwd[match[1]!];
-        if (!cwd) throw Object.assign(new Error('No such process'), { code: 'ENOENT' });
-        return cwd;
-      }
-      return await actual.readlink(path as never, ...(args as [never]));
-    },
-  };
-});
+vi.mock('../../process/index.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../process/index.js')>()),
+  snapshot: async () => {
+    state.calls.push({ command: 'snapshot', args: [] });
+    if (Object.keys(state.processErrors).length) return undefined;
+    const children = new Map(Object.entries(state.processChildren).map(([pid, pids]) => [Number(pid), pids]));
+    const pids = [...children.keys(), ...[...children.values()].flat()];
+    return { rows: new Map(pids.map(pid => [pid, { pid }])), children, complete: true };
+  },
+  details: async ({ pid }: { pid: number }) => ({ argv: state.processArgv[pid] ?? ['/bin/zsh', '-i'], cwd: state.processCwd[pid] }),
+}));
 
 const threadId = 'a9d865e1-b3a4-4910-8487-222c985f0040';
 const terminalId = 'terminal-codex-endpoint';
 const panePid = 101;
 const candidatePid = 102;
 const secondCandidatePid = 103;
-
-function failure(): NodeJS.ErrnoException {
-  return Object.assign(new Error('mock command failed'), { code: 'ENOENT' });
-}
-
-function psQuote(arg: string): string {
-  return /\s/.test(arg) ? `'${arg.replaceAll("'", "'\\''")}'` : arg;
-}
-
-function fakeExecFile(): void {
-  state.execFile.mockImplementation(((command: string, args: string[], _options: unknown, callback: (error: ExecFileException | null, stdout: string, stderr: string) => void) => {
-    state.calls.push({ command, args: [...args] });
-    let error: ExecFileException | null = null;
-    let stdout = '';
-    if (command === 'tmux') {
-      const tmuxCommand = args.find((arg) => ['has-session', 'list-panes', 'show-option', 'set-option'].includes(arg));
-      if (tmuxCommand === 'has-session') stdout = '';
-      else if (tmuxCommand === 'list-panes' && args.includes('-a')) {
-        stdout = `cw-${terminalId.replaceAll('-', '').slice(0, 20)}\t${state.panePid}\t0\t${state.marker ?? ''}\t${state.launchPid ?? ''}\n`;
-      } else if (tmuxCommand === 'list-panes') stdout = `${state.panePid}\n`;
-      else if (tmuxCommand === 'set-option') {
-        state.marker = args[args.indexOf('@riffet-codex-launch') + 1];
-        state.launchPid = Number(args[args.indexOf('@riffet-launch-pid') + 1]);
-      }
-      else if (tmuxCommand === 'show-option') {
-        if (state.marker) stdout = `${state.marker}\n`;
-        else error = failure();
-      } else error = failure();
-    } else if (command === 'pgrep') {
-      const parent = args[args.indexOf('-P') + 1]!;
-      const children = state.processChildren[parent] ?? [];
-      if (state.processErrors[parent] !== undefined) error = Object.assign(new Error('pgrep failed'), { code: state.processErrors[parent] });
-      else if (children.length) stdout = `${children.join('\n')}\n`;
-      else error = Object.assign(new Error('No child processes'), { code: 1 });
-    } else if (command === 'ps') {
-      const pid = args[args.indexOf('-p') + 1]!;
-      const argv = state.processArgv[pid];
-      if (argv) stdout = `${argv.map(psQuote).join(' ')}\n`;
-      else error = failure();
-    } else if (command === 'lsof') {
-      const pid = args[args.indexOf('-p') + 1]!;
-      const cwd = state.processCwd[pid];
-      if (cwd) stdout = `p${pid}\nfcwd\nn${cwd}\n`;
-      else error = failure();
-    } else error = failure();
-    queueMicrotask(() => callback(error, stdout, ''));
-    return undefined;
-  }) as never);
-}
 
 function commandFor(endpoint: string, cwd: string): string[] {
   return ['/opt/homebrew/bin/codex', '--remote', endpoint, '--cd', cwd, 'resume', threadId];
@@ -144,7 +61,35 @@ describe('codexTerminalEndpoint', () => {
     state.launchPid = undefined;
     state.panePid = panePid;
     state.calls = [];
-    fakeExecFile();
+
+    vi.spyOn(MuxHost.prototype, 'status').mockImplementation(async (id: string) => {
+      state.calls.push({ command: 'mux:status', args: [id] });
+      return { alive: true, paneDead: false, childPid: state.panePid, cols: 100, rows: 40 };
+    });
+    vi.spyOn(MuxHost.prototype, 'livePanePid').mockImplementation(async (id: string) => {
+      state.calls.push({ command: 'mux:livePanePid', args: [id] });
+      return state.panePid;
+    });
+    vi.spyOn(MuxHost.prototype, 'getMeta').mockImplementation(async (id: string, keys?: readonly string[]) => {
+      state.calls.push({ command: 'mux:getMeta', args: [id, ...(keys ?? [])] });
+      const out: Record<string, string> = {};
+      if (state.marker && (!keys || keys.includes('launchMarker'))) out.launchMarker = state.marker;
+      if (state.launchPid !== undefined && (!keys || keys.includes('launchPid'))) out.launchPid = String(state.launchPid);
+      return out;
+    });
+    vi.spyOn(MuxHost.prototype, 'setMeta').mockImplementation(async (id: string, entries: Record<string, string>) => {
+      state.calls.push({ command: 'mux:setMeta', args: [id, ...Object.keys(entries)] });
+      if (entries.launchMarker) state.marker = entries.launchMarker;
+      if (entries.launchPid) state.launchPid = Number(entries.launchPid);
+    });
+    vi.spyOn(MuxHost.prototype, 'connect').mockImplementation(async () => {
+      state.calls.push({ command: 'mux:connect', args: [] });
+      throw new Error('must not attach');
+    });
+    vi.spyOn(MuxHost.prototype, 'create').mockImplementation(async () => {
+      state.calls.push({ command: 'mux:create', args: [] });
+      throw new Error('must not create');
+    });
 
     directory = mkdtempSync(join(tmpdir(), 'riffet-codex-endpoint-'));
     cwd = directory;
@@ -159,6 +104,7 @@ describe('codexTerminalEndpoint', () => {
       sessionId: session.id,
       title: 'Codex',
       kind: 'native',
+      host: 'mux',
       state: 'running',
       persistent: true,
       epoch: 0,
@@ -169,10 +115,10 @@ describe('codexTerminalEndpoint', () => {
     service = new TerminalService(store, { stateDir: join(directory, 'state') });
   });
 
-  const lookup = (thread: string, directory: string, expected?: string) => codexTerminalEndpoint({
+  const lookup = (thread: string, dir: string, expected?: string) => codexTerminalEndpoint({
     getSession: id => store.getSession(id), getProject: id => store.getProject(id), terminal: service,
-  }, sessionId, terminalId, thread, directory, expected);
-  const scanned = () => state.calls.some(({ command }) => command === 'pgrep' || command === 'ps' || command === 'lsof');
+  }, sessionId, terminalId, thread, dir, expected);
+  const scanned = () => state.calls.some(({ command }) => command === 'snapshot');
 
   afterEach(() => {
     vi.useRealTimers();
@@ -204,8 +150,7 @@ describe('codexTerminalEndpoint', () => {
     addCandidate(candidatePid, endpoint, cwd);
 
     expect(await lookup(threadId, cwd)).toBe(endpoint);
-    expect(state.calls.some(({ command, args }) => command === 'tmux' && args.includes('attach-session'))).toBe(false);
-    expect(state.calls.some(({ command, args }) => command === 'tmux' && args.includes('new-session'))).toBe(false);
+    expect(state.calls.some(({ command }) => command === 'mux:connect' || command === 'mux:create')).toBe(false);
   });
 
   it('rejects multiple matching processes that point at different app-server sockets', async () => {
@@ -232,10 +177,10 @@ describe('codexTerminalEndpoint', () => {
     expect(await lookup(threadId, cwd)).toBeUndefined();
   });
 
-  it.each(['ENOENT', 2])('rejects an incomplete process tree when pgrep fails with %s', async code => {
+  it('rejects an incomplete process tree when sampling fails', async () => {
     state.processChildren[String(panePid)] = [candidatePid, secondCandidatePid];
     addCandidate(candidatePid, 'unix:///first-owner.sock', cwd);
-    state.processErrors[String(secondCandidatePid)] = code;
+    state.processErrors[String(secondCandidatePid)] = 'unreadable';
 
     expect(await lookup(threadId, cwd)).toBeUndefined();
   });
@@ -248,13 +193,12 @@ describe('codexTerminalEndpoint', () => {
     expect(await lookup(threadId, cwd)).toBeUndefined();
   });
 
-  it('verifies concurrent checks from one shared read of the launch record, without a process scan', async () => {
+  it('verifies concurrent checks from the host launch record, without a process scan', async () => {
     const endpoint = 'unix:///tmp/codex-owner.sock';
     state.marker = codexInvocationFingerprint({ cwd, threadId, endpoint });
     state.launchPid = panePid;
 
     expect(await Promise.all(Array.from({ length: 8 }, () => lookup(threadId, cwd, endpoint)))).toEqual(Array(8).fill(endpoint));
-    expect(state.calls.filter(({ command, args }) => command === 'tmux' && args.includes('list-panes'))).toHaveLength(1);
     expect(scanned()).toBe(false);
     // A record for another endpoint proves nothing about this one: the pane is scanned.
     expect(await lookup(threadId, cwd, 'unix:///tmp/codex-other.sock')).toBeUndefined();
@@ -282,7 +226,7 @@ describe('codexTerminalEndpoint', () => {
     vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValue(6000);
 
     expect(await lookup(threadId, cwd)).toBeUndefined();
-    expect(state.calls.some(({ command }) => command === 'pgrep' || command === 'ps' || command === 'lsof')).toBe(false);
+    expect(state.calls.some(({ command }) => command === 'snapshot')).toBe(false);
   });
 
   it('ends a hung lookup at its deadline and allows the next lookup to recover', async () => {

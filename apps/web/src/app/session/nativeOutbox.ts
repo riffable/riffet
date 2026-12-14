@@ -1,4 +1,5 @@
-import { PENDING_ROW_POS, type Run, type Session, type TimelineRow } from '@contracts';
+import { PENDING_ROW_POS, type Run, type RunStanding, type Session, type TimelineRow } from '@contracts';
+import { isSteerRun, runFailed, runOpen, runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { HttpError, listNativeSendRequests, removeNativeSendRequest, SERVER_UNAVAILABLE_CODES, type NativeMessageInput, type NativeSendOutboxEntry } from '@/lib/api';
 import { updateRuns, type NativeSessionStore, type NativeSessionTracking } from './nativeSessionStore';
 
@@ -8,7 +9,19 @@ import { updateRuns, type NativeSessionStore, type NativeSessionTracking } from 
  * reported as unknown.
  */
 
+/** What this tab says of its own copy: the server has not stood behind it. */
+function localStanding(status: 'submitting' | 'unconfirmed' | 'send_failed', kind: RunStanding['kind']): RunStanding {
+  // Nothing is written to the CLI yet from this tab's own view: the HTTP request is in flight, stuck, or was never sent.
+  switch (status) {
+    case 'submitting': return { status, kind, input: 'unwritten', occupying: true, actions: [] };
+    case 'unconfirmed': return { status, kind, input: 'unwritten', occupying: true, actions: ['retry', 'check'] };
+    case 'send_failed': return { status, kind, input: 'unwritten', occupying: false, actions: ['restore'] };
+  }
+}
+
 export function optimisticRun(session: Session, body: NativeMessageInput, at: string, uncertain: boolean, entry?: NativeSendOutboxEntry): Run {
+  const steer = Boolean(entry?.steerTarget || entry?.version !== undefined || entry?.sourceRunId !== undefined);
+  const standing = localStanding(entry?.invalidReason ? 'send_failed' : uncertain ? 'unconfirmed' : 'submitting', steer ? 'steer' : 'message');
   return {
     id: body.commandId,
     sessionId: session.id,
@@ -19,7 +32,9 @@ export function optimisticRun(session: Session, body: NativeMessageInput, at: st
     createdAt: at,
     updatedAt: at,
     native: {
-      ...(entry?.steerTarget || entry?.version !== undefined || entry?.sourceRunId !== undefined ? { intent: 'steer' as const, nativeSessionId: entry.steerTarget?.nativeSessionId, nativeTurnId: entry.steerTarget?.turnId, ownerRunId: entry.ownerRunId, ...(entry.sourceRunId ? { sourceRunId: entry.sourceRunId } : {}) } : {}),
+      standing,
+      // older fields: removed with the contract fields
+      ...(steer && entry ? { intent: 'steer' as const, nativeSessionId: entry.steerTarget?.nativeSessionId, nativeTurnId: entry.steerTarget?.turnId, ownerRunId: entry.ownerRunId, ...(entry.sourceRunId ? { sourceRunId: entry.sourceRunId } : {}) } : {}),
       input: {
         text: body.text,
         attachmentIds: body.attachments?.map(({ id }) => id) ?? [],
@@ -42,7 +57,7 @@ const UNCLAIMED_GRACE_MS = 20_000;
 
 /** A copy this tab made before the server answered; the server's own run replaces it by command id. */
 export function isLocalCopy(run: Run): boolean {
-  return run.native?.fingerprint === 'client-pending' && run.native.intent !== 'steer' && (run.native.delivery === 'queued' || run.native.delivery === 'uncertain' || run.native.stage === 'outbox_failure');
+  return run.native?.fingerprint === 'client-pending' && !isSteerRun(run) && runStatusIn(run, 'submitting', 'unconfirmed', 'send_failed');
 }
 
 const TERMINAL_RUN_STATES: ReadonlySet<Run['state']> = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
@@ -120,7 +135,7 @@ export class OutboxHandoff {
         this.pending.set(commandId, confirmedGeneration);
       }
       if (isLocalCopy(run)) continue;
-      if (run.native?.intent === 'steer' || run.state === 'cancelled') {
+      if (isSteerRun(run) || runStatusIn(run, 'cancelled')) {
         this.pending.delete(commandId);
         continue;
       }
@@ -160,8 +175,9 @@ export function mergeRun(current: Run[], incoming: Run): Run[] {
 }
 
 export function settleQueuedSource(runs: Run[], sourceRunId?: string): Run[] {
-  return sourceRunId ? runs.map(run => run.id === sourceRunId && run.native?.delivery === 'queued'
-    ? { ...run, state: 'cancelled', native: { ...run.native, delivery: 'cancelled', stage: 'steer_replaced' } } : run) : runs;
+  return sourceRunId ? runs.map(run => run.id === sourceRunId && runStatusIn(run, 'queued')
+    // older fields: removed with the contract fields
+    ? { ...run, state: 'cancelled', native: { ...run.native!, delivery: 'cancelled', stage: 'steer_replaced', standing: { status: 'cancelled', kind: run.native!.standing!.kind, input: 'unwritten', occupying: false, actions: [] } } } : run) : runs;
 }
 
 /**
@@ -170,8 +186,7 @@ export function settleQueuedSource(runs: Run[], sourceRunId?: string): Run[] {
  * it or the run settles; a failed send stays longer so its error remains readable.
  */
 export function keepsInlineReceipt(run: Run): boolean {
-  return (['queued', 'running', 'failed'] as readonly string[]).includes(run.state)
-    || (['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain'] as readonly string[]).includes(run.native?.delivery ?? '');
+  return run.native ? runOpen(run) || runFailed(run) || runStatusIn(run, 'unconfirmed') : run.state === 'queued' || run.state === 'running' || run.state === 'failed';
 }
 
 export function snapshotWithLocalOutbox(session: Session, snapshot: Run[], seed?: Run): Run[] {
@@ -208,14 +223,15 @@ export function settleLocalCopies(store: NativeSessionStore, tracking: NativeSes
   const settle = () => {
     const current = store.get().runs;
     const now = Date.now();
-    const stale = (run: Run) => run.native?.stage === 'http_pending' && run.native.delivery === 'queued' && !tracking.sendInFlight
+    const stale = (run: Run) => runStatusIn(run, 'submitting') && !tracking.sendInFlight
       && now - Date.parse(run.createdAt) > UNCLAIMED_GRACE_MS;
     if (current.some(stale)) {
       // An unknown send keeps its outbox entry: the original request is still the way to settle it.
       updateRuns(store, tracking, (list) => list.map((run) => stale(run)
-        ? { ...run, state: 'interrupted' as const, updatedAt: new Date(now).toISOString(), native: { ...run.native!, delivery: 'uncertain' as const, stage: 'http_unknown' } } : run));
+        // older fields: removed with the contract fields
+        ? { ...run, state: 'interrupted' as const, updatedAt: new Date(now).toISOString(), native: { ...run.native!, delivery: 'uncertain' as const, stage: 'http_unknown', standing: localStanding('unconfirmed', run.native!.standing!.kind) } } : run));
     }
-    if (store.get().runs.some((run) => run.native?.stage === 'http_pending' && isLocalCopy(run))) timer = window.setTimeout(settle, 1_000 + UNCLAIMED_GRACE_MS / 4);
+    if (store.get().runs.some((run) => runStatusIn(run, 'submitting') && isLocalCopy(run))) timer = window.setTimeout(settle, 1_000 + UNCLAIMED_GRACE_MS / 4);
   };
   settle();
   return () => window.clearTimeout(timer);

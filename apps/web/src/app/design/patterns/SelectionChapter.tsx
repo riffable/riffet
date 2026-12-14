@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { Segmented, Select, UnderlineTabs } from '@/components/ui/controls';
 import { Chapter, Frame, Plate, Reveal } from '../specimen';
 import { Pair } from './parts';
@@ -39,7 +39,7 @@ function Choices() {
   );
 }
 
-const options = (size: number) => AGENTS.map((value) => ({ value, label: NAMES[value] ?? value, icon: <AgentMark backend={value} size={size} /> }));
+const options = (size: number) => AGENTS.map((value) => ({ value, label: NAMES[value] ?? value, icon: <AgentLogo backend={value} size={size} /> }));
 
 function HeadingSelect() {
   const { t } = useLingui();

@@ -141,7 +141,7 @@ final class PluginCommandRunner {
                 if let plan = run.confirmation {
                     self.confirmation = Confirmation(command: command, context: context, values: values, plan: plan)
                 } else if let result = run.result {
-                    await self.handle(result, context: context, in: workbench)
+                    await self.handle(result, commandId: command.id, context: context, in: workbench)
                 }
             } catch {
                 self.show(error.riffetMessage, failed: true)
@@ -211,7 +211,7 @@ final class PluginCommandRunner {
                     self.results[index].title = localizedText(result.title, fallback: title)
                 } else {
                     self.results.remove(at: index)
-                    if let result = run.result { await self.handle(result, context: Context(projectId: nil, sessionId: sessionId), in: workbench) }
+                    if let result = run.result { await self.handle(result, commandId: commandId, context: Context(projectId: nil, sessionId: sessionId), in: workbench) }
                 }
             } catch {
                 guard !Task.isCancelled, let index = self.results.firstIndex(where: { $0.token == token }) else { return }
@@ -261,12 +261,19 @@ final class PluginCommandRunner {
         }
     }
 
-    private func handle(_ result: PluginCommandResult, context: Context, in workbench: Workbench) async {
+    private func handle(_ result: PluginCommandResult, commandId: String, context: Context, in workbench: Workbench) async {
         switch result.kind {
         case "done":
             let text = localizedText(result.message, fallback: "")
             if !text.isEmpty { show(text, failed: false) }
         case "open":
+            // A view or task this client cannot draw: the server answers with the page of the plugin that ran the command.
+            if result.pluginPage?.boolValue == true {
+                let pluginId = String(commandId.split(separator: "/").first ?? "")
+                let store = workbench.pageModels.plugins
+                if let plugin = store.items.first(where: { $0.id == pluginId }) { store.select(plugin) } else { store.selectedID = pluginId }
+                workbench.page = .plugins
+            }
             if let sessionId = result.sessionId { workbench.open(sessionId: sessionId) }
             if let view = result.view {
                 if let sessionId = result.sessionId { workbench.showPanel(view, session: sessionId) }
@@ -336,7 +343,7 @@ struct PluginCommandPresenter: ViewModifier {
                                     if runner.message?.ticket == message.ticket { runner.dismissMessage() }
                                     messageDismissal = UUID()
                                 } label: { Image(icon: "xmark") }
-                                    .buttonStyle(.plain).help("关闭")
+                                    .buttonStyle(.plain).tip("关闭")
                             }
                         }
                         .font(.riffet(size: S(12.5))).foregroundStyle(palette.fg)
@@ -375,17 +382,20 @@ private struct PluginCommandForm: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            Text(command.title).font(.title3.weight(.semibold))
+        SheetScaffold(
+            Text(verbatim: command.title),
+            surface: .grouped,
+            primary: SheetAction("运行", isEnabled: complete) { dismiss(); run(values) }
+        ) {
             Form {
                 ForEach(command.params, id: \.key) { field in
                     let label = localizedText(field.label, fallback: field.key)
                     switch field.kind {
                     case "boolean":
-                        SettingsRow(label) { Toggle(label, isOn: flag(field.key)).labelsHidden().toggleStyle(.switch) }
+                        SettingsRow(label) { Toggle(label, isOn: flag(field.key)).labelsHidden().toggleStyle(.riffetSwitch) }
                     case "choice":
                         SettingsFieldRow(label) {
-                            Picker(label, selection: text(field.key)) {
+                            FormPicker(label, selection: text(field.key)) {
                                 ForEach(field.options ?? [], id: \.self) { Text($0).tag($0) }
                             }
                         }
@@ -396,17 +406,7 @@ private struct PluginCommandForm: View {
             }
             .riffetForm()
             .scrollContentBackground(.hidden)
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("运行") { dismiss(); run(values) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .disabled(!complete)
-            }
         }
-        .padding(Space.xl)
-        .frame(width: 420)
     }
 
     private func text(_ key: String) -> Binding<String> {
@@ -436,9 +436,12 @@ struct TaskConfirmationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            Text(title).font(.title3.weight(.semibold))
-            Text("首次运行这条命令").foregroundStyle(palette.fg3)
+        SheetScaffold(
+            Text(verbatim: title),
+            detail: Text("首次运行这条命令"),
+            scrolls: false,
+            primary: SheetAction("运行") { dismiss(); run() }
+        ) {
             // Scrolls rather than grows: a long plan must not push part of itself, or the buttons, off the sheet.
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
@@ -455,16 +458,7 @@ struct TaskConfirmationSheet: View {
             .frame(maxHeight: 240)
             .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgMuted))
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("运行") { dismiss(); run() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-            }
         }
-        .padding(Space.xl)
-        .frame(width: 480)
     }
 
     /// Single-quoted unless it is made of characters a shell leaves alone.

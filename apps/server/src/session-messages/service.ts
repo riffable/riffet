@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { SESSION_MESSAGE_BUDGET, SESSION_MESSAGE_TOOL_GROUP, type Run, type Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 
 /** Command ids of delivered session messages: `peer-<nonce>-<sender session id>` (docs/SESSION-MESSAGES.md §4.1). */
 export const PEER_COMMAND_PREFIX = 'peer-';
@@ -74,12 +75,16 @@ export class SessionMessageService {
     const commandId = `${PEER_COMMAND_PREFIX}${randomBytes(6).toString('hex')}-${caller.id}`;
     const { run } = await this.deps.deliver(target.id, text, commandId);
     this.deps.store.setSetting(`${COUNTER_PREFIX}${caller.id}`, { since: counter.since, count: counter.count + 1 } satisfies Counter);
-    const failed = run.native?.delivery === 'failed';
+    const life = lifecycleOf(run);
+    const execution = life && executionOfLifecycle(life);
+    const legacyFailed = run.native?.delivery === 'failed';
+    const failed = agree('session-messages/service.send.failed', legacyFailed, life ? life.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected')
+      || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed' : legacyFailed);
     return {
       session: target.id, title: target.displayTitle ?? target.title,
       runId: run.id,
-      delivery: failed ? 'failed' : run.native?.intent === 'steer' ? 'steered' : 'queued',
-      received: Boolean(run.native?.nativeMessageId),
+      delivery: failed ? 'failed' : agree('session-messages/service.send.steer', run.native?.intent === 'steer', life ? life.role === 'steer' : run.native?.intent === 'steer') ? 'steered' : 'queued',
+      received: agree('session-messages/service.send.received', Boolean(run.native?.nativeMessageId), life ? life.ingress.kind === 'delivered' && Boolean(life.ingress.receipt.nativeMessageId) : Boolean(run.native?.nativeMessageId)),
       ...(failed && run.error ? { error: run.error } : {}),
       remaining: SESSION_MESSAGE_BUDGET.autonomous - counter.count - 1,
     };

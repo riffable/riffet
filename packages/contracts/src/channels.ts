@@ -168,6 +168,10 @@ export interface ChannelHealth {
   missingScopes?: string[];
   /** Opens the console page that requests `missingScopes`. */
   grantUrl?: string;
+  /** Scopes the bot works without but reads less (often reviewed by a tenant admin); never counted as pending. */
+  optionalScopes?: Array<{ scope: string; granted: boolean; title?: LocalizedText }>;
+  /** Opens the console page that requests the optional scopes not granted yet. */
+  optionalGrantUrl?: string;
   /** Set once any message reached the bot. */
   lastEventAt?: string;
   /** Manual setup only: whether the platform console still needs a post-connect step (described by `provider.hints.manualSetupStep`). */
@@ -245,6 +249,17 @@ export interface ChannelAccessRequest {
   at: string;
 }
 
+/** Someone who sent a private message to a bot with no bound identity yet; kept in memory until bound, dismissed or expired. */
+export interface ChannelBindCandidate {
+  id: string;
+  account: string;
+  userId: string;
+  name?: string;
+  /** The start of their latest private message, so the owner can recognize themselves. */
+  preview: string;
+  at: string;
+}
+
 /** An IM platform a plugin that is on provides; drives generic onboarding and settings UI. */
 export interface ChannelProviderInfo {
   id: ChannelKind;
@@ -264,6 +279,8 @@ export interface ChannelsState {
   chats: ChannelChat[];
   grants: ChannelGrant[];
   requests: ChannelAccessRequest[];
+  /** Private-chat senders waiting to be confirmed as the bot's first bound identity. */
+  bindCandidates?: ChannelBindCandidate[];
 }
 
 /** `POST /api/channels/accounts` (create) and `PATCH /api/channels/accounts/:id` (all optional). */
@@ -299,6 +316,9 @@ export interface ChannelChatInput {
 /** `POST /api/channels/requests/:id`. Approving sends the message that asked. */
 export interface ChannelAccessDecision { decision: 'approve' | 'deny'; scope?: 'chat' | 'account' }
 
+/** `POST /api/channels/bind-candidates/:id`. Confirming binds the sender as a channel owner. */
+export interface ChannelBindCandidateDecision { decision: 'confirm' | 'dismiss' }
+
 /** `POST /api/channels/accounts/:id/bind-code`: the user sends `/bind <code>` to the bot in a private chat. */
 export interface ChannelBindCode { code: string; expiresAt: string }
 
@@ -309,6 +329,7 @@ export interface ChannelBindCode { code: string; expiresAt: string }
  *   PATCH  /api/channels/accounts/:id             Partial<ChannelAccountInput> → ChannelAccountInfo
  *   DELETE /api/channels/accounts/:id             → { ok: true }
  *   POST   /api/channels/accounts/:id/bind-code   → ChannelBindCode
+ *   POST   /api/channels/bind-candidates/:id      ChannelBindCandidateDecision → { ok: true }
  *   DELETE /api/channels/identities/:id           → { ok: true }
  *   PATCH  /api/channels/chats/:key               ChannelChatInput → ChannelChat
  *   DELETE /api/channels/chats/:key               → { ok: true }   (forgets the chat and its conversation bindings)

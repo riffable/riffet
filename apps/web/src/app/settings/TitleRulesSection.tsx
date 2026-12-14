@@ -1,19 +1,18 @@
 import { useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { matchTitleRule, renderDisplayTitle, TITLE_RULE_TEMPLATE_MAX, TITLE_RULES_MAX, type AppSettings, type Session, type TitleRule, type TitleRuleContext, type TitleRuleOrigin } from '@contracts';
-import { IconArrowDown, IconArrowUp, IconEllipsis, IconFolderPlus, IconPencilLine, IconPlus, IconTrash2 } from '@/components/icons';
+import { IconArrowDown, IconArrowUp, IconEllipsis, IconPencilLine, IconPlus, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { EmptyState, Field, Input, Segmented, Textarea } from '@/components/ui/controls';
+import { EmptyState, Field, Input, Segmented } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import type { ProjectRecord } from '@/lib/api';
 import { api } from '@/lib/api';
 import { useDiscardGuard } from '@/lib/dialogs';
 import { baseTitle } from '@/lib/shown-title';
 import { toast } from '@/lib/toast';
 import { errorMessage, newId } from '@/lib/utils';
 import { useCatalog, useLists } from '../state/stores';
+import { RuleCheckList, RuleDirectoryField, TITLE_ORIGIN_CHOICES, useRuleOriginLabels } from './RuleConditionFields';
 import { SettingsGroup } from './SettingsLayout';
 
 type SaveProps = {
@@ -22,17 +21,6 @@ type SaveProps = {
   onError: (message: string) => void;
 };
 
-/** What the editor offers as a source; 自动化 also stands for the templates and schedules it replaced. */
-const ORIGIN_CHOICES: ReadonlyArray<{ value: TitleRuleOrigin; covers: TitleRuleOrigin[] }> = [
-  { value: 'manual', covers: ['manual'] },
-  { value: 'automation', covers: ['automation', 'template', 'schedule'] },
-  { value: 'channel', covers: ['channel'] },
-  { value: 'assistant', covers: ['assistant'] },
-  { value: 'fork', covers: ['fork'] },
-  { value: 'handoff', covers: ['handoff'] },
-  { value: 'attempt', covers: ['attempt'] },
-  { value: 'discussion', covers: ['discussion'] },
-];
 // Literal braces must be values, not message text: ICU would read `{{title}}` as an argument.
 const TOKENS = ['{{title}}', '{{project}}', '{{date}}', '{{time}}'] as const;
 const EXAMPLE_TEMPLATE = '{{date}} {{title}}';
@@ -101,8 +89,8 @@ export function TitleRulesSection({ settings, onSaved, onError }: SaveProps) {
           action={rules.length < TITLE_RULES_MAX && <Button size="xs" variant="ghost" disabled={busy} onClick={add}><IconPlus /><Trans>添加</Trans></Button>}
         >
           {rules.map((rule, index) => (
-            <div key={rule.id} className="-mx-4 flex min-h-14 items-center gap-1 pr-2 hover:bg-hover max-md:-mx-3 max-md:pr-1">
-              <button type="button" disabled={busy} onClick={() => setEditing({ rule, key: Date.now() })} className="flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-0.5 px-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:px-3">
+            <div key={rule.id} className="card-row -mx-4 flex min-h-14 items-center gap-1 pr-2 max-md:-mx-3 max-md:pr-1">
+              <button type="button" data-tile-open disabled={busy} onClick={() => setEditing({ rule, key: Date.now() })} className="flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-0.5 px-4 text-left outline-none max-md:px-3">
                 <span className="truncate font-mono text-sm text-fg">{rule.template}</span>
                 <RuleSummary rule={rule} />
               </button>
@@ -134,19 +122,11 @@ export function TitleRulesSection({ settings, onSaved, onError }: SaveProps) {
   </div>;
 }
 
-function useOriginLabels(): Record<TitleRuleOrigin, string> {
-  const { t } = useLingui();
-  return {
-    manual: t`手动新建`, automation: t`自动化`, template: t`自动化`, schedule: t`自动化`, channel: t`机器人`, assistant: t`个人助理`,
-    fork: t`分支`, handoff: t({ message: '交接', context: 'session-origin' }), attempt: t`尝试`, discussion: t`侧边聊天`, call: t({ message: '调用', context: 'session-origin' }), link: t`互联的服务器`, plugin: t`插件`,
-  };
-}
-
 /** The rule's conditions on one line; a rule without any applies to every conversation. */
 function RuleSummary({ rule }: { rule: TitleRule }) {
   const { t } = useLingui();
   const backends = useCatalog((state) => state.backends);
-  const origins = useOriginLabels();
+  const origins = useRuleOriginLabels();
   const { directories, agents, origins: from, tags } = rule.match;
   const parts = [
     ...(directories ?? []),
@@ -209,7 +189,7 @@ function TitleRuleEditor({ rule, rules, timeZone, busy, onClose, onSave }: {
   const backends = useCatalog((state) => state.backends);
   const projects = useLists((state) => state.projects);
   const subjects = useRuleSubjects();
-  const originLabels = useOriginLabels();
+  const originLabels = useRuleOriginLabels();
 
   const candidate = ruleOf(id, draft);
   const complete = Boolean(candidate.template);
@@ -239,12 +219,7 @@ function TitleRuleEditor({ rule, rules, timeZone, busy, onClose, onSave }: {
     requestAnimationFrame(() => { input?.focus(); input?.setSelectionRange(at + token.length, at + token.length); });
   };
   const toggle = <T extends string>(list: T[], values: readonly T[], on: boolean) => on ? [...new Set([...list, ...values])] : list.filter((item) => !values.includes(item));
-  const addDirectory = (cwd: string) => {
-    const current = draft.directories.split('\n').map((item) => item.trim()).filter(Boolean);
-    if (!current.includes(cwd)) set({ directories: [...current, cwd].join('\n') });
-  };
   const tokenLabels: Record<(typeof TOKENS)[number], string> = { '{{title}}': t`原标题`, '{{project}}': t`项目`, '{{date}}': t`日期`, '{{time}}': t`时间` };
-  const pickable = projects.filter((project: ProjectRecord) => !project.system && !project.archivedAt && !project.worktree);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) close(); }}>
@@ -272,23 +247,10 @@ function TitleRuleEditor({ rule, rules, timeZone, busy, onClose, onSave }: {
           </div>
 
           <div className="flex min-w-0 flex-col gap-5 max-md:edge-t max-md:pt-5 md:edge-l md:pl-6">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-fg"><Trans>目录</Trans></span>
-                {pickable.length > 0 && <DropdownMenu>
-                  <DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" aria-label={t`添加项目目录`}><IconFolderPlus /></Button></DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="max-h-[min(60dvh,360px)] overflow-y-auto">
-                    {pickable.map((project) => <DropdownMenuItem key={project.id} onSelect={() => addDirectory(project.cwd)}>
-                      <span className="flex min-w-0 flex-col"><span className="truncate">{project.name}</span><span className="truncate text-xs text-fg-3">{project.cwd}</span></span>
-                    </DropdownMenuItem>)}
-                  </DropdownMenuContent>
-                </DropdownMenu>}
-              </div>
-              <Textarea aria-label={t`目录`} rows={3} className="resize-none font-mono" value={draft.directories} placeholder="~/work" onChange={(event) => set({ directories: event.target.value })} />
-            </div>
+            <RuleDirectoryField value={draft.directories} projects={projects} onChange={(directories) => set({ directories })} />
 
-            {backends.length > 0 && <CheckList label="Agent" options={backends.map((item) => ({ value: item.backendId as string, label: item.label, covers: [item.backendId as string] }))} selected={draft.agents} onChange={(values, on) => set({ agents: toggle(draft.agents, values, on) })} />}
-            <CheckList label={t`来源`} options={ORIGIN_CHOICES.map((item) => ({ value: item.value, label: originLabels[item.value], covers: item.covers }))} selected={draft.origins} onChange={(values, on) => set({ origins: toggle(draft.origins, values, on) })} />
+            {backends.length > 0 && <RuleCheckList label="Agent" options={backends.map((item) => ({ value: item.backendId as string, label: item.label, covers: [item.backendId as string] }))} selected={draft.agents} onChange={(values, on) => set({ agents: toggle(draft.agents, values, on) })} />}
+            <RuleCheckList label={t`来源`} options={TITLE_ORIGIN_CHOICES.map((item) => ({ value: item.value, label: originLabels[item.value], covers: item.covers }))} selected={draft.origins} onChange={(values, on) => set({ origins: toggle(draft.origins, values, on) })} />
             <Field label={t({ message: '标签', context: 'session-tags' })}>
               <Input value={draft.tags} placeholder={t`多个标签用逗号分隔`} onChange={(event) => set({ tags: event.target.value })} />
             </Field>
@@ -304,27 +266,5 @@ function TitleRuleEditor({ rule, rules, timeZone, busy, onClose, onSave }: {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/** Choices a rule matches any of; none checked means the condition is not used. */
-function CheckList<T extends string>({ label, options, selected, onChange }: {
-  label: string;
-  options: Array<{ value: T; label: string; covers: T[] }>;
-  selected: T[];
-  onChange: (values: T[], on: boolean) => void;
-}) {
-  return (
-    <fieldset className="flex flex-col gap-1.5">
-      <legend className="mb-1.5 text-sm font-medium text-fg">{label}</legend>
-      <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-        {options.map((option) => (
-          <label key={option.value} className="flex min-h-8 min-w-0 items-center gap-2 text-sm text-fg-2 max-md:min-h-11">
-            <Checkbox checked={option.covers.some((value) => selected.includes(value))} onCheckedChange={(checked) => onChange(option.covers, checked === true)} />
-            <span className="min-w-0 truncate">{option.label}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
   );
 }

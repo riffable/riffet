@@ -65,7 +65,7 @@ struct ConversationMath: View {
 
 struct ConversationCodePreview: View {
     static func isDiagram(_ language: String?) -> Bool {
-        ["mermaid", "mmd", "dot", "graphviz", "gv", "plantuml", "puml", "uml", "wsd", "d2", "vega", "vega-lite", "vegalite", "vl"].contains(language?.lowercased() ?? "")
+        ["mermaid", "mmd"].contains(language?.lowercased() ?? "")
     }
 
     let source: String
@@ -135,8 +135,8 @@ struct ConversationCodePreview: View {
         if let known = urls.object(forKey: key) { return known as URL }
         guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         let diagram = isDiagram(language)
-        components.path = diagram ? "/diagram" : "/content-preview"
-        components.queryItems = diagram ? [URLQueryItem(name: "engine", value: language.lowercased())] : nil
+        components.path = diagram ? "/mermaid" : "/content-preview"
+        components.queryItems = nil
         components.fragment = nil
         var fragment = URLComponents()
         fragment.queryItems = ConversationPreviewDocument.theme(dark: dark) + [URLQueryItem(name: "language", value: language.lowercased()), URLQueryItem(name: "source", value: source)]

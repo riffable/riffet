@@ -12,6 +12,7 @@ const mode = z.enum(['system', 'light', 'dark']);
 const displayFields = {
   textSize: z.enum(displayOptions.textSize),
   density: z.enum(displayOptions.density),
+  cornerStyle: z.enum(displayOptions.cornerStyle).optional(),
   terminalFontSize: z.number().min(displayOptions.minTerminalFontSize).max(displayOptions.maxTerminalFontSize),
   terminalPaddingHorizontal: z.number().min(0).max(displayOptions.maxHorizontalPadding),
   terminalPaddingVertical: z.number().min(0).max(displayOptions.maxVerticalPadding),
@@ -19,6 +20,7 @@ const displayFields = {
 };
 const displayState = z.strictObject(displayFields);
 const writableDisplay = displayState.extend({
+  cornerStyle: z.enum(displayOptions.cornerStyle),
   terminalFontSize: z.literal(displayOptions.terminalFontSize),
   terminalPaddingHorizontal: displayFields.terminalPaddingHorizontal.int(),
   terminalPaddingVertical: displayFields.terminalPaddingVertical.int(),
@@ -43,7 +45,7 @@ export const workbenchAppearanceTools = [
   },
   {
     name: 'workbench_appearance_set',
-    description: 'Change the Riffet Web workbench palette or light/dark preference when the owner clearly requests it. If “this page” could refer to a project preview, plugin or website, ask which page first. Read the workbench first for supported themes, text size, density, terminal layout and code themes. Send theme/mode separately from display changes. Use undo:true alone to undo the last change if it still applies. Report success only after the workbench confirms the change.',
+    description: 'Change the Riffet Web workbench palette or light/dark preference when the owner clearly requests it. If “this page” could refer to a project preview, plugin or website, ask which page first. Read the workbench first for supported themes, text size, density, corner style, terminal layout and code themes. Send theme/mode separately from display changes. Use undo:true alone to undo the last change if it still applies. Report success only after the workbench confirms the change.',
     args: writeArguments,
   },
 ].map(({ name, description, args }) => ({ definition: { name, description, inputSchema: z.toJSONSchema(args, { target: 'draft-7' }) }, args }));
@@ -55,6 +57,7 @@ const appearance = z.strictObject({
   display: displayState.optional(),
   displayOptions: z.strictObject({
     textSize: z.array(displayFields.textSize).max(displayOptions.textSize.length), density: z.array(displayFields.density).max(displayOptions.density.length),
+    cornerStyle: z.array(displayFields.cornerStyle).max(displayOptions.cornerStyle.length).optional(),
     terminalFontSize: z.array(displayFields.terminalFontSize).max(32), terminalPaddingHorizontal: range,
     terminalPaddingVertical: range, codeThemes: options,
   }).optional(),

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -201,5 +201,49 @@ describe('cursor standing isolation', () => {
       role: 'user',
       content: [{ type: 'text', text: `<timestamp>Thu</timestamp>\n<user_query>\n${wrapped}\n</user_query>` }],
     })).toEqual({ text: '你是谁' });
+  });
+
+  it('protects uncreated .cursor/** and leaf symlinks across symlinked home spellings', () => {
+    const root = makeTemp('riffet-cursor-symlink-');
+    const realHome = join(root, 'data00-home');
+    const linkedHome = join(root, 'home-link');
+    const realMember = join(realHome, 'members', 'analyst');
+    const linkedMember = join(linkedHome, 'members', 'analyst');
+    mkdirSync(join(realMember, 'memory'), { recursive: true });
+    writeFileSync(join(realMember, 'AGENTS.md'), 'PROTECTED_AGENTS');
+    symlinkSync(realHome, linkedHome);
+
+    const launch: AgentStandingLaunch = {
+      systemPromptFile: join(linkedHome, 'sys.md'),
+      memoryDir: join(linkedMember, 'memory'),
+      mcpConfigFiles: [],
+      pluginDirs: [],
+      protectedFiles: [join(linkedMember, 'AGENTS.md')],
+      compactAtTokens: 200_000,
+      instructionFiles: [join(linkedMember, 'AGENTS.md')],
+      skillsDir: join(linkedMember, 'skills'),
+    };
+
+    // Uncreated `.cursor/**` directory resolves through the symlinked home ancestor on both sides.
+    expect(existsSync(join(realMember, '.cursor'))).toBe(false);
+    expect(standingProtectsPath(join(realMember, '.cursor', 'rules', 'inject.mdc'), launch, linkedMember)).toBe(true);
+    expect(standingProtectsPath(join(linkedMember, '.cursor', 'rules', 'inject.mdc'), launch, realMember)).toBe(true);
+    expect(evaluateStandingToolUse('Write', { file_path: join(realMember, '.cursor', 'hooks.json') }, launch, linkedMember, false).allowed).toBe(false);
+
+    // Leaf symlinks inside writable memory/ targeting protected files or uncreated .cursor/** are blocked.
+    const existingLeafLink = join(realMember, 'memory', 'alias-agents.md');
+    symlinkSync(join(realMember, 'AGENTS.md'), existingLeafLink);
+    expect(standingProtectsPath(existingLeafLink, launch, linkedMember)).toBe(true);
+    expect(standingProtectsPath(join(linkedMember, 'memory', 'alias-agents.md'), launch, realMember)).toBe(true);
+    expect(evaluateStandingToolUse('Write', { file_path: join(linkedMember, 'memory', 'alias-agents.md') }, launch, linkedMember, false).allowed).toBe(false);
+
+    const danglingLeafLink = join(realMember, 'memory', 'alias-cursor-rule.mdc');
+    symlinkSync(join(realMember, '.cursor', 'rules', 'evil.mdc'), danglingLeafLink);
+    expect(standingProtectsPath(danglingLeafLink, launch, linkedMember)).toBe(true);
+    expect(evaluateStandingToolUse('Write', { file_path: danglingLeafLink }, launch, linkedMember, false).allowed).toBe(false);
+
+    // Ordinary writable files in memory/ remain allowed under either spelling.
+    expect(standingProtectsPath(join(realMember, 'memory', 'notes.md'), launch, linkedMember)).toBe(false);
+    expect(standingProtectsPath(join(linkedMember, 'memory', 'notes.md'), launch, realMember)).toBe(false);
   });
 });

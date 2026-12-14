@@ -62,34 +62,31 @@ struct ChannelsSettings: View {
             case let .bind(account): ChannelBindSheet(account: account)
             }
         }
-        .confirmationDialog(confirmTitle, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible, presenting: pending) { item in
-            switch item {
-            case let .deleteBot(account):
-                Button("删除", role: .destructive) {
+        .confirmSheet(
+            item: pendingBinding { if case let .deleteBot(account) = $0 { account } else { nil } },
+            title: { Text(verbatim: String(localized: "删除 \($0.name)？")) },
+            message: { _ in Text("飞书里的应用不会被删除") },
+            action: { account in
+                SheetAction("删除", kind: .danger) {
                     Task { await model.perform { try await ChannelsAPI.delete(account.id); detailId = nil; showCard = false } }
                 }
-            case let .unbind(identity):
-                Button("解绑", role: .destructive) { Task { await model.perform { try await ChannelsAPI.deleteIdentity(identity.id) } } }
-            case let .removeChat(chat):
-                Button("移除", role: .destructive) { Task { await model.perform { try await ChannelsAPI.deleteChat(chat.key) } } }
             }
-            Button("取消", role: .cancel) {}
-        } message: { item in
-            switch item {
-            case .deleteBot: Text("飞书里的应用不会被删除")
-            case .unbind: EmptyView()
-            case .removeChat: Text("这个聊天里的会话绑定一并忘记")
-            }
-        }
+        )
+        .confirmSheet(
+            item: pendingBinding { if case let .unbind(identity) = $0 { identity } else { nil } },
+            title: { Text(verbatim: String(localized: "解绑 \($0.name ?? $0.userId)？")) },
+            action: { identity in SheetAction("解绑", kind: .danger) { Task { await model.perform { try await ChannelsAPI.deleteIdentity(identity.id) } } } }
+        )
+        .confirmSheet(
+            item: pendingBinding { if case let .removeChat(chat) = $0 { chat } else { nil } },
+            title: { Text(verbatim: String(localized: "移除 \($0.name ?? $0.chatId)？")) },
+            message: { _ in Text("这个聊天里的会话绑定一并忘记") },
+            action: { chat in SheetAction("移除", kind: .danger) { Task { await model.perform { try await ChannelsAPI.deleteChat(chat.key) } } } }
+        )
     }
 
-    private var confirmTitle: String {
-        switch pending {
-        case let .deleteBot(account): String(localized: "删除 \(account.name)？")
-        case let .unbind(identity): String(localized: "解绑 \(identity.name ?? identity.userId)？")
-        case let .removeChat(chat): String(localized: "移除 \(chat.name ?? chat.chatId)？")
-        case nil: ""
-        }
+    private func pendingBinding<Item>(_ extract: @escaping (Pending) -> Item?) -> Binding<Item?> {
+        Binding(get: { pending.flatMap(extract) }, set: { if $0 == nil { pending = nil } })
     }
 
     // MARK: List
@@ -158,20 +155,21 @@ struct ChannelsSettings: View {
                     if let link = account.links.open, let url = URL(string: link) {
                         SettingsActionButton("在飞书中打开") { NSWorkspace.shared.open(url) }.controlSize(.small)
                     }
-                    Menu {
-                        if state.scannable(account.kind) { Button("重新扫码授权") { sheet = .reauthorize(account) } }
-                        Button("更换凭据") { sheet = .replace(account) }
+                    NativeMenuButton(entries: {
+                        var entries: [NativeMenuEntry] = []
+                        if state.scannable(account.kind) { entries.append(.item(String(localized: "重新扫码授权")) { sheet = .reauthorize(account) }) }
+                        entries.append(.item(String(localized: "更换凭据")) { sheet = .replace(account) })
                         if let link = account.links.console, let url = URL(string: link) {
-                            Button("打开开发者后台") { NSWorkspace.shared.open(url) }
+                            entries.append(.item(String(localized: "打开开发者后台")) { NSWorkspace.shared.open(url) })
                         }
-                        Divider()
-                        Button("删除", role: .destructive) { pending = .deleteBot(account) }
-                    } label: {
+                        entries.append(.separator)
+                        entries.append(.item(String(localized: "删除")) { pending = .deleteBot(account) })
+                        return entries
+                    }) {
                         Image(icon: "ellipsis")
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
+                    .buttonStyle(IconButtonStyle())
+                    .tip("更多操作")
                     .disabled(model.busy)
                 }
             }
@@ -226,10 +224,10 @@ struct ChannelsSettings: View {
                         get: { chat.flat },
                         set: { value in Task { await model.perform { try await ChannelsAPI.updateChat(chat.key, ["flat": value]) } } }
                     ))
-                    .toggleStyle(.switch)
+                    .toggleStyle(.riffetSwitch)
                     .controlSize(.small)
                 }
-                Picker("项目", selection: Binding(
+                FormPicker("项目", selection: Binding(
                     get: { chat.projectId ?? "" },
                     set: { value in Task { await model.perform { try await ChannelsAPI.updateChat(chat.key, ["projectId": value.isEmpty ? NSNull() : value]) } } }
                 )) {
@@ -238,14 +236,13 @@ struct ChannelsSettings: View {
                 }
                 .labelsHidden()
                 .fixedSize()
-                Menu {
-                    Button("移除", role: .destructive) { pending = .removeChat(chat) }
-                } label: {
+                NativeMenuButton(entries: {
+                    [.item(String(localized: "移除")) { pending = .removeChat(chat) }]
+                }) {
                     Image(icon: "ellipsis")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .buttonStyle(IconButtonStyle())
+                .tip("更多操作")
             }
             .disabled(model.busy)
         }
@@ -269,13 +266,17 @@ struct ChannelsSettings: View {
                         ChannelCheckRow(mark: missing.isEmpty ? .ok : .bad, title: String(localized: "开通权限"), detail: missing.isEmpty ? nil : missing.joined(separator: " ")) {
                             if !missing.isEmpty, let link = health.grantUrl, let url = URL(string: link) {
                                 Button("去申请") { NSWorkspace.shared.open(url) }
+                                    .buttonStyle(SolidButtonStyle(kind: .secondary))
+                                    .controlSize(.small)
                             }
                         }
                     }
                     if health.needsLongConnection == true {
-                        ChannelCheckRow(mark: .bad, title: String(localized: "把事件订阅改为长连接")) {
+                        ChannelCheckRow(mark: .todo, title: String(localized: "确认事件订阅使用长连接")) {
                             if let link = account.links.console, let url = URL(string: link) {
                                 Button("打开开发者后台") { NSWorkspace.shared.open(url) }
+                                    .buttonStyle(SolidButtonStyle(kind: .secondary))
+                                    .controlSize(.small)
                             }
                         }
                     }

@@ -40,6 +40,7 @@ struct VisualizationSheet: View {
     let path: String
     let title: String
     let projectId: String?
+    var wide = false
 
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var colorScheme
@@ -50,41 +51,32 @@ struct VisualizationSheet: View {
     @State private var retryToken = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            pageContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.bg)
-            Divider()
-            footer
-        }
-        .background(palette.bg)
+        SheetScaffold(
+            Text(verbatim: title),
+            detail: Text(verbatim: path),
+            width: wide ? .workspace : .content,
+            surface: .flush,
+            primary: SheetAction("完成") { dismiss() },
+            cancelTitle: nil,
+            content: {
+                pageContent
+                    .frame(maxWidth: .infinity, minHeight: 300, idealHeight: 560, maxHeight: .infinity)
+                    .background(palette.bg)
+            },
+            leading: {
+                Button { showingSource.toggle() } label: {
+                    Label(showingSource ? "返回预览" : "查看源码", icon: showingSource ? "arrow.uturn.backward" : "chevron.left.forwardslash.chevron.right")
+                }
+                .buttonStyle(ChipButtonStyle())
+                .disabled(filePreview == nil)
+                Button { retryToken += 1 } label: {
+                    Image(icon: "arrow.clockwise").font(.riffet(size: S(12)))
+                }
+                .buttonStyle(IconButtonStyle())
+                .tip("重新加载")
+            }
+        )
         .task(id: retryToken) { await validateAndLoad() }
-    }
-
-    private var header: some View {
-        HStack(spacing: Space.md) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.riffet(size: S(14), weight: .semibold))
-                    .foregroundStyle(palette.fg)
-                    .lineLimit(1)
-                Text(path)
-                    .font(.riffet(size: S(11)))
-                    .foregroundStyle(palette.fg4)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            Spacer(minLength: Space.sm)
-            Button { retryToken += 1 } label: {
-                Image(icon: "arrow.clockwise").font(.riffet(size: S(12)))
-            }
-            .buttonStyle(IconButtonStyle())
-            .help("重新加载")
-        }
-        .padding(.horizontal, Space.lg)
-        .frame(height: 54)
     }
 
     @ViewBuilder
@@ -98,7 +90,7 @@ struct VisualizationSheet: View {
             }
                 .overlay {
                     if !showingSource && state.showsLoadingOverlay {
-                        ProgressView("正在加载交互预览…")
+                        HStack(spacing: Space.sm) { Spinner(); Text("正在加载交互预览…").font(RiffetFont.caption).foregroundStyle(palette.fg3) }
                             .padding(Space.lg)
                             .background(palette.bgPopover.opacity(0.92), in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: Radius.container, style: .continuous).strokeBorder(palette.line, lineWidth: 1))
@@ -109,9 +101,7 @@ struct VisualizationSheet: View {
         } else {
             switch state {
             case .checking:
-                ProgressView("正在读取预览文件…")
-                    .controlSize(.regular)
-                    .foregroundStyle(palette.fg3)
+                HStack(spacing: Space.sm) { Spinner(); Text("正在读取预览文件…").font(RiffetFont.caption).foregroundStyle(palette.fg3) }
             case let .failed(message):
                 ContentUnavailableView {
                     Label("无法打开交互预览", icon: "exclamationmark.triangle")
@@ -137,7 +127,7 @@ struct VisualizationSheet: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if preview.truncated {
-                Divider()
+                PanelRule()
                 Text("文件过大，仅显示前一部分")
                     .font(.riffet(size: S(11)))
                     .foregroundStyle(palette.fg4)
@@ -170,23 +160,6 @@ struct VisualizationSheet: View {
                 ContentUnavailableView("无法连接项目", icon: "network.slash", description: Text("当前会话没有可用的服务器。"))
             }
         }
-    }
-
-    private var footer: some View {
-        HStack(spacing: Space.sm) {
-            Button { showingSource.toggle() } label: {
-                Label(showingSource ? "返回预览" : "查看源码", icon: showingSource ? "arrow.uturn.backward" : "chevron.left.forwardslash.chevron.right")
-            }
-            .buttonStyle(ChipButtonStyle())
-            .disabled(filePreview == nil)
-            Spacer()
-            Button("完成") { dismiss() }
-                .buttonStyle(SolidButtonStyle(kind: .primary))
-                .keyboardShortcut(.defaultAction)
-        }
-        .padding(.horizontal, Space.lg)
-        .frame(height: 52)
-        .background(palette.bgSubtle)
     }
 
     private func validateAndLoad() async {

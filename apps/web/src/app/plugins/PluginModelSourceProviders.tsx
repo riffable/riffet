@@ -9,7 +9,7 @@ import {
   type NativeBackendProfileSettings,
   type PluginDescriptor,
 } from '@contracts';
-import { AgentMark } from '@/components/agent-marks';
+import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconChevronRight, IconPlus, IconRefreshCw } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Spinner } from '@/components/ui/controls';
@@ -17,7 +17,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { SearchField } from '@/components/ui/search-field';
 import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
-import { agentMarkStyle, backendLabel } from '@/lib/backends';
+import { backendLabel } from '@/lib/backends';
 import { compareText, formatNumber } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
 import { formatTokens } from '@/lib/stats-format';
@@ -125,7 +125,7 @@ function ProviderQuotaRow({ item, plugin, expanded, disabled, onToggle, onOpenMo
 }) {
   const { t } = useLingui();
   const canReadUsage = plugin.enabled && item.source.usage;
-  const { usage, loading, error, refresh } = useProviderUsage(item.backendId, item.profile.id, { enabled: canReadUsage });
+  const { usage, loading, error, refresh } = useProviderUsage(canReadUsage ? { backendId: item.backendId, profileId: item.profile.id } : undefined);
   const summary = canReadUsage ? summarizeUsage(usage) : undefined;
   const fetched = formatFetchedLabel(usage?.fetchedAt);
   const host = hostOf(item.profile, plugin, item.source);
@@ -145,9 +145,9 @@ function ProviderQuotaRow({ item, plugin, expanded, disabled, onToggle, onOpenMo
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className="-mx-4 flex min-h-14 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:-mx-3 max-md:px-3"
+        className="card-row -mx-4 flex min-h-14 items-center gap-3 px-4 py-3 text-left outline-none max-md:-mx-3 max-md:px-3"
       >
-        <AgentMark backend={item.backendId} size={16} style={agentMarkStyle(item.backendId)} className="shrink-0" />
+        <AgentLogo backend={item.backendId} size={16} className="shrink-0" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate text-sm font-medium text-fg">{item.profile.name}</span>
@@ -202,7 +202,7 @@ function ProviderQuotaRow({ item, plugin, expanded, disabled, onToggle, onOpenMo
             type="button"
             onClick={onOpenModels}
             className={cn(
-              '-mx-3.5 flex min-h-10 items-center justify-between gap-3 px-3.5 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:min-h-11',
+              'card-row -mx-3.5 flex min-h-10 items-center justify-between gap-3 px-3.5 text-left outline-none max-md:min-h-11',
               canReadUsage && 'edge-t',
             )}
           >
@@ -253,7 +253,7 @@ function ProviderModelsSubpage({ provider, pluginEnabled, onBack }: {
   const [error, setError] = useState('');
   const query = usePageVisit('plugins').state.pluginModelQuery ?? '';
   const [tick, setTick] = useState(0);
-  const { usage } = useProviderUsage(backendId, profile.id, { enabled: pluginEnabled && source.usage });
+  const { usage } = useProviderUsage(pluginEnabled && source.usage ? { backendId, profileId: profile.id } : undefined);
 
   useEffect(() => {
     const controller = new AbortController();

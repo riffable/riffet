@@ -32,6 +32,8 @@
 
 ## 架构
 
+Android 的模块边界、状态归属、性能验收和迁移顺序见 [Android 架构](guide/android-architecture.md)。本文保留跨端协议和具体功能行为。
+
 ```
 ┌─ Mac ─────────────────────────────────────────┐
 │  riffet server (Fastify + SQLite)             │
@@ -46,22 +48,22 @@
         │
 ┌─ apps/mobile (Kotlin Multiplatform) ──────────┐
 │  contracts/   DTO + kotlinx.serialization     │  零平台依赖
-│  core/        时间线投影、模型解析             │  零平台依赖
+│  core/        时间线投影、模型解析             │  共享规则无平台依赖
 │  client/      会话状态、缓存、Ktor 网络、      │  不依赖 Compose；
 │               分组与展示规则                   │  macOS App 经 SKIE 复用
+│  terminal/    终端模拟与按键编码               │
 │  shared/      Android Compose UI + 设计系统   │
 │  androidApp/  Android 宿主                    │
 │  iosApp/      SwiftUI / UIKit + RiffetKit     │
 └───────────────────────────────────────────────┘
 ```
 
-`contracts/` 与 `core/` 的代码全部写在 `commonMain`，不依赖 Android 或任何平台 API。
-`client/` 是从 `shared/` 拆出的不依赖 Compose 的一半：`SessionStore`、`TranscriptCache`、`RiffetApi`
+`contracts/` 与 `core/` 的共享规则写在 `commonMain`。`core/` 的平台源集提供文案等 `actual` 实现。
+`client/` 是从 `shared/` 拆出的不依赖 Compose 的一半：`SessionStore`、`TimelineCache`、`RiffetApi`
 与 SSE/终端连接，以及时间线分组（`TimelineRows.kt`）、侧栏、模型参数、输入框 dock、会话状态徽标
-（`ConversationStatus.kt`）这些纯规则；收藏的接口与已显示会话的收藏状态（`SessionMarks`）目前只有 Mac 接入，手机未使用。
+（`ConversationStatus.kt`）这些纯规则。Android 与 Mac 都通过 `SessionMarks` 读取和更新收藏。
 页面的读写也在这里：`SettingsController`、`SessionDetailController`、`StatsController` 与 Git 面板的
-`GitPanelController` 只依赖协程，用一个 `StateFlow<…State>` 暴露状态；Compose 只 `collectAsState()`
-渲染、把点击转成方法调用，输入框草稿这类纯界面状态仍留在 Compose。`RiffetApi` 类只保留传输与配对端点，
+`GitPanelController` 只依赖协程，用一个 `StateFlow<…State>` 暴露状态。Compose 订阅状态，把点击转成方法调用，焦点和滚动位置留在界面。文件目录等仍在页面发起的请求按 Android 架构 §6 迁移。`RiffetApi` 类只保留传输与配对端点，
 其余端点按领域写成同一类的扩展函数（`RiffetApiSessions.kt`、`RiffetApiGit.kt`、`RiffetApiSettings.kt` 等）：
 Swift 经 SKIE 看到的仍是 `RiffetApi` 的方法，调用不变；`riffet.shared` 包外的 Kotlin 需按名 import。
 包名没有变，`shared` 以 `api(project(":client"))` 依赖它；macOS 原生客户端经 SKIE 导出的 `RiffetKit`
@@ -124,7 +126,7 @@ CSRF 防的是浏览器自动携带的 ambient credential。Bearer 令牌是显�
 
 ### 契约：手写 DTO + golden fixture
 
-不使用代码生成。原因：TS 契约是手写 interface 而非 zod schema，从 TS 生成需要经过编译器 API、JSON Schema 与代码生成器，工程量真实；而「生成」只能捕捉生成来源的结构漂移，「fixture 往返」才能捕捉真实会发生的序列化不匹配（可空性、字段改名、可选字段、未知字段）。
+DTO 不由代码生成，保持手写：生成只能发现生成来源的结构漂移，发现不了真实会发生的序列化不匹配（可空性、字段改名、可选字段、未知字段），后者靠 fixture 往返。fixture 由 `scripts/gen-contracts.ts` 从 zod 契约注册表（`packages/contracts/src/schema/`）生成 `max`、`min`、`future` 三套，写入 `contracts/src/commonTest/.../ContractFixtures.kt`；`ContractFixtureTest` 把有 Kotlin DTO 的契约解码后编码回去并逐字段比对。注册表里没有 DTO 的契约必须在该测试的 `UNMODELLED_CONTRACTS` 写明理由，未表态的契约名会让测试失败。
 
 三条配套措施：
 
@@ -182,7 +184,7 @@ CLI 自己的目录（`ModelInfo.configOptions`，由 `nativeModelCatalogFromVar
 
 ### 会话列表的两种排布：按项目分组 / 按时间平铺
 
-Android 的会话列表是底栏「任务」页的全屏列表（`riffet.ui.sessionlist.SessionList`，原左抽屉 `Sidebar`
+Android 手机的会话列表是底栏「任务」页的全屏列表（`riffet.ui.sessionlist.SessionList`，原左抽屉 `Sidebar`
 迁来），对齐 iPhone 的 `SessionHomeView`。顶栏右侧的筛选菜单（`Sliders` 图标）里的排列方式是 web 的两套规则
 （`Sidebar.tsx` 的 `groups` 与 `timeline` 两个 memo），手机必须给出同样的选择，否则手机上永远只有项目分组这一种看法：
 
@@ -223,7 +225,7 @@ Android 的会话列表是底栏「任务」页的全屏列表（`riffet.ui.sess
 Android 的连接声明 `pi-agent`、`antigravity-agent` 与 `projectless-tasks`；不声明 `quick-chat`，服务端不下发快速对话的会话与项目（Android 不做快速对话，2026-11-20 移除）。无项目任务仍有服务端内部的
 `task-workspace` 项目；列表将这些任务合并到「未关联项目」，项目分组与时间平铺都保留它们。
 这个汇总分组只用于筛选，不作为新会话的项目，也不显示在指定项目内新建的 + 操作。
-内部任务目录不会自动成为新会话默认项目。Android 界面仍按内置 Agent 枚举处理，不声明 `plugin-agents`。
+内部任务目录不会自动成为新会话默认项目。Android 与 iPhone 声明 `plugin-agents` 并发送插件能力集（`PluginCapabilities`），界面按原始 Agent id 处理插件提供的 Agent；手机承接插件的方案与分期见 [插件多端适配](design/plugin-clients.md)。
 
 ### 首页导航：底栏四个 tab
 
@@ -261,15 +263,24 @@ tab 里面推进去的页面（设置的各个分区）由 `PageHost` 报给 `Ta
 - **设置是分组卡片**：分组页底（`groupedPage`）上的圆角卡片（`Group`），每行前面一个彩色 `IconTile`（颜色取调色板的
   语义色、图表色与 agent 色，`SettingsSection.tint`），尾部 chevron；开关整行可点。
 - **底栏**是 `RiffetTabBar`：图标加 11sp 标签，一个强调色胶囊在三项之间弹性滑动，选中的图标轻弹一下；顶部一根发丝线。
-- **左抽屉**放上下文与次级入口，不放会话列表和项目目录（`WorkbenchDrawer.kt`）：当前服务器（有其他已配对服务器时
-  展开即可切换，失效的走重新配对）、主机的文件夹收藏（点一个就在那个目录开新会话）、下载、统计。
-  从顶层页顶栏的菜单按钮打开；有底栏时只有「新会话」上右滑打开，侧边导航栏时任意顶层页右滑打开（还能横向滚动的子控件先拿手势）；
-  会话页里不开。
+- **手机左抽屉**承载目录和用量（`WorkbenchDrawer.kt`，[移动端页面](design/system/mobile.md) §2.7）。顶部固定当前服务器（有其他已配对服务器时
+  点开即可切换，失效的走重新配对）；中间滚动：主机的文件夹收藏（点一个就在那个目录开新会话）、
+  用量（各 Agent 的额度与近 30 天会话数，侧栏打开时读一次；上一次的读数按服务器存在本机偏好里，打开时立即显示、读到新的原地替换、读失败保留，`DrawerFigures`）、最近项目（这台服务器上最近有会话活动的项目，
+  点一个在那里开新会话）；底部固定下载、终端会话（导入）、扩展管理。
+  入口是根页顶栏菜单按钮。「新会话」还可右滑打开抽屉，横向可滚动的子控件优先接手势。
 - **外部入口**：`RiffetNavigation.request(sessionId, sequence)` 打开会话；`requestStart(text)`（`riffet://new?prompt=`）
   打开新建任务并把文字写进那份草稿；`openStart(projectId)` 打开「新会话」的新建任务。
-- **宽屏**：按当前窗口约束决定布局，宽度 ≥ 600dp 且高度 ≥ 400dp 使用侧边导航；宽度 ≥ 840dp 且高度 ≥ 480dp 时任务列表与会话并排。列表宽度随内容区域变化，限制为 320～420dp；内层按实际剩余宽度判定，不重复使用包含导航栏的 840dp 阈值。真实铰链由 AndroidX WindowManager 提供；book／tabletop 的列表与会话分布在独立屏段，空间不足时使用较大的安全屏段。折叠、展开、分屏调整窗口和接入物理键盘都不会重建 Activity：`configChanges` 包含 `smallestScreenSize|screenLayout|keyboard|navigation`，由 Compose 按新的约束重新排版。宽屏单栏时，会话正文和输入框限宽 `contentMaxWidth`。实现与验收见 THEMES.md §15。
+- **平板、折叠屏与小窗**见 [移动端页面](design/system/mobile.md#910-平板折叠屏与小窗) §9.10。左栏承载四个目的地，右栏承载会话详情，窗口宽度决定常驻或浮层。会话转录和输入框居中限宽。AndroidX WindowManager 提供铰链位置与姿态。书本姿态左右分配左栏和会话，桌面姿态上下分配转录与输入区。折叠、展开、调整分屏和接入物理键盘时，Activity 通过现有 `configChanges` 接收变化，Compose 按新的窗口约束排版。实现现状见 [移动端页面](design/system/mobile.md#75-平板折叠屏与窗口变化) §7.5。
 
-### 会话详情是右抽屉，不是底部弹层
+### Android 平板与多服务器
+
+会话、项目和终端属于 A 类。平板左栏复用 `SessionList` 的服务器标记、合并与搜索，操作按现有对象归属发往对应服务器。离线会话继续显示缓存和连接状态。会话顶栏通过 `RiffetApi.forServer` 读取项目分支。
+
+服务器设置属 B 类，团队和本机外观属 C 类，设备配对属 D 类。配对服务器弹层在客户端切换入口。设置、团队和服务器用量使用当前入口的数据。
+
+平板外框沿用已有的路由策略、对象标识、缓存、通知和设备授权。它只改变客户端的显示与导航，沿用已有协议和插件扩展点。
+
+### 手机会话详情右抽屉
 
 「会话信息与操作」（会话页头点标题打开的那一屏）原本是底部弹层。弹层是「一层」：打开就盖住对话，
 它自己再打开的东西（变更 / 文件 / 子 Agent的页面）必须先关掉它，否则就是层上叠层。
@@ -278,7 +289,7 @@ tab 里面推进去的页面（设置的各个分区）由 `PageHost` 报给 `Ta
 
 - **和左抽屉同一套外观**：从右边缘滑入、与对话页面保持水平相邻，同样 304dp 宽、同样的
   `ModalDrawerSheet`。页面跟随侧栏完整平移，宽度不变；拖回去或按返回键关闭。
-- **滑动热区**：有底栏时，tab 根页上的左右滑动切到相邻的 tab：四个 tab 是 `RiffetTabPager` 的四页，拖动按手指的像素滚动，松手按速度和距离落到相邻一页（`TabSwipe`，经窗口的横滑仲裁，见下文「手势调度」）：甩向拖动的方向就翻页，反向甩回取消，慢放过半才翻。每次松手当场定下要落的 tab（`TabSwipe.heading`），回弹途中再滑从这一页接着算，连续快滑一次一页，不等页面停稳；回弹途中点底栏也当场接管，不会被回弹吞掉（没有这一步时，第三下快滑还从上一页的回弹位置量起，被 pager 的吸附限在原页）。底栏的选中底和助理页的收折都读同一个滚动位置，跟着页面走；选中的图标、哪一页接收触摸、新会话页右滑开抽屉都取 `heading`，松手就变。滑动中露出来的 tab 也开着玻璃源（`LocalPageInView` / `pageShowsGlass`），底栏透出的已经是滑进来的页面，不在停稳后才补上模糊。点底栏相邻的 tab 滑过去，隔一个以上直接切换。四个 tab 在启动后 600ms 起一直保持组合（`beyondViewportPageCount`），滑动的第一帧不再现组合整页（实测 230 个会话时首帧主线程 74–129ms → 15ms 内）；看不见的页 `LocalPageActive` 为假，循环动效（`visualWorkActive`，含首页的动态标志）停在当前帧。「新会话」左边没有 tab，右滑打开左抽屉；tab 里推进了页面或开着面板、菜单时不切换。侧边导航栏时顶层页任意位置右滑打开左抽屉。会话内容区任意位置左滑打开右抽屉（没有打开的会话时不响应），
+- **滑动热区**：有底栏时，tab 根页上的左右滑动切到相邻的 tab：四个 tab 是 `RiffetTabPager` 的四页，拖动按手指的像素滚动，松手按速度和距离落到相邻一页（`TabSwipe`，经窗口的横滑仲裁，见下文「手势调度」）：甩向拖动的方向就翻页，反向甩回取消，慢放过半才翻。每次松手当场定下要落的 tab（`TabSwipe.heading`），回弹途中再滑从这一页接着算，连续快滑一次一页，不等页面停稳；回弹途中点底栏也当场接管，不会被回弹吞掉（没有这一步时，第三下快滑还从上一页的回弹位置量起，被 pager 的吸附限在原页）。底栏的选中底和助理页的收折都读同一个滚动位置，跟着页面走；选中的图标、哪一页接收触摸、新会话页右滑开抽屉都取 `heading`，松手就变。滑动中露出来的 tab 也开着玻璃源（`LocalPageInView` / `pageShowsGlass`），底栏透出的已经是滑进来的页面，不在停稳后才补上模糊。点底栏相邻的 tab 滑过去，隔一个以上直接切换。四个 tab 在启动后 600ms 起一直保持组合（`beyondViewportPageCount`），滑动的第一帧不再现组合整页（实测 230 个会话时首帧主线程 74–129ms → 15ms 内）；看不见的页 `LocalPageActive` 为假，循环动效（`visualWorkActive`，含首页的动态标志）停在当前帧。「新会话」左边没有 tab，右滑打开左抽屉；tab 里推进了页面或开着面板、菜单时不切换。会话内容区任意位置左滑打开右抽屉（没有打开的会话时不响应），
   右滑是会话页自己的整页返回（`PageSwipeMode.FULL`），会话页里左抽屉不开。
   抽屉开着时，任意位置的水平拖动都拖这个抽屉。还能横向滚动的子控件仍优先。会话页标题仍然能点开右抽屉。
 - **两个抽屉是自己写的 `SideDrawers`，不是 M3 的 `ModalNavigationDrawer`**：M3 的抽屉在整屏
@@ -287,7 +298,10 @@ tab 里面推进去的页面（设置的各个分区）由 `PageHost` 报给 `Ta
   连续进度；松手按速度（400dp/s）或位置（过半）决定开合，结果回写 `RiffetNavigation`。拖动直接写进度，收尾按剩余距离和松手速度计算有限时长，避免弹簧在边缘被裁切后出现慢尾巴；抽屉打开时页面同步平移一个完整抽屉宽度，两者的边缘始终贴合。
   右抽屉显示的会话没了（归档、删除、离开助理页），`SideDrawers` 当场把 `detailsOpen` 关掉：标志不比它画的东西活得久。
   之前它会留着，抽屉已经看不见，返回目标却一直是「关抽屉」，所有横滑都被这个看不见的抽屉拦下。
-  左抽屉内容用 M3 `NavigationDrawerItem`。
+  两边都是分组页底加卡片（`PaneParts.kt`），顶部的纸面画到状态栏后面，所以 `DrawerSheet` 不替内容让出状态栏，由 `LocalPaneTopInset` 交给内容自己让；右抽屉的头部是 `PaneIdentity`。
+  两边都没有关闭键，`DrawerSheet` 带 `paneTitle` 和 dismiss 语义，读屏时从操作菜单关闭（遮罩和页面对读屏是隐藏的）。
+  左抽屉中间的滚动位置不存：`rememberSaveableStateHolder` 会把上次的偏移还回来，内容晚到时就像停在半路，所以每次从顶端开始。
+  右抽屉的子 Agent 来自已加载的时间线窗口（`SessionStore.timeline` / `subagents` 都只看窗口里的行）；窗口前面还有历史时，`SessionStore.refreshSubagentLanes` 读 `GET /api/sessions/:id/trace` 的 lane 列表补齐更早的子 Agent。
 - 两者互斥：打开任一侧都会先关另一侧。
 - **它自己取数**：会话（`store.selected`）与子 Agent行（对时间线做一次增量投影，再并上
   `store.subagents` 里父转录尚未写到的子会话——Cursor 的前台 Task 跑完才进父转录）在
@@ -479,8 +493,8 @@ App 仍显式请求 3 MiB 预算，并把**看过的会话全部存在本机**�
 
 - 服务端只在客户端声明接受 gzip 时才为长连接启用 gzip 编码器（`encodingFor`），
   显式发送 `Accept-Encoding: identity` 即可关闭。客户端把它做成开关，默认开启（服务端注释说明这是为手机链路优化的），异常时可立即关闭。
-- 请求体上限 36 MiB，附件原始上限 24 MiB 且以 base64 上传。客户端必须先降采样（长边 2048px），否则低端机解析大图会内存溢出。
-- Android 附件选择器接受所有普通文件（`*/*`），包含 ZIP、CSV、Office 文档与未知格式；每条消息最多 20 个附件。读取单文件时限制原始字节数，超限或不可读会明确报错并拒绝整批，不再静默跳过。整批上传成功后才添加到草稿。已发送的普通附件可点击下载，沿用下载列表的进度、取消、重试与持久化；iOS 选择器仍属于未实现的 P4 能力。
+- Android 和 iOS 的 Agent 会话普通文件与视频每个最多 1 GiB，图片每个最多 24 MiB，每条消息最多 20 个附件。图片在客户端降采样，长边最多 2048 px。
+- 普通文件由共享客户端逐块上传，每块最多 4 MiB。文件读取在后台进行，当前草稿显示进度，取消时释放文件和请求，失败可重试。详见[上传协议](guide/workspace.md#上传协议)。
 - 左侧导航栏的右侧两个角、右侧会话详情栏的左侧两个角统一为 28dp 圆角，圆角覆盖栏背景及其内容。
 
 ### 数学公式：服务端 KaTeX 页 + 平台 WebView
@@ -524,14 +538,16 @@ App 仍显式请求 3 MiB 预算，并把**看过的会话全部存在本机**�
 模型、配置和权限选项不能挤掉用途标签；长模型 ID 与名称、路由统计与路由名分别上下排列，页面可随内容增高。
 辅助模型的「会话标题」「交接摘要」复用现有标签，不用说明文案补偿布局缺失。
 
-设置首页按「通用」「外观」「行为」「模型」「连接」「支持」分组，没有独立的“通用设置”页。
-通用下包含语言、扩展管理和能力与设备；外观包含界面风格、主题、排版、图标和动效；行为包含手势与触觉、输入、通知、文件与编辑器。
+设置首页上方是个人资料的封面，下面先是这台手机的偏好，再是服务器上的设置，没有独立的“通用设置”页（[移动端页面](design/system/mobile.md) §2.4「设置首页」）。
+外观包含深浅模式、主题、新会话页、界面风格、文字与间距、图标和动效；通用包含语言、启动时打开、通知、手势与触觉、输入；
+Agent 与模型、功能（个人助理、任务看板、扩展管理、文件与编辑器）、连接（服务器与设备、手机控制、服务状态）三组的标题旁写服务器名；最后是支持。
+Android 已按此分组，iPhone 待跟进。
 语言提供「跟随系统 / 简体中文 / English」，只作用于本机界面和应用生成的提示，用户内容与外部原始详情保留原文。
-Android 13+ 与系统应用语言设置共用选择；Android 8–12 用 AppCompat 和本机偏好恢复。跟随系统选择语言列表中第一个支持的
+Android 13+ 经 [LocaleManager](https://developer.android.com/reference/android/app/LocaleManager) 与系统应用语言设置共用选择。Android 8–12 从本机偏好恢复，升级后只迁移一次。跟随系统选择语言列表中第一个支持的
 中文或英文，无匹配时用中文。三个 Compose Activity 处理 locale/layoutDirection 配置更新，切换保留页面、草稿和正在进行的操作。
 `AppLanguages` 统一原生、Compose 和 client/core 语言；`L10n.changes` 使存量时间线投影重新解析提示，通知按原 ID 静默刷新。
 原生 `values-zh` 由构建任务从默认中文资源生成，避免系统英语回退覆盖中文选择，也避免维护重复翻译。
-动效、手势与触觉、主题和排版等本机偏好在服务端加载失败时也可使用。
+动效、手势与触觉、主题和文字与间距等本机偏好在服务端加载失败时也可使用。
 服务端设置、提供商和诊断按需读取，各自显示加载错误并可重试。提供商编辑是独立页面，未保存或保存中时，
 标题返回、系统返回与右滑返回共用保护。保存成功会同步首页的新会话默认设置，提供商变化会刷新模型目录并保留输入草稿。
 「Agent 与模型 → 新会话」可设置当前默认 Agent 的审批模式；各 Agent 详情页也可分别设置。选项读取服务端能力，
@@ -833,7 +849,6 @@ FCM 中转被明确排除：它需要一个公网可达的中继服务和 Google
   筛选菜单里的排列方式与项目范围、待处理与置顶分区。复用 `SessionRow`、两种排布与归档规则（原 `Sidebar.kt` 迁为 `SessionList.kt`）。
 - 左抽屉只放服务器切换、收藏、下载、统计；会话详情右抽屉保留。进入会话后隐藏底栏。
 - 第四个 tab 等 R1/R2 有内容后再加，承载定时与唤醒、设备能力开关、按 App 授权、操作记录与后台屏画面；不放占位页。
-- 平板按窗口宽高选择侧边导航与列表／会话双栏；折叠屏按真实铰链划分可用屏段，模型面板与确认弹窗落在来源所在屏段。分屏缩小时回到单栏。
 
 ## 风险
 
@@ -843,7 +858,7 @@ FCM 中转被明确排除：它需要一个公网可达的中继服务和 Google
 | 终端引擎移植引入缺陷 | 终端画面错乱 | Termux 原有单元测试全部移植；`TmuxParityTest` 用录制的真实流与 tmux 的屏幕逐格对拍 |
 | `allowedHosts` 启动时固定 | 换网后连接被拒 | 使用 mDNS 名或 Tailscale 名；`riffet doctor` 主动检测 |
 | 长连接 gzip | 移动网络下解压异常 | 开关化，默认开启 |
-| 附件 base64 与 24 MiB 上限 | 低端机内存溢出 | 客户端降采样与分片 |
+| 大文件上传 | 低端机内存占用 | 图片降采样，普通文件逐块读写 |
 | Android 前台服务限制 | 通知不可靠 | 界面明确标注限制；R0 保活引导；设备调用用预约唤醒 |
 | 手机能力被会话滥用或被屏幕内容诱导 | 误发消息、误操作 | 设备侧唯一执行入口、不可逆操作预授权或现场确认、花钱交给用户；见 DEVICES.md §5 |
 | 无障碍自动化不符合 Google Play 政策 | 无法上架 Play | 仅侧载分发 |
@@ -943,7 +958,7 @@ property、环境变量覆盖，不将卸载重装作为默认处理，避免丢
 ### 工具链与模块结构
 
 版本全部在 `apps/mobile/gradle/libs.versions.toml`，文件头写了取新版本前要核对的两条：库的 `.module` 里
-`kotlin-stdlib` 不高于本项目的 Kotlin，JVM/Android 构件的 class 文件版本不高于构建所用 JDK（17）。
+`kotlin-stdlib` 不高于本项目的 Kotlin，JVM/Android 构件的 class 文件版本不高于构建所用 JDK（21）。应用输出目标仍是 JVM 17，升级前还要核对 D8 和内联调用。
 当前是 Kotlin 2.4.20、Compose Multiplatform 1.12.1、AGP 9.3.1、Gradle 9.7.0。
 
 - CMP 1.12 在 Android 上依赖的 androidx Compose 1.12 要求 AGP ≥ 9.1、compileSdk ≥ 37，所以 AGP 9 是被动要求。
@@ -952,7 +967,7 @@ property、环境变量覆盖，不将卸载重装作为默认处理，避免丢
   （Android 配置写在 `kotlin { android { … } }` 里，没有顶层 `android {}`；`shared` 打开了
   `androidResources` 以放通知图标），`androidApp` 是纯 Android 模块，源码在 `src/main`，Kotlin 由 AGP 内置编译。
 - CMP 1.11 起不再支持 `iosX64`（Intel Mac 模拟器），模块只声明 `iosArm64` 与 `iosSimulatorArm64`。
-- markdown 渲染器停在 0.39.2：0.40 起是 Java 21 字节码，升级它要先把构建 JDK 换成 21。
+- markdown 渲染器停在 0.39.2。0.40 起是 Java 21 字节码，升级前要验证应用的 JVM 17 目标能否使用其内联代码。
 - `targetSdk` 仍是 35：提高它会让应用接受 Android 16/17 的新运行时行为，需要真机验证后单独改。
 
 配对与发现：

@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useMemo, type ReactNode }
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitFork, IconImageDown, IconRotateCcw, IconTextQuote } from '@/components/icons';
+import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitBranch, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert } from '@/components/icons';
 import type { AgentMember, CapturedSessionReference, NativeBackendId, NativeRunRecovery, Run, RunMetrics } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
@@ -12,13 +12,16 @@ import { ShimmerText } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tip } from '@/components/ui/tooltip';
+import { textOf } from '@/lib/errors';
 import { copyWithToast } from '@/lib/files';
 import { cn, formatDateTime } from '@/lib/utils';
 import { reasoningPreview } from '../../../../../packages/timeline/src/findText';
 import { useAnswerShare } from '../marks/ShareImage';
 import { MemberAvatar } from '../team/MemberAvatar';
 import { MessageWithMentions, unwrittenMentions } from './agentMentions';
-import { nativeDeliveryStatus, nativeTaskOutcome, sendPhase } from './delivery';
+import { nativeDeliveryStatus, nativeTaskOutcome, sendPhase, type NativeDeliveryStatus } from './delivery';
+import { canContinueFrom, hasDeliveryError, isInFlight, isSteerRun, runAllows, runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { FailureDetails } from './FailureDetails';
 import { FileAccessContext, resolveCallFilePath, useFileAccess } from './fileAccess';
 import { Markdown } from './Markdown';
@@ -36,17 +39,16 @@ import { useSessionViewShows } from './sessionViewPrefs';
 import { ToolVerbLabel } from './TimelineTools';
 import { useTranscriptResources } from './transcriptResources';
 
-export { BackgroundWorkIndicator, CodeBlock, compactDuration, DiffView, Disclosure, ImageBlock, PlanBlock, PlanList, StatusRow, WorkingIndicator } from './TimelineBlocks';
+export { BackgroundWorkIndicator, CodeBlock, compactDuration, DiffView, Disclosure, FileDiffView, ImageBlock, PlanBlock, PlanList, StatusRow, WorkingIndicator } from './TimelineBlocks';
 export { MergedToolRow, TaskNotificationRow, ToolContents, toolIcons, ToolMetaSlot, ToolRow, ToolTargetSlot, ToolVerbLabel, TurnTriggerBlock, useItemsDiffStats, JobRow } from './TimelineTools';
 
-/**
- * What a prompt says about its delivery. A turn stopped after the prompt arrived is the turn's
- * outcome, not the prompt's: `stopShown` false leaves 已停止 to the row that ends the turn.
- */
-export function nativeDeliveryLabel(run: Run, stopShown = true, hasTurnOutput = false): string {
-  switch (nativeDeliveryStatus(run, stopShown, hasTurnOutput)) {
+function nativeDeliveryLabel(status: NativeDeliveryStatus): string {
+  switch (status) {
     case '': return '';
     case 'sending': return i18n._(msg`发送中`);
+    case 'waiting_boundary': return i18n._(msg`工具完成后补充`);
+    case 'awaiting_receipt': return i18n._(msg`等待接收确认`);
+    case 'steer_fallback': return i18n._(msg`已排队，本轮后发送`);
     case 'resuming': return i18n._(msg`恢复中`);
     case 'outcome_unknown': return i18n._(msg`暂时无法获取任务状态`);
     case 'unconfirmed': return i18n._(msg`暂时无法确认是否已发送`);
@@ -84,7 +86,7 @@ export function AnswerActions({ text, runId, onTurnAction, mark, at, pluginItems
   if (!text && !mark && !turn) return null;
   return (<>
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label={t`回答操作`} title={t`更多`} className="inline-flex h-6 items-center rounded-sm px-1.5 text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover data-[state=open]:text-fg no-hover:h-11 no-hover:px-3">
+      <DropdownMenuTrigger aria-label={t`回答操作`} title={t`更多`} className="inline-flex h-6 items-center rounded-small px-1.5 text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover data-[state=open]:text-fg no-hover:h-11 no-hover:px-3">
         <IconEllipsis className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-48">
@@ -94,7 +96,7 @@ export function AnswerActions({ text, runId, onTurnAction, mark, at, pluginItems
         {share.available && <DropdownMenuItem onSelect={share.open}><IconImageDown /><Trans>导出为图片</Trans></DropdownMenuItem>}
         {pluginItems.map(({ command, run }) => { const Icon = commandIcon(command.icon); return <DropdownMenuItem key={command.id} onSelect={run}><Icon />{command.title}</DropdownMenuItem>; })}
         {turn && (text || mark) && <DropdownMenuSeparator />}
-        {turn && <DropdownMenuItem onSelect={() => turn.onTurnAction('fork', turn.runId)}><IconGitFork /><Trans>从此处另开会话</Trans></DropdownMenuItem>}
+        {turn && <DropdownMenuItem onSelect={() => turn.onTurnAction('fork', turn.runId)}><IconGitBranch /><Trans>从此处另开会话</Trans></DropdownMenuItem>}
         {turn && <DropdownMenuItem onSelect={() => turn.onTurnAction('rewind', turn.runId)}><IconRotateCcw /><Trans>回退代码到本轮开始前</Trans></DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -119,7 +121,7 @@ function MessageQuotes({ quotes }: { quotes: string[] }) {
       {quotes.map((quote, index) => (
         <Popover key={index}>
           <PopoverTrigger asChild>
-            <button type="button" className="inline-flex min-h-11 max-w-64 items-center gap-1.5 rounded-md bg-subtle px-2 text-xs text-fg-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover md:min-h-7">
+            <button type="button" className="inline-flex min-h-11 max-w-64 items-center gap-1.5 rounded-control bg-subtle px-2 text-xs text-fg-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover md:min-h-7">
               <IconTextQuote className="size-3 shrink-0 text-fg-3" /><span className="truncate">{quoteLabel(quote)}</span>
             </button>
           </PopoverTrigger>
@@ -177,9 +179,11 @@ function CallResultMarkdown({ text, worktreeRoot }: { text: string; worktreeRoot
   return <FileAccessContext.Provider value={worktreeFiles}><Markdown text={text} /></FileAccessContext.Provider>;
 }
 
-export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, time, footerPinned, metaSlot, dimmed, run, failureShown = false, runActionPending, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
+export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, more, time, footerPinned, metaSlot, dimmed, run, failureShown = false, outcomeInNotice = false, runActionPending, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
   /** The turn stopped with nothing after this prompt, so the prompt is where 已停止 is told. */
   stopShown?: boolean;
+  /** The notice above the composer states this run's unknown outcome and offers the check. */
+  outcomeInNotice?: boolean;
   /** Same-turn agent output already follows this prompt, proving the CLI received it. */
   hasTurnOutput?: boolean;
   /** The transcript's bottom `WorkingIndicator` is already showing this prompt's sending/resuming state. */
@@ -197,6 +201,8 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   references?: CapturedSessionReference[];
   recipientSessionId?: string;
   onOpenSession?: (id: string) => void;
+  /** Control for a prompt the server sent cut to a preview; sits at the end of the bubble it continues. */
+  more?: ReactNode;
   time?: string;
   footerPinned?: boolean;
   metaSlot?: ReactNode;
@@ -215,8 +221,9 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const taskOutcome = run ? nativeTaskOutcome(run) : undefined;
-  const indicatorOwnsSend = progressShown && run?.native?.intent !== 'steer' && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(run?.native?.delivery ?? '');
-  const delivery = run?.native && !taskOutcome && !failureShown && !indicatorOwnsSend ? nativeDeliveryLabel(run, stopShown, hasTurnOutput) : '';
+  const status = run ? nativeDeliveryStatus(run, stopShown, hasTurnOutput) : '';
+  const indicatorOwnsSend = progressShown && status !== 'steer_fallback' && !isSteerRun(run) && isInFlight(run);
+  const delivery = !taskOutcome && !failureShown && !indicatorOwnsSend ? nativeDeliveryLabel(status) : '';
   const rest = useRestReveal();
   // A message that is nothing but a quote stays as it was written: there would be no bubble to hang the chip from.
   const quoted = useMemo(() => {
@@ -226,13 +233,14 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   }, [markdown, text]);
   const [errorOpen, setErrorOpen] = useRemembered(`delivery-error:${run?.id ?? ''}`, false);
   // While it is on its way the status says enough; the time returns once it has arrived or settled.
-  const sending = Boolean(delivery && run && ['submitting', 'queued', 'starting', 'sent'].includes(sendPhase(run) ?? ''));
+  const sending = Boolean(delivery && run && ['submitting', 'queued', 'starting', 'sent'].includes(sendPhase(run) ?? '')
+    && !(status === 'steer_fallback' && runStatusIn(run, 'received', 'running', 'completed')));
   const recovery = run ? nativeRecoveries?.[run.id] : undefined;
   const diagnostic = run?.native?.diagnostic;
-  const deliveryError = !failureShown && run?.native && (run.native.delivery === 'failed' || run.native.delivery === 'uncertain' || run.native.stage === 'turn_outcome_unknown') ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : run.error : undefined;
-  const needsCheck = run?.native && (run.native.delivery === 'uncertain' || run.native.stage === 'turn_outcome_unknown' || run.native.stage === 'acknowledged');
+  const deliveryError = !failureShown && run && hasDeliveryError(run) ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : (run.errorRef && textOf(run.errorRef, run.error)) ?? run.error : undefined;
+  const needsCheck = runAllows(run, 'check');
   const openTerminal = needsCheck && onOpenTerminal && <button type="button" onClick={onOpenTerminal} className={cn(statusAction, 'text-fg underline underline-offset-2')}><Trans>打开终端</Trans></button>;
-  const continueAction = run && recovery?.canContinue && !run.native?.queueReleasedAt && onContinueNativeRun
+  const continueAction = run && recovery && canContinueFrom(recovery.canContinue, run) && onContinueNativeRun
     ? <button type="button" disabled={runActionPending} onClick={() => onContinueNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}>{recovery.queuedRunIds.length ? <Trans>继续发送 {recovery.queuedRunIds.length} 条消息</Trans> : <Trans>继续对话</Trans>}</button>
     : null;
   const peerSender = sender && sender.kind !== 'owner' ? sender : undefined;
@@ -250,7 +258,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   return (
     <div className={cn('flex flex-col items-end gap-1.5', dimmed && 'opacity-45 transition-opacity')}>
       <div className={cn(
-        'min-w-0 break-words rounded-3xl px-4 py-2.5 text-base text-fg',
+        'min-w-0 break-words rounded-bubble px-4 py-2.5 text-base text-fg',
         markdown ? 'max-w-[min(88%,640px)]' : 'max-w-[min(82%,560px)] whitespace-pre-wrap',
         peerSender ? 'bg-accent-soft ring-1 ring-inset ring-accent/15' : 'bg-bubble',
         dimmed && 'line-through decoration-fg-4',
@@ -266,6 +274,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
             sessions={references ?? run?.native?.contextSnapshots}
           />
         )}
+        {more && <div className="mt-1 flex whitespace-normal">{more}</div>}
       </div>
       <MessageQuotes quotes={quoted.quotes} />
       <MessageAttachments attachments={attachments} />
@@ -283,29 +292,29 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
           )}
           {branch && <span className="font-mono text-fg-4">{branch}</span>}
           {!peerSender && from && <span className="inline-flex items-center gap-1"><IconBot aria-hidden className="size-3" />{from === 'coordinator' ? <Trans>主对话</Trans> : <Trans>另一个 Agent</Trans>}</span>}
-          {run?.native?.intent === 'steer' && <span className="inline-flex items-center gap-1"><IconCornerUpRight aria-hidden className="size-3" /><Trans>补充</Trans></span>}
+          {isSteerRun(run) && <span className="inline-flex items-center gap-1"><IconCornerUpRight aria-hidden className="size-3" /><Trans>补充</Trans></span>}
           {delivery && (deliveryError ? <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'inline-flex items-center gap-0.5 text-fg-3 hover:text-fg')}>{delivery}<IconChevronRight aria-hidden className={cn('size-3 transition-transform', errorOpen && 'rotate-90')} /></button> : <span role="status" className="min-w-0 [overflow-wrap:anywhere]">{delivery}</span>)}
           {!taskOutcome && openTerminal}
-          {run?.native?.delivery === 'uncertain' && run.native.stage === 'http_unknown' && onRetryNativeRun && <button type="button" disabled={runActionPending} onClick={() => onRetryNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>重试发送</Trans></button>}
+          {run && runAllows(run, 'retry') && onRetryNativeRun && <button type="button" disabled={runActionPending} onClick={() => onRetryNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>重试发送</Trans></button>}
           {!taskOutcome && needsCheck && run && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
           {!taskOutcome && continueAction}
-          {(run?.native?.delivery === 'queued' || run?.native?.delivery === 'preparing') && run.native.stage !== 'http_pending' && onCancelNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCancelNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-danger disabled:opacity-50')}><Trans>取消</Trans></button>}
+          {run && runAllows(run, 'cancel') && onCancelNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCancelNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-danger disabled:opacity-50')}><Trans>取消</Trans></button>}
           {run && canRestoreUnsentRun(run) && onRestoreNativeRun && <button type="button" disabled={runActionPending} onClick={() => onRestoreNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>恢复到输入框</Trans></button>}
           {metaSlot}
           {time && !sending && <time dateTime={time} className="shrink-0 tabular-nums">{formatDateTime(time)}</time>}
           {text && <CopyButton text={text} label={t`复制消息`} />}
         </div>
       )}
-      {!taskOutcome && deliveryError && <Collapse open={errorOpen} className="w-full max-w-[82%]"><FailureDetails text={deliveryError} className="rounded-lg bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
-      {taskOutcome && run && (!failureShown || continueAction) && <div className="flex max-w-full flex-col gap-2 self-start text-xs text-fg-3">
+      {!taskOutcome && deliveryError && <Collapse open={errorOpen} className="w-full max-w-[82%]"><FailureDetails text={deliveryError} className="rounded-container bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
+      {taskOutcome && run && (outcomeInNotice && taskOutcome === 'unknown' ? Boolean(continueAction || deliveryError) : !failureShown || continueAction) && <div className="flex max-w-full flex-col gap-2 self-start text-xs text-fg-3">
         <div className="flex flex-wrap items-center gap-3">
-          {!failureShown && <span role="status">{taskOutcome === 'failed' ? <Trans>任务失败</Trans> : <Trans>暂时无法获取任务状态</Trans>}</span>}
-          {taskOutcome === 'unknown' && openTerminal}
-          {taskOutcome === 'unknown' && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
+          {!failureShown && !(outcomeInNotice && taskOutcome === 'unknown') && <span role="status">{taskOutcome === 'failed' ? <Trans>任务失败</Trans> : <Trans>暂时无法获取任务状态</Trans>}</span>}
+          {taskOutcome === 'unknown' && !outcomeInNotice && openTerminal}
+          {taskOutcome === 'unknown' && !outcomeInNotice && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
           {continueAction}
           {deliveryError && <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg')}><Trans>查看详情</Trans></button>}
         </div>
-        {deliveryError && <Collapse open={errorOpen}><FailureDetails text={deliveryError} className="rounded-lg bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
+        {deliveryError && <Collapse open={errorOpen}><FailureDetails text={deliveryError} className="rounded-container bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
       </div>}
 
     </div>
@@ -316,8 +325,8 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
  * [mark] makes an answer markable: its body carries the ids a highlight is resolved against
  * (see `MarkLayer`), and its actions offer 收藏回复.
  */
-export const AssistantMessage = memo(function AssistantMessage({ text, showActions, streaming, time, modelLabel, footerPinned, metrics, runId, onTurnAction, mark, progress, chapters = false, stopped = false, leadingSlot, extraActions, metricsExtra }: {
-  text: string; showActions: boolean; stopped?: boolean; streaming?: boolean; time?: string; modelLabel?: string; metrics?: RunMetrics; runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget;
+export const AssistantMessage = memo(function AssistantMessage({ text, showActions, streaming, time, modelLabel, modelWarning, modelWarningTip, footerPinned, metrics, runId, onTurnAction, mark, progress, chapters = false, stopped = false, leadingSlot, extraActions, metricsExtra }: {
+  text: string; showActions: boolean; stopped?: boolean; streaming?: boolean; time?: string; modelLabel?: string; modelWarning?: boolean; modelWarningTip?: string; metrics?: RunMetrics; runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget;
   footerPinned?: boolean;
   chapters?: boolean;
   /**
@@ -338,15 +347,15 @@ export const AssistantMessage = memo(function AssistantMessage({ text, showActio
     <div className="group/message flex flex-col gap-2.5">
       {/* Always wrapped, so the body does not remount (and lose its open blocks) when the turn settles. */}
       <div ref={markBody} data-mark-ids={mark?.ids.join(' ')} data-chapter-body={chapters ? '' : undefined} className="min-w-0"><Markdown text={text} streaming={streaming} chapters={chapters} /></div>
-      <MessageFooter text={text} showActions={showActions} time={time} modelLabel={modelLabel} stopped={stopped} footerPinned={footerPinned} metrics={metrics} runId={runId} onTurnAction={onTurnAction} mark={mark} progress={progress} leadingSlot={leadingSlot} extraActions={extraActions} metricsExtra={metricsExtra} pluginItems={!resources} />
+      <MessageFooter text={text} showActions={showActions} time={time} modelLabel={modelLabel} modelWarning={modelWarning} modelWarningTip={modelWarningTip} stopped={stopped} footerPinned={footerPinned} metrics={metrics} runId={runId} onTurnAction={onTurnAction} mark={mark} progress={progress} leadingSlot={leadingSlot} extraActions={extraActions} metricsExtra={metricsExtra} pluginItems={!resources} />
       {showActions && !resources && <MessageCommandResults text={text} {...(runId ? { runId } : {})} />}
     </div>
   );
 });
 
 /** The same turn actions and timestamp belong under an answer or the result that ended it. */
-export function MessageFooter({ text, showActions, time, modelLabel, footerPinned, metrics, runId, onTurnAction, mark, progress, stopped = false, pluginItems = false, leadingSlot, extraActions, metricsExtra }: {
-  text?: string; showActions: boolean; time?: string; modelLabel?: string; footerPinned?: boolean; pluginItems?: boolean;
+export function MessageFooter({ text, showActions, time, modelLabel, modelWarning, modelWarningTip, footerPinned, metrics, runId, onTurnAction, mark, progress, stopped = false, pluginItems = false, leadingSlot, extraActions, metricsExtra }: {
+  text?: string; showActions: boolean; time?: string; modelLabel?: string; modelWarning?: boolean; modelWarningTip?: string; footerPinned?: boolean; pluginItems?: boolean;
   /** The answer ends a stopped turn: 已停止 leads the time and keeps the line on screen. */
   stopped?: boolean; metrics?: RunMetrics;
   runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget; progress?: ReactNode;
@@ -369,7 +378,16 @@ export function MessageFooter({ text, showActions, time, modelLabel, footerPinne
     <MarkedIndicator target={mark} />
     {stopped && <span role="status" className="shrink-0 px-1 text-2xs text-fg-3">{t`已停止`}</span>}
     {time && shows('footerTime') && <time dateTime={time} className="shrink-0 px-1 text-2xs tabular-nums text-fg-3">{formatDateTime(time)}</time>}
-    {modelLabel && shows('footerModel') && <span className="shrink-0 px-1 text-2xs text-fg-3">{modelLabel}</span>}
+    {modelLabel && (modelWarning || shows('footerModel')) && (
+      modelWarning ? (
+        <Tip label={modelWarningTip ?? t`该回复由降级模型生成`}>
+          <span className="inline-flex shrink-0 items-center gap-1 px-1 text-2xs text-warning">
+            <IconTriangleAlert aria-hidden className="size-3 shrink-0" />
+            <span>{modelLabel}</span>
+          </span>
+        </Tip>
+      ) : <span className="shrink-0 px-1 text-2xs text-fg-3">{modelLabel}</span>
+    )}
     {time && metrics && metrics.outputTokens > 0 && shows('footerTokens') && <TurnTokens metrics={metrics} className="shrink-0 px-1 text-2xs" />}
     {time && metrics && rate !== undefined && (
       <span className={cn('shrink-0 px-1 text-2xs tabular-nums', metrics.tokens === 'provider' ? 'text-fg-3' : 'text-fg-4')}>

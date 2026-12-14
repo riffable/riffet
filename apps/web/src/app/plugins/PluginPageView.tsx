@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { parseSelection, PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection } from '@contracts';
+import { parseSelection, PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection, type PluginClientName } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconChevronRight, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { SecretInput } from '@/components/ui/secret-input';
 import { Progress } from '@/components/ui/progress';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { api } from '@/lib/api';
-import { agentMarkStyle, useBackendLabel } from '@/lib/backends';
+import { useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { errorMessage, cn } from '@/lib/utils';
 import type { AgentModelValue } from '../session/agentModelChoice';
@@ -30,7 +30,7 @@ const MAX_SUBPAGE_DEPTH = 2;
  * is opened by `elsewhere.open` instead, such as the full-screen page's root from the details. When the top of the page
  * links to none of them, `elsewhere.entry` is shown under `header` so the way there is never missing.
  */
-export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey = 0, disabled, onChanged, header, footer }: { pluginId: string; root?: string; elsewhere?: PageElsewhere; surface?: 'page'; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
+export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey = 0, disabled, onChanged, header, footer, as }: { as?: PluginClientName; pluginId: string; root?: string; elsewhere?: PageElsewhere; surface?: 'page'; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
   const { lists, handlers } = useStores();
@@ -50,12 +50,12 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
 
   const silentRead = useCallback((signal?: AbortSignal) => {
     const seq = ++requestSeqRef.current;
-    void api.pluginPage(pluginId, locale, signal, path)
+    void api.pluginPage(pluginId, locale, signal, path, as)
       .then(answer => {
         if (alive.current && !signal?.aborted && !busyRef.current && seq === requestSeqRef.current) setPage(answer.page);
       })
       .catch(() => undefined);
-  }, [pluginId, locale, path]);
+  }, [pluginId, locale, path, as]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -63,12 +63,12 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
     lastRefreshKeyRef.current = refreshKey;
     pendingRefreshRef.current = false;
     setPage(undefined); setError(''); setMessage('');
-    api.pluginPage(pluginId, locale, controller.signal, path)
+    api.pluginPage(pluginId, locale, controller.signal, path, as)
       .then(answer => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setPage(answer.page); })
       .catch(e => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '无法读取' }))); });
     return () => controller.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pluginId, locale, path]);
+  }, [pluginId, locale, path, as]);
 
   // Silent in-place refresh when an external flow (e.g. device-code sign-in) finishes.
   useEffect(() => {
@@ -97,9 +97,9 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
     const seq = ++requestSeqRef.current;
     try {
       const answer = await api.changePluginPage(pluginId, { ...body, locale, ...(path ? { path } : {}) });
+      onChanged?.();
       if (!alive.current || seq !== requestSeqRef.current) return;
       setPage(answer.page); setMessage(answer.message ?? '');
-      onChanged?.();
     } catch (e) { if (alive.current && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '操作失败' }))); }
     finally {
       busyRef.current = false;
@@ -177,7 +177,7 @@ function PageButton({ button, locked, press }: { button: PluginPageButton; locke
 function optionIcon(option: PluginPageOption) {
   if (option.icon?.kind === 'agent') {
     const backend = option.icon.id as NativeBackendId;
-    return <AgentLogo backend={backend} size={14} style={agentMarkStyle(backend)} />;
+    return <AgentLogo backend={backend} size={14} />;
   }
   return undefined;
 }
@@ -348,8 +348,8 @@ function MeterItem({ item, locked, press }: { item: Extract<PluginPageItem, { ki
 function SessionRow({ sessionId, title, detail, value, buttons, plain, navigation }: { sessionId: string; title: ReactNode; detail?: string; value: ReactNode; buttons?: ReactNode; plain: ReactNode; navigation: PageNavigation }) {
   const known = useLists(state => state.sessions.some(session => session.id === sessionId));
   if (!known) return plain;
-  return <div className="-mx-4 flex items-center gap-3 pr-4 max-md:-mx-3 max-md:pr-3">
-    <button type="button" onClick={() => navigation.openSession(sessionId)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:pl-3">
+  return <div className="card-row -mx-4 flex items-center gap-3 pr-4 max-md:-mx-3 max-md:pr-3">
+    <button type="button" data-tile-open onClick={() => navigation.openSession(sessionId)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left outline-none max-md:pl-3">
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-sm text-fg">{title}</span>
         {detail && <span className="line-clamp-2 text-xs text-fg-3">{detail}</span>}

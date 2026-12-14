@@ -1,3 +1,4 @@
+import GameController
 import Observation
 import os
 import SwiftTerm
@@ -410,7 +411,8 @@ final class IOSTerminalController {
                 let files = try await prepare()
                 defer { files.forEach { $0.removeLocalCopy() } }
                 guard token == generation, self.connection === connection else { return }
-                let uploads = try files.map(NativeUpload.init)
+                let uploads = try await Task.detached(priority: .userInitiated) { try files.map(NativeUpload.init) }.value
+                guard token == generation, self.connection === connection else { return }
                 let result = try await connection.pasteAttachments(files: uploads, requestId: UUID().uuidString.lowercased(), expectedLease: epoch, text: text)
                 guard token == generation else { return }
                 if result.status != "completed" { notice = String(localized: "粘贴结果未知，请检查终端后再操作", bundle: .riffet) }
@@ -468,7 +470,7 @@ final class IOSTerminalController {
         // put the new colours on the API (`TerminalLaunchAppearance`).
         if changed { DispatchQueue.main.async { [weak self] in self?.connection?.followAppearance() } }
         guard let view else { return }
-        // Without a recorded appearance the pane keeps tmux's default colours, painted with this theme.
+        // Without a recorded appearance the pane keeps riffet-mux's default colours, painted with this theme.
         let page = appDark ? theme.values.dark : theme.values.light
         let appearance = launchAppearance ?? TerminalAppearance(foreground: String(page.fg.hex.prefix(7)), background: String(page.bg.hex.prefix(7)))
         let key = "\(theme.id)|\(appearance.foreground)|\(appearance.background)"
@@ -504,10 +506,25 @@ final class RemoteTerminalView: SwiftTerm.TerminalView, UIDropInteractionDelegat
     /// Pasted text goes to the server, which applies bracketed paste; it never passes through `send`.
     var onTextPaste: ((String) -> Void)?
     var onDrop: (([NSItemProvider]) -> Void)?
+    private var softwareAccessory: UIView?
+
     override init(frame: CGRect) {
         super.init(frame: frame)
+        softwareAccessory = inputAccessoryView
         addInteraction(UIDropInteraction(delegate: self))
+        let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(updateKeyboardTools), name: .GCKeyboardDidConnect, object: nil)
+        notifications.addObserver(self, selector: #selector(updateKeyboardTools), name: .GCKeyboardDidDisconnect, object: nil)
+        updateKeyboardTools()
     }
+
+    @objc private func updateKeyboardTools() {
+        let accessory = GCKeyboard.coalesced == nil ? softwareAccessory : nil
+        guard inputAccessoryView !== accessory else { return }
+        inputAccessoryView = accessory
+        if isFirstResponder { reloadInputViews() }
+    }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func paste(_ sender: Any?) {
         guard inputAllowed else { return }

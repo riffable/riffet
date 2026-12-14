@@ -17,6 +17,8 @@ struct ConversationDock: View {
     var supportsTargetedStop = false
     var supportsSessionReferences = false
     @Binding var menu: ComposerMenuToken?
+    let slashKey: String
+    @Binding var slash: ComposerSlashCatalog
     let onMenuPicked: () -> Void
 
     private enum Card { case queue, todos, goal, question }
@@ -35,9 +37,9 @@ struct ConversationDock: View {
     var body: some View {
         VStack(spacing: 8) {
             if let menu {
-                ComposerMenuDock(workbench: workbench, source: .session(session, workbench: workbench), draft: draft, token: menu,
-                                 allowsFiles: session.backendId != .chat, allowsSessions: supportsSessionReferences, picked: onMenuPicked,
-                                 mentions: MentionOptions.make(workbench: workbench, session: session))
+                ComposerMenuDock(workbench: workbench, source: ComposerMenuSource(key: slashKey, projectID: session.projectId, sessionID: session.id), draft: draft, token: menu,
+                                 allowsFiles: session.agentID != AgentID.chat, allowsSessions: supportsSessionReferences, picked: onMenuPicked,
+                                 mentions: MentionOptions.make(workbench: workbench, session: session), slash: $slash)
                     .transition(.opacity)
             }
             ForEach(shown, id: \.self) { card in
@@ -260,7 +262,7 @@ private struct QueueDockCard: View {
             } else if let first = workbench.queued.first {
                 queuedRun(first, showLead: true)
             }
-            if unconfirmed {
+            if unconfirmed && workbench.control?.blockage == nil {
                 Text("等待上一条消息确认").riffetFont(.caption).foregroundStyle(palette.fg3)
                     .padding(.horizontal, RiffetMetrics.groupInset)
                     .padding(.bottom, RiffetMetrics.floatingGap)
@@ -282,8 +284,16 @@ private struct QueueDockCard: View {
         return HStack(spacing: 0) {
             HStack(spacing: 8) {
                 if showLead { Image(systemName: "bubble.left").riffetFont(.caption).foregroundStyle(palette.fg4) }
-                Text(run.prompt).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(run.prompt).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2).lineLimit(1)
+                    if let blockage = workbench.control?.blockage, blockage.target?.runId == nil || blockage.target?.runId == run.id,
+                       blockage.reason == "config_pending" || blockage.reason == "send_waiting_for_config" {
+                        Text(L10n.shared.blockageQueueLabel()).riffetFont(.caption).foregroundStyle(palette.fg3)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if let label = TimelineFormatKt.steerFallbackLabel(run: run) {
+                    Text(label).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                }
             }
             .padding(.leading, RiffetMetrics.groupInset)
             .padding(.trailing, hasActions ? RiffetMetrics.floatingGap : RiffetMetrics.groupInset)
@@ -319,7 +329,7 @@ private struct QueueDockCard: View {
         }
         .frame(minHeight: RiffetMetrics.hitTarget)
         .riffetFont(.caption).foregroundStyle(palette.fg3)
-        .disabled(workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control))
+        .disabled(workbench.sendState.interrupting || workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control))
     }
 
     private func steer(_ run: Run) {

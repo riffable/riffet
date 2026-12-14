@@ -1,0 +1,215 @@
+name: Build riffet-index
+
+# Builds static single-binary `riffet-index` artifacts for all 4 release platforms (docs/RIFFET-INDEX.md §5):
+#   darwin-arm64, darwin-x64, linux-x64 (musl), linux-arm64 (musl)
+# Verifies zero non-system dylibs, ad-hoc macOS codesign, clean Debian/Alpine container execution,
+# embedded buildHash parity, and emits SHA256SUMS.
+on:
+  push:
+    branches: ['**']
+    paths: &index-paths
+      - 'crates/riffet-index/**'
+      - 'scripts/native-build-lib.mjs'
+      - 'scripts/build-index.mjs'
+      - '.github/workflows/build-index.yml'
+  pull_request:
+    paths: *index-paths
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit or tag to build; triggering ref when empty
+        required: false
+        type: string
+        default: ''
+  workflow_dispatch:
+
+concurrency:
+  group: build-index-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            os: macos-15
+            rust_target: aarch64-apple-darwin
+            expected_arch: arm64
+          - platform: darwin-x64
+            os: macos-15
+            rust_target: x86_64-apple-darwin
+            expected_arch: x86_64
+          - platform: linux-x64
+            os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-musl
+            expected_arch: x86_64
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            expected_arch: aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install build prerequisites (macOS)
+        if: startsWith(matrix.platform, 'darwin-')
+        run: brew install jq
+
+      - name: Install build prerequisites (Linux)
+        if: startsWith(matrix.platform, 'linux-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools jq binutils
+
+      - name: Configure Rust target ${{ matrix.rust_target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add "${{ matrix.rust_target }}"
+          rustc --version
+          cargo --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+
+      - name: Build riffet-index (${{ matrix.platform }})
+        shell: bash
+        working-directory: crates/riffet-index
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          extra_flags="--remap-path-prefix=${GITHUB_WORKSPACE}=/riffet"
+          if [[ "${{ matrix.platform }}" == linux-* ]]; then
+            extra_flags="${extra_flags} -C target-feature=+crt-static"
+            export CC_x86_64_unknown_linux_musl=musl-gcc
+            export CC_aarch64_unknown_linux_musl=musl-gcc
+          fi
+          export RUSTFLAGS="${extra_flags}"
+          cargo build --release --locked --target "${{ matrix.rust_target }}"
+          mkdir -p "$RUNNER_TEMP/out"
+          out="$RUNNER_TEMP/out/riffet-index-${{ matrix.platform }}"
+          cp "target/${{ matrix.rust_target }}/release/riffet-index" "$out"
+          chmod 755 "$out"
+
+      - name: Run riffet-index Rust tests on native runner targets
+        if: matrix.platform != 'darwin-x64'
+        shell: bash
+        working-directory: crates/riffet-index
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.platform }}" == linux-* ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+            export CC_x86_64_unknown_linux_musl=musl-gcc
+            export CC_aarch64_unknown_linux_musl=musl-gcc
+          fi
+          cargo test --locked --target "${{ matrix.rust_target }}"
+
+      - name: Verify macOS binary (slice, zero non-system dylibs, ad-hoc codesign)
+        if: startsWith(matrix.platform, 'darwin-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/out/riffet-index-${{ matrix.platform }}"
+          test -s "$bin" || { echo "::error::Missing artifact $bin"; exit 1; }
+          chmod 755 "$bin"
+          lipo -archs "$bin" | grep -qw "${{ matrix.expected_arch }}"
+          leftover="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/)' || true)"
+          if [ -n "$leftover" ]; then
+            echo "::error::Unexpected non-system dylib dependencies in $bin: $leftover"
+            exit 1
+          fi
+          codesign --force --sign - "$bin"
+          codesign --verify --strict --verbose=2 "$bin"
+          if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+            "$bin" version
+            expected_hash="$(node --input-type=module -e "import { computeIndexSourceHash } from './scripts/build-index.mjs'; process.stdout.write(computeIndexSourceHash());")"
+            actual_hash="$("$bin" version --json | jq -er '.buildHash')"
+            printf '%s\n' "$actual_hash" | grep -Eq '^[0-9a-f]{64}$'
+            if [ "$actual_hash" != "$expected_hash" ]; then
+              echo "::error::Embedded buildHash ($actual_hash) != computeIndexSourceHash ($expected_hash)"
+              exit 1
+            fi
+          fi
+
+      - name: Verify Linux static musl binary (zero missing dylibs + glibc & alpine containers)
+        if: startsWith(matrix.platform, 'linux-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/out/riffet-index-${{ matrix.platform }}"
+          file "$bin"
+          if readelf -d "$bin" 2>/dev/null | grep -q '(NEEDED)'; then
+            echo "::error::$bin has dynamic NEEDED entries; expected static musl binary:"
+            readelf -d "$bin"
+            exit 1
+          fi
+          if ldd "$bin" 2>&1 | grep -qi 'not found'; then
+            echo "::error::$bin has missing shared libraries:"
+            ldd "$bin" || true
+            exit 1
+          fi
+          "$bin" version
+          expected_hash="$(node --input-type=module -e "import { computeIndexSourceHash } from './scripts/build-index.mjs'; process.stdout.write(computeIndexSourceHash());")"
+          actual_hash="$("$bin" version --json | jq -er '.buildHash')"
+          printf '%s\n' "$actual_hash" | grep -Eq '^[0-9a-f]{64}$'
+          if [ "$actual_hash" != "$expected_hash" ]; then
+            echo "::error::Embedded buildHash ($actual_hash) != computeIndexSourceHash ($expected_hash)"
+            exit 1
+          fi
+          docker run --rm -v "$bin:/riffet-index:ro" debian:bookworm-slim /riffet-index version
+          docker run --rm -v "$bin:/riffet-index:ro" alpine:3.21 /riffet-index version
+
+      - name: Upload ${{ matrix.platform }} artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: riffet-index-${{ matrix.platform }}
+          path: ${{ runner.temp }}/out/riffet-index-${{ matrix.platform }}
+          if-no-files-found: error
+
+  aggregate:
+    name: Aggregate SHA256SUMS
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: riffet-index-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify all 4 platform artifacts and generate SHA256SUMS
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          for target in \
+            riffet-index-darwin-arm64 \
+            riffet-index-darwin-x64 \
+            riffet-index-linux-x64 \
+            riffet-index-linux-arm64; do
+            test -s "$target" || { echo "::error::Missing artifact $target"; exit 1; }
+            chmod 755 "$target"
+          done
+          sha256sum riffet-index-* > SHA256SUMS
+          cat SHA256SUMS
+          ls -lh riffet-index-*
+
+      - name: Upload aggregated riffet-index-dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: riffet-index-dist
+          path: dist/*
+          if-no-files-found: error

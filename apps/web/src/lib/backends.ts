@@ -1,7 +1,7 @@
-import { useMemo, type CSSProperties } from 'react';
+import { useMemo } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { isBuiltinBackendId, type PluginDescriptor, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendId, type Session, type TerminalInfo } from '@contracts';
+import type { PluginDescriptor, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, Session, TerminalInfo } from '@contracts';
 import { currentPlugins, localizedText, usePlugins } from './plugins';
 import { LEGACY_DEFAULT_BACKEND_ID } from './legacy-identity';
 import { catalogEntry, catalogSelection, normalizeNativeFastSelection, parseSelection, serializeSelection } from './models';
@@ -44,23 +44,16 @@ export function useBackendLabel(): (id: NativeBackendId) => string {
 /** A row or request without a backend is a legacy-identity one (`legacy-identity.ts`). */
 export const sessionBackend = (session: Pick<Session, 'backendId'>): NativeBackendId => session.backendId ?? LEGACY_DEFAULT_BACKEND_ID;
 
-/** Droid and pi keep their own fills; TRAE uses its brand green until it has a palette variable; a plugin's Agent is neutral. */
-export function agentMarkStyle(backend: NativeBackendId): CSSProperties | undefined {
-  if (backend === 'antigravity' || !isBuiltinBackendId(backend)) return { color: 'var(--fg-3)' };
-  if (backend === 'droid' || backend === 'pi') return undefined;
-  if (backend === 'traex') return { color: '#00A862' };
-  return { color: `var(--agent-${backend})` };
-}
-
-/**
- * The colour light cast from an Agent's mark takes (a council seat's halo): the mark's own colour. The Codex mark is a
- * gradient; its middle stop stands for it. A mark without a colour of its own casts the neutral ink.
- */
-export function agentTint(backend: NativeBackendId): string {
-  // design-rules: allow the Codex mark's middle gradient stop, from agent-marks.tsx
-  if (backend === 'codex') return '#7a9dff';
-  if (backend === 'chat') return 'var(--fg-3)';
-  return agentMarkStyle(backend)?.color ?? 'var(--fg-3)';
+/** Colour for single-colour marks and council halos. Full-colour artwork keeps its own fills. */
+export function agentTint(backend: string): string {
+  switch (backend) {
+    case 'cursor':
+    case 'claude':
+    case 'dsh': return `var(--agent-${backend})`;
+    case 'codex': return '#7a9dff'; // Middle stop of the Codex gradient, for the halo.
+    case 'traex': return '#00A862';
+    default: return 'var(--fg-3)';
+  }
 }
 
 /** A catalog whose models group their exact CLI ids under `nativeVariants` is restored and launched by those ids. */

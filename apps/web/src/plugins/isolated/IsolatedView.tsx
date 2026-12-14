@@ -25,11 +25,11 @@ export function IsolatedView({ source, context }: { source: IsolatedSource; cont
   const stores = useStores();
   const { i18n } = useLingui();
   const theme = useTheme();
-  const { textSize } = useDisplaySettings();
+  const { textSize, cornerStyle } = useDisplaySettings();
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<FrameChannel | undefined>(undefined);
   const loads = useRef(0);
-  const [loadedEntry, setLoadedEntry] = useState<{ key: string; code: string }>();
+  const [loadedEntry, setLoadedEntry] = useState<{ key: string; code: string; css?: string }>();
   // A failure is thrown into the error boundary around the view.
   const [, fail] = useState();
 
@@ -43,8 +43,8 @@ export function IsolatedView({ source, context }: { source: IsolatedSource; cont
   label.current = source.label;
 
   const network = source.capabilities.includes('network');
-  const entryKey = JSON.stringify([source.pluginId, source.path, source.integrity, source.version]);
-  const code = loadedEntry?.key === entryKey ? loadedEntry.code : undefined;
+  const entryKey = JSON.stringify([source.pluginId, source.path, source.integrity, source.version, source.controls]);
+  const entry = loadedEntry?.key === entryKey ? loadedEntry : undefined;
   const fileOpener = useContext(ProjectFileOpener);
   const opener = useRef(fileOpener);
   opener.current = fileOpener;
@@ -64,8 +64,13 @@ export function IsolatedView({ source, context }: { source: IsolatedSource; cont
 
   useEffect(() => {
     const controller = new AbortController();
-    loadEntryCode(source, controller.signal).then(
-      (code) => { if (!controller.signal.aborted) setLoadedEntry({ key: entryKey, code }); },
+    Promise.all([
+      loadEntryCode(source, controller.signal),
+      source.controls ? import('./controlBundle') : undefined,
+    ]).then(
+      ([code, ui]) => {
+        if (!controller.signal.aborted) setLoadedEntry({ key: entryKey, code: ui ? ui.code + '\n;' + code : code, css: ui?.css });
+      },
       (error: unknown) => { if (!controller.signal.aborted) fail(() => { throw error; }); },
     );
     return () => controller.abort();
@@ -74,15 +79,15 @@ export function IsolatedView({ source, context }: { source: IsolatedSource; cont
 
   // Before the frame is laid out: the page asks for its channel while it loads, and an effect that ran after that would miss it.
   useLayoutEffect(() => {
-    if (code === undefined) return;
+    if (entry === undefined) return;
     loads.current = 0;
     const attached = attachFrame({
       frame: () => frame.current?.contentWindow ?? null, grant, services,
-      bootstrap: () => ({ code, style: bootstrapStyle(readTheme()), locale: latest.current.locale }),
+      bootstrap: () => ({ code: entry.code, style: bootstrapStyle(readTheme(), entry.css), locale: latest.current.locale }),
     });
     channel.current = attached;
     return () => { attached.dispose(); channel.current = undefined; };
-  }, [frameKey, code, grant, services]);
+  }, [frameKey, entry, grant, services]);
 
   useEffect(() => { channel.current?.push('context', current); }, [current]);
   useEffect(() => {
@@ -100,9 +105,9 @@ export function IsolatedView({ source, context }: { source: IsolatedSource; cont
     // The document has applied the new palette by the next frame.
     const id = requestAnimationFrame(() => channel.current?.push('theme', readTheme()));
     return () => cancelAnimationFrame(id);
-  }, [theme.resolved, theme.themeId, theme.revision, theme.paletteKey, textSize]);
+  }, [theme.resolved, theme.themeId, theme.revision, theme.paletteKey, textSize, cornerStyle]);
 
-  if (code === undefined) return <div className="flex min-h-0 flex-1 items-center justify-center"><Spinner /></div>;
+  if (entry === undefined) return <div className="flex min-h-0 flex-1 items-center justify-center"><Spinner /></div>;
   return (
     <iframe
       key={frameKey}

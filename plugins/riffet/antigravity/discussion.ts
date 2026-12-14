@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { AgentDiscussionRequest, AgentHost, AgentProfile } from '@riffet/plugin-api/experimental/agent';
-import { discussionPrompt, runProcess } from '@riffet/plugin-api/kit';
+import { canonicalPath, discussionPrompt, runProcess } from '@riffet/plugin-api/kit';
 import { agySelection, discussionModelSettings } from './config.js';
 import { agyLaunchModel, agyProcessEnvironment, launchProfile, nativeModels } from './models.js';
 import { agyRecord } from './protocol.js';
@@ -33,15 +33,17 @@ export async function streamAgyDiscussion(hub: Hub, host: AgentHost, profile: Ag
   request.signal.throwIfAborted();
   const root = await mkdtemp(join(tmpdir(), 'riffet-agy-discussion-'));
   try {
-    const cwd = join(root, 'workspace');
+    const rawCwd = join(root, 'workspace');
     const native = join(root, 'native');
     const agents = join(native, 'config', 'agents');
     await mkdir(agents, { recursive: true, mode: 0o700 });
-    await mkdir(cwd, { mode: 0o700 });
+    await mkdir(rawCwd, { mode: 0o700 });
+    const cwd = await canonicalPath(rawCwd);
+    const trustedWorkspaces = [...new Set([resolve(rawCwd), cwd])];
     await writeFile(join(agents, AGENT + '.md'), `${AGENT_DEFINITION}\n${request.system}\n`, { mode: 0o600 });
     await writeFile(join(native, 'config', 'hooks.json'), JSON.stringify(HOOKS), { mode: 0o600 });
     const args = [`--gemini_dir=${native}`, '--agent', AGENT, '--disable-slash-commands', '--log-file', devNull,
-      '--settings', JSON.stringify({ ...modelSettings, toolPermission: 'strict', agentMode: '', allowNonWorkspaceAccess: false, trustedWorkspaces: [cwd] }),
+      '--settings', JSON.stringify({ ...modelSettings, toolPermission: 'strict', agentMode: '', allowNonWorkspaceAccess: false, trustedWorkspaces }),
       '--input-format', 'stream-json', '--output-format', 'stream-json'];
     if (model.model) args.push('--model', model.model);
     if (model.effort) args.push('--effort', model.effort);

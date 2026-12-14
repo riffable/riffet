@@ -104,7 +104,6 @@ private struct AuxiliaryModelSection: View {
                     HStack(spacing: Space.sm) {
                         picker(purpose, settings: settings)
                             .labelsHidden()
-                            .pickerStyle(.menu)
                         if purpose.canPreview {
                             Button("试用") {
                                 if let ref = purpose.ref(in: settings) {
@@ -131,7 +130,7 @@ private struct AuxiliaryModelSection: View {
             // The saved choice in a disabled menu of the same size while the list loads, so the row
             // does not change height when the real menu replaces it.
             let key = purpose.ref(in: settings).map(modelKey) ?? ""
-            Picker(purpose.title, selection: .constant(key)) {
+            FormPicker(purpose.title, selection: .constant(key)) {
                 Text(purpose.ref(in: settings)?.model ?? empty).tag(key)
             }
             .disabled(true)
@@ -185,7 +184,6 @@ private struct PluginModelSection: View {
                             )
                         )
                         .labelsHidden()
-                        .pickerStyle(.menu)
                         .disabled(state.options == nil || state.saving != nil || state.savingUse != nil)
                     }
                 }
@@ -262,52 +260,40 @@ private struct AuxiliaryModelPreview: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.lg) {
-            VStack(alignment: .leading, spacing: Space.xs) {
-                Text(selection.purpose.title)
-                    .font(.riffet(size: S(15), weight: .semibold))
-                Text(selection.ref.model)
-                    .font(.riffet(size: S(12)))
-                    .foregroundStyle(palette.fg3)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            OrchestrationField(label: String(localized: "输入")) {
-                OrchestrationTextArea(text: $input, placeholder: selection.purpose.inputPlaceholder, minHeight: 120, maxHeight: 180)
-                    .disabled(generation != nil)
-                    .accessibilityLabel(String(localized: "输入"))
-            }
-            if !result.isEmpty {
-                OrchestrationField(label: String(localized: "结果")) {
-                    ScrollView {
-                        Text(result)
-                            .font(.riffet(size: S(12.5)))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+        SheetScaffold(
+            Text(verbatim: selection.purpose.title),
+            detail: Text(verbatim: selection.ref.model),
+            primary: SheetAction(generation == nil ? "生成" : "生成中…", isEnabled: canGenerate, shortcut: KeyboardShortcut(.return, modifiers: .command), perform: generate),
+            cancelTitle: "关闭",
+            content: {
+                VStack(alignment: .leading, spacing: Space.lg) {
+                    OrchestrationField(label: String(localized: "输入")) {
+                        OrchestrationTextArea(text: $input, placeholder: selection.purpose.inputPlaceholder, minHeight: 120, maxHeight: 180)
+                            .disabled(generation != nil)
+                            .accessibilityLabel(String(localized: "输入"))
                     }
-                    .frame(maxHeight: selection.purpose == .title ? 80 : 220)
+                    if !result.isEmpty {
+                        OrchestrationField(label: String(localized: "结果")) {
+                            ScrollView {
+                                Text(result)
+                                    .font(.riffet(size: S(12.5)))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: selection.purpose == .title ? 80 : 220)
+                        }
+                    }
+                    if input.utf16.count > selection.purpose.inputLimit {
+                        SettingsCallout(.danger, message: String(localized: "最多 \(selection.purpose.inputLimit) 个字符"))
+                    } else if let error {
+                        SettingsCallout(.danger, message: error)
+                    }
                 }
-            }
-            if input.utf16.count > selection.purpose.inputLimit {
-                SettingsCallout(.danger, message: String(localized: "最多 \(selection.purpose.inputLimit) 个字符"))
-            } else if let error {
-                SettingsCallout(.danger, message: error)
-            }
-            HStack(spacing: Space.sm) {
-                Spacer()
+            },
+            leading: {
                 if generation != nil { Spinner(size: .small) }
-                Button("关闭") { dismiss() }
-                    .buttonStyle(SolidButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                Button(generation == nil ? String(localized: "生成") : String(localized: "生成中…"), action: generate)
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!canGenerate)
             }
-        }
-        .padding(Space.xl)
-        .frame(width: 500)
-        .background(palette.bg)
+        )
         .onChange(of: input) { _, _ in result = ""; error = nil }
         .onDisappear { generation?.cancel() }
     }
@@ -341,7 +327,7 @@ private struct AuxiliaryModelPicker: View {
     @Binding var selection: String
 
     var body: some View {
-        Picker(title, selection: $selection) {
+        FormPicker(title, selection: $selection) {
             Text(emptyLabel).tag("")
             if let current, !options.contains(where: { modelKey($0) == modelKey(current) }) {
                 Text("\(current.model)（提供商里已不可用）").tag(modelKey(current))

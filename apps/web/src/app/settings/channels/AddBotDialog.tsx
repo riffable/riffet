@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { ChannelAccountInfo, ChannelFieldSpec, ChannelProviderInfo, ChannelRegistration, ChannelsState } from '@contracts';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { api } from '@/lib/api';
 import { formatTime } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
 import { cn, errorMessage } from '@/lib/utils';
-import { BindCodeView, CheckItem, providerName, providerOf, useChannelHealth, type CheckState } from './shared';
+import { BindCandidateRow, BindCodeView, CheckItem, providerName, providerOf, useChannelHealth, type CheckState } from './shared';
 
 /** `add` creates a new bot; `reauthorize` scans an existing one again; `replace` retypes its credentials. */
 export type AddBotMode =
@@ -316,12 +316,18 @@ function ProgressStep({ provider, accountId, manual, state, onChanged, onEdit, o
   onEdit: (account: ChannelAccountInfo) => void;
   onClose: () => void;
 }) {
-  const { i18n } = useLingui();
+  const { t, i18n } = useLingui();
   const account = state?.accounts.find((item) => item.id === accountId);
   const bound = state?.identities.some((item) => item.account === accountId) ?? false;
+  const candidates = useMemo(() => (state?.bindCandidates ?? []).filter((item) => item.account === accountId), [state?.bindCandidates, accountId]);
   const connection = account?.status.state;
   const connected = connection === 'connected';
   const [settled, setSettled] = useState(false);
+  const [candidateBusy, setCandidateBusy] = useState(false);
+  const [candidateError, setCandidateError] = useState('');
+  const [handledIds, setHandledIds] = useState<string[]>([]);
+  const [showBindCode, setShowBindCode] = useState(false);
+  const visibleCandidates = useMemo(() => candidates.filter((item) => !handledIds.includes(item.id)), [candidates, handledIds]);
   const { health } = useChannelHealth(account, settled ? undefined : 3000);
   const manualStepText = localizedText(provider?.hints?.manualSetupStep, [i18n.locale]);
   const needsManualStep = connected && health?.needsLongConnection === true && Boolean(manualStepText);
@@ -334,6 +340,12 @@ function ProgressStep({ provider, accountId, manual, state, onChanged, onEdit, o
     const timer = window.setInterval(onChanged, 3000);
     return () => window.clearInterval(timer);
   }, [settled, onChanged]);
+  const decideCandidate = async (id: string, decision: 'confirm' | 'dismiss') => {
+    setCandidateBusy(true); setCandidateError('');
+    try { await api.decideChannelBindCandidate(id, { decision }); setHandledIds((current) => [...current, id]); onChanged(); }
+    catch (reason) { setCandidateError(errorMessage(reason, decision === 'confirm' ? t`无法绑定` : t`无法忽略`)); }
+    finally { setCandidateBusy(false); }
+  };
   const connectionState: CheckState = connected ? 'ok' : connection === 'error' || connection === 'disconnected' ? 'bad' : 'busy';
   const canEdit = Boolean(account && (provider?.fields.length ?? 0) > 0);
   return <>
@@ -348,7 +360,29 @@ function ProgressStep({ provider, accountId, manual, state, onChanged, onEdit, o
       {needsManualStep && manualStepText && <CheckItem state="todo" title={manualStepText} action={account?.links.console && <Button asChild size="sm"><a href={account.links.console} target="_blank" rel="noreferrer"><Trans>打开开发者后台</Trans><IconExternalLink /></a></Button>} />}
       {(!manual || connected) && <CheckItem state={bound ? 'ok' : 'busy'} title={<Trans>绑定你的 {platform} 账号</Trans>} />}
     </DialogBody>
-    {manual && connected && !bound && <div className="px-5 pb-2"><BindCodeView accountId={accountId} platformName={platform} openUrl={account?.links.open} /></div>}
+    {manual && connected && !bound && <div className="px-5 pb-2">
+      {visibleCandidates.length > 0
+        ? <div className="flex flex-col gap-2">
+          {candidateError && <Notice tone="danger">{candidateError}</Notice>}
+          <div className="flex flex-col rounded-control bg-muted px-3 [&>*+*]:edge-t">
+            {visibleCandidates.map((candidate) => (
+              <BindCandidateRow
+                key={candidate.id}
+                candidate={candidate}
+                busy={candidateBusy}
+                onDecide={(decision) => void decideCandidate(candidate.id, decision)}
+              />
+            ))}
+          </div>
+          <div className="flex justify-end">
+            <Button size="xs" variant="ghost" onClick={() => setShowBindCode((open) => !open)}>
+              {showBindCode ? <Trans>收起绑定码</Trans> : <Trans>改用绑定码</Trans>}
+            </Button>
+          </div>
+          {showBindCode && <BindCodeView accountId={accountId} platformName={platform} openUrl={account?.links.open} />}
+        </div>
+        : <BindCodeView accountId={accountId} platformName={platform} openUrl={account?.links.open} />}
+    </div>}
     <DialogFooter>
       {complete && account?.links.open && <Button asChild><a href={account.links.open} target="_blank" rel="noreferrer"><Trans>在 {platform} 中打开</Trans><IconExternalLink /></a></Button>}
       <Button variant={complete ? 'primary' : 'ghost'} onClick={onClose}><Trans>完成</Trans></Button>

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // The grouped-list parts every settings, detail and edit page is built from (ios.md §3.2–3.3): the two
 // containers, the row label with its symbol tile, the check row of a choice, the chip row above a list,
@@ -12,6 +13,7 @@ struct RiffetForm: View {
     init<Content: View>(@ViewBuilder content: () -> Content) { self.content = AnyView(content()) }
     var body: some View {
         Form { Group { content }.listRowBackground(palette.bgSubtle) }
+            .riffetCardCorners()
             .scrollContentBackground(.hidden).background(palette.bg)
             .environment(\.defaultMinListRowHeight, RiffetMetrics.settingsRowHeight)
     }
@@ -23,10 +25,12 @@ struct RiffetGroupCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.palette) private var palette
     var body: some View {
+        let card = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 12) { content() }
             .padding(RiffetMetrics.groupInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous))
+            .background(palette.bgSubtle, in: card)
+            .clipShape(card)
             .padding(.horizontal, RiffetMetrics.pageInset)
     }
 }
@@ -38,21 +42,168 @@ struct RiffetList: View {
     private let rowHeight: CGFloat
     /// In a panel sheet: no page colour, the sheet's glass shows between the groups (iOS 26).
     private let inSheet: Bool
+    private let sidebar: Bool
+    /// Drawn over the page colour, behind the cards and up through the bars: the settings home's cover paper.
+    private let backdrop: AnyView?
     @Environment(\.palette) private var palette
     @Environment(\.riffetPanelSheet) private var panelSheet
-    init<Content: View>(rowHeight: CGFloat = RiffetMetrics.settingsRowHeight, inSheet: Bool = false, @ViewBuilder content: () -> Content) {
-        self.rowHeight = rowHeight; self.inSheet = inSheet; self.content = AnyView(content())
+    @Environment(\.padLayout) private var padLayout
+    init<Content: View>(rowHeight: CGFloat = RiffetMetrics.settingsRowHeight, inSheet: Bool = false, sidebar: Bool = false, backdrop: AnyView? = nil, @ViewBuilder content: () -> Content) {
+        self.rowHeight = rowHeight; self.inSheet = inSheet; self.sidebar = sidebar; self.backdrop = backdrop; self.content = AnyView(content())
     }
     var body: some View {
-        List { Group { content }.listRowBackground(palette.bgSubtle) }
+        List {
+            Group { content }
+                .listRowBackground(sidebar ? palette.groupedRow : palette.bgSubtle)
+                .listRowSeparator(sidebar || padLayout.isTablet && inSheet ? .hidden : .automatic)
+        }
             .listStyle(.insetGrouped)
+            .riffetCardCorners()
             .listSectionSpacing(.compact)
             .contentMargins(.top, 4, for: .scrollContent)
             .scrollContentBackground(.hidden)
-            .background { if !(inSheet || panelSheet) || !glassSheets { palette.bg } }
+            // Through the safe area: the system bars are clear, so the page colour runs up behind them.
+            .background {
+                if sidebar { palette.bgSidebar.ignoresSafeArea() }
+                else if !(inSheet || panelSheet) || !glassSheets { palette.bg.ignoresSafeArea() }
+                if let backdrop { backdrop }
+            }
             .environment(\.defaultMinListRowHeight, rowHeight)
     }
     private var glassSheets: Bool { if #available(iOS 26.0, *) { true } else { false } }
+}
+
+private struct RiffetGroupedPressStyle: ButtonStyle {
+    let first: Bool
+    let last: Bool
+    @Environment(\.palette) private var palette
+    @Environment(\.defaultMinListRowHeight) private var rowHeight
+
+    func makeBody(configuration: Configuration) -> some View {
+        let radius = RiffetMetrics.groupRadius
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: first ? radius : 0, bottomLeadingRadius: last ? radius : 0,
+            bottomTrailingRadius: last ? radius : 0, topTrailingRadius: first ? radius : 0
+        )
+        return configuration.label
+            .padding(.horizontal, RiffetMetrics.groupInset)
+            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+            .overlay {
+                shape.fill(palette.press)
+                    .opacity(configuration.isPressed ? 1 : 0)
+                    .animation(configuration.isPressed ? nil : RiffetMotion.release, value: configuration.isPressed)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+// MARK: - Card corners
+
+extension View {
+    /// Rounds an inset-grouped list's cards at `groupRadius` on every iOS (ios.md §3.2). iOS 26 rounds the first and
+    /// last cell of a section at 26 (`cornerConfiguration` on the cell), which turns a one-row card into a pill;
+    /// SwiftUI has no setting for it, so this sets the cells of the list it is attached to.
+    func riffetCardCorners() -> ModifiedContent<Self, RiffetCardCorners> { modifier(RiffetCardCorners()) }
+}
+
+struct RiffetCardCorners: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) { content.background(CardCorners()) } else { content }
+    }
+}
+
+@available(iOS 26.0, *)
+private struct CardCorners: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ probe: Probe, context: Context) { probe.refresh() }
+
+    final class Probe: UIView {
+        private weak var list: UICollectionView?
+        private var observations: [NSKeyValueObservation] = []
+
+        override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { observations = []; list = nil; return }
+            // The list is laid out after its background: look once the pass is done.
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            refresh()
+        }
+
+        /// Binds to the list behind this (SwiftUI can swap in a new one) and sets its cells.
+        func refresh() {
+            guard window != nil else { return }
+            let found = nearestList()
+            if found !== list {
+                list = found
+                // The layout sets the corners as cells arrive, as a section's first and last change and as cells
+                // are laid out again: as the list scrolls, grows, shrinks or is resized.
+                observations = found.map { list in
+                    let apply: (UICollectionView, Any) -> Void = { [weak self] _, _ in MainActor.assumeIsolated { self?.apply() } }
+                    return [
+                        list.observe(\.contentOffset, options: [.new]) { apply($0, $1) },
+                        list.observe(\.contentSize, options: [.new]) { apply($0, $1) },
+                        list.observe(\.bounds, options: [.new]) { apply($0, $1) },
+                    ]
+                } ?? []
+            }
+            apply()
+        }
+
+        private func apply() {
+            guard let list else { return }
+            let target = RiffetMetrics.groupRadius
+            for cell in list.visibleCells {
+                let corners: [UIRectCorner] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
+                let radii = corners.map { cell.effectiveRadius(corner: $0) }
+                guard radii.contains(where: { $0 > target }) else { continue }
+                func radius(_ value: CGFloat) -> UICornerRadius { .fixed(value > 0 ? target : 0) }
+                cell.cornerConfiguration = .corners(topLeftRadius: radius(radii[0]), topRightRadius: radius(radii[1]),
+                                                    bottomLeftRadius: radius(radii[2]), bottomRightRadius: radius(radii[3]))
+            }
+        }
+
+        /// The list this sits behind: going outward, the first collection view beside one of the ancestors, within
+        /// this page. A view that is another controller's root (the other page of a push) is not searched.
+        private func nearestList() -> UICollectionView? {
+            var child: UIView = self
+            var ancestor = superview
+            while let current = ancestor {
+                if let list = current as? UICollectionView { return list }
+                for sibling in current.subviews where sibling !== child {
+                    if let found = Self.list(in: sibling) { return found }
+                }
+                if current.next is UIViewController { return nil }
+                child = current
+                ancestor = current.superview
+            }
+            return nil
+        }
+
+        private static func list(in view: UIView) -> UICollectionView? {
+            if view.next is UIViewController { return nil }
+            if let list = view as? UICollectionView { return list }
+            for subview in view.subviews {
+                if let found = list(in: subview) { return found }
+            }
+            return nil
+        }
+    }
+}
+
+extension View {
+    /// Sets the pressed fill at the card's edges. The style supplies the label insets.
+    func riffetGroupedPress(first: Bool, last: Bool) -> some View {
+        buttonStyle(RiffetGroupedPressStyle(first: first, last: last))
+            .listRowInsets(EdgeInsets())
+    }
 }
 
 private struct RiffetPanelSheetKey: EnvironmentKey { static let defaultValue = false }
@@ -84,6 +235,21 @@ struct SettingsIcon: View {
         Image(systemName: symbol)
             .riffetFont(.label)
             .foregroundStyle(palette.fg2)
+            .frame(width: tile, height: tile)
+            .background(palette.bg, in: shape)
+            .overlay(shape.strokeBorder(palette.lineSoft, lineWidth: 0.5))
+            .accessibilityHidden(true)
+    }
+}
+
+/// `SettingsIcon`'s tile around a drawn mark (an Agent's or a plugin's icon) instead of a symbol.
+struct SettingsGlyphTile<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @Environment(\.palette) private var palette
+    @ScaledMetric(relativeTo: .body) private var tile = RiffetMetrics.iconSlot
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.iconTileRadius, style: .continuous)
+        content()
             .frame(width: tile, height: tile)
             .background(palette.bg, in: shape)
             .overlay(shape.strokeBorder(palette.lineSoft, lineWidth: 0.5))
@@ -174,14 +340,12 @@ struct RiffetField: View {
     @Binding var text: String
     var secure = false
     var axis: Axis = .horizontal
-    /// Paths, commands and identifiers: monospaced, like the code they are.
-    var mono = false
     @Environment(\.palette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let label { Text(label).riffetFont(.caption).foregroundStyle(palette.fg3) }
-            field.riffetFont(mono ? .mono : .body).foregroundStyle(palette.fg)
+            field.riffetFont(.body).foregroundStyle(palette.fg)
         }
         .padding(.vertical, label == nil ? 0 : 4)
         .accessibilityElement(children: .contain)

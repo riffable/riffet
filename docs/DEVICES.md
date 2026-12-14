@@ -1,4 +1,4 @@
-# Riffet 能力与设备
+# Riffet 设备控制
 
 日期：2026-11-04，2026-11-10 修订。状态：§2 Riffet MCP、按对话的工具组、会话快照与一次性唤醒已在服务端实现（R1，见 §2「实现（R1）」）；§3 设备通道已实现（R2）；T1 主屏操控与 §5 的设备侧安全规则已实现（R3，见 §3「协议（R3，T1）」、§4「实现（R3，T1）」、§5「实现（R3）」）。Web 与 Android 输入框的「技能与工具」、Web「设置 › 设备管理」、Android 无障碍引导、iOS 输入框的「技能与工具」已做；唤醒 / 操作记录的客户端展示、按 App 的知识与 skill、虚拟屏与 T2（R4）仍为设计稿。Android 真机 2026-11-10 跑通：T0 通知与剪贴板，T1 打开计算器、读屏、批量点按算出结果；系统「信息」里点发送被判为 `send`、在手机上弹确认、允许后才执行（`authorizedBy: owner`；测试机无 SIM 卡，没有实际发出）。触摸即停止、自愈重启、经电脑开启、定位与拍照尚未在真机上验证。移动端的定位与分期见 [MOBILE.md](MOBILE.md)「路线」。Mac 的 T0 能力 `window.capture`（窗口截图）服务端已实现（§3「窗口截图」），Mac 客户端的 T0（通知、剪贴板、打开链接、窗口截图）已实现（「实现（Mac，T0）」），尚未在运行的 App 里验证。
 
@@ -43,10 +43,10 @@ Riffet 自己的基础工具在支持按次注入的后端里**始终带上**（
 
 ### 会话快照
 
-1. 新对话的初始选择沿用这台客户端上一次的选择（存在本机）；创建请求带上选择，写入会话（`toolGroups`）。
+1. 新对话的初始选择沿用这台客户端上一次的选择（存在本机）；互联机器（`server:*`）只沿用同一项目上次的选择，没有项目的对话共用一份。创建请求带上选择，写入会话（`toolGroups`）。
 2. 之后从其他端继续该会话沿用快照：CLI 启动时才加载 MCP，中途变更需要重启，也会打乱提示缓存。
 3. 没有端的入口（定时唤醒、设备触发器）继承所属会话的快照。
-4. 已有会话在「技能与工具」里改动，下次启动 CLI 时生效。
+4. 已有会话在「技能与工具」里改动，CLI 正在运行时，等它空闲后重启再生效：Claude、Antigravity 由驱动自己重启（`configPending`）；其他 Agent 由 `AgentReclaimer.restartWhenRested` 停掉 CLI，下一条消息按新的选择拉起并续接原会话。Codex 的 app-server 不认 MCP 的 `tools/list_changed`，`config/mcpServer/reload` 和对已加载线程再 `thread/resume` 也不会刷新模型看到的工具，只有线程卸载后重新加载才会（0.172 实测），所以 app-server 要一起停掉。重启前 Web 在菜单底部提示「Agent 空闲时重启后生效」。
 
 ### 两层开关
 
@@ -131,11 +131,11 @@ Codex 的两条实测结论：
 
 服务端与设备两侧按此实现；字段名以 `packages/contracts` 为准，Kotlin DTO 与之对齐。
 
-**设备自报**：`PUT /api/devices/me`（只认设备令牌，`Authorization: Bearer wkn_…`）`DeviceReport {platform: 'android'|'ios'|'mac', appVersion, capabilities: DeviceCapability[], allowControl: boolean}`，返回本机的 `DeviceInfo`。每次连上设备流前发送一次，能力或开关变化时再发。服务端合并进 `DeviceRecord`（存 `devices.json`），不认识的能力 id 丢弃。`GET /api/devices` 返回 `{devices: DeviceInfo[]}`，`DeviceInfo {id, name, platform?, appVersion?, createdAt, lastSeenAt?, online, capabilities, allowControl}`；从未自报的设备（含配对的浏览器）`capabilities: []`、`allowControl: false`。
+**设备自报**：`PUT /api/devices/me`（只认设备令牌，`Authorization: Bearer wkn_…`）`DeviceReport {platform: 'android'|'ios'|'mac', appVersion, capabilities: DeviceCapability[], allowControl: boolean}`，返回本机的 `DeviceInfo`。每次连上设备流前发送一次，能力或开关变化时再发；Android 关着「允许 Agent 操作这台设备」时不连设备流，每次连上服务器仍以 `allowControl: false` 发一次，带上 `installationId`，重新配对留下的旧记录照样合并。服务端合并进 `DeviceRecord`（存 `devices.json`），不认识的能力 id 丢弃。`GET /api/devices` 返回 `{devices: DeviceInfo[]}`，`DeviceInfo {id, name, platform?, appVersion?, createdAt, lastSeenAt?, online, capabilities, allowControl}`；从未自报的设备（含配对的浏览器）`capabilities: []`、`allowControl: false`。
 
 **能力 id**（`DeviceCapability`）：T0 为 `notify`、`clipboard.read`、`clipboard.write`、`location`、`photo`、`open_url`、`alarm`，Mac 另有 `window.capture`；T1 起追加 `screen.observe`、`screen.act`、`app.launch`。设备只上报本机当前真正可用的能力（权限已授予、系统支持）。
 
-**设备流**：`GET /api/devices/me/stream`（SSE，只认设备令牌）。连接即在线，断开即离线；撤销设备时立即断开。每个事件都带 `data`（JSON）：
+**设备流**：`GET /api/devices/me/stream`（SSE，只认设备令牌）。连接期间调用可以送达，断开后调用等待重连；撤销设备时立即断开。`DeviceInfo.online` 另外也算该设备身份开着的 `/api/lists/stream`（SSE 或 WebSocket），所以没开操作权限的手机、iPhone 和配对的浏览器开着 Riffet 时也显示在线；推送是否跳过仍只看设备流。每个事件都带 `data`（JSON）：
 
 | 事件 | data | 说明 |
 | --- | --- | --- |
@@ -331,7 +331,7 @@ T2 后端按顺序接入：
 
 ### 实现（R2，T0）
 
-- **开关与连接**：「设置 › 能力与设备 › 允许 Agent 调用这台设备」只存在本机，开启需本人验证。开启期间 `RiffetHost` 保持前台服务并持有当前服务的设备流（`DeviceChannel`，每次拨号前 `PUT /api/devices/me`，权限或开关变化时重报）；关闭时上报一次 `allowControl: false`、清掉预约。开启时从最近任务划掉 App 不再停止前台服务。
+- **开关与连接**：「设置 › 手机控制 › 允许 Agent 操作这台设备」只存在本机，开启需本人验证。开启期间 `RiffetHost` 保持前台服务并持有当前服务的设备流（`DeviceChannel`，每次拨号前 `PUT /api/devices/me`，权限或开关变化时重报）；关闭时上报一次 `allowControl: false`、清掉预约。开启时从最近任务划掉 App 不再停止前台服务。
 - **唯一入口**：`DeviceGate`（client commonMain）：截止时间 → 按 `callId` 去重（已回答的重放直接重发第一次的结果，记录保留 100 条/1 天）→ 本机开关 → 能力当前可用 → 执行 → 记录 → 回传（失败重试到截止后 1 分钟，4xx 放弃）。`cancel` 与截止时间取消执行。
 - **能力**（`AndroidDeviceExecutor`）：`notify` 走「Agent 通知」渠道；`clipboard.write` 直接写；`clipboard.read` 只在 App 在前台且有焦点时直接读。Android 10+ 禁止后台读剪贴板、后台启动 Activity，因此后台的 `clipboard.read`、`photo`、`open_url`、`alarm` 发一条高优先级通知，点按后由透明的 `DeviceActionActivity` 完成，划掉通知即 `DEVICE_DENIED`；通知关闭时返回 `DEVICE_FAILED`。`location` 用平台 `LocationManager`（新鲜的上次定位，否则 20 秒内取一次）；没有「始终允许」时，后台只在前台服务带 `location` 类型时可用（App 在前台时启动服务才拿得到该类型），否则 `DEVICE_FAILED`。`photo` 用系统相机（`TakePicture` + FileProvider）或照片选择器（`source: 'gallery'`，不需权限），超过 4096 px 或 12 MB 时重新压缩后上传。
 - **预约**：`lease` 存本机并设 `setExactAndAllowWhileIdle`（未获「闹钟和提醒」授权时退回不精确闹钟，设置页注明），`at` 前 60 秒拉起前台服务并重连；连上后到第一个 `ping` 之前没有重放的预约视为已撤销。重启与更新后（`BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`）重新设定。

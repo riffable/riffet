@@ -46,7 +46,7 @@ export function CardSettings({ account, capabilities, busy, run, onBack }: {
   const right = caps.footer && (card.footer.changes || card.footer.context || card.footer.elapsed);
   const rightParts = [
     card.footer.changes && <span key="c"><span className="text-(color:--card-add)">+12</span> <span className="text-(color:--card-del)">−3</span></span>,
-    card.footer.context && <span key="x"><Trans>上下文</Trans> 42%</span>,
+    card.footer.context && <span key="x">84k/200k</span>,
     card.footer.elapsed && <span key="e">17s</span>,
   ].filter(Boolean);
 
@@ -73,7 +73,7 @@ export function CardSettings({ account, capabilities, busy, run, onBack }: {
               {caps.stopButton && card.stopButton && <span className="text-(color:--card-fg)"><Trans>中断</Trans></span>}
             </div>
             : (left || right) && <div className={cn('flex items-center justify-between gap-3 border-t border-(color:--card-line) px-3 py-2 text-xs text-(color:--card-fg-2)', !left && 'justify-end')}>
-              {left && <span className="min-w-0 truncate">Opus 5.5 · fast · high</span>}
+              {left && <span className="min-w-0 truncate">Claude Code · Opus 5.5 · fast · high</span>}
               {right && <span className="ml-auto flex shrink-0 gap-1 text-right">{rightParts.map((part, index) => <span key={index} className="flex gap-1">{index > 0 && '·'}{part}</span>)}</span>}
             </div>}
         </div>

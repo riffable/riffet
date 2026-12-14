@@ -81,7 +81,7 @@ export function QuickCreate({ projects, defaultProjectId, backends, enterBehavio
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col rounded-2xl bg-elevated shadow-composer transition-shadow focus-within:shadow-composer-focus max-md:rounded-3xl max-md:border max-md:border-line-strong max-md:shadow-soft max-md:focus-within:border-fg-4/55">
+      <div className="flex flex-col rounded-floating bg-elevated shadow-composer transition-shadow focus-within:shadow-composer-focus max-md:border max-md:border-line-strong max-md:shadow-soft max-md:focus-within:border-fg-4/55">
         <textarea
           rows={1}
           value={text}
@@ -150,7 +150,7 @@ export function QuickCreate({ projects, defaultProjectId, backends, enterBehavio
             const item = { when: example.when, label: i18n._(example.text) };
             return (
             <li key={item.label}>
-              <button type="button" onClick={() => { setText(item.label); setWhen(item.when); }} className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-fg-2 transition-colors hover:bg-hover md:min-h-9">
+              <button type="button" onClick={() => { setText(item.label); setWhen(item.when); }} className="flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm text-fg-2 transition-colors hover:bg-hover md:min-h-9">
                 <span className="w-28 shrink-0 text-fg-3">{whenLabel(item.when)}</span>
                 <span className="min-w-0 truncate">{item.label}</span>
               </button>

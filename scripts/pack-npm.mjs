@@ -13,7 +13,7 @@
 // it, run `RIFFET_ARTIFACT_DENYLIST=... node scripts/check-public-artifacts.mjs build/npm`
 // (without markers that script exits 2 by design, so it is not run here).
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -41,6 +41,106 @@ cpSync(join(root, 'dist'), join(out, 'dist'), {
 copyFileSync(join(root, 'scripts/riffet.mjs'), join(out, 'scripts/riffet.mjs'));
 for (const file of ['LICENSE', 'NOTICE', 'README.md', 'README.zh-CN.md']) copyFileSync(join(root, file), join(out, file));
 
+// Bundle prebuilt static riffet-mux platform binaries into bin/mux/ when present (docs/RIFFET-MUX.md §7).
+// Set RIFFET_REQUIRE_MUX_BINS=1 in release builds to fail unless all 4 target binaries are staged.
+const MUX_TARGETS = [
+  'riffet-mux-darwin-arm64',
+  'riffet-mux-darwin-x64',
+  'riffet-mux-linux-x64',
+  'riffet-mux-linux-arm64',
+];
+const requireMuxBins = process.env.RIFFET_REQUIRE_MUX_BINS === '1';
+const muxSearchDirs = [
+  process.env.RIFFET_MUX_DIST_DIR?.trim(),
+  join(root, 'crates/riffet-mux/dist'),
+  join(root, 'bin/mux'),
+].filter(Boolean);
+const packagedMux = [];
+const missingMux = [];
+for (const target of MUX_TARGETS) {
+  const source = muxSearchDirs.map((dir) => join(dir, target)).find((candidate) => existsSync(candidate));
+  if (!source) {
+    missingMux.push(target);
+    continue;
+  }
+  const destDir = join(out, 'bin/mux');
+  mkdirSync(destDir, { recursive: true });
+  const dest = join(destDir, target);
+  copyFileSync(source, dest);
+  chmodSync(dest, 0o755);
+  packagedMux.push(target);
+}
+if (requireMuxBins && missingMux.length) {
+  fail(`RIFFET_REQUIRE_MUX_BINS=1 requires all ${MUX_TARGETS.length} riffet-mux platform binaries; missing: ${missingMux.join(', ')}`);
+}
+if (packagedMux.length) {
+  console.log(`pack-npm: bundled riffet-mux binaries (${packagedMux.length}/${MUX_TARGETS.length}): ${packagedMux.join(', ')}`);
+  if (missingMux.length) {
+    console.warn(`pack-npm: warning: missing riffet-mux binaries for ${missingMux.join(', ')} (set RIFFET_REQUIRE_MUX_BINS=1 to require all targets).`);
+  }
+} else {
+  console.warn('pack-npm: no prebuilt riffet-mux binaries found in crates/riffet-mux/dist/ or bin/mux/; packaging without bin/mux/ (set RIFFET_REQUIRE_MUX_BINS=1 for release builds).');
+}
+
+// Release builds must contain both binaries for every Node runtime we distribute.
+const processTargets = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'linux-x64-musl', 'linux-arm64-musl'];
+const processRoot = process.env.RIFFET_PROCESS_PREBUILT || join(root, 'bin/process');
+const processDest = join(out, 'bin/process');
+for (const target of processTargets) {
+  const names = [`riffet-task-${target}`, `riffet-process-${target}.node`];
+  if (!names.every(name => existsSync(join(processRoot, name)))) {
+    if (process.env.RIFFET_PROCESS_PREBUILT) fail(`missing native process binaries for ${target}`);
+    continue;
+  }
+  mkdirSync(processDest, { recursive: true });
+  for (const name of names) {
+    copyFileSync(join(processRoot, name), join(processDest, name));
+    chmodSync(join(processDest, name), 0o755);
+  }
+}
+if (!existsSync(processDest)) fail('run pnpm build:process before packing');
+
+// Bundle prebuilt static riffet-index platform binaries into bin/index/ when present (docs/RIFFET-INDEX.md).
+const INDEX_TARGETS = [
+  'riffet-index-darwin-arm64',
+  'riffet-index-darwin-x64',
+  'riffet-index-linux-x64',
+  'riffet-index-linux-arm64',
+];
+const requireIndexBins = process.env.RIFFET_REQUIRE_INDEX_BINS === '1';
+const indexSearchDirs = [
+  process.env.RIFFET_INDEX_DIST_DIR?.trim(),
+  process.env.RIFFET_INDEX_DIST?.trim(),
+  join(root, 'crates/riffet-index/dist'),
+  join(root, 'bin/index'),
+].filter(Boolean);
+const packagedIndex = [];
+const missingIndex = [];
+for (const target of INDEX_TARGETS) {
+  const source = indexSearchDirs.map((dir) => join(dir, target)).find((candidate) => existsSync(candidate));
+  if (!source) {
+    missingIndex.push(target);
+    continue;
+  }
+  const destDir = join(out, 'bin/index');
+  mkdirSync(destDir, { recursive: true });
+  const dest = join(destDir, target);
+  copyFileSync(source, dest);
+  chmodSync(dest, 0o755);
+  packagedIndex.push(target);
+}
+if (requireIndexBins && missingIndex.length) {
+  fail(`RIFFET_REQUIRE_INDEX_BINS=1 requires all ${INDEX_TARGETS.length} riffet-index platform binaries; missing: ${missingIndex.join(', ')}`);
+}
+if (packagedIndex.length) {
+  console.log(`pack-npm: bundled riffet-index binaries (${packagedIndex.length}/${INDEX_TARGETS.length}): ${packagedIndex.join(', ')}`);
+  if (missingIndex.length) {
+    console.warn(`pack-npm: warning: missing riffet-index binaries for ${missingIndex.join(', ')} (set RIFFET_REQUIRE_INDEX_BINS=1 to require all targets).`);
+  }
+} else {
+  console.warn('pack-npm: no prebuilt riffet-index binaries found in crates/riffet-index/dist/ or bin/index/; packaging without bin/index/ (set RIFFET_REQUIRE_INDEX_BINS=1 for release builds).');
+}
+
 const repository = 'https://github.com/riffable/riffet';
 const manifest = {
   name: 'riffet',
@@ -55,7 +155,17 @@ const manifest = {
   homepage: `${repository}#readme`,
   bugs: { url: `${repository}/issues` },
   keywords: ['riffet', 'cursor', 'codex', 'claude-code', 'coding-agent', 'workbench'],
-  files: ['dist/', 'scripts/riffet.mjs', 'LICENSE', 'NOTICE', 'README.md', 'README.zh-CN.md'],
+  files: [
+    'dist/',
+    'bin/process/',
+    ...(packagedMux.length ? ['bin/mux/'] : []),
+    ...(packagedIndex.length ? ['bin/index/'] : []),
+    'scripts/riffet.mjs',
+    'LICENSE',
+    'NOTICE',
+    'README.md',
+    'README.zh-CN.md',
+  ],
   publishConfig: { access: 'public' },
   dependencies: runtime.dependencies,
 };

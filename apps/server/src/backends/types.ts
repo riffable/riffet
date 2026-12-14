@@ -1,6 +1,6 @@
-import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
+import type { AgentDiscussionRequest, AgentDispatchHold, AgentExtensionLayout, AgentInterruptOutcome } from '@riffet/plugin-api/experimental/agent';
 import type {
-  CapabilityReport, CommandObservation, CommandResult, ConfigFile, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeBackendUsage, ExtensionRuntimeReport, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities,
+  CapabilityReport, CommandObservation, CommandResult, ConfigFile, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeBackendUsage, NativeModelApiProtocol, ExtensionRuntimeReport, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities,
   NativeInteraction, NativeInteractionResponse, NativeInteractionResult,
   NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeWorkbenchEvent, NativeTurnTarget,
   NativeSlashItem, Project, Run, RunMetrics, Session, TerminalAppearance, TerminalInfo, ShareSelection, ShareTurn, ShareModelInfo,
@@ -12,24 +12,44 @@ import type { Journal } from '../journal/journal.js';
 import type { LaneWriter, TranscriptSource, TurnEndStatus } from '../journal/ingest.js';
 import type { TerminalBehaviour, TerminalInteractionControl, TerminalLaunchEnv, TerminalObserver, TerminalService } from '../terminal/service.js';
 import type { CliVersionRange } from './shared/cli-version.js';
-import type { AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
 
 export type NativeTerminalControls = Pick<TerminalService,
   'get' | 'screen' | 'paste' | 'sendKeys' | 'stop' | 'observe' | 'subscribe' | 'withInteraction' | 'panePid'
   | 'createWarmup' | 'claimWarmup' | 'extendWarmup' | 'listWarmups' | 'stopWarmup'>
-  & Partial<Pick<TerminalService, 'inspectPane' | 'paneLaunchMarker' | 'adoptPaneLaunch' | 'tail'>>;
+  & Partial<Pick<TerminalService, 'surfaceFrame' | 'watchSurface' | 'supportsSurfaceWatch' | 'inspectPane' | 'paneLaunchMarker' | 'adoptPaneLaunch' | 'tail'>>;
 
 /** Server-only profile settings. Keep secrets and provider command details out of HTTP responses. */
 export interface NativeBackendProfileConfig extends NativeBackendProfile {
   config: Record<string, unknown>;
 }
 
+/** Confirmed provider evidence for the exact target of a stop. */
+export type NativeInterruptOutcome = AgentInterruptOutcome & (
+  | { kind: 'interrupted' | 'already_ended'; journaled?: boolean }
+  | { kind: 'input_retracted'; commandId?: string }
+);
+
 /** Internal options for stopping through the dispatcher. */
 export interface NativeInterruptOptions {
   clearPrompt?: boolean;
+  hasTargets?: boolean;
   expectedStop?: NativeStopRequest;
+  /** Save confirmed evidence before attempting the Journal write. */
+  onConfirmed?: (outcome: NativeInterruptOutcome) => void;
+  /** The CLI protocol accepted cancellation of this exact turn; this is not an end. */
+  onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void;
   /** Check additional evidence from the driver's live status before it writes. */
   checkTarget?: (status: NativeStatus, allowEnded: boolean) => void;
+  /** Invalidates a soft attempt before another key or protocol stop can be written. */
+  signal?: AbortSignal;
+}
+
+/** Live evidence for the actor to describe a pending configuration. The driver validates the apply token. */
+export interface NativeConfigWait {
+  cause: string;
+  apply?: { token: string; backgroundTasks: number; taskNames: string };
+  restart?: { token: string };
+  needsTerminal: boolean;
 }
 
 /** A backend's project config files: an `id` is the driver's own token for a file, and one it does not know fails `CONFIG_NOT_FOUND` (404). */
@@ -78,6 +98,8 @@ export interface NativeDispatchBinding {
   renderedText?: string;
   /** Opaque native entry boundary, persisted with the no-replay fence before provider input. */
   nativeInputBoundary?: string;
+  /** See NativeRunDetails.inputReleaseProofRequired. */
+  inputReleaseProofRequired?: true;
   /** See `NativeRunDetails.slashCommand`; omit to let the text decide. */
   slashCommand?: boolean;
   resolvedConfig?: NativeRunConfig;
@@ -144,7 +166,7 @@ export interface NativeBackendHost {
   listTerminals?(): TerminalInfo[];
   /** The agent was active in the session at `at`: `lastActivityAt` moves forward only. Returns the session when it moved. */
   recordActivity?(sessionId: string, at: string): Session | undefined;
-  /** Desired settings for a long-lived history reader after the profile is edited. */
+  /** The profile resolved for this session, including settings for long-lived readers. */
   getProfile?(session: Session): NativeBackendProfileConfig;
   /** A configured profile of `backendId` as the driver would receive it (`config` merged, secrets included); absent when there is none. */
   findProfile?(backendId: NativeBackendId, profileId: string): NativeBackendProfileConfig | undefined;
@@ -181,8 +203,11 @@ export interface NativeBackendHost {
   stats: StatsSink;
   /** The session journal, for the blobs a driver keeps beside it (an activity's full text); absent in a bare test host. */
   journal?: Journal;
+  /** Prime the shared dialog before publishing a request whose native menu can be more complete. */
+  refreshScreenDialog?(sessionId: string): Promise<NativeInteraction | undefined>;
   getInteractionReceipt(sessionId: string, requestId: string): NativeInteractionReceipt | undefined;
   saveInteractionReceipt(sessionId: string, requestId: string, receipt: NativeInteractionReceipt): NativeInteractionReceipt;
+  readAttachmentMetadata?(id: string): Promise<import('../../../../packages/contracts/src/index.js').Attachment>;
   readAttachment(id: string): Promise<{ attachment: import('../../../../packages/contracts/src/index.js').Attachment; data: Buffer }>;
   /** Used immediately before a send can cause an external side effect; persists the no-replay fence. */
   commitDispatchFence(runId: string, binding?: NativeDispatchBinding): Run;
@@ -203,6 +228,8 @@ export interface NativeBackendHost {
   riffetMcp?: NativeRiffetMcpHost;
   /** What a standing conversation launches with and is told between turns (docs/ASSISTANT.md §4); absent in a bare test host. */
   standing?: NativeStandingHost;
+  /** Active workbench conversation rules block for post-compaction reinforcement; absent in a bare test host. */
+  conversationRulesText?(sessionId: string): string | undefined;
 }
 
 /**
@@ -220,8 +247,8 @@ export interface StandingLaunch {
   pluginDirs: string[];
   /** Files of the directory the owner writes and the CLI's file tools must not: its rules, and what it launches with. */
   protectedFiles: string[];
-  /** The context size at which the CLI summarizes on its own, applied when the model's window is larger. */
-  compactAtTokens: number;
+  /** Optional override for the context size at which the CLI summarizes on its own; absent follows the model and CLI window. */
+  compactAtTokens?: number;
   /** Permission rules allowed without asking, for a conversation nobody answers (the 助理's background runs). */
   allow?: string[];
   /**
@@ -233,6 +260,8 @@ export interface StandingLaunch {
   skillsDir: string;
   /** Paths the CLI's file tools must not read or write: a member's private files when it answers in a shared chat. */
   hiddenPaths?: string[];
+  /** In shared chats, keep other Riffet state private when granting access to this chat's memory. */
+  publicStateRoot?: string;
 }
 
 export interface NativeStandingHost {
@@ -247,7 +276,9 @@ export interface NativeStandingHost {
   newTopic?(sessionId: string, text: string): boolean;
 }
 
-/** A stdio MCP server for one conversation's CLI: the Riffet shim and its credential file. */
+/** Reserved for the Riffet shim. Omit it from lists of user MCP servers. */
+export const RIFFET_MCP_NAME = 'riffet';
+
 /**
  * How a CLI starts its Riffet MCP shim: `command` with `args` (`<shim> --credential <credentialFile>`). A CLI that cannot
  * be given its own arguments per process (Cursor's shared plugin directory) runs the shim without `--credential` and
@@ -281,9 +312,13 @@ export interface NativeRiffetMcpHost {
  */
 export interface NativeTranscriptHost {
   /** Committed activities in the serving main lane. Reading them does not start or wait for an import. */
-  activities(sessionId: string): Pick<LaneWriter['activities'], 'get' | 'live'> | undefined;
+  activities(sessionId: string): (Pick<LaneWriter['activities'], 'get' | 'live'> & Partial<Pick<LaneWriter['activities'], 'list'>>) | undefined;
   /** Reads what is on disk into the log (G6), optionally waiting for journal readers to observe it. */
   drain(sessionId: string, options?: { deliver?: boolean }): Promise<void>;
+  /** Follow the journal while a native runtime needs it, independent of client streams. */
+  follow?(sessionId: string): () => void;
+  /** Bring the serving main lane to EOF, optionally delivering its receipts before rebinding. */
+  pullMainTail?(sessionId: string, options?: { deliver?: boolean }): Promise<void>;
   /** A turn the transcript will not end: drains first, then ends it on the log that serves, unless what was read ended it. */
   endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string, error?: string): Promise<void>;
   /** Runs `task` with the conversation's source and main lane writer; undefined when it has no source or the task failed. */
@@ -291,6 +326,8 @@ export interface NativeTranscriptHost {
   /** The provider's data may have changed: the conversation is read again soon, if anything follows it. */
   wake(sessionId: string): void;
 }
+
+export type NativeSteerSubmission = void | { deferred: true; submitted?: never } | { submitted: true; deferred?: never };
 
 export interface NativeBackendSendRequest {
   session: Session;
@@ -318,6 +355,8 @@ export interface NativeBackendConfigurePatch {
 }
 
 export interface NativeBackendConfigureResult extends NativeBackendConfigurePatch {
+  /** Commit the pending status and the new selection in the same revision. */
+  configPending?: boolean;
   nativeSessionId?: string;
   terminalId?: string;
 }
@@ -326,6 +365,8 @@ export interface NativeBackendOpenOptions {
   /** Explicitly replace this exact launch binding; retries must not stop a newer backend. */
   restartFingerprint?: string;
   restartAddress?: string;
+  /** Explicitly attach a companion interactive TUI (e.g. user opened the terminal view). */
+  attachTerminal?: boolean;
   initialPrompt?: string;
   /**
    * Called right before a process carrying `initialPrompt` is spawned, and awaited; the caller
@@ -352,6 +393,8 @@ export interface NativeBackendTraits {
    * idle then as well. Every backend's queued messages wait while it runs.
    */
   acceptsInputWhileBusy?: boolean;
+  /** Its status reads main-lane turn state, so a journal turn mark prompts a fresh status. */
+  statusFromJournalTurns?: boolean;
   /** A slash command is answered in the CLI's own pane: its successful submission completes the run. */
   settlesSlashOnSubmit?: boolean;
   /** A standing conversation's new topic (`NativeStandingHost.newTopic`) is carried out: the model's context starts over. */
@@ -407,6 +450,55 @@ export interface NativeBackendTraits {
    * (no check of the backend's id). Reported to clients as `consumesProtocols`. Absent means no model source.
    */
   consumesProtocols?: readonly GatewayProtocol[];
+  /**
+   * The CLI reads its own model catalog and account usage even when a profile selects a model source
+   * (the source only supplies routing/gateway parameters for launching the CLI).
+   */
+  modelSourceCatalogFromCli?: boolean;
+  /**
+   * Profiles sharing a continuation key and passing `canContinueProfile` can move a conversation
+   * across model families in place instead of requiring the same `modelFamily`.
+   */
+  crossFamilyProfileContinuation?: boolean;
+  /**
+   * The profile settings this backend's launches consume. A saved profile may carry only those: storing any other
+   * would look saved while changing nothing. Absent means none of them.
+   */
+  profileSettings?: NativeBackendProfileSettingsTraits;
+  /**
+   * The profile's settings change in place (the driver re-reads them), so a conversation's binding holds the
+   * catalog's current profile rather than the copy taken when it was made.
+   */
+  liveProfileConfig?: boolean;
+  /** A conversation's profile is read from the catalog on every resolution; the binding made at its first launch is not reused. */
+  rereadsProfile?: boolean;
+  /**
+   * `openOrResume` honours `restartFingerprint` and `restartAddress`: it replaces exactly the launch they name with one
+   * that carries the settings waiting for a new launch. Any other backend refuses a start that carries them.
+   */
+  appliesLaunchBinding?: boolean;
+  /** The provider stores a conversation only once it has had a message, so one with no activity has nothing to resume. */
+  resumeNeedsActivity?: boolean;
+  /**
+   * A permission dialog can scroll partly out of the visible screen, so it is rebuilt from the pane's scrollback and
+   * answered through its option batch (`agent-host/interaction-choice.ts`).
+   */
+  approvalDialogScrolls?: boolean;
+}
+
+/** What `NativeBackendTraits.profileSettings` lists; a field left out is not consumed. */
+export interface NativeBackendProfileSettingsTraits {
+  /** `modelInputModalities`: which input types a model takes. */
+  modelInputModalities?: boolean;
+  /** `modelContextWindows`: the context window of a model. */
+  modelContextWindows?: boolean;
+  /**
+   * The model API protocols a profile can select, the first one being the default. A single entry fixes the protocol:
+   * a profile may not name another. Absent: a profile does not select one.
+   */
+  apiProtocols?: readonly NativeModelApiProtocol[];
+  /** The backend keeps its own configuration directory, so a profile may not name one. */
+  managedConfigDir?: boolean;
 }
 
 export interface ExternalSessionScan {
@@ -475,7 +567,9 @@ export interface NativeDriverExtensions {
    * The MCP servers and skills a launch in `project` would load, as the CLI reports them (Riffet's own server left out).
    * May start a short-lived probe process; it must send no model request and run no user hook. Behind `/api/backends/:id/loaded-extensions`.
    */
-  loaded?(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<Omit<LoadedExtensions, 'checkedAt'>>;
+  loaded?(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>>;
+  /** Inspect only the matching online session. No launch, project scan or reload. */
+  sessionMcp?(session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<LoadedExtensions['runtimeMcp']>;
   /** Inspect existing connections only. Must not launch a provider, thread, MCP or hook. */
   runtime?(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig): Promise<ExtensionRuntimeReport>;
   /** Read native skill configuration through a short-lived management connection, without opening a conversation. */
@@ -514,7 +608,7 @@ export interface NativeDriverExternal {
    * secret: credentials Riffet supplies (a gateway key, its headers) are left out and `credentialsOmitted` says so.
    * Pure; it starts nothing.
    */
-  resumeCommand?(session: Session, profile: NativeBackendProfileConfig): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean };
+  resumeCommand?(session: Session, profile: NativeBackendProfileConfig, project: Project): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean };
   /**
    * While a terminal holds the conversation, wakes its transcript reader when the CLI there writes,
    * so the timeline follows it. Returns how to stop. Not needed by a backend whose runtime stays live.
@@ -540,6 +634,17 @@ export interface NativeDriverStored {
   usage?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined>;
   /** Bounded cold history for explicit references. `maxBytes` bounds projected fields; raw bytes are streamed within `signal`. */
   context?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options: { maxBytes: number; signal: AbortSignal }): Promise<NativeWorkbenchEvent[]>;
+  /**
+   * Marks the stored copy of this conversation as recently used, so the provider's own retention sweep does not remove it.
+   * Touches files only; it must not launch anything.
+   */
+  touch?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): Promise<void>;
+  /**
+   * Directories outside a project where the provider keeps images a preview may read: `attachments` holds the images
+   * it stored for a conversation, `generated` those its tools made (`workspace/scope.ts` holds each layout).
+   * `profiles` are the backend's saved profile settings.
+   */
+  imageHomes?(profiles: readonly { configDir?: string }[]): { attachments?: string[]; generated?: string[] };
   /** Bytes returned by one tool call in this session's stored transcript. The driver owns and validates the reference. */
   image?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, snapshot: string, maxBytes: number): Promise<Buffer | undefined>;
   /** A complete read of the stored transcript; must never launch a process or change live emission state. */
@@ -576,6 +681,9 @@ export interface NativeAppServerRuntime {
   starting: boolean;
   subscribed: boolean;
 }
+
+/** A native session copied for a fork (`NativeBackendDriver.forkSession`); `cleanup` removes the copy if the fork fails. */
+export interface NativeFork { nativeSessionId: string; inheritedBytes: number; cleanup?: () => Promise<void> }
 
 export interface NativeBackendDriver {
   readonly id: NativeBackendId;
@@ -655,17 +763,20 @@ export interface NativeBackendDriver {
   /** `settled`: the driver carried the message out itself and no native turn follows; its run completes now. */
   send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }>;
   /** Append to exactly this active turn; never starts a turn or falls back to a queued send. */
-  steer?(host: NativeBackendHost, request: NativeBackendSendRequest & { target: NativeTurnTarget }): Promise<void | { deferred: true }>;
+  steer?(host: NativeBackendHost, request: NativeBackendSendRequest & { target: NativeTurnTarget }): Promise<NativeSteerSubmission>;
   /**
    * Synchronous notice before the session lock: release a send's receipt wait so Stop can acquire
    * the lock. Must not write to the terminal, claim a stop, or start a runtime.
    */
   requestInterrupt?(host: NativeBackendHost, session: Session): void;
+  /** End an owned process that ordinary session disposal leaves alive. */
+  terminateRuntime?(host: NativeBackendHost, session: Session): Promise<void>;
   /** Read-only proof that this exact input cannot still run from a native queue or composer. */
   canReleaseInput?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean>;
+  withdrawUnconfirmedInput?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run, beforeWrite: () => void): Promise<boolean>;
   /** Stronger proof for automatic release: a different, later native turn completed and the input cannot still run. */
   canReleaseAfterLaterTurn?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean>;
-  interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest; beforeWrite?: (allowEnded?: boolean) => void }): Promise<void>;
+  interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Omit<NativeInterruptOptions, 'checkTarget'> & { beforeWrite?: (allowEnded?: boolean) => void }): Promise<NativeInterruptOutcome | void>;
   /** Runs an action from the session's `runtimeControl`. */
   runtimeAction?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, request: NativeRuntimeActionRequest): Promise<void>;
   respond(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, response: NativeInteractionResponse): Promise<NativeInteractionResult>;
@@ -698,6 +809,8 @@ export interface NativeBackendDriver {
   /**
    * Creates an independent native session copied from `source` (optionally truncated through a
    * specific turn/message) so same-backend forks preserve tool history and prompt cache natively.
+   * `inheritedBytes` is how much of the new transcript is that copy; the fork records it as
+   * `Session.inheritedHistory`, and every reader of the conversation starts after it.
    * Returns `undefined` when the source cannot be natively forked so the caller falls back to a brief.
    */
   forkSession?(
@@ -706,7 +819,7 @@ export interface NativeBackendDriver {
     targetProject: Project,
     profile: NativeBackendProfileConfig,
     options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string },
-  ): Promise<{ nativeSessionId: string; cleanup?: () => Promise<void> } | undefined>;
+  ): Promise<NativeFork | undefined>;
 
   listModels(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<ModelInfo[]>;
   /** Drops a model catalog the driver keeps itself (see `cachesModels`), so the next listing reads the provider again. */
@@ -745,11 +858,20 @@ export interface NativeBackendDriver {
    * A driver that leaves this out accepts every dialog the screen shows.
    */
   endorsesScreenDialog?(host: NativeBackendHost, session: Session, dialog: NativeInteraction): boolean;
+  /**
+   * A complete terminal menu for this exact request can take over the decision. Selection is read-only.
+   * The returned function releases the request without answering it, only after a validated selection
+   * under the terminal lock. A request which has since changed must refuse the handoff.
+   */
+  screenDialogHandoff?(session: Session, request: NativeInteraction, dialog: NativeInteraction): (() => boolean) | undefined;
   /** Inspect a readable frame after a shared dialog was answered and disappeared. Undefined waits for the redraw. */
   afterScreenAnswer?(session: Session, screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined;
   /** Evidence of the owning Riffet run, independent of whether the protocol accepts steering. */
   ownedForegroundTurn?(session: Session): (NativeTurnTarget & { ownerRunId: string }) | undefined;
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus;
+  /** Provider-owned admission evidence. null means its pending relaunch can proceed; undefined uses status defaults. */
+  dispatchHold?(session: Session, host?: NativeBackendHost): AgentDispatchHold;
+  configWait?(session: Session, host?: NativeBackendHost): NativeConfigWait | undefined;
   /** Runtime ownership from the adapter's registry, including read-only history connections. */
   appServerRuntime?(sessionId: string): NativeAppServerRuntime | undefined;
   /** Starts an adapter-owned control pump (see `NativeControlMessage`); the core owns its lifetime. */

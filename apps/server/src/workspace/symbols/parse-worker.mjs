@@ -11,6 +11,14 @@ import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+const previousWarningListeners = process.listeners('warning');
+process.removeAllListeners('warning');
+process.on('warning', (warning) => {
+  if (warning?.name === 'ExperimentalWarning' && /SQLite/i.test(warning?.message ?? '')) return;
+  if (previousWarningListeners.length) for (const listener of previousWarningListeners) listener.call(process, warning);
+  else console.error(warning);
+});
+
 // Run by `pool.ts` as a child process: tasks arrive over IPC, what they share in the environment.
 const { treeSitter, grammars, fileBytes, wordMinLength, wordStop, chunkBits } = JSON.parse(process.env.RIFFET_PARSE_WORKER_DATA ?? '{}');
 const SOURCE = /\.(?:kt|kts|java)$/;
@@ -116,17 +124,15 @@ function kotlinParameters(node, depth, container, out) {
 
 function kotlinFile(root) {
   let pkg = '';
-  const imports = [];
   const symbols = [];
   for (const node of root.namedChildren) {
-    if (node.type === 'package_header') pkg = child(node, 'qualified_identifier', 'identifier')?.text ?? '';
-    else if (node.type === 'import') {
-      const name = child(node, 'qualified_identifier', 'identifier')?.text;
-      if (name) imports.push(keywords(node).includes('*') ? `${name}.*` : name);
+    if (node.type === 'package_header') {
+      pkg = child(node, 'qualified_identifier', 'identifier')?.text ?? '';
+      break;
     }
   }
   kotlinBody(root, 0, undefined, symbols);
-  return { package: pkg, imports, symbols };
+  return { package: pkg, symbols };
 }
 
 // ── Java ─────────────────────────────────────────────────────────────────────
@@ -178,17 +184,15 @@ function javaBody(node, depth, container, out) {
 
 function javaFile(root) {
   let pkg = '';
-  const imports = [];
   const symbols = [];
   for (const node of root.namedChildren) {
-    if (node.type === 'package_declaration') pkg = child(node, 'scoped_identifier', 'identifier')?.text ?? '';
-    else if (node.type === 'import_declaration') {
-      const name = child(node, 'scoped_identifier', 'identifier')?.text;
-      if (name) imports.push(node.namedChildren.some(item => item.type === 'asterisk') ? `${name}.*` : name);
+    if (node.type === 'package_declaration') {
+      pkg = child(node, 'scoped_identifier', 'identifier')?.text ?? '';
+      break;
     }
   }
   javaBody(root, 0, undefined, symbols);
-  return { package: pkg, imports, symbols };
+  return { package: pkg, symbols };
 }
 
 /** `span` is the whole declaration, for a type or a function: an outline marks the one a line falls in by where it ends. */
@@ -360,11 +364,9 @@ function database(file) {
     putResource: db.prepare('INSERT INTO resources(type,name,file,line) VALUES(?,?,?,?)'),
     putPosting: db.prepare('INSERT OR IGNORE INTO postings(chunk,word,bits) VALUES(?,?,?)'),
     dropSymbols: db.prepare('DELETE FROM symbols WHERE file=?'),
-    dropImports: db.prepare('DELETE FROM imports WHERE file=?'),
     dropWords: db.prepare('DELETE FROM type_words WHERE file=?'),
     putWord: db.prepare('INSERT INTO type_words(word,symbol,file) VALUES(?,?,?)'),
     putSymbol: db.prepare('INSERT INTO symbols(file,name,lower_name,initials,kind,container,line,column) VALUES(?,?,?,?,?,?,?,?)'),
-    putImport: db.prepare('INSERT INTO imports(file,fqn) VALUES(?,?)'),
     addTotal: db.prepare("UPDATE meta SET value=CAST(value AS INTEGER)+? WHERE key='symbols'"),
     total: db.prepare("SELECT CAST(value AS INTEGER) AS n FROM meta WHERE key='symbols'"),
   };
@@ -418,14 +420,12 @@ async function indexFiles(task) {
         if (offsets) offsets.push(offset); else postings.set(key, [offset]);
       }
       delta -= Number(index.dropSymbols.run(id).changes);
-      index.dropImports.run(id);
       index.dropWords.run(id);
       for (const symbol of result.symbols ?? []) {
         const row = index.putSymbol.run(id, symbol.name, symbol.name.toLowerCase(), initialsOf(symbol.name), symbol.kind, symbol.container ?? null, symbol.line, symbol.column).lastInsertRowid;
         if (TYPE_KINDS.has(symbol.kind)) for (const word of laterWords(symbol.name)) index.putWord.run(word, row, id);
         delta++;
       }
-      for (const fqn of new Set(result.imports ?? [])) index.putImport.run(id, fqn);
     }
     // Sorted by chunk: the rows of a batch land next to each other in the table.
     for (const key of [...postings.keys()].sort((a, b) => a - b)) {
@@ -455,7 +455,7 @@ function sweep(task) {
   const dropFile = index.db.prepare('DELETE FROM files WHERE id=?');
   writing(index, () => {
     let delta = 0;
-    for (const id of gone) { delta -= Number(index.dropSymbols.run(id).changes); index.dropImports.run(id); index.dropWords.run(id); index.dropResources.run(id); dropFile.run(id); }
+    for (const id of gone) { delta -= Number(index.dropSymbols.run(id).changes); index.dropWords.run(id); index.dropResources.run(id); dropFile.run(id); }
     if (delta) index.addTotal.run(delta);
   });
   return { removed: gone.length };
@@ -470,7 +470,7 @@ process.on('message', async (task) => {
     // `parse`: one file's declarations returned, not written, for an outline.
     const results = [];
     for (const file of task.files) {
-      try { results.push(await parseFile(task.root, file)); } catch { results.push({ path: file, failed: true, symbols: [], imports: [] }); }
+      try { results.push(await parseFile(task.root, file)); } catch { results.push({ path: file, failed: true, symbols: [] }); }
     }
     reply({ id: task.id, results });
   } catch (error) {

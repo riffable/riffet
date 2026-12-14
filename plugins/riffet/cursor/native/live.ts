@@ -12,6 +12,8 @@ export type { CursorUsageCapture } from './usage-observation.js';
 export interface CursorLiveStep {
   /** The request id the store files the turn's prompt under: the turn's first request. */
   turn: string;
+  /** Build of the process that actually wrote this live stream. */
+  build?: string;
   /**
    * This stream's own request id. It differs from `turn` when the CLI sent the turn's request again; a prompt the
    * store had not recorded by then is filed under it. Absent from taps that predate it (docs/TURN-LIFECYCLE.md T7).
@@ -90,7 +92,7 @@ function parse(value: unknown): (CursorLiveStep & { pid: number }) | undefined {
   const instant = (at: unknown) => typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : undefined;
   const ended = instant(value.ended), broken = instant(value.broken);
   return {
-    pid: value.pid as number, turn: value.turn, at: value.at, step: value.step, sealed: value.sealed, parts,
+    pid: value.pid as number, ...(typeof value.build === 'string' ? { build: value.build } : {}), turn: value.turn, at: value.at, step: value.step, sealed: value.sealed, parts,
     ...(typeof value.prompt === 'string' && value.prompt ? { prompt: value.prompt } : {}),
     ...(typeof value.run === 'string' && value.run ? { run: value.run } : {}),
     ...(typeof value.request === 'string' && value.request ? { request: value.request } : {}),
@@ -156,6 +158,15 @@ export class CursorLive {
 
   /** The step chat `chatId` is streaming, while the CLI writing it still runs. */
   read(chatId: string): CursorLiveStep | undefined {
+    const step = this.readWriter(chatId);
+    if (!step) return undefined;
+    const { pid: _pid, ...live } = step;
+    return live;
+  }
+
+  writerPid(chatId: string): number | undefined { return this.readWriter(chatId)?.pid; }
+
+  private readWriter(chatId: string): ReturnType<typeof parse> {
     if (!CHAT_ID.test(chatId)) return undefined;
     const file = join(this.dir, `${chatId}.json`);
     let step: ReturnType<typeof parse>;
@@ -167,8 +178,7 @@ export class CursorLive {
       try { unlinkSync(file); } catch { /* already gone */ }
       return undefined;
     }
-    const { pid: _pid, ...live } = step;
-    return live;
+    return step;
   }
 
   /** Calls `listener` with the chat whose live step changed; one directory watch serves every listener. */

@@ -30,7 +30,7 @@ function harness(backendId: 'claude' | 'cursor') {
   const journal = new Journal(new DatabaseSync(':memory:'));
   const feed = new JournalFeed(journal);
   const service = new NativeBackendService({
-    store: { getSession: () => current, updateSession: () => current, appendEvent: () => undefined, listTerminals: () => [], getProject: () => ({ id: 'project-a', cwd: '/repo', name: 'project' }) } as unknown as Store,
+    store: { getSession: () => current, updateSession: () => current, appendEvent: () => undefined, listTerminals: () => [], getProject: () => ({ id: 'project-a', cwd: '/repo', name: 'project' }), onRunChanged: () => () => undefined, isDeliveringNativeRun: () => false, } as unknown as Store,
     workspace: {} as never,
     terminal: { get: async () => { throw new Error('none'); }, screen: async () => undefined } as never,
     runtime: { withSession: async <T>(_id: string, operation: () => Promise<T> | T) => await operation() } as never,

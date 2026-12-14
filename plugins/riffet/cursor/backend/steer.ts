@@ -142,6 +142,7 @@ export class CursorSteerBridge {
       || session.nativeSessionId !== active.nativeSessionId
       || ['failed', 'interrupted', 'cancelling'].includes(session.state)) return undefined;
     const owner = this.owner(session.id, active);
+    if (owner && ['failed', 'completed', 'cancelled', 'interrupted'].includes(owner.state)) return undefined;
     return { nativeSessionId: active.nativeSessionId, turnId: active.turnId, ...(owner ? { ownerRunId: owner.id } : {}) };
   }
 

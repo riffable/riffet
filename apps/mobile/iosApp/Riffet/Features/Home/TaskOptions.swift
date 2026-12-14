@@ -7,7 +7,7 @@ enum NativeConfigurationSummary {
     /// shared defaults (`NewSessionDraft`, the same rules as Android).
     @MainActor static func choice(catalog: NativeBackendCatalogEntry, draft: MessageDraft, settings: AppSettings?) -> NewSessionChoice {
         NewSessionDraft(profileId: draft.profileID, model: draft.model, mode: draft.mode, approval: draft.approval)
-            .resolve(catalog: catalog, saved: settings?.nativeBackendDefaults?[catalog.backendId], cursorModel: settings?.defaultModel, listed: nil)
+            .resolve(catalog: catalog, saved: settings?.defaultsFor(agent: catalog.agent), cursorModel: settings?.defaultModel, listed: nil)
     }
     static func model(catalog: NativeBackendCatalogEntry?, selection: String?) -> String {
         let value = selection ?? catalog?.defaultModel
@@ -26,7 +26,7 @@ enum NativeConfigurationSummary {
         return catalog.profiles.first { $0.isDefault?.boolValue == true }?.name
     }
     @MainActor static func chooseModel(catalog: NativeBackendCatalogEntry, projectID: String, profileID: String?, value: String, draft: MessageDraft) -> Bool {
-        guard draft.projectID == projectID, draft.backendName == nil || draft.backendName == catalog.backendId.name,
+        guard draft.projectID == projectID, draft.backendName == nil || AgentID.normalized(draft.backendName) == catalog.agent,
               catalog.available, catalog.capabilities.supportsModelSelection, profileID == nil || catalog.profiles.contains(where: { $0.id == profileID }), catalog.models.contains(where: { $0.value == resolveModelSelection(catalog: catalog.models, selection: value).model }) else { return false }
         draft.profileID = profileID
         draft.model = value
@@ -35,27 +35,62 @@ enum NativeConfigurationSummary {
     /// A new task's model pick: into the draft, and remembered as the agent's default so the next
     /// conversation starts on it (the server records it per provider). A pick the draft no longer
     /// matches is refused with the draft's error.
-    @MainActor static func pickNewTaskModel(workbench: Workbench, draft: MessageDraft, backend: NativeBackendId, catalog: NativeBackendCatalogEntry,
+    @MainActor static func pickNewTaskModel(workbench: Workbench, draft: MessageDraft, agent: String, catalog: NativeBackendCatalogEntry,
                                             projectID: String, profileID: String?, value: String, remember: Bool) {
         guard chooseModel(catalog: catalog, projectID: projectID, profileID: profileID, value: value, draft: draft) else {
             draft.error = String(localized: "项目或 Agent 配置已改变，请重新选择模型。", bundle: .riffet)
             return
         }
         guard remember, let api = workbench.api else { return }
-        var defaults = workbench.settings?.nativeBackendDefaults ?? [:]
-        let old = defaults[backend]
+        let old = workbench.settings?.defaultsFor(agent: agent)
         if old?.model == value && old?.profileId == profileID { return }
-        defaults[backend] = NativeBackendDefaults(profileId: profileID, model: value, mode: old?.mode, approval: old?.approval, profileModels: nil)
-        Task { if let saved = try? await api.updateSettings(body: managementSettingsPatch(defaults: defaults)) { workbench.store.applySavedSettings(settings: saved) } }
+        let next = NativeBackendDefaults(profileId: profileID, model: value, mode: old?.mode, approval: old?.approval, profileModels: nil)
+        Task { if let saved = try? await api.updateSettings(body: AgentSettingsKt.agentDefaultsUpdate(agent: agent, defaults: next)) { workbench.store.applySavedSettings(settings: saved) } }
     }
-    static func approval(status: NativeStatus?, backend: NativeBackendId, sessionApproval: String?) -> String? {
+    @MainActor private static var approvalWriteVersion = 0
+    @MainActor private static var approvalWritesPending = 0
+    /// A new task's permission pick: updates the draft immediately and writes through to the
+    /// agent's saved defaults so future new sessions and Settings stay in sync.
+    @MainActor static func pickNewTaskApproval(workbench: Workbench, draft: MessageDraft, agent: String, catalog: NativeBackendCatalogEntry,
+                                               approval: String, remember: Bool) {
+        guard catalog.capabilities.supportsPermissionSelection,
+              catalog.capabilities.permissions.contains(where: { $0.id == approval }) else { return }
+        draft.approval = approval
+        guard remember, let api = workbench.api else { return }
+        let old = workbench.settings?.defaultsFor(agent: agent)
+        if old?.approval == approval, approvalWritesPending == 0 {
+            if draft.approval == approval { draft.approval = nil }
+            return
+        }
+        approvalWriteVersion += 1
+        let version = approvalWriteVersion
+        approvalWritesPending += 1
+        let next = NativeBackendDefaults(profileId: old?.profileId, model: old?.model, mode: old?.mode, approval: approval, profileModels: nil)
+        Task {
+            defer { approvalWritesPending -= 1 }
+            if let saved = try? await api.updateSettings(body: AgentSettingsKt.agentDefaultsUpdate(agent: agent, defaults: next)) {
+                guard version == approvalWriteVersion else { return }
+                workbench.store.applySavedSettings(settings: saved)
+                if draft.approval == approval { draft.approval = nil }
+            }
+        }
+    }
+    static func approval(status: NativeStatus?, agent: String, sessionApproval: String?) -> String? {
         if let sessionApproval, !sessionApproval.isEmpty { return sessionApproval }
         if let value = status?.approval, !value.isEmpty { return value }
-        if backend == .cursor, let permission = status?.permission?.lowercased() {
+        if agent == "cursor", let permission = status?.permission?.lowercased() {
             if permission.range(of: "auto.?review", options: .regularExpression) != nil { return "auto-review" }
             if ["run everything", "unrestricted", "yolo"].contains(where: permission.contains) { return "unrestricted" }
         }
         return nil
+    }
+    static func permissionTitle(_ id: String, agent: String, label: String?) -> String {
+        if agent == "claude" && id == "auto" { return String(localized: "自动模式", bundle: .riffet) }
+        return label ?? id
+    }
+    static func modeTitle(_ id: String, label: String?) -> String {
+        if id == "agent" { return String(localized: "执行", bundle: .riffet) }
+        return label ?? id
     }
     static func configuration(catalog: NativeBackendCatalogEntry?, profileID: String?, selection: String?) -> String {
         [profile(catalog: catalog, profileID: profileID), model(catalog: catalog, selection: selection)].compactMap { $0 }.joined(separator: " · ")
@@ -75,7 +110,7 @@ struct NewTaskOptions: View {
     let workbench: Workbench
     @Bindable var draft: MessageDraft
     let catalog: NativeBackendCatalogEntry?
-    let backend: NativeBackendId
+    let agent: String
     var loading = false
     var error: String?
     var retry: (() -> Void)?
@@ -87,6 +122,7 @@ struct NewTaskOptions: View {
     var toolAgents = false
     var allowToolServers = false
     var allowTools = true
+    var rememberApproval = false
     var toolGroups: [String] = []
     var onPickTools: ([String]) -> Void = { _ in }
     @Environment(\.palette) private var palette
@@ -120,10 +156,12 @@ struct NewTaskOptions: View {
                 }
                 if catalog.capabilities.supportsPermissionSelection {
                     Section {
-                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: choice.approval, showPermissionIcons: true) { draft.approval = $0 }
+                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: choice.approval, permissionAgent: catalog.agent) {
+                            NativeConfigurationSummary.pickNewTaskApproval(workbench: workbench, draft: draft, agent: agent, catalog: catalog, approval: $0, remember: rememberApproval)
+                        }
                     } header: { Text("权限模式") }
                 }
-                let riffetSupported = allowTools && catalog.capabilities.supportsRiffetTools && backend != .chat
+                let riffetSupported = allowTools && catalog.capabilities.supportsRiffetTools && agent != AgentID.chat
                 let toolsAvailable = riffetSupported && ToolsPick.offered(
                     devices: toolDevices,
                     value: toolGroups,
@@ -160,7 +198,7 @@ struct NewTaskOptions: View {
 /// Model rows carry their provider identity, so equal model IDs from different providers do not collide.
 struct NewTaskModelPicker: View {
     let workbench: Workbench
-    let backend: NativeBackendId
+    let agent: String
     let projectID: String
     let profiles: [NativeBackendProfile]
     let selectedProfileID: String?
@@ -172,7 +210,7 @@ struct NewTaskModelPicker: View {
     @Environment(\.palette) private var palette
     private var effectiveProfile: String { selectedProfileID ?? profiles.first { $0.isDefault?.boolValue == true }?.id ?? "" }
     private var keys: [String] { profiles.isEmpty ? [""] : profiles.map(\.id) }
-    private var usageScope: ModelUsageScope { ModelUsageScope(server: ObjectIdentifier(workbench), backend: backend.name, project: projectID, profiles: keys, retry: reader.retries) }
+    private var usageScope: ModelUsageScope { ModelUsageScope(server: ObjectIdentifier(workbench), backend: agent, project: projectID, profiles: keys, retry: reader.retries) }
     var body: some View {
         RiffetList {
             if reader.loading { Section { ProgressView() } }
@@ -189,7 +227,7 @@ struct NewTaskModelPicker: View {
                         ForEach(models, id: \.value) { model in
                             Button {
                                 guard catalog.available else { return }
-                                choose(catalog, key.isEmpty ? nil : key, pickedSelection(catalog: catalog.models, model: model.value, currentSelection: selection, remembered: workbench.settings?.nativeBackendDefaults?[backend]?.profileModels?[key])); dismiss()
+                                choose(catalog, key.isEmpty ? nil : key, pickedSelection(catalog: catalog.models, model: model.value, currentSelection: selection, remembered: workbench.settings?.defaultsFor(agent: agent)?.profileModels?[key])); dismiss()
                             } label: {
                                 ConfigurationChoiceRow(title: cleanLabel(value: model.name), detail: nil, selected: key == effectiveProfile && resolveModelSelection(catalog: catalog.models, selection: selection ?? catalog.defaultModel).model == model.value, trailing: modelUsageLabel(reader.usage(key)?.models[model.value]))
                             }.foregroundStyle(palette.fg).disabled(!catalog.available).accessibilityIdentifier("modelChoice.\(key).\(model.value)")
@@ -201,7 +239,7 @@ struct NewTaskModelPicker: View {
         }.accessibilityIdentifier("newTaskModelList")
             .navigationTitle("模型").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索模型")
-            .task(id: usageScope) { await reader.load(workbench: workbench, backend: backend, projectID: projectID, keys: keys, first: effectiveProfile, scope: usageScope) }
+            .task(id: usageScope) { await reader.load(workbench: workbench, agent: agent, projectID: projectID, keys: keys, first: effectiveProfile, scope: usageScope) }
     }
 }
 
@@ -239,11 +277,11 @@ struct SessionOptionsView: View {
         if let receipt, let revision = receipt.configRevision,
            (workbench.selected?.configRevision?.int64Value ?? 0) < revision.int64Value { return receipt.approval }
         return NativeConfigurationSummary.approval(status: workbench.selected?.id == session.id ? workbench.status : nil,
-            backend: current.backendId ?? .cursor, sessionApproval: current.approval)
+            agent: current.agentID, sessionApproval: current.approval)
     }
     private var context: NativeContext? { workbench.selected?.id == session.id ? workbench.context : nil }
     private var usageScope: ModelUsageScope {
-        ModelUsageScope(server: ObjectIdentifier(workbench), backend: (current.backendId ?? .cursor).name,
+        ModelUsageScope(server: ObjectIdentifier(workbench), backend: current.agentID,
                         project: current.projectId, profiles: [current.backendProfileId ?? ""], session: current.id)
     }
     private var usage: NativeBackendUsage? { usageRead?.scope == usageScope ? usageRead?.value : nil }
@@ -251,15 +289,15 @@ struct SessionOptionsView: View {
     private var extensionsOff: [String] { pendingOff ?? ExtensionsOff.shared.clean(value: current.extensionsOff) }
     private var remoteSession: Bool { !workbench.serverOf(current.id).isEmpty }
     private func callsOffered(_ catalog: NativeBackendCatalogEntry) -> Bool {
-        catalog.capabilities.supportsRiffetTools && current.backendId != .chat && current.archivedAt == nil && current.origin?.kind != "call"
+        catalog.capabilities.supportsRiffetTools && current.agentID != AgentID.chat && current.archivedAt == nil && current.origin?.kind != "call"
     }
     private func allowServers(_ catalog: NativeBackendCatalogEntry) -> Bool {
-        catalog.capabilities.supportsRiffetTools && current.backendId != .chat && current.archivedAt == nil && !remoteSession
+        catalog.capabilities.supportsRiffetTools && current.agentID != AgentID.chat && current.archivedAt == nil && !remoteSession
     }
     /// Riffet tools need a backend that takes them and something to pick or switch off; quick chat and archived sessions have none.
     private func phonesShown(_ catalog: NativeBackendCatalogEntry) -> Bool {
         let local = allowServers(catalog)
-        return catalog.capabilities.supportsRiffetTools && current.backendId != .chat && current.archivedAt == nil
+        return catalog.capabilities.supportsRiffetTools && current.agentID != AgentID.chat && current.archivedAt == nil
             && ToolsPick.offered(
                 devices: local ? toolDevices.devices : nil,
                 value: tools,
@@ -271,8 +309,8 @@ struct SessionOptionsView: View {
             )
     }
     private func extensionsPick(_ catalog: NativeBackendCatalogEntry) -> ExtensionsPick? {
-        ExtensionsPick.make(workbench: workbench, allowed: current.backendId != .chat && current.archivedAt == nil, capabilities: catalog.capabilities,
-                            backendId: current.backendId, profileId: current.backendProfileId, projectId: current.projectId,
+        ExtensionsPick.make(workbench: workbench, allowed: current.agentID != AgentID.chat && current.archivedAt == nil, capabilities: catalog.capabilities,
+                            agent: current.agentID, profileId: current.backendProfileId, projectId: current.projectId,
                             off: extensionsOff, onChange: setExtensionsOff)
     }
     private func toolsShown(_ catalog: NativeBackendCatalogEntry) -> Bool { phonesShown(catalog) || extensionsPick(catalog) != nil }
@@ -281,7 +319,7 @@ struct SessionOptionsView: View {
         RiffetForm {
             if focus == .all { Section("会话") {
                 SettingsRowLabel(title: String(localized: "项目", bundle: .riffet), value: workbench.project(current.projectId)?.name ?? current.projectId)
-                SettingsRowLabel(title: String(localized: "Agent", bundle: .riffet), value: catalog?.label ?? (current.backendId ?? .cursor).name.capitalized)
+                SettingsRowLabel(title: String(localized: "Agent", bundle: .riffet), value: catalog?.label ?? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id)))
                 if let profile = NativeConfigurationSummary.profile(catalog: catalog, profileID: current.backendProfileId) { SettingsRowLabel(title: String(localized: "服务商配置", bundle: .riffet), value: profile) }
                 SettingsRowLabel(title: String(localized: "状态", bundle: .riffet), value: current.state.label)
             } }
@@ -312,7 +350,7 @@ struct SessionOptionsView: View {
                 }
                 if catalog.capabilities.supportsPermissionSelection {
                     Section {
-                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: effectiveApproval, showPermissionIcons: true) { value in change { api in try await api.nativeSetApproval(id: session.id, approval: value) } }
+                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: effectiveApproval, permissionAgent: catalog.agent) { value in change { api in try await api.nativeSetApproval(id: session.id, approval: value) } }
                     } header: { Text("权限模式") } footer: { Text("只影响此会话；部分 Agent 会重启 CLI。") }
                     .disabled(pending || current.archivedAt != nil)
                 }
@@ -329,7 +367,7 @@ struct SessionOptionsView: View {
                             agents: callsOffered(catalog),
                             allowServers: local,
                             extensions: extensionsPick(catalog),
-                            footnote: String(localized: "下次启动时生效", bundle: .riffet),
+                            footnote: current.terminalId == nil ? nil : String(localized: "Agent 空闲时重启后生效", bundle: .riffet),
                             error: toolsError
                         )
                     }.disabled(pending || current.archivedAt != nil)
@@ -356,7 +394,7 @@ struct SessionOptionsView: View {
         usageRead = nil
         guard focus == .all, let api = workbench.api else { return }
         do {
-            let value = try await api.backendUsage(backendId: current.backendId ?? .cursor, projectId: nil, profileId: nil, sessionId: current.id, global: false)
+            let value = try await api.agentUsage(agentId: current.agentID, projectId: nil, profileId: nil, sessionId: current.id, global: false)
             try Task.checkCancellation()
             guard scope == usageScope else { return }
             usageRead = (scope, value)
@@ -374,12 +412,22 @@ struct SessionOptionsView: View {
         catch { self.error = error.riffetMessage; catalog = nil }
         loading = false
     }
+    private func rememberServers(_ groups: [String]) {
+        let scope = workbench.project(current.projectId)?.system == "task-workspace" ? ToolGroups.shared.PROJECTLESS_SCOPE : current.projectId
+        let key = "riffet.ios.\(workbench.baseURL.absoluteString).tool-groups.servers"
+        AppStateDefaults.store.set(ToolGroups.shared.encodeServers(raw: AppStateDefaults.store.string(forKey: key), scope: scope, groups: groups), forKey: key)
+    }
     private func setTools(_ groups: [String]) { writeLaunchSettings(tools: groups, off: nil) }
     private func setExtensionsOff(_ items: [String]) { writeLaunchSettings(tools: nil, off: items) }
     /// Both lists apply at the next launch and share one writer: the newest pick shows at once, writes go
     /// one at a time, and what is unsent when one answers goes out together in the next request.
     private func writeLaunchSettings(tools: [String]?, off: [String]?) {
-        if let tools { unsentTools = tools; pendingTools = tools }
+        if let tools {
+            // Only a change of the machines is remembered: switching a plugin here says nothing about them.
+            let servers = { (groups: [String]) in groups.filter { $0.hasPrefix(ToolGroups.shared.SERVER_PREFIX) } }
+            if !remoteSession && servers(tools) != servers(self.tools) { rememberServers(tools) }
+            unsentTools = tools; pendingTools = tools
+        }
         if let off { unsentOff = off; pendingOff = off }
         toolsError = nil
         guard !writingTools else { return }
@@ -523,20 +571,26 @@ struct ConfigurationChoiceRow: View {
     var trailing: String? = nil
     /// One line in a list's standard row height (the model panel); otherwise room for a second line.
     var compact = false
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.palette) private var palette
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    if let markBackend { AgentMarkView(backend: markBackend, size: 15) }
+                    if let markBackend { AgentGlyph(agent: markBackend, size: 15) }
                     Text(title).fixedSize(horizontal: false, vertical: true)
                 }
                 if let detail, !detail.isEmpty { Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let trailing { Text(trailing).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).monospacedDigit() }
-            if selected { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).foregroundStyle(palette.accent).accessibilityLabel("已选择") }
-            else if trailing != nil { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).hidden() }
-        }.padding(.vertical, compact ? 0 : 4).frame(minHeight: compact ? 0 : 36).contentShape(Rectangle())
+            if !padLayout.isTablet && selected { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).foregroundStyle(palette.accent).accessibilityLabel("已选择") }
+            else if !padLayout.isTablet && trailing != nil { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).hidden() }
+        }
+        .padding(.vertical, compact ? 0 : 4)
+        .padding(.horizontal, compact ? RiffetMetrics.floatingGap : 0)
+        .frame(minHeight: compact ? RiffetMetrics.hitTarget : 36)
+        .background(padLayout.isTablet && selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
+        .contentShape(Rectangle())
     }
 }
 
@@ -544,18 +598,19 @@ private struct ConfigurationOptionPicker: View {
     let title: String
     let options: [NativeBackendOption]
     let selection: String?
-    var showPermissionIcons = false
+    var permissionAgent: String?
     let choose: (String) -> Void
     @Environment(\.palette) private var palette
     var body: some View {
         ForEach(options, id: \.id) { option in
-            if showPermissionIcons {
+            if let permissionAgent {
                 let risky = PermissionTier.of(option.id) == .full
                 Button { choose(option.id) } label: {
                     HStack(spacing: 12) {
                         PermissionIconView(mode: option.id, size: 18, color: risky ? palette.warning : palette.fg2)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(option.label).riffetFont(.body).foregroundStyle(risky ? palette.warning : palette.fg)
+                            Text(NativeConfigurationSummary.permissionTitle(option.id, agent: permissionAgent, label: option.label))
+                                .riffetFont(.body).foregroundStyle(risky ? palette.warning : palette.fg)
                             if let subtitle = option.description_, !subtitle.isEmpty {
                                 Text(subtitle).riffetFont(.caption).foregroundStyle(palette.fg3)
                             }
@@ -570,7 +625,8 @@ private struct ConfigurationOptionPicker: View {
                 .accessibilityAddTraits(selection == option.id ? .isSelected : [])
                 .accessibilityIdentifier("configurationOption.\(option.id)")
             } else {
-                SettingsCheckRow(title: option.label, subtitle: option.description_, selected: selection == option.id) { choose(option.id) }
+                SettingsCheckRow(title: NativeConfigurationSummary.modeTitle(option.id, label: option.label),
+                                 subtitle: option.description_, selected: selection == option.id) { choose(option.id) }
                     .accessibilityIdentifier("configurationOption.\(option.id)")
             }
         }
@@ -607,11 +663,11 @@ struct ModelAccountUsageSummary: View {
                 let hasZeroWindow = account.windows.contains { remainingPercent(used: $0.usedPercent) <= 0 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(verbatim: "Quota left").riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg2)
-                        Text(verbatim: "All models").riffetFont(.caption).foregroundStyle(palette.fg3)
+                        Text(String(localized: "剩余额度", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg2)
+                        Text(String(localized: "全部模型", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3)
                         Spacer(minLength: 4)
                         if account.limitReached && !hasZeroWindow {
-                            Text(verbatim: "Limit reached").riffetFont(.caption, weight: .medium).foregroundStyle(palette.danger)
+                            Text(String(localized: "已达限额", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.danger)
                         }
                     }
                     ForEach(Array(account.windows.enumerated()), id: \.offset) { _, window in
@@ -632,12 +688,12 @@ struct ModelAccountUsageSummary: View {
                     }
                 }
             } else {
-                let credits = accountCreditsLabel(account: account)
+                let credits = localizedUsageCredits(account)
                 HStack(spacing: 8) {
-                    Text(verbatim: "Quota left").riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg2)
+                    Text(String(localized: "剩余额度", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg2)
                     Spacer(minLength: 8)
                     if account.limitReached {
-                        Text(verbatim: "Limit reached").riffetFont(.caption, weight: .medium).foregroundStyle(palette.danger)
+                        Text(String(localized: "已达限额", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.danger)
                     } else if let credits {
                         Text(verbatim: credits).riffetFont(.caption, weight: .medium).monospacedDigit().foregroundStyle(palette.fg2)
                     }
@@ -648,17 +704,40 @@ struct ModelAccountUsageSummary: View {
     }
 }
 
-/// Exact model IDs and the shared wording are used on every phone; no provider is guessed here.
+private func localizedUsageCredits(_ account: AccountUsage) -> String? {
+    guard let credits = account.credits else { return nil }
+    if credits.unlimited { return String(localized: "不限点数", bundle: .riffet) }
+    guard let balance = credits.balance?.doubleValue else { return nil }
+    let value = formatQuotaAmount(value: balance.rounded(.towardZero))
+    return String(localized: "\(value) 点", bundle: .riffet)
+}
+
+/// Exact model IDs and the server's reported quota and load values.
 func modelUsageLabel(_ status: ModelStatus?) -> String? {
     guard let status else { return nil }
     var parts: [String] = []
-    if let quota = status.quota { parts.append(quotaLabel(quota: quota)) }
-    if let daily = status.dailyQuota {
-        parts.append(dailyQuotaLabel(quota: daily))
-        if daily.depleted { parts.append(dailyQuotaLowPriorityLabel()) }
+    if let quota = status.quota {
+        if quota.depleted {
+            parts.append(String(localized: "额度已用完", bundle: .riffet))
+        } else if let left = quota.remaining?.intValue, let limit = quota.limit?.intValue {
+            let amount = String(left), total = String(limit)
+            parts.append(String(localized: "剩余 \(amount) / \(total)", bundle: .riffet))
+        } else {
+            let value = (Double(remainingPercent(used: quota.usedPercent)) / 100)
+                .formatted(.percent.locale(AppLocalization.shared.locale))
+            parts.append(String(localized: "剩余 \(value)", bundle: .riffet))
+        }
     }
-    if quotaUnavailable(status: status) { parts.append(quotaUnavailableLabel()) }
-    if let load = status.loadPercent { parts.append("Load \(load.intValue)%") }
+    if let daily = status.dailyQuota {
+        let left = formatQuotaAmount(value: daily.remaining), limit = formatQuotaAmount(value: daily.limit)
+        parts.append(String(localized: "每日剩余 \(left) / \(limit)", bundle: .riffet))
+        if daily.depleted { parts.append(String(localized: "低优先级", bundle: .riffet)) }
+    }
+    if quotaUnavailable(status: status) { parts.append(String(localized: "额度不可用", bundle: .riffet)) }
+    if let load = status.loadPercent {
+        let value = (Double(load.intValue) / 100).formatted(.percent.locale(AppLocalization.shared.locale))
+        parts.append(String(localized: "负载 \(value)", bundle: .riffet))
+    }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
 }
 
@@ -755,23 +834,25 @@ struct ModelParameterSection: View {
                     })) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: parameterTitle(param))
-                            let hint = paramHint(param: param)
+                            let hint = kind == .fast
+                                ? String(localized: "响应更快，用量更高", bundle: .riffet)
+                                : paramHint(param: param)
                             if !hint.isEmpty { Text(verbatim: hint).riffetFont(.caption).foregroundStyle(palette.fg3) }
                         }
                     }.tint(palette.primary)
                     .accessibilityIdentifier("modelParameter.\(param.id)")
                     if kind == .max && !isOn(param: param) && contextChoices(param: param).count > 1 {
                         if settingsControls {
-                            settingsChoice(param, title: "Context", choices: contextChoices(param: param).map { .init(id: $0.value, title: $0.label) })
+                            settingsChoice(param, title: String(localized: "上下文", bundle: .riffet), choices: contextChoices(param: param).map { .init(id: $0.value, title: localizedModelOption(param, $0.value)) })
                         } else {
-                        Picker("Context" as String, selection: Binding(get: { param.value }, set: { apply(param, $0) })) { ForEach(contextChoices(param: param), id: \.value) { option in Text(verbatim: option.label).tag(option.value) } }.pickerStyle(.menu)
+                        Picker(String(localized: "上下文", bundle: .riffet), selection: Binding(get: { param.value }, set: { apply(param, $0) })) { ForEach(contextChoices(param: param), id: \.value) { option in Text(verbatim: localizedModelOption(param, option.value)).tag(option.value) } }.pickerStyle(.menu)
                         }
                     }
                 } else if settingsControls {
-                    settingsChoice(param, title: parameterTitle(param), choices: listValues(param: param).map { .init(id: $0.value, title: optionLabel(param: param, value: $0.value)) })
+                    settingsChoice(param, title: parameterTitle(param), choices: listValues(param: param).map { .init(id: $0.value, title: localizedModelOption(param, $0.value)) })
                 } else {
                     Picker(parameterTitle(param) as String, selection: Binding(get: { param.value }, set: { apply(param, $0) })) {
-                        ForEach(listValues(param: param), id: \.value) { option in Text(verbatim: optionLabel(param: param, value: option.value)).tag(option.value) }
+                        ForEach(listValues(param: param), id: \.value) { option in Text(verbatim: localizedModelOption(param, option.value)).tag(option.value) }
                     }.pickerStyle(.menu).accessibilityIdentifier("modelParameter.\(param.id)")
                 }
             }
@@ -793,12 +874,18 @@ struct ModelParameterSection: View {
 }
 
 /// The parameter's name as every phone shows it: the CLI's own words for the common ones.
+private func localizedModelOption(_ param: ModelParam_, _ value: String) -> String {
+    if value == "default", paramKind(param: param) == .effort || param.id == "context" {
+        return String(localized: "默认", bundle: .riffet)
+    }
+    return optionLabel(param: param, value: value)
+}
+
 func modelParameterTitle(_ param: ModelParam_) -> String {
-    switch paramKind(param: param) {
-    case .effort: "Effort"
-    case .fast: "Fast"
-    case .max: "Max"
-    case .toggle: param.id == "thinking" ? "Thinking" : paramTitle(param: param)
+    if param.id == "context" { return String(localized: "上下文", bundle: .riffet) }
+    return switch paramKind(param: param) {
+    case .max: String(localized: "最大", bundle: .riffet)
+    case .toggle where param.id == "thinking": String(localized: "思考", bundle: .riffet)
     default: paramTitle(param: param)
     }
 }
@@ -831,16 +918,16 @@ struct ModelParameterChips: View {
             let choices = contextChoices(param: param)
             if kind == .max && !isOn(param: param) && choices.count > 1 {
                 RiffetMenuChip(title: choices.first { $0.value == param.value }?.label ?? param.value, leading: { EmptyView() }) {
-                    Picker("Context" as String, selection: Binding(get: { param.value }, set: { apply(param, $0) })) {
-                        ForEach(choices, id: \.value) { option in Text(verbatim: option.label).tag(option.value) }
+                    Picker(String(localized: "上下文", bundle: .riffet), selection: Binding(get: { param.value }, set: { apply(param, $0) })) {
+                        ForEach(choices, id: \.value) { option in Text(verbatim: localizedModelOption(param, option.value)).tag(option.value) }
                     }.pickerStyle(.inline)
-                }.accessibilityLabel("Context")
+                }.accessibilityLabel(String(localized: "上下文", bundle: .riffet))
             }
         } else {
-            let value = optionLabel(param: param, value: param.value)
+            let value = localizedModelOption(param, param.value)
             RiffetMenuChip(title: kind == .effort ? value : "\(modelParameterTitle(param)) \(value)", leading: { EmptyView() }) {
                 Picker(modelParameterTitle(param) as String, selection: Binding(get: { param.value }, set: { apply(param, $0) })) {
-                    ForEach(listValues(param: param), id: \.value) { option in Text(verbatim: optionLabel(param: param, value: option.value)).tag(option.value) }
+                    ForEach(listValues(param: param), id: \.value) { option in Text(verbatim: localizedModelOption(param, option.value)).tag(option.value) }
                 }.pickerStyle(.inline)
             }
             .accessibilityLabel(modelParameterTitle(param)).accessibilityValue(value)

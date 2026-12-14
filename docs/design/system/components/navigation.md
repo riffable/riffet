@@ -1,6 +1,6 @@
 # 导航
 
-在视图和条目之间移动：`UnderlineTabs`、列表行与卡片网格（`Tile`）。画面在 `/design/components/navigation`，页签在 `apps/web/src/components/ui/controls.tsx:100`。
+在视图和条目之间移动：`UnderlineTabs`、列表行与卡片网格（`Tile`）。画面在 `/design/components/navigation`，页签在 `apps/web/src/components/ui/controls.tsx`。
 
 ## UnderlineTabs
 
@@ -11,6 +11,8 @@
 ### 变体与尺寸
 
 默认保持原有布局；`scrollable` 变体用于 Agent 页和模型提供商页的 Agent 对象导航：单行横向排列、标签不收缩，超宽原生横向滚动，切换或缩放后选中项保持可见，焦点移动时只滚动本栏。选项可带 `icon`（`size-3.5`）、单项 `disabled`。高度由所在栏决定（`h-full`），常见为 36。
+
+**可关闭**（传 `onClose`）：页签是读者打开的东西（侧边面板，[界面](../surfaces.md) §3.2）。每个页签后都有关闭按钮，未选中时用 `fg-4`，选中或悬停时 `fg-3`，各页签间距一致；触屏只有选中的有，44 见方。中键、`Delete` 或 `Backspace`（Mac 键盘的 delete 键）也关闭，焦点移到接着显示的页签。关闭按钮不在 Tab 顺序里，名称由 `closeLabel` 给出。标签过长时截断，`tooltip` 给全名；页签最宽 192。下划线画在页签加关闭按钮的整块下面。
 
 ### 状态
 
@@ -23,13 +25,20 @@
 
 手机上字号升到 `text-base`、横向内边距 12。
 
+### 选中线动效
+
+所有自绘下划线页签（含可滚动页签、工作室文件页签和插件视图）遵循同一规则。选中项变化时，新页签的下划线从中心向两端展开，旧页签的下划线同时向中心收起。各自在原位只改变横向缩放，线高、文字和点击区保持不动。分段控件的滑块、胶囊页签和系统标签栏保留各自的交互。
+
+- 选中值是唯一驱动。初次显示直接到位，悬停、焦点移动和重复选中不触发。快速连续切换从当前进度转向最新值，内容切换无需等动画结束。
+- 使用[标准档](../foundations.md#7-动效)。Web 共用 `.ui-underline-tab`，由 `aria-selected`（可关闭页签是外层的 `data-selected`）驱动伪元素的 `scaleX(0 → 1)`，取 `--duration-base`（200 ms）和 `--ease-standard`。其他端取各端标准过渡。开启减少动态效果时直接显示终态。
+
 ### 键盘与无障碍
 
 `role="tablist"` 内的 `role="tab"` 按钮，`aria-selected`；roving tabindex，Tab 只停在选中页签，左右方向键、Home、End 只移动焦点，Enter、Space 或点击才切换（手动激活，理由见 [输入](inputs.md) 的 Segmented）；选项带 `panelId` 时设 `aria-controls`。需要 `ariaLabel` 命名这组页签。
 
 ### 文案
 
-视图页签用短名词，通常不超过 5 个；Agent 页和模型提供商页的 Agent 导航保留产品名与标志，数量不受此限。
+视图页签用短名词，通常不超过 5 个（可关闭的页签不受此限）；Agent 页和模型提供商页的 Agent 导航保留产品名与标志，数量不受此限。
 
 ### 不要
 
@@ -42,7 +51,7 @@
 
 ## 列表行
 
-标准行是 `ListRow`（`components/ui/list-row.tsx`）：高 32（触屏 `no-hover:min-h-11`，44）、横向内边距 10、间距 8、圆角 `md`、悬停 `bg-hover`、选中 `bg-active` 且文字 `fg`、禁用按 foundations §9。依次是前置图标（`leading`，16，`fg-3`）、标题（`children`，单行截断）、`meta`（`text-xs tabular-nums fg-3`）、`trailing`（不可交互的装饰，如箭头）、`actions`（可交互的尾部操作）。
+标准行是 `ListRow`（`components/ui/list-row.tsx`）：高 32（触屏 `no-hover:min-h-11`，44）、横向内边距 10、间距 8、圆角 `control`、悬停 `bg-hover`、选中 `bg-active` 且文字 `fg`、禁用按 foundations §9。依次是前置图标（`leading`，16，`fg-3`）、标题（`children`，单行截断）、`meta`（`text-xs tabular-nums fg-3`）、`trailing`（不可交互的装饰，如箭头）、`actions`（可交互的尾部操作）。
 
 - 选中状态由调用方传对应的 ARIA：`aria-current="page"`（导航）、`aria-pressed`（开关）、`aria-selected`（列表框）。
 - 带 `actions` 的行渲染成 `role="button"` 的 `div`（按钮里不能嵌按钮），Enter 与空格由行自己响应，落在内部控件上的按键不触发。不带 `actions` 的行是 `<button>`。
@@ -52,7 +61,7 @@
 保持独立的三种：
 
 - `menuItem`（浮层）内边距 8（桌面）/ 12（手机），仅与标准行的高度、圆角对齐。
-- `SettingsLinkRow` 最小 48 且没有圆角，是卡片内的整宽分隔行，与 `SettingsRow`（`py-3.5`）同类。
+- `SettingsLinkRow` 最小 48，是卡片内的整宽分隔行，与 `SettingsRow`（`py-3.5`）同类；行本身不画圆角，悬停与焦点是内缩的圆角块（[模式](../patterns.md) §1.3）。
 - `Disclosure` 是转录里的折叠行，高度随文字缩放，不属于列表行。
 
 设置导航在手机上仍是 48 高的整行列表（`SettingsPage.tsx` 手机分支），那是另一种版式，不是 `ListRow`。
@@ -74,15 +83,15 @@
 
 ### 结构
 
-`TileGrid` 按自己的宽度排列：一列，512 起两列，768 起三列，间距 12。卡片 `rounded-xl`、`border-line`、底 `bg-elevated`、内边距 16，平面无阴影。从上到下：40 见方的标志（`rounded-xl bg-muted`）与标题（`text-sm font-medium fg`，可跟一枚 `Badge`）、`meta` 一行（`text-xs fg-3`）；说明 `text-xs fg-2`，最多两行；页脚在底部对齐，左边是 `facts`（14 的图标，`fg-4`，每个带 `Tip`），右边是 `actions`。
+`TileGrid` 按自己的宽度排列：一列，512 起两列，768 起三列，间距 12。卡片 `rounded-card`、`border-line`、底 `bg-elevated`、内边距 16，平面无阴影。从上到下：40 见方的标志（`rounded-container bg-muted`）与标题（`text-sm font-medium fg`，可跟一枚 `Badge`）、`meta` 一行（`text-xs fg-3`）；说明 `text-xs fg-2`，最多两行；页脚在底部对齐，左边是 `facts`（14 的图标，`fg-4`，每个带 `Tip`），右边是 `actions`。
 
-`row`：放在 `SettingsGroup` 卡片里，组名是卡片上方的 `text-xs fg-3`，行与行之间是卡片的分隔线。行像 `SettingsLinkRow` 一样伸到卡片两边，悬停铺满整行 `bg-hover`，内边距 16 × 10（窄屏 12），高约 56。多组用 `TileColumns` 排：一列，768 起两栏，每栏按高度依次填充，组间距 24。从左到右：32 见方的标志（`rounded-lg bg-muted`，图标 18）；标题（`text-sm font-medium fg`，可跟 `Badge`）与一行说明（`text-xs fg-3`，截断）；行尾 `actions`，按[列表行的尾部操作](../patterns.md)处理：常态下的控件（如已启用插件的开关）包一层 `rowReveal`（加在外层，不加在控件上：控件禁用时自己的 `opacity-50` 会盖过隐藏），悬停、键盘进入或触屏时才出现；要用户注意的控件（停用后的开关、「更新」）常驻。没有 `meta` 和 `facts`：版本、来源、权限放在详情里。要提醒的状态替换说明那一行，`warning` 或 `danger` 色。
+`row`：放在 `SettingsGroup` 卡片里，组名是卡片上方的 `text-xs fg-3`，行与行之间是卡片的分隔线。行像 `SettingsLinkRow` 一样伸到卡片两边，内边距 16 × 10（窄屏 12），高约 56；悬停和焦点是内缩的圆角块，不铺满整行（[模式](../patterns.md) §1.3）。多组用 `TileColumns` 排：一列，768 起两栏，每栏按高度依次填充，组间距 24。从左到右：32 见方的标志（`rounded-control bg-muted`，图标 18）；标题（`text-sm font-medium fg`，可跟 `Badge`）与一行说明（`text-xs fg-3`，截断）；行尾 `actions`，按[列表行的尾部操作](../patterns.md)处理：常态下的控件（如已启用插件的开关）包一层 `rowReveal`（加在外层，不加在控件上：控件禁用时自己的 `opacity-50` 会盖过隐藏），悬停、键盘进入或触屏时才出现；要用户注意的控件（停用后的开关、「更新」）常驻。没有 `meta` 和 `facts`：版本、来源、权限放在详情里。要提醒的状态替换说明那一行，`warning` 或 `danger` 色。
 
 标志用对象自己的图标（Agent 标志、视图图标）；没有时用名称的第一个字，不在同组每行重复同一个通用图标（[插件界面](../plugins.md) §5）。
 
 ### 状态
 
-悬停时卡片边框换 `line-strong`，行铺 `bg-hover`；标题按钮获得键盘焦点时整张卡片或整行画焦点环；禁用时标题不可点，控件各自处理禁用。对象停用（`inactive`，不是控件禁用）时标志降到 50% 不透明度、标题换 `fg-3`，控件不变。
+悬停时卡片边框换 `line-strong`，行画内缩的圆角高亮；标题按钮获得键盘焦点时卡片画焦点环、行画同形的内缩焦点环；禁用时标题不可点，控件各自处理禁用。对象停用（`inactive`，不是控件禁用）时标志降到 50% 不透明度、标题换 `fg-3`，控件不变。
 
 ### 键盘与无障碍
 

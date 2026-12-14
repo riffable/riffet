@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as cursorCli from '../cli-driver.js';
 import { resolveCursorLaunchProfile } from '../cli-driver.js';
 import { streamCursorDiscussion } from './discussion.js';
 
@@ -183,18 +184,31 @@ process.exitCode = 1;`);
 });
 
 it('cancels a pending attempt and removes its isolated state', async () => {
-  const { capture, profile, request, owner } = await fixture(`
-const wroteError = require('node:path').join(require('node:path').dirname(process.argv[1]), 'wrote-error');
-process.stderr.write(${JSON.stringify(`Cannot use this model: ${selector}. Available models: gemini-4-neon-high`)}, () => writeFileSync(wroteError, ''));
-setInterval(() => {}, 1000);`);
+  const { profile, request } = await fixture('');
   const abort = new AbortController();
   const reason = new Error('side chat cancelled');
-  const pending = streamCursorDiscussion(profile, { ...request, model: selector, signal: abort.signal }, { fallbackModel: 'gemini-4-neon-high' });
-  const cancelled = expect(pending).rejects.toBe(reason);
-  try { await vi.waitFor(() => expect(existsSync(join(owner, 'wrote-error'))).toBe(true), { timeout: 3000 }); }
-  finally { abort.abort(reason); }
-  await cancelled;
-  const launch = JSON.parse(await readFile(capture, 'utf8'));
-  expect(launch.args).toContain(selector);
-  expect(existsSync(launch.home)).toBe(false);
+  let markStarted!: (home: string) => void;
+  const started = new Promise<string>(resolve => { markStarted = resolve; });
+  const run = vi.spyOn(cursorCli, 'runCursor').mockImplementation(async (_launch, args, options) => {
+    expect(args).toContain(selector);
+    expect(options.signal).toBe(abort.signal);
+    expect(typeof options.isolatedHome).toBe('string');
+    const cancelled = new Promise<void>(resolve => abort.signal.addEventListener('abort', () => resolve(), { once: true }));
+    markStarted(options.isolatedHome!);
+    await cancelled;
+    const stderr = `Cannot use this model: ${selector}. Available models: gemini-4-neon-high`;
+    return { code: 1, stdout: '', stderr, stdoutData: Buffer.alloc(0), stderrData: Buffer.from(stderr), timedOut: false, truncated: false, aborted: true };
+  });
+  try {
+    const pending = streamCursorDiscussion(profile, { ...request, model: selector, signal: abort.signal }, { fallbackModel: 'gemini-4-neon-high' });
+    const home = await Promise.race([started, pending.then(() => { throw new Error('Discussion ended before launch'); })]);
+    expect(existsSync(home)).toBe(true);
+    abort.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(existsSync(home)).toBe(false);
+  } finally {
+    abort.abort(reason);
+    run.mockRestore();
+  }
 });

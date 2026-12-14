@@ -67,8 +67,12 @@ export function registerExternalSessionRoutes(app: FastifyInstance, deps: RouteD
     return { session: await terminalHolds.claim(request.params.id, request.body ?? {}) };
   });
 
-  app.delete<{ Params: { id: string }; Querystring: { force?: string } }>('/api/sessions/:id/terminal-hold', async request => {
+  app.delete<{ Params: { id: string }; Querystring: { force?: string; releaseToken?: string } }>('/api/sessions/:id/terminal-hold', async request => {
     requireSessionVisibleToClient(request.headers, store.getSession(request.params.id), id => store.getProject(id));
+    const releaseToken = request.query?.releaseToken;
+    if (releaseToken !== undefined) return {
+      session: await terminalHolds.release(request.params.id, { verify: session => deps.dispatch.assertTerminalInputRelease(session, releaseToken) }),
+    };
     return { session: await terminalHolds.release(request.params.id, { force: flag(request.query?.force) }) };
   });
 }

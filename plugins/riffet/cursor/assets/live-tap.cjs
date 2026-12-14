@@ -34,6 +34,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { createHash, randomBytes } = require('node:crypto');
+const { StringDecoder } = require('node:string_decoder');
 
 const RUN = '/agent.v1.AgentService/Run';
 const RUN_SSE = '/agent.v1.AgentService/RunSSE';
@@ -152,6 +153,9 @@ class Envelopes {
 
 // ---- the live step --------------------------------------------------------------------------
 
+// The Cursor installer hosts this Node process and index.js in the same immutable build directory.
+const cursorBuild = /[\/\\](\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7,40})[\/\\]node(?:\.exe)?$/i.exec(process.execPath)?.[1];
+
 /** One run of the agent stream and the step it is in. */
 class Live {
   constructor(dir, usageDir, request, turn) {
@@ -181,9 +185,19 @@ class Live {
   /** The run's request became known: which conversation, and the prompt that began it. */
   identify(info) {
     if (this.info) return;
+    if (info.run && !this.turn) this.turn = info.run;
+    const key = info.conversation && (this.turn ?? this.request) ? `${info.conversation}:${this.turn ?? this.request}` : undefined;
+    if (key) {
+      if (info.prompt) {
+        turnPrompts.delete(key);
+        turnPrompts.set(key, info.prompt);
+        while (turnPrompts.size > TURN_PROMPT_LIMIT) turnPrompts.delete(turnPrompts.keys().next().value);
+      } else if (this.resent && turnPrompts.has(key)) {
+        info = { ...info, prompt: turnPrompts.get(key) };
+      }
+    }
     this.info = info;
     for (const terminal of this.terminals.values()) this.captureUsage(terminal);
-    if (info.run && !this.turn) this.turn = info.run;
     if (!this.closed && (this.parts.length || info.prompt)) this.flush();
   }
 
@@ -299,7 +313,7 @@ class Live {
     if ((owners.get(conversation)?.order ?? 0) > this.order) return;
     owners.set(conversation, this);
     const snapshot = {
-      v: 1, pid: process.pid, turn: this.turn ?? this.request, ...(this.resent ? { request: this.request } : {}), at: this.at, ...(this.info.prompt ? { prompt: this.info.prompt } : {}),
+      v: 1, pid: process.pid, ...(cursorBuild ? { build: cursorBuild } : {}), turn: this.turn ?? this.request, ...(this.resent ? { request: this.request } : {}), at: this.at, ...(this.info.prompt ? { prompt: this.info.prompt } : {}),
       ...(this.info.run ? { run: this.info.run } : {}),
       ...(this.info.requestedModel ? { requestedModel: this.info.requestedModel } : {}),
       ...(this.firstDeltaAt !== undefined ? { firstDeltaAt: this.firstDeltaAt } : {}),
@@ -326,6 +340,9 @@ class Live {
 
 /** The latest run to write each conversation's file; runs are numbered as they start. */
 const owners = new Map();
+/** Remembers each turn's initial prompt so T7 resent streams keep it on continuation steps. */
+const turnPrompts = new Map();
+const TURN_PROMPT_LIMIT = 128;
 let runs = 0;
 /** HTTP/1.1: what each request id's `BidiAppend` said, and the `RunSSE` streams waiting to hear it. */
 const requests = new Map();
@@ -486,6 +503,51 @@ function install(dir, usageDir) {
   });
 }
 
+// Cursor converts each stdin Buffer to text on its own. A PTY read can end mid-character.
+// Keep the stream's Buffer interface while only delivering complete UTF-8 characters.
+function keepStdinPasteTogether(stdin) {
+  if (!stdin.isTTY) return;
+  const decoder = new StringDecoder('utf8');
+  const emit = stdin.emit;
+  let pending = '';
+  let expire;
+  const start = '\x1b[200~';
+  const end = '\x1b[201~';
+  // The tested CLI's paste parser also treats a trailing newline at a read boundary as
+  // a complete line. Give it each bracketed paste in one data event, keeping other keys
+  // on their normal path. The limit bounds an interrupted bracketed paste.
+  const pasteLimit = 512 * 1024;
+  stdin.emit = function (event, ...args) {
+    if (event === 'data' && Buffer.isBuffer(args[0])) {
+      clearTimeout(expire);
+      let text = pending + decoder.write(args[0]);
+      pending = '';
+      const open = text.indexOf(start);
+      if (open >= 0 && text.indexOf(end, open + start.length) < 0) {
+        if (text.length <= pasteLimit) pending = text.slice(open);
+        text = text.slice(0, open);
+      } else {
+        // A marker may itself be split by the PTY. Keep only its incomplete prefix.
+        for (let length = start.length - 1; length >= 2; length--) {
+          if (!text.endsWith(start.slice(0, length))) continue;
+          pending = text.slice(-length);
+          text = text.slice(0, -length);
+          break;
+        }
+      }
+      if (pending) expire = setTimeout(() => { pending = ''; }, 2_000).unref();
+      if (!text) return this.listenerCount(event) > 0;
+      args[0] = Buffer.from(text, 'utf8');
+    } else if (event === 'end') {
+      clearTimeout(expire);
+      const tail = pending ? '' : decoder.end();
+      pending = '';
+      if (tail) emit.call(this, 'data', Buffer.from(tail, 'utf8'));
+    }
+    return emit.call(this, event, ...args);
+  };
+}
+
 (() => {
   const dir = process.env.RIFFET_CURSOR_LIVE;
   const usageDir = process.env.RIFFET_CURSOR_USAGE;
@@ -498,5 +560,8 @@ function install(dir, usageDir) {
   const options = (process.env.NODE_OPTIONS ?? '').replace(/(?:^|\s)(?:--require|-r)[\s=](?:"[^"]*live-tap\.cjs"|\S*live-tap\.cjs)/g, '').trim();
   if (options) process.env.NODE_OPTIONS = options;
   else delete process.env.NODE_OPTIONS;
-  try { install(dir, usageDir); } catch { /* the CLI runs as it would without this module */ }
+  try {
+    keepStdinPasteTogether(process.stdin);
+    install(dir, usageDir);
+  } catch { /* the CLI runs as it would without this module */ }
 })();

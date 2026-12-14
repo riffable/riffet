@@ -9,14 +9,19 @@ import type { TokensRequest, TokensResponse } from './code-highlight.worker';
 const BY_EXTENSION: Record<string, string> = {
   kt: 'kotlin', kts: 'kotlin', java: 'java', gradle: 'groovy', groovy: 'groovy', xml: 'xml', properties: 'properties', pro: 'properties', proto: 'proto', aidl: 'java',
   ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'tsx', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'jsx',
-  json: 'json', jsonc: 'jsonc', json5: 'jsonc', yaml: 'yaml', yml: 'yaml', toml: 'toml', ini: 'ini', cfg: 'ini', conf: 'ini',
+  json: 'json', jsonc: 'jsonc', json5: 'json5', yaml: 'yaml', yml: 'yaml', toml: 'toml', ini: 'ini', cfg: 'ini', conf: 'ini',
   html: 'html', htm: 'html', svg: 'xml', plist: 'xml', css: 'css', scss: 'scss', less: 'less', vue: 'vue', svelte: 'svelte',
   sh: 'shellscript', bash: 'shellscript', zsh: 'shellscript', py: 'python', go: 'go', rs: 'rust', swift: 'swift',
   c: 'c', h: 'c', cc: 'cpp', cpp: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', m: 'objective-c', mm: 'objective-cpp',
   cs: 'csharp', rb: 'ruby', php: 'php', dart: 'dart', scala: 'scala', lua: 'lua', sql: 'sql', md: 'markdown', markdown: 'markdown', mdown: 'markdown', mkd: 'markdown', mdx: 'markdown', mdc: 'markdown',
   graphql: 'graphql', gql: 'graphql', diff: 'diff', patch: 'diff', cmake: 'cmake', mk: 'makefile',
+  ps1: 'powershell', r: 'r', pl: 'perl', pm: 'perl', ex: 'elixir', exs: 'elixir', erl: 'erlang', hrl: 'erlang',
+  hs: 'haskell', clj: 'clojure', cljs: 'clojure', cljc: 'clojure', hcl: 'hcl',
 };
-const BY_NAME: Record<string, string> = { dockerfile: 'dockerfile', makefile: 'makefile', 'cmakelists.txt': 'cmake', gnumakefile: 'makefile' };
+const BY_NAME: Record<string, string> = {
+  dockerfile: 'dockerfile', makefile: 'makefile', 'cmakelists.txt': 'cmake', gnumakefile: 'makefile',
+  'nginx.conf': 'nginx', 'httpd.conf': 'apache', 'apache2.conf': 'apache',
+};
 
 export function codeLanguage(path: string): string | undefined {
   const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();

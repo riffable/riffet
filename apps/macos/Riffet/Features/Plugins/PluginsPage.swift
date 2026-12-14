@@ -34,38 +34,35 @@ struct PluginsPage: View {
         }
     }
     var body: some View {
-        Form {
-            Section {
-                SegmentedTrack(selection: $browsing) {
-                    Text("已安装").tag(false)
-                    Text("浏览").tag(true)
-                }
-                .accessibilityLabel("插件").frame(maxWidth: .infinity, alignment: .leading)
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-            }
-            if browsing { browseContent } else { installedContent }
-        }
-        .riffetForm()
-        .scrollContentBackground(.hidden)
-        .frame(maxWidth: 720)
-        .frame(maxWidth: .infinity)
-        .navigationTitle("插件")
-        .pageChrome(.plugins, workbench: workbench, search: PageSearch(
+        PageScaffold(page: .plugins, workbench: workbench, search: PageSearch(
             text: Binding(get: { store.query }, set: { store.query = $0; store.collapse() }),
             prompt: String(localized: "搜索插件")
         )) {
+            Form {
+                Section {
+                    SegmentedTrack(selection: $browsing) {
+                        Text("已安装").tag(false)
+                        Text("浏览").tag(true)
+                    }
+                    .accessibilityLabel("插件").frame(maxWidth: .infinity, alignment: .leading)
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
+                if browsing { browseContent } else { installedContent }
+            }
+            .riffetForm(embedded: true)
+        } actions: {
             PageMenuButton(symbol: (browsing ? store.marketSource : store.filter) == "all" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill", help: String(localized: "筛选"), build: filterMenu)
                 .disabled(store.busy || store.dirty || (browsing && !store.multipleSources))
             if browsing {
                 PageActionButton(title: String(localized: "插件源"), symbol: "square.stack.3d.up") { managingSources = true }
                     .disabled(store.marketList == nil)
             }
+            PageMenuButton(symbol: "ellipsis", help: String(localized: "更多"), build: moreMenu)
+                .disabled(store.busy || store.dirty || !store.connected)
             PageActionButton(title: String(localized: "安装"), symbol: "plus") {
                 if store.dirty { installing = true } else { Task { await store.choosePackage() } }
             }
             .disabled(store.busy || !store.connected)
-            PageMenuButton(symbol: "ellipsis", help: String(localized: "更多"), build: moreMenu)
-                .disabled(store.busy || store.dirty || !store.connected)
         }
         .task(id: workbench.host.api?.baseUrl) {
             await store.connect(workbench.host.api)
@@ -86,9 +83,12 @@ struct PluginsPage: View {
         .sheet(isPresented: Binding(get: { browsed != nil && store.grant == nil }, set: { if !$0 { browsed = nil } })) {
             if let entry = browsed { marketDetail(entry) }
         }
-        .confirmationDialog("暂停所有外部插件？", isPresented: $recoveryConfirm, titleVisibility: .visible) {
-            Button("暂停") { Task { await store.setRecovery(true) } }
-        } message: { Text("保留原启用策略，可随时恢复") }
+        .confirmSheet(
+            "暂停所有外部插件？",
+            isPresented: $recoveryConfirm,
+            message: Text("保留原启用策略，可随时恢复"),
+            action: SheetAction("暂停") { Task { await store.setRecovery(true) } }
+        )
     }
 
     @ViewBuilder private var installedContent: some View {
@@ -98,7 +98,7 @@ struct PluginsPage: View {
                     HStack {
                         Text("外部插件已暂停").foregroundStyle(palette.fg2)
                         Spacer(minLength: Space.md)
-                        Button("恢复原启用策略") { Task { await store.setRecovery(false) } }.disabled(store.busy || store.dirty || !store.connected)
+                        Button("恢复原启用策略") { Task { await store.setRecovery(false) } }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || store.dirty || !store.connected)
                     }
                 }
             }
@@ -112,14 +112,14 @@ struct PluginsPage: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            let groups = Self.groups.filter { group in visible.contains { groupOf($0) == group } }
+            let groups = Self.groups.filter { group in visible.contains { $0.pageGroup == group } }
             ForEach(groups, id: \.self) { group in
                 Section {
-                    ForEach(visible.filter { groupOf($0) == group }, id: \.managementKey) { item in
+                    ForEach(visible.filter { $0.pageGroup == group }, id: \.managementKey) { item in
                         PluginRow(item: item, busy: store.busy, open: { select(item) }) {
                             if !item.rejected {
                                 Toggle(item.displayTitle, isOn: Binding(get: { item.enabled }, set: { value in Task { await store.enable(value ? "on" : "off", plugin: item) } }))
-                                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                                    .labelsHidden().toggleStyle(.riffetSwitch).controlSize(.mini)
                                     .disabled(store.busy || store.dirty || !store.connected || item.stopping != nil)
                             }
                         }
@@ -152,59 +152,58 @@ struct PluginsPage: View {
     }
 
     private var inspectorSheet: some View {
-        let visible = (WorkbenchWindows.window(of: workbench)?.screen ?? NSScreen.main)?.visibleFrame.size
-            ?? CGSize(width: 1280, height: 900)
-        return VStack(spacing: 0) {
-            if let item = inspectedPlugin {
-                HStack(spacing: Space.md) {
-                    PluginIcon(item: item, size: 36)
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        Text(item.displayTitle).font(.title3.weight(.semibold)).foregroundStyle(palette.fg)
-                            .lineLimit(1).truncationMode(.middle)
-                        Text([item.version.flatMap { $0.isEmpty ? nil : "v" + $0 }, source(item), status(item)]
-                            .compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(palette.fg3)
+        let item = inspectedPlugin
+        return SheetScaffold(
+            Text(verbatim: item?.displayTitle ?? ""),
+            detail: item.map { item in
+                Text(verbatim: [item.version.flatMap { $0.isEmpty ? nil : "v" + $0 }, source(item), status(item)]
+                    .compactMap { $0 }.joined(separator: " · "))
+            },
+            width: .content,
+            surface: .flush,
+            primary: SheetAction("关闭", perform: closeInspector),
+            cancelTitle: nil,
+            onCancel: closeInspector,
+            busy: store.busy
+        ) {
+            VStack(spacing: 0) {
+                if let item {
+                    SegmentedTrack(selection: Binding(get: { shownTab(item) }, set: { selectDetailTab($0) })) {
+                        Text("介绍").tag("overview")
+                        if Self.hasPage(item) { Text(pageTitle(item)).tag("page") }
+                        Text("管理").tag("management")
                     }
-                    Spacer(minLength: Space.md)
-                    Button(action: closeInspector) { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
-                        .buttonStyle(IconButtonStyle(size: 26))
-                        .help("关闭").accessibilityLabel("关闭")
-                        .keyboardShortcut(.cancelAction).disabled(store.busy)
-                }.padding(Space.xl)
-                SegmentedTrack(selection: Binding(get: { shownTab(item) }, set: { selectDetailTab($0) })) {
-                    Text("介绍").tag("overview")
-                    if Self.hasPage(item) { Text(pageTitle(item)).tag("page") }
-                    Text("管理").tag("management")
-                }
-                .accessibilityLabel("插件详情").disabled(store.busy)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Space.xl).padding(.bottom, Space.lg)
-                Divider().overlay(palette.line)
-                if shownTab(item) == "page", item.declared?.page != nil, item.enabled, store.selected != nil, let api = store.client {
-                    // The plugin's own page is a settings form of its own, scrolling as one.
-                    PluginPageForm(api: api, plugin: item, disabled: store.busy || !store.connected) { Task { await store.refresh() } }
-                        .id(item.managementKey)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: Space.lg) {
-                            errorNotice
-                            if store.dirty && (store.selected == nil || store.selected?.rejected == true) {
-                                Text("插件已不可用，当前内容会保留到关闭").font(.callout).foregroundStyle(palette.fg3)
+                    .accessibilityLabel("插件详情").disabled(store.busy)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.lg + Space.xs).padding(.bottom, Space.lg)
+                    if shownTab(item) == "page", item.declared?.page != nil, item.enabled, store.selected != nil, let api = store.client {
+                        // The plugin's own page is a settings form of its own, scrolling as one.
+                        PluginPageForm(api: api, plugin: item, disabled: store.busy || !store.connected) { Task { await store.refresh() } }
+                            .id(item.managementKey)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: Space.lg) {
+                                errorNotice
+                                if store.dirty && (store.selected == nil || store.selected?.rejected == true) {
+                                    Text("插件已不可用，当前内容会保留到关闭").font(.callout).foregroundStyle(palette.fg3)
+                                }
+                                detail(item)
                             }
-                            detail(item)
-                        }
-                        .padding(Space.xl)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }.id(item.managementKey + ":" + shownTab(item))
+                            .padding(.horizontal, Space.lg + Space.xs)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }.id(item.managementKey + ":" + shownTab(item))
+                    }
                 }
             }
+            .frame(height: 520)
         }
-        .frame(width: min(760, visible.width - 64), height: min(720, visible.height - 112))
-        .background(palette.bg)
         .interactiveDismissDisabled(store.dirty || store.busy)
         .background(SheetOutsideClick { closeInspector() })
-        .confirmationDialog("放弃未保存的配置？", isPresented: Binding(get: { selection != nil || installing || rereading || collapsing || pendingDetailTab != nil || pendingConfigurationPage != nil }, set: { if !$0 { cancelPendingChange() } }), titleVisibility: .visible) {
-            Button("放弃修改", role: .destructive) {
+        // The action reads the pending flags; the sheet clears them once it has run.
+        .confirmSheet(
+            "放弃未保存的配置？",
+            isPresented: Binding(get: { selection != nil || installing || rereading || collapsing || pendingDetailTab != nil || pendingConfigurationPage != nil }, set: { if !$0 { cancelPendingChange() } }),
+            action: SheetAction("放弃修改", kind: .danger) {
                 store.discard()
                 if let selected = selection { store.select(selected); configurationPage = "" }
                 if let tab = pendingDetailTab { detailTab = tab }
@@ -213,26 +212,27 @@ struct PluginsPage: View {
                 if installing { Task { await store.choosePackage() } }
                 if rereading { Task { await store.refresh() } }
                 cancelPendingChange()
-            }
-            Button("取消", role: .cancel) { cancelPendingChange() }
-        }
-        .confirmationDialog("删除插件数据？", isPresented: $deletingData, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { Task { await store.deleteData() } }
-        } message: { Text("删除后无法恢复") }
-        .confirmationDialog("卸载插件？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            if let target = removing {
-                Button("卸载插件", role: .destructive) {
-                    removing = nil
-                    Task { await store.remove(target) }
-                }
-            }
-            Button("取消", role: .cancel) { removing = nil }
-        } message: {
-            Text(removing?.source == "development" ? String(localized: "源目录、设置和数据会保留") : String(localized: "设置和数据会保留"))
-        }
-        .confirmationDialog("立即停用或切换版本？", isPresented: $force, titleVisibility: .visible) {
-            Button("继续") { Task { await store.enable(store.selected?.enablement ?? "auto", force: true) } }
-        } message: { Text("运行中的任务会继续，插件功能立即撤下") }
+            },
+            onCancel: { cancelPendingChange() }
+        )
+        .confirmSheet(
+            "删除插件数据？",
+            isPresented: $deletingData,
+            message: Text("删除后无法恢复"),
+            action: SheetAction("删除", kind: .danger) { Task { await store.deleteData() } }
+        )
+        .confirmSheet(
+            item: $removing,
+            title: { _ in Text("卸载插件？") },
+            message: { Text($0.source == "development" ? String(localized: "源目录、设置和数据会保留") : String(localized: "设置和数据会保留")) },
+            action: { target in SheetAction("卸载插件", kind: .danger) { Task { await store.remove(target) } } }
+        )
+        .confirmSheet(
+            "立即停用或切换版本？",
+            isPresented: $force,
+            message: Text("运行中的任务会继续，插件功能立即撤下"),
+            action: SheetAction("继续") { Task { await store.enable(store.selected?.enablement ?? "auto", force: true) } }
+        )
         .sheet(isPresented: Binding(get: { flow != nil }, set: { if !$0 { flow = nil } })) {
             if let action = flow, let plugin = store.selected {
                 PluginFlowSheet(workbench: workbench, pluginId: plugin.id, action: action) { Task { await store.refresh() } }
@@ -281,7 +281,7 @@ struct PluginsPage: View {
             HStack(alignment: .top) {
                 Text(error).font(.callout).foregroundStyle(palette.danger).textSelection(.enabled)
                 Spacer()
-                Button("重新读取") { if store.dirty { rereading = true } else { Task { await store.refresh() } } }.disabled(store.busy)
+                Button("重新读取") { if store.dirty { rereading = true } else { Task { await store.refresh() } } }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy)
             }
         }
     }
@@ -346,7 +346,7 @@ struct PluginsPage: View {
         case "management":
             // Both rare: one tab, diagnostics below.
             management(item)
-            Divider()
+            PanelRule()
             Text("诊断").font(.callout.weight(.medium))
             diagnostics(item)
         default: overview(item)
@@ -371,7 +371,7 @@ struct PluginsPage: View {
         HStack {
             if item.source == "installed" || item.source == "development" {
                 Button("卸载插件", role: .destructive) { removing = item }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SolidButtonStyle(kind: .secondary))
                     .disabled(store.busy || store.dirty || !store.connected || store.selected == nil || !PluginManagementStore.canRemove(item))
             } else {
                 Text("内置插件不可卸载").font(.caption).foregroundStyle(palette.fg3)
@@ -387,12 +387,12 @@ struct PluginsPage: View {
             LabeledContent("插件 ID") { Text(item.id).foregroundStyle(palette.fg) }
         }.font(.callout).foregroundStyle(palette.fg3).textSelection(.enabled)
         if !item.rejected {
-            Picker("启用策略", selection: Binding(get: { item.enablement }, set: { value in Task { await store.enable(value) } })) {
+            FormPicker("启用策略", selection: Binding(get: { item.enablement }, set: { value in Task { await store.enable(value) } })) {
                 Text("自动").tag("auto"); Text("开启").tag("on"); Text("关闭").tag("off")
             }.disabled(store.busy || store.dirty || !store.connected || store.selected == nil)
         }
         versions(item)
-        Divider()
+        PanelRule()
         if let capabilities = item.capabilities, !capabilities.isEmpty {
             Text("权限").font(.callout.weight(.medium))
             ForEach(capabilities, id: \.self) { value in
@@ -431,16 +431,16 @@ struct PluginsPage: View {
                     store.query = ""; store.filter = "all"
                     select(plugin)
                 }
-            }.disabled(store.busy)
+            }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy)
         }
         HStack(spacing: Space.md) {
-            Button("运行诊断") { Task { await store.diagnose() } }.disabled(store.busy || !store.connected || store.selected == nil)
-            Button("日志") { Task { await store.readLogs() } }.disabled(store.busy || !store.connected || store.selected == nil)
+            Button("运行诊断") { Task { await store.diagnose() } }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || !store.connected || store.selected == nil)
+            Button("日志") { Task { await store.readLogs() } }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || !store.connected || store.selected == nil)
             if !item.rejected {
-                Button("重载插件") { Task { await store.reload() } }.disabled(store.busy || store.dirty || !store.connected || store.selected == nil)
+                Button("重载插件") { Task { await store.reload() } }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || store.dirty || !store.connected || store.selected == nil)
             }
             if item.stopping != nil {
-                Button("立即处理") { force = true }.disabled(store.busy || store.dirty || !store.connected || store.selected == nil)
+                Button("立即处理") { force = true }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || store.dirty || !store.connected || store.selected == nil)
             }
         }
         ForEach(Array(store.diagnostics.enumerated()), id: \.offset) { _, check in
@@ -469,7 +469,7 @@ struct PluginsPage: View {
             if !generic {
                 // Shown here only while the plugin is off: when on, the page replaces this view.
                 Text("启用插件后可用").foregroundStyle(palette.fg3)
-                Button("启用插件") { Task { await store.enable("on") } }
+                Button("启用插件") { Task { await store.enable("on") } }.buttonStyle(SolidButtonStyle(kind: .primary))
                     .disabled(store.busy || store.dirty || !store.connected || store.selected == nil || item.rejected || item.stopping != nil)
             }
             ForEach(generic ? item.settings : [], id: \.key) { field in
@@ -479,15 +479,15 @@ struct PluginsPage: View {
                         let value = Binding(get: { store.draft[field.key] ?? store.baseline?.settings.first(where: { $0.key == field.key })?.value ?? "" }, set: { store.draft[field.key] = $0 })
                         if field.kind == "secret" {
                             SecureField(field.set?.boolValue == true ? String(localized: "已设置") : "", text: value)
-                            if field.set?.boolValue == true { Button("清除") { store.draft[field.key] = "" } }
+                            if field.set?.boolValue == true { Button("清除") { store.draft[field.key] = "" }.buttonStyle(SolidButtonStyle(kind: .secondary)) }
                         } else { TextField("", text: value) }
-                    }.textFieldStyle(.roundedBorder).disabled(store.busy)
+                    }.textFieldStyle(RiffetFieldStyle()).disabled(store.busy)
                 }
             }
             if generic && !item.settings.isEmpty {
                 HStack {
-                    Button("保存") { Task { await store.save() } }.disabled(!store.dirty || store.busy || !store.connected || store.selected == nil || store.selected?.rejected == true)
-                    Button("取消") { store.discard() }.disabled(!store.dirty || store.busy || !store.connected)
+                    Button("保存") { Task { await store.save() } }.buttonStyle(SolidButtonStyle(kind: .primary)).disabled(!store.dirty || store.busy || !store.connected || store.selected == nil || store.selected?.rejected == true)
+                    Button("取消") { store.discard() }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(!store.dirty || store.busy || !store.connected)
                 }
             }
             if pages.count > 1 {
@@ -501,7 +501,7 @@ struct PluginsPage: View {
                 else { Text("此配置在当前客户端不可用").font(.callout).foregroundStyle(palette.fg3) }
             }
             ForEach(actions, id: \.id) { action in
-                Button(action.label) { flow = action }.disabled(store.busy || store.selected == nil || !item.enabled || !item.actions.contains { $0.id == action.id })
+                Button(action.label) { flow = action }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || store.selected == nil || !item.enabled || !item.actions.contains { $0.id == action.id })
             }
 
         }
@@ -518,12 +518,12 @@ struct PluginsPage: View {
                     }
                     Spacer()
                     if version.selected && !item.rejected { Text("使用中").foregroundStyle(palette.fg3) }
-                    else { Button("使用") { Task { await store.selectVersion(version.version) } } }
-                    if !version.selected || installed.versions.count == 1 { Button("卸载") { Task { await store.uninstall(version.version) } } }
+                    else { Button("使用") { Task { await store.selectVersion(version.version) } }.buttonStyle(SolidButtonStyle(kind: .secondary)) }
+                    if !version.selected || installed.versions.count == 1 { Button("卸载") { Task { await store.uninstall(version.version) } }.buttonStyle(SolidButtonStyle(kind: .secondary)) }
                 }.disabled(store.busy || store.dirty || !store.connected || store.selected == nil)
-                Divider()
+                PanelRule()
             }
-            if installed.hasData { Button("删除数据", role: .destructive) { deletingData = true }.disabled(store.busy || store.dirty || !store.connected || store.selected == nil) }
+            if installed.hasData { Button("删除数据", role: .destructive) { deletingData = true }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || store.dirty || !store.connected || store.selected == nil) }
         } else { Text(item.source == "development" ? String(localized: "开发包随源码更新") : String(localized: "版本随 Riffet 更新")).foregroundStyle(palette.fg3) }
     }
 
@@ -551,10 +551,10 @@ struct PluginsPage: View {
         }
         if declared?.modelSources?.isEmpty == false || !item.contributes.modelSources.isEmpty || declared?.agentBackends?.isEmpty == false {
             if declared?.agentBackends?.isEmpty == false {
-                Button("Agent") { UserDefaults.standard.set(SettingsSection.agents.rawValue, forKey: PreferenceKey.settingsSection); openSettings() }
+                Button("Agent") { UserDefaults.standard.set(SettingsSection.agents.rawValue, forKey: PreferenceKey.settingsSection); openSettings() }.buttonStyle(SolidButtonStyle(kind: .secondary))
             }
             if declared?.modelSources?.isEmpty == false || !item.contributes.modelSources.isEmpty {
-                Button("模型提供商") { UserDefaults.standard.set(SettingsSection.modelProviders.rawValue, forKey: PreferenceKey.settingsSection); openSettings() }
+                Button("模型提供商") { UserDefaults.standard.set(SettingsSection.modelProviders.rawValue, forKey: PreferenceKey.settingsSection); openSettings() }.buttonStyle(SolidButtonStyle(kind: .secondary))
             }
         }
         if !views.isEmpty {
@@ -564,7 +564,7 @@ struct PluginsPage: View {
                     HStack {
                         Text(localizedText(view.title, fallback: view.id)); Spacer()
                         if view.locations.contains("sidebar") {
-                            Button("打开") { workbench.page = nil; workbench.showInspector(InspectorTab(rawValue: view.id)) }
+                            Button("打开") { workbench.page = nil; workbench.showInspector(InspectorTab(rawValue: view.id)) }.buttonStyle(SolidButtonStyle(kind: .secondary))
                                 .disabled(!item.enabled || item.stopping != nil || workbench.currentProject == nil || !workbench.inspectorViews.contains { $0.id == view.id })
                         }
                     }
@@ -581,11 +581,11 @@ struct PluginsPage: View {
                             let rejected = PluginKeybindings.resolve(workbench.plugins).rejected.contains(command.id)
                             Text(key).font(.caption).foregroundStyle(palette.fg3)
                                 .opacity(rejected ? 0.5 : 1).strikethrough(rejected)
-                                .help(rejected ? "快捷键未生效" : "")
+                                .tip(rejected ? "快捷键未生效" : "")
                         }
                         Button("运行") {
                             if let command = workbench.pluginCommandList.first(where: { $0.id == command.id }) { workbench.pluginCommands.run(command, in: workbench) }
-                        }.disabled(!workbench.pluginCommandList.contains { $0.id == command.id } || store.busy)
+                        }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(!workbench.pluginCommandList.contains { $0.id == command.id } || store.busy)
                     }
                 }
             }
@@ -602,7 +602,7 @@ struct PluginsPage: View {
                 ForEach(Array((appearance.palettes + appearance.fonts + appearance.backgrounds + appearance.presets).enumerated()), id: \.offset) { _, entry in
                     Text(localizedText(entry.title, fallback: entry.id)).font(.callout)
                 }
-                Button("选择外观") { UserDefaults.standard.set(SettingsSection.appearance.rawValue, forKey: PreferenceKey.settingsSection); openSettings() }
+                Button("选择外观") { UserDefaults.standard.set(SettingsSection.appearance.rawValue, forKey: PreferenceKey.settingsSection); openSettings() }.buttonStyle(SolidButtonStyle(kind: .secondary))
             }
         }
         if declared?.sharePublisher != nil || item.contributes.sharePublisher != nil {
@@ -612,7 +612,7 @@ struct PluginsPage: View {
             }
         }
         ForEach(actions, id: \.id) { action in
-            Button(action.label) { flow = action }.disabled(store.busy || store.selected == nil || !item.enabled || !item.actions.contains { $0.id == action.id })
+            Button(action.label) { flow = action }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || store.selected == nil || !item.enabled || !item.actions.contains { $0.id == action.id })
         }
     }
     private var browseEntries: [PluginMarketEntry] {
@@ -632,7 +632,7 @@ struct PluginsPage: View {
                         Text(message).font(.caption).foregroundStyle(palette.fg3).textSelection(.enabled)
                     }
                     Spacer()
-                    Button("重试") { Task { await store.loadMarket() } }.disabled(store.marketLoading)
+                    Button("重试") { Task { await store.loadMarket() } }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.marketLoading)
                 }
             }
         }
@@ -646,7 +646,7 @@ struct PluginsPage: View {
                             Text(source.error ?? "").font(.caption).foregroundStyle(palette.fg3).textSelection(.enabled)
                         }
                         Spacer()
-                        Button("重试") { Task { await store.loadMarket(refresh: true) } }.disabled(store.marketLoading)
+                        Button("重试") { Task { await store.loadMarket(refresh: true) } }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.marketLoading)
                     }
                 }
             }
@@ -671,14 +671,14 @@ struct PluginsPage: View {
     @ViewBuilder private func marketAction(_ entry: PluginMarketEntry) -> some View {
         if let installed = entry.installed {
             if installed.sameSource && entry.update {
-                Button("更新") { installFromMarket(entry) }.disabled(store.busy || !store.connected)
+                Button("更新") { installFromMarket(entry) }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || !store.connected)
             } else {
-                Button("已安装") {}.disabled(true)
+                Button("已安装") {}.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(true)
             }
         } else if !entry.compatible {
-            Button("不兼容") {}.disabled(true)
+            Button("不兼容") {}.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(true)
         } else {
-            Button("安装") { installFromMarket(entry) }.disabled(store.busy || !store.connected)
+            Button("安装") { installFromMarket(entry) }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy || !store.connected)
         }
     }
 
@@ -691,91 +691,92 @@ struct PluginsPage: View {
         localizedText(entry.title, fallback: entry.id)
     }
 
-    private func marketDetail(_ entry: PluginMarketEntry) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Space.md) {
-                PluginIcon(id: entry.id, title: marketTitle(entry), size: 36)
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(marketTitle(entry)).font(.title3.weight(.semibold)).foregroundStyle(palette.fg).lineLimit(1)
-                    Text([entry.vendor, "v" + entry.version, entry.date, store.multipleSources ? store.sourceName(entry.sourceId) : nil].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(palette.fg3)
-                }
-                Spacer(minLength: Space.md)
-                marketAction(entry)
-                Button(action: { browsed = nil }) { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
-                    .buttonStyle(IconButtonStyle(size: 26))
-                    .help("关闭").accessibilityLabel("关闭").keyboardShortcut(.cancelAction)
-            }.padding(Space.xl)
-            Divider().overlay(palette.line)
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.lg) {
-                    let description = localizedText(entry.description_, fallback: "")
-                    if !description.isEmpty { Text(description).font(.callout).foregroundStyle(palette.fg3).textSelection(.enabled) }
-                    if !entry.capabilities.isEmpty {
-                        VStack(alignment: .leading, spacing: Space.sm) {
-                            Text("权限").font(.callout.weight(.medium))
-                            ForEach(entry.capabilities, id: \.self) { value in
-                                Text(capability(value)).font(.callout)
-                                if value == "models.provide" { modelSourceNote(entry.modelSources?.map(\.hosts) ?? []) }
-                                if value == "process.exec" { executableNote(entry.executables ?? []) }
-                            }
-                        }
-                    }
-                    if let readme = entry.readme, !readme.isEmpty,
-                       let text = try? AttributedString(markdown: readme, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                        Text(text).font(.callout).foregroundStyle(palette.fg2).textSelection(.enabled)
-                            // The README comes from the index: only web links open.
-                            .environment(\.openURL, OpenURLAction { url in
-                                guard ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return .discarded }
-                                return .systemAction
-                            })
-                    }
-                    HStack(spacing: Space.lg) {
-                        if let page = entry.page, let url = URL(string: page), ["https", "http"].contains(url.scheme) {
-                            Link("在网页中查看", destination: url).font(.callout)
-                        }
-                        if let source = entry.source, let url = URL(string: source), url.scheme == "https" {
-                            Link("源码", destination: url).font(.callout)
-                        }
-                    }
-                }
-                .padding(Space.xl)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    /// The market sheet's main button: install or update when there is something to do, otherwise the state, disabled.
+    private func marketPrimary(_ entry: PluginMarketEntry) -> SheetAction {
+        let ready = !store.busy && store.connected
+        if let installed = entry.installed {
+            if installed.sameSource && entry.update {
+                return SheetAction("更新", isEnabled: ready) { installFromMarket(entry) }
             }
+            return SheetAction("已安装", isEnabled: false) {}
         }
-        .frame(width: 560, height: 560)
-        .background(palette.bg)
+        if !entry.compatible { return SheetAction("不兼容", isEnabled: false) {} }
+        return SheetAction("安装", isEnabled: ready) { installFromMarket(entry) }
+    }
+
+    private func marketDetail(_ entry: PluginMarketEntry) -> some View {
+        SheetScaffold(
+            Text(verbatim: marketTitle(entry)),
+            detail: Text(verbatim: [entry.vendor, "v" + entry.version, entry.date, store.multipleSources ? store.sourceName(entry.sourceId) : nil].compactMap { $0 }.joined(separator: " · ")),
+            width: .content,
+            primary: marketPrimary(entry),
+            cancelTitle: "关闭",
+            onCancel: { browsed = nil }
+        ) {
+            VStack(alignment: .leading, spacing: Space.lg) {
+                let description = localizedText(entry.description_, fallback: "")
+                if !description.isEmpty { Text(description).font(.callout).foregroundStyle(palette.fg3).textSelection(.enabled) }
+                if !entry.capabilities.isEmpty {
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        Text("权限").font(.callout.weight(.medium))
+                        ForEach(entry.capabilities, id: \.self) { value in
+                            Text(capability(value)).font(.callout)
+                            if value == "models.provide" { modelSourceNote(entry.modelSources?.map(\.hosts) ?? []) }
+                            if value == "process.exec" { executableNote(entry.executables ?? []) }
+                        }
+                    }
+                }
+                if let readme = entry.readme, !readme.isEmpty,
+                   let text = try? AttributedString(markdown: readme, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                    Text(text).font(.callout).foregroundStyle(palette.fg2).textSelection(.enabled)
+                        // The README comes from the index: only web links open.
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return .discarded }
+                            return .systemAction
+                        })
+                }
+                HStack(spacing: Space.lg) {
+                    if let page = entry.page, let url = URL(string: page), ["https", "http"].contains(url.scheme) {
+                        Link("在网页中查看", destination: url).font(.callout)
+                    }
+                    if let source = entry.source, let url = URL(string: source), url.scheme == "https" {
+                        Link("源码", destination: url).font(.callout)
+                    }
+                }
+            }
+            .frame(minHeight: 200, alignment: .top)
+        }
     }
 
     private var grantSheet: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            Text(store.grant?.id ?? "").font(.title3.weight(.semibold))
-            Text(store.grant?.version ?? "").font(.caption).foregroundStyle(palette.fg3)
-            ForEach(store.grant?.capabilities ?? [], id: \.self) { value in
-                Text(capability(value))
-                if value == "models.provide" { modelSourceNote(store.grant?.modelSources?.map(\.hosts) ?? []) }
-                if value == "process.exec" { executableNote(store.grant?.executables ?? []) }
+        SheetScaffold(
+            Text(verbatim: store.grant?.id ?? ""),
+            detail: Text(verbatim: store.grant?.version ?? ""),
+            primary: SheetAction(
+                "安装",
+                isEnabled: !(store.grant?.trustedRequired == true && (!store.trustedInstall || store.grant?.trustedAllowed != true))
+            ) {
+                Task { await store.install(grant: store.grant?.capabilities ?? [], trusted: store.trustedInstall && store.grant?.trustedAllowed == true) }
+            },
+            onCancel: { store.cancelInstall() },
+            busy: store.busy
+        ) {
+            VStack(alignment: .leading, spacing: Space.md) {
+                ForEach(store.grant?.capabilities ?? [], id: \.self) { value in
+                    Text(capability(value))
+                    if value == "models.provide" { modelSourceNote(store.grant?.modelSources?.map(\.hosts) ?? []) }
+                    if value == "process.exec" { executableNote(store.grant?.executables ?? []) }
+                }
+                if store.grant?.trustedAllowed == true {
+                    Toggle("信任此插件", isOn: Binding(get: { store.trustedInstall }, set: { store.trustedInstall = $0 })).disabled(store.busy)
+                    Text("允许插件使用 Riffet 的文件、网络和进程权限").font(.caption).foregroundStyle(palette.fg3)
+                } else if store.grant?.trustedRequired == true {
+                    Text("请在服务器所在设备上安装此插件").font(.caption).foregroundStyle(palette.fg3)
+                }
+                Text("安装到当前连接的服务器").font(.caption).foregroundStyle(palette.fg3)
             }
-            if store.grant?.trustedAllowed == true {
-                Toggle("信任此插件", isOn: Binding(get: { store.trustedInstall }, set: { store.trustedInstall = $0 })).disabled(store.busy)
-                Text("允许插件使用 Riffet 的文件、网络和进程权限").font(.caption).foregroundStyle(palette.fg3)
-            } else if store.grant?.trustedRequired == true {
-                Text("请在服务器所在设备上安装此插件").font(.caption).foregroundStyle(palette.fg3)
-            }
-            Text("安装到当前连接的服务器").font(.caption).foregroundStyle(palette.fg3)
-            HStack {
-                Spacer()
-                Button("取消") { store.cancelInstall() }.disabled(store.busy)
-                Button("安装") { Task { await store.install(grant: store.grant?.capabilities ?? [], trusted: store.trustedInstall && store.grant?.trustedAllowed == true) } }
-                    .disabled(store.busy || store.grant?.trustedRequired == true && (!store.trustedInstall || store.grant?.trustedAllowed != true))
-            }
-        }.padding(Space.xl).frame(width: 440).interactiveDismissDisabled(store.busy)
-    }
-    private func groupOf(_ item: PluginDescriptor) -> String {
-        let declared = item.declared
-        if declared?.agentBackends?.isEmpty == false || declared?.modelSources?.isEmpty == false { return "agents" }
-        if declared?.appearance != nil || declared?.tasks?.isEmpty == false || declared?.views?.contains(where: { !$0.locations.contains("settings") }) == true { return "workbench" }
-        return "services"
+        }
+        .interactiveDismissDisabled(store.busy)
     }
     private func groupTitle(_ group: String) -> String {
         switch group {

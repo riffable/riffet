@@ -6,6 +6,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val BaseDesignDimensions = mapOf(
@@ -62,6 +63,8 @@ internal val BaseDesignDimensions = mapOf(
     "pageTitleGap" to 16.0,
 )
 internal val RiffetDimensions = mapOf(
+    "rowHeight" to 48.0,
+    "rowSubtitleHeight" to 60.0,
     "iconSize" to 22.0,
     "smallIconSize" to 16.0,
     "buttonIconSize" to 18.0,
@@ -70,7 +73,7 @@ internal val RiffetDimensions = mapOf(
     "pageTitleGap" to 8.0,
     "groupRadius" to 16.0,
     "menuRadius" to 14.0,
-    "controlRadius" to 12.0,
+    "controlRadius" to 8.0,
     "rowRadius" to 10.0,
     "selectionRadius" to 8.0,
     "composerRadius" to 24.0,
@@ -87,10 +90,10 @@ internal val RiffetDimensions = mapOf(
     "switchThumbSize" to 24.0,
     "sliderTrackHeight" to 4.0,
     "sliderThumbSize" to 22.0,
-    "floatingShadowRadius" to 18.0,
-    "floatingShadowLiftedRadius" to 28.0,
-    "floatingShadowOffset" to 6.0,
-    "floatingShadowSpread" to -6.0,
+    "floatingShadowRadius" to 24.0,
+    "floatingShadowLiftedRadius" to 32.0,
+    "floatingShadowOffset" to 8.0,
+    "floatingShadowSpread" to 0.0,
 )
 internal val DefaultMotionTokens = mapOf(
     "pageEnter" to 300.0,
@@ -100,6 +103,7 @@ internal val DefaultMotionTokens = mapOf(
     "pressOpacity" to 0.8,
     "disabledOpacity" to 0.38,
     "floatingShadowOpacity" to 0.12,
+    "floatingShadowDarkOpacity" to 0.36,
     "popScale" to 0.8,
     "sharedAxisFraction" to 0.16666666666666666,
     "short" to 150.0,
@@ -121,6 +125,7 @@ internal val RiffetMotionTokens = DefaultMotionTokens + mapOf(
     "popScale" to 0.92,
     "sharedAxisFraction" to 0.12,
     "floatingShadowOpacity" to 0.1,
+    "floatingShadowDarkOpacity" to 0.4,
     "short" to 160.0,
     "medium" to 260.0,
     "long" to 360.0,
@@ -133,3 +138,96 @@ internal val RiffetMotionTokens = DefaultMotionTokens + mapOf(
 internal val StandardMotionEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 internal val MobileMonoText = TextStyle(fontSize = 14.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace)
 internal val MobileMonoSmallText = TextStyle(fontSize = 13.sp, lineHeight = 20.sp, fontFamily = FontFamily.Monospace)
+internal val MobileObjectRowTitleText = TextStyle(fontSize = 16.sp, lineHeight = 22.sp)
+internal val MobileObjectRowDetailText = TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
+internal val ObjectRowHeight = 64.dp
+internal val NewSessionMarkSize = 64.dp
+internal val NewSessionMarkFoldedSize = 48.dp
+internal val NewSessionMarkGap = 22.dp
+internal val NewSessionPlaceGap = 6.dp
+internal val NewSessionFoldDistance = 160.dp
+internal const val MistGlowBreath = 0.18f
+internal const val MistGlowFoldedScale = 0.8f
+internal val MistGlowClearance = 16.dp
+internal const val MistGlowGreyFloor = 0.3f
+internal const val MistGlowWarmHueFrom = 15f
+internal const val MistGlowWarmHueTo = 100f
+internal const val MistGlowWarmOpacity = 0.75f
+internal const val MistGlowWarmChroma = 1.25f
+internal val MistGlowWarmHueShifts = floatArrayOf(-18f, -30f, 8f, -12f)
+internal val MistGlowLight = listOf(
+    MistGlowRecipe(x = 0.08f, y = 0.13f, radius = 150f, blur = 105f, scaleX = 1.25f, scaleY = 0.9f, rotation = 20f, lightness = 0.895f, chroma = 0.05f, hueShift = 0f, opacity = 0.8f, driftX = 22f, driftY = 16f, driftPeriodX = 34f, driftPeriodY = 27f, breathPeriod = 10f),
+    MistGlowRecipe(x = 0.94f, y = 0.72f, radius = 165f, blur = 110f, scaleX = 1.2f, scaleY = 0.85f, rotation = -15f, lightness = 0.905f, chroma = 0.05f, hueShift = -32f, opacity = 0.7f, driftX = 20f, driftY = 18f, driftPeriodX = 38f, driftPeriodY = 30f, breathPeriod = 11f),
+    MistGlowRecipe(x = 1f, y = 0.34f, radius = 100f, blur = 80f, scaleX = 0.9f, scaleY = 1.1f, rotation = 0f, lightness = 0.91f, chroma = 0.05f, hueShift = 28f, opacity = 0.66f, driftX = 14f, driftY = 24f, driftPeriodX = 29f, driftPeriodY = 36f, breathPeriod = 8.5f),
+    MistGlowRecipe(x = 0.04f, y = 0.6f, radius = 90f, blur = 75f, scaleX = 1f, scaleY = 1.15f, rotation = 0f, lightness = 0.915f, chroma = 0.045f, hueShift = 12f, opacity = 0.46f, driftX = 12f, driftY = 20f, driftPeriodX = 31f, driftPeriodY = 40f, breathPeriod = 9.5f),
+)
+internal val MistGlowDark = listOf(
+    MistGlowRecipe(x = 0.08f, y = 0.13f, radius = 150f, blur = 105f, scaleX = 1.25f, scaleY = 0.9f, rotation = 20f, lightness = 0.4f, chroma = 0.1f, hueShift = 0f, opacity = 0.62f, driftX = 22f, driftY = 16f, driftPeriodX = 34f, driftPeriodY = 27f, breathPeriod = 10f),
+    MistGlowRecipe(x = 0.94f, y = 0.72f, radius = 165f, blur = 110f, scaleX = 1.2f, scaleY = 0.85f, rotation = -15f, lightness = 0.4f, chroma = 0.095f, hueShift = -32f, opacity = 0.55f, driftX = 20f, driftY = 18f, driftPeriodX = 38f, driftPeriodY = 30f, breathPeriod = 11f),
+    MistGlowRecipe(x = 1f, y = 0.34f, radius = 100f, blur = 80f, scaleX = 0.9f, scaleY = 1.1f, rotation = 0f, lightness = 0.42f, chroma = 0.1f, hueShift = 28f, opacity = 0.5f, driftX = 14f, driftY = 24f, driftPeriodX = 29f, driftPeriodY = 36f, breathPeriod = 8.5f),
+    MistGlowRecipe(x = 0.04f, y = 0.6f, radius = 90f, blur = 75f, scaleX = 1f, scaleY = 1.15f, rotation = 0f, lightness = 0.4f, chroma = 0.09f, hueShift = 12f, opacity = 0.4f, driftX = 12f, driftY = 20f, driftPeriodX = 31f, driftPeriodY = 40f, breathPeriod = 9.5f),
+)
+internal const val TabBarFaceInset = 4f
+internal const val SettingsCoverAvatar = 92f
+internal const val SettingsCoverTabletAvatar = 64f
+internal const val SettingsCoverAvatarFolded = 32f
+internal const val SettingsCoverAvatarCenter = 54f
+internal const val SettingsCoverNameTop = 114f
+internal const val SettingsCoverServerTop = 154f
+internal const val SettingsCoverListTop = 208f
+internal const val SettingsCoverSolid = 58f
+internal const val SettingsCoverHeight = 308f
+internal const val SettingsCoverFade = 110f
+internal const val SettingsCoverCollapse = 200f
+internal const val SettingsCoverParallax = 0.5f
+internal const val SettingsCoverServerOut = 0.3f
+internal const val SettingsCoverNameOut = 0.45f
+internal const val SettingsCoverNameShrink = 0.08f
+internal const val SettingsCoverCoverOut = 0.35f
+internal const val SettingsCoverTitleIn = 0.65f
+internal const val SettingsCoverTitleRise = 8f
+internal const val SettingsCoverBarIn = 0.5f
+internal val SettingsCoverPaperLight = floatArrayOf(0.91f, 0.026f)
+internal val SettingsCoverPaperDark = floatArrayOf(0.245f, 0.026f)
+internal const val SidePaneServerTop = 4f
+internal const val SidePaneServerHeight = 56f
+internal const val SidePaneServerDot = 6f
+internal const val SidePaneFootTop = 8f
+internal const val SidePaneFadeTop = 16f
+internal const val SidePaneFadeBottom = 28f
+internal const val SidePaneRecentProjects = 7f
+internal const val SidePaneHeadTop = 16f
+internal const val SidePaneMark = 40f
+internal const val SidePaneAvatar = 56f
+internal const val SidePaneTitleTop = 12f
+internal const val SidePaneTitleInset = 40f
+internal const val SidePaneRoleInset = 32f
+internal const val SidePaneSubtitleGap = 4f
+internal const val SidePaneTintSolid = 120f
+internal const val SidePaneTintEnd = 300f
+internal val SidePaneTintLight = floatArrayOf(0.955f, 0.018f)
+internal val SidePaneTintDark = floatArrayOf(0.23f, 0.02f)
+internal const val SidePaneTilesTop = 16f
+internal const val SidePaneTileHeight = 62f
+internal const val SidePaneTileGap = 8f
+internal const val SidePaneTileLabelGap = 5f
+internal const val SidePaneBarMark = 22f
+internal const val SidePaneBarGap = 10f
+internal const val SidePaneBarFade = 16f
+internal const val SidePaneFootnoteTop = 12f
+internal const val SidePaneSheetTop = 24f
+internal const val SidePaneSheetMark = 28f
+internal val AdaptiveTabletMinWidth = 600.dp
+internal val AdaptiveDockedSidebarMinWidth = 880.dp
+internal val AdaptiveSmallWindowHeightThreshold = 480.dp
+internal val AdaptiveSidebarWidth = 320.dp
+internal val AdaptiveDetailsWidth = 360.dp
+internal val AdaptiveConversationMinWidth = 560.dp
+internal val AdaptiveReadingWidth = 760.dp
+internal val AdaptiveSwitcherWidth = 360.dp
+internal val AdaptivePickerWidth = 400.dp
+internal val AdaptiveSettingsSheetInset = 40.dp
+internal val AdaptiveSettingsSheetMaxWidth = 960.dp
+internal val AdaptiveSettingsCategoryWidth = 280.dp
+internal val AdaptiveSmallWindowApprovalButtonHeight = 44.dp
+internal val AdaptiveSmallWindowApprovalButtonMinWidth = 64.dp

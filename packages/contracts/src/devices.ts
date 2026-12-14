@@ -50,6 +50,10 @@ export interface RiffetNotice {
   readAt?: string;
   /** Optional display name of the sender (e.g. team member name or plugin name). */
   senderName?: string;
+  /** Optional idempotency key for stateful notices that update/withdraw instead of duplicating. */
+  key?: string;
+  /** `message` stays in history after read; `waiting` represents an active confirmation prompt resolved once handled. */
+  kind?: 'message' | 'waiting';
 }
 
 export interface InboxNoticeList { notices: RiffetNotice[] }
@@ -96,7 +100,7 @@ export interface DevicePushRoute { route: 'direct' | 'none'; reason?: 'no_key' |
 /** `GET /api/devices`. A device that never reported has no capabilities and does not allow control. */
 export interface DeviceInfo {
   id: string; name: string; platform?: DevicePlatform; appVersion?: string; createdAt: string; lastSeenAt?: string;
-  /** Whether the device's stream is open now. */
+  /** Whether the device is connected now: its device stream or a list stream is open, whether or not it allows control. */
   online: boolean; capabilities: DeviceCapability[]; allowControl: boolean;
   /** Present for iOS devices and any device that registered for push. */
   push?: DevicePushRoute;

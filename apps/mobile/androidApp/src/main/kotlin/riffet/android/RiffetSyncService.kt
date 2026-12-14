@@ -14,10 +14,13 @@ import android.os.IBinder
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import riffet.shared.AppLog
 import riffet.shared.AppLanguages
 import riffet.shared.DeviceControl
+import riffet.shared.RiffetAndroid
 
 /**
  * Keeps the process in the foreground state while a conversation is mid-turn, or a session stream
@@ -40,8 +43,8 @@ class RiffetSyncService : Service() {
         refreshChannel(manager)
         // In onCreate, not onStartCommand: a stop that races the start must still find the service
         // already in the foreground, or Android kills the app for a missed startForeground.
-        enterForeground(notification(RiffetHost.live.value))
-        running = true
+        if (!promote()) return
+        RiffetHost.observe()
         scope.launch {
             RiffetHost.live.collect { status -> refreshNotification(manager, status) }
         }
@@ -56,8 +59,23 @@ class RiffetSyncService : Service() {
         scope.launch {
             while (true) {
                 delay(BACKGROUND_REFRESH_MILLIS)
-                if (RiffetHost.networkAvailable) RiffetHost.store.value?.refresh()
+                if (RiffetHost.networkAvailable) RiffetHost.currentStore?.refresh()
             }
+        }
+    }
+
+    /** A successful startForegroundService request does not mean promotion succeeded. */
+    private fun promote(): Boolean {
+        return try {
+            enterForeground(notification(RiffetHost.live.value))
+            running.value = true
+            true
+        } catch (failure: RuntimeException) {
+            AppLog.log("app", "keep-alive promotion refused ${failure::class.simpleName}")
+            running.value = false
+            locationTyped = false
+            stopSelf()
+            false
         }
     }
 
@@ -94,7 +112,7 @@ class RiffetSyncService : Service() {
         // With location allowed, the `location` type is what lets a device call read a fix while the
         // app is in the background. Android refuses it when started from the background (a lease's
         // alarm, boot); the service then runs without it.
-        if (DeviceControl.allowed.value && locationAllowed()) {
+        if (DeviceControl.allowed.value && (locationTyped || RiffetAndroid.currentActivity() != null) && locationAllowed()) {
             try {
                 startForeground(NOTIFICATION_ID, notification, base or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
                 locationTyped = true
@@ -112,7 +130,7 @@ class RiffetSyncService : Service() {
             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_REFRESH_TYPES) enterForeground(notification(RiffetHost.live.value))
+        if (intent?.action == ACTION_REFRESH_TYPES && running.value) promote()
         return START_NOT_STICKY
     }
 
@@ -134,7 +152,7 @@ class RiffetSyncService : Service() {
     }
 
     override fun onDestroy() {
-        running = false
+        running.value = false
         locationTyped = false
         scope.cancel()
         super.onDestroy()
@@ -180,17 +198,32 @@ class RiffetSyncService : Service() {
         var locationTyped = false
             private set
 
-        @Volatile
-        private var running = false
+        private val running = MutableStateFlow(false)
+        val active = running.asStateFlow()
+
+        /** Only requestStart starts this service. Its callbacks publish the actual state. */
+        fun requestStart(context: Context): Boolean {
+            if (running.value) {
+                if (!locationTyped && DeviceControl.allowed.value && RiffetAndroid.currentActivity() != null) refreshTypes(context)
+                return true
+            }
+            return try {
+                context.startForegroundService(Intent(context, RiffetSyncService::class.java)) != null
+            } catch (failure: RuntimeException) {
+                AppLog.log("app", "keep-alive start refused ${failure::class.simpleName}")
+                false
+            }
+        }
 
         private const val ACTION_REFRESH_TYPES = "riffet.keepalive.REFRESH_TYPES"
 
         /** A permission changed while the service runs (the app is in front): take up the matching types. */
         fun refreshTypes(context: Context) {
-            if (!running) return
+            if (!running.value) return
             try {
                 context.startService(Intent(context, RiffetSyncService::class.java).setAction(ACTION_REFRESH_TYPES))
-            } catch (_: RuntimeException) {
+            } catch (failure: RuntimeException) {
+                AppLog.log("app", "keep-alive type refresh refused ${failure::class.simpleName}")
             }
         }
 

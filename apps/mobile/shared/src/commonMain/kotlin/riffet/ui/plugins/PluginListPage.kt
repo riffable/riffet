@@ -1,0 +1,131 @@
+package riffet.ui.plugins
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import org.jetbrains.compose.resources.stringResource
+import riffet.shared.PluginDescriptor
+import riffet.shared.PluginGroup
+import riffet.shared.placement
+import riffet.ui.design.EmptyState
+import riffet.ui.design.GroupRow
+import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.icons.RiffetIcons
+import riffet.ui.settings.extensions.CenteredSpinner
+import riffet.ui.settings.PageBanner
+import riffet.ui.settings.SettingsGroup
+import riffet.ui.settings.SettingsNoticeKind
+import riffet.ui.settings.SettingsPage
+import riffet.ui.theme.LocalRiffetColors
+import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.app_operation_failed
+import riffet_mobile.shared.generated.resources.plugin_group_agents
+import riffet_mobile.shared.generated.resources.plugin_group_models
+import riffet_mobile.shared.generated.resources.plugin_group_pages
+import riffet_mobile.shared.generated.resources.plugin_group_panels
+import riffet_mobile.shared.generated.resources.plugin_group_sessions
+import riffet_mobile.shared.generated.resources.plugin_group_share
+import riffet_mobile.shared.generated.resources.plugin_group_bots
+import riffet_mobile.shared.generated.resources.plugin_group_appearance
+import riffet_mobile.shared.generated.resources.plugin_group_background
+import riffet_mobile.shared.generated.resources.plugins_empty
+import riffet_mobile.shared.generated.resources.plugins_empty_title
+import riffet_mobile.shared.generated.resources.plugins_title
+import riffet_mobile.shared.generated.resources.settings_disabled
+import riffet_mobile.shared.generated.resources.settings_retry
+
+/**
+ * 设置 › 插件 (plugin-clients.md §5.2, plugins.md §13): a directory of the server's plugins (mobile.md §2.1), grouped
+ * by where each shows up in Riffet ([placement]); empty groups are left out and plugins that are off follow under
+ * 已停用. One row each: mark, name, one line of description, which a status out of the ordinary replaces in its tone. A
+ * row opens the plugin's full page when it has one (`main` with `renderer: page`), else its plugin page. Turning
+ * plugins on, installing and the rest are Web's.
+ */
+@Composable
+internal fun PluginListPage(onBack: () -> Unit, onOpen: (PluginDescriptor) -> Unit) {
+    val server = riffet.ui.agents.rememberPluginServer()
+    val directory = server?.plugins
+    LaunchedEffect(directory) { directory?.ensureLoaded() }
+    val state by remember(directory) { directory?.state ?: NoDirectory }.collectAsState()
+    val failed = stringResource(Res.string.app_operation_failed)
+    val titles = groupTitles()
+    SettingsPage(
+        stringResource(Res.string.plugins_title), onBack,
+        refreshing = state.loading && state.loaded,
+        onRefresh = { directory?.refresh() },
+    ) {
+        state.error?.let { message ->
+            PageBanner(message.ifEmpty { failed }, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry)) { directory?.refresh() }
+        }
+        when {
+            !state.loaded -> if (state.error == null) CenteredSpinner()
+            state.plugins.isEmpty() -> EmptyState(
+                message = stringResource(Res.string.plugins_empty),
+                title = stringResource(Res.string.plugins_empty_title),
+                icon = RiffetIcons.Puzzle,
+                fill = false,
+            )
+            else -> {
+                val grouped = remember(state.plugins) {
+                    val (on, off) = state.plugins.partition { it.enabled }
+                    val byGroup = on.groupBy { it.placement }
+                    PluginGroup.entries.mapNotNull { group -> byGroup[group]?.let { group to it } } to
+                        off.sortedBy { it.placement.ordinal }
+                }
+                grouped.first.forEach { (group, plugins) ->
+                    SettingsGroup(titles.getValue(group)) { plugins.forEach { PluginRow(it) { onOpen(it) } } }
+                }
+                if (grouped.second.isNotEmpty()) SettingsGroup(stringResource(Res.string.settings_disabled)) {
+                    grouped.second.forEach { PluginRow(it) { onOpen(it) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun groupTitles(): Map<PluginGroup, String> = mapOf(
+    PluginGroup.AGENTS to stringResource(Res.string.plugin_group_agents),
+    PluginGroup.MODELS to stringResource(Res.string.plugin_group_models),
+    PluginGroup.PAGES to stringResource(Res.string.plugin_group_pages),
+    PluginGroup.PANELS to stringResource(Res.string.plugin_group_panels),
+    PluginGroup.SESSIONS to stringResource(Res.string.plugin_group_sessions),
+    PluginGroup.SHARE to stringResource(Res.string.plugin_group_share),
+    PluginGroup.BOTS to stringResource(Res.string.plugin_group_bots),
+    PluginGroup.APPEARANCE to stringResource(Res.string.plugin_group_appearance),
+    PluginGroup.BACKGROUND to stringResource(Res.string.plugin_group_background),
+)
+
+/** One plugin: its mark, its name and one line about it; a plugin that is off has both mark and name faded. */
+@Composable
+private fun PluginRow(plugin: PluginDescriptor, onClick: () -> Unit) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val status = if (plugin.statusException) pluginStatusText(plugin) else null
+    val tone = pluginStatusTone(plugin.status?.state)
+    GroupRow(
+        title = plugin.shownTitle,
+        subtitle = status ?: plugin.shownDescription,
+        subtitleColor = if (status != null) tone else null,
+        titleColor = if (plugin.enabled) null else colors.fg3,
+        leading = {
+            Box(Modifier.alpha(if (plugin.enabled) 1f else DISABLED_MARK_ALPHA)) {
+                PluginMark(plugin, metrics.iconSize, tint = colors.fg)
+            }
+        },
+        chevron = true,
+        onClick = onClick,
+    )
+}
+
+/** How far an off plugin's mark fades, to the weight of its faded name. */
+private const val DISABLED_MARK_ALPHA = 0.5f
+
+private val NoDirectory: StateFlow<PluginDirectoryState> = MutableStateFlow(PluginDirectoryState())

@@ -245,7 +245,6 @@ private struct TasksContent: View {
     var body: some View {
         VStack(spacing: 0) {
             actionBar
-            PanelRule()
             if let error = model.error { GitInlineError(message: error) }
             if let task = model.current {
                 TaskDetail(workbench: workbench, task: task, model: model)
@@ -442,7 +441,7 @@ private struct TaskStateGlyph: View {
         }
         .font(.riffet(size: S(12)))
         .frame(width: 16)
-        .help(label)
+        .tip(label)
         .accessibilityLabel(label)
     }
 
@@ -479,7 +478,7 @@ private struct DiagnosticRow: View {
                 .font(.riffet(size: S(11)))
                 .foregroundStyle(error ? palette.danger : palette.warning)
                 .frame(width: 16)
-                .help(error ? String(localized: "错误") : String(localized: "警告"))
+                .tip(error ? String(localized: "错误") : String(localized: "警告"))
             VStack(alignment: .leading, spacing: 1) {
                 Text(diagnostic.message)
                     .font(.riffet(size: S(12)))
@@ -527,7 +526,7 @@ private struct ArtifactRow: View {
         .padding(.horizontal, Space.sm)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(String(localized: "下载"))
+        .tip(String(localized: "下载"))
     }
 }
 

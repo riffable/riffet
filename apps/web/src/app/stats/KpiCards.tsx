@@ -20,7 +20,7 @@ export function KpiCards({ summary, series, compareLabel }: { summary: StatsSumm
   const cards = buildKpis(summary, series);
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-x-4 gap-y-5 rounded-2xl bg-subtle p-5 sm:grid-cols-[1.4fr_repeat(3,minmax(0,1fr))] sm:items-center sm:gap-6">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-5 rounded-card bg-subtle p-5 sm:grid-cols-[1.4fr_repeat(3,minmax(0,1fr))] sm:items-center sm:gap-6">
         {cards.slice(0, 4).map((card, index) => <Kpi key={card.id} card={card} reduced={reduced} compareLabel={compareLabel} prominent={index === 0} />)}
       </div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 px-1 py-1 sm:grid-cols-4">

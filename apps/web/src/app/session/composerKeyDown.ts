@@ -14,12 +14,10 @@ export function handleComposerKeyDown(
     browsing: string | undefined;
     trigger: Trigger | null;
     browseInto: (folderId?: string) => void;
-    projectRowsCount: number;
+    /** The highlighted `@` row opens a project: → steps into it. */
+    projectHighlighted: boolean;
     highlight: number;
     setHighlight: Dispatch<SetStateAction<number>>;
-    filesCount: number;
-    agentRowsCount: number;
-    sessionFilesCount: number;
     menuLength: number;
     choose: (index: number) => void;
     agentMentions?: AgentMentionSource;
@@ -52,7 +50,7 @@ export function handleComposerKeyDown(
   if (context.browsing && !context.trigger?.query && (event.key === 'ArrowLeft' || event.key === 'Backspace') && event.currentTarget.selectionStart === event.currentTarget.selectionEnd) {
     event.preventDefault(); context.browseInto(undefined); return;
   }
-  if (context.projectRowsCount && event.key === 'ArrowRight' && context.highlight >= context.filesCount + context.agentRowsCount + context.sessionFilesCount && context.highlight < context.menuLength) {
+  if (context.projectHighlighted && event.key === 'ArrowRight') {
     event.preventDefault(); context.choose(context.highlight); return;
   }
   // Written inline `@` references behave as atomic units: ← / → jumps cleanly across them without entering inside.

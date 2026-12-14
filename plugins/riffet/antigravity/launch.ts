@@ -1,15 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { AGENT_CALL_BUDGET } from '@contracts';
 import type { AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
+import { canonicalPath, isWithinPath, parseVersion, runProcess, samePathSync, versionAtLeast } from '@riffet/plugin-api/kit';
 import { prepareBridge, readJson, writeJson } from './bridge.js';
 import { sha } from './composer.js';
-import { agyLaunchConfig, agyProfileEnvironment, agySelection, agySessionLayout, parseAgyProfile, prepareAgySession, type PreparedAgySession } from './config.js';
+import { agyAppearanceTone, agyLaunchConfig, agyProfileEnvironment, agySelection, agySessionGeminiDir, agySessionLayout, parseAgyProfile, prepareAgySession, type AgyProfile, type PreparedAgySession } from './config.js';
 import { attach } from './lifecycle.js';
 import { mcpConfigPath, mcpServerName } from './mcp-scope.js';
 import { agyLaunchModel, nativeModels } from './models.js';
-import { agyConversationId, agyRecord } from './protocol.js';
+import { AGY_SHARED_ROOT_MIN_VERSION, agyConversationId, agyRecord } from './protocol.js';
 import { refresh, schedule } from './poll.js';
 import { assertCurrent, epochOf, verifyOwnership, type Hub, type Launch } from './runtime.js';
 import { prepareStandingGeminiDir } from './standing.js';
@@ -31,8 +32,9 @@ export function open(hub: Hub, host: AgentHost, context: AgentContext): Promise<
 async function writeMcpConfig(host: AgentHost, sessionId: string, paths: PreparedAgySession): Promise<void> {
   const mcp = await host.riffetMcp(sessionId);
   const mcpPath = mcpConfigPath(paths);
+  const trustedRoot = isWithinPath(resolve(paths.root), resolve(mcpPath)) ? paths.root : paths.bridgeDir;
   await mkdir(dirname(mcpPath), { recursive: true, mode: 0o700 });
-  const mcpConfig = (await readJson(mcpPath)) ?? {};
+  const mcpConfig = (await readJson(mcpPath, trustedRoot)) ?? {};
   const servers = agyRecord(mcpConfig.mcpServers) ? mcpConfig.mcpServers : {};
   const mcpName = mcpServerName(sessionId);
   if (mcp) {
@@ -43,7 +45,39 @@ async function writeMcpConfig(host: AgentHost, sessionId: string, paths: Prepare
       timeoutSeconds: RIFFET_MCP_TIMEOUT_SECONDS,
     };
   } else delete servers[mcpName];
-  await writeJson(mcpPath, { ...mcpConfig, mcpServers: servers });
+  await writeJson(mcpPath, { ...mcpConfig, mcpServers: servers }, trustedRoot);
+}
+
+/**
+ * A new agy process resumes the running conversations it finds in its data root. Before 1.5.25 that included ones
+ * another live process was still running, which then ended as cancelled with a rewritten history.
+ */
+async function assertSharedRootSafe(hub: Hub, host: AgentHost, context: AgentContext, profile: AgyProfile, geminiDir: string): Promise<void> {
+  const root = await canonicalPath(geminiDir);
+  let shared = false;
+  for (const session of host.view.sessions()) {
+    if (session.id === context.session.id || !session.terminalId || host.view.terminal(session.terminalId)?.state === 'exited') continue;
+    let other: string | undefined;
+    try {
+      other = agySessionGeminiDir(hub.stateDir, session.id);
+    } catch {
+      continue;
+    }
+    if (other && (await canonicalPath(other)) === root) {
+      shared = true;
+      break;
+    }
+  }
+  if (!shared) return;
+  const result = await runProcess(profile.executable, ['--version'], { cwd: context.project.cwd, timeoutMs: 5000, maxOutputBytes: 4096 }).catch(() => undefined);
+  const version = parseVersion(result?.stdout);
+  // An unreadable version is left to agy itself; only a known-affected one is stopped.
+  if (!version || versionAtLeast(version, AGY_SHARED_ROOT_MIN_VERSION)) return;
+  throw host.error(
+    'AGY_UPDATE_REQUIRED',
+    `Antigravity CLI ${version.text} can take over another running conversation. Update agy to ${AGY_SHARED_ROOT_MIN_VERSION} or later to run more than one at a time.`,
+    409,
+  );
 }
 
 function canInheritMemberOnboarding(hub: Hub, host: AgentHost, context: AgentContext, memberRoot: string, sourceDir: string): boolean {
@@ -53,8 +87,10 @@ function canInheritMemberOnboarding(hub: Hub, host: AgentHost, context: AgentCon
       !memberId || (session.agentMemberId ?? host.view.project(session.projectId)?.agentMemberId) !== memberId
     )) return false;
     const layout = agySessionLayout(hub.stateDir, session.id);
-    if (layout?.geminiDir !== memberRoot) return false;
-    return (session.backendProfileId ?? 'default') !== context.profile.id || layout.sourceDir !== sourceDir
+    if (!layout || !samePathSync(layout.geminiDir, memberRoot)) return false;
+    return (session.backendProfileId ?? 'default') !== context.profile.id
+      || !layout.sourceDir
+      || !samePathSync(layout.sourceDir, sourceDir)
       || Boolean(session.terminalId && host.view.terminal(session.terminalId)?.state !== 'exited');
   });
 }
@@ -107,7 +143,9 @@ async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promi
     ...(model.custom ? { customModel: model.custom } : {}),
     mode: context.session.mode,
     approval: context.session.approval,
+    ...(context.session.terminalAppearance ? { appearance: context.session.terminalAppearance } : {}),
   });
+  await assertSharedRootSafe(hub, host, context, profile, paths.geminiDir);
   const nonce = randomBytes(24).toString('hex');
   await prepareBridge(paths, nonce, preparedStanding?.guard);
   await writeMcpConfig(host, context.session.id, paths);
@@ -151,10 +189,12 @@ async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promi
       if (hub.closed || epochOf(hub, context.session.id) !== epoch) {
         throw host.error('AGENT_BACKEND_CLOSED', 'Antigravity launch was cancelled', 409);
       }
+      const appearanceTone = agyAppearanceTone(context.session.terminalAppearance);
       const launch: Launch = {
         config: { model: context.session.model, mode: context.session.mode, approval: context.session.approval },
         ...(model.model && model.labels.length ? { requestedModel: { id: model.model, labels: model.labels } } : {}),
         configRevision: context.session.configRevision,
+        ...(appearanceTone ? { appearanceTone } : {}),
         ...paths,
         command: profile.executable,
         args,
@@ -165,7 +205,7 @@ async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promi
         epoch: terminal.epoch,
         startedAt: Date.now() - 1000,
       };
-      await writeJson(join(paths.root, 'launch.json'), launch);
+      await writeJson(join(paths.root, 'launch.json'), launch, paths.root);
       assertCurrent(hub, context.session.id, epoch);
       await host.updateSession(context.session.id, { terminalId: terminal.id });
     } catch (error) {

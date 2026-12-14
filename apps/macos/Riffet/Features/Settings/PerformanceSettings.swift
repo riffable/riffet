@@ -20,13 +20,13 @@ struct PerformanceSettingsSection: View {
             SettingsRow("记录帧率、卡顿与主线程占用") {
                 Toggle("记录帧率、卡顿与主线程占用", isOn: $enabled)
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .toggleStyle(.riffetSwitch)
                     .onChange(of: enabled) { _, on in PerfMonitor.shared.setEnabled(on) }
             }
             SettingsRow("显示悬浮读数") {
                 Toggle("显示悬浮读数", isOn: $hud)
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .toggleStyle(.riffetSwitch)
                     .onChange(of: hud) { _, on in
                         PerfHUD.shared.setVisible(on)
                         enabled = PerfMonitor.shared.enabled
@@ -66,7 +66,7 @@ struct PerformanceSettingsSection: View {
                             }
                         }
                         .disabled(model.workbench?.selected == nil)
-                        .help("会打开当前会话自动滚动，结果写入 perf 目录。")
+                        .tip("会打开当前会话自动滚动，结果写入 perf 目录。")
                     }
                 }
                 .controlSize(.small)

@@ -1,0 +1,30 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.332[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mSonnet 4.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/workspace[39m
+
+
+[38;5;246m[48;5;237m❯ [38;5;231mMOCK_BACKGROUND[39m
+
+[49m  [38;5;246mRan [1m1[0m[38;5;246m shell command [39m
+
+[38;5;231m⏺[39m The background shell is ready.
+
+[38;5;246m✻[39m [38;5;246mSautéed for 2s · done 2:30 AM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mMOCK_RATE_LIMIT[39m
+
+[38;5;220m[49m⏺[39m [38;5;220mAPI Error: Request rejected (429) · Request rejected (429). Please try again later.[39m
+
+
+
+
+
+
+
+
+  [38;5;246mtmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tra…[39m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7mR[0;2mesend your message to try again[0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;211m⏵⏵ bypass permissions on[38;5;246m · [38;5;44m1 shell[38;5;246m · ↓ to manage[39m

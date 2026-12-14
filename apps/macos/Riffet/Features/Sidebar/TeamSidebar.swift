@@ -13,7 +13,6 @@ struct TeamSidebarGroup<Row: View>: View {
     @AppStorage("riffet.expanded-members") private var expandedRaw = ""
     /// Members whose whole history the reader unfolded; not remembered.
     @State private var showingAll: Set<String> = []
-    @State private var contentHeight: CGFloat = 0
     @State private var headerHovering = false
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,16 +24,9 @@ struct TeamSidebarGroup<Row: View>: View {
                 header
                 if !collapsed {
                     let expandedIds = Set(expandedRaw.split(separator: ",").map(String.init))
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(members, id: \.id) { member in
-                                block(of: member, expanded: expandedIds.contains(member.id), members: members)
-                            }
-                        }
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                    ForEach(members, id: \.id) { member in
+                        block(of: member, expanded: expandedIds.contains(member.id), members: members)
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: contentHeight > 0 ? min(contentHeight, style.layout.sidebarRow * 9) : nil)
                 }
             }
             .padding(.horizontal, Space.sm)
@@ -84,7 +76,7 @@ struct TeamSidebarGroup<Row: View>: View {
         TeamMemberRow(
             workbench: workbench, member: member, style: style, expanded: open, canExpand: !listed.isEmpty,
             mark: markShown ? state.mark : .none, selected: selected,
-            open: { workbench.sidebar.pick("member:" + member.id, clicked: true) },
+            open: { workbench.sidebar.pick("member:" + member.id) },
             newConversation: { workbench.openNewConversationPage(of: member) },
             toggle: { expandedRaw = toggleCollapsed(raw: expandedRaw, id: member.id) }
         )
@@ -133,13 +125,12 @@ struct TeamMemberRow: View {
     @Environment(\.palette) private var palette
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.sidebarHoverGate) private var hoverGate
     @State private var hovering = false
 
     private var toolWidth: CGFloat { Space.lg + Space.xs }
 
     var body: some View {
-        let isHovered = hovering && hoverGate?.blocked != true
+        let isHovered = hovering
         let activeSelection = selected && appearsActive
         HStack(spacing: 0) {
             Button(action: open) {
@@ -183,7 +174,7 @@ struct TeamMemberRow: View {
                     .buttonStyle(QuietRowToolStyle(width: toolWidth, style: style))
                     .opacity(isHovered ? 1 : 0)
                     .allowsHitTesting(isHovered)
-                    .help("新对话")
+                    .tip("新对话")
                     .accessibilityLabel("新对话")
                 let chevronVisible = canExpand && (isHovered || expanded)
                 Button(action: toggle) {
@@ -194,7 +185,7 @@ struct TeamMemberRow: View {
                 .buttonStyle(QuietRowToolStyle(width: toolWidth, style: style))
                 .opacity(chevronVisible ? 1 : 0)
                 .allowsHitTesting(chevronVisible)
-                .help(expanded ? LocalizedStringKey("收起会话") : LocalizedStringKey("展开会话"))
+                .tip(expanded ? "收起会话" : "展开会话")
                 .accessibilityLabel(expanded ? LocalizedStringKey("收起会话") : LocalizedStringKey("展开会话"))
             }
         }

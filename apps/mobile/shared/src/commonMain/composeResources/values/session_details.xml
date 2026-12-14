@@ -10,5 +10,4 @@
     <string name="details_unpin">取消置顶</string>
     <string name="details_archive">归档</string>
     <string name="details_unarchive">恢复</string>
-    <string name="details_resume">终端恢复</string>
 </resources>

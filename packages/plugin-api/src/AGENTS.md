@@ -19,6 +19,11 @@ co-change:
 ## 入口
 
 - `index.ts`：稳定对外公开 API 入口（面向所有插件与 SDK）。
+- `kit/wait-for.ts#waitFor`：核心与插件共用的条件等待原语，含事件循环卡顿宽限与期限后末次探测。
+- `kit/surface-session.ts#SurfaceSession`：事件驱动终端表面观测器，封装 `watchSurface` 订阅、绑定校验与帧等待。
+- `kit/surface-geometry.ts#findBackgroundBands`：`GridSlice` 引擎级强制分区视图、`findBackgroundBands` 背景色块视觉定位与 `rowStartsDim` 样式断言；`kit/surface.ts#readSurface` 通过 `overlayRegions` 与 `SurfaceAnchor` 在引擎层强制分区隔离与跨帧锚定（历史行须 `rowId` 与非空文本均未变才拦截，允许原生 VT 原地覆写扩展）。
+- `kit/surface-composer.ts#stageAndSubmitComposer`：五步输入框事务器与声明式 `DraftCodec`。
+- `kit/surface-navigation.ts#navigateSurface`：在终端交互锁内按每条边的已验证 CLI 版本范围选路，支持事件唤醒与文本编辑。
 - `agent.ts#AgentBackend`：实验性 Agent 驱动与 `AgentLaneWriter` / `AgentHost` 协议契约（豁免单文件行数上限）。
 - `manifest.ts`：插件清单结构与权限声明校验。
 - `released-compat.ts`：与已发布版本声明面的向后兼容守卫。
@@ -31,6 +36,11 @@ co-change:
 
 ## 外部行为
 
+- 进程组控制传入以 detached 启动的直属 ChildProcess。组长回收后只允许观察组是否消失。runProcess 收到显式中止时立即强停仍持有的组，超时和输出超限先发 TERM，宽限期结束后重新检查组长。
+
+- `AgentTerminals.loopbackPorts` 接收与 `inspect` 相同的启动记录，只有唯一匹配时才返回该进程的 PID 和 127.0.0.1 监听端口。读取不完整时返回 `undefined`。
+
+- `AgentBackend.sessionMcp` 只读指定会话已有连接。返回空数组表示读到了空清单，离线或缺少读数时返回 `undefined`。宿主只传会话、项目、档案和原生会话的标识，返回给客户端的字段限名称、状态、启用标记和工具数。
 - 发布态类型与面向插件仓库 Agent 的说明由 `scripts/gen-plugin-api-released.ts` 同源生成。
 
 ## 排障

@@ -7,6 +7,8 @@ import {
   type AgentHistory, type AgentHistoryOptions, type AgentHost, type AgentLaneWriter, type AgentTranscriptSource, type AgentTurnStatus, type AgentUsageRecord,
 } from '@riffet/plugin-api/experimental/agent';
 import { AGY_ID, agyRecord, composerInput, type AgyRecord, type AgySnapshot } from './protocol.js';
+import { completedEditHunks } from './file-edit.js';
+import { AgyRunMetrics, resolveRun } from './run-metrics.js';
 import { readAgySnapshot } from './storage.js';
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
@@ -345,6 +347,9 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = '', steerRecei
         const result = resultText(step),
           images = record(step.mcpTool).images ?? record(record(step.generic).result).media;
         const content: unknown[] = result ? [{ type: 'content', content: { type: 'text', text: display(result) } }] : [];
+        if (!failed && step.status === 'CORTEX_STEP_STATUS_DONE') {
+          for (const hunk of completedEditHunks(step)) content.push(hunk);
+        }
         if (Array.isArray(images))
           for (const i of images.slice(0, 4)) {
             const data = text(record(i).base64Data ?? record(i).data),
@@ -559,7 +564,13 @@ function cursor(raw: string | null): Cursor | undefined {
 }
 function turnFingerprint(turnId: string, mapped: MappedAgyTranscript): string {
   const turn = mapped.turns.find(t => t.id === turnId);
-  const events = mapped.events.filter(e => e.nativeTurnId === turnId);
+  // A late FileEdit payload enriches an existing result, including results hashed by older plugins.
+  // Only native progress can reopen a turn that the host already settled.
+  const events = mapped.events.filter(e => e.nativeTurnId === turnId).map(event => {
+    const content = event.data.content;
+    if (event.type !== 'tool_call_update' || !Array.isArray(content) || !content.some(block => block.type === 'diff')) return event;
+    return { ...event, data: { ...event.data, content: content.filter(block => block.type !== 'diff') } };
+  });
   const drafts = mapped.drafts.filter(d => d.event.nativeTurnId === turnId);
   return digest({ turn, events, drafts });
 }
@@ -820,6 +831,7 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
   private static readonly JOB_TRACK_LIMIT = 512;
   private static readonly STEER_RECEIPT_LIMIT = 256;
   private lastStatsId?: string;
+  private readonly runMetrics = new AgyRunMetrics();
   private lastMainId?: string;
   private readonly cache = new Map<string, { signature: string; snapshot: AgySnapshot | undefined }>();
   private steerStore?: {
@@ -892,7 +904,8 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     const changed = apply(w, snapshot, mapped);
     if (changed || firstPull) {
       this.lastStatsId = id;
-      this.stats(mapped);
+      this.stats(mapped, snapshot.conversationId);
+      if (this.options.host) this.runMetrics.publish(this.options.host, this.options.sessionId, snapshot.conversationId, mapped, firstPull);
     }
     if (this.lastMainId && this.lastMainId !== snapshot.conversationId) {
       this.retireJobs(this.lastMainId);
@@ -914,7 +927,8 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     const changed = apply(target, snapshot, mapped, end);
     if (changed) {
       this.lastStatsId = id;
-      this.stats(mapped);
+      this.stats(mapped, snapshot.conversationId);
+      if (this.options.host) this.runMetrics.publish(this.options.host, this.options.sessionId, snapshot.conversationId, mapped, false);
     }
     this.emitJobs(snapshot.conversationId, mapped);
     return true;
@@ -980,11 +994,11 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     this.cache.set(id, { signature, snapshot });
     return snapshot;
   }
-  private stats(mapped: MappedAgyTranscript): void {
+  private stats(mapped: MappedAgyTranscript, nativeSessionId: string): void {
     const host = this.options.host;
     if (!host) return;
     host.stats.observeEvents(this.options.sessionId, mapped.events);
-    for (const item of mapped.usage) host.stats.recordUsage(this.options.sessionId, item.runId, item.usage);
+    for (const item of mapped.usage) host.stats.recordUsage(this.options.sessionId, item.runId && resolveRun(host, this.options.sessionId, nativeSessionId, item.runId), item.usage);
   }
   private retireJobs(conversationId: string): void {
     const host = this.options.host;
@@ -1093,7 +1107,7 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
       const changed = apply(lane, snapshot, data);
       this.recordChildSignature(sigKey, { signature: sig, laneGeneration: lane.generation, children: data.children });
       if (changed || !prev) {
-        this.stats({ ...data, usage: data.usage.map(u => ({ ...u, usage: { ...u.usage, agentKind: 'subagent' } })) });
+        this.stats({ ...data, usage: data.usage.map(u => ({ ...u, usage: { ...u.usage, agentKind: 'subagent' } })) }, snapshot.conversationId);
       }
       this.emitJobs(snapshot.conversationId, data);
       await this.children(lane, data, seen, signal);

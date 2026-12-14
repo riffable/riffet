@@ -1,7 +1,6 @@
 package riffet.ui.composer
 
 import riffet.ui.design.LocalInterfaceStyle
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -96,6 +95,5 @@ internal fun SlashMenu(
 @Composable
 internal fun SlashMenuDivider() {
     val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    Spacer(Modifier.fillMaxWidth().padding(horizontal = metrics.controlInset).heightIn(min = 1.dp, max = 1.dp).background(colors.line))
+    Spacer(Modifier.fillMaxWidth().heightIn(min = metrics.controlInset / 2, max = metrics.controlInset / 2))
 }

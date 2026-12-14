@@ -6,6 +6,7 @@ import { Spinner } from '@/components/ui/controls';
 import { attachmentPath, isAgentReference, isSessionReference, type PromptContextReference } from '@/lib/api';
 import { AgentLogo } from '@/components/AgentLogo';
 import { basename } from '@/lib/utils';
+import { useStore, type Store } from '@/lib/store';
 import { Tip } from '@/components/ui/tooltip';
 import { COMPOSER_IMAGE_TILE, focusIndexAfterRemoval, formatBytes, isImageAttachment, type PendingUpload } from './composerAttachmentIntake';
 import { ImageViewer } from './ImageViewer';
@@ -36,7 +37,6 @@ const TILE_SELECTOR = '[data-attachment-tile]';
  * The composer's chip, copied out of `Composer.tsx` rather than imported — it is a local there, and
  * a draft chip has to keep looking like the reference chip it sits beside. `meta` is the slot the
  * file size goes in: outside the truncating span, so a long name shortens before the size vanishes.
- * Without [onRemove] (still uploading) the ✕ keeps its room, so the finished chip takes the same box.
  */
 function Chip({ icon, children, meta, title, removeLabel, disabled, onRemove, onOpen }: {
   icon: ReactNode; children: ReactNode; meta?: ReactNode; title?: string; removeLabel?: string; disabled?: boolean; onRemove?: () => void; onOpen?: () => void;
@@ -45,12 +45,12 @@ function Chip({ icon, children, meta, title, removeLabel, disabled, onRemove, on
   const label = removeLabel ?? t`移除`;
   return (
     <Tip label={title}>
-      <span className="group/chip inline-flex min-h-7 max-w-64 min-w-0 items-center gap-1 rounded-md bg-subtle pl-1.5 pr-0.5 text-xs text-fg-2 md:h-6 md:min-h-0">
+      <span className="group/chip inline-flex min-h-7 max-w-64 min-w-0 items-center gap-1 rounded-small bg-subtle pl-1.5 pr-0.5 text-xs text-fg-2 md:h-6 md:min-h-0">
         <span className="shrink-0 text-fg-3 [&_svg]:size-3">{icon}</span>
-        {onOpen ? <button type="button" data-attachment-tile disabled={disabled} onClick={onOpen} className="min-h-11 min-w-0 truncate rounded text-left hover:underline focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-0">{children}</button> : <span className="min-w-0 truncate">{children}</span>}
+        {onOpen ? <button type="button" data-attachment-tile disabled={disabled} onClick={onOpen} className="min-h-11 min-w-0 truncate rounded-piece text-left hover:underline focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-0">{children}</button> : <span className="min-w-0 truncate">{children}</span>}
         {meta && <span className="shrink-0 tabular-nums text-fg-3">{meta}</span>}
         {onRemove
-          ? <button type="button" data-attachment-tile aria-label={label} disabled={disabled} onClick={onRemove} className="grid size-11 shrink-0 place-items-center rounded text-fg-4 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-50 md:size-4"><IconX className="size-3" /></button>
+          ? <button type="button" data-attachment-tile aria-label={label} disabled={disabled} onClick={onRemove} className="grid size-11 shrink-0 place-items-center rounded-piece text-fg-4 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-50 md:size-4"><IconX className="size-3" /></button>
           : <span aria-hidden className="size-11 shrink-0 md:size-4" />}
       </span>
     </Tip>
@@ -79,7 +79,7 @@ function ImageTile({ attachment, disabled, onRemove, onError }: {
             data-attachment-tile
             aria-label={t`图片无法加载，重试：${attachment.name}`}
             onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}
-            className="grid shrink-0 place-items-center rounded-lg border border-line bg-subtle text-fg-4 transition-colors hover:text-fg-3"
+            className="grid shrink-0 place-items-center rounded-container border border-line bg-subtle text-fg-4 transition-colors hover:text-fg-3"
             style={TILE_STYLE}
           >
             <IconImage className="size-5" />
@@ -88,7 +88,7 @@ function ImageTile({ attachment, disabled, onRemove, onError }: {
       ) : (
         <ImageViewer src={source} name={attachment.name}>
           {/* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */}
-          <button type="button" data-attachment-tile aria-label={t`预览图片：${attachment.name}`} title={attachment.name} className="grid shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-lg border border-line bg-subtle" style={TILE_STYLE}>
+          <button type="button" data-attachment-tile aria-label={t`预览图片：${attachment.name}`} title={attachment.name} className="grid shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-container border border-line bg-subtle" style={TILE_STYLE}>
             {/* Remounting on retry is what makes the browser ask for the bytes again; the button
                 itself stays, so focus is never lost to a failed load. */}
             <img key={attempt} className="size-full object-cover" loading="lazy" decoding="async" src={source} alt={attachment.name} onError={() => { setFailed(true); onError(t`图片无法加载：${attachment.name}`); }} />
@@ -116,12 +116,17 @@ function ImageTile({ attachment, disabled, onRemove, onError }: {
 function UploadingTile({ name }: { name: string }) {
   return (
     <Tip label={name}>
-      <span role="status" className="grid shrink-0 place-items-center gap-1 rounded-lg border border-dashed border-line-strong bg-subtle text-2xs text-fg-3" style={TILE_STYLE}>
+      <span role="status" className="grid shrink-0 place-items-center gap-1 rounded-container border border-dashed border-line-strong bg-subtle text-2xs text-fg-3" style={TILE_STYLE}>
         <Spinner className="size-4" />
         <span><Trans>上传中</Trans></span>
       </span>
     </Tip>
   );
+}
+
+function UploadProgress({ progress, size }: { progress: Store<{ sent: number }>; size: number }) {
+  const sent = useStore(progress, value => value.sent);
+  return sent ? `${Math.floor(sent / size * 100)}%` : formatBytes(size);
 }
 
 export interface ComposerAttachmentsProps {
@@ -133,6 +138,7 @@ export interface ComposerAttachmentsProps {
   quotes: readonly string[];
   /** Each drawn where its attachment will appear, in its shape, so finishing an upload moves nothing. */
   pending: readonly PendingUpload[];
+  progressForUpload: (key: string) => Store<{ sent: number }> | undefined;
   disabled?: boolean;
   /** `rail` = desktop/wrapped rows; `summary` = the collapsed mobile row's content. */
   variant?: 'rail' | 'summary';
@@ -152,7 +158,7 @@ export interface ComposerAttachmentsProps {
 }
 
 /** Memoized: the host re-renders on every keystroke of the draft, and the rail does not depend on it. */
-export const ComposerAttachments = memo(function ComposerAttachments({ attachments, references, hiddenMask, quotes, pending, disabled, variant = 'rail', onRemoveAttachment, onRemoveReference, onRemoveQuote, onOpenReferenceSession, onRetryUpload, onRemoveUpload, onError }: ComposerAttachmentsProps): ReactNode {
+export const ComposerAttachments = memo(function ComposerAttachments({ attachments, references, hiddenMask, quotes, pending, progressForUpload, disabled, variant = 'rail', onRemoveAttachment, onRemoveReference, onRemoveQuote, onOpenReferenceSession, onRetryUpload, onRemoveUpload, onError }: ComposerAttachmentsProps): ReactNode {
   const { t } = useLingui();
   const railRef = useRef<HTMLDivElement>(null);
   const pendingFocusRef = useRef<{ index?: number; attachmentId?: string; reference?: PromptContextReference; quotes?: readonly string[] } | undefined>(undefined);
@@ -251,9 +257,14 @@ export const ComposerAttachments = memo(function ComposerAttachments({ attachmen
               {attachment.name}
             </Chip>
           ))}
-          {pending.filter((upload) => !upload.image && !upload.error).map((upload) => (
-            <Chip key={upload.key} icon={<Spinner />} title={upload.name} meta={formatBytes(upload.size)}>{upload.name}</Chip>
-          ))}
+          {pending.filter((upload) => !upload.image && !upload.error).map((upload) => {
+            const progress = progressForUpload(upload.key);
+            return <Chip key={upload.key} icon={<Spinner />} title={upload.name}
+              meta={progress && <UploadProgress progress={progress} size={upload.size} />}
+              removeLabel={t`取消上传 ${upload.name}`} onRemove={() => onRemoveUpload?.(upload.key)}>
+              {upload.name}
+            </Chip>;
+          })}
           {pending.filter(upload => upload.error).map(upload => (
             <Chip key={upload.key} icon={<IconPaperclip />} title={upload.error} removeLabel={t`移除 ${upload.name}`} disabled={disabled} onRemove={() => onRemoveUpload?.(upload.key)}>
               <button type="button" data-attachment-tile disabled={disabled} onClick={() => onRetryUpload?.(upload.key)} className="text-danger underline underline-offset-2" aria-label={t`重试上传 ${upload.name}`}>{upload.name} · {upload.error === t`请重新选择文件` ? t`请重新选择文件` : t`上传失败`}</button>

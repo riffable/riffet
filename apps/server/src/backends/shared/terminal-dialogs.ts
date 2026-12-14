@@ -1,8 +1,8 @@
 import type {
   NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, Session,
 } from '../../../../../packages/contracts/src/index.js';
-import { NativeInteractions, type NativeInteractionGuard, type ScreenAnswerFollowup } from '../../agent-host/interactions.js';
-import type { TerminalService } from '../../terminal/service.js';
+import type { TerminalSurfaceFrame } from '../../../../../packages/plugin-api/src/kit/surface-grid.js';
+import { NativeInteractions, type DialogTerminal, type NativeInteractionGuard, type ScreenAnswerFollowup } from '../../agent-host/interactions.js';
 
 /**
  * Terminal dialogs for sessions whose driver owns the conversation.
@@ -13,26 +13,38 @@ import type { TerminalService } from '../../terminal/service.js';
  * recognized dialog into the same interaction shape the web already renders, and answers it by
  * driving the CLI's own keys.
  *
- * A protocol interaction always wins: this only fills the gap where the driver reports none.
+ * A driver's request wins unless that driver can hand this very decision to the visible menu.
  */
 
-/**
- * Reading a screen is one `tmux capture-pane`, and a dialog can appear while the driver is quiet,
- * so the pump is steady rather than event-driven. It only runs while a browser is subscribed.
- */
-const POLL_MS = 1500;
+/** Fallback poll cadence when `watchSurface` is unavailable (legacy tmux / unit test stubs). */
+const FALLBACK_POLL_MS = 1500;
+/** Slow rebind check while waiting for a session to bind or rebind its terminal under `watchSurface`. */
+const WATCH_REBIND_MS = 1500;
+
+interface DialogWatchEntry {
+  timer?: NodeJS.Timeout;
+  unwatch?: () => void;
+  watchedTerminalId?: string;
+  pushGeneration: number;
+  idleTicks: number;
+}
 
 export class TerminalDialogObserver {
   private readonly interactions: NativeInteractions;
   private readonly dialogs = new Map<string, NativeInteraction>();
-  private readonly pumps = new Map<string, NodeJS.Timeout>();
+  private readonly frameIds = new Map<string, { terminalId: string; epoch: number; frameId: number }>();
+  private readonly pumps = new Map<string, DialogWatchEntry>();
 
   /**
    * `endorses` lets a driver refuse a dialog it has no reason to believe is blocking its CLI: a menu
    * recognized by shape alone is also what a suggestion or a quoted option list looks like, and a card
    * for one that is not waiting can never be answered.
    */
-  constructor(private readonly terminal: TerminalService, private readonly endorses?: (session: Session, dialog: NativeInteraction) => boolean) {
+  constructor(
+    private readonly terminal: DialogTerminal,
+    private readonly endorses?: (session: Session, dialog: NativeInteraction) => boolean,
+    private readonly handoff?: (session: Session, request: NativeInteraction, dialog: NativeInteraction) => (() => boolean) | undefined,
+  ) {
     this.interactions = new NativeInteractions(terminal);
   }
 
@@ -47,17 +59,54 @@ export class TerminalDialogObserver {
     return this.interactions.replay(session, response);
   }
 
+  private observeFrame(session: Session, frame: TerminalSurfaceFrame): NativeInteraction | undefined {
+    if (!session.terminalId || session.archivedAt || frame.terminalId !== session.terminalId) return this.cachedDialog(session);
+    if (frame.paneDead) {
+      this.dialogs.delete(session.id);
+      this.frameIds.delete(session.id);
+      return undefined;
+    }
+    if (frame.paneInMode || frame.truncated || frame.grid.truncated || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) {
+      return this.cachedDialog(session);
+    }
+    const seen = this.frameIds.get(session.id);
+    if (seen && seen.terminalId === frame.terminalId && seen.epoch === frame.epoch && frame.frameId < seen.frameId) {
+      return this.cachedDialog(session);
+    }
+    this.frameIds.set(session.id, { terminalId: frame.terminalId, epoch: frame.epoch, frameId: frame.frameId });
+    const observed = this.interactions.observe(frame.grid.plainText(), { id: frame.terminalId, epoch: frame.epoch })?.interaction;
+    const dialog = observed && (this.endorses?.(session, observed) ?? true) ? observed : undefined;
+    if (dialog) this.dialogs.set(session.id, dialog);
+    else this.dialogs.delete(session.id);
+    return dialog;
+  }
+
   /**
    * Read the session's terminal once and remember what it shows. An unreadable screen keeps the
    * previous answer: a capture that failed is not evidence that the dialog went away.
    */
   async refresh(session: Session): Promise<NativeInteraction | undefined> {
-    if (!session.terminalId || session.archivedAt) { this.dialogs.delete(session.id); return undefined; }
+    if (!session.terminalId || session.archivedAt) {
+      this.dialogs.delete(session.id);
+      this.frameIds.delete(session.id);
+      return undefined;
+    }
     const info = await this.terminal.get(session.terminalId).catch(() => undefined);
     // A failed lookup is not evidence either: only a terminal that is known to be gone drops the
     // dialog, so a transient error cannot flicker a live card away mid-answer.
     if (!info) return this.cachedDialog(session);
-    if (info.state !== 'running') { this.dialogs.delete(session.id); return undefined; }
+    if (info.state !== 'running') {
+      this.dialogs.delete(session.id);
+      this.frameIds.delete(session.id);
+      return undefined;
+    }
+    if (this.terminal.surfaceFrame) {
+      const frame = await this.terminal.surfaceFrame(info.id, { fresh: true }).catch(() => undefined);
+      if (!frame || frame.terminalId !== info.id || frame.epoch !== info.epoch) {
+        return this.cachedDialog(session);
+      }
+      return this.observeFrame(session, frame);
+    }
     const screen = await this.terminal.screen(info.id).catch(() => undefined);
     if (screen === undefined) return this.cachedDialog(session);
     const observed = this.interactions.observe(screen, info)?.interaction;
@@ -67,11 +116,20 @@ export class TerminalDialogObserver {
     return dialog;
   }
 
-  /** Put the remembered dialog into a driver status, unless the driver has one of its own. */
-  merge(session: Session, status: NativeStatus): NativeStatus {
-    if (status.interaction) return status;
+  /** Status, direct reads and submissions must agree on both the card and its answer route. */
+  select(session: Session, request?: NativeInteraction): { interaction?: NativeInteraction; release?: () => boolean } {
+    if (request && !this.handoff) return { interaction: request };
     const dialog = this.cachedDialog(session);
-    return dialog ? { ...status, phase: 'attention', interaction: dialog } : status;
+    if (!request) return { interaction: dialog };
+    const release = dialog && this.handoff?.(session, request, dialog);
+    return release ? { interaction: dialog, release } : { interaction: request };
+  }
+
+  merge(session: Session, status: NativeStatus): NativeStatus {
+    // Never resurrect a cached screen dialog onto an offline session whose CLI/terminal already exited.
+    if (status.phase === 'offline') return status;
+    const { interaction } = this.select(session, status.interaction);
+    return interaction && interaction !== status.interaction ? { ...status, phase: 'attention', interaction } : status;
   }
 
   /**
@@ -90,44 +148,110 @@ export class TerminalDialogObserver {
     return dialog;
   }
 
-  respond(session: Session, response: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup): Promise<NativeInteractionResult> {
-    return this.interactions.respond(session, response, guard, followup);
+  respond(session: Session, response: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup, release?: () => boolean): Promise<NativeInteractionResult> {
+    return this.interactions.respond(session, response, guard, followup, release);
   }
 
   /**
    * Keep reading one session while anyone is watching, and report every identity change so the
-   * caller can republish its status. `read` is called per tick: a session's terminal binding can
-   * be replaced while the pump runs.
+   * caller can republish its status. Prefers event-driven `watchSurface` on `riffet-mux` and falls
+   * back to polling only when `watchSurface` is unavailable (legacy tmux or test stubs).
    */
   watch(sessionId: string, read: () => Session, onChange: () => void): void {
     if (this.pumps.has(sessionId)) return;
+    const entry: DialogWatchEntry = { pushGeneration: 0, idleTicks: 0 };
+    this.pumps.set(sessionId, entry);
+
     let reading = false;
     const tick = () => {
-      // A slow capture must not stack up behind the interval.
       if (reading) return;
       reading = true;
       const previous = this.dialogs.get(sessionId)?.id;
+      const startGen = entry.pushGeneration;
       void this.refresh(read())
-        .then(dialog => { if (previous !== dialog?.id) onChange(); })
+        .then(dialog => {
+          if (entry.pushGeneration === startGen && previous !== dialog?.id) onChange();
+        })
         .catch(() => undefined)
         .finally(() => { reading = false; });
     };
+
+    const syncSurfaceWatch = () => {
+      if (!this.terminal.watchSurface || this.pumps.get(sessionId) !== entry) return false;
+      const session = read();
+      const targetId = !session.archivedAt ? session.terminalId : undefined;
+      if (!targetId) {
+        entry.unwatch?.();
+        entry.unwatch = undefined;
+        entry.watchedTerminalId = undefined;
+        this.frameIds.delete(sessionId);
+        if (this.dialogs.delete(sessionId)) onChange();
+        return false;
+      }
+      // On legacy tmux or exited terminals `supportsSurfaceWatch` is false: keep the 1500 ms fallback poll running.
+      const pushSupported = this.terminal.supportsSurfaceWatch ? this.terminal.supportsSurfaceWatch(targetId) : true;
+      if (!pushSupported) {
+        entry.unwatch?.();
+        entry.unwatch = undefined;
+        entry.watchedTerminalId = undefined;
+        return false;
+      }
+      if (targetId === entry.watchedTerminalId) return Boolean(entry.unwatch);
+      entry.unwatch?.();
+      entry.unwatch = undefined;
+      entry.watchedTerminalId = targetId;
+      this.frameIds.delete(sessionId);
+      entry.unwatch = this.terminal.watchSurface(targetId, frame => {
+        if (this.pumps.get(sessionId) !== entry) return;
+        const previous = this.dialogs.get(sessionId)?.id;
+        const dialog = this.observeFrame(read(), frame);
+        entry.pushGeneration += 1;
+        entry.idleTicks = 0;
+        if (previous !== dialog?.id) onChange();
+      }, { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true });
+      tick();
+      return true;
+    };
+
     // Read once now: a page that opens onto an already-blocked CLI should not wait a full interval.
+    if (this.terminal.watchSurface) {
+      if (!syncSurfaceWatch()) tick();
+      const timer = setInterval(() => {
+        // When `watchSurface` is backed by live pushes for the active terminal, skip rapid polling,
+        // but still verify an active cached dialog every 1.5 s and run a low-frequency 7.5 s safety net
+        // so terminal exits, policy flips, or transient watch failures always self-heal.
+        const hasWatch = syncSurfaceWatch();
+        if (!hasWatch || this.dialogs.has(sessionId) || ++entry.idleTicks >= 5) {
+          entry.idleTicks = 0;
+          tick();
+        }
+      }, WATCH_REBIND_MS);
+      timer.unref();
+      entry.timer = timer;
+      return;
+    }
+
     tick();
-    const timer = setInterval(tick, POLL_MS);
+    const timer = setInterval(tick, FALLBACK_POLL_MS);
     // An idle workbench must still be able to exit while a pump is alive.
     timer.unref();
-    this.pumps.set(sessionId, timer);
+    entry.timer = timer;
   }
 
   release(sessionId: string): void {
-    const timer = this.pumps.get(sessionId);
-    if (timer) { clearInterval(timer); this.pumps.delete(sessionId); }
+    const entry = this.pumps.get(sessionId);
+    if (entry) {
+      if (entry.timer) clearInterval(entry.timer);
+      entry.unwatch?.();
+      this.pumps.delete(sessionId);
+    }
     this.dialogs.delete(sessionId);
+    this.frameIds.delete(sessionId);
   }
 
   releaseAll(): void {
     for (const sessionId of [...this.pumps.keys()]) this.release(sessionId);
     this.dialogs.clear();
+    this.frameIds.clear();
   }
 }

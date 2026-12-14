@@ -5,7 +5,7 @@ import type { NativeWorkbenchEvent, Session } from '../../../../../packages/cont
 import type { SyncLane } from '../../../../../packages/contracts/src/sync.js';
 import { servingKey } from '../../journal/ingest.js';
 import type { Journal } from '../../journal/journal.js';
-import { findClaudeTranscript } from './history.js';
+import { findClaudeTranscript } from './transcript-files.js';
 import { readRange } from './lane-read.js';
 import { IMAGE_AGENT_ID, MAX_IMAGE_SNAPSHOT_ROW_BYTES, parseRow, record, recordedImageBytes, toolResultImages, toolResultsOf, type ClaudeRow } from './rows.js';
 

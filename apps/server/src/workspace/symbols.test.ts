@@ -124,7 +124,7 @@ describe('code index', () => {
     execFileSync('git', ['init', '-q'], { cwd: root });
     execFileSync('git', ['add', '-A'], { cwd: root });
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x'], { cwd: root });
-    const workspace = new WorkspaceService({ stateDir: path.join(base, 'state') });
+    const workspace = new WorkspaceService({ stateDir: path.join(base, 'state'), indexBackend: 'legacy' });
     try {
       await workspace.watchCodeIndex(root, 'page', true);
       await until(() => (workspace as unknown as { symbols: SymbolIndexes }).symbols.status(root).state === 'ready');

@@ -116,7 +116,7 @@ private fun SheetTheme(content: @Composable () -> Unit) {
     val themes = themeCatalog(null)
     val id = ThemeId.stored(preferences.string(PreferenceKeys.THEME_ID))
     val display = DisplaySettings.shared
-    val resources = riffet.ui.theme.rememberAppearanceResources(RiffetHost.connection.apiOrNull())
+    val resources = riffet.ui.app.rememberAppearanceResources(RiffetHost.connection.apiOrNull())
     val density = LocalDensity.current
     CompositionLocalProvider(
         LocalDensity provides Density(density.density, density.fontScale * display.textSize.scale),

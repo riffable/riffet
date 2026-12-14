@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -6,13 +6,14 @@ import type { AgentContext, AgentHost, AgentInteractionReceipt, AgentRunRef, Age
 import * as kit from '@riffet/plugin-api/kit';
 import { AntigravityBackend } from './backend.js';
 import { writeJson } from './bridge.js';
+import { AgySurfaceReader } from './composer.js';
 import { interactionOf } from './interactions.js';
 import type { AgyRecord, AgySnapshot } from './protocol.js';
 import { required } from './lifecycle.js';
 import { mcpConfigPath, mcpReady, mcpServerName, validateMcp } from './mcp-scope.js';
-import { endOpenTurns, poll } from './poll.js';
+import { endOpenTurns, poll, refresh, schedule } from './poll.js';
 import { receipts } from './receipts.js';
-import { foregroundIdle, idle, userBoundary, type Hub } from './runtime.js';
+import { AgyOwnershipError, foregroundIdle, idle, owned, verifyOwnership, userBoundary, type Hub } from './runtime.js';
 import { hookTarget } from './steer.js';
 import { agyStepIdentity, mapAgySnapshot } from './transcript.js';
 
@@ -25,6 +26,7 @@ const trajectoryId = '22222222-2222-2222-2222-222222222222';
 const otherId = '33333333-3333-3333-3333-333333333333';
 const directories: string[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
@@ -60,6 +62,7 @@ it('blocks dispatch throughout the recorded Antigravity setup flow before the lo
     screen.mockResolvedValue(text);
     await poll(h, f.runtime);
     expect(f.runtime.status, name).toMatchObject(setup);
+    expect(f.backend.dispatchHold(f.host, f.context), name).toBe('attention');
   }
   vi.mocked(required).mockImplementationOnce(realRequired);
   await expect(f.backend.send(f.host, {
@@ -69,18 +72,151 @@ it('blocks dispatch throughout the recorded Antigravity setup flow before the lo
   expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
   expect(f.host.terminals.interact).not.toHaveBeenCalled();
 
+  // Even if the local RPC and an idle status line arrive while the onboarding wizard is still open, keep setup attention.
+  screen.mockResolvedValue(await readScreen('theme'));
+  f.runtime.rpc = readyRpc;
+  await f.status({ conversation_id: conversationId, agent_state: 'idle' });
+  await poll(h, f.runtime);
+  expect(f.runtime.status).toMatchObject(setup);
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('attention');
+
   // Once the composer and the protocol are up, the already queued message can be admitted.
   screen.mockResolvedValue('─────────────\n>\n─────────────');
-  f.runtime.rpc = readyRpc;
   await f.status({ conversation_id: conversationId, agent_state: 'initializing' });
   await poll(h, f.runtime);
   expect(f.runtime.status.phase).toBe('starting');
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('turn_running');
   expect(f.runtime.status.requiredAction).toBeUndefined();
   expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
   await f.status({ conversation_id: conversationId, agent_state: 'idle' });
   await poll(h, f.runtime);
   expect(f.runtime.status.phase).toBe('idle');
+  expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
   expect(f.runtime.status.requiredAction).toBeUndefined();
+});
+
+it('attaches saved launches when stateDir sits under a symlinked host ancestor', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'riffet-agy-symlink-state-'));
+  directories.push(base);
+  const realHome = join(base, 'data00-home');
+  const linkedHome = join(base, 'home-link');
+  const realState = join(realHome, 'plugin-data');
+  const linkedState = join(linkedHome, 'plugin-data');
+  const project = join(base, 'project');
+  const geminiDir = join(realState, 'standing', 'member-1');
+  await mkdir(geminiDir, { recursive: true });
+  await mkdir(project, { recursive: true });
+  await symlink(realHome, linkedHome);
+
+  const sessionId = 'symlink-session';
+  const sessionDir = join(await realpath(realState), 'sessions', sessionId);
+  const bridgeDir = join(sessionDir, 'workspace');
+  await mkdir(bridgeDir, { recursive: true });
+  await writeJson(join(sessionDir, 'initialized.json'), {
+    version: 2,
+    projectCwd: await realpath(project),
+    sourceDir: join(realHome, '.gemini'),
+    geminiDir: await realpath(geminiDir),
+  });
+  const nonce = 'a'.repeat(48);
+  const marker = 'b'.repeat(64);
+  const token = 'csrf-token';
+  await writeJson(join(sessionDir, 'launch.json'), {
+    root: sessionDir,
+    geminiDir: await realpath(geminiDir),
+    bridgeDir,
+    settingsPath: join(sessionDir, 'launches', 'l1', 'settings.json'),
+    logPath: join(sessionDir, 'launches', 'l1', 'agy.log'),
+    command: 'agy',
+    args: [`--gemini_dir=${await realpath(geminiDir)}`, `--csrf_token=${token}`],
+    nonce,
+    token,
+    marker,
+    terminalId: 'terminal',
+    epoch: 1,
+    startedAt: 1,
+  });
+
+  const backend = new AntigravityBackend({ stateDir: linkedState });
+  const { attach } = await vi.importActual<typeof import('./lifecycle.js')>('./lifecycle.js');
+  const session = { id: sessionId, projectId: 'project', backendId: 'antigravity', terminalId: 'terminal', configPending: false };
+  const context = { session, project: { id: 'project', cwd: project }, profile: { id: 'default', config: {} } } as unknown as AgentContext;
+  const host = {
+    error: (code: string, message: string) => Object.assign(new Error(message), { code }),
+    view: { session: () => session, sessions: () => [session], terminal: () => ({ id: 'terminal', state: 'running', epoch: 1 }) },
+    terminals: {
+      inspect: vi.fn(async () => undefined),
+      get: vi.fn(async () => ({ id: 'terminal', state: 'running', epoch: 1 })),
+      screen: vi.fn(async () => ''),
+    },
+    transcript: { wake: vi.fn() },
+    emit: vi.fn(),
+    bindRiffetMcp: vi.fn(() => () => {}),
+    dialogs: { owns: () => false },
+  } as unknown as AgentHost;
+
+  const attached = await attach(hub(backend), host, context);
+  expect(attached).toBeDefined();
+  expect(attached?.launch.terminalId).toBe('terminal');
+  backend.detach(host, sessionId);
+});
+
+it('escalates an unknown startup pane across connection retries and recovers when native status arrives', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const readyRpc = f.runtime.rpc;
+  f.runtime.rpc = undefined;
+  f.runtime.status = { phase: 'starting' };
+  await rm(join(f.root, 'bridge', 'status.json'));
+  const connect = f.host.terminals.loopbackPorts = vi.fn(async () => undefined);
+  const drift = vi.fn();
+  f.host.reportSurfaceDrift = drift;
+
+  let screen = 'startup redraw';
+  let frameId = 0;
+  let capturedAt = Date.now();
+  f.host.terminals.surfaceFrame = vi.fn(async () => kit.surfaceFrameFromString(screen, {
+    styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId, capturedAt,
+  }));
+  const sampleAfter = async (ms: number) => {
+    capturedAt += ms;
+    await poll(h, f.runtime);
+  };
+  await sampleAfter(0);
+  await sampleAfter(7_999);
+  expect(f.runtime.status.phase).toBe('starting');
+  expect(drift).not.toHaveBeenCalled();
+  await sampleAfter(1);
+  expect(f.runtime.status).toMatchObject({
+    phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' }, connection: { state: 'reconnecting' },
+  });
+  expect(drift).toHaveBeenCalledTimes(1);
+  await sampleAfter(1);
+  expect(connect).toHaveBeenCalledTimes(4);
+  expect(drift).toHaveBeenCalledTimes(1);
+
+  f.runtime.rpc = readyRpc;
+  await sampleAfter(1);
+  expect(f.runtime.status).toMatchObject({ phase: 'attention', connection: { state: 'connected' } });
+  expect(drift).toHaveBeenCalledTimes(1);
+  screen = " How's the CLI experience so far? Help us improve:\n [0] Skip";
+  await sampleAfter(60_000);
+  expect(drift).toHaveBeenCalledTimes(1);
+  screen = 'another startup redraw';
+  await sampleAfter(1);
+  await sampleAfter(7_999);
+  expect(drift).toHaveBeenCalledTimes(1);
+  await sampleAfter(1);
+  expect(drift).toHaveBeenCalledTimes(2);
+
+  screen = '────────\n>\n────────';
+  await sampleAfter(1);
+  expect(f.runtime.status.phase).toBe('starting');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  await f.status({ conversation_id: conversationId, agent_state: 'idle' });
+  await sampleAfter(1);
+  expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
 });
 
 it('binds synchronous hooks to the right execution when the next prompt repeats the previous text', () => {
@@ -212,13 +348,19 @@ async function fixture() {
     emit = vi.fn();
   const host = {
     error: (code: string, message: string) => Object.assign(new Error(message), { code }),
-    view: { session: () => session, terminal: () => ({ state: 'running' }) },
-    terminals: { inspect, get: vi.fn(async () => ({ id: 'terminal', epoch: 1 })), interact: vi.fn() },
+    view: { session: () => session, sessions: () => [session], terminal: () => ({ state: 'running' }) },
+    terminals: {
+      inspect,
+      get: vi.fn(async () => ({ id: 'terminal', epoch: 1 })),
+      screen: vi.fn(async () => '────────\n>\n────────'),
+      interact: vi.fn(),
+    },
     transcript: { wake: vi.fn() },
     emitEvent,
     emit,
     runs: { find: vi.fn(async () => pending) },
     commitDispatchFence: vi.fn(async () => {}),
+    checkStopTarget: vi.fn(async () => {}),
     dialogs: { owns: () => false },
     interactionReceipts: {
       get: vi.fn(async (_id: string, requestId: string) => saved.get(requestId)),
@@ -231,6 +373,7 @@ async function fixture() {
   const runtime = {
     host,
     context,
+    surface: new AgySurfaceReader(host.terminals, 'terminal'),
     launch: {
       root,
       geminiDir,
@@ -261,6 +404,149 @@ async function fixture() {
     writeJson(join(root, 'bridge', `${conversationId}.json`), { nonce: runtime.launch.nonce, at: 10, payload });
   return { backend, runtime, host, context, session, root, geminiDir, bridgeDir, cwd, pending, saved, emitEvent, emit, status, hook };
 }
+
+it('keeps an incomplete process lookup retryable and refuses a definite ownership miss', async () => {
+  const f = await fixture();
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce(undefined);
+  await expect(owned(f.runtime)).rejects.toMatchObject({ code: 'CLI_BUSY' });
+  expect(f.runtime.ownershipMisses ?? 0).toBe(0);
+  await expect(owned(f.runtime)).resolves.toBe(12345);
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce([]);
+  await expect(owned(f.runtime)).rejects.toBeInstanceOf(AgyOwnershipError);
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce(undefined);
+  await expect(verifyOwnership(f.host, f.runtime)).resolves.toBe(12345);
+  vi.mocked(f.host.terminals.inspect).mockResolvedValue([]);
+  await expect(verifyOwnership(f.host, f.runtime)).rejects.toMatchObject({ code: 'AGY_TERMINAL_UNVERIFIED' });
+});
+
+it('keeps an idle connected runtime idle through transient CLI_BUSY inspection timeouts and missing captures, but still handles exit and ownership loss', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const rpc = f.runtime.rpc;
+  const stream = f.runtime.stream!;
+
+  // Expired ownership check returning undefined (CLI_BUSY) while terminal is live must not tear down RPC or flip to starting.
+  const staleAt = Date.now() - 60_000;
+  f.runtime.verifiedAt = staleAt;
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce(undefined);
+  await refresh(h, f.runtime);
+  expect(f.runtime.rpc).toBe(rpc);
+  expect(stream.signal.aborted).toBe(false);
+  expect(f.runtime.status.phase).toBe('idle');
+  expect(f.runtime.status.connection?.state).toBe('connected');
+  expect(f.runtime.verifiedAt).toBe(staleAt);
+
+  // Subsequent tick re-verifies ownership quietly once the lookup succeeds.
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce([12345]);
+  await refresh(h, f.runtime);
+  expect(f.runtime.verifiedAt).toBeGreaterThan(staleAt);
+  expect(f.runtime.status.phase).toBe('idle');
+
+  // A single missed surface capture on an already-idle runtime does not flip back to starting.
+  f.host.terminals.screen = vi.fn(async () => undefined);
+  await refresh(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('idle');
+  f.host.terminals.screen = vi.fn(async () => '────────\n>\n────────');
+
+  // A definite ownership miss (inspect returns []) still triggers pollFailed and records ownershipMisses.
+  f.runtime.verifiedAt = staleAt;
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce([]);
+  await refresh(h, f.runtime);
+  expect(f.runtime.rpc).toBeUndefined();
+  expect(f.runtime.ownershipMisses).toBe(1);
+  expect(f.runtime.status.phase).toBe('starting');
+
+  // A terminal that actually exited while inspect returned undefined still transitions to offline and detaches.
+  f.runtime.rpc = rpc;
+  f.runtime.status = { phase: 'idle', connection: { state: 'connected' } };
+  f.runtime.verifiedAt = staleAt;
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce(undefined);
+  vi.mocked(f.host.terminals.get).mockResolvedValue({ id: 'terminal', state: 'exited', epoch: 1 });
+  await refresh(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('offline');
+  expect(h.runtimes.has(f.session.id)).toBe(false);
+});
+
+it('holds dispatch for native activity and restarts, and defers offline admission to the core', async () => {
+  const { backend, runtime, host, context, session } = await fixture();
+  const hold = () => backend.dispatchHold(host, context);
+  expect(hold()).toBeUndefined();
+  hub(backend).runtimes.set(session.id, runtime);
+  expect(hold()).toBeNull();
+
+  runtime.status.phase = 'busy';
+  expect(hold()).toBe('turn_running');
+  runtime.status.requiredAction = { reason: 'terminal', target: 'terminal' };
+  expect(hold()).toBe('attention');
+  delete runtime.status.requiredAction;
+  runtime.status.phase = 'idle';
+  runtime.cancelling = true;
+  expect(hold()).toBe('turn_running');
+  runtime.cancelling = false;
+  runtime.applying = true;
+  expect(hold()).toBe('turn_running');
+  runtime.applying = false;
+  runtime.appearancePending = true;
+  expect(hold()).toBe('turn_running');
+  runtime.appearancePending = false;
+
+  context.session.configRevision = 2;
+  context.session.configPending = true;
+  runtime.launch.configRevision = 1;
+  expect(hold()).toBe('turn_running');
+  runtime.configBlocked = 'draft';
+  expect(hold()).toBe('attention');
+  runtime.launch.configRevision = 2;
+  expect(hold()).toBeNull();
+
+  runtime.status = { phase: 'offline', connection: { state: 'disconnected' } };
+  expect(hold()).toBeUndefined();
+  runtime.status = { phase: 'idle', connection: { state: 'connected' } };
+  runtime.stopped = true;
+  expect(hold()).toBeUndefined();
+});
+
+it('shows the launch’s confirmed Auto fallback during edit approval and clears it when the CLI confirms a new mode', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  f.context.session.mode = 'auto';
+  f.context.session.approval = 'proceed-in-sandbox';
+  f.runtime.launch.config = { mode: 'auto', approval: 'proceed-in-sandbox' };
+  f.runtime.launch.startedAt = Date.now();
+  const launchDir = join(f.root, 'launches', otherId);
+  await mkdir(launchDir, { recursive: true });
+  f.runtime.launch.logPath = join(launchDir, 'agy.log');
+  f.host.updateSession = async (_id, patch) => Object.assign(f.context.session, patch);
+  const status = async (extra: AgyRecord) => {
+    await writeJson(join(f.root, 'bridge', 'status.json'), {
+      nonce: f.runtime.launch.nonce, at: Date.now(),
+      payload: { agent_state: 'tool_use', conversation_id: conversationId, ...extra },
+    });
+    await poll(h, f.runtime);
+  };
+  await status({ tool_confirmation_pending: true, cycle_mode: '' });
+  expect(f.runtime.status.modeFallback).toBeUndefined();
+  expect(f.context.session.mode).toBe('auto');
+
+  const recorded = await readFile(new URL('./fixtures/auto-mode-fallback.txt', import.meta.url));
+  await writeFile(f.runtime.launch.logPath, recorded);
+  await status({ tool_confirmation_pending: true });
+  expect(f.runtime.status.modeFallback).toEqual({ requestedMode: 'auto', actualMode: 'agent' });
+  expect(f.context.session).toMatchObject({ mode: 'auto', approval: 'proceed-in-sandbox' });
+  f.context.session.configPending = true;
+  f.context.session.mode = 'accept-edits';
+  await status({ tool_confirmation_pending: true });
+  expect(f.runtime.status.modeFallback?.actualMode).toBe('agent');
+  f.context.session.configPending = false;
+
+  await status({ agent_state: 'idle', cycle_mode: 'accept-edits' });
+  expect(f.runtime.status.modeFallback).toBeUndefined();
+  expect(f.context.session.mode).toBe('accept-edits');
+  await status({});
+  expect(f.runtime.status.modeFallback).toBeUndefined();
+  expect(f.context.session.mode).toBe('accept-edits');
+});
 
 it('waits for the first submitted input to bind before cancelling its cascade', async () => {
   const f = await fixture();
@@ -318,17 +604,22 @@ it('tracks the newest Antigravity execution when steps of an older execution out
   f.runtime.rpc.call.mockImplementationOnce(async () => f.status({ conversation_id: conversationId, agent_state: 'idle' }));
   const screen = vi.fn(async () => '');
   vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) => body({ screen, paste: vi.fn(), keys: vi.fn() }));
+  const outcome = { kind: 'interrupted', turnId: 'current', nativeSessionId: conversationId };
+  const onConfirmed = vi.fn();
   screen.mockImplementationOnce(async () => {
     expect(f.runtime.snapshot).toBe(stopped);
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
     return '';
   });
-  await f.backend.interrupt(f.host, f.context);
+  await expect(f.backend.interrupt(f.host, f.context, { onConfirmed })).resolves.toEqual(outcome);
   expect(f.runtime.rpc.call).toHaveBeenCalledWith('CancelCascadeInvocation', { cascadeId: conversationId, killBackgroundTasks: true });
   expect(f.runtime.status.activeTurn).toBeUndefined();
 
   // After a restart, even the last executor may be absent while agy accepts input.
   f.runtime.rpc.snapshot.mockResolvedValue(idleBeforeEnd);
-  await f.backend.interrupt(f.host, f.context);
+  await expect(f.backend.interrupt(f.host, f.context)).resolves.toEqual({
+    kind: 'already_ended', turnId: 'current', nativeSessionId: conversationId,
+  });
   expect(f.runtime.status.activeTurn).toBeUndefined();
 
   f.host.transcript.endTurn = vi.fn(async () => {});
@@ -348,6 +639,34 @@ it('tracks the newest Antigravity execution when steps of an older execution out
     f.session.id, 'current', 'interrupted', expect.any(String), 'Antigravity terminal exited',
   );
   f.runtime.stream?.abort();
+});
+
+it.each(['before cancellation', 'before a successor'])('preserves an Antigravity failure recorded %s', async timing => {
+  const f = await fixture();
+  const failed = snapshot([user('failed', 0, 'request')]);
+  failed.executors = [{
+    executionId: 'failed', lastStepIdx: 0, terminationReason: 'EXECUTOR_TERMINATION_REASON_ERROR',
+    executionError: 'The model request failed',
+  }];
+  await f.status({ conversation_id: conversationId, agent_state: 'working' });
+  if (timing === 'before a successor') {
+    f.runtime.rpc.snapshot.mockResolvedValueOnce({ ...failed, executors: [], status: 'CASCADE_RUN_STATUS_RUNNING' });
+    f.runtime.rpc.snapshot.mockResolvedValue({
+      ...failed, steps: [...failed.steps, user('successor', 1, 'another request')], status: 'CASCADE_RUN_STATUS_RUNNING',
+    });
+  } else {
+    f.runtime.rpc.snapshot.mockResolvedValue(failed);
+    f.runtime.rpc.call.mockImplementationOnce(async () => f.status({ conversation_id: conversationId, agent_state: 'idle' }));
+  }
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ screen: async () => '', paste: vi.fn(), keys: vi.fn() }));
+
+  const onConfirmed = vi.fn();
+  const outcome = {
+    kind: 'already_ended', turnId: 'failed', nativeSessionId: conversationId, status: 'failed', error: 'The model request failed',
+  };
+  await expect(f.backend.interrupt(f.host, f.context, { onConfirmed })).resolves.toEqual(outcome);
+  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
 });
 
 it('lists home skills only for the default Gemini root and gives its native skills precedence', async () => {
@@ -496,6 +815,32 @@ it('re-presses Enter if Antigravity keeps the pasted prompt in the composer afte
   await f.backend.send(f.host, request);
   expect(paste).toHaveBeenCalledTimes(1);
   expect(keys.mock.calls).toEqual([[['Enter']], [['Enter']]]);
+});
+
+it('never presses the second Enter when a numbered tool choice appears after 180 ms', async () => {
+  const f = await fixture();
+  const rule = '─'.repeat(24);
+  let screen = `${rule}\n> \n${rule}`;
+  let frameId = 0;
+  const surfaceFrame = vi.fn(async () => kit.surfaceFrameFromString(screen, {
+    styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId,
+    capturedAt: Date.now(), cols: 24, cursorX: 2, cursorY: 1, cursorVisible: true,
+  }));
+  const paste = vi.fn(async (text: string) => { screen = `${rule}\n> ${text}\n${rule}`; });
+  const keys = vi.fn(async () => {
+    setTimeout(() => { screen += '\nRun this command?\n> 1. Yes, run command'; }, 180);
+  });
+  const legacyScreen = vi.fn(async () => `${rule}\n> hello\n${rule}`);
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ surfaceFrame, screen: legacyScreen, paste, keys }),
+  );
+
+  await expect(f.backend.send(f.host, {
+    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
+    input: { text: 'hello', context: [], attachmentIds: [] },
+  })).resolves.toEqual({ state: 'submitted' });
+  expect(keys.mock.calls).toEqual([[['Enter']]]);
+  expect(legacyScreen).not.toHaveBeenCalled();
 });
 
 it('rejects diverged input branches and duplicate candidates while confirming large inputs by native identity', async () => {
@@ -664,6 +1009,8 @@ it('handles /new topic reset for standing conversations and archives the previou
   expect(stop).toHaveBeenCalledWith('terminal');
   expect(updateSession).toHaveBeenCalledWith('session', { previousNativeSessionIds: [conversationId], terminalId: undefined });
   expect(setNativeSessionId).toHaveBeenCalledWith('session', undefined);
+  expect(updateSession.mock.invocationCallOrder[0]!).toBeLessThan(stop.mock.invocationCallOrder[0]!);
+  expect(setNativeSessionId.mock.invocationCallOrder[0]!).toBeLessThan(stop.mock.invocationCallOrder[0]!);
 });
 
 it('proves passive input release and later-turn release without launching or mutating the runtime', async () => {
@@ -769,4 +1116,428 @@ it('stays idle with background activity (never stuck in starting) when foregroun
   expect(f.runtime.status.activity).toEqual({ compacting: false, background: 1 });
   expect(f.runtime.status.runtimeControl?.actions?.map((action: { id: string }) => action.id)).toContain('stop-current');
   f.runtime.stream?.abort();
+});
+
+it('releases or auto-releases an unidentified Turn-1 uncertain input even after terminal drawer epoch drift', async () => {
+  const f = await fixture();
+  delete f.context.session.nativeSessionId;
+  f.runtime.snapshot = undefined;
+  await f.status({ conversation_id: '', agent_state: 'idle' });
+  hub(f.backend).runtimes.set('session', f.runtime);
+  f.host.transcript.drain = vi.fn(async () => {});
+  let screen = '────────\n>\n────────';
+  let terminalEpoch = 4;
+  f.host.terminals.screen = vi.fn(async () => screen);
+  f.host.terminals.get = vi.fn(async () => ({ id: 'terminal', state: 'running' as const, epoch: terminalEpoch }));
+  const turn1Boundary = JSON.stringify({
+    version: 1,
+    root: f.geminiDir,
+    nonce: f.runtime.launch.nonce,
+    users: [],
+  });
+  const turn1Run: AgentRunRef = {
+    id: 'run-turn1',
+    sessionId: 'session',
+    commandId: 'cmd-turn1',
+    state: 'interrupted',
+    delivery: 'uncertain',
+    renderedText: 'First turn prompt',
+    inputSentAt: Date.parse('2026-11-13T00:00:00Z'),
+    nativeInputBoundary: turn1Boundary,
+  };
+
+  expect(await f.backend.canReleaseInput(f.host, f.context, turn1Run)).toBe(true);
+  expect(await f.backend.canReleaseAfterLaterTurn(f.host, f.context, turn1Run)).toBe(false);
+
+  // Numbered confirmation under the composer, non-empty composer, wrong nonce, or lost ownership blocks release.
+  screen = '────────\n>\n────────\n> 1. Yes';
+  expect(await f.backend.canReleaseInput(f.host, f.context, turn1Run)).toBe(false);
+  screen = '────────\n> residual draft\n────────';
+  expect(await f.backend.canReleaseInput(f.host, f.context, turn1Run)).toBe(false);
+  screen = '────────\n>\n────────';
+  expect(
+    await f.backend.canReleaseInput(f.host, f.context, {
+      ...turn1Run,
+      nativeInputBoundary: JSON.stringify({ version: 1, root: f.geminiDir, nonce: 'wrong-nonce', users: [] }),
+    }),
+  ).toBe(false);
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce([]);
+  expect(await f.backend.canReleaseInput(f.host, f.context, turn1Run)).toBe(false);
+
+  // Once a later conversation/turn completes on that runtime without the Turn-1 prompt, auto-release succeeds.
+  f.context.session.nativeSessionId = conversationId;
+  await f.status({ conversation_id: conversationId, agent_state: 'idle' });
+  const laterUser = {
+    ...user('later-exec', 0, 'Second turn prompt'),
+    metadata: {
+      executionId: 'later-exec',
+      createdAt: '2026-11-13T00:05:00Z',
+      sourceTrajectoryStepInfo: { trajectoryId, stepIndex: 0, cascadeId: conversationId },
+    },
+  };
+  f.runtime.snapshot = {
+    ...snapshot([laterUser]),
+    executors: [{ executionId: 'later-exec', terminationReason: 'TERMINATION_REASON_NO_TOOL_CALL', lastStepIdx: 0 }],
+  };
+  expect(await f.backend.canReleaseAfterLaterTurn(f.host, f.context, turn1Run)).toBe(true);
+});
+
+const realSetTimeout = globalThis.setTimeout;
+
+async function runFake<T>(task: Promise<T>, maxMs = 20_000): Promise<T> {
+  let settled = false;
+  void task.then(() => { settled = true; }, () => { settled = true; });
+  let elapsed = 0;
+  const wallDeadline = performance.now() + 10_000;
+  while (!settled && performance.now() < wallDeadline) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (settled) break;
+    if (vi.getTimerCount() > 0 && elapsed < maxMs) {
+      await vi.advanceTimersByTimeAsync(40);
+      elapsed += 40;
+    } else {
+      await new Promise<void>(resolve => realSetTimeout(resolve, 5));
+    }
+  }
+  return await task;
+}
+
+it('settles Turn-1 interrupt cleanly when exited or when no conversation bound without sending Ctrl-C', async () => {
+  const f = await fixture();
+  delete f.context.session.nativeSessionId;
+  f.runtime.snapshot = undefined;
+  await f.status({ conversation_id: '', agent_state: 'idle' });
+
+  // Case 1: terminal already exited before interrupt ran.
+  vi.mocked(required).mockClear();
+  vi.mocked(f.host.terminals.get).mockResolvedValueOnce({ id: 'terminal', state: 'exited', epoch: 1 });
+  const onConfirmed = vi.fn();
+  await expect(f.backend.interrupt(f.host, f.context, { onConfirmed })).resolves.toEqual({ kind: 'already_ended' });
+  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'already_ended' });
+  expect(required).not.toHaveBeenCalled();
+
+  // Case 2: runtime is alive and idle with no bound cascade and an unsubmitted residual draft.
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  f.pending.push({
+    id: 'run-turn1',
+    sessionId: 'session',
+    commandId: 'cmd-turn1',
+    state: 'interrupted',
+    delivery: 'uncertain',
+    renderedText: 'leftover draft',
+    nativeInputBoundary: JSON.stringify({ version: 1, root: f.geminiDir, nonce: f.runtime.launch.nonce, users: [] }),
+  });
+  let screen = '────────\n> unrelated human draft\n────────';
+  const pressedKeys: string[][] = [];
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({
+      screen: async () => screen,
+      paste: vi.fn(),
+      keys: vi.fn(async (keys: string[]) => {
+        pressedKeys.push(keys);
+        if (keys.includes('BSpace') || keys.includes('C-u')) screen = '────────\n>\n────────';
+      }),
+    } as any),
+  );
+
+  // Unrelated human draft must never be wiped.
+  onConfirmed.mockClear();
+  await expect(runFake(f.backend.interrupt(f.host, f.context, { onConfirmed }))).rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
+  expect(onConfirmed).not.toHaveBeenCalled();
+  expect(pressedKeys).toEqual([]);
+
+  // Residual draft owned by the unbound first-turn run is wiped cleanly without Ctrl-C.
+  screen = '────────\n> leftover draft\n────────';
+  await expect(runFake(f.backend.interrupt(f.host, f.context, { onConfirmed }))).resolves.toEqual({ kind: 'input_retracted' });
+  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'input_retracted' });
+  expect(pressedKeys.flat()).not.toContain('C-c');
+  expect(pressedKeys.flat()).toContain('C-u');
+  expect(f.runtime.rpc.call).not.toHaveBeenCalled();
+
+  // Case 3: an already-released Turn-1 run does not make CLI_BUSY block stopping before Turn 2 starts.
+  f.pending[0]!.queueReleasedAt = new Date().toISOString();
+  vi.mocked(f.host.terminals.interact).mockClear();
+  await f.status({ conversation_id: '', agent_state: 'initializing' });
+  f.runtime.status = { phase: 'starting', connection: { state: 'reconnecting' } };
+  f.runtime.rpc = undefined as any;
+  vi.mocked(required).mockRejectedValueOnce(f.host.error('CLI_BUSY', 'Antigravity is not ready', 409));
+  await expect(f.backend.interrupt(f.host, f.context)).resolves.toEqual({ kind: 'already_ended' });
+  expect(f.host.terminals.interact).not.toHaveBeenCalled();
+});
+
+it('waits past brief paste redraws and withdraws pre-Enter unconfirmed pastes via NATIVE_INPUT_NOT_TAKEN without C-c or Enter', async () => {
+  const makeRequest = (id: string, text: string, attachmentIds: string[] = []): AgentSendRequest => ({
+    context: undefined as any,
+    runId: `run-${id}`,
+    commandId: `cmd-${id}`,
+    input: { text, context: [], attachmentIds },
+    config: { mode: 'agent' },
+  });
+
+  // 1. Delayed paste lands just before the 4 s paste window ends -> proceeds cleanly to Enter.
+  {
+    vi.useRealTimers();
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let screen = '────────\n>\n────────';
+    let checks = 0;
+    const paste = vi.fn(async () => {});
+    const keys = vi.fn(async (pressed: string[]) => {
+      if (pressed.includes('Enter')) screen = '────────\n>\n────────';
+    });
+    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+      body({
+        screen: async () => {
+          checks += 1;
+          if (checks >= 10 && !keys.mock.calls.length) screen = '────────\n> Delayed prompt\n────────';
+          return screen;
+        },
+        paste,
+        keys,
+      } as any),
+    );
+    const req = { ...makeRequest('delayed', 'Delayed prompt'), context: f.context };
+    await expect(runFake(f.backend.send(f.host, req))).resolves.toEqual({ state: 'submitted' });
+    expect(paste).toHaveBeenCalledTimes(1);
+    expect(keys.mock.calls).toEqual([[['Enter']]]);
+  }
+
+  // 2. Pre-Enter text paste never lands, clears partial draft without C-c, and throws NATIVE_INPUT_NOT_TAKEN.
+  {
+    vi.useRealTimers();
+    const f = await fixture();
+    delete f.context.session.nativeSessionId;
+    f.runtime.snapshot = undefined;
+    await f.status({ conversation_id: '', agent_state: 'idle' });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let screen = '────────\n>\n────────';
+    const pressed: string[][] = [];
+    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+      body({
+        screen: async () => screen,
+        paste: vi.fn(async () => { screen = '────────\n> Full prompt\n────────'; }),
+        keys: vi.fn(async (keys: string[]) => {
+          pressed.push(keys);
+          if (keys.includes('C-u')) screen = '────────\n>\n────────';
+        }),
+      } as any),
+    );
+    const req = { ...makeRequest('withdraw', 'Full prompt never landed'), context: f.context };
+    await expect(runFake(f.backend.send(f.host, req))).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+    expect(pressed.flat()).not.toContain('Enter');
+    expect(pressed.flat()).not.toContain('C-c');
+    expect(pressed.flat()).toContain('C-u');
+  }
+
+  // 3. Attached media leftover or post-Enter timeout stays AGY_INPUT_UNCONFIRMED (never NATIVE_INPUT_NOT_TAKEN).
+  {
+    vi.useRealTimers();
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    f.host.readAttachment = vi.fn(async (id: string) => ({
+      attachment: { id, mimeType: 'image/png', name: `${id}.png`, path: join(f.root, 'uploads', `${id}.png`) },
+      data: new Uint8Array([1, 2, 3]),
+    })) as any;
+    let pastes = 0;
+    let screen = '────────\n>\n────────';
+    const pressed: string[][] = [];
+    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+      body({
+        screen: async () => screen,
+        paste: vi.fn(async () => {
+          pastes += 1;
+          if (pastes === 1) screen = '────────\n> 1 media attached\n────────';
+        }),
+        keys: vi.fn(async (keys: string[]) => { pressed.push(keys); }),
+      } as any),
+    );
+    const req = { ...makeRequest('img-leftover', 'with two images', ['img1', 'img2']), context: f.context };
+    await expect(runFake(f.backend.send(f.host, req))).rejects.toMatchObject({ code: 'AGY_INPUT_UNCONFIRMED' });
+    expect(pressed.flat()).not.toContain('Enter');
+  }
+
+  {
+    vi.useRealTimers();
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let screen = '────────\n>\n────────';
+    const pressed: string[][] = [];
+    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+      body({
+        screen: async () => screen,
+        paste: vi.fn(async (text: string) => { screen = `────────\n> ${text}\n────────`; }),
+        keys: vi.fn(async (keys: string[]) => { pressed.push(keys); }),
+      } as any),
+    );
+    const req = { ...makeRequest('post-enter', 'Stuck after Enter'), context: f.context };
+    await expect(runFake(f.backend.send(f.host, req))).rejects.toMatchObject({ code: 'AGY_INPUT_UNCONFIRMED' });
+    expect(pressed.flat()).toContain('Enter');
+  }
+});
+
+it.each(['after the fence', 'during paste'])('preserves a foreign draft %s without sending keys', async timing => {
+  const f = await fixture();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  let draft = '';
+  const changeDraft = async () => { draft = 'operator draft'; };
+  const paste = vi.fn(async () => { if (timing === 'during paste') await changeDraft(); });
+  const keys = vi.fn();
+  if (timing === 'after the fence') vi.mocked(f.host.commitDispatchFence).mockImplementation(changeDraft);
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ screen: async () => `────────\n> ${draft}\n────────`, paste, keys }),
+  );
+
+  await expect(runFake(f.backend.send(f.host, {
+    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
+    input: { text: 'Riffet prompt', context: [], attachmentIds: [] },
+  }))).rejects.toMatchObject({ code: 'AGY_INPUT_UNCONFIRMED' });
+  expect(paste).toHaveBeenCalledTimes(timing === 'after the fence' ? 0 : 1);
+  expect(keys).not.toHaveBeenCalled();
+  expect(draft).toBe('operator draft');
+});
+
+it('surfaces terminal attention when an idle composer is blocked by a feedback survey or dialog and clears once empty', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const survey = [
+    '⚠ agent executor error: generating and executing: Error 502',
+    '',
+    " How's the CLI experience so far? Help us improve:",
+    ' [1] Good  [2] Fine  [3] Bad  [0] Skip',
+    '',
+    '? for shortcuts',
+  ].join('\n');
+  let screenText = survey;
+  f.host.terminals.screen = vi.fn(async () => screenText);
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ screen: async () => screenText, paste: vi.fn(), keys: vi.fn() } as any),
+  );
+
+  await expect(f.backend.send(f.host, {
+    context: f.context,
+    runId: 'run-blocked',
+    commandId: 'cmd-blocked',
+    input: { text: 'Continue', context: [], attachmentIds: [] },
+    config: { mode: 'agent' },
+  } as AgentSendRequest)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+  expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
+  expect(f.runtime.status).toMatchObject({
+    phase: 'attention',
+    requiredAction: { reason: 'terminal', target: 'terminal' },
+  });
+  expect(f.runtime.status.runtimeControl?.actions).toBeUndefined();
+
+  // Polling while still blocked keeps attention; once the user clears the survey, idle resumes.
+  await poll(h, f.runtime);
+  expect(f.runtime.status).toMatchObject({
+    phase: 'attention',
+    requiredAction: { reason: 'terminal', target: 'terminal' },
+  });
+  screenText = '────────\n>\n────────';
+  await poll(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('idle');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  clearTimeout(f.runtime.timer);
+});
+
+it('holds a pane in tmux copy mode, escalates unknown once at eight seconds and wakes the queue on clear', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const drift = vi.fn();
+  f.host.reportSurfaceDrift = drift;
+  let paneInMode = true;
+  let capturedAt = Date.now();
+  let frameId = 0;
+  f.host.terminals.surfaceFrame = vi.fn(async () => kit.surfaceFrameFromString('────────\n> \n────────', {
+    styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1,
+    frameId: ++frameId, capturedAt, cols: 8, cursorX: 2, cursorY: 1, cursorVisible: true, paneInMode,
+  }));
+  await poll(h, f.runtime);
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('turn_running');
+  capturedAt += 7_999;
+  await poll(h, f.runtime);
+  expect(drift).not.toHaveBeenCalled();
+  capturedAt += 1;
+  await poll(h, f.runtime);
+  expect(f.runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('attention');
+  expect(drift).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ paneInMode: true, terminalId: 'terminal', epoch: 1 }),
+    expect.objectContaining({ reason: 'terminal_blocker', escalationReady: true }),
+  );
+  await poll(h, f.runtime);
+  expect(drift).toHaveBeenCalledTimes(1);
+
+  const wake = vi.fn();
+  h.watchers.set(f.session.id, new Set([wake]));
+  paneInMode = false;
+  await poll(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('idle');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
+  expect(wake).toHaveBeenCalled();
+});
+
+it('wakes polling immediately via watchSurface and enforces Enter cooldown despite rapid wakes before 180 ms choiceOpen', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const rule = '─'.repeat(24);
+  let screen = `${rule}\n> \n${rule}`;
+  let frameId = 0;
+  const listeners = new Set<(frame: kit.TerminalSurfaceFrame, reason?: string) => void>();
+  const unwatchSpy = vi.fn();
+  const mkFrame = () => kit.surfaceFrameFromString(screen, {
+    styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId,
+    capturedAt: Date.now(), cols: 24, cursorX: 2, cursorY: 1, cursorVisible: true,
+  });
+  f.host.terminals.surfaceFrame = vi.fn(async () => mkFrame());
+  f.host.terminals.watchSurface = vi.fn((_id, listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); unwatchSpy(); };
+  });
+
+  // 1. schedule attaches watchSurface; pushing a dialog frame wakes poll well before IDLE_POLL_MS (3000 ms).
+  schedule(h, f.runtime);
+  expect(listeners.size).toBe(1);
+  screen = `${rule}\n> \n${rule}\n> 1. Yes, allow`;
+  for (const listener of listeners) listener(mkFrame(), 'quiet');
+  await kit.waitFor(() => f.runtime.status.phase === 'attention', { timeoutMs: 500, intervalMs: 15 });
+  expect(f.runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+
+  // Clear dialog back to idle before testing submitComposer with rapid watchSurface wakes.
+  screen = `${rule}\n> \n${rule}`;
+  for (const listener of listeners) listener(mkFrame(), 'quiet');
+  await kit.waitFor(() => f.runtime.status.phase === 'idle', { timeoutMs: 500, intervalMs: 15 });
+
+  const paste = vi.fn(async (text: string) => {
+    screen = `${rule}\n> ${text}\n${rule}`;
+    for (const listener of listeners) listener(mkFrame(), 'sync');
+  });
+  const keys = vi.fn(async () => {
+    // Emit rapid intermediate redraws at 30ms, 60ms, 120ms, then the 180ms numbered choice overlay.
+    for (const delayMs of [30, 60, 120]) {
+      setTimeout(() => { for (const listener of listeners) listener(mkFrame(), 'sync'); }, delayMs);
+    }
+    setTimeout(() => {
+      screen += '\nRun this command?\n> 1. Yes, run command';
+      for (const listener of listeners) listener(mkFrame(), 'sync');
+    }, 180);
+  });
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ surfaceFrame: async () => mkFrame(), screen: async () => screen, paste, keys }),
+  );
+
+  await expect(f.backend.send(f.host, {
+    context: f.context, runId: 'run-wake', commandId: 'cmd-wake', config: { mode: 'agent' },
+    input: { text: 'hello', context: [], attachmentIds: [] },
+  })).resolves.toEqual({ state: 'submitted' });
+  expect(keys.mock.calls).toEqual([[['Enter']]]);
+
+  // 2. detach unsubscribes watchSurface and disposes surface watchers cleanly.
+  f.backend.detach(f.host, f.session.id);
+  expect(unwatchSpy).toHaveBeenCalled();
+  expect(listeners.size).toBe(0);
 });

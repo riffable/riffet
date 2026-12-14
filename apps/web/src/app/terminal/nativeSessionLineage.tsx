@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconArrowRightLeft, IconGitFork } from '@/components/icons';
+import { IconArrowRightLeft, IconGitBranch } from '@/components/icons';
 import { DEFAULT_AGENT_MEMBER_ID, type Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { isDescendantWorktree } from '@/lib/project-family';
@@ -75,7 +75,7 @@ export function useSessionLineage({ session, findSession, referenceProjects, onO
   const runOwnerMainId = runOwnerMember?.mainSessionId;
   const lineage = parentId && session.origin?.kind !== 'call' ? (
     <div className="mb-6 flex items-center justify-center gap-1.5 text-xs text-fg-3">
-      {session.origin?.kind === 'fork' ? <IconGitFork className="size-3.5" /> : <IconArrowRightLeft className="size-3.5" />}
+      {session.origin?.kind === 'fork' ? <IconGitBranch className="size-3.5" /> : <IconArrowRightLeft className="size-3.5" />}
       <span>{session.origin?.kind === 'fork' ? <Trans>来源会话</Trans> : <Trans>由 {parentAgentLabel} 交接自</Trans>}</span>
       {parent && onOpenSession
         ? <button type="button" className="max-w-64 truncate rounded px-0.5 text-fg-2 underline-offset-2 hover:text-fg hover:underline" onClick={() => onOpenSession(parent.id)}>{parent.title}</button>

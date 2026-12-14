@@ -196,7 +196,7 @@ final class WorkbenchSidebar {
     /// Draws the row [id] (a conversation, or `page:<name>`) selected at once and opens it on the
     /// next frame: opening holds the main thread for a while, and the click should show first. A
     /// later pick wins.
-    func pick(_ id: String, clicked: Bool) {
+    func pick(_ id: String) {
         picked = id
         AfterNextFrame.run(in: NSApp.keyWindow?.contentView) { [weak self] in
             guard let self, let workbench = self.workbench, self.picked == id else { return }
@@ -210,13 +210,7 @@ final class WorkbenchSidebar {
             } else {
                 workbench.open(sessionId: id)
             }
-            // A click hands the keyboard to the conversation; the composer's own request as it
-            // appears can land before the click's tracking ends. Arrow keys stay in the list.
-            if clicked {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    NotificationCenter.default.post(name: .riffetFocusComposer, object: workbench)
-                }
-            }
+            // A click leaves the keyboard where it was; ↩ in the list hands it to the composer.
         }
     }
 

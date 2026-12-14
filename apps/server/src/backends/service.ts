@@ -1,10 +1,12 @@
+import type { NativeSteerSubmission } from './types.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendId,
   NativeContext, NativeInteraction, NativeJob, NativeInteractionResponse, NativeInteractionResult, NativeStopRequest, NativeWorkbenchEvent,
   NativeBackendProfilesResponse, NativeRunInput, NativeRuntimeActionRequest, NativeStatus, NativeTurnTarget, Project, Run, Session, SessionState, TerminalInfo, WorkbenchEvent,
 } from '../../../../packages/contracts/src/index.js';
-import { AppError, sessionInTerminal } from '../errors.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { AppError, isNativeOperationDeferred, sessionInTerminal } from '../errors.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
@@ -22,9 +24,8 @@ import { servingKey, type TranscriptSource, type TurnEndStatus } from '../journa
 import { backendIdOf } from '../session-identity.js';
 import type { TranscriptIngest } from '../sync/ingest.js';
 import type { JournalFeed } from '../journal/feed.js';
-import type { ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativePtyLaunchSpec, NativeRiffetMcpHost, NativeShareReadOptions, NativeStandingHost } from './types.js';
-import { stopWorkbenchAppServerAt } from './shared/app-server-daemons.js';
-import { appServerCredentialDirs } from './codex/config.js';
+import type { ExternalSessionEntry, ExternalSessionScan, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendOpenResult, NativeBackendProfileConfig, NativeDispatchBinding, NativeInterruptOptions, NativeInterruptOutcome, NativePtyLaunchSpec, NativeRiffetMcpHost, NativeShareReadOptions, NativeStandingHost } from './types.js';
+import { appServerCredentialDirs, stopWorkbenchAppServerAt } from './shared/app-server-daemons.js';
 import { activeSubagents, WatchHub, type ControlMessage } from './watch-hub.js';
 import * as dispatchOps from './service-dispatch.js';
 
@@ -43,6 +44,11 @@ export interface SessionStateFacts {
   runningSubagents?: number;
   /** The CLI or its runtime failed to start; the only way to reach `failed`. */
   startError?: boolean;
+  /**
+   * A message is on its way into the CLI (`Store.isDeliveringNativeRun`). The CLI still reads idle
+   * until it takes the message up, and a cold send reads `starting`, then idle once it has booted.
+   */
+  delivering?: boolean;
 }
 
 /**
@@ -55,7 +61,7 @@ export function deriveSessionState(facts: SessionStateFacts): SessionState {
   if (facts.startError) return 'failed';
   if (phase === 'attention') return 'waiting';
   if (phase === 'busy' || runningSubagents > 0) return 'running';
-  if (phase === 'starting') return 'starting';
+  if (phase === 'starting' || facts.delivering) return 'starting';
   if (phase === 'idle') return 'idle';
   if (current === 'failed') return 'failed';
   if (!terminalLive) return 'idle';
@@ -91,6 +97,7 @@ export interface NativeBackendServiceOptions {
   /** Standing conversations (docs/ASSISTANT.md §4), handed to drivers through the host. */
   standing?: NativeStandingHost;
   prepareContextInput?: (run: Run) => Promise<NativeRunInput>;
+  conversationRulesText?: (sessionId: string) => string | undefined;
 }
 
 /** Routes native operations to provider adapters and owns their watches and run write fence. */
@@ -100,6 +107,7 @@ export class NativeBackendService {
   readonly catalog: BackendCatalog;
   readonly admin: BackendAdmin;
   private readonly sessionProfiles = new Map<string, { driver: NativeBackendDriver; profile: NativeBackendProfileConfig }>();
+  private readonly runtimeRetirements = new Map<string, Promise<void>>();
   private readonly terminalDialogs: TerminalDialogObserver;
   private readonly watches: WatchHub;
   private readonly dispatchDeps: dispatchOps.DispatchDeps;
@@ -111,7 +119,7 @@ export class NativeBackendService {
     this.terminalDialogs = new TerminalDialogObserver(options.terminal, (session, dialog) => {
       session = this.catalog.currentSession(session);
       return this.resolveSync(session).driver.endorsesScreenDialog?.(this.host, session, dialog) ?? true;
-    });
+    }, (session, request, dialog) => this.resolveSync(session).driver.screenDialogHandoff?.(session, request, dialog));
     const stats = options.stats ?? noopStats;
     this.host = {
       getSession: id => options.store.getSession(id),
@@ -152,8 +160,10 @@ export class NativeBackendService {
       findRunsByNativeTurn: (sessionId, nativeSessionId, turnId) => options.store.findRunsByNativeTurn(sessionId, nativeSessionId, turnId),
       stats,
       journal: options.store.journal,
+      refreshScreenDialog: sessionId => this.terminalDialogs.refresh(this.catalog.currentSession(options.store.getSession(sessionId))),
       getInteractionReceipt: (sessionId, requestId) => options.store.getNativeInteractionReceipt(sessionId, requestId),
       saveInteractionReceipt: (sessionId, requestId, receipt) => options.store.saveNativeInteractionReceipt(sessionId, requestId, receipt),
+      ...(options.workspace.readAttachmentMetadata ? { readAttachmentMetadata: (id: string) => options.workspace.readAttachmentMetadata(id) } : {}),
       readAttachment: id => options.workspace.readAttachment(id),
       commitDispatchFence: (runId, binding) => this.commitDispatchFence(runId, binding),
       isRunCancelled: runId => {
@@ -180,6 +190,7 @@ export class NativeBackendService {
       withSessionLock: (sessionId, operation) => options.runtime.withSession(sessionId, () => Promise.resolve(operation())),
       ...(options.riffetMcp ? { riffetMcp: options.riffetMcp } : {}),
       ...(options.standing ? { standing: options.standing } : {}),
+      ...(options.conversationRulesText ? { conversationRulesText: options.conversationRulesText } : {}),
       withDetachedSessionLock: (sessionId, operation) => options.runtime.withDetachedSession(sessionId, () => Promise.resolve(operation())),
     };
     this.catalog = new BackendCatalog(options.registry, this.host, { profiles: options.profiles, defaultProfileId: options.defaultProfileId }, session => this.resolveSync(session).profile);
@@ -249,10 +260,11 @@ export class NativeBackendService {
   }
 
   private async resolve(session: Session, requestedProfileId?: string): Promise<{ driver: NativeBackendDriver; profile: NativeBackendProfileConfig }> {
+    if (this.runtimeRetirements.has(session.id)) throw new AppError('CLI_BUSY', 'The previous CLI is still being closed', 409);
     const backendId = this.backendId(session);
     const cached = this.sessionProfiles.get(session.id);
     const selectedProfileId = requestedProfileId ?? session.backendProfileId;
-    if (backendId !== 'pi' && cached && cached.driver.id === backendId && (!selectedProfileId || cached.profile.id === selectedProfileId)) return cached;
+    if (cached && !cached.driver.traits?.rereadsProfile && cached.driver.id === backendId && (!selectedProfileId || cached.profile.id === selectedProfileId)) return cached;
     const driver = this.registry.require(backendId);
     const all = this.catalog.profiles(driver);
     const wanted = requestedProfileId ?? session.backendProfileId ?? this.options.defaultProfileId?.(backendId);
@@ -269,7 +281,7 @@ export class NativeBackendService {
     const cached = this.sessionProfiles.get(session.id);
     const backendId = this.backendId(session);
     const selectedProfileId = session.backendProfileId;
-    if (backendId !== 'pi' && cached && cached.driver.id === backendId && (!selectedProfileId || cached.profile.id === selectedProfileId)) return cached;
+    if (cached && !cached.driver.traits?.rereadsProfile && cached.driver.id === backendId && (!selectedProfileId || cached.profile.id === selectedProfileId)) return cached;
     const driver = this.registry.require(backendId);
     const all = this.catalog.profiles(driver);
     const wanted = session.backendProfileId ?? this.options.defaultProfileId?.(backendId);
@@ -280,7 +292,7 @@ export class NativeBackendService {
   }
 
   private bindProfile(session: Session, driver: NativeBackendDriver, profile: NativeBackendProfileConfig): void {
-    if (driver.id === 'codex' || driver.id === 'traex') {
+    if (driver.traits?.liveProfileConfig) {
       profile = this.catalog.profiles(driver).find(item => item.id === profile.id) ?? profile;
     }
     this.sessionProfiles.set(session.id, { driver, profile });
@@ -293,7 +305,7 @@ export class NativeBackendService {
   }
 
   refreshProfile(backendId: NativeBackendId, profileId: string): void {
-    if (backendId !== 'codex' && backendId !== 'traex') return;
+    if (!this.catalog.traits(backendId).liveProfileConfig) return;
     const driver = this.registry.require(backendId);
     const profile = this.catalog.profiles(driver).find(item => item.id === profileId);
     if (!profile) return;
@@ -334,31 +346,29 @@ export class NativeBackendService {
       const { driver, profile } = await this.resolve(current);
       await dispatchOps.assertNotHeldElsewhere(this.dispatchDeps, current, driver, profile);
       await prepareSource(profile.config);
-      try {
-        const project = this.options.store.getProject(current.projectId);
-        await assertTaskWorkspaceAvailable(project);
-        const opened = await driver.openOrResume(this.host, current, project, profile, options);
-        current = this.options.store.getSession(current.id);
-        if (opened.nativeSessionId && opened.nativeSessionId !== current.nativeSessionId) current = this.host.setNativeSessionId(current.id, opened.nativeSessionId);
-        if (opened.terminalId && opened.terminalId !== current.terminalId) current = this.options.store.updateSession(current.id, { terminalId: opened.terminalId });
-        this.bindProfile(current, driver, profile);
-        const watch = this.watches.ensureWatch(current, driver, profile);
-        current = this.options.store.getSession(current.id);
-        const status = opened.status ?? driver.status(this.host, current, profile);
-        if (status.phase !== 'offline') {
-          const state = deriveSessionState({ current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch) });
-          current = this.options.store.updateSession(current.id, sessionStatePatch(current, state));
-          this.watches.broadcast(current.id, { type: 'status', status });
-        }
-        this.watches.scheduleWatchRelease(current.id);
-        const terminal = opened.terminalId ? await this.options.terminal.get(opened.terminalId).catch(() => undefined) : undefined;
-        return { ...opened, status: this.watches.withOutputRate(current.id, status), session: current, ...(terminal ? { terminal } : {}) };
-      } catch (error) {
-        if (error instanceof AppError && error.code === 'NATIVE_LAUNCH_ABORTED') throw error;
+      const project = this.options.store.getProject(current.projectId);
+      await assertTaskWorkspaceAvailable(project);
+      const opened = await driver.openOrResume(this.host, current, project, profile, options).catch(error => {
+        if (error instanceof AppError && isNativeOperationDeferred(error.code)) throw error;
         const message = error instanceof Error ? error.message : 'Native backend could not start';
         this.options.store.updateSession(current.id, sessionStatePatch(current, deriveSessionState({ current: current.state, startError: true }), message));
         throw error;
+      });
+      current = this.options.store.getSession(current.id);
+      if (opened.nativeSessionId && opened.nativeSessionId !== current.nativeSessionId) current = this.host.setNativeSessionId(current.id, opened.nativeSessionId);
+      if (opened.terminalId && opened.terminalId !== current.terminalId) current = this.options.store.updateSession(current.id, { terminalId: opened.terminalId });
+      this.bindProfile(current, driver, profile);
+      const watch = this.watches.ensureWatch(current, driver, profile);
+      current = this.options.store.getSession(current.id);
+      const status = opened.status ?? driver.status(this.host, current, profile);
+      if (status.phase !== 'offline') {
+        const state = deriveSessionState({ current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch), delivering: !driver.traits?.ownsSessionObservation && this.options.store.isDeliveringNativeRun(current.id) });
+        current = this.options.store.updateSession(current.id, sessionStatePatch(current, state));
+        this.watches.broadcast(current.id, { type: 'status', status });
       }
+      this.watches.scheduleWatchRelease(current.id);
+      const terminal = opened.terminalId ? await this.options.terminal.get(opened.terminalId).catch(() => undefined) : undefined;
+      return { ...opened, status: this.watches.withOutputRate(current.id, status, current), session: current, ...(terminal ? { terminal } : {}) };
     });
   }
 
@@ -383,6 +393,11 @@ export class NativeBackendService {
     this.ingest = ingest;
     this.host.transcript = {
       activities: id => ingest.activities(id),
+      follow: id => ingest.follow(id),
+      pullMainTail: async (id, options) => {
+        await ingest.pullMainTail(id);
+        if (options?.deliver) await feed?.delivered();
+      },
       drain: async (sessionId, options) => {
         await ingest.drain(sessionId);
         if (options?.deliver) await feed?.delivered();
@@ -393,11 +408,16 @@ export class NativeBackendService {
     };
   }
 
-  drainTranscript(sessionId: string): Promise<void> { return this.ingest?.drain(sessionId) ?? Promise.resolve(); }
+  drainTranscript(sessionId: string): Promise<void> { return this.ingest?.pullMainTail(sessionId) ?? Promise.resolve(); }
 
   async canReleaseInput(session: Session, run: Run): Promise<boolean> {
     const { driver, profile } = this.resolveSync(session);
     return await driver.canReleaseInput?.(this.host, session, profile, run) ?? false;
+  }
+
+  async withdrawUnconfirmedInput(session: Session, run: Run, beforeWrite: () => void): Promise<boolean> {
+    const { driver, profile } = this.resolveSync(session);
+    return await driver.withdrawUnconfirmedInput?.(this.host, session, profile, run, beforeWrite) ?? false;
   }
 
   async canReleaseAfterLaterTurn(session: Session, run: Run): Promise<boolean> {
@@ -433,11 +453,25 @@ export class NativeBackendService {
     return driver.stored?.image?.(this.host, session, profile, snapshot, maxBytes);
   }
 
-  async indexableTranscript(sessionId: string): Promise<WorkbenchEvent[]> {
-    const session = this.options.store.getSession(sessionId);
-    if (this.unavailable(this.backendId(session))) return [];
+  /** Marks the provider's stored copy of a conversation as recently used (`NativeDriverStored.touch`); a backend without one does nothing. */
+  async touchStored(session: Session): Promise<void> {
+    if (session.kind !== 'native' || this.unavailable(this.backendId(session))) return;
     const { driver, profile } = await this.resolve(session);
+    await driver.stored?.touch?.(this.host, session, profile);
+  }
+
+  /**
+   * The conversation's messages as its provider stored them. `inherited` keeps the history a native
+   * fork copied from its source, for material another agent reads; the conversation itself, its
+   * search index and its marks start after it.
+   */
+  async indexableTranscript(sessionId: string, options: { inherited?: boolean } = {}): Promise<WorkbenchEvent[]> {
+    const stored = this.options.store.getSession(sessionId);
+    if (this.unavailable(this.backendId(stored))) return [];
+    const { driver, profile } = await this.resolve(stored);
     if (!driver.stored?.readOnly || !driver.stored?.share) return [];
+    const { inheritedHistory: _inherited, ...whole } = stored;
+    const session = options.inherited ? whole : stored;
     return (await driver.stored.share(this.host, session, profile, { messagesOnly: true })).events;
   }
 
@@ -491,8 +525,8 @@ export class NativeBackendService {
   sendRun(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, options: { now?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void | { settled: true }> {
     return dispatchOps.sendRun(this.dispatchDeps, session, run, commitDispatchFence, options);
   }
-  steerRun(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { deferred: true }> {
-    return dispatchOps.steerRun(this.dispatchDeps, session, run, commitDispatchFence);
+  steerRun(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeWrite?: () => void): Promise<NativeSteerSubmission> {
+    return dispatchOps.steerRun(this.dispatchDeps, session, run, commitDispatchFence, beforeWrite);
   }
   commitDispatchFence(runId: string, binding: NativeDispatchBinding = {}): Run {
     return dispatchOps.commitDispatchFence(this.dispatchDeps, runId, binding);
@@ -529,12 +563,22 @@ export class NativeBackendService {
     return turn?.ownerRunId ? { ...turn, ownerRunId: turn.ownerRunId } : undefined;
   }
 
+  dispatchHold(session: Session): 'attention' | 'turn_running' | null | undefined {
+    try {
+      return this.registry.get(backendIdOf(session))?.dispatchHold?.(session, this.host);
+    } catch {
+      return undefined;
+    }
+  }
+
+  configWait(session: Session) { return this.registry.get(backendIdOf(session))?.configWait?.(session, this.host); }
+
   status(sessionId: string): NativeStatus {
     const stored = this.options.store.getSession(sessionId);
     const session = this.catalog.currentSession(stored);
     const selected = session !== stored ? this.resolveSync(session) : this.sessionProfiles.get(sessionId);
     if (!selected) return this.watches.withOutputRate(sessionId, { phase: 'offline' });
-    return this.watches.withOutputRate(sessionId, this.terminalDialogs.merge(session, selected.driver.status(this.host, session, selected.profile)));
+    return this.watches.withOutputRate(sessionId, this.terminalDialogs.merge(session, selected.driver.status(this.host, session, selected.profile)), session);
   }
 
   async capabilities(session: Session) {
@@ -557,11 +601,12 @@ export class NativeBackendService {
     const session = this.options.store.getSession(sessionId);
     this.registry.require(this.backendId(session)).requestInterrupt?.(this.host, session);
   }
-  interrupt(sessionId: string, options?: NativeInterruptOptions): Promise<void> {
+  interrupt(sessionId: string, options?: NativeInterruptOptions): Promise<NativeInterruptOutcome | void> {
     return dispatchOps.interrupt(this.dispatchDeps, sessionId, options);
   }
-  async endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string): Promise<void> {
-    await this.host.transcript?.endTurn(sessionId, turnId, status, at);
+  async endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string, error?: string): Promise<void> {
+    if (!this.host.transcript) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The Journal is unavailable to record the stop', 409);
+    await this.host.transcript.endTurn(sessionId, turnId, status, at, error);
   }
   async runtimeAction(sessionId: string, request: NativeRuntimeActionRequest): Promise<void> {
     const session = this.catalog.currentSession(this.options.store.getSession(sessionId));
@@ -585,13 +630,39 @@ export class NativeBackendService {
   configure(session: Session, request: { model?: string; mode?: string; approval?: string; backendProfileId?: string }): Promise<Session> {
     return dispatchOps.configure(this.dispatchDeps, session, request);
   }
+  discardPendingConfig(session: Session): Session {
+    return dispatchOps.discardPendingConfig(this.dispatchDeps, session);
+  }
   models(session: Session): Promise<ModelInfo[]> { return dispatchOps.models(this.dispatchDeps, session); }
   forkNativeSession(source: Session, targetProject: Project, target: { backendId?: NativeBackendId; backendProfileId?: string }, options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string } = {}) {
     return dispatchOps.forkNativeSession(this.dispatchDeps, source, targetProject, target, options);
   }
 
-  async dispose(sessionId: string): Promise<void> {
-    await this.ingest?.retire(sessionId);
+  /** Called under the dispatcher's session lock, after it validated the runtime binding. */
+  async terminateRuntime(session: Session): Promise<void> {
+    let work = this.runtimeRetirements.get(session.id);
+    if (!work) {
+      work = this.retireRuntime(session).finally(() => this.runtimeRetirements.delete(session.id));
+      this.runtimeRetirements.set(session.id, work);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([work, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The CLI shutdown has not been confirmed', 409)),
+          SERVER_BUDGET.nativeStopShutdownMs);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+
+  private async retireRuntime(session: Session): Promise<void> {
+    if (this.options.store.getSession(session.id).terminalHold) throw sessionInTerminal();
+    const terminal = session.terminalId ? this.options.store.findTerminal(session.terminalId) : undefined;
+    if (terminal && terminal.state !== 'exited') await this.options.terminal.stop(terminal.id, terminal.epoch);
+    await this.dispose(session.id, true);
+  }
+
+  async dispose(sessionId: string, forced = false): Promise<void> {
+    if (!forced) await this.ingest?.retire(sessionId);
     this.watches.disposeSession(sessionId);
     let session: Session | undefined;
     try { session = this.options.store.getSession(sessionId); } catch { /* a deleted conversation binds nothing */ }
@@ -600,9 +671,20 @@ export class NativeBackendService {
     // A loaded driver releases the process it actually serves. The saved address is for cleanup
     // after a service restart, when nobody has reconnected to that process yet.
     const address = driver?.appServerRuntime?.(sessionId)?.process ? undefined : session?.nativeRuntime?.address;
-    await driver?.dispose?.(this.host, sessionId);
+    if (forced && driver?.terminateRuntime && session) await driver.terminateRuntime(this.host, session);
+    else await driver?.dispose?.(this.host, sessionId);
     this.sessionProfiles.delete(sessionId);
-    if (address) await stopWorkbenchAppServerAt(address, appServerCredentialDirs()).catch(() => undefined);
+    if (address) {
+      // Never kill an App Server process still referenced by another live conversation.
+      const shared = this.options.store.listSessions().some(other => other.id !== sessionId && !other.archivedAt && other.nativeRuntime?.address === address);
+      const stopped = shared ? undefined : await stopWorkbenchAppServerAt(address, appServerCredentialDirs()).catch(() => undefined);
+      if (forced && stopped === undefined) {
+        throw new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The app-server shutdown has not been confirmed', 409);
+      }
+    }
+    // The final transcript can depend on the very process that failed to answer Stop.
+    // End its transport first so an in-flight read cannot postpone forced shutdown.
+    if (forced) await this.ingest?.retire(sessionId);
   }
 
   quiesce(): void {

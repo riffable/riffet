@@ -19,28 +19,34 @@ export class ChannelModelPicker {
   ) {}
 
   modelEntry(session: Session): ModelNameCacheEntry | undefined {
-    if (!session.model || !session.backendId) return undefined;
+    if (!session.backendId) return undefined;
     const key = `${session.backendId}:${session.backendProfileId ?? ''}`;
     const entry = this.state.modelNames.get(key);
     if (!entry || (!entry.loading && Date.now() - entry.at > MODEL_NAMES_TTL_MS)) this.loadModelNames(key, session);
     return this.state.modelNames.get(key);
   }
 
+  backendName(session: Session): string | undefined {
+    return this.modelEntry(session)?.backendName ?? session.backendId;
+  }
+
   modelName(session: Session): string | undefined {
+    if (!session.model) return undefined;
     return this.modelEntry(session)?.names.get(parseSelection(session.model).model);
   }
 
   private loadModelNames(key: string, session: Session): void {
     const previous = this.state.modelNames.get(key);
-    const entry: ModelNameCacheEntry = { names: previous?.names ?? new Map<string, string>(), models: previous?.models ?? [], at: Date.now() };
+    const entry: ModelNameCacheEntry = { ...(previous?.backendName ? { backendName: previous.backendName } : {}), names: previous?.names ?? new Map<string, string>(), models: previous?.models ?? [], at: Date.now() };
     this.state.modelNames.delete(key);
     this.state.modelNames.set(key, entry);
     while (this.state.modelNames.size > MODEL_NAMES_CAP) this.state.modelNames.delete(this.state.modelNames.keys().next().value!);
     entry.loading = (async () => {
       try {
-        const { models } = await this.state.deps.nativeBackends.catalog.entry(session.backendId!, this.state.projectOf(session.projectId), undefined, session, { allModels: true });
+        const { label, models } = await this.state.deps.nativeBackends.catalog.entry(session.backendId!, this.state.projectOf(session.projectId), undefined, session, { allModels: true });
         const names = new Map<string, string>();
         for (const model of models) for (const id of [model.value, ...(model.aliases ?? []), ...(model.nativeVariants ?? []).map(variant => variant.value)]) if (model.name) names.set(id, model.name);
+        if (label) entry.backendName = label;
         entry.names = names; entry.models = models;
         this.onTrackerSchedule(session.id);
       } catch { /* the tidied id stays */ }

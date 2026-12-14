@@ -6,12 +6,17 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import riffet.cache.LocalFiles
 import riffet.cache.createLogFiles
+import riffet.contracts.CLIENT_WORK_BUDGET_LOG_LINE_BYTES
+import riffet.contracts.CLIENT_WORK_BUDGET_LOG_QUEUE_BYTES
 import riffet.ui.timeline.formatDateTime
 import riffet.ui.timeline.platformNowMillis
 import riffet.ui.timeline.platformUtcOffsetMillis
@@ -25,7 +30,7 @@ import riffet.ui.timeline.platformUtcOffsetMillis
  * past [ROLL_BYTES], so two files bound the space it takes.
  */
 object AppLog {
-    private val queue = Channel<String>(Channel.UNLIMITED)
+    private val queue = LogQueue()
 
     /**
      * "Lines are waiting". The writer never takes a line out of [queue] before it holds [fileLock],
@@ -40,18 +45,21 @@ object AppLog {
     /**
      * Whether per-frame lines (each stream frame received and handled) are written. Off by default:
      * a streaming turn delivers many frames a second, and two lines per frame cost more than the
-     * frame itself. Connection, send and failure lines are always written.
+     * frame itself. Ordinary events have priority over frame detail at capacity.
      */
     var frameLogging: Boolean = false
 
     /** A per-frame line, built only when [frameLogging] is on. */
     inline fun detail(tag: String, message: () -> String) {
-        if (frameLogging) log(tag, message())
+        if (frameLogging) record(tag, message(), detail = true)
     }
 
-    fun log(tag: String, message: String) {
-        val now = platformNowMillis()
-        queue.trySend("${timestamp(now)} [$tag] $message\n")
+    fun log(tag: String, message: String) = record(tag, message, detail = false)
+
+    @PublishedApi
+    internal fun record(tag: String, message: String, detail: Boolean) {
+        val limit = CLIENT_WORK_BUDGET_LOG_LINE_BYTES.toInt()
+        queue.add("${timestamp(platformNowMillis())} [${tag.take(limit)}] ${message.take(limit)}\n", detail)
         pending.trySend(Unit)
         writer
     }
@@ -66,7 +74,7 @@ object AppLog {
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         fileLock.withLock {
-            while (queue.tryReceive().isSuccess) Unit
+            queue.clear()
             files.delete(PREVIOUS)
             files.delete(CURRENT)
         }
@@ -82,9 +90,8 @@ object AppLog {
     }
 
     private fun flushQueued() {
-        val batch = StringBuilder()
-        while (true) batch.append(queue.tryReceive().getOrNull() ?: break)
-        if (batch.isNotEmpty()) write(batch.toString())
+        val batch = queue.drain()
+        if (batch.isNotEmpty()) write(batch)
     }
 
     private fun write(text: String) {
@@ -119,3 +126,69 @@ object AppLog {
     private const val DAY_MILLIS = 86_400_000L
 }
 
+/**
+ * Producers push to immutable stacks in O(1). A single swap cuts off the batch even under a flood.
+ * Keep detail separate so that regular records can reclaim its space without scanning the queue.
+ */
+internal class LogQueue {
+    private class Line(val text: String, val order: Long, val previous: Line?) {
+        val count: Int = 1 + (previous?.count ?: 0)
+    }
+
+    private class Batch(
+        val records: Line? = null,
+        val details: Line? = null,
+        val bytes: Long = 0,
+        val detailBytes: Long = 0,
+        val dropped: Long = 0,
+    )
+
+    private val pending = MutableStateFlow(Batch())
+
+    fun add(text: String, detail: Boolean) {
+        val limit = CLIENT_WORK_BUDGET_LOG_LINE_BYTES.toInt()
+        val encoded = text.take(limit + 1).encodeToByteArray()
+        // Leave room for the marker and for a replacement character at a split UTF-8 boundary.
+        val truncated = encoded.size > limit
+        val line = if (truncated) encoded.decodeToString(endIndex = limit - 7) + "...\n" else text
+        val weight = if (truncated) limit else encoded.size
+        if (weight == 0) return
+        pending.update { old ->
+            val full = old.bytes + weight > CLIENT_WORK_BUDGET_LOG_QUEUE_BYTES
+            val records = old.records
+            val details = if (full && !detail) null else old.details
+            val detailBytes = if (details == null) 0L else old.detailBytes
+            val bytes = old.bytes - old.detailBytes + detailBytes
+            val dropped = old.dropped + if (full && !detail) old.details?.count ?: 0 else 0
+            val order = maxOf(records?.order ?: 0L, details?.order ?: 0L) + 1
+            when {
+                bytes + weight > CLIENT_WORK_BUDGET_LOG_QUEUE_BYTES -> Batch(records, details, bytes, detailBytes, dropped + 1)
+                detail -> Batch(records, Line(line, order, details), bytes + weight, detailBytes + weight, dropped)
+                else -> Batch(Line(line, order, records), details, bytes + weight, detailBytes, dropped)
+            }
+        }
+    }
+
+    fun clear() { pending.value = Batch() }
+
+    fun drain(): String {
+        val batch = pending.getAndUpdate { Batch() }
+        val lines = ArrayDeque<String>()
+        var records = batch.records
+        var details = batch.details
+        while (records != null || details != null) {
+            if (details != null && (records == null || details.order > records.order)) {
+                lines.addFirst(details.text)
+                details = details.previous
+            } else {
+                val line = checkNotNull(records)
+                lines.addFirst(line.text)
+                records = line.previous
+            }
+        }
+        return buildString {
+            lines.forEach { append(it) }
+            if (batch.dropped > 0) append("[log] dropped=${batch.dropped}\n")
+        }
+    }
+}

@@ -4,13 +4,14 @@ import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { NativeActivity } from '@contracts';
-import { IconBot, IconCompress, IconEye, IconFileText, IconRepeat, IconSquare, IconSquareTerminal, IconTerminal } from '@/components/icons';
+import { IconBot, IconCompress, IconEye, IconFileText, IconRepeat, IconSquare, IconSquareTerminal, IconTerminal, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { ShimmerText, Spinner } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
 import { formatNumber } from '@/lib/i18n/format';
+import { displayModelLabel } from '@/lib/models';
 import { toast } from '@/lib/toast';
 import { useNow } from '@/lib/use-now';
 import { cn, formatDateTime } from '@/lib/utils';
@@ -342,6 +343,28 @@ function LocalCommandRow({ activity }: { activity: NativeActivity }) {
   );
 }
 
+function ModelFallbackRow({ activity }: { activity: NativeActivity }) {
+  const { t } = useLingui();
+  const [open, setOpen] = useRemembered('activity', false);
+  const fallback = activity.modelFallback;
+  const target = fallback ? displayModelLabel(fallback.model) : activity.title;
+  const original = fallback?.originalModel ? displayModelLabel(fallback.originalModel) : undefined;
+  const headline = original
+    ? t`模型已由 ${original} 降级为 ${target}`
+    : t`模型已切换为 ${target}`;
+  return (
+    <Disclosure
+      icon={<IconTriangleAlert className="text-warning" />}
+      title={<span className="min-w-0 truncate text-fg-2">{headline}</span>}
+      open={open}
+      onToggle={() => setOpen(!open)}
+      expandable={Boolean(activity.detail || activity.blobRef)}
+    >
+      <ActivityDetails activity={activity} />
+    </Disclosure>
+  );
+}
+
 /** One system activity in the transcript. It is not a message: no bubble, no author, no turn header. */
 export const ActivityRow = memo(function ActivityRow({ item, root }: { item: ActivityItem; root?: string }) {
   const controls = useContext(ActivityContext);
@@ -350,6 +373,7 @@ export const ActivityRow = memo(function ActivityRow({ item, root }: { item: Act
   const status = resources && (live === 'running' || live === 'stopping') ? 'unknown' : live;
   if (item.activity.kind === 'compaction') return <CompactionRow item={item} status={status} />;
   if (item.activity.kind === 'background_task') return <BackgroundTaskRow item={item} status={status} root={root} />;
+  if (item.activity.kind === 'model_fallback') return <ModelFallbackRow activity={item.activity} />;
   if (item.activity.kind === 'local_command' && item.activity.task?.command) return <ShellCommandRow activity={item.activity} status={status} />;
   return <LocalCommandRow activity={item.activity} />;
 });

@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Plugin } from '@riffet/plugin-api';
+import { canonicalPath } from '@riffet/plugin-api/kit';
 import type { PluginDescriptor } from '../../../../packages/contracts/src/index.js';
 import { PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import { AppError } from '../errors.js';
@@ -82,7 +83,7 @@ export async function loadPackages(ctx: RegistryContext, directories: readonly s
     let root = resolve(directory);
     try {
       if (excluded.has(resolve(directory))) continue;
-      root = await realpath(directory).catch(() => root);
+      root = await canonicalPath(directory);
       if (excluded.has(root) || seen.has(root)) continue;
       seen.add(root);
       const loaded = await loadDevelopmentPackage(directory, { cacheDir: join(ctx.stateDir, 'plugin-cache') });
@@ -436,7 +437,7 @@ export function uninstall(ctx: RegistryContext, id: string, options: { source?: 
     const source = options.source ?? (roots.size ? 'development' : 'installed');
     if (source === 'development') {
       if (options.allowDevelopment === false) throw new AppError('PLUGIN_DEVELOPMENT_LOCAL_ONLY', 'Development plugins can only be managed from the server device', 403);
-      const root = options.path === undefined ? roots.size === 1 ? [...roots][0] : undefined : resolve(options.path);
+      const root = options.path === undefined ? roots.size === 1 ? [...roots][0] : undefined : await canonicalPath(options.path);
       if (!root || !roots.has(root)) throw new AppError(roots.size > 1 && !options.path ? 'PLUGIN_TARGET_AMBIGUOUS' : 'INTEGRATION_NOT_FOUND', 'Choose a known development package directory', roots.size > 1 && !options.path ? 409 : 404);
       const entry = current?.source === 'development' && current.root === root ? current : undefined;
       if (entry && [id, ...dependents(ctx, id)].some(pluginId => ctx.runningTasks(pluginId))) throw new AppError('PLUGIN_TASKS_RUNNING', 'Wait for running tasks before uninstalling this plugin', 409);

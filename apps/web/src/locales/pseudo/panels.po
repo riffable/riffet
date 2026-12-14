@@ -887,10 +887,6 @@ msgstr ""
 msgid "Worktrees"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
-msgid "上下文视图"
-msgstr ""
-
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "下载"
@@ -939,17 +935,21 @@ msgstr ""
 msgid "保留这处修改"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
-msgid "停靠到侧边"
+#: src/app/panels/PanelChrome.tsx
+msgid "停靠在下方"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelChrome.tsx
+msgid "停靠在右侧"
+msgstr ""
+
+#: src/app/panels/PanelChrome.tsx
 msgid "全屏"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabs.tsx
+#: src/app/panels/PanelChrome.tsx
 msgid "关闭"
 msgstr ""
 
@@ -957,7 +957,12 @@ msgstr ""
 msgid "关闭（有未保存的修改）"
 msgstr ""
 
+#. placeholder {0}: names.get(option.value) ?? ''
 #: src/app/panels/ContextPanel.tsx
+msgid "关闭{0}"
+msgstr ""
+
+#: src/app/panels/PanelChrome.tsx
 msgid "关闭面板"
 msgstr ""
 
@@ -969,6 +974,10 @@ msgstr ""
 #. placeholder {0}: FILE_BUDGET.draftsKept
 #: src/app/panels/useFileEditing.ts
 msgid "最多同时保留 {0} 个未保存的文件，先保存或放弃其中一些"
+msgstr ""
+
+#: src/app/panels/PanelStart.tsx
+msgid "最近"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1129,7 +1138,7 @@ msgstr ""
 msgid "当前"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelChrome.tsx
 msgid "悬浮"
 msgstr ""
 
@@ -1162,11 +1171,13 @@ msgid "按文件名查找"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/PanelStart.tsx
 #: src/app/panels/QuickOpen.tsx
 msgid "搜索失败"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/PanelStart.tsx
 #: src/app/panels/QuickOpen.tsx
 msgid "搜索文件"
 msgstr ""
@@ -1262,6 +1273,10 @@ msgstr ""
 msgid "新建文件夹"
 msgstr ""
 
+#: src/app/panels/ContextPanel.tsx
+msgid "新标签页"
+msgstr ""
+
 #: src/app/panels/useFileEditing.ts
 msgid "无法保存文件"
 msgstr ""
@@ -1332,10 +1347,6 @@ msgstr ""
 msgid "更多操作"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
-msgid "更多视图"
-msgstr ""
-
 #: src/app/panels/FileDiffDialog.tsx
 msgid "期间含外部改动"
 msgstr ""
@@ -1384,6 +1395,10 @@ msgstr ""
 msgid "永久删除「{name}」？"
 msgstr ""
 
+#: src/app/panels/PanelStart.tsx
+msgid "没有匹配的文件"
+msgstr ""
+
 #. placeholder {0}: at.word
 #: src/app/panels/FilesPanel.tsx
 msgid "没有找到 {0} 的定义"
@@ -1398,7 +1413,7 @@ msgstr ""
 msgid "没有找到用法"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelStart.tsx
 msgid "没有显示的视图"
 msgstr ""
 
@@ -1421,12 +1436,21 @@ msgstr ""
 msgid "用磁盘上的版本"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelStart.tsx
 msgid "视图设置"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
 msgid "空目录"
+msgstr ""
+
+#: src/app/panels/PanelStart.tsx
+msgid "终端"
+msgstr ""
+
+#. placeholder {0}: shell.name
+#: src/app/panels/PanelStart.tsx
+msgid "结束 {0}"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1462,6 +1486,10 @@ msgstr ""
 msgid "跳转到定义"
 msgstr ""
 
+#: src/app/panels/PanelStart.tsx
+msgid "运行中的终端"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "返回"
@@ -1488,7 +1516,7 @@ msgstr ""
 msgid "这个文件在你编辑时被改过"
 msgstr ""
 
-#: src/app/panels/ContextPanel.tsx
+#: src/app/panels/PanelChrome.tsx
 msgid "退出全屏"
 msgstr ""
 
@@ -1500,6 +1528,14 @@ msgstr ""
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "重试"
+msgstr ""
+
+#: src/app/panels/PanelChrome.tsx
+msgid "面板位置"
+msgstr ""
+
+#: src/app/panels/ContextPanel.tsx
+msgid "面板页签"
 msgstr ""
 
 #: src/app/panels/ContextPanel.tsx

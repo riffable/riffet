@@ -17,6 +17,12 @@ struct ComposerTextView: NSViewRepresentable {
     /// The caret as a UTF-16 offset, reported on every selection change.
     @Binding var caret: Int
     var focusToken: Int = 0
+    /// The request the draft last answered: a new text view starts from it instead of taking the keyboard.
+    var focusAnswered: Int = 0
+    /// The draft the two tokens belong to. One text view serves every conversation in a window, so its
+    /// last token is another draft's after a switch and says nothing about this one.
+    var focusOwner: ObjectIdentifier?
+    var onFocusAnswered: (Int) -> Void = { _ in }
     /// A caret placement requested from outside (after a menu pick), applied when this changes.
     var caretRequest: CaretRequest?
     var enterSends = true
@@ -98,9 +104,15 @@ struct ComposerTextView: NSViewRepresentable {
             textView.setSelectedRange(NSRange(location: offset, length: 0))
             textView.scrollRangeToVisible(NSRange(location: offset, length: 0))
         }
+        if coordinator.focusOwner != focusOwner {
+            // Another conversation in the same text view starts where its draft left off, as a new view does.
+            coordinator.focusOwner = focusOwner
+            coordinator.focusToken = focusAnswered
+        }
         if coordinator.focusToken != focusToken {
             coordinator.focusToken = focusToken
-            // One built while its conversation is covered waits: the page asks again when it is back.
+            onFocusAnswered(focusToken)
+            // A conversation covered by the home page or a page does not take the keyboard from it.
             guard !context.environment.covered else { return }
             textView.wantsFocus = true
             DispatchQueue.main.async { textView.takeFocusIfWanted() }
@@ -111,11 +123,16 @@ struct ComposerTextView: NSViewRepresentable {
         var parent: ComposerTextView
         weak var textView: SubmitTextView?
         var focusToken = -1
+        var focusOwner: ObjectIdentifier?
         var caretToken = -1
         var fontSize: CGFloat = 0
         var fontKey = ""
 
-        init(_ parent: ComposerTextView) { self.parent = parent }
+        init(_ parent: ComposerTextView) {
+            self.parent = parent
+            focusToken = parent.focusAnswered
+            focusOwner = parent.focusOwner
+        }
 
         @MainActor func applyFont(_ textView: NSTextView, size: CGFloat) {
             fontSize = size
@@ -216,15 +233,15 @@ struct ComposerTextView: NSViewRepresentable {
     }
 }
 
-/// Weak references to the composer card (and its open slash/mention menu) so clicks outside them
-/// in the same window dismiss keyboard focus from `SubmitTextView`.
+/// The composer card (and its open slash/mention menu) as AppKit views, so clicks outside them in
+/// the same window dismiss keyboard focus from `SubmitTextView`.
 final class ComposerFocusBoundary {
-    weak var card: NSView?
-    weak var menu: NSView?
+    let card = ViewSlot()
+    let menu = ViewSlot()
 
     @MainActor
     func contains(windowPoint: NSPoint, in window: NSWindow) -> Bool {
-        for view in [card, menu].compactMap({ $0 }) where view.window === window {
+        for view in [card.view, menu.view].compactMap({ $0 }) where view.window === window {
             let local = view.convert(windowPoint, from: nil)
             if view.bounds.contains(local) { return true }
         }
@@ -233,16 +250,15 @@ final class ComposerFocusBoundary {
 }
 
 struct ComposerBoundaryProbe: NSViewRepresentable {
-    let assign: (NSView?) -> Void
+    let slot: ViewSlot
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        assign(view)
+        let view = AnchorOnlyView()
+        slot.attach(view)
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { assign(view) }
-    static func dismantleNSView(_ view: NSView, coordinator: ()) {}
+    func updateNSView(_ view: NSView, context: Context) { slot.attach(view) }
 }
 
 final class SubmitTextView: NSTextView {
@@ -267,7 +283,7 @@ final class SubmitTextView: NSTextView {
         outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let window = self.window, event.window === window, window.firstResponder === self else { return event }
             let inside: Bool
-            if let boundary = self.focusBoundary, boundary.card != nil {
+            if let boundary = self.focusBoundary, boundary.card.view != nil {
                 inside = boundary.contains(windowPoint: event.locationInWindow, in: window)
             } else {
                 let container = self.enclosingScrollView ?? self

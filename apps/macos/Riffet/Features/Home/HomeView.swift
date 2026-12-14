@@ -52,6 +52,12 @@ struct HomeView: View {
     @State private var prewarm = PrewarmLease()
 
     private var quickChat: Bool { workbench.homeIsQuickChat }
+    /// Where this page's linked servers are remembered; quick chat offers none.
+    private var pickScope: String? {
+        if quickChat { return nil }
+        if projectless || project?.isTaskWorkspace == true { return ToolsPickerModel.projectlessScope }
+        return project?.id
+    }
     private var toolsScope: String { "\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")" }
     private var taskProject: Project? { workbench.project(workbench.homeTaskProjectId) }
     private var taskGit: GitStatusModel? { taskProject.map { GitStatusModel.model(for: $0.id) } }
@@ -136,6 +142,7 @@ struct HomeView: View {
                 applyPrefill()
                 restorePendingCreation()
             }
+            .onChange(of: pickScope, initial: true) { _, scope in tools.useScope(scope) }
             .onChange(of: workbench.settings) { previous, _ in
                 let hadDefaults = defaultsApplied
                 applyDefaults(previous: previous)
@@ -169,7 +176,10 @@ struct HomeView: View {
                 slashContextKey = context
             }
             .onDisappear { composer.flushDraft() }
+            .onChange(of: project?.id) { _, _ in composer.cancelUploads() }
             .onChange(of: workbench.quickChatPrefillToken) { _, _ in applyPrefill() }
+            // The notice belongs to the shared draft: once that draft is cleared it says nothing about the next one.
+            .onChange(of: composer.text.isEmpty) { _, empty in if empty { workbench.sharedSkipped = 0 } }
             .onChange(of: quickChat) { _, _ in error = nil; catalogError = nil }
             .sheet(isPresented: $browsing) {
                 DirectoryBrowser(workbench: workbench) { path in
@@ -185,14 +195,15 @@ struct HomeView: View {
                     AttemptsSheet(workbench: workbench, projectId: project.id, initial: LaunchChoice(agent: backend, profileId: profileId, model: nonEmpty(model)))
                 }
             }
-            .alert("新建 Worktree", isPresented: Binding(get: { worktreeSource != nil }, set: { if !$0 { worktreeSource = nil } }), presenting: worktreeSource) { source in
-                TextField("名称", text: $worktreeName, prompt: Text("留空自动生成"))
-                Button("取消", role: .cancel) {}
-                Button("创建") {
+            .promptSheet(
+                "新建 Worktree", isPresented: Binding(get: { worktreeSource != nil }, set: { if !$0 { worktreeSource = nil } }), text: $worktreeName, placeholder: "留空自动生成",
+                action: SheetAction("创建") {
                     let name = worktreeName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Task { await isolate(project: source, name: name.isEmpty ? nil : name) }
-                }
-            }
+                    if let source = worktreeSource { Task { await isolate(project: source, name: name.isEmpty ? nil : name) } }
+                    worktreeSource = nil
+                },
+                onCancel: { worktreeSource = nil }
+            )
     }
 
     /// The project menu's data and actions, for the chip above the composer.
@@ -250,8 +261,8 @@ struct HomeView: View {
                 onSend: { _ in create() },
                 onStop: nil,
                 upload: { file in
-                    guard self.project != nil || projectless else { throw LocalPairing.Failure(message: String(localized: "先选择项目")) }
-                    return try await workbench.upload(file, projectId: self.project?.id)
+                    guard project != nil || projectless else { throw LocalPairing.Failure(message: String(localized: "先选择项目")) }
+                    return try await workbench.upload(file, projectId: project?.id, quickChat: quickChat)
                 }
             ) {
                 if !quickChat, let catalog = shownCatalog {
@@ -263,7 +274,12 @@ struct HomeView: View {
                             title: String(localized: "权限模式"), options: catalog.capabilities.permissions,
                             selection: approval ?? defaultApproval,
                             modes: modes, modeSelection: effectiveMode, chooseMode: { mode = $0 }
-                        ) { approval = $0 }
+                        ) { next in
+                            approval = next
+                            guard !quickChat, !workbench.isRemoteProject(project) else { return }
+                            let selectedBackend = backend
+                            Task { await workbench.rememberDefaults(agent: selectedBackend, approval: next) }
+                        }
                             .equatable()
                             .disabled(!catalogCurrent)
                     }
@@ -312,6 +328,10 @@ struct HomeView: View {
                 }
             }
 
+            if workbench.sharedSkipped > 0 {
+                NoticeBar(tone: .warning, symbol: "exclamationmark.triangle", text: String(localized: "有 \(workbench.sharedSkipped) 项未能读取")) {}
+                    .padding(.top, Space.sm)
+            }
             status
                 .font(.riffet(size: S(12)))
                 .padding(.top, Space.sm)
@@ -720,9 +740,16 @@ struct HomeView: View {
 
     private func create() {
         guard !creating, pendingCreation != nil || (composer.canSend && (project != nil || projectless) && catalogCurrent && currentCatalog?.available != false) else { return }
+        if quickChat, composer.uploaded.contains(where: { $0.size > BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES }) {
+            composer.notice = String(localized: "附件超过 24 MiB")
+            return
+        }
+        if pendingCreation == nil, !quickChat, slashContextKey == catalogContextKey,
+           composer.submissionRoute(slash, capabilities: currentCatalog?.capabilities) == .reject { return }
         creating = true
         prewarm.sent()
         workbench.homeCreationError = nil
+        workbench.sharedSkipped = 0
         error = nil
         let intent = workbench.creationNavigationIntent
         let rememberSelection = pendingCreation == nil
@@ -771,7 +798,6 @@ struct HomeView: View {
                 guard UserDefaults.standard.synchronize() else { throw SettingsFailure(String(localized: "无法保存任务草稿")) }
                 try workbench.store.acknowledgePreparedCreation(id: request.id)
                 pendingCreation = nil
-                tools.clearServers()
             } catch {
                 if ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.creationRejectedBeforeAcceptance == true,
                    let request = pendingCreation {
@@ -870,7 +896,7 @@ private struct DirectoryMenu: View {
         .buttonStyle(ChipButtonStyle())
         .background(MenuAnchorView(anchor: anchor))
         .fixedSize()
-        .help(selected?.cwd ?? String(localized: "选择项目"))
+        .tip(selected?.cwd ?? String(localized: "选择项目"))
     }
 }
 
@@ -947,10 +973,26 @@ struct QuickAction: View {
     }
 }
 
-/// A path with the home directory written as `~`.
-func abbreviateHome(_ path: String) -> String {
-    let home = NSHomeDirectory()
-    return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+/// A path with the home directory written as `~`, enforcing path-separator boundaries and
+/// checking both raw and symlink-resolved spellings of `home` (longest first).
+func abbreviateHome(_ path: String, home: String = NSHomeDirectory()) -> String {
+    guard !home.isEmpty else { return path }
+    func stripTrailingSlashes(_ value: String) -> String {
+        var result = value
+        while result.count > 1 && result.hasSuffix("/") { result.removeLast() }
+        return result
+    }
+    let raw = stripTrailingSlashes(home)
+    var candidates: [String] = []
+    if !raw.isEmpty && raw != "/" { candidates.append(raw) }
+    let resolved = stripTrailingSlashes(URL(fileURLWithPath: raw).resolvingSymlinksInPath().path)
+    if !resolved.isEmpty && resolved != "/" && !candidates.contains(resolved) { candidates.append(resolved) }
+    candidates.sort { $0.count > $1.count }
+    for candidate in candidates {
+        if path == candidate { return "~" }
+        if path.hasPrefix(candidate + "/") { return "~" + path.dropFirst(candidate.count) }
+    }
+    return path
 }
 
 /// Browses the server's filesystem (`POST /api/browse`) for a remote server, whose folders the
@@ -966,61 +1008,65 @@ struct DirectoryBrowser: View {
     @State private var favorites = FolderFavoritesModel()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button { load(result?.parent) } label: { Image(icon: "chevron.up") }.disabled(result?.parent == nil)
-                Text(displayPath).font(RiffetFont.codeSmall).lineLimit(1).truncationMode(.head)
-                Spacer()
-                if let path = result?.path {
-                    let starred = favorites.favorite(at: path) != nil
-                    Button { Task { await favorites.toggle(path) } } label: {
-                        Image(icon: starred ? "star.fill" : "star").foregroundStyle(starred ? palette.warning : palette.fg3)
+        SheetScaffold(
+            "选择目录",
+            surface: .flush,
+            primary: SheetAction("在此新建会话", isEnabled: result != nil) {
+                if let path = result?.path { choose(path) }
+                dismiss()
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Button { load(result?.parent) } label: { Image(icon: "chevron.up") }.disabled(result?.parent == nil)
+                    Text(displayPath).font(RiffetFont.codeSmall).lineLimit(1).truncationMode(.head)
+                    Spacer()
+                    if let path = result?.path {
+                        let starred = favorites.favorite(at: path) != nil
+                        Button { Task { await favorites.toggle(path) } } label: {
+                            Image(icon: starred ? "star.fill" : "star").foregroundStyle(starred ? palette.warning : palette.fg3)
+                        }
+                        .buttonStyle(IconButtonStyle())
+                        .tip(starred ? "取消收藏此目录" : "收藏此目录")
                     }
-                    .buttonStyle(.borderless)
-                    .help(starred ? "取消收藏此目录" : "收藏此目录")
+                    Toggle("隐藏目录", isOn: $showHidden).toggleStyle(.riffetCheckbox)
                 }
-                Toggle("隐藏目录", isOn: $showHidden).toggleStyle(.checkbox)
-            }
-            .padding(12)
-            if !favorites.favorites.isEmpty {
-                FolderFavoriteStrip(model: favorites, currentPath: result?.path) { load($0.path) }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-            }
-            Divider()
-            List(entries, id: \.name) { entry in
-                let path = ((result?.path ?? "") as NSString).appendingPathComponent(entry.name)
-                // The listing marks a symlinked favorite by its target; the model knows the rest.
-                let favorite = favorites.favorite(at: path) ?? entry.favoriteId.flatMap { id in favorites.favorites.first { $0.id == id } }
-                HStack(spacing: 4) {
-                    Button { load(path) } label: {
-                        Label(entry.name, icon: "folder").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                .padding(.horizontal, Space.lg + Space.xs)
+                .padding(.bottom, Space.sm)
+                if !favorites.favorites.isEmpty {
+                    FolderFavoriteStrip(model: favorites, currentPath: result?.path) { load($0.path) }
+                        .padding(.horizontal, Space.lg + Space.xs)
+                        .padding(.bottom, Space.sm)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(entries, id: \.name) { entry in
+                            let path = ((result?.path ?? "") as NSString).appendingPathComponent(entry.name)
+                            // The listing marks a symlinked favorite by its target; the model knows the rest.
+                            let favorite = favorites.favorite(at: path) ?? entry.favoriteId.flatMap { id in favorites.favorites.first { $0.id == id } }
+                            HStack(spacing: Space.xs) {
+                                Button { load(path) } label: {
+                                    Label(entry.name, icon: "folder").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Button {
+                                    Task { if let favorite { await favorites.remove(favorite) } else { await favorites.add(path) } }
+                                } label: {
+                                    Image(icon: favorite == nil ? "star" : "star.fill").foregroundStyle(favorite == nil ? palette.fg4 : palette.warning)
+                                }
+                                .buttonStyle(IconButtonStyle())
+                                .tip(favorite == nil ? "收藏" : "取消收藏")
+                            }
+                            .padding(.horizontal, Space.sm)
+                            .padding(.vertical, Space.xxs)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    Button {
-                        Task { if let favorite { await favorites.remove(favorite) } else { await favorites.add(path) } }
-                    } label: {
-                        Image(icon: favorite == nil ? "star" : "star.fill").foregroundStyle(favorite == nil ? palette.fg4 : palette.warning)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(favorite == nil ? "收藏" : "取消收藏")
+                    .padding(.horizontal, Space.lg)
                 }
+                .frame(height: 300)
+                if let error { Text(error).foregroundStyle(palette.danger).font(RiffetFont.caption).padding(Space.sm) }
             }
-            if let error { Text(error).foregroundStyle(palette.danger).font(RiffetFont.caption).padding(8) }
-            Divider()
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("在此新建会话") {
-                    if let path = result?.path { choose(path) }
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(result == nil)
-            }
-            .padding(12)
         }
-        .frame(width: 520, height: 480)
         .task {
             load(nil)
             await favorites.load(workbench.host.api)
@@ -1031,7 +1077,7 @@ struct DirectoryBrowser: View {
 
     private var displayPath: String {
         guard let result else { return "" }
-        return result.path.hasPrefix(result.home) ? "~" + result.path.dropFirst(result.home.count) : result.path
+        return abbreviateHome(result.path, home: result.home)
     }
 
     private func load(_ path: String?) {

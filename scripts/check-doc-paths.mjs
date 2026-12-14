@@ -80,7 +80,8 @@ for (const file of docs) {
       }
       pending.push({ file, line: i + 1, raw, backtick: fromBacktick, relative: target.startsWith('./') || target.startsWith('../'), options: candidates(file, target.replace(/\/$/, ''), fromBacktick) });
     };
-    for (const m of visible.matchAll(/!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) consider(m[1], false, m.index);
+    const outsideCode = visible.replace(/`[^`]*`/g, (span) => ' '.repeat(span.length));
+    for (const m of outsideCode.matchAll(/!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) consider(m[1], false, m.index);
     for (const m of visible.matchAll(/`([^`]+)`/g)) consider(m[1], true, m.index);
   });
 }

@@ -121,6 +121,8 @@ interface Props {
   /** Adds a selection to the conversation's composer as a quote. */
   onQuote?: (quote: string) => void;
   runActionPending?: (run: Run) => boolean;
+  /** The run whose unknown outcome the notice above the composer already states. */
+  noticeRunId?: string;
   /** Measured output speed per run, keyed by the run id a turn key refers to. */
   metricsByRun?: Map<string, RunMetrics>;
   /**
@@ -137,7 +139,7 @@ interface Props {
   progress?: ReactNode;
 }
 
-export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onDiscuss, onQuote, runActionPending, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
+export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onDiscuss, onQuote, runActionPending, noticeRunId, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const [confirmationOffscreen, setConfirmationOffscreen] = useState(false);
@@ -849,6 +851,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
         highlighted={highlight === row.key}
         reveal={reveal?.row === row.key ? reveal : undefined}
         actionPending={row.type === 'item' && row.item.kind === 'user' && row.item.run ? runActionPending?.(row.item.run) ?? false : false}
+        outcomeInNotice={noticeRunId !== undefined && row.type === 'item' && row.item.kind === 'user' && row.item.run?.id === noticeRunId}
         suppressHeldFooter={suppressHeldFooter || row.key !== heldFooter}
         latestTurn={latestRows?.includes(row) ?? false}
         footerPinned={row === rowsAll.at(-1)}
@@ -913,7 +916,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
             recovered={historyLoad.state === 'ready'} renderMessage={message => <FailureDetails text={t`无法同步最新会话记录。`} detail={message.text} />} />
           {loaded && !earlierTopicsCollapsed && !hasMoreHistory && lead}
           {loaded && !displayTimeline.length && empty}
-          <FeedbackNotice scope={sessionId} message={loaded && historyContextIncomplete && t`这段历史的前置上下文不完整，部分工具结果可能需要加载更早记录后才能完整显示。`} tone="neutral" className="mb-4" noticeClassName="rounded-lg px-3 py-2 text-xs text-fg-3" icon={null} />
+          <FeedbackNotice scope={sessionId} message={loaded && historyContextIncomplete && t`这段历史的前置上下文不完整，部分工具结果可能需要加载更早记录后才能完整显示。`} tone="neutral" className="mb-4" noticeClassName="px-3 py-2 text-xs text-fg-3" icon={null} />
           {/* Older history loads ahead of the reader; a page on its way shows here, and a retry once loading keeps failing. */}
           {loaded && !earlierTopicsCollapsed && hasMoreHistory && <PageProbe probeRef={earlierProbe} failed={earlier.failed} loading={loadingEarlier} onRetry={earlier.retry} className="mb-5" />}
           {/* A streamed frame hands unchanged rows back as the same objects, so their memo still holds.

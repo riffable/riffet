@@ -5,8 +5,6 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.ui.timeline.instantMillis
 import riffet.ui.timeline.platformUtcOffsetMillis
 import riffet_mobile.shared.generated.resources.Res
-import riffet_mobile.shared.generated.resources.session_activity_ago
-import riffet_mobile.shared.generated.resources.session_activity_just_now
 import riffet_mobile.shared.generated.resources.session_relative_ago
 import riffet_mobile.shared.generated.resources.session_relative_days
 import riffet_mobile.shared.generated.resources.session_relative_hours
@@ -67,11 +65,3 @@ internal fun relativeTimeAgo(at: Long, now: Long): String =
 @Composable
 internal fun relativeTimeAgo(value: String?, now: Long): String? =
     instantMillis(value)?.let { relativeTimeAgo(it, now) }
-
-/** The activity row's phrasing: `刚刚活动` / `12 分钟前活动`. */
-@Composable
-internal fun relativeTimeActivity(value: String?, now: Long): String? {
-    val at = instantMillis(value) ?: return null
-    return if (isJustNow(at, now)) stringResource(Res.string.session_activity_just_now)
-    else stringResource(Res.string.session_activity_ago, relativeTimeLabel(at, now))
-}

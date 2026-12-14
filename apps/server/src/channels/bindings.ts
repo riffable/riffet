@@ -105,8 +105,15 @@ export function accountConfig(account: Pick<StoredAccount, 'config' | 'appId' | 
   return out;
 }
 export interface StoredIdentity { id: string; account: string; userId: string; name?: string; boundAt: string }
-/** `anchorMessageId`: a real message of the chat to reply under (a topic's thread id is not one). */
-export interface StoredConversation { sessionId: string; address: ChannelAddress; anchorMessageId?: string }
+/**
+ * `anchorMessageId`: a real message of the chat to reply under (a topic's thread id is not one), and the
+ * last message the conversation admitted, sent at `anchorAt`. `threadId`: the platform thread it lives in,
+ * for reading it back.
+ */
+export interface StoredConversation { sessionId: string; address: ChannelAddress; anchorMessageId?: string; anchorAt?: string; threadId?: string }
+
+/** An admitted inbound message as a conversation's anchor. */
+export interface AnchorInput { messageId: string; at?: string; threadId?: string }
 /** A turn card not yet finished: what a restart needs to take it over again. */
 export interface StoredSurface {
   account: string; address: ChannelAddress; sessionId: string; runId: string;
@@ -296,17 +303,28 @@ export class ChannelBindings {
     if (hit && keys.some(key => all[key] === undefined)) { for (const key of keys) all[key] ??= hit; this.write('conversations', all); }
     return hit;
   }
-  bind(address: ChannelAddress, flat: boolean, sessionId: string, anchorMessageId?: string): void {
+  bind(address: ChannelAddress, flat: boolean, sessionId: string, anchor?: AnchorInput): void {
     const all = this.read<StoredConversation>('conversations');
     const { aliases: _aliases, chatName: _chatName, ...primary } = address;
-    for (const key of addressKeys(address, flat)) all[key] = { sessionId, address: primary, ...(anchorMessageId ? { anchorMessageId } : {}) };
+    const kept = anchor ? { anchorMessageId: anchor.messageId, ...(anchor.at ? { anchorAt: anchor.at } : {}), ...(anchor.threadId ? { threadId: anchor.threadId } : {}) } : {};
+    for (const key of addressKeys(address, flat)) all[key] = { sessionId, address: primary, ...kept };
     this.write('conversations', all);
   }
-  /** Remembers the latest inbound message of a bound conversation as where unprompted replies attach. */
-  setAnchor(sessionId: string, anchorMessageId: string): void {
+  /**
+   * Remembers the latest inbound message of a bound conversation as where unprompted replies attach, and
+   * the thread it came in: a topic opened by the bot's reply has a thread id only from the second message on.
+   */
+  setAnchor(sessionId: string, chatId: string, anchor: AnchorInput): void {
     const all = this.read<StoredConversation>('conversations');
     let changed = false;
-    for (const value of Object.values(all)) if (value.sessionId === sessionId && value.anchorMessageId !== anchorMessageId) { value.anchorMessageId = anchorMessageId; changed = true; }
+    for (const value of Object.values(all)) {
+      if (value.sessionId !== sessionId) continue;
+      if (value.anchorMessageId !== anchor.messageId) { value.anchorMessageId = anchor.messageId; changed = true; }
+      // When and where it came in belong to that chat: a main conversation bound to two keeps each its own.
+      if (value.address.chatId !== chatId) continue;
+      if (value.anchorAt !== anchor.at) { if (anchor.at) value.anchorAt = anchor.at; else delete value.anchorAt; changed = true; }
+      if (anchor.threadId && value.threadId !== anchor.threadId) { value.threadId = anchor.threadId; changed = true; }
+    }
     if (changed) this.write('conversations', all);
   }
   unbind(address: ChannelAddress, flat: boolean): void {
@@ -321,6 +339,13 @@ export class ChannelBindings {
   addressOf(sessionId: string): ChannelAddress | undefined { return this.conversationOf(sessionId)?.address; }
   /** The reply anchor message stored with the session's conversation. */
   anchorOf(sessionId: string): string | undefined { return this.conversationOf(sessionId)?.anchorMessageId; }
+  /** The last message the session's conversation admitted, and when it was sent, if known. */
+  admittedOf(sessionId: string): { id: string; at?: string } | undefined {
+    const value = this.conversationOf(sessionId);
+    return value?.anchorMessageId ? { id: value.anchorMessageId, ...(value.anchorAt ? { at: value.anchorAt } : {}) } : undefined;
+  }
+  /** The platform thread the session's conversation lives in, once known. */
+  threadOf(sessionId: string): string | undefined { return this.conversationOf(sessionId)?.threadId; }
   private conversationOf(sessionId: string): StoredConversation | undefined {
     if (!this.sessionIndex) this.sessionIndex = new Map(Object.values(this.read<StoredConversation>('conversations')).map(value => [value.sessionId, value]));
     return this.sessionIndex.get(sessionId);
