@@ -7,8 +7,8 @@ import type { Project, Session, SessionOrigin } from './session.js';
  * at once and a CLI's own name stays what it was.
  */
 
-/** Where a conversation came from, as a rule matches it: `manual` is one opened from the composer. A model discussion's seats are never renamed. */
-export type TitleRuleOrigin = 'manual' | Exclude<SessionOrigin['kind'], 'council'>;
+/** Where a conversation came from, as a rule matches it: `manual` is one opened from the composer. A model discussion's or room's seats are never renamed. */
+export type TitleRuleOrigin = 'manual' | Exclude<SessionOrigin['kind'], 'council' | 'room'>;
 
 /**
  * Every condition given must hold; within one, any value does. A rule with no conditions applies to

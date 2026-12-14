@@ -228,7 +228,7 @@ export class AssistantBoard {
   }
 
   private canReadSession(session: Session, hidden: Set<string>): boolean {
-    return !session.archivedAt && session.state !== 'archived' && session.origin?.kind !== 'council'
+    return !session.archivedAt && session.state !== 'archived' && session.origin?.kind !== 'council' && session.origin?.kind !== 'room'
       && session.origin?.kind !== 'assistant' && session.backendId !== 'chat' && !hidden.has(session.projectId);
   }
 

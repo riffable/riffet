@@ -70,6 +70,23 @@ export class TurnSummaryService {
   }
 
   /**
+   * Synchronously reads a cached summary without triggering a model call. When `answer` is given,
+   * returns the cached summary only if its hash still matches `answer`.
+   */
+  peek(sessionId: string, turn: string, answer?: string): string | undefined {
+    const stored = this.sql('SELECT answer_hash,summary FROM turn_summaries WHERE session_id=? AND turn=?').get(sessionId, turn) as { answer_hash: string; summary: string } | undefined;
+    if (!stored) return undefined;
+    if (answer !== undefined && stored.answer_hash !== digest(answer)) return undefined;
+    return stored.summary;
+  }
+
+  /** Warms the summary cache in the background; never throws or blocks callers. */
+  warm(sessionId: string, turn: string): void {
+    if (this.closed || !this.options.summaryModel()) return;
+    void this.get(sessionId, turn).catch(() => undefined);
+  }
+
+  /**
    * The turn's summary, from the store or written now. Undefined when no model is chosen, the turn has no
    * finished answer, or writing failed. Rejects with an `AbortError` when `signal` aborts first.
    */

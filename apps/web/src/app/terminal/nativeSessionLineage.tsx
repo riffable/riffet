@@ -24,7 +24,7 @@ export function useSessionLineage({ session, findSession, referenceProjects, onO
   // Where this conversation came from reads as its first line, the way a branched chat names its
   // parent, and where it went as its last line: both are part of the transcript, not fixed bars,
   // since a handed-off conversation can still be continued here.
-  const parentId = session.origin?.kind === 'fork' || session.origin?.kind === 'handoff' || session.origin?.kind === 'call' ? session.origin.sessionId : undefined;
+  const parentId = session.origin?.kind === 'fork' || session.origin?.kind === 'handoff' || session.origin?.kind === 'call' || session.origin?.kind === 'room' ? session.origin.sessionId : undefined;
   const parent = parentId ? findSession?.(parentId) : undefined;
   const parentMember = parent
     ? (parent.agentMemberId
@@ -76,7 +76,7 @@ export function useSessionLineage({ session, findSession, referenceProjects, onO
   const lineage = parentId && session.origin?.kind !== 'call' ? (
     <div className="mb-6 flex items-center justify-center gap-1.5 text-xs text-fg-3">
       {session.origin?.kind === 'fork' ? <IconGitBranch className="size-3.5" /> : <IconArrowRightLeft className="size-3.5" />}
-      <span>{session.origin?.kind === 'fork' ? <Trans>来源会话</Trans> : <Trans>由 {parentAgentLabel} 交接自</Trans>}</span>
+      <span>{session.origin?.kind === 'fork' ? <Trans>来源会话</Trans> : session.origin?.kind === 'room' ? <Trans>参与会话</Trans> : <Trans>由 {parentAgentLabel} 交接自</Trans>}</span>
       {parent && onOpenSession
         ? <button type="button" className="max-w-64 truncate rounded px-0.5 text-fg-2 underline-offset-2 hover:text-fg hover:underline" onClick={() => onOpenSession(parent.id)}>{parent.title}</button>
         : <span className="text-fg-4"><Trans>已删除的会话</Trans></span>}

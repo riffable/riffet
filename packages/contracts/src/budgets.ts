@@ -1312,3 +1312,31 @@ export const WORKSPACE_PANE_BUDGET = {
 export const WEB_NAVIGATION_BUDGET = {
   maxVisitSnapshots: 100,
 } as const;
+
+/** Multi-participant room turns inside a conversation. */
+export const ROOM_BUDGET = {
+  /** Maximum guest participants hosted inside one conversation. */
+  maxParticipants: 8,
+  /** Maximum leading addressees dispatched from one message. */
+  maxTargetsPerSend: 4,
+  /** Total character budget for a late-joining participant's initial tiered history snapshot. */
+  historyChars: 8_000,
+  /** Character cap for the latest turn's answer in a tiered history snapshot (head+tail preserved). */
+  latestAnswerChars: 4_000,
+  /** Character cap for the second-to-latest turn when room budget still permits full text. */
+  recentAnswerChars: 1_500,
+  /** Maximum characters included in one incremental `<room_updates>` block. */
+  updateChars: 8_000,
+  /** Maximum characters retained from one answer when relayed in `<room_updates>`. */
+  turnAnswerChars: 4_000,
+  /** Default characters returned by one `room_read` page. */
+  readDefaultChars: 8_000,
+  /** Maximum characters returned by one `room_read` page. */
+  readMaxChars: 24_000,
+  /** Maximum characters held in a streaming draft preview for an active room turn. */
+  draftChars: 16_000,
+  /** Maximum changed file paths attached to one relayed room turn. */
+  changedFilesPerTurn: 30,
+  /** Throttle window (ms) for streaming draft broadcasts on the room SSE stream. */
+  draftBroadcastMs: 180,
+} as const;

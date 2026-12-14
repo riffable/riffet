@@ -2,6 +2,7 @@ import { useRef, useState, type Dispatch, type MutableRefObject, type RefObject,
 import { useLingui } from '@lingui/react/macro';
 import type { Attachment } from '@contracts';
 import { isAgentReference, isSessionReference, type PromptContextReference } from '@/lib/api';
+import { stripAgentPickerSlots } from './agentMentions';
 import { unsavedDrafts } from './composerDraft';
 import { attachmentSizeError, type PendingUpload } from './composerAttachmentIntake';
 import { joinQuotes } from './quotes';
@@ -101,7 +102,7 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
       onSubmitPersisted,
       onError,
     } = options;
-    const body = textRef.current;
+    const body = stripAgentPickerSlots(textRef.current);
     const targetLater = later ?? scheduledAt ?? undefined;
     if (!body.trim() || serverActionDisabled || submitDisabled || submittingRef.current || pendingUploadsRef.current.length > 0 || dictating) return;
     if (targetLater && !onSendLater) return;

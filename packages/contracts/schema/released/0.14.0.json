@@ -1248,6 +1248,7 @@
                   "assistant",
                   "council",
                   "call",
+                  "room",
                   "link",
                   "plugin"
                 ],
@@ -1753,6 +1754,7 @@
                         "assistant",
                         "council",
                         "call",
+                        "room",
                         "link",
                         "plugin"
                       ],
@@ -5103,6 +5105,7 @@
                           "assistant",
                           "council",
                           "call",
+                          "room",
                           "link",
                           "plugin"
                         ],
@@ -16739,6 +16742,7 @@
                           "assistant",
                           "council",
                           "call",
+                          "room",
                           "link",
                           "plugin"
                         ],

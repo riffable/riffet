@@ -59,6 +59,9 @@ import { useLists, useStores, useUi } from '../state/stores';
 import { paintPaneWidth, SUBAGENT_DEFAULT, SUBAGENT_MAX, SUBAGENT_MIN } from '../state/uiStore';
 import { useServerAvailability } from '../state/serverAvailability';
 import { AgentCallsProvider } from '../session/agentCalls';
+import { mergeRoomTurnsIntoTimeline } from '../session/roomTimeline';
+import { RoomActionsContext } from '../session/RoomTurnView';
+import { useSessionRoom } from '../session/useSessionRoom';
 import { ViewDots, useViewShortcuts } from '../session/ViewDots';
 import { useSessionViews, useViewPrefs, visibleViews } from '../session/viewPrefs';
 import type { SessionView } from '../state/navStore';
@@ -342,6 +345,23 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
 
   const timeline = native.timeline;
   const { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince, workingInTimeline, workingMetrics } = useSessionTranscript(native, { working, busy, compacting, root, goal: session.goal, activeSince: session.activeSince });
+  const roomEnabled = session.origin?.kind !== 'room' && session.origin?.kind !== 'call' && session.origin?.kind !== 'council';
+  const room = useSessionRoom(session.id, roomEnabled);
+  const mergedTimeline = useMemo(() => mergeRoomTurnsIntoTimeline(visibleTimeline, room.turns), [visibleTimeline, room.turns]);
+  const roomVersionRef = useRef({ turns: room.turns, version: 0 });
+  if (roomVersionRef.current.turns !== room.turns) {
+    roomVersionRef.current = { turns: room.turns, version: roomVersionRef.current.version + 1 };
+  }
+  const mergedTimelineVersion = native.timelineVersion + roomVersionRef.current.version;
+  const openRoomSeat = useCallback((seatSessionId: string) => {
+    (onOpenCall ?? onOpenSession)?.(seatSessionId);
+  }, [onOpenCall, onOpenSession]);
+  const cancelRoomTurn = useCallback((turnId: string) => {
+    void room.cancelTurn(turnId).catch((error) => {
+      if (recipientAlive.current) onError(error instanceof Error ? error.message : t`无法停止回复`);
+    });
+  }, [room.cancelTurn, onError, t]);
+  const roomActions = useMemo(() => ({ onOpenSeat: openRoomSeat, onCancelTurn: cancelRoomTurn }), [openRoomSeat, cancelRoomTurn]);
   const progressVisible = native.loaded && showWorking && !stoppingTurn && !compacting && !sendingTurn && !needsYou && !interaction && !native.status.requiredAction
     && !serverOffline && !connectionNotice && activeTurn?.phase === 'running';
   const turnProgress = progressVisible ? activeTurn.progress : undefined;
@@ -521,9 +541,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   latest.current = { switchNativeView };
   const switchView = useCallback(() => latest.current.switchNativeView(), []);
   const { provider, stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
-    sessionId: session.id, native, submitIntent, steerUnavailable, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
+    session, sessionId: session.id, native, submitIntent, steerUnavailable, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
     retryBlocked: archived || held || working || starting || Boolean(sendingInitial) || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, onError,
+    roomSend: roomEnabled && !archived && !held ? room.send : undefined,
   });
   const openProviderSettings = useCallback(() => {
     void stores.nav.navigate(() => {
@@ -751,6 +772,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
         <SessionMarksContext.Provider value={marks}>
         <ShareSessionContext.Provider value={shareSession}>
         <MessageCommandsContext.Provider value={messageCommands}>
+        <RoomActionsContext.Provider value={roomActions}>
         <TranscriptView
           scrollHandleRef={transcriptScrollRef}
           sessionId={session.id}
@@ -759,8 +781,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           callSender={callSender}
           resolveCallSender={resolveCallSender}
           owner={owner}
-          timeline={visibleTimeline}
-          timelineVersion={native.timelineVersion}
+          timeline={mergedTimeline}
+          timelineVersion={mergedTimelineVersion}
           pendingConfirmationCount={interaction ? 1 : 0}
           metricsByRun={native.metricsByRun}
           resetVersion={native.resetVersion}
@@ -856,6 +878,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
             action={() => supportsTerminal && !drawer ? <Button size="xs" variant="secondary" onClick={() => setDrawer(true)}><Trans>打开终端</Trans></Button> : undefined} />
           {handedOff}
       </TranscriptView>
+        </RoomActionsContext.Provider>
         </MessageCommandsContext.Provider>
         </ShareSessionContext.Provider>
         </SessionMarksContext.Provider>

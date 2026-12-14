@@ -157,6 +157,10 @@ msgstr ""
 msgid "{title}，{hint}"
 msgstr ""
 
+#: src/app/session/RoomTurnView.tsx
+msgid "{totalChars} 字"
+msgstr ""
+
 #: src/app/session/SessionAside.tsx
 msgid "{totalCount} 个文件"
 msgstr ""
@@ -330,6 +334,7 @@ msgid "上一题"
 msgstr ""
 
 #: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "上下文"
 msgstr ""
 
@@ -597,9 +602,14 @@ msgstr ""
 msgid "保留"
 msgstr ""
 
+#: src/app/session/RoomTurnView.tsx
+msgid "修改 {changedCount} 个文件"
+msgstr ""
+
 #: src/app/session/Activities.tsx
 #: src/app/session/Attempts.tsx
 #: src/app/session/ComposerControls.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "停止"
 msgstr ""
 
@@ -784,6 +794,10 @@ msgstr ""
 #. placeholder {1}: file.name
 #: src/app/session/composerAttachmentIntake.ts
 msgid "单个附件最大 {0}：{1} 超了"
+msgstr ""
+
+#: src/app/session/RoomTurnView.tsx
+msgid "历史"
 msgstr ""
 
 #: src/app/model-chat/ModelChatContextTab.tsx
@@ -1012,6 +1026,10 @@ msgstr ""
 msgid "回复"
 msgstr ""
 
+#: src/app/session/RoomTurnView.tsx
+msgid "回复失败"
+msgstr ""
+
 #: src/app/session/ComposerPickers.tsx
 msgid "回复输出"
 msgstr ""
@@ -1106,6 +1124,10 @@ msgstr ""
 
 #: src/app/session/TerminalHoldBar.tsx
 msgid "在终端中"
+msgstr ""
+
+#: src/app/session/RoomTurnView.tsx
+msgid "增量"
 msgstr ""
 
 #: src/app/session/TurnProcess.tsx
@@ -1626,6 +1648,10 @@ msgstr ""
 msgid "打开交互预览：{name}"
 msgstr ""
 
+#: src/app/session/RoomTurnView.tsx
+msgid "打开会话"
+msgstr ""
+
 #: src/app/session/SessionReferences.tsx
 msgid "打开原会话"
 msgstr ""
@@ -1713,6 +1739,10 @@ msgstr ""
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "提供商设置"
+msgstr ""
+
+#: src/app/session/RoomTurnView.tsx
+msgid "提示"
 msgstr ""
 
 #. placeholder {0}: content.slice(0, answer)
@@ -2124,6 +2154,7 @@ msgstr ""
 
 #: src/app/session/Activities.tsx
 #: src/app/session/Attempts.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "未完成"
 msgstr ""
 
@@ -2325,6 +2356,7 @@ msgstr ""
 msgid "正在压缩上下文"
 msgstr ""
 
+#: src/app/session/RoomTurnView.tsx
 #: src/app/session/TimelineBlocks.tsx
 msgid "正在处理"
 msgstr ""
@@ -2554,6 +2586,7 @@ msgid "移除材料 {0}"
 msgstr ""
 
 #: src/app/session/agentCalls.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "等你确认"
 msgstr ""
 
@@ -2773,6 +2806,7 @@ msgid "观测到的模型响应时间（含首字延迟）"
 msgstr ""
 
 #: src/app/session/ComposerPickers.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "规则"
 msgstr ""
 
@@ -3095,6 +3129,10 @@ msgstr ""
 #: src/app/session/ModelPicker.tsx
 msgctxt "session-model-picker-label"
 msgid "选择模型"
+msgstr ""
+
+#: src/app/session/agentMentions.tsx
+msgid "选择模型与参数"
 msgstr ""
 
 #: src/app/model-chat/ModelChatWireTab.tsx

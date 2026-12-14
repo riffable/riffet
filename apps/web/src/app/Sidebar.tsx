@@ -577,7 +577,7 @@ export function Sidebar(props: Props) {
       if (memberId && !waitingCallsByMemberId.has(memberId)) waitingCallsByMemberId.set(memberId, item);
     }
     for (const member of orderedTeam) {
-      const owned = sessions.filter((item) => !item.archivedAt && (
+      const owned = sessions.filter((item) => !item.archivedAt && item.origin?.kind !== 'room' && (
         item.agentMemberId === member.id
         || (isDefaultMember(member) && item.projectId === member.projectId && !item.agentMemberId && item.origin?.kind !== 'call')
       ));

@@ -157,6 +157,10 @@ msgstr "{title} · 预览不可用"
 msgid "{title}，{hint}"
 msgstr "{title}，{hint}"
 
+#: src/app/session/RoomTurnView.tsx
+msgid "{totalChars} 字"
+msgstr "{totalChars} 字"
+
 #: src/app/session/SessionAside.tsx
 msgid "{totalCount} 个文件"
 msgstr "{totalCount} 个文件"
@@ -330,6 +334,7 @@ msgid "上一题"
 msgstr "上一题"
 
 #: src/app/model-chat/ModelChatInspector.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "上下文"
 msgstr "上下文"
 
@@ -597,9 +602,14 @@ msgstr "保存并分叉重跑"
 msgid "保留"
 msgstr "保留"
 
+#: src/app/session/RoomTurnView.tsx
+msgid "修改 {changedCount} 个文件"
+msgstr "修改 {changedCount} 个文件"
+
 #: src/app/session/Activities.tsx
 #: src/app/session/Attempts.tsx
 #: src/app/session/ComposerControls.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "停止"
 msgstr "停止"
 
@@ -785,6 +795,10 @@ msgstr "协作"
 #: src/app/session/composerAttachmentIntake.ts
 msgid "单个附件最大 {0}：{1} 超了"
 msgstr "单个附件最大 {0}：{1} 超了"
+
+#: src/app/session/RoomTurnView.tsx
+msgid "历史"
+msgstr "历史"
 
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "历史摘要"
@@ -1012,6 +1026,10 @@ msgstr "回到底部"
 msgid "回复"
 msgstr "回复"
 
+#: src/app/session/RoomTurnView.tsx
+msgid "回复失败"
+msgstr "回复失败"
+
 #: src/app/session/ComposerPickers.tsx
 msgid "回复输出"
 msgstr "回复输出"
@@ -1107,6 +1125,10 @@ msgstr "在哪个目录新建？"
 #: src/app/session/TerminalHoldBar.tsx
 msgid "在终端中"
 msgstr "在终端中"
+
+#: src/app/session/RoomTurnView.tsx
+msgid "增量"
+msgstr "增量"
 
 #: src/app/session/TurnProcess.tsx
 msgid "处理中"
@@ -1626,6 +1648,10 @@ msgstr "打开"
 msgid "打开交互预览：{name}"
 msgstr "打开交互预览：{name}"
 
+#: src/app/session/RoomTurnView.tsx
+msgid "打开会话"
+msgstr "打开会话"
+
 #: src/app/session/SessionReferences.tsx
 msgid "打开原会话"
 msgstr "打开原会话"
@@ -1714,6 +1740,10 @@ msgstr "提交中…"
 #: src/app/session/TimelineBlocks.tsx
 msgid "提供商设置"
 msgstr "提供商设置"
+
+#: src/app/session/RoomTurnView.tsx
+msgid "提示"
+msgstr "提示"
 
 #. placeholder {0}: content.slice(0, answer)
 #: src/app/session/SessionReferences.tsx
@@ -2124,6 +2154,7 @@ msgstr "未加密连接，只能查看"
 
 #: src/app/session/Activities.tsx
 #: src/app/session/Attempts.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "未完成"
 msgstr "未完成"
 
@@ -2325,6 +2356,7 @@ msgstr "正在创建 Worktree…"
 msgid "正在压缩上下文"
 msgstr "正在压缩上下文"
 
+#: src/app/session/RoomTurnView.tsx
 #: src/app/session/TimelineBlocks.tsx
 msgid "正在处理"
 msgstr "正在处理"
@@ -2554,6 +2586,7 @@ msgid "移除材料 {0}"
 msgstr "移除材料 {0}"
 
 #: src/app/session/agentCalls.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "等你确认"
 msgstr "等你确认"
 
@@ -2773,6 +2806,7 @@ msgid "观测到的模型响应时间（含首字延迟）"
 msgstr "观测到的模型响应时间（含首字延迟）"
 
 #: src/app/session/ComposerPickers.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "规则"
 msgstr "规则"
 
@@ -3096,6 +3130,10 @@ msgstr "选择模型"
 msgctxt "session-model-picker-label"
 msgid "选择模型"
 msgstr "选择模型"
+
+#: src/app/session/agentMentions.tsx
+msgid "选择模型与参数"
+msgstr "选择模型与参数"
 
 #: src/app/model-chat/ModelChatWireTab.tsx
 msgid "选择要检查的回复轮次"

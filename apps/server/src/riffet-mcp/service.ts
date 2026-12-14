@@ -27,7 +27,7 @@ import { buildRemoteTools, callRemoteTool, maxRemoteWaitSeconds, REMOTE_TOOL_NAM
 import type { RemoteJobDelivery } from './remote-delivery.js';
 import { callDeviceTool } from './device-calls.js';
 import {
-  AGENT_NAMES, AGENT_TOOLS, CORE_NAMES, DEVICE_ERRORS, DEVICE_TOOLS, REMOTE_CATALOG, TASK_NAMES, TASK_TOOLS, TOOLS, WORKBENCH_TOOLS,
+  AGENT_NAMES, AGENT_TOOLS, CORE_NAMES, DEVICE_ERRORS, DEVICE_TOOLS, REMOTE_CATALOG, ROOM_READ_TOOL, TASK_NAMES, TASK_TOOLS, TOOLS, WORKBENCH_TOOLS,
   allowsAssistantTool, errorResult, intArg, stringArg, textResult, type AssistantRole, type DeviceTool, type McpToolResult,
 } from './tool-catalog.js';
 
@@ -73,9 +73,13 @@ function serverGroupIds(session: Session): string[] {
   return (session.toolGroups ?? []).filter(group => group.startsWith(SERVER_GROUP_PREFIX)).map(group => group.slice(SERVER_GROUP_PREFIX.length));
 }
 
+export interface RoomReadTools {
+  readRoom(caller: Session, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+}
+
 /** Questions outside a task (`ask_user`, `work-items/questions.ts`); handed in by the root. */
 export interface SessionQuestionTools { ask(sessionId: string, text: unknown, options: unknown, senderName?: string): { id: string } }
-export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
+export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; room?: () => RoomReadTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
   boundWorkItem?(sessionId: string): string | undefined;
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   activeWorkbenchRun?(sessionId: string): string | undefined;
@@ -325,7 +329,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     if (!member) return true;
     // A member someone called works for its caller (docs/AGENT-CALLS.md §3): it plans and supervises nothing.
     const caps = isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, orchestrate: false }
-      : session.origin?.kind === 'call' ? { ...member.capabilities, orchestrate: false } : member.capabilities;
+      : (session.origin?.kind === 'call' || session.origin?.kind === 'room') ? { ...member.capabilities, orchestrate: false } : member.capabilities;
     if (toolName === 'run_report' || toolName === 'history_search') return true;
     if (toolName.startsWith('delegation_')) return caps.delegations;
     if (toolName === 'server_status') return caps.workbenchAdmin;
@@ -382,7 +386,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const main = role === 'main' && !isPublicSession(session) && (!member || member.capabilities.workbenchAdmin);
     // Expose agent_* tools to every non-call conversation: user-explicit @mentions are always authorized
     // at call time, while autonomous calls are enforced by AgentCallService against the member's `orchestrate`.
-    const allowAgents = Boolean(this.deps.agentCalls && session.origin?.kind !== 'call');
+    const allowAgents = Boolean(this.deps.agentCalls && session.origin?.kind !== 'call' && session.origin?.kind !== 'room');
+    const allowRoomRead = Boolean(this.deps.room && session.origin?.kind !== 'call' && session.origin?.kind !== 'council' && session.origin?.kind !== 'assistant');
     // Every non-call interactive conversation (including team members) may message referenced sessions;
     // `orchestrate` adds the full-directory `session_list` on top without stripping regular messaging.
     const allowMessages = this.deps.sessionMessages?.()?.allowed(session) === true;
@@ -391,7 +396,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // A conversation from an IM chat reads that chat back (docs/design/channels.md「读取聊天」).
     const chatTools = this.deps.chatReading?.()?.allowed(session) === true ? IM_TOOLS : [];
     const core = [...baseTools, ...(session.workItemId ? TASK_TOOLS : []),
-      ...(allowAgents ? AGENT_TOOLS : []), ...sessionTools, ...chatTools, ...assistantTools,
+      ...(allowAgents ? AGENT_TOOLS : []), ...(allowRoomRead ? [ROOM_READ_TOOL] : []), ...sessionTools, ...chatTools, ...assistantTools,
       ...(main && this.deps.workbenchAppearance ? [...WORKBENCH_TOOLS, deviceAppearanceTool] : []), ...(main && this.catalog ? discoveryTools : []),
       ...(main ? Array.from(this.catalog?.commands.values() ?? [], command => command.definition) : []),
       ...this.pluginTools(session), ...this.remoteTools(session)];
@@ -552,8 +557,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       if (restricted && !taskScope) return errorResult('TOOL_NOT_AVAILABLE', 'This run has no bound task.');
       const ownSessionId = session.origin?.kind === 'assistant' ? member?.mainSessionId : session.id;
       const publicChat = isPublicSession(session);
-      // A shared chat and a member called by another session (docs/TEAM.md §4.1) do not orchestrate.
-      const orchestrates = Boolean(member?.capabilities.orchestrate) && !publicChat && session.origin?.kind !== 'call';
+      // A shared chat, a member called by another session, or a room guest seat do not orchestrate.
+      const orchestrates = Boolean(member?.capabilities.orchestrate) && !publicChat && session.origin?.kind !== 'call' && session.origin?.kind !== 'room';
       const historyScope = !member ? { kind: 'global' as const }
         : publicChat ? { kind: 'member' as const, memberId: member.id, ownSessionId: session.id, publicOnly: true as const }
         : !orchestrates ? { kind: 'member' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
@@ -573,6 +578,18 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         }));
       }
       catch (error) {
+        if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
+        throw error;
+      }
+    }
+    if (raw.name === ROOM_READ_TOOL.name) {
+      const room = this.deps.room?.();
+      if (!room || session.origin?.kind === 'call' || session.origin?.kind === 'council' || session.origin?.kind === 'assistant') {
+        return errorResult('TOOL_NOT_AVAILABLE', 'room_read is not available in this conversation');
+      }
+      try {
+        return textResult(await room.readRoom(session, args));
+      } catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
         throw error;
       }

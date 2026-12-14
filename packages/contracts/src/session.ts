@@ -240,7 +240,7 @@ export interface ExternalSessionDirectory {
  * conversation opened from a linked server's workbench (docs/SERVER-LINKS.md §4); `serverId` names that server.
  */
 export interface SessionOrigin {
-  kind: 'fork' | 'handoff' | 'attempt' | 'automation' | 'template' | 'schedule' | 'discussion' | 'channel' | 'assistant' | 'council' | 'call' | 'link' | 'plugin';
+  kind: 'fork' | 'handoff' | 'attempt' | 'automation' | 'template' | 'schedule' | 'discussion' | 'channel' | 'assistant' | 'council' | 'call' | 'room' | 'link' | 'plugin';
   /**
    * An IM chat the conversation was opened from (docs/design/channels.md). `audience: 'public'`: opened in a group
    * or another person's private chat, so a team member launches without the owner's profile and its memory, and the

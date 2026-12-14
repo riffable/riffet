@@ -11,6 +11,8 @@ import { truncationOf } from '@/sync/rows';
 import { releaseRowExpansionOf } from '@/sync/window';
 import { ActivityRow } from './Activities';
 import { AgentCallRow, isAgentCallRow } from './agentCalls';
+import { parseRoomEnvelope, roomTurnOf } from './roomTimeline';
+import { RoomContextDisclosure, RoomTurnMessage } from './RoomTurnView';
 import { MarkSourceContext } from './marks';
 import { timelineItemTime, type TimelineItem } from './model';
 import { RememberedScope, RememberedValues, useRemembered } from './rememberedState';
@@ -569,13 +571,14 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
       const peer = parsePeerMessage(item.text);
       const callDelivery = peer ? undefined : parseCallDelivery(item.text);
       const isCallerTurn = !peer && !callDelivery && Boolean(context.callSender && (commandId?.startsWith('call-open-') || commandId?.startsWith('call-follow-') || item.text.startsWith(CALL_BRIEF_PREFIX)));
+      const roomEnvelope = !peer && !callDelivery && !isCallerTurn ? parseRoomEnvelope(item.text) : undefined;
       const displayText = peer
         ? peer.body
         : callDelivery
           ? callDelivery.body
           : isCallerTurn
             ? stripCallBrief(item.text)
-            : item.text;
+            : (roomEnvelope ? roomEnvelope.body : item.text);
       const sender = peer
         ? { kind: 'agent' as const, name: peer.title, backendId: peer.backendId, sessionId: peer.sessionId }
         : callDelivery
@@ -583,10 +586,17 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
         : context.callSender
           ? (isCallerTurn ? context.callSender : { kind: 'owner' as const, owner: context.owner })
           : undefined;
-      content = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} more={truncationControl(item, context.onExpandRow, '-mx-2')} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} outcomeInNotice={outcomeInNotice} onOpenTerminal={context.onOpenTerminal} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
+      const message = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} more={truncationControl(item, context.onExpandRow, '-mx-2')} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} outcomeInNotice={outcomeInNotice} onOpenTerminal={context.onOpenTerminal} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
+      content = roomEnvelope?.sections.length
+        ? <div className="flex flex-col items-end gap-2"><RoomContextDisclosure sections={roomEnvelope.sections} />{message}</div>
+        : message;
     }
   }
   else if (item.kind === 'assistant') {
+    const roomTurn = roomTurnOf(item);
+    if (roomTurn) {
+      content = <RoomTurnMessage turn={roomTurn} />;
+    } else {
     const models = resources?.modelInfo
       ? item.event.sourceEvents
           .map((source) => ('nativeId' in source && typeof source.nativeId === 'string' && Object.hasOwn(resources.modelInfo!, source.nativeId) ? resources.modelInfo![source.nativeId] : undefined))
@@ -601,6 +611,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
       ? (liveFallbackFrom ? t`已由 ${liveFallbackFrom} 降级为 ${liveFallbackModel}` : t`当前由降级模型 ${liveFallbackModel} 回答`)
       : undefined;
     content = <AssistantMessage chapters stopped={row.stopped && settled} text={item.text} showActions={settled} streaming={row.footer === 'held'} time={settled ? timelineItemTime(item) || undefined : undefined} modelLabel={modelLabel} modelWarning={Boolean(liveFallbackModel)} modelWarningTip={modelWarningTip} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} mark={markTarget} {...footerProgress} />;
+    }
   }
   else if (item.kind === 'tool') {
     content = (

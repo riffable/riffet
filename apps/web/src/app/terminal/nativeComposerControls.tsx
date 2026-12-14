@@ -304,7 +304,7 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
     : undefined), [extensionToggles, backendId, session.backendProfileId, session.projectId, extensionsOffValue, changeExtensionsOff]);
   const extensionsOffered = useExtensionsOffered(archived ? undefined : extensionPick);
   // A called conversation cannot call further (docs/AGENT-CALLS.md §3).
-  const callsOffered = session.origin?.kind !== 'call' && offersRiffetTools(backendCapabilities);
+  const callsOffered = session.origin?.kind !== 'call' && session.origin?.kind !== 'room' && offersRiffetTools(backendCapabilities);
   const serverId = serverOfObject(session.id) ?? serverOfObject(session.projectId);
   const { catalog: catalogStore, nav } = useStores();
   const projects = useLists((state) => state.projects);

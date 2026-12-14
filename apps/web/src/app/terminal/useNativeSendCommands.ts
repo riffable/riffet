@@ -1,9 +1,10 @@
 import { useCallback, useMemo, useRef, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { Attachment, NativeBackendCapabilities, NativeSlashCatalog } from '@contracts';
-import { api, restoreContext, type PromptContextReference } from '@/lib/api';
+import { parseLeadingAgentMentions, type AgentMention, type Attachment, type NativeBackendCapabilities, type NativeSlashCatalog, type Session } from '@contracts';
+import { api, isAgentReference, restoreContext, type AgentContextReference, type PromptContextReference } from '@/lib/api';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { errorMessage } from '@/lib/utils';
+import { referenceLabel } from '../session/agentMentions';
 import { nativeSlashRoutes } from '../session/slashRouting';
 import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
 import type { useSessionSync } from '../session/useSessionSync';
@@ -11,13 +12,40 @@ import { isSteerRun, runFailed } from '../../../../../packages/timeline/src/stan
 
 type NativeSync = ReturnType<typeof useSessionSync>;
 
+type RoomSendFn = (input: {
+  text: string;
+  targets: AgentMention[];
+  agents?: AgentMention[];
+  includeMain?: boolean;
+}) => Promise<unknown>;
+
+function toAgentMention(ref: AgentContextReference): AgentMention {
+  return {
+    backendId: ref.backendId,
+    ...(ref.backendProfileId ? { backendProfileId: ref.backendProfileId } : {}),
+    ...(ref.model ? { model: ref.model } : {}),
+    ...(ref.memberId ? { memberId: ref.memberId } : {}),
+    ...(ref.label ? { label: ref.label } : {}),
+  };
+}
+
+function isMainMention(session: Session, ref: AgentContextReference): boolean {
+  if (session.agentMemberId) return ref.memberId === session.agentMemberId;
+  if (ref.memberId) return false;
+  if (ref.backendId !== session.backendId) return false;
+  if (ref.backendProfileId && session.backendProfileId && ref.backendProfileId !== session.backendProfileId) return false;
+  if (ref.model && ref.model !== session.model) return false;
+  return true;
+}
+
 /**
  * What the composer and the transcript send through: a message or a steer, a compaction, stopping
  * the turn, answering an interaction, and sending a failed message again. Each takes the view to the
  * end first, as a message does. The callbacks are stable; they read the latest state through a ref,
  * so the composer and its dock sit out streamed frames.
  */
-export function useNativeSendCommands({ sessionId, native, submitIntent, steerUnavailable, slashCatalog, capabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError }: {
+export function useNativeSendCommands({ session, sessionId, native, submitIntent, steerUnavailable, slashCatalog, capabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError, roomSend }: {
+  session: Session;
   sessionId: string;
   native: NativeSync;
   submitIntent: string;
@@ -34,11 +62,13 @@ export function useNativeSendCommands({ sessionId, native, submitIntent, steerUn
   serverOffline: boolean;
   sendDisabledReason: string;
   onError: (message: string) => void;
+  /** Sends a leading-`@` multi-participant room message when the conversation hosts room turns. */
+  roomSend?: RoomSendFn;
 }) {
   const { t } = useLingui();
   const provider = useMemo(() => nativeSlashRoutes(slashCatalog, capabilities), [slashCatalog, capabilities]);
-  const latest = useRef({ sessionId, native, submitIntent, steerUnavailable, provider, assistantMain });
-  latest.current = { sessionId, native, submitIntent, steerUnavailable, provider, assistantMain };
+  const latest = useRef({ session, sessionId, native, submitIntent, steerUnavailable, provider, assistantMain, roomSend, onError });
+  latest.current = { session, sessionId, native, submitIntent, steerUnavailable, provider, assistantMain, roomSend, onError };
   const stop = useCallback(() => { void latest.current.native.cancel(); }, []);
   // An answer is the reader acting at the end, as a message is: the card leaving takes the view down with it.
   const respondInteraction = useCallback((...args: Parameters<typeof native.respondInteraction>) => {
@@ -46,8 +76,35 @@ export function useNativeSendCommands({ sessionId, native, submitIntent, steerUn
     return latest.current.native.respondInteraction(...args);
   }, []);
   const submit = useCallback(async (text: string, attachments: Attachment[], context: PromptContextReference[], onStored?: () => boolean) => {
-    const { sessionId, native, submitIntent, steerUnavailable, provider, assistantMain } = latest.current;
+    const { session, sessionId, native, submitIntent, steerUnavailable, provider, assistantMain, roomSend, onError } = latest.current;
     const destination = provider.result(text);
+    // Leading `@Agent` / `@Member` mentions address those participants directly in the shared room
+    // instead of injecting `agent_call` on the main Agent; inline mentions keep `agent_call` semantics.
+    if (roomSend && !destination && !attachments.length) {
+      const agentRefs = context.filter(isAgentReference);
+      const nonAgentRefs = context.filter(ref => !isAgentReference(ref));
+      if (agentRefs.length && !nonAgentRefs.length) {
+        const parsed = parseLeadingAgentMentions(text, agentRefs, referenceLabel);
+        const guestTargets = parsed.leading.filter(ref => !isMainMention(session, ref));
+        if (guestTargets.length > 0) {
+          const includeMain = parsed.leading.some(ref => isMainMention(session, ref));
+          transcriptScrollRef.current?.followSent();
+          try {
+            await roomSend({
+              text,
+              targets: parsed.leading.map(toAgentMention),
+              ...(parsed.inline.length ? { agents: parsed.inline.map(toAgentMention) } : {}),
+              ...(includeMain ? { includeMain: true } : {}),
+            });
+            onStored?.();
+            return true;
+          } catch (error) {
+            if (recipientAlive.current) onError(errorMessage(error, t`无法发送给参与者`));
+            return false;
+          }
+        }
+      }
+    }
     // CLI commands have no steer semantics. Skills and ordinary text retain the user's send preference.
     const steer = !destination && submitIntent === 'steer';
     if (steer && steerUnavailable) { onError(t`当前任务暂不接受补充，输入已保留`); return false; }
@@ -58,7 +115,7 @@ export function useNativeSendCommands({ sessionId, native, submitIntent, steerUn
       : native.send(text, attachments, context, onStored, assistantMain ? workbenchAppearanceConnection : undefined));
     if (ok && destination === 'terminal' && recipientAlive.current && latest.current.sessionId === sessionId) setDrawer(true);
     return ok;
-  }, []);
+  }, [recipientAlive, t]);
   const retryableFailedRunId = useMemo(() => {
     if (retryBlocked) return undefined;
     const latestRun = [...native.runs]

@@ -1,5 +1,5 @@
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
-import { AGENT_CALL_BUDGET, LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
+import { AGENT_CALL_BUDGET, LINK_BUDGET, ROOM_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type { DeviceCapability } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { discoveryTools } from './capability-catalog.js';
@@ -159,6 +159,17 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
 ];
 export const AGENT_NAMES = new Set(AGENT_TOOLS.map(tool => tool.name));
 
+/** Read-only room history lookup for participants sharing a multi-Agent conversation. */
+export const ROOM_READ_TOOL: ToolDefinition = {
+  name: 'room_read',
+  description: 'Read public turns of the shared room this conversation belongs to. Omit `turn` to list the 1-based turn index; pass `turn` with optional `offset`/`limit` to read a truncated or older turn in full.',
+  inputSchema: object({
+    turn: { type: 'integer', minimum: 1, description: '1-based room turn number from the index or context header.' },
+    offset: { type: 'integer', minimum: 0, description: 'UTF-16 character offset into the answer (default 0; pass nextOffset).' },
+    limit: { type: 'integer', minimum: 1, maximum: ROOM_BUDGET.readMaxChars, description: `Max characters (1-${ROOM_BUDGET.readMaxChars}, default ${ROOM_BUDGET.readDefaultChars}).` },
+  }),
+};
+
 export type AssistantRole = 'main' | 'assistant' | 'run' | 'consolidate' | 'task-watch' | 'supervise';
 export function allowsAssistantTool(role: AssistantRole | undefined, audience: BoundAssistantTool['audience']): boolean {
   if (!role) return false;
@@ -264,7 +275,7 @@ export const DEVICE_TOOLS: readonly DeviceTool[] = [
   },
 ];
 
-export const CORE_NAMES = new Set([...TOOLS, ...TASK_TOOLS, ...AGENT_TOOLS, SESSION_SEND_TOOL, SESSION_LIST_TOOL, ...IM_TOOLS, ...WORKBENCH_TOOLS, ...discoveryTools, deviceAppearanceTool].map(tool => tool.name).concat([...REMOTE_TOOL_NAMES]));
+export const CORE_NAMES = new Set([...TOOLS, ...TASK_TOOLS, ...AGENT_TOOLS, ROOM_READ_TOOL, SESSION_SEND_TOOL, SESSION_LIST_TOOL, ...IM_TOOLS, ...WORKBENCH_TOOLS, ...discoveryTools, deviceAppearanceTool].map(tool => tool.name).concat([...REMOTE_TOOL_NAMES]));
 
 /** `remote_*` as Extensions shows them; a conversation gets them per granted server (`remote.ts#buildRemoteTools`). */
 export const REMOTE_CATALOG: readonly ToolDefinition[] = [

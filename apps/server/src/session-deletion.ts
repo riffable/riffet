@@ -36,6 +36,8 @@ export interface SessionDeletionDeps {
   notices: { forget(ids: readonly string[]): void };
   /** The Agent calls the conversations made or were (docs/AGENT-CALLS.md §7). */
   agentCalls?: { forget(ids: readonly string[]): void };
+  /** Multi-participant room seats hosted by a conversation (`apps/server/src/room/`). */
+  room?: { forget(ids: readonly string[]): void };
   conversationRules?: { forget(ids: readonly string[]): void };
   riffetMcp: { revoke(sessionId: string): void };
   planFiles: { remove(sessionId: string): Promise<void> };
@@ -103,6 +105,7 @@ export class SessionDeletion {
           this.deps.orchestration.forgetSessions(ids);
           this.deps.notices.forget(ids);
           this.deps.agentCalls?.forget(ids);
+          this.deps.room?.forget(ids);
           this.deps.conversationRules?.forget(ids);
           // Marks outlive their conversation and now read as orphaned; clients re-read them.
           const marked = store.sessionsWithMarks();
@@ -140,7 +143,8 @@ export class SessionDeletion {
     const { store } = this.deps;
     const root = store.getSession(rootId);
     const discussions = root.origin?.kind === 'discussion' ? [] : store.listSessions().filter(item => item.origin?.kind === 'discussion' && item.origin.sessionId === root.id);
-    const members = [root, ...discussions];
+    const roomSeats = root.origin?.kind === 'room' ? [] : store.listSessions().filter(item => item.origin?.kind === 'room' && item.origin.sessionId === root.id);
+    const members = [root, ...discussions, ...roomSeats];
     if (headers && members.some(item => !sessionVisibleToClient(headers, item, id => store.findProject(id)))) throw new AppError('FEATURE_REQUIRED', 'Update the client to delete this conversation', 409);
     return members.map(item => item.id);
   }

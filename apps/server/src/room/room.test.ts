@@ -1,0 +1,411 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { NativeBackendCatalogEntry, NativeRunInput, Run, Session, SessionOrigin, TurnOutlineV3 } from '../../../../packages/contracts/src/index.js';
+import { Store } from '../store.js';
+import { seedNativeRun } from '../store/testing.js';
+import { composeGuestPrompt, composeMainUpdates, type RoomPublicEvent } from './prompt.js';
+import { RoomService, type RoomTimelineReader } from './service.js';
+
+describe('room prompt composition', () => {
+  const sampleEvents: RoomPublicEvent[] = [
+    {
+      id: 'main:r1',
+      index: 1,
+      at: '2026-12-14T00:00:01.000Z',
+      participantId: 'main',
+      speakerLabel: 'Claude Code',
+      addressedTo: 'Claude Code',
+      userText: '帮我加一个缓存层',
+      answerText: '已在 cache.ts 实现 LRU 缓存。',
+      changedFiles: ['src/cache.ts'],
+    },
+    {
+      id: 'room:t1',
+      index: 2,
+      at: '2026-12-14T00:00:02.000Z',
+      participantId: 'agent:codex:default',
+      speakerLabel: 'Codex',
+      addressedTo: 'Codex',
+      userText: '你看看有没有内存泄漏风险',
+      answerText: '缺少 maxEntries 上限，建议加上。',
+    },
+  ];
+
+  it('sends brief + budgeted history on first join and only unheard deltas on follow-up', () => {
+    const first = composeGuestPrompt({
+      selfLabel: 'Codex',
+      selfId: 'agent:codex:default',
+      participantLabels: ['Claude Code', 'Codex'],
+      firstTurn: true,
+      reopened: false,
+      readOnly: false,
+      events: [sampleEvents[0]!],
+      heard: new Set(),
+      prompt: '看看有没有坑',
+    });
+    expect(first.text).toContain('<room_brief>');
+    expect(first.text).toContain('<room_history>');
+    expect(first.text).toContain('src/cache.ts');
+    expect(first.text.endsWith('看看有没有坑')).toBe(true);
+    expect(first.newlyHeardIds).toEqual(['main:r1']);
+
+    // Follow-up when nobody else spoke omits <room_updates> entirely so prompt cache stays hot.
+    const quietFollow = composeGuestPrompt({
+      selfLabel: 'Codex',
+      selfId: 'agent:codex:default',
+      participantLabels: ['Claude Code', 'Codex'],
+      firstTurn: false,
+      reopened: false,
+      readOnly: false,
+      events: sampleEvents,
+      heard: new Set(['main:r1']),
+      prompt: '再具体说说上限设多少合适',
+    });
+    expect(quietFollow.text).toBe('再具体说说上限设多少合适');
+    expect(quietFollow.newlyHeardIds).toEqual([]);
+  });
+
+  it('includes guest self speeches when reopening a lost seat session', () => {
+    const reopened = composeGuestPrompt({
+      selfLabel: 'Codex',
+      selfId: 'agent:codex:default',
+      participantLabels: ['Claude Code', 'Codex'],
+      firstTurn: true,
+      reopened: true,
+      readOnly: false,
+      events: sampleEvents,
+      heard: new Set(['main:r1']),
+      prompt: '继续讨论',
+    });
+    expect(reopened.text).toContain('Codex（你此前的发言）');
+    expect(reopened.newlyHeardIds).toEqual(['main:r1', 'room:t1']);
+  });
+
+  it('injects unheard guest turns into main once and returns undefined when caught up', () => {
+    const first = composeMainUpdates({
+      selfLabel: 'Claude Code',
+      participantLabels: ['Claude Code', 'Codex'],
+      firstTimeInRoom: true,
+      guestEvents: [sampleEvents[1]!],
+      heard: new Set(),
+      userText: '按 Codex 的建议加上上限',
+    });
+    expect(first?.text).toContain('<room_brief>');
+    expect(first?.text).toContain('<room_updates>');
+    expect(first?.text).toContain('缺少 maxEntries 上限');
+    expect(first?.text.endsWith('按 Codex 的建议加上上限')).toBe(true);
+    expect(first?.newlyHeardIds).toEqual(['room:t1']);
+
+    const second = composeMainUpdates({
+      selfLabel: 'Claude Code',
+      participantLabels: ['Claude Code', 'Codex'],
+      firstTimeInRoom: false,
+      guestEvents: [sampleEvents[1]!],
+      heard: new Set(['room:t1']),
+      userText: '再补个测试',
+    });
+    expect(second).toBeUndefined();
+  });
+
+  it('uses tiered fidelity (cached summary index for older turns + head/tail clip for long latest answer)', () => {
+    const longMiddle = '细节展开。'.repeat(1_200);
+    const events: RoomPublicEvent[] = [
+      {
+        id: 'main:r1',
+        index: 1,
+        at: '2026-12-14T00:00:01.000Z',
+        participantId: 'main',
+        speakerLabel: 'Claude Code',
+        addressedTo: 'Claude Code',
+        userText: '重构鉴权模块',
+        answerText: '这是很长的第 1 轮原始回复',
+        summary: '完成鉴权模块拆分方案评审',
+        changedFiles: ['src/auth.ts'],
+      },
+      {
+        id: 'main:r2',
+        index: 2,
+        at: '2026-12-14T00:00:02.000Z',
+        participantId: 'main',
+        speakerLabel: 'Claude Code',
+        addressedTo: 'Claude Code',
+        userText: '补一下错误处理',
+        answerText: '补充了 401/403 边界处理。',
+      },
+      {
+        id: 'main:r3',
+        index: 3,
+        at: '2026-12-14T00:00:03.000Z',
+        participantId: 'main',
+        speakerLabel: 'Claude Code',
+        addressedTo: 'Claude Code',
+        userText: '写最终方案',
+        answerText: `开头总览：采用令牌轮换方案。\n${longMiddle}\n最终结论：先灰度 10% 流量。`,
+      },
+    ];
+    const composed = composeGuestPrompt({
+      selfLabel: 'Codex',
+      selfId: 'agent:codex:default',
+      participantLabels: ['Claude Code', 'Codex'],
+      firstTurn: true,
+      reopened: false,
+      readOnly: false,
+      events,
+      heard: new Set(),
+      prompt: '你怎么看',
+    });
+    expect(composed.text).toContain('完成鉴权模块拆分方案评审');
+    expect(composed.text).toContain('开头总览：采用令牌轮换方案。');
+    expect(composed.text).toContain('最终结论：先灰度 10% 流量。');
+    expect(composed.text).toContain('room_read(turn=3)');
+    expect(composed.text.length).toBeLessThan(9_000);
+  });
+});
+
+describe('RoomService', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+  });
+
+  function setup() {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-room-'));
+    dirs.push(dir);
+    const store = new Store(join(dir, 'workbench.db'));
+    const project = store.createProject(dir, 'demo');
+    const mainSession = store.createSession({
+      projectId: project.id,
+      kind: 'native',
+      title: 'Main chat',
+      backendId: 'claude',
+      backendProfileId: 'default',
+    });
+
+    const answers = new Map<string, { turn: TurnOutlineV3; question: string; answer: string; files?: string[] }>();
+    const timelines = new Map<string, Set<() => void>>();
+
+    const timeline: RoomTimelineReader = {
+      ready: async () => undefined,
+      outline: sessionId => ({
+        turns: [...answers.entries()]
+          .filter(([key]) => key.startsWith(`${sessionId}:`))
+          .map(([, val]) => val.turn),
+      }),
+      turnText: (sessionId, turnKey) => {
+        const entry = [...answers.entries()].find(([key, val]) => key.startsWith(`${sessionId}:`) && val.turn.turn === turnKey)?.[1];
+        return entry ? { question: entry.question, answer: entry.answer } : undefined;
+      },
+      page: () => ({ rows: [] }),
+      outputs: sessionId => ({
+        items: [...answers.entries()]
+          .filter(([key]) => key.startsWith(`${sessionId}:`))
+          .flatMap(([, val]) => (val.files ?? []).map(path => ({
+            path,
+            added: 1,
+            removed: 0,
+            created: false,
+            updatedAt: val.turn.endedAt ?? val.turn.at,
+          }))),
+        total: 0,
+      }),
+      subscribe: (sessionId, _lane, listener) => {
+        let set = timelines.get(sessionId);
+        if (!set) timelines.set(sessionId, set = new Set());
+        set.add(listener);
+        return () => { set!.delete(listener); };
+      },
+    };
+
+    const sentPrompts: Array<{ sessionId: string; text: string; origin?: SessionOrigin }> = [];
+    const cancelled: Array<{ sessionId: string; runId: string }> = [];
+
+    const catalog: NativeBackendCatalogEntry[] = [
+      {
+        backendId: 'claude',
+        label: 'Claude Code',
+        available: true,
+        models: [],
+        profiles: [{ id: 'default', backendId: 'claude', name: 'Default', isDefault: true }],
+        capabilities: { backendId: 'claude', label: 'Claude Code', interactionTransport: 'protocol', supportsResume: true, supportsHistory: true, supportsRiffetTools: true, supportsStandingMember: true, supportsModelSelection: true, supportsModeSelection: false, modes: [], supportsPermissionSelection: true, permissions: [], supportsInterrupt: true, supportsSteer: true },
+      },
+      {
+        backendId: 'codex',
+        label: 'Codex',
+        available: true,
+        models: [],
+        profiles: [{ id: 'default', backendId: 'codex', name: 'Default', isDefault: true }],
+        capabilities: { backendId: 'codex', label: 'Codex', interactionTransport: 'protocol', supportsResume: true, supportsHistory: true, supportsRiffetTools: true, supportsStandingMember: true, supportsModelSelection: true, supportsModeSelection: false, modes: [], supportsPermissionSelection: true, permissions: [], supportsInterrupt: true, supportsSteer: true, consultPermission: 'read-only' },
+      },
+    ];
+
+    const orchestration = {
+      async start(body: { projectId: string; title?: string; backendId?: 'claude' | 'codex'; backendProfileId?: string; agentMemberId?: string | null; model?: string; approval?: string }, text: string, origin: SessionOrigin, ids: { sessionId: string; commandId: string }) {
+        const input: NativeRunInput = { text, attachmentIds: [], context: [] };
+        const accepted = store.createNativeSubmission(
+          ids.sessionId,
+          { projectId: body.projectId, title: body.title, backendId: body.backendId, backendProfileId: body.backendProfileId, agentMemberId: body.agentMemberId ?? undefined, model: body.model, approval: body.approval, origin },
+          ids.commandId,
+          input,
+        );
+        sentPrompts.push({ sessionId: accepted.session.id, text, origin });
+        return accepted.session;
+      },
+      message(sessionId: string, text: string, commandId: string): Run {
+        const session = store.getSession(sessionId);
+        const input: NativeRunInput = { text, attachmentIds: [], context: [] };
+        const run = store.acceptNativeRun(sessionId, commandId, input, { model: session.model, mode: session.mode, approval: session.approval });
+        sentPrompts.push({ sessionId, text });
+        return run;
+      },
+    };
+
+    const service = new RoomService({
+      store,
+      timeline,
+      orchestration,
+      agents: async () => catalog,
+      capabilities: async id => catalog.find(item => item.backendId === id)?.capabilities,
+      cancel: (sessionId, runId) => { cancelled.push({ sessionId, runId }); },
+      label: id => catalog.find(item => item.backendId === id)?.label ?? id,
+    });
+
+    const recordCompletedTurn = (session: Session, run: Run, question: string, answer: string, files?: string[]) => {
+      const now = new Date().toISOString();
+      answers.set(`${session.id}:${run.id}`, {
+        turn: { turn: `turn:${run.id}`, turnId: run.id, startPos: 0, endPos: 1, status: 'completed', at: run.createdAt, endedAt: now, rows: 2, runId: run.id },
+        question,
+        answer,
+        files,
+      });
+      seedNativeRun(store, run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed'], { delivery: 'observed' }, { state: 'completed' });
+    };
+
+    return { store, project, mainSession, service, sentPrompts, cancelled, recordCompletedTurn };
+  }
+
+  it('opens a guest seat on leading mention, syncs answer back to main via renderForMain, and reuses the seat', async () => {
+    const { store, mainSession, service, sentPrompts, recordCompletedTurn } = setup();
+
+    // Seed one completed main turn before inviting Codex.
+    const mainRun1 = store.acceptNativeRun(mainSession.id, 'c-main-1', { text: '写个缓存', attachmentIds: [], context: [] }, { mode: 'agent' });
+    recordCompletedTurn(mainSession, mainRun1, '写个缓存', '已实现在 src/cache.ts。', ['src/cache.ts']);
+
+    // Leading @Codex routes directly to Codex seat with main history.
+    const res1 = await service.send(mainSession.id, {
+      commandId: 'msg-1',
+      text: '@Codex 检查下缓存有没有并发问题',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    expect(res1.turns).toHaveLength(1);
+    const turn1 = res1.turns[0]!;
+    expect(turn1.speakerLabel).toBe('Codex');
+    expect(turn1.status).toBe('running');
+    expect(sentPrompts[0]!.origin).toEqual({ kind: 'room', sessionId: mainSession.id });
+    expect(sentPrompts[0]!.text).toContain('<room_brief>');
+    expect(sentPrompts[0]!.text).toContain('已实现在 src/cache.ts。');
+    expect(sentPrompts[0]!.text).toContain('src/cache.ts');
+
+    // Idempotent retry on same commandId returns the same turn without opening a second run.
+    const retry = await service.send(mainSession.id, {
+      commandId: 'msg-1',
+      text: '@Codex 检查下缓存有没有并发问题',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    expect(retry.turns[0]!.id).toBe(turn1.id);
+    expect(sentPrompts).toHaveLength(1);
+
+    // Complete Codex's run and wait for async settlement.
+    const seatSession = store.getSession(turn1.seatSessionId);
+    const seatRun1 = store.getRun(turn1.seatRunId);
+    recordCompletedTurn(seatSession, seatRun1, turn1.userPrompt, '并发读写建议加锁。', ['src/lock.ts']);
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    const snap = service.snapshot(mainSession.id);
+    expect(snap.turns[0]!.status).toBe('completed');
+    expect(snap.turns[0]!.answerText).toBe('并发读写建议加锁。');
+    expect(snap.turns[0]!.changedFiles).toEqual(['src/lock.ts']);
+
+    // Next ordinary turn to main automatically receives Codex's answer via renderForMain.
+    const mainRun2 = store.acceptNativeRun(mainSession.id, 'c-main-2', { text: '按 Codex 说的加锁', attachmentIds: [], context: [] }, { mode: 'agent' });
+    const rendered1 = await service.renderForMain(mainRun2, mainRun2.native!.input);
+    expect(rendered1.text).toContain('<room_brief>');
+    expect(rendered1.text).toContain('并发读写建议加锁。');
+    expect(rendered1.text).toContain('src/lock.ts');
+    expect(rendered1.text.endsWith('按 Codex 说的加锁')).toBe(true);
+
+    // Subsequent main turn with no new guest activity receives untouched input.
+    const mainRun3 = store.acceptNativeRun(mainSession.id, 'c-main-3', { text: '顺便跑下测试', attachmentIds: [], context: [] }, { mode: 'agent' });
+    const rendered2 = await service.renderForMain(mainRun3, mainRun3.native!.input);
+    expect(rendered2.text).toBe('顺便跑下测试');
+
+    // Follow-up @Codex reuses the same seat session and sends only the incremental main turn.
+    recordCompletedTurn(mainSession, mainRun2, '按 Codex 说的加锁', '锁已经加上了。');
+    const res2 = await service.send(mainSession.id, {
+      commandId: 'msg-2',
+      text: '@Codex 再复查一遍',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    expect(res2.turns[0]!.seatSessionId).toBe(turn1.seatSessionId);
+    expect(sentPrompts[1]!.text).not.toContain('<room_brief>');
+    expect(sentPrompts[1]!.text).toContain('<room_updates>');
+    expect(sentPrompts[1]!.text).toContain('锁已经加上了。');
+
+    // Cancelling an active room turn cancels the seat run and marks turn cancelled.
+    const stopped = service.cancelTurn(mainSession.id, res2.turns[0]!.id);
+    expect(stopped.status).toBe('cancelled');
+
+    // Forgetting the room cleans up participants and turns.
+    service.forget([mainSession.id]);
+    expect(service.snapshot(mainSession.id)).toEqual({ participants: [], turns: [] });
+    service.close();
+  });
+
+  it('includes an in-progress main turn in late-join context without marking it heard', async () => {
+    const { store, mainSession, service, sentPrompts, recordCompletedTurn } = setup();
+
+    // Main is still running its first turn (not completed yet).
+    const runningMain = store.acceptNativeRun(mainSession.id, 'c-main-live', { text: '分析下仓库里插件清单的设计方案', attachmentIds: [], context: [] }, { mode: 'agent' });
+
+    // User @Codex while main is still running.
+    const res1 = await service.send(mainSession.id, {
+      commandId: 'msg-live-1',
+      text: '@Codex 你觉得呢',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    expect(sentPrompts[0]!.text).toContain('分析下仓库里插件清单的设计方案');
+    expect(sentPrompts[0]!.text).toContain('正在处理中');
+
+    // Finish Codex turn 1 and also finish main's turn.
+    recordCompletedTurn(store.getSession(res1.turns[0]!.seatSessionId), store.getRun(res1.turns[0]!.seatRunId), '你觉得呢', '我先看下清单结构。');
+    recordCompletedTurn(mainSession, runningMain, '分析下仓库里插件清单的设计方案', '结论是建议按声明式 manifest 收敛。');
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    // Next @Codex receives the completed main answer because the in-progress snapshot was not marked heard.
+    await service.send(mainSession.id, {
+      commandId: 'msg-live-2',
+      text: '@Codex 现在主会话答完了，你再评估下',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    expect(sentPrompts[1]!.text).toContain('结论是建议按声明式 manifest 收敛。');
+
+    // Guest can call room_read to list turns and paginate full text of any turn.
+    const seat = store.getSession(res1.turns[0]!.seatSessionId);
+    const list = await service.readRoom(seat, {});
+    expect(list.totalTurns).toBeGreaterThanOrEqual(2);
+    const page1 = await service.readRoom(seat, { turn: 1, offset: 0, limit: 8 });
+    expect(page1.answer).toBe('结论是建议按声明');
+    expect(page1.hasMore).toBe(true);
+    const page2 = await service.readRoom(seat, { turn: 1, offset: page1.nextOffset, limit: 100 });
+    expect(`${page1.answer}${page2.answer}`).toBe('结论是建议按声明式 manifest 收敛。');
+    expect(page2.hasMore).toBe(false);
+
+    // Main renderForMain symmetrically sees an in-progress guest turn without marking it heard.
+    const mainRunDuringGuest = store.acceptNativeRun(mainSession.id, 'c-main-sym', { text: '主会话看看 Codex 在干嘛', attachmentIds: [], context: [] }, { mode: 'agent' });
+    const symRender = await service.renderForMain(mainRunDuringGuest, mainRunDuringGuest.native!.input);
+    expect(symRender.text).toContain('正在处理中');
+    service.close();
+  });
+});

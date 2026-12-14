@@ -180,8 +180,10 @@ import type { StartupPhase } from './server-log.js';
 import { registerChannelRoutes } from './channels/routes.js';
 import { RIFFET_MCP_HTTP_ROUTE, RIFFET_MCP_ROUTE, registerRiffetMcpRoutes } from './routes/riffet-mcp.js';
 import { AgentCallService } from './agent-calls/service.js';
+import { RoomService } from './room/service.js';
 import { SessionMessageService } from './session-messages/service.js';
 import { registerAgentCallRoutes } from './routes/agent-calls.js';
+import { registerRoomRoutes } from './routes/room.js';
 import { registerCouncilRoutes } from './routes/council.js';
 
 export interface AppOptions { stateDir?:string; cliPath?:string; host?:string; token?:string; auth?:boolean; allowedHosts?:string[]; webRoot?:string; logger?:boolean; instanceId?:string;
@@ -330,11 +332,12 @@ export async function createApp(options: AppOptions = {}) {
   });
   // Agent calls (docs/AGENT-CALLS.md) need the orchestration and the timeline made further down; the MCP tools and delivery reach them through this.
   let agentCallsRef:AgentCallService|undefined;
+  let roomRef:RoomService|undefined;
   let sessionMessagesRef:SessionMessageService|undefined;
   let channelsRef:ChannelService|undefined;
   let teamRef:AgentTeamService|undefined;
   let pluginAgentsRef:((pluginId:import('@riffet/plugin-api').PluginManifest['id'])=>import('@riffet/plugin-api').PluginAgentHost)|undefined;
-  const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,remoteDelivery});
+  const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()}});
   // Warm CLIs a previous process reserved have no page left to renew them.
@@ -431,7 +434,7 @@ export async function createApp(options: AppOptions = {}) {
   const nativeBackends:NativeBackendService=new NativeBackendService({store,terminal,workspace,runtime:sessionLock,registry:backendRegistry,stats,
     defaultProfileId:backendId=>settings.getSettings().nativeBackendDefaults?.[backendId]?.profileId,
     profiles:{get:backendId=>settings.getNativeBackendProfiles(backendId),getConfig:(backendId,profileId)=>settings.getNativeBackendProfileConfig(backendId,profileId)},
-    riffetMcp, standing:assistantStanding, prepareContextInput:async run=>{const input=await contextReferences.render(run);const withCalls=agentCallsRef?await agentCallsRef.render(run,input):input;return conversationRules.render(run,withCalls);}, conversationRulesText:sessionId=>conversationRules.activeBlock(sessionId),
+    riffetMcp, standing:assistantStanding, prepareContextInput:async run=>{const input=await contextReferences.render(run);const withCalls=agentCallsRef?await agentCallsRef.render(run,input):input;const withRoom=roomRef?await roomRef.renderForMain(run,withCalls):withCalls;return conversationRules.render(run,withRoom);}, conversationRulesText:sessionId=>conversationRules.activeBlock(sessionId),
   });
   nativeBackendsRef=nativeBackends;
   // A plugin's Agent backends are registered while it is enabled and withdrawn when it is not; evaluated by `refreshWithin` below.
@@ -702,14 +705,27 @@ export async function createApp(options: AppOptions = {}) {
   agentCallsRef=agentCalls;
   app.addHook('onClose',async()=>agentCalls.close());
   registerAgentCallRoutes(app,{store,agentCalls});
+  const room=new RoomService({
+    store, timeline, orchestration, summaries:turnSummaries,
+    team:()=>team,
+    agents:async()=>(await nativeBackends.catalog.listBackends()).filter(entry=>entry.backendId!==chatAdapter.id),
+    capabilities:(backendId,profileId)=>nativeBackends.catalog.capabilitiesFor(backendId,profileId),
+    cancel:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
+    label:backendId=>backendRegistry.get(backendId)?.label??backendId,
+    log:(message,fields)=>app.log.warn(fields,message),
+  });
+  roomRef=room;
+  app.addHook('onClose',async()=>room.close());
+  registerRoomRoutes(app,{store,room,streams});
   // One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md).
   sessionMessagesRef=new SessionMessageService({store,directory:()=>assistantRef,deliver:(sessionId,text,commandId)=>orchestration.deliver(sessionId,text,commandId),takesTools:async session=>Boolean((await nativeBackends.capabilities(session)).supportsRiffetTools)});
-  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids){questions.forget(id);remoteDelivery.cancelForSession(id);}}},agentCalls,conversationRules,riffetMcp,planFiles,
+  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids){questions.forget(id);remoteDelivery.cancelForSession(id);}}},agentCalls,room,conversationRules,riffetMcp,planFiles,
     onCleanupError:(sessionId,error)=>app.log.warn({err:error,sessionId},'deleted conversation file cleanup failed; retrying on next start')});
   deletionRef=deletion;
   // Seat conversations outlive a restart with their discussion; one no seat holds (its discussion is gone, or it was
   // created as the server stopped, before its seat recorded it) is removed.
   for(const orphan of store.listSessions().filter(item=>item.origin?.kind==='council'&&!(item.origin.groupId&&council.holds(item.origin.groupId,item.id))))void deletion.delete(orphan.id,[orphan.id]).catch(()=>undefined);
+  for(const orphan of store.listSessions().filter(item=>item.origin?.kind==='room'&&!(item.origin.sessionId&&room.holdsSeat(item.origin.sessionId,item.id))))void deletion.delete(orphan.id,[orphan.id]).catch(()=>undefined);
   registerSessionDeletionRoutes(app,deletion);
   void deletion.resumeCleanup();
   const clientLogs=new ClientLogs(join(stateDir,'client-logs'));

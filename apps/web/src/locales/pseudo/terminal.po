@@ -244,6 +244,10 @@ msgstr ""
 msgid "压缩上下文"
 msgstr ""
 
+#: src/app/terminal/nativeSessionLineage.tsx
+msgid "参与会话"
+msgstr ""
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "发送完成后生效"
 msgstr ""
@@ -523,6 +527,10 @@ msgstr ""
 msgid "无法保存模型设置"
 msgstr ""
 
+#: src/app/terminal/NativeSession.tsx
+msgid "无法停止回复"
+msgstr ""
+
 #: src/app/terminal/useNativeConfigSwitch.ts
 msgid "无法切换工作模式"
 msgstr ""
@@ -533,6 +541,10 @@ msgstr ""
 
 #: src/app/terminal/nativeComposerControls.tsx
 msgid "无法切换模型"
+msgstr ""
+
+#: src/app/terminal/useNativeSendCommands.ts
+msgid "无法发送给参与者"
 msgstr ""
 
 #: src/app/terminal/useNativeSessionActions.ts

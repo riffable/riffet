@@ -42,7 +42,7 @@ function resolveStructuralParentId(
 ): string | undefined {
   const origin = session.origin;
   if (!origin) return undefined;
-  if ((origin.kind === 'call' || origin.kind === 'fork' || origin.kind === 'handoff') && origin.sessionId) {
+  if ((origin.kind === 'call' || origin.kind === 'room' || origin.kind === 'fork' || origin.kind === 'handoff') && origin.sessionId) {
     const parent = sessions.find((item) => item.id === origin.sessionId);
     return parent && !parent.archivedAt && parent.id !== session.id ? parent.id : undefined;
   }

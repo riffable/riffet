@@ -31,7 +31,7 @@ import type {
   ExternalSessionDirectory, ExternalSessionPage, SessionDeletionPreview, SessionDeletionReceipt, ToolGroupId, TerminalGridDiagnostics,
   TerminalInfo, TerminalAppearance, TerminalAttachmentPaste, TerminalPasteResult, AppearanceCatalog, ThemeLibrary, ThemeLibraryUpdate,
   WorkbenchEvent, WorktreeComparison, WorktreeInfo, ReleaseNotes, ClientAccess, ModelChatConfigPatch, ModelChatSendRequest,
-  ModelChatTreeSnapshot, ModelChatWireRecord,
+  ModelChatTreeSnapshot, ModelChatWireRecord, RoomSendRequest, RoomSendResponse, RoomSnapshot, RoomTurn,
 } from '@contracts';
 import { boundedCache } from './bounded-cache';
 import { registerBounded } from './cache-registry';
@@ -863,6 +863,14 @@ export const api = {
     withClientFeatures(`/api/sessions/${encodeURIComponent(sessionId)}/chat/stream`),
   openModelChatStream: (sessionId: string): EventSource =>
     new EventSource(withClientFeatures(`/api/sessions/${encodeURIComponent(sessionId)}/chat/stream`)),
+  sessionRoom: (sessionId: string, signal?: AbortSignal) =>
+    request<RoomSnapshot>(serverPath(`/api/sessions/${encodeURIComponent(sessionId)}/room`, serverOfObject(sessionId)), { signal }),
+  sendRoomMessage: (sessionId: string, body: RoomSendRequest) =>
+    request<RoomSendResponse>(serverPath(`/api/sessions/${encodeURIComponent(sessionId)}/room/send`, serverOfObject(sessionId)), json('POST', body)),
+  cancelRoomTurn: (sessionId: string, turnId: string) =>
+    request<{ turn: RoomTurn }>(serverPath(`/api/sessions/${encodeURIComponent(sessionId)}/room/turns/${encodeURIComponent(turnId)}/cancel`, serverOfObject(sessionId)), json('POST', {})),
+  openRoomStream: (sessionId: string): EventSource =>
+    new EventSource(withClientFeatures(serverPath(`/api/sessions/${encodeURIComponent(sessionId)}/room/stream`, serverOfObject(sessionId)))),
 };
 
 /** `GET /api/stats/export`. The body is a file, so this does not go through `request()`. */

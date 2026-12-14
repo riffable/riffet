@@ -3,7 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import { AGENT_CALL_BUDGET, type FileEntry, type Session } from '@contracts';
 import { api, isAgentReference, isSessionReference, sameContextReference, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
-import { agentMentionCandidates, inlineMentionRanges, mentionText, type AgentMentionSource } from './agentMentions';
+import { AGENT_PICKER_SLOT, agentMentionCandidates, inlineMentionRanges, mentionText, readRememberedAgentMentionModel, type AgentMentionSource } from './agentMentions';
 import { agentTier, fileTier, MENTION_TIER, nameTier, orderMentionGroups, type MentionRow } from './mentionMenu';
 import type { SlashCommand } from './model';
 import { useLingering, WAIT_GRACE_MS } from './sessionLayout';
@@ -268,18 +268,25 @@ export function useComposerTrigger({
       const suffix = /^\s/.test(textRef.current.slice(caret)) ? '' : ' ';
       if (row.kind === 'member' || row.kind === 'agent') {
         const { agent } = row;
+        const remembered = row.kind === 'agent'
+          ? readRememberedAgentMentionModel(agentMentions?.serverId, agent.backendId, agentMentions?.backends)
+          : undefined;
         const reference = {
           kind: 'agent' as const,
           backendId: agent.backendId,
           label: agent.label,
           ...(agent.member ? { memberId: agent.member.id } : {}),
+          ...(remembered?.backendProfileId ? { backendProfileId: remembered.backendProfileId } : {}),
+          ...(remembered?.model ? { model: remembered.model } : {}),
         };
         if (!referencesRef.current.some(item => sameContextReference(item, reference))) {
           if (referencesRef.current.filter(isAgentReference).length >= AGENT_CALL_BUDGET.mentions) { onError(t`最多提到 ${AGENT_CALL_BUDGET.mentions} 个 Agent`); return; }
           updateReferences([...referencesRef.current, reference]);
         }
         // The mention is written where the `@` was, so the sentence reads as the request it is.
-        replaceRange(trigger.start, caret, `${mentionText(agent.label)}${suffix}`);
+        // Raw Agent mentions reserve a 1em inline slot inside the pill for the model picker chevron.
+        const slot = row.kind === 'agent' ? AGENT_PICKER_SLOT : '';
+        replaceRange(trigger.start, caret, `${mentionText(agent.label)}${slot}${suffix}`);
         return;
       } else if (row.kind === 'file') {
         const { file } = row;

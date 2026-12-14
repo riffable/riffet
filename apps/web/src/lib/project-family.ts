@@ -193,6 +193,7 @@ export function isMemberSession(member: AgentMember, item: Session): boolean {
     && item.origin?.kind !== 'assistant'
     && item.origin?.kind !== 'council'
     && item.origin?.kind !== 'discussion'
+    && item.origin?.kind !== 'room'
     && (
       item.agentMemberId === member.id
       || (member.scope.kind !== 'project' && !item.agentMemberId && item.origin?.kind !== 'call' && item.projectId === member.projectId)

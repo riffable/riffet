@@ -1,8 +1,10 @@
 import { Fragment, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { isStandingMemberBackend, type AgentMember, type AgentMention, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
+import { IconChevronDown } from '@/components/icons';
 import { isAgentReference, isFileReference, isSessionReference, type AgentContextReference, type PromptContextReference } from '@/lib/api';
 import { backendLabel } from '@/lib/backends';
+import { cn, readStored, writeStored } from '@/lib/utils';
 import { useAgentModelChoice, type AgentModelValue } from './agentModelChoice';
 import { splitBareUrls } from './bareUrls';
 import { ModelPicker } from './ModelPicker';
@@ -47,6 +49,16 @@ export function agentMentionCandidates(
 /** What a mention reads as in the message. */
 export const mentionText = (label: string) => `@${label}`;
 
+/**
+ * 1em placeholder slot appended inside a raw `@Agent` mention in the composer draft so the model
+ * picker chevron sits neatly inside the pill without shifting textarea caret alignment. Stripped on
+ * submit (`stripAgentPickerSlots`).
+ */
+export const AGENT_PICKER_SLOT = '\u2003';
+
+/** Removes composer-only picker slots before sending or comparing submitted text. */
+export const stripAgentPickerSlots = (text: string) => text.replaceAll(AGENT_PICKER_SLOT, '');
+
 /** Characters immediately before `@` that indicate an email or ASCII identifier rather than a mention. */
 const BEFORE_MENTION_REJECT = /[A-Za-z0-9._%+-]/;
 /** Characters immediately after an ASCII mention label that continue the same ASCII identifier or path. */
@@ -63,7 +75,8 @@ export function mentionRanges(text: string, labels: readonly string[]): Array<{ 
       const before = at === 0 ? '' : text[at - 1]!;
       const after = text[at + token.length];
       if (endsWithAsciiIdent && after !== undefined && AFTER_MENTION_REJECT.test(after)) continue;
-      candidates.push({ start: at, end: at + token.length, index, beforeBlocked: Boolean(before && BEFORE_MENTION_REJECT.test(before)) });
+      const hasSlot = after === AGENT_PICKER_SLOT;
+      candidates.push({ start: at, end: at + token.length + (hasSlot ? 1 : 0), index, beforeBlocked: Boolean(before && BEFORE_MENTION_REJECT.test(before)) });
     }
   });
   candidates.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -177,6 +190,76 @@ export function unwrittenMentions(text: string, agents?: readonly AgentMention[]
   return agents.filter((_agent, index) => !matched.has(index));
 }
 
+export interface RememberedAgentMentionModel {
+  backendProfileId?: string;
+  model?: string;
+}
+
+const REMEMBERED_AGENT_MENTION_KEY = 'riffet.agentMentionModel.v1';
+const REMEMBERED_AGENT_MENTION_CAP = 32;
+
+function rememberedMentionKey(serverId: string | undefined, backendId: NativeBackendId): string {
+  return `${serverId ?? 'local'}:${backendId}`;
+}
+
+function readRememberedMap(): Record<string, RememberedAgentMentionModel> {
+  const raw = readStored(REMEMBERED_AGENT_MENTION_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, RememberedAgentMentionModel>
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Reads the last provider & model selection picked on an `@Agent` mention for `(serverId, backendId)`. */
+export function readRememberedAgentMentionModel(
+  serverId: string | undefined,
+  backendId: NativeBackendId,
+  backends?: readonly NativeBackendCatalogEntry[],
+): RememberedAgentMentionModel | undefined {
+  const saved = readRememberedMap()[rememberedMentionKey(serverId, backendId)];
+  if (!saved || (!saved.backendProfileId && !saved.model)) return undefined;
+  const entry = backends?.find(item => item.backendId === backendId);
+  const validProfile = saved.backendProfileId
+    && (!entry || entry.profiles.some(profile => profile.id === saved.backendProfileId))
+    ? saved.backendProfileId
+    : undefined;
+  // Drop a model tied to a profile that no longer exists so the mention falls back cleanly.
+  if (saved.backendProfileId && !validProfile) return undefined;
+  const model = typeof saved.model === 'string' && saved.model.trim() ? saved.model.trim() : undefined;
+  if (!validProfile && !model) return undefined;
+  return {
+    ...(validProfile ? { backendProfileId: validProfile } : {}),
+    ...(model ? { model } : {}),
+  };
+}
+
+/** Persists the provider & model selection picked on an `@Agent` mention so future mentions reuse it. */
+export function rememberAgentMentionModel(
+  serverId: string | undefined,
+  backendId: NativeBackendId,
+  choice: RememberedAgentMentionModel,
+): void {
+  const key = rememberedMentionKey(serverId, backendId);
+  const next = readRememberedMap();
+  delete next[key];
+  const backendProfileId = choice.backendProfileId?.trim() || undefined;
+  const model = choice.model?.trim() || undefined;
+  if (backendProfileId || model) {
+    next[key] = { ...(backendProfileId ? { backendProfileId } : {}), ...(model ? { model } : {}) };
+  }
+  const keys = Object.keys(next);
+  while (keys.length > REMEMBERED_AGENT_MENTION_CAP) {
+    const oldest = keys.shift();
+    if (oldest) delete next[oldest];
+  }
+  writeStored(REMEMBERED_AGENT_MENTION_KEY, JSON.stringify(next));
+}
+
 /** The model menu of one mention, opened from where the mention is written. */
 export function AgentMentionPicker({ reference, source, open, onOpenChange, onChange }: {
   reference: AgentContextReference;
@@ -196,6 +279,10 @@ export function AgentMentionPicker({ reference, source, open, onOpenChange, onCh
   const profileId = reference.backendProfileId ?? profiles.find(profile => profile.isDefault)?.id ?? profiles[0]?.id;
   const apply = (next: AgentModelValue | undefined) => {
     if (!next) return;
+    rememberAgentMentionModel(source.serverId, next.backendId, {
+      ...(next.profileId ? { backendProfileId: next.profileId } : {}),
+      ...(next.model ? { model: next.model } : {}),
+    });
     onChange({
       kind: 'agent', backendId: next.backendId,
       ...(next.profileId ? { backendProfileId: next.profileId } : {}), ...(next.model ? { model: next.model } : {}),
@@ -287,11 +374,13 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
     }
     return merged;
   }, [text, inlineRefs, slashRanges]);
+  const { t } = useLingui();
   const [box, setBox] = useState<Box>();
   const [fontVersion, setFontVersion] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   const [anchor, setAnchor] = useState<{ top: number; left: number; width: number; height: number }>();
+  const [badges, setBadges] = useState<Array<{ index: number; top: number; left: number; height: number; configured: boolean }>>([]);
   const hasMarks = marks.length > 0;
   useLayoutEffect(() => {
     if (!textarea || !hasMarks) { setBox(undefined); return; }
@@ -333,7 +422,41 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
   }, [openIndex, references]);
   const openAgentIndex = openAgent?.index;
   useLayoutEffect(() => {
-    if (openAgentIndex === undefined || !layer || !box) {
+    if (!layer || !box || !source) {
+      setAnchor(prev => (prev === undefined ? prev : undefined));
+      setBadges(prev => (prev.length ? [] : prev));
+      return;
+    }
+    const nextBadges: Array<{ index: number; top: number; left: number; height: number; configured: boolean }> = [];
+    const seen = new Set<number>();
+    const visibleTop = box.top - 4;
+    const visibleBottom = box.top + box.height - 6;
+    layer.querySelectorAll<HTMLElement>('[data-mention]').forEach((mark) => {
+      const idx = Number(mark.dataset.mention);
+      if (!Number.isInteger(idx) || seen.has(idx)) return;
+      const ref = references[idx];
+      if (!ref || !isAgentReference(ref) || ref.memberId) return;
+      if (!mark.textContent?.endsWith(AGENT_PICKER_SLOT)) return;
+      seen.add(idx);
+      const top = box.top + mark.offsetTop - scrollTop;
+      if (top < visibleTop || top > visibleBottom) return;
+      const slotWidth = Math.max(12, Math.min(18, Math.round(mark.offsetHeight * 0.75)));
+      nextBadges.push({
+        index: idx,
+        top,
+        left: box.left + mark.offsetLeft + mark.offsetWidth - slotWidth,
+        height: mark.offsetHeight,
+        configured: Boolean(ref.model || ref.backendProfileId),
+      });
+    });
+    setBadges(prev => (
+      prev.length === nextBadges.length && prev.every((item, i) => {
+        const other = nextBadges[i]!;
+        return item.index === other.index && item.top === other.top && item.left === other.left && item.height === other.height && item.configured === other.configured;
+      }) ? prev : nextBadges
+    ));
+
+    if (openAgentIndex === undefined) {
       setAnchor(prev => (prev === undefined ? prev : undefined));
       return;
     }
@@ -344,7 +467,7 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
     }
     const next = { top: box.top + mark.offsetTop - scrollTop, left: box.left + mark.offsetLeft, width: mark.offsetWidth, height: mark.offsetHeight };
     setAnchor(prev => (prev && prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.height === next.height ? prev : next));
-  }, [openAgentIndex, layer, box, scrollTop, text, fontVersion]);
+  }, [openAgentIndex, layer, box, scrollTop, text, fontVersion, references, source]);
   if (!box || !hasMarks) return null;
   const parts: ReactNode[] = [];
   let cursor = 0;
@@ -370,6 +493,29 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
         {/* A trailing newline still takes its line, as it does in the textarea. */}
         {'\u200b'}
       </div>
+      {source && badges.map(badge => {
+        const isOpen = openAgentIndex === badge.index;
+        return (
+          <button
+            key={`b${badge.index}`}
+            type="button"
+            tabIndex={-1}
+            aria-label={t`选择模型与参数`}
+            onMouseDown={event => event.preventDefault()}
+            onClick={event => {
+              event.stopPropagation();
+              onOpenIndex(isOpen ? undefined : badge.index);
+            }}
+            style={{ top: badge.top, left: badge.left, height: badge.height }}
+            className={cn(
+              'absolute z-10 inline-flex w-3.5 items-center justify-center rounded-piece transition-colors',
+              isOpen ? 'text-accent' : badge.configured ? 'text-fg-3 hover:text-fg' : 'text-fg-4 hover:text-fg-2',
+            )}
+          >
+            <IconChevronDown aria-hidden className="size-3 rotate-180" />
+          </button>
+        );
+      })}
       {source && openAgent && anchor && (
         <div className="pointer-events-none absolute" style={anchor}>
           <AgentMentionPicker

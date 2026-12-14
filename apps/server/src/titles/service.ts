@@ -155,8 +155,8 @@ export class TitleService {
     const { store } = this.options;
     let session: Session;
     try { session = store.getSession(run.sessionId); } catch { return; }
-    // A discussion's seats are named by it.
-    if (session.kind !== 'native' || session.archivedAt || session.origin?.kind === 'council') return;
+    // A discussion's or room's seats are named by their host.
+    if (session.kind !== 'native' || session.archivedAt || session.origin?.kind === 'council' || session.origin?.kind === 'room') return;
     if (session.titleSource === TITLE_FROM_USER) return;
     const firstPrompt = store.firstUserMessage(session) ?? (!session.resumePicker ? store.firstRunPrompt(session.id) : undefined);
     if (typeof firstPrompt !== 'string' || !firstPrompt.trim() || !replaceable(session, firstPrompt) || this.options.replacedByRule?.(session)) return;

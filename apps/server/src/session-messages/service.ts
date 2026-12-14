@@ -42,7 +42,7 @@ export class SessionMessageService {
   /** Only a conversation someone attends messages others (§5): not one a call opened (it answers its caller), a background run of a member, or a council seat. */
   allowed(session: Session): boolean {
     const origin = session.origin?.kind;
-    return origin !== 'call' && origin !== 'assistant' && origin !== 'council';
+    return origin !== 'call' && origin !== 'assistant' && origin !== 'council' && origin !== 'room';
   }
 
   list(caller: Session, args: Record<string, unknown>): Record<string, unknown> {

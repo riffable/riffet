@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { publishBackendLabels } from '@/lib/backends';
-import { inlineMentionRanges, keepWrittenReferences } from './agentMentions';
+import { AGENT_PICKER_SLOT, inlineMentionRanges, keepWrittenReferences, readRememberedAgentMentionModel, rememberAgentMentionModel, stripAgentPickerSlots } from './agentMentions';
 
 describe('agent mentions in a draft', () => {
   it('stay matched to the label they were written with when the served Agent names change', () => {
@@ -13,5 +13,39 @@ describe('agent mentions in a draft', () => {
     publishBackendLabels([{ backendId: 'claude', label: 'Claude Code' }]);
     expect(inlineMentionRanges(text, references)).toEqual([{ index: 0, start: 5, end: 12 }]);
     expect(keepWrittenReferences(text, references)).toEqual(references);
+  });
+
+  it('includes the trailing picker slot inside the atomic range and strips it cleanly on submit', () => {
+    const references = [{ kind: 'agent' as const, backendId: 'claude' as const, label: 'Claude Code' }];
+    const draft = `@Claude Code${AGENT_PICKER_SLOT} hi`;
+    expect(inlineMentionRanges(draft, references)).toEqual([{ index: 0, start: 0, end: 13 }]);
+    expect(stripAgentPickerSlots(draft)).toBe('@Claude Code hi');
+  });
+
+  it('remembers and validates the last picked provider & model per server and backend', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { localStorage: storage },
+    });
+    rememberAgentMentionModel(undefined, 'codex', { backendProfileId: 'work', model: 'gpt-6.2-sol[effort=high,fast=true]' });
+    expect(readRememberedAgentMentionModel(undefined, 'codex')).toEqual({
+      backendProfileId: 'work',
+      model: 'gpt-6.2-sol[effort=high,fast=true]',
+    });
+    // Drops saved selection if the profile was removed from the backend catalog.
+    expect(readRememberedAgentMentionModel(undefined, 'codex', [{
+      backendId: 'codex',
+      label: 'Codex',
+      available: true,
+      models: [],
+      profiles: [{ id: 'default', backendId: 'codex', name: 'Default', isDefault: true }],
+      capabilities: { backendId: 'codex', label: 'Codex', interactionTransport: 'protocol', supportsResume: true, supportsHistory: true, supportsModelSelection: true, supportsModeSelection: false, modes: [], supportsPermissionSelection: true, permissions: [], supportsInterrupt: true },
+    }])).toBeUndefined();
   });
 });

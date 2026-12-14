@@ -142,7 +142,7 @@ export function createAssistantWorkbenchQueries(sources: WorkbenchSources) {
           const session = sources.store.getSession(blocker.sessionId);
           const project = sources.store.getProject(session.projectId);
           return !session.archivedAt && session.state !== 'archived' && !project.archivedAt
-            && (session.id === sessionId || (!project.system && session.origin?.kind !== 'council'));
+            && (session.id === sessionId || (!project.system && session.origin?.kind !== 'council' && session.origin?.kind !== 'room'));
         } catch { return false; }
       });
       return {
