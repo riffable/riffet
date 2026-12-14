@@ -44,9 +44,11 @@ if [[ -n "${RIFFET_EXCLUDED_VENDORS:-}" ]]; then
 fi
 xcodegen generate --quiet
 
-settings=(CODE_SIGN_IDENTITY="$IDENTITY")
+# Pass signing through project-scoped RIFFET_* settings so SwiftPM package targets (plugins and
+# resource bundles, which use Automatic signing) do not inherit a manual CODE_SIGN_IDENTITY.
+settings=(RIFFET_CODE_SIGN_IDENTITY="$IDENTITY")
 if [[ "$IDENTITY" != "-" ]]; then
-  settings+=(DEVELOPMENT_TEAM="${RIFFET_TEAM_ID:?set RIFFET_TEAM_ID}" OTHER_CODE_SIGN_FLAGS="--timestamp" ENABLE_HARDENED_RUNTIME=YES)
+  settings+=(RIFFET_TEAM_ID="${RIFFET_TEAM_ID:?set RIFFET_TEAM_ID}" RIFFET_CODE_SIGN_FLAGS="--timestamp" RIFFET_HARDENED_RUNTIME=YES)
 fi
 if [[ -n "${RIFFET_SPARKLE_PUBLIC_KEY:-}" ]]; then settings+=(RIFFET_SPARKLE_PUBLIC_KEY="$RIFFET_SPARKLE_PUBLIC_KEY"); fi
 if [[ -n "${RIFFET_APPCAST_URL:-}" ]]; then settings+=(RIFFET_APPCAST_URL="$RIFFET_APPCAST_URL"); fi

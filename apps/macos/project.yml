@@ -18,11 +18,16 @@ settings:
     # Hardened runtime is what notarization requires, and notarization needs a Developer ID;
     # release.sh turns it on with one. Under hardened runtime an ad-hoc app cannot load any
     # library (Sparkle) at all: library validation wants a Team ID, which ad-hoc signing lacks.
-    ENABLE_HARDENED_RUNTIME: NO
+    ENABLE_HARDENED_RUNTIME: $(RIFFET_HARDENED_RUNTIME)
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     CODE_SIGN_STYLE: Manual
-    CODE_SIGN_IDENTITY: "-"
-    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_IDENTITY: $(RIFFET_CODE_SIGN_IDENTITY)
+    DEVELOPMENT_TEAM: $(RIFFET_TEAM_ID)
+    OTHER_CODE_SIGN_FLAGS: $(RIFFET_CODE_SIGN_FLAGS)
+    RIFFET_CODE_SIGN_IDENTITY: "-"
+    RIFFET_TEAM_ID: ""
+    RIFFET_HARDENED_RUNTIME: NO
+    RIFFET_CODE_SIGN_FLAGS: ""
     DEAD_CODE_STRIPPING: YES
     # Interface language (docs/MACOS.md, 界面语言): the compiler records every string passed to a
     # localizing API (.stringsdata), and each target's String Catalogs compile into its lproj folders.
