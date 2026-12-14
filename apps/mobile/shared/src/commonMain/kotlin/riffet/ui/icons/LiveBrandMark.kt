@@ -106,7 +106,7 @@ fun LiveBrandMark(
         val stepMillis = ANDROID_INDICATOR_STEP_MS.toLong()
         var origin = -1L
         while (true) {
-            val frameMillis = withFrameNanos { now ->
+            val frameMillis = withFrameNanos { now -> // compose-pitfalls: allow stepped brand clock throttled by ANDROID_INDICATOR_STEP_MS and settled to 0 Hz when ambient
                 if (origin < 0L) origin = now - clock.longValue
                 val elapsed = now - origin
                 clock.longValue = if (continuous) elapsed else minOf(elapsed, limitNanos)

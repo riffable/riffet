@@ -191,7 +191,7 @@ internal fun SessionDetailsPane(
     val modelName = detailModelLabel(detail, intended).takeIf { it.isNotBlank() }
     val approvalName = if (quickChat) null else detailApprovalLabel(detail, intended, stringResource(Res.string.pickers_approval_title))?.takeIf { it.isNotBlank() }
     val backendWire = current.agent ?: "cursor"
-    val agentServer = store.list.collectAsState().value.objectServers[current.id].orEmpty()
+    val agentServer = store.list.collectAsState().value.objectServers[current.id].orEmpty() // compose-pitfalls: allow mounted only while details pane is open
     val agentLabel = riffet.ui.agents.agentName(current.agent, agentServer)
     val running = current.state == SessionState.RUNNING || current.state == SessionState.STARTING || current.state == SessionState.CANCELLING
 

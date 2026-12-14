@@ -75,7 +75,7 @@ internal fun SettledPreview(placeholder: Modifier, unavailable: @Composable () -
     val app = LocalContext.current.applicationContext
     LaunchedEffect(ready, initialized) {
         if (!ready) return@LaunchedEffect
-        withFrameNanos { }
+        withFrameNanos { } // compose-pitfalls: allow one-frame yield before WebView warmup
         if (!settled.value || !visibility.visible) return@LaunchedEffect
         if (initialized == true) {
             mounted = true

@@ -66,8 +66,8 @@ internal fun HomeStageScene(
         val dockGap = if (dock != null && dock.height > 0) metrics.sectionGap.roundToPx() else 0
         layout(width, height) {
             val folded = fold.value()
-            val top = insets.calculateTopPadding().roundToPx()
-            val bottom = if (dock != null) insets.calculateBottomPadding().roundToPx() else 0
+            val top = insets.calculateTopPadding().roundToPx() // compose-pitfalls: allow layout-phase placement
+            val bottom = if (dock != null) insets.calculateBottomPadding().roundToPx() else 0 // compose-pitfalls: allow layout-phase placement
             val room = (height - top - bottom).coerceAtLeast(0)
             // At rest the mark and the caption are one group centred in the room; folded, the mark alone is.
             val group = markSize + NewSessionMarkGap.roundToPx() + captionPlaceable.height + dockGap + (dock?.height ?: 0)

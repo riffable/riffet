@@ -239,7 +239,7 @@ internal fun StatsScreen(
                             PullToRefreshDefaults.Indicator(
                                 state = pull,
                                 isRefreshing = state.refreshing,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = chromeInsets.calculateTopPadding()),
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = chromeInsets.calculateTopPadding()), // compose-pitfalls: allow pull-to-refresh indicator offset
                             )
                         },
                     ) { RiffetTabPager(

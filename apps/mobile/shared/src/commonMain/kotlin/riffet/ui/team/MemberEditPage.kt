@@ -93,7 +93,7 @@ internal fun MemberEditPage(
     onBack: () -> Unit,
     onCreated: (AgentMember) -> Unit,
 ) {
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow pushed modal edit page
     val scope = rememberCoroutineScope()
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics

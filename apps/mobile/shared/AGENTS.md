@@ -3,6 +3,7 @@ module: mobile.shared
 verify:
   - apps/mobile/gradlew -p apps/mobile :shared:jvmTest
   - pnpm check:compose
+  - pnpm check:android-profiles
   - pnpm check:mobile-strings
   - pnpm check:perf
   - pnpm gen:theme:check
@@ -26,6 +27,8 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 - 设计组件和主题只接收状态、值和回调。设备外观绑定、配对身份、资源请求与跨端加载在 `ui/app`，`ui/theme` 负责解析、选择和显示。
 - 界面是 `:client` 状态的只读投影；排序、重试、命令 ID 与时间线投影不在这里重算。
 - 页面结构、重组与帧预算受 `pnpm check:compose` 与 `pnpm check:perf` 约束；新页面按页面类型组织，复用 `src/commonMain/kotlin/riffet/ui/design` 的控件，不写一次性控件。
+- 底栏 4 Tab 走 `RiffetRetainedTabPager` 非对称常驻与 `tabPager.mountNextNearest()` 逐个预热；`LocalPageVisibility`（包装 `State<Boolean>`）与 `collectAsStateWhileShown()` 隔离切 Tab 重组。
+- `LiveBrandMark` 环境态单周期归零 0Hz，仅显式 `LiveBrandStyle.Run` 循环；静置页面不得持续 120Hz 绘制或 `Buffer Stuffing`。
 - 用户可见文字走 `composeResources` 与各源集的 `res`，中英文同步，`pnpm check:mobile-strings` 校验。
 - 图标与主题表是生成物，不手改。
 
@@ -56,7 +59,7 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 - Mermaid 静态图走系统图片查看器。只有本地外页能收到一次性图片端口，子框架只使用原有图表结果消息。不要给页面注册应用对象或把返回的 SVG 写入外页 DOM。动态、超高、出错或不兼容时保留已加载的网页预览。
 - 可延后的后台步骤走 [TempoWork](src/commonMain/kotlin/riffet/ui/app/TempoWork.kt)。进入额度前先释放锁，恢复后再次校验目标。界面预热还要考虑惯性滚动与设备压力，已露出的内容直接显示。
 - 工作台入口不取出转录 Presenter。由实际会话页取本次装载的实例。启动等待与执行时长查 [Tempo](../../../docs/guide/android/startup.md) 的 wait 和 run。
-- 首页就绪后如果突然停顿，核对页签预热。按 `ANDROID_TAB_WARM_INTERVAL_MS` 逐步扩大保留范围，被覆盖、失焦、横滑、键盘或侧栏打开时暂停扩大范围。只对从未露出的页签分帧排版，第一帧露出就恢复全量，预热进度和滚动位置一起恢复，防止短列表截断偏移。
+- 首页就绪后停顿、切 Tab 重组或静置 120Hz / `Buffer Stuffing`：核对 `RiffetRetainedTabPager` 按 `ANDROID_TAB_WARM_INTERVAL_MS` 调 `tabPager.mountNextNearest()` 预热（覆盖/失焦/横滑/键盘/侧栏时暂停，未露出页签分帧排版，露出即全量并保留滚动位置），以及 `TempoLoad.tabSwitching`、`LocalPageVisibility` / `collectAsStateWhileShown()` 和 `LiveBrandMark` 归零。
 
 - Codex 的 `sandbox:/…` 文件链接由 `src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt#markdownLinkTarget` 提取绝对路径，再按会话项目打开。`sandbox://主机/…` 不交给系统打开。
 - 子树被意外重建或行高在稳定后变化：按 `apps/mobile/AGENTS.md` 的排查方法打开 `RiffetLifecycle` 日志。

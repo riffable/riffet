@@ -127,8 +127,12 @@ pnpm perf:android frames reset
 # 操作 App
 pnpm perf:android frames report 转录快滑
 pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采样主线程 8 秒，期间操作 App
+pnpm perf:android:gate                                                    # 一键跑冷启、冷启后立即切 4 Tab、稳态连切 12 次与静置 3s 0Hz 硬断言
+pnpm perf:android:profiles                                                # 真机重采 Baseline / Startup Profile
 ```
 
+- `pnpm perf:android:gate` 串联冷启动、冷启后立即切 4 个底栏标签、稳态连续切 12 次标签与静置 3 秒 0Hz 断言，任一项不达标直接非零退出；适合作为改动启动或切页热路径后的真机回归门禁。
+- `pnpm perf:android:profiles` 在真机 benchmark 包上重采 `baseline-prof.txt` 与 `baselineProfiles/startup-prof.txt`，重采后运行 `pnpm check:android-profiles` 核对格式与 R8 配置。
 - `seed` 写的是 Claude Code 的转录文件，服务端以 `CLAUDE_CONFIG_DIR=<目录>/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR` 启动，`--no-auth`，不碰正式服务。不调用任何 Agent。往某个转录文件追加行，服务端会实时读到，可以模拟进行中的会话。
 - 数据用真实规模：会话列表上千条（`--sessions`），至少两个会话在运行。
 - 每个场景量两遍：没有无障碍服务，和开着一个无障碍服务（如系统的「无障碍菜单」，用户手机上常见的是 GKD 这类自动化工具）。开着时 Compose 每次变化都重算语义树，输入时约占主线程四分之一。
@@ -147,7 +151,9 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 | 场景 | 操作 | 通过 |
 |---|---|---|
-| 切页 | 底栏四个标签各切一次；设置里进出子页 3 次 | 单帧 ≤ 32 ms；隐藏的标签不出现在采样里 |
+| 冷启后立即切 4 Tab | 冷启内容就绪后依次切完底栏四个标签 | `--check-tempo` 必测项全通过；`RiffetLifecycle` 零 Tab 销毁 |
+| 稳态连续切 12 次 Tab | 预热完成后连续点击切换底栏标签 12 次；设置里进出子页 3 次 | 迟到率 ≤ 2%、`mainMs` p99 ≤ 8 ms；单帧 ≤ 32 ms；隐藏的标签不出现在采样里 |
+| 静置 0Hz | 无运行中会话时停在 Tab 0（环境品牌标志播完一周期后）静置 3 秒 | 0 帧绘制、0 `Buffer Stuffing` |
 | 隐藏页 | 会话页打开时，每 0.25 秒更新一次列表，持续 8 秒 | 隐藏的列表和新会话页不随每次更新重组 |
 | 运行中静置 | 列表里两个会话在运行，静置 10 秒 | 出帧不超过 `1000 / ANDROID_INDICATOR_STEP_MS` 每秒 |
 | 任务列表 | 慢滑、快滑各 4 次，上下各半；滑动中更新普通会话并将一条可见会话改为等待 | §1 滑动预算；普通更新在停下时出现，等待状态从客户端收到到可见小于 1 秒 |
@@ -165,7 +171,8 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 ## 5. 检查
 
-- `pnpm check:compose`：组合阶段的写法（`apps/mobile/AGENTS.md`）。`ui/timeline/` 下的 `withContext(Dispatchers.…)` 与 `produceState` 会被拦下，确实占住了最终尺寸的，在该行写 `compose-pitfalls: allow <原因>`。
+- `pnpm check:compose`：组合阶段的写法（`apps/mobile/AGENTS.md`）。拦下 `ui/timeline/` 下的 `withContext(Dispatchers.…)` 与 `produceState`（确实占住了最终尺寸的，在该行写 `compose-pitfalls: allow <原因>`），以及未限频帧循环（`while (true) { withFrameNanos / withFrameMillis }` / `rememberInfiniteTransition`）、组合阶段 `calculate*Padding()` 和未门控的 `store.list.collectAsState` 调用。
+- `pnpm check:android-profiles`：校验 `apps/mobile/androidApp/src/main/baseline-prof.txt`、`apps/mobile/androidApp/src/main/baselineProfiles/startup-prof.txt` 的规则格式与 `android.experimental.r8.dex-startup-optimization=true` 配置。
 - `pnpm check:perf`：缓存上限与流队列（[performance.md](performance.md) §3）。
 - 代码审查时按 §2 逐条看：新出现的「随内容增长的工作」在哪个线程上、列表有没有回收、重量级视图何时创建、缓存键是不是对象身份、失败会不会被缓存。
 
@@ -179,7 +186,6 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 - §2.2：斜杠菜单、项目选择面板、助理面板、配置选择器用 `Column + verticalScroll` 一次组合全部条目（`SlashMenu.kt`、`ProjectPickerSheet.kt`、`AssistantSheets.kt`、`ConfigPickers.kt`、`ToolsPicker.kt`）。
 - §2.8：服务端截断 diff 时旧文本先用完 16 KB 预算，新文本被截成空（`apps/server/src/timeline/budget.ts` 的 `clipped`），折叠行上的增删统计在读者打开前是错的；Web 与 iPhone 同样受影响。
 - §2.5：统计页的图表动画每帧在组合里重采样所有曲线（`StatsCharts.kt` 的 `rememberMorphedTracks`）。
-- 冷启动没有应用自己的 Baseline Profile，只有依赖库自带的。
 - §1：键盘起落时会话页每帧随 `WindowInsets.ime` 重新测量整页（`forceMeasure`、输入框的 `notifyFocusedRect`），模拟器上键盘起落 4 次主线程约 420 ms。改成平移而不是改尺寸是结构改动，未做。
 - §2.1：入口与对端的增量合并已迁到后台。`SessionListState.equals` 仍在发布线程上，需单独测量列表变更时的开销。
 - §2.1：打开会话的首帧主要是可见行的首次组合（`TimelineEntryView`、`MarkdownDocument`），模拟器上约 150 ms 主线程，真机上 94–105 ms 一帧。

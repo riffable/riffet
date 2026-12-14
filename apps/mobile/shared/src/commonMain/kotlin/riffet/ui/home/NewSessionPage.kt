@@ -193,7 +193,7 @@ internal fun NewSessionStage(insets: PaddingValues, scene: @Composable (below: (
         val docked = bottomParts.map { it.measure(Constraints(minWidth = inner, maxWidth = inner, maxHeight = maxOf(windowHeight, height))) }
         val dockHeight = docked.maxOfOrNull { it.height } ?: 0
         // Merged with the tab bar (mobile.md §1.1) the dock stands right on it; otherwise a small gap above it.
-        val gap = (insets.calculateBottomPadding() + tabBar + if (merged) 0.dp else metrics.controlInset / 2).roundToPx()
+        val gap = (insets.calculateBottomPadding() + tabBar + if (merged) 0.dp else metrics.controlInset / 2).roundToPx() // compose-pitfalls: allow layout-phase measurement
         val dockTop = (height - gap - dockHeight).coerceAtLeast(0)
         below[0] = height - dockTop
         val scenes = sceneParts.map { it.measure(Constraints.fixed(width, dockTop)) }

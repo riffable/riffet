@@ -21,11 +21,19 @@ Android 和它使用的共享代码按 [Android 架构](../../docs/guide/android
 
 帧预算、主线程上能做什么、怎么测和每次要跑的场景在 [Android 流畅度规范](../../docs/guide/android-performance.md)。量帧和采样只用 benchmark 构建（`./gradlew :androidApp:assembleBenchmark`），debug 构建解释执行，数字不能用。
 
+- **Baseline / Startup Profile**：改完启动或切页热路径后通过 `pnpm check:android-profiles` 校验格式与配置；大改后用 `pnpm perf:android:profiles` 在真机重采 `baseline-prof.txt` 与 `baselineProfiles/startup-prof.txt`，用 `pnpm perf:android:gate` 跑通一键真机回归门禁。
+
 iPhone 的在 [iPhone 流畅度规范](../../docs/guide/ios-performance.md)，用 `pnpm perf:ios` 量。量的时候不挂 XCTest：无障碍自动化会给每帧加约 40 ms。
 
 ## Compose 约定
 
 以下每条都对应过一次真机上的卡顿或闪烁；`pnpm check:compose` 会拦下其中能从文本识别的写法。
+
+- **启动门控（Tempo）**：首帧 `LaunchedEffect` 不得直接发起非首屏必需的网络或磁盘同步（外观、名录、Owner、审批、次级配置等须经 `Tempo.awaitContent()` + `Tempo.work.checkpoint()` 错峰放行）；可延后后台切片跑在 `tempoBackgroundDispatcher`，禁止在共享 `Dispatchers.Default` 或 `Dispatchers.IO` 线程上调 `Process.setThreadPriority`。
+- **底栏切 Tab 零重组与常驻**：4 个底栏标签走 `RiffetRetainedTabPager` 非对称常驻（已访问标签不销毁，不回退到点击期 `HorizontalPager.animateScrollToPage` + 双全屏 `alpha` 离屏层）；`Workbench` 顶层不直接读 `navigation.tab`（用 `Snapshot.withoutReadObservation`、`snapshotFlow` 或单页 `derivedStateOf`）；底栏切页经 `TempoLoad.tabSwitching` 暂停后台任务与非关键 `ScrollSnapshot` 更新；`TabBar` 的 `pill()` 只在布局放置和绘制阶段读取，不放进 Measure 阶段。
+- **页面可见态与高频订阅**：Tab 页与二级页读高频流（`store.listPresentation`、`owner.state`、`controller.state` 等）统一走 `collectAsStateWhileShown()`（基于稳定的 `LocalPageVisibility`，切换标签不触发页根重组）；`pageShowsGlass` 在纯色（`SOLID`）模式下直接短路，不订阅 `LocalPageActive` 或 `LocalPageInView`；组合期不调 `insets.calculate*Padding()`，统一用 `insets.plus(...)`。
+- **静置 0Hz 与限频动画**：严禁新增未限频的 `while (true) { withFrameNanos / withFrameMillis }` 或 `rememberInfiniteTransition`；持续运行指示用 `rememberSteppedTurn`（`ANDROID_INDICATOR_STEP_MS`）+ `.graphicsLayer()` + `visualWorkVisibility`；环境品牌标志播完一周期即归零 0Hz，仅显式 `LiveBrandStyle.Run` 加载态循环。
+- **主线程 O(1) 投影与设置懒加载**：会话列表分组、排序、时间带与团队成员行状态在 `:client` `SessionListPresentation` 的后台流里预计算，组合期只读结果；多分组设置页用 `LazyColumn`（配合 `openChoice` 滚动定位目标分组），不用 `Column + verticalScroll` 一次量完全部行。
 
 - 带返回值的 `@Composable` 函数里，可组合调用和 `.current` 读取不放在 `&&` / `||` 后面：先无条件读进 `val`，再组合判断。
 - 同一个有状态组件（图片、列表、输入框）只保留一个调用点；状态变化时改参数，不在 `when` 的两个分支里各调一次。

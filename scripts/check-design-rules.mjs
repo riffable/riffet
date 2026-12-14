@@ -72,7 +72,12 @@ const problems = [];
 const MARKER = 'motion-loop:';
 const loopSources = [
   { dirs: ['apps/macos/Riffet', 'apps/mobile/iosApp'], extensions: ['.swift'], test: /\brepeatForever\(|repeatCount\s*=\s*\.infinity|TimelineView\(\s*\.animation/ },
-  { dirs: ['apps/mobile/shared/src', 'apps/mobile/client/src', 'apps/mobile/terminal/src'], extensions: ['.kt'], test: /\binfiniteRepeatable\(|\brememberInfiniteTransition\(/ },
+  {
+    dirs: ['apps/mobile/shared/src', 'apps/mobile/client/src', 'apps/mobile/terminal/src'],
+    extensions: ['.kt'],
+    test: /\binfiniteRepeatable\(|\brememberInfiniteTransition\(/,
+    hint: `unmarked Compose loop — prefer rememberSteppedTurn (ANDROID_INDICATOR_STEP_MS) gated by visualWorkVisibility instead of rememberInfiniteTransition/infiniteRepeatable; if an infinite loop is required for an in-progress/loading indicator or the brand mark, mark it with \`${MARKER} <reason>\` and stop it under reduced motion`,
+  },
   { dirs: ['apps/web/src'], extensions: ['.tsx', '.ts'], test: /\banimate-(spin|pulse)|animate-\[[^\]]*infinite|animation[^;'"]*\binfinite\b/ },
   { dirs: ['apps/web/src'], extensions: ['.css'], test: /(?:^|[\s{;])animation(?:-iteration-count)?\s*:[^;}]*\binfinite\b/, css: true },
 ];
@@ -138,7 +143,7 @@ for (const source of loopSources) {
       lines.forEach((line, index) => {
         if (!source.test.test(line) || block.has(index) || allowed(lines, index)) return;
         if (!loopMarked(lines, index, source.css)) {
-          problems.push(`${path}:${index + 1}: unmarked loop — loops are only for in-progress/loading indicators and the brand mark; say which with \`${MARKER} <reason>\` and stop it under reduced motion`);
+          problems.push(`${path}:${index + 1}: ${source.hint ?? `unmarked loop — loops are only for in-progress/loading indicators and the brand mark; say which with \`${MARKER} <reason>\` and stop it under reduced motion`}`);
         }
       });
     }

@@ -150,7 +150,7 @@ internal fun MemberPaneTiles(entries: MemberPaneEntries, modifier: Modifier = Mo
 @Composable
 internal fun MemberPaneSessions(entries: MemberPaneEntries, store: SessionStore) {
     val member = entries.member
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow mounted only inside open member detail pane
     val now = platformNowMillis()
     var allOpen by remember(member.id) { mutableStateOf(false) }
     val sessions = remember(member, list.sessions, list.projects) {
@@ -182,7 +182,7 @@ internal fun MemberPaneSessions(entries: MemberPaneEntries, store: SessionStore)
 internal fun MemberPaneFacts(entries: MemberPaneEntries, store: SessionStore, model: String?, approval: String?) {
     val member = entries.member
     val setup = entries.setup
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow mounted only inside open member detail pane
     val target = member.target
     val agent = target?.backendId?.let { riffet.ui.agents.agentName(it) }
     val active = setup.delegations?.count { it.state == "active" } ?: 0
@@ -242,7 +242,7 @@ private fun sessionRunning(session: Session) =
  */
 @Composable
 private fun PaneSessionRow(store: SessionStore, entries: MemberPaneEntries, session: Session, now: Long, detailed: Boolean, onOpened: () -> Unit = {}) {
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow mounted only inside open member detail pane
     val caller = if (detailed) remember(session, list.sessions, list.projects, list.teamMembers) {
         callerMember(session, list.sessions, list.projects, list.teamMembers.orEmpty())
     } else null
@@ -265,7 +265,7 @@ private fun PaneSessionRow(store: SessionStore, entries: MemberPaneEntries, sess
 /** The footnote under a member's last card: when it was made and when one of its conversations last moved. */
 @Composable
 private fun MemberFootnote(entries: MemberPaneEntries, store: SessionStore) {
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow mounted only inside open member detail pane
     val now = platformNowMillis()
     val member = entries.member
     val latest = remember(member, list.sessions) { memberSessions(member, list.sessions).maxOfOrNull { activityAt(it) } }

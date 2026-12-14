@@ -93,7 +93,7 @@ internal fun rememberTabWarmup(steps: Int, immediate: Boolean): Int {
     LaunchedEffect(steps, allowed) {
         while (ready < steps) {
             if (!allowed()) snapshotFlow(allowed).first { it }
-            withFrameNanos { }
+            withFrameNanos { } // compose-pitfalls: allow finite stepped warmup counter
             if (allowed()) ready++
         }
     }

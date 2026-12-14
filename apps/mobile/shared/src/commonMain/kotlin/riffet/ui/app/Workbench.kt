@@ -246,7 +246,7 @@ internal fun Workbench(
         val visit = navigation.visit
         navigationScope.launch {
             // Let the destination's first frame start before resetting the previous transcript.
-            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame navigation yield
             if (navigation.visit == visit && !store.unauthenticated.value) store.select(target)
         }
     }
@@ -928,7 +928,7 @@ internal fun Workbench(
                                                             assistantStarted = made
                                                             store.refresh()
                                                             navigationScope.launch {
-                                                                androidx.compose.runtime.withFrameNanos { }
+                                                                androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame selection yield
                                                                 if (navigation.session == null) store.select(made)
                                                             }
                                                         },
@@ -1138,7 +1138,7 @@ private fun BindAssistantTab(
     if (main == null) return
     val store = installed.store
     LaunchedEffect(store, main.id) {
-        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame assistant selection yield
         if (navigation.tab != HomeTab.ASSISTANT || navigation.session != null || store.unauthenticated.value) return@LaunchedEffect
         if (store.selected.value?.id != main.id) store.select(main)
     }

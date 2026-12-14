@@ -25,6 +25,7 @@ Android 应用壳：进程与前台服务、通知、系统入口、无障碍与
 - 不依赖 FCM 等公网推送中继，通知来自应用自己观察到的变化。
 - 用户可见文字走 `res`，中英文同步。
 - `RiffetActivity` 只有一个实例（`singleTask`）：导航和返回分发归进程（`RiffetHost`）持有，第二个实例会为同一页再注册一个返回目标，系统返回交给看不见的那个窗口。新的启动入口经 `onNewIntent` 进来。
+- 启动与切页热路径依赖 `src/main/baseline-prof.txt`、`src/main/baselineProfiles/startup-prof.txt` 与 `android.experimental.r8.dex-startup-optimization=true`（`apps/mobile/gradle.properties`），由 `pnpm check:android-profiles` 与 `:androidApp:assembleBenchmark` 校验。
 
 ## 外部行为
 

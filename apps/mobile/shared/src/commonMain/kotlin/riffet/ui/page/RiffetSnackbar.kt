@@ -128,7 +128,7 @@ internal fun StyleSnackbar(data: androidx.compose.material3.SnackbarData) {
         val timing = clock ?: return@LaunchedEffect
         timing.update(feedbackNowMillis(), false)
         if (!active) return@LaunchedEffect
-        withFrameNanos { }
+        withFrameNanos { } // compose-pitfalls: allow one-frame yield before snackbar timer starts
         try {
             timing.update(feedbackNowMillis(), true)
             delay(ceil(timing.remainingMillis).toLong().coerceAtLeast(1L))

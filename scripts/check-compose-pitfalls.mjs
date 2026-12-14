@@ -169,6 +169,29 @@ const rules = [
     },
     hint: 'use compositionLocalOf unless it only changes with the theme, window or host; then add it to the allowlist',
   },
+  {
+    // Unthrottled `withFrameNanos` / `withFrameMillis` loops drive Compose at display refresh rate
+    // (120 Hz on modern Android phones) and burn CPU/battery while the screen looks idle.
+    name: 'raw frame loop in Compose',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\//,
+    test: line => /\bwithFrame(?:Nanos|Millis)\s*[({]/.test(line),
+    hint: 'avoid unthrottled 120 Hz frame loops (use rememberSteppedTurn or settle to 0 Hz); add compose-pitfalls: allow <reason> only for finite transitions',
+  },
+  {
+    // Reading `ChromeInsets` during composition ties the caller to every composer/IME height change.
+    name: 'composition-phase ChromeInsets read',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\/(?!.*\/ui\/page\/RiffetPageScaffold\.kt$)/,
+    test: line => /\b(?:chromeInsets|insets)\.calculate(?:Top|Bottom|Start|End)Padding\s*\(/.test(line),
+    hint: 'use insets.plus(...) so LazyColumn and pages do not recompose when chrome insets change',
+  },
+  {
+    // Feature screens kept alive in hidden tabs must gate collection so background updates do not
+    // recompose off-screen tabs.
+    name: 'ungated store.list collectAsState in feature screen',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/(?!app\/)/,
+    test: line => /\bstore\.(?:list|listPresentation)\.collectAsState\s*\(/.test(line),
+    hint: 'use store.listPresentation.collectAsStateWhileShown() so hidden tabs stop recomposing',
+  },
 ];
 
 function* kotlinFiles(directory) {

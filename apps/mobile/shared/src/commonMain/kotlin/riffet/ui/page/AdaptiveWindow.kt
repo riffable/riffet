@@ -57,7 +57,7 @@ internal fun AdaptiveWorkbench(content: @Composable (AdaptiveWorkbenchLayout) ->
         // The workbench is the scaffold's body. Use the same insets as its parent padding
         // before measuring either screen segment.
         val left = insets.calculateLeftPadding(direction)
-        val top = insets.calculateTopPadding()
+        val top = insets.calculateTopPadding() // compose-pitfalls: allow static LocalWorkbenchInsets, not ChromeInsets
         val origin = with(density) { Offset(left.toPx(), top.toPx()) }
         val width = constraints.maxWidth.toFloat()
         val height = constraints.maxHeight.toFloat()
@@ -65,7 +65,7 @@ internal fun AdaptiveWorkbench(content: @Composable (AdaptiveWorkbenchLayout) ->
         val layout = AdaptiveWorkbenchLayout(
             maxWidth, maxHeight, fold,
             maxWidth + left + insets.calculateRightPadding(direction),
-            maxHeight + top + insets.calculateBottomPadding(),
+            maxHeight + top + insets.calculateBottomPadding(), // compose-pitfalls: allow static LocalWorkbenchInsets, not ChromeInsets
         )
         if (riffet.ui.state.lifecycleTraceEnabled()) LaunchedEffect(layout) {
             riffet.ui.state.lifecycleTrace("workbench ${layout.width} x ${layout.height}; tablet=${layout.tablet}; fold=${layout.fold?.bounds}")

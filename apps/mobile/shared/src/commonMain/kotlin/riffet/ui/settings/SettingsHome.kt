@@ -308,7 +308,7 @@ private fun CoverTopBar(insets: PaddingValues, fold: CoverFold, onBack: () -> Un
     val menu = LocalTabMenu.current
     val dismiss = LocalTabletSettingsDismiss.current
     Row(
-        Modifier.fillMaxWidth().padding(top = insets.calculateTopPadding()).height(style.barHeight).padding(horizontal = BarEdge),
+        Modifier.fillMaxWidth().padding(top = insets.calculateTopPadding()).height(style.barHeight).padding(horizontal = BarEdge), // compose-pitfalls: allow overlay top bar reads status bar inset
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dismiss != null) PageBarAction(RiffetIcons.Close, stringResource(Res.string.details_dismiss), dismiss, tint = colors.fg)
@@ -358,7 +358,7 @@ private fun CoverAvatar(
             val avatar = measurable.measure(Constraints.fixed(size, size))
             layout(constraints.maxWidth, constraints.maxHeight) {
                 val t = fold.value(density)
-                val top = insets.calculateTopPadding().toPx()
+                val top = insets.calculateTopPadding().toPx() // compose-pitfalls: allow layout-phase placement
                 val bar = barHeight.toPx()
                 val width = constraints.maxWidth.toFloat()
                 val fromX = width / 2f
@@ -436,7 +436,7 @@ private fun Modifier.coverBackdrop(paper: Color, page: Color, insets: PaddingVal
     drawWithCache {
         val d = density
         val width = size.width
-        val barBottom = insets.calculateTopPadding().toPx() + barHeight.toPx()
+        val barBottom = insets.calculateTopPadding().toPx() + barHeight.toPx() // compose-pitfalls: allow draw-phase cache
         val coverBottom = barBottom + SettingsCoverHeight * scale * d
         val fill = Brush.verticalGradient(
             *paperStops(paper, page),
@@ -480,7 +480,7 @@ private const val PaperSteps = 8
  */
 @Composable
 private fun CoverBar(page: Color, insets: PaddingValues, barHeight: Dp, fold: CoverFold) {
-    Spacer(Modifier.fillMaxWidth().height(insets.calculateTopPadding() + barHeight)
+    Spacer(Modifier.fillMaxWidth().height(insets.calculateTopPadding() + barHeight) // compose-pitfalls: allow overlay bar height
         .graphicsLayer { alpha = ease(SettingsCoverBarIn, 1f, fold.value(density)) }
         .riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, page))
 }

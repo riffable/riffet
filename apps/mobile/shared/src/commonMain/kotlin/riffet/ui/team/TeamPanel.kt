@@ -224,7 +224,7 @@ private fun PanelBody(
     actions: TeamPanelActions,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow mounted only while team panel is open
     val now = rememberTickingNow(active = true, intervalMillis = 60_000L)
     val dayStart = localDayStart(now)
     // Conversations of the team that wait on the reader, a member's own or an Agent one of them called.

@@ -157,7 +157,7 @@ fun DownloadsScreen(
                     }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + 24.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + 24.dp), // compose-pitfalls: allow pushed page with static scaffold insets
                     ) {
                         groups.forEach { (label, rows) ->
                             item(key = "group:$label", contentType = "group") {

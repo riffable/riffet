@@ -280,7 +280,7 @@ fun Composer(
     val working by store.working.collectAsState()
     val status by store.status.collectAsState()
     val control by store.control.collectAsState()
-    val sessionList by store.list.collectAsState()
+    val sessionList by store.list.collectAsState() // compose-pitfalls: allow active session composer
     val queued by store.queued.collectAsState()
     val uncertain by store.uncertain.collectAsState()
     val sendState by store.sendState.collectAsState()
@@ -325,7 +325,7 @@ fun Composer(
     LaunchedEffect(focusAsked) {
         if (!focusAsked) return@LaunchedEffect
         focusRequest?.pending = false
-        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame focus yield
         inputFocus.requestFocus()
     }
 
@@ -618,7 +618,7 @@ internal fun rememberComposerDictation(store: SessionStore): DictationController
     DisposableEffect(dictation) { onDispose { dictation?.close() } }
     val idle = remember { MutableStateFlow(DictationState()) }
     val state by (dictation?.state ?: idle).collectAsState()
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow active composer dictation config
     return dictation?.takeIf { list.settings?.voiceInput?.recognizer != null || state.active }
 }
 
@@ -766,7 +766,7 @@ internal fun ComposerCard(
     var wantsIme by remember { mutableStateOf(false) }
     LaunchedEffect(smallTyping) {
         if (smallTyping) {
-            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame IME focus yield
             focusRequester.requestFocus()
             keyboard?.show()
         }
@@ -785,7 +785,7 @@ internal fun ComposerCard(
             if ((focused || wantsIme || restoringIme) && !voice && !dictating) {
                 restoringIme = wantsIme || restoringIme || ime.getBottom(imeDensity) > 0
                 if (smallWindow) smallTyping = true
-                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame display-switch focus yield
                 focusRequester.requestFocus()
                 if (restoringIme) {
                     // On an inner/outer display switch Android can finish hiding the old IME
@@ -796,7 +796,7 @@ internal fun ComposerCard(
                     withTimeoutOrNull(riffet.ui.focus.KEYBOARD_HANDOFF_MS) {
                         snapshotFlow { windowInfo.isWindowFocused }.first { it }
                     }
-                    androidx.compose.runtime.withFrameNanos { }
+                    androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame IME handoff yield
                     focusRequester.requestFocus()
                     keyboard?.show()
                     withTimeoutOrNull(riffet.ui.focus.KEYBOARD_HANDOFF_MS) {
@@ -849,7 +849,7 @@ internal fun ComposerCard(
             HoldEnd.Finish -> { hold = hold?.copy(cancelling = false, released = true); dictation?.finish() }
             HoldEnd.Interrupted -> holdScope.launch {
                 val interrupted = hold
-                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame hold-cancel settle yield
                 if (hold !== interrupted) return@launch
                 when {
                     holdWindow[0] != latestWindow || holdSize[0] != windowInfo.containerSize -> hold = null
@@ -955,7 +955,7 @@ internal fun ComposerCard(
                     // A display switch can clear editor focus before its new viewport is laid out.
                     // Ordinary keyboard dismissals settle without changing the window.
                     val beforeHide = previousWindow[0]
-                    androidx.compose.runtime.withFrameNanos { }
+                    androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame IME dismissal yield
                     if (!restoringIme && previousWindow[0] == beforeHide) {
                         wantsIme = false
                         if (hasFocus && !smallWindow) {

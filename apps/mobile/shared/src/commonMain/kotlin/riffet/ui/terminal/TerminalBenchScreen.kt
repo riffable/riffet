@@ -136,7 +136,7 @@ internal fun TerminalBenchScreen(onBack: () -> Unit) {
                 var lastBurst = 0L
                 while (true) {
                     var reportDue = false
-                    withFrameNanos { now ->
+                    withFrameNanos { now -> // compose-pitfalls: allow terminal frame benchmark harness
                         if (lastFrame != 0L) stats.interval(now - lastFrame)
                         lastFrame = now
                         val emulator = state.emulator

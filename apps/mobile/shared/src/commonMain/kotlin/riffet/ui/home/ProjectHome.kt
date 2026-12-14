@@ -352,7 +352,7 @@ fun ProjectHome(
     LaunchedEffect(pageActive, configs, activeProject?.id, list.settings, list.backendRevision, activeServerId, projectless) {
         if (!pageActive) return@LaunchedEffect
         if (projectless || activeProject != null || activeServerId.isNotEmpty()) {
-            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame yield before task config sync
             configs.task.sync(if (projectless) null else activeProject?.id, list.settings, list.backendRevision, activeServerId)
         }
     }
@@ -662,7 +662,7 @@ private fun HomeContent(
     LaunchedEffect(focusAsked) {
         if (!focusAsked) return@LaunchedEffect
         focusRequest?.pending = false
-        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame focus yield
         composerFocus.requestFocus()
     }
     var thumbnails by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
@@ -1194,7 +1194,7 @@ internal fun AssistantHome(
     val pageActive = LocalPageActive.current
     LaunchedEffect(pageActive, configs, project.id, settings, list.backendRevision) {
         if (!pageActive) return@LaunchedEffect
-        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame yield before assistant config sync
         config.sync(project.id, settings, list.backendRevision)
     }
     Box(Modifier.fillMaxSize().appearancePageBackground(LocalRiffetSurfaces.current.page).blurOnTap()) {

@@ -282,7 +282,7 @@ internal fun <T> PageHost(
         delay(motion.SHORT * 2L)
         // One page a frame, nearest the top first: it is the one a back gesture reveals.
         while (unbuilt.isNotEmpty()) {
-            withFrameNanos { }
+            withFrameNanos { } // compose-pitfalls: allow bounded one-page-per-frame back-stack warmup
             unbuilt.removeAt(unbuilt.lastIndex)
         }
     }

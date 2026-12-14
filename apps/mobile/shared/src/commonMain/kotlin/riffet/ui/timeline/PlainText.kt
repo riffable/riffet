@@ -442,7 +442,7 @@ private fun ArrivingText(text: String, style: TextStyle, color: Color) {
             return@LaunchedEffect
         }
         while (arrivals.isNotEmpty()) {
-            withFrameMillis { frame ->
+            withFrameMillis { frame -> // compose-pitfalls: allow finite streaming chunk fade transition
                 now = frame
                 for (index in arrivals.indices) if (arrivals[index].second == null) arrivals[index] = arrivals[index].first to frame
                 arrivals.removeAll { (_, at) -> at != null && frame - at >= fadeMillis }

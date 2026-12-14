@@ -64,7 +64,7 @@ private fun mentionedIn(text: String, name: String): Boolean =
 /** The targets for [session]; null where `@` does not call anyone (a quick chat or no available agents/members). */
 @Composable
 internal fun rememberMentionTargets(api: RiffetApi?, store: SessionStore, session: Session): MentionTargets? {
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow active composer mention lookup
     if (session.agent == null || session.agent == "chat") return null
     val members = list.teamMembers.orEmpty()
     val backends: State<List<riffet.contracts.NativeBackendCatalogEntry>> = produceState(emptyList(), api, list.backendRevision) {

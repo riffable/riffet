@@ -133,7 +133,8 @@ pnpm trace:android --replay /path/to/trace.pftrace
 - 内存按系统低内存设备标志或总内存不超过 4 GiB 判定。普通设备允许两个可选步骤并发，低内存设备或中度热压力收紧到一个。系统报告严重或更高热压力时停止放行。中度及以上暂停隐藏页和屏外 Markdown 预热。温度取自 Android 10 及以上 [PowerManager](https://developer.android.com/reference/android/os/PowerManager)，不自行推算摄氏度。缺失信号时继续依靠帧和交互。
 - [FrameMetrics](https://developer.android.com/reference/android/view/FrameMetrics) 使用 TOTAL_DURATION 与 DEADLINE。Android 12 以前或缺少截止时间时用当前刷新周期。忽略首次布局帧和无效读数。连续两帧超时或一帧达到两倍预算后暂停 250 ms，资源受限时暂停 500 ms。
 - 根布局观察嵌套滚动，不消费手势。最后一次非零滚动增量后保留 120 ms，覆盖松手后的惯性滚动。触摸继续由 Activity 观察。各信号延长同一个恢复截止时间，较短的暂停不能提前释放较长的暂停。空闲时没有帧轮询。
-- 并行上限针对后台步骤。它不改变系统线程优先级，也不限制网络连接数或模型生成。持续压力会持续推迟低优先级任务。
+- 底栏切页通过 `TempoLoad.tabSwitching` 开启 600 ms 静默窗口（异步切片 `riffet.tempo.tabSwitching`），暂停排队中的启动任务、后台切片与非关键 `ScrollSnapshot` 刷新；连续切页时自动顺延截止时间，不额外堆叠定时器。
+- 可延后的 `TempoWork` 后台切片经 [tempoBackgroundDispatcher](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/BackgroundDispatcher.kt) 派发。Android 实现（[BackgroundDispatcher.android.kt](../../../apps/mobile/client/src/androidMain/kotlin/riffet/ui/state/BackgroundDispatcher.android.kt)）使用独立的双线程 `THREAD_PRIORITY_BACKGROUND` 线程池，避免预取、索引与快捷方式抢占 Main 与 RenderThread，同时不改共享 `Dispatchers.Default` / `Dispatchers.IO` 线程优先级。并行上限仅约束这些后台步骤，不限制网络连接数或模型生成；持续压力会继续推迟低优先级任务。
 
 ## 预算与回归
 
@@ -233,6 +234,7 @@ SM-A215U1、Android 12、60 Hz、ART speed，1,505 个合成会话。三组各�
 - 只有窗口首次恢复可以预读列表。主线程先记录入口和上一个装载的写入任务。IO 在可信配对记录中找到当前服务后，按它的地址派发[列表预读](../../../apps/mobile/client/src/commonMain/kotlin/riffet/cache/ListCache.kt)，不在配对锁内等结果。读取仍要等旧写入完成。主线程复核前台状态、连接实例、服务地址、当前仓库和写入任务后，把同一份缓存交给 SessionStore。首次读取消费结果，读取异常回到常规路径。切服、未交接、写入、清除或消费方取消时释放预读。
 - Activity 使用 ComponentActivity。Android 13 起由 LocaleManager 负责系统应用语言，旧版沿用本机偏好。Compose 和原生提示共享实际显示语言。语言变化会让直接读取 L10n 的组件也重组，页面和草稿仍由原实例持有。
 - 配对恢复仍归进程，网络和设备权限也随进程观察。通知渠道刷新与权限观察器注册排到主线程队列，先来的权限请求会在读取前完成注册。首个 SessionStore 或已成功提升的前台服务开始观察保活条件。后台唤醒没有窗口时也保留自动停服逻辑。热压力和帧指标从工作台即将挂载时开始观察，窗口停止时解除。
+- 启动与切页热路径打包 [baseline-prof.txt](../../../apps/mobile/androidApp/src/main/baseline-prof.txt) 与 [startup-prof.txt](../../../apps/mobile/androidApp/src/main/baselineProfiles/startup-prof.txt)，并在 [gradle.properties](../../../apps/mobile/gradle.properties) 启用 `android.experimental.r8.dex-startup-optimization=true` 做 R8 DEX 启动布局与 ART AOT 编译。由 `pnpm check:android-profiles` 校验格式，改动热路径后经 `pnpm perf:android:profiles` 在真机重采。
 
 ### 提前初始化的边界
 

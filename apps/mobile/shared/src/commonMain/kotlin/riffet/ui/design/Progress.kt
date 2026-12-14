@@ -148,7 +148,7 @@ internal fun rememberSteppedTurn(
     LaunchedEffect(animated, periodMillis, step) {
         if (!animated || periodMillis <= 0L) return@LaunchedEffect
         while (true) {
-            val now = withFrameMillis { it }
+            val now = withFrameMillis { it } // compose-pitfalls: allow stepped turn clock throttled by ANDROID_INDICATOR_STEP_MS
             turn.floatValue = (now / step * step % periodMillis).toFloat() / periodMillis
             delay(step - now % step)
         }

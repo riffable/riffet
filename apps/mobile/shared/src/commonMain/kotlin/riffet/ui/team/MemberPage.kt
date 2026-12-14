@@ -59,7 +59,7 @@ internal fun MemberPage(
     onStarted: (String, String?, String) -> Unit,
     head: (@Composable () -> Unit)? = null,
 ) {
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsState() // compose-pitfalls: allow pushed member page
     val colors = LocalRiffetColors.current
     val config = rememberMemberConfig(api, member.id)
     val defaultMember = list.teamMembers?.firstOrNull { it.isDefault }

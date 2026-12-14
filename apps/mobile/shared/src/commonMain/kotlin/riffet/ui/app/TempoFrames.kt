@@ -59,7 +59,7 @@ fun Modifier.tempoFrames(
         fun quiet() = !navigation.drawerOpen && !navigation.detailsOpen && ime.getBottom(density) == 0
         while (true) {
             snapshotFlow { tempo.pending && available() && tempo.next(quiet()) != null }.first { it }
-            withFrameNanos { }
+            withFrameNanos { } // compose-pitfalls: allow gated by snapshotFlow; sleeps at 0 Hz when idle
             if (available()) tempo.onFrame(quiet())
         }
     }

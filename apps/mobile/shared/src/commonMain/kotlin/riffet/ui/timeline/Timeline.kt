@@ -206,8 +206,8 @@ internal fun Timeline(
                 // The rows leaving must already carry their exit when the toggle removes them, so
                 // the flag is composed into them first.
                 folding = true
-                withFrameNanos { }
-                withFrameNanos { }
+                withFrameNanos { } // compose-pitfalls: allow two-frame fold exit composition yield
+                withFrameNanos { } // compose-pitfalls: allow two-frame fold exit composition yield
                 toggleProcess(row)
                 foldReset[0]?.cancel()
                 foldReset[0] = scope.launch {
@@ -365,7 +365,7 @@ internal fun Timeline(
     LaunchedEffect(state, follow, layout.entries) {
         val delta = anchorTracker.pendingDelta
         if (delta == 0f) return@LaunchedEffect
-        withFrameNanos { }
+        withFrameNanos { } // compose-pitfalls: allow one-frame scroll anchor restore yield
         anchorTracker.pendingDelta = 0f
         if (!follow.following && !readerDragging) state.dispatchRawDelta(delta)
     }
@@ -424,7 +424,7 @@ internal fun Timeline(
     }
     LaunchedEffect(Unit) {
         snapshotFlow { entries.isNotEmpty() }.first { it }
-        withFrameNanos { }
+        withFrameNanos { } // compose-pitfalls: allow one-frame yield before OpenTrace.end
         OpenTrace.end()
     }
     // A selection holds the list still: following the tail would scroll the selected row away, and a

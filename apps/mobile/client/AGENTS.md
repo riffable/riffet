@@ -26,6 +26,8 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 - 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。
 - 缓存按服务器、项目与会话隔离，每份缓存有容量上限与释放时机，上限来自 `:contracts` 的预算常量。
 - 本模块不依赖任何 UI 框架；Compose 与 SwiftUI 只消费这里的状态。
+- `SessionListPresentation` 在后台流预计算默认会话列表分组、时间带、摘要与排序后的团队成员行状态，界面组合期只读结果。
+- `tempoBackgroundDispatcher` 在 Android 上以独立 `THREAD_PRIORITY_BACKGROUND` 线程池隔离 `TempoWork` 后台切片；从 `TempoWork` 调用的读取须走线程安全快照（如 `SessionLists.peerSnapshot`），不在共享调度器线程上修改优先级。
 - 新增数据结构放 `:contracts`，不在这里重复定义线上格式。
 
 ## 外部行为

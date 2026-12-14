@@ -203,7 +203,7 @@ internal fun Modifier.settingsSearchAnchor(title: String, anchor: SettingsSearch
     val groupContext = with(LocalDensity.current) { if (anchor == SettingsSearchAnchor.GROUP) (metrics.rowHeight * 2).toPx() else 0f }
     LaunchedEffect(target.id, size, pageActive) {
         if (size != IntSize.Zero && pageActive && !located) {
-            withFrameNanos { }
+            withFrameNanos { } // compose-pitfalls: allow one-frame yield before bringIntoView
             requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), size.height + groupContext))
             located = true
             highlighted = true
