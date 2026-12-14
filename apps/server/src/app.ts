@@ -340,9 +340,12 @@ export async function createApp(options: AppOptions = {}) {
   let linksRef:LinkService|undefined;
   const pendingLinkChangeListeners=new Set<{listener:()=>void;unsubscribe?:()=>void;cancelled:boolean}>();
   const requireLinks=():LinkService=>{if(!linksRef)throw new AppError('SERVICE_STARTING','Server links are starting',503);return linksRef;};
-  const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,remoteDelivery});
+  const riffetMcp=new RiffetMcpService({terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
-  const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()}});
+  const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,
+    behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()},
+    onTerminalNotice:({terminalId,projectId,title,body})=>{notices.add({sessionId:'',terminalId,projectId,title,body,source:'terminal'});},
+  });
   // Warm CLIs a previous process reserved have no page left to renew them.
   void terminal.endPreviousWarmupsOnce().catch(error=>console.warn('[riffet] warm terminals of an earlier process were not ended',error));
   const git=new GitService({stateDir,...(workspace.hasNativeWatch()?{subscribeWorkspaceChanges:(root,listener)=>workspace.subscribeChanges(root,()=>listener()),isWorkspaceWatchActive:()=>workspace.hasNativeWatch()}:{})});
@@ -893,7 +896,7 @@ export async function createApp(options: AppOptions = {}) {
   // What an agent tells the owner with notify_user, or a wake-up's notice, reaches their phone too; a background run
   // pushes its own, and records whether it went out (docs/ASSISTANT.md §7.1).
   const stopNoticePush=notices.subscribe(notice=>{
-    if(addingForRun||notice.kind==='waiting')return;
+    if(addingForRun||notice.kind==='waiting'||!notice.sessionId)return;
     void push.notice(notice.sessionId,[notice.title,notice.body].filter(Boolean).join(' · '),`notice-${notice.id}`).catch(()=>undefined);
   });
   assistantRuns=runs;

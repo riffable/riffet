@@ -7,7 +7,7 @@ export interface ShellLaunchSpec {
   env?: Record<string, string>;
 }
 
-const SKIP_INTEGRATION_ARGS = new Set(['-c', '--norc', '--noprofile', '--rcfile', '-f', '--no-rcs', '--no-config']);
+const SKIP_INTEGRATION_ARGS = new Set(['-c', '--norc', '--noprofile', '--rcfile', '--init-file', '-f', '--no-rcs', '--no-config']);
 
 /**
  * Lightweight, non-invasive OSC 133 (prompt/command boundaries + exit status) and OSC 7 (CWD)
@@ -42,15 +42,18 @@ export function prepareShellLaunch(stateDir: string, spec: ShellLaunchSpec, enab
     };
   }
   if (kind === 'bash') {
-    // Bash ignores --rcfile when invoked as a login shell (-l / --login); leave login shells untouched.
-    if (spec.args.includes('-l') || spec.args.includes('--login')) return spec;
+    // Leave script operands, option arguments, and explicit startup bypasses to Bash.
+    if (spec.args.some(arg => !/^--?[\w-]+$/.test(arg) || arg === '--' ||
+      /^-[^-]*[cfnoOrs]|^--(?:help|posix|version)$/.test(arg))) return spec;
+    const login = spec.args.some(arg => arg === '--login' || /^-[^-]*l/.test(arg));
     const bashDir = join(root, 'bash');
-    const rcPath = join(bashDir, 'bashrc.sh');
-    ensureFiles(bashDir, { 'bashrc.sh': BASH_RC_SCRIPT });
-    const filteredArgs = spec.args.filter(arg => arg !== '-i');
+    const rcName = login ? 'login-bashrc.sh' : 'bashrc.sh';
+    ensureFiles(bashDir, { [rcName]: (login ? BASH_LOGIN_PROFILE : BASH_RC_PROFILE) + BASH_HOOKS });
+    const longArgs = spec.args.filter(arg => arg.startsWith('--') && arg !== '--login');
+    const shortArgs = spec.args.filter(arg => !arg.startsWith('--')).map(arg => arg.replace(/[il]/g, '')).filter(arg => arg !== '-');
     return {
       command: spec.command,
-      args: ['--rcfile', rcPath, '-i', ...filteredArgs],
+      args: ['--rcfile', join(bashDir, rcName), ...longArgs, '-i', ...shortArgs],
       env: {
         ...spec.env,
         RIFFET_SHELL_INTEGRATION: '1',
@@ -191,7 +194,7 @@ if [[ -z "\${__RIFFET_SI_LOADED:-}" && -o interactive ]]; then
 fi
 `;
 
-const BASH_RC_SCRIPT = `# Riffet shell integration v1 (non-invasive bash --rcfile wrapper)
+const BASH_RC_PROFILE = `# Riffet shell integration v1 (non-invasive bash --rcfile wrapper)
 if [ -f /etc/bashrc ]; then
   . /etc/bashrc
 elif [ -f /etc/bash.bashrc ]; then
@@ -200,7 +203,22 @@ fi
 if [ -f "\$HOME/.bashrc" ]; then
   . "\$HOME/.bashrc"
 fi
+`;
 
+const BASH_LOGIN_PROFILE = `# Riffet shell integration v1 (login profile wrapper)
+if [ -r /etc/profile ]; then
+  . /etc/profile
+fi
+if [ -f "\$HOME/.bash_profile" ] && [ -r "\$HOME/.bash_profile" ]; then
+  . "\$HOME/.bash_profile"
+elif [ -f "\$HOME/.bash_login" ] && [ -r "\$HOME/.bash_login" ]; then
+  . "\$HOME/.bash_login"
+elif [ -f "\$HOME/.profile" ] && [ -r "\$HOME/.profile" ]; then
+  . "\$HOME/.profile"
+fi
+`;
+
+const BASH_HOOKS = `
 if [ -z "\${__RIFFET_SI_LOADED:-}" ] && [[ \$- == *i* ]]; then
   __RIFFET_SI_LOADED=1
   __riffet_in_cmd=0

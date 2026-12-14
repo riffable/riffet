@@ -1869,6 +1869,7 @@ msgid "停靠阈值"
 msgstr "停靠阈值"
 
 #: src/app/design/overview/Opening.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "允许"
 msgstr "允许"
 
@@ -5431,6 +5432,7 @@ msgstr "抽屉"
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "拒绝"
 msgstr "拒绝"
 
@@ -8945,6 +8947,10 @@ msgstr "组合示例"
 msgid "终端"
 msgstr "终端"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "终端写入剪贴板"
+msgstr "终端写入剪贴板"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "终端只接受 #rrggbb，透明度会被忽略。"
 msgstr "终端只接受 #rrggbb，透明度会被忽略。"
@@ -9701,6 +9707,10 @@ msgstr "译文"
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "试用"
 msgstr "试用"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "询问"
+msgstr "询问"
 
 #: src/app/settings/DefaultApprovalSetting.tsx
 msgid "该 Agent 尚未配置提供商"

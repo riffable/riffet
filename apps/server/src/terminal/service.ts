@@ -4,8 +4,10 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type {
   NativeBackendId, Project, TerminalAppearance, TerminalCommandBlock, TerminalGridDiagnostics,
-  TerminalInfo, TerminalProfile, TerminalServerMessage,
+  TerminalInfo, TerminalPatchInput, TerminalProcessSummary, TerminalProfile, TerminalRecordingStatus,
+  TerminalServerMessage, TerminalSignalName, TerminalSignalTarget, TerminalSnapshotInfo,
 } from '../../../../packages/contracts/src/index.js';
+import { TERMINAL_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { AppError, requireString } from '../errors.js';
 import { snapshot, type ProcessRow } from '../process/index.js';
@@ -22,9 +24,13 @@ import {
   type MuxPasteOptions,
   type MuxSearchResult,
   type MuxSendKeysOptions,
+  type MuxStatus,
   type MuxSurfaceWatchOptions,
 } from './mux-host.js';
 import { PaneInspector } from './pane-inspection.js';
+import { inspectTerminalProcesses, signalTerminalProcesses } from './process-inspector.js';
+import { TerminalRecordings } from './recordings.js';
+import { TerminalSnapshotStore } from './snapshot-store.js';
 import { detectShellKind, prepareShellLaunch } from './shell-integration.js';
 import { TerminalStream } from './stream.js';
 import { SurfaceWatchHub } from './surface-watch.js';
@@ -38,7 +44,7 @@ import {
   overlayRuntimeTerminalState, SCREEN_CACHE_MS, validDimension, warmupOf,
   type InteractionTransaction, type PaneProcess, type ScreenRead, type TerminalBehaviour,
   type TerminalBehaviourSource, type TerminalCreateInput, type TerminalInteractionControl,
-  type TerminalLaunchEnv, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
+  type TerminalEvent, type TerminalLaunchEnv, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
   type TerminalServiceOptions, type TerminalSubscribeOptions, type TerminalSubscription,
   type TerminalSurfaceListener, type TerminalWarmupMetadata, type Viewer, type WarmupTerminalInfo,
 } from './shared.js';
@@ -80,6 +86,8 @@ export class TerminalService {
   private readonly inspector: PaneInspector;
   private readonly streams: TerminalStream;
   private readonly surfaceWatchers: SurfaceWatchHub;
+  private readonly snapshots: TerminalSnapshotStore;
+  private readonly recordings: TerminalRecordings;
 
   constructor(private readonly store: Store, private readonly options: TerminalServiceOptions) {
     const stateDir = resolve(options.stateDir);
@@ -109,6 +117,8 @@ export class TerminalService {
       runtime: this.runtime,
       getTerminalIds: () => new Map(this.store.listTerminals().map(item => [item.id, item])),
     });
+    this.snapshots = new TerminalSnapshotStore(stateDir);
+    this.recordings = new TerminalRecordings(stateDir, this.muxHost, id => this.store.findTerminal(id));
     this.host = new MuxTerminalHost({
       muxHost: this.muxHost,
       processEnv: extra => this.processEnv(extra),
@@ -141,6 +151,7 @@ export class TerminalService {
       resizeWindow: (id, cols, rows) => this.resizeWindow(id, cols, rows),
       behaviourFor: (kind, sessionId, backendId) => this.behaviourFor(kind, sessionId, backendId),
       notifySessionInputAvailable: terminal => this.notifySessionInputAvailable(terminal),
+      onTerminalNotice: options.onTerminalNotice,
       onMuxSurfaceFrame: (id, runtime, payload, reason) => this.surfaceWatchers.handleFrame(id, runtime, payload, reason),
       onMuxAttached: (id, runtime) => this.surfaceWatchers.syncAttached(id, runtime),
       hasSurfaceWatchers: id => this.surfaceWatchers.hasWatchers(id),
@@ -165,6 +176,7 @@ export class TerminalService {
     const currentProject = this.store.getProject(project.id);
     if (currentProject.cwd !== project.cwd) throw new AppError('PROJECT_MISMATCH', 'Project directory changed before terminal creation', 409);
     const kind = input.kind ?? 'shell';
+    if (kind === 'shell' && !input.sessionId && currentProject.archivedAt) throw new AppError('PROJECT_ARCHIVED', 'Project is archived', 409);
     if (this.shuttingDown) throw new AppError('TERMINAL_SERVICE_CLOSED', 'Terminal service is shutting down', 503);
     if (input.sessionId) {
       const session = this.store.getSession(input.sessionId);
@@ -255,6 +267,9 @@ export class TerminalService {
         appearance,
         launchMarker,
       });
+      if (kind === 'shell' && !input.sessionId && this.store.getProject(currentProject.id).archivedAt) {
+        throw new AppError('PROJECT_ARCHIVED', 'Project is archived', 409);
+      }
       this.store.saveTerminal(info);
       if (input.sessionId) {
         const linked = this.store.getSession(input.sessionId);
@@ -305,6 +320,116 @@ export class TerminalService {
     await this.ensureRestored(id);
     const info = this.store.getTerminal(id);
     return overlayRuntimeTerminalState(info, this.runtime.get(info.id));
+  }
+
+  patch(id: string, input: TerminalPatchInput): TerminalInfo {
+    const info = this.shellTerminal(id);
+    if (info.sessionId) throw new AppError('INVALID_TERMINAL_KIND', 'Only standalone shell terminals can be edited', 409);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new AppError('INVALID_TERMINAL_PATCH', 'Expected a terminal patch object', 400);
+    const patch: Partial<TerminalInfo> = {};
+    if (input.title !== undefined) {
+      if (input.title !== null && typeof input.title !== 'string') throw new AppError('INVALID_TERMINAL_TITLE', 'Terminal title must be a string or null', 400);
+      const customTitle = input.title?.trim().slice(0, 120) || undefined;
+      patch.customTitle = customTitle;
+      patch.title = customTitle ?? (basename(info.cwd ?? this.store.getProject(info.projectId).cwd) || 'Shell');
+    }
+    if (input.agentWritable !== undefined) {
+      if (typeof input.agentWritable !== 'boolean') throw new AppError('INVALID_TERMINAL_PATCH', 'agentWritable must be a boolean', 400);
+      patch.agentWritable = input.agentWritable;
+    }
+    if (!Object.keys(patch).length) return this.withRuntime(info);
+    const updated = this.store.updateTerminal(id, patch);
+    this.streams.emit(id, { type: 'state', terminal: updated });
+    return this.withRuntime(updated);
+  }
+
+  subscribeEvents(id: string, listener: (event: TerminalEvent) => void): () => void {
+    this.shellTerminal(id);
+    return this.streams.subscribeEvents(id, listener);
+  }
+
+  async inspectProcesses(id: string): Promise<TerminalProcessSummary> {
+    this.publicTerminal(id);
+    const info = await this.get(id);
+    const status = info.state === 'exited' ? { alive: false, cols: info.cols, rows: info.rows } : await this.requireMuxStatus(id);
+    return inspectTerminalProcesses({ terminalId: id, status, commandRunning: info.commandRunning });
+  }
+
+  async signalProcesses(id: string, input: { signal: TerminalSignalName; target: TerminalSignalTarget }) {
+    this.publicTerminal(id);
+    if (!input || !['SIGINT', 'SIGTERM', 'SIGKILL'].includes(input.signal) || !['foreground', 'tree'].includes(input.target)) {
+      throw new AppError('INVALID_TERMINAL_SIGNAL', 'Choose a terminal signal and target', 400);
+    }
+    const info = await this.get(id);
+    if (info.state === 'exited' || this.stopping.has(id)) throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
+    const status = await this.requireMuxStatus(id);
+    if (!status.alive || this.stopping.has(id)) throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
+    return signalTerminalProcesses({ ...status, commandRunning: status.commandRunning ?? info.commandRunning }, input);
+  }
+
+  startRecording(id: string): Promise<TerminalRecordingStatus> { return this.recordingOperation(id, 'start'); }
+  stopRecording(id: string): Promise<TerminalRecordingStatus> { return this.recordingOperation(id, 'stop'); }
+  recordingStatus(id: string): Promise<TerminalRecordingStatus> { return this.recordingOperation(id, 'status'); }
+
+  recordingFilePath(id: string): string | undefined {
+    this.publicTerminal(id);
+    return this.recordings.filePath(id);
+  }
+
+  private recordingOperation(id: string, operation: 'start' | 'stop' | 'status'): Promise<TerminalRecordingStatus> {
+    return this.recordings.run(async () => {
+      this.publicTerminal(id);
+      const info = await this.get(id);
+      if (operation === 'start') {
+        if (info.state === 'exited' || this.stopping.has(id)) throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
+        const status = await this.requireMuxStatus(id);
+        if (!status.alive || this.stopping.has(id)) throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
+        if (status.passwordInput || info.passwordInput) throw new AppError('PASSWORD_INPUT_ACTIVE', 'Terminal is waiting for a password', 409);
+      }
+      const runtime = this.runtime.get(id);
+      const result = await this.recordings[info.state === 'exited' ? 'status' : operation](info);
+      if (runtime && this.runtime.get(id) === runtime && runtime.recording !== result.active) {
+        runtime.recording = result.active;
+        this.streams.emit(id, { type: 'state', terminal: this.store.getTerminal(id) });
+      }
+      return result;
+    });
+  }
+
+  async saveSnapshot(id: string): Promise<TerminalSnapshotInfo | undefined> {
+    this.shellTerminal(id);
+    if (this.shuttingDown) return undefined;
+    return this.saveLiveSnapshot(await this.get(id));
+  }
+
+  getSnapshot(id: string): TerminalSnapshotInfo | undefined {
+    this.shellTerminal(id);
+    return this.snapshots.get(id);
+  }
+
+  private saveLiveSnapshot(info: TerminalInfo, deadline?: number): Promise<TerminalSnapshotInfo | undefined> {
+    return this.snapshots.capture(info, this.muxHost, () => {
+      const latest = this.store.findTerminal(info.id);
+      return Boolean(latest && latest.state !== 'exited' && !this.stopping.has(info.id) && !this.runtime.get(info.id)?.passwordInput);
+    }, deadline);
+  }
+
+  private shellTerminal(id: string): TerminalInfo {
+    const info = this.publicTerminal(id);
+    if (info.kind !== 'shell') throw new AppError('INVALID_TERMINAL_KIND', 'This operation requires a shell terminal', 409);
+    return info;
+  }
+
+  private publicTerminal(id: string): TerminalInfo {
+    const info = this.store.getTerminal(id);
+    if (isWarmupTerminal(info)) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found', 404);
+    return info;
+  }
+
+  private async requireMuxStatus(id: string): Promise<MuxStatus> {
+    const status = await this.muxHost.status(id);
+    if (!status) throw new AppError('MUX_STATUS_UNKNOWN', 'Terminal status could not be confirmed', 503);
+    return status;
   }
 
   /** The kind is the launch's (`native` unless given); the reservation is a session's terminal once claimed. */
@@ -788,7 +913,10 @@ export class TerminalService {
     if (pendingSnapshot) { clearTimeout(pendingSnapshot); this.snapshotTimers.delete(id); }
     this.streams.cancelIdleDetach(id);
     const attached = this.runtime.get(id);
-    if (attached) attached.snapshotGeneration += 1;
+    if (attached) {
+      attached.snapshotGeneration += 1;
+      this.streams.cancelProcessProbe(attached);
+    }
     this.store.updateTerminal(id, { ownerId: undefined, epoch: info.epoch + 1 });
     try {
       const force = expectedEpoch !== undefined;
@@ -817,8 +945,20 @@ export class TerminalService {
 
   async closeAll(): Promise<void> {
     this.shuttingDown = true;
+    for (const attached of this.runtime.values()) this.streams.cancelProcessProbe(attached);
     this.surfaceFrameCache.trim();
     await Promise.allSettled([...this.liveCreations.values(), ...this.restorations.values(), ...this.finalizations.values()]);
+    const shells = this.store.listActiveTerminals().filter(info => info.kind === 'shell').slice(-TERMINAL_BUDGET.snapshotMaxCount);
+    if (shells.length) {
+      const deadline = Date.now() + TERMINAL_BUDGET.snapshotShutdownMs;
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(shells.map(info => this.saveLiveSnapshot(this.withRuntime(info), deadline))),
+          new Promise<void>(resolve => { timer = setTimeout(resolve, TERMINAL_BUDGET.snapshotShutdownMs).unref(); }),
+        ]);
+      } finally { clearTimeout(timer); }
+    }
     const attachedIds = new Set(this.runtime.keys());
     for (const [id, attached] of this.runtime) {
       attached.snapshotGeneration += 1;
@@ -835,6 +975,7 @@ export class TerminalService {
       this.streams.emit(info.id, { type: 'state', terminal: updated });
     }
     this.observers.clear();
+    this.streams.closeEvents();
     this.surfaceWatchers.clear();
     for (const timer of this.snapshotTimers.values()) clearTimeout(timer);
     this.snapshotTimers.clear();
@@ -843,6 +984,11 @@ export class TerminalService {
     if (this.options.ephemeral) {
       await Promise.allSettled([this.host.killAll()]);
     }
+  }
+
+  async stopProjectShells(projectId: string): Promise<void> {
+    const shells = this.store.listActiveTerminals().filter(info => info.projectId === projectId && info.kind === 'shell' && !info.sessionId);
+    await Promise.allSettled(shells.map(info => this.stop(info.id)));
   }
 
   get socketDir(): string { return this.socketDirectory; }

@@ -385,6 +385,8 @@ final class TerminalController {
     /// The connection cannot be made without the reader doing something (not paired, not connected).
     private(set) var failed = false
     @ObservationIgnored var connection: TerminalConnection?
+    @ObservationIgnored private var readingLiveOutput = false
+    @ObservationIgnored private var confirmingClipboardWrite = false
     /// Retained while this controller lives in [TerminalDock]'s bounded keep-alive pool so switching
     /// tabs or collapsing the dock restores the live scrollback and selection instantly.
     @ObservationIgnored private(set) var backend: (any TerminalSurfaceBackend)?
@@ -521,7 +523,12 @@ final class TerminalController {
             guard let self, self.connectionRevision == revision else { return }
             self.output(data, fresh: fresh, cols: cols, rows: rows)
         }
-        connection = host.openTerminal(terminalId: terminalId, clientId: clientId) { data, fresh, cols, rows in
+        connection = host.openTerminal(terminalId: terminalId, clientId: clientId, onClipboardWrite: { [weak self] write in
+            MainActor.assumeIsolated {
+                guard let self, self.connectionRevision == revision else { return }
+                self.receiveClipboardWrite(write)
+            }
+        }) { data, fresh, cols, rows in
             inbox.append(data, fresh: fresh.boolValue, cols: cols.intValue, rows: rows.intValue)
         }
         guard let connection else {
@@ -616,9 +623,9 @@ final class TerminalController {
                 }
             }
         }
-        backend.onClipboardCopy = { text in
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+        backend.onClipboardCopy = { [weak self] text in
+            guard let self, self.readingLiveOutput else { return }
+            self.connection?.receiveEmulatorClipboardWrite(text: text)
         }
         backend.onOpenLink = { url in NSWorkspace.shared.open(url) }
         backend.onCommandExitCode = { [weak self] code in self?.lastExitCode = code }
@@ -627,6 +634,37 @@ final class TerminalController {
         pending.removeAll()
         pendingBytes = 0
         for (data, fresh, cols, rows) in waiting { output(data, fresh: fresh, cols: cols, rows: rows) }
+    }
+
+    private func receiveClipboardWrite(_ write: TerminalClipboardWrite) {
+        switch DisplayPreferences.shared.terminalOsc52Policy {
+        case .deny: return
+        case .allow: copyToClipboard(write.text)
+        case .ask:
+            guard !confirmingClipboardWrite, backend?.surfaceView.window?.isKeyWindow == true else { return }
+            confirmingClipboardWrite = true
+            let revision = connectionRevision
+            // The emulator or socket may call us mid-frame. Present after it returns.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                defer { self.confirmingClipboardWrite = false }
+                guard self.connectionRevision == revision, self.backend?.surfaceView.window?.isKeyWindow == true,
+                      DisplayPreferences.shared.terminalOsc52Policy == .ask else { return }
+                let confirmed = DrawnDialog.confirm(
+                    String(localized: "允许终端写入剪贴板？"),
+                    message: TerminalConnectionKt.terminalClipboardPreview(write: write),
+                    action: String(localized: "写入")
+                )
+                guard confirmed, self.connectionRevision == revision,
+                      DisplayPreferences.shared.terminalOsc52Policy != .deny else { return }
+                self.copyToClipboard(write.text)
+            }
+        }
+    }
+
+    private func copyToClipboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     /// Capture the paste target before reading files; a later upload cannot move to another lease.
@@ -684,6 +722,8 @@ final class TerminalController {
             renderedGrid = (cols, rows)
             retint.reset()
         }
+        readingLiveOutput = !fresh
+        defer { readingLiveOutput = false }
         backend.feed(retint.transform(data: data), fresh: fresh, cols: cols, rows: rows)
     }
 }

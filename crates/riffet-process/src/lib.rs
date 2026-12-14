@@ -245,7 +245,7 @@ fn control(q: Request) -> bool {
     if q.pid <= 1 || q.pid == std::process::id() as i32 || q.start.is_empty() {
         return false;
     }
-    if q.op == "signal" && !matches!(q.signal, libc::SIGTERM | libc::SIGKILL) {
+    if q.op == "signal" && !matches!(q.signal, libc::SIGINT | libc::SIGTERM | libc::SIGKILL) {
         return false;
     }
     let fd = if q.op == "signal" && !q.token.is_empty() {
@@ -304,7 +304,7 @@ fn control(q: Request) -> bool {
         );
         return true;
     }
-    matches!(q.signal, libc::SIGTERM | libc::SIGKILL) && os::signal(&fd, q.signal)
+    matches!(q.signal, libc::SIGINT | libc::SIGTERM | libc::SIGKILL) && os::signal(&fd, q.signal)
 }
 
 /// # Safety

@@ -88,6 +88,12 @@ enum class TerminalQuickKey(val key: String) {
     }
 }
 
+enum class TerminalOsc52Policy(val key: String) {
+    ASK("ask"),
+    ALLOW("allow"),
+    DENY("deny"),
+}
+
 /**
  * The reader's display choices, stored on this device like the theme. Reads are snapshot state, so a
  * change repaints every reader at once.
@@ -191,6 +197,17 @@ class DisplaySettings(private val preferences: AppPreferences?) {
         terminalQuickKeys = normalized
     }
 
+    var terminalOsc52Policy: TerminalOsc52Policy by mutableStateOf(
+        TerminalOsc52Policy.entries.firstOrNull { it.key == preferences?.string(TERMINAL_OSC52_POLICY_KEY) }
+            ?: TerminalOsc52Policy.ASK,
+    )
+        private set
+
+    fun changeTerminalOsc52Policy(policy: TerminalOsc52Policy) {
+        preferences?.setString(TERMINAL_OSC52_POLICY_KEY, policy.key)
+        terminalOsc52Policy = policy
+    }
+
     companion object {
         internal const val LAUNCH_TAB_KEY = "display.launch-tab"
         internal const val PAGE_ANIMATION_KEY = "display.page-animation"
@@ -198,6 +215,7 @@ class DisplaySettings(private val preferences: AppPreferences?) {
         internal const val SURFACE_MATERIAL_KEY = "display.surface-material"
         internal const val MATERIAL_STRENGTH_KEY = "display.material-strength"
         internal const val TERMINAL_QUICK_KEYS_KEY = "display.terminal-quick-keys"
+        private const val TERMINAL_OSC52_POLICY_KEY = "display.terminal-osc52-policy"
         private const val AMOLED_KEY = "display.amoled"
         private const val CODE_THEME_KEY = "display.code-theme"
         private const val TEXT_SIZE_KEY = "display.text-size"

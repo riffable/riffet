@@ -24567,6 +24567,36 @@
         }
       }
     },
+    "终端写入剪贴板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal clipboard writes"
+          }
+        }
+      }
+    },
+    "允许终端写入剪贴板？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow the terminal to write to the clipboard?"
+          }
+        }
+      }
+    },
+    "写入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write"
+          }
+        }
+      }
+    },
     "工作区": {
       "localizations": {
         "en": {

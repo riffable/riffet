@@ -15,6 +15,7 @@ import riffet.ui.page.snackbarBottomBar
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import riffet.contracts.TERMINAL_KEPT_ROWS_PHONE
+import riffet.contracts.TerminalClipboardWrite
 import riffet.contracts.TerminalState
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -63,17 +64,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.TerminalConnection
 import riffet.shared.TerminalLink
+import riffet.shared.TerminalOsc52Policy
+import riffet.shared.terminalClipboardPreview
 import riffet.shared.RiffetApi
 import riffet.terminal.TerminalEmulator
 import riffet.terminal.TerminalOutput
@@ -136,32 +141,33 @@ internal fun TerminalScreen(
     val worker = remember { Dispatchers.Default.limitedParallelism(1) }
     val workerScope = remember(scope, worker) { CoroutineScope(scope.coroutineContext + worker) }
     val clientId = remember(terminalId) { "app-${newClientId()}" }
-    val replies = remember(terminalId) { ReplyOutput() }
-    val surface = remember(terminalId) { TerminalSurfaceState(TerminalEmulator(replies, 100, 40, 10, 20, TERMINAL_KEPT_ROWS_PHONE, null), workerScope) }
-    val scroll = remember(terminalId) { TerminalScrollState { surface.screen } }
-    val connection = remember(terminalId) {
+    val replies = remember(api, terminalId) { ReplyOutput() }
+    val surface = remember(replies) { TerminalSurfaceState(TerminalEmulator(replies, 100, 40, 10, 20, TERMINAL_KEPT_ROWS_PHONE, null), workerScope) }
+    val scroll = remember(surface) { TerminalScrollState { surface.screen } }
+    val clipboardWrites = remember(replies) { Channel<TerminalClipboardWrite>(Channel.CONFLATED) }
+    val connection = remember(replies) {
         TerminalConnection(api, terminalId, clientId, workerScope, onOutput = { data, fresh ->
             // On the worker. Each snapshot is a complete seed with its scrollback; start over from it.
             if (fresh) {
                 surface.emulator.reset()
                 scroll.toLiveNow()
             }
+            replies.acceptClipboard = !fresh
             surface.emulator.append(data)
             // Published at most once per frame, however many output frames arrive meanwhile.
             surface.invalidate()
         }, onSnapshotGrid = { cols, rows ->
             val emulator = surface.emulator
             emulator.resize(cols, rows, emulator.getCellWidthPixels(), emulator.getCellHeightPixels())
-        })
+        }, maxScrollbackRows = TERMINAL_KEPT_ROWS_PHONE, onClipboardWrite = { clipboardWrites.trySend(it) })
     }
-    // The engine's answers to the program's queries go out only while this page holds control.
-    replies.sink = connection::sendReply
     val input = remember(connection) { TerminalInputController(connection) { surface.screen } }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var keyboardOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     var actionsOpen by remember(terminalId) { mutableStateOf(false) }
+    var clipboardPolicyOpen by remember(connection) { mutableStateOf(false) }
     var customizeKeysOpen by remember(terminalId) { mutableStateOf(false) }
     var confirmInterrupt by remember(terminalId) { mutableStateOf(false) }
     val displaySettings = riffet.shared.DisplaySettings.shared
@@ -169,6 +175,16 @@ internal fun TerminalScreen(
     var userFontScale by remember(terminalId) { mutableFloatStateOf(1f) }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    var clipboardRequest by remember(connection) { mutableStateOf<TerminalClipboardWrite?>(null) }
+    LaunchedEffect(connection, clipboard) {
+        for (write in clipboardWrites) {
+            when (displaySettings.terminalOsc52Policy) {
+                TerminalOsc52Policy.ASK -> if (clipboardRequest == null) clipboardRequest = write
+                TerminalOsc52Policy.ALLOW -> clipboard.setText(AnnotatedString(write.text))
+                TerminalOsc52Policy.DENY -> Unit
+            }
+        }
+    }
     var attachmentError by remember(terminalId) { mutableStateOf<String?>(null) }
     var uploading by remember(terminalId) { mutableStateOf(false) }
     val unknownPaste = stringResource(Res.string.terminal_paste_unknown)
@@ -219,8 +235,13 @@ internal fun TerminalScreen(
         keyboardOpen = false
     }
     DisposableEffect(connection) {
+        replies.sink = connection::sendReply
+        replies.clipboardSink = connection::receiveEmulatorClipboardWrite
         connection.start()
-        onDispose { connection.close() }
+        onDispose {
+            connection.close()
+            clipboardWrites.cancel()
+        }
     }
     val link by connection.link.collectAsState()
     val info by connection.info.collectAsState()
@@ -244,6 +265,19 @@ internal fun TerminalScreen(
                 }
             }
         }
+    }
+
+    clipboardRequest?.let { write ->
+        ConfirmDialog(
+            title = stringResource(Res.string.terminal_clipboard_confirm),
+            message = terminalClipboardPreview(write),
+            confirmLabel = stringResource(Res.string.terminal_clipboard_write),
+            onConfirm = {
+                if (displaySettings.terminalOsc52Policy != TerminalOsc52Policy.DENY) clipboard.setText(AnnotatedString(write.text))
+                clipboardRequest = null
+            },
+            onDismiss = { clipboardRequest = null },
+        )
     }
 
     RiffetPageScaffold(
@@ -278,27 +312,49 @@ internal fun TerminalScreen(
                         PageBarAction(
                             icon = RiffetIcons.Ellipsis,
                             description = stringResource(Res.string.timeline_more_actions),
-                            onClick = { actionsOpen = true },
+                            onClick = { clipboardPolicyOpen = false; actionsOpen = true },
                         )
                         RiffetDropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
-                            RiffetMenuItem(
-                                text = stringResource(Res.string.timeline_terminal_customize_keys),
-                                icon = RiffetIcons.Keyboard,
-                                onClick = {
-                                    actionsOpen = false
-                                    customizeKeysOpen = true
-                                },
-                            )
-                            RiffetMenuItem(
-                                text = stringResource(Res.string.timeline_terminal_interrupt_process),
-                                icon = RiffetIcons.OctagonX,
-                                enabled = info?.state == TerminalState.RUNNING,
-                                danger = true,
-                                onClick = {
-                                    actionsOpen = false
-                                    confirmInterrupt = true
-                                },
-                            )
+                            if (clipboardPolicyOpen) {
+                                TerminalOsc52Policy.entries.forEach { policy ->
+                                    val label = when (policy) {
+                                        TerminalOsc52Policy.ASK -> Res.string.terminal_clipboard_ask
+                                        TerminalOsc52Policy.ALLOW -> Res.string.terminal_clipboard_allow
+                                        TerminalOsc52Policy.DENY -> Res.string.terminal_clipboard_deny
+                                    }
+                                    RiffetMenuItem(
+                                        selected = policy == displaySettings.terminalOsc52Policy,
+                                        showCheck = true,
+                                        onClick = {
+                                            displaySettings.changeTerminalOsc52Policy(policy)
+                                            actionsOpen = false
+                                        },
+                                    ) { Text(stringResource(label)) }
+                                }
+                            } else {
+                                RiffetMenuItem(
+                                    text = stringResource(Res.string.terminal_clipboard_policy),
+                                    onClick = { clipboardPolicyOpen = true },
+                                )
+                                RiffetMenuItem(
+                                    text = stringResource(Res.string.timeline_terminal_customize_keys),
+                                    icon = RiffetIcons.Keyboard,
+                                    onClick = {
+                                        actionsOpen = false
+                                        customizeKeysOpen = true
+                                    },
+                                )
+                                RiffetMenuItem(
+                                    text = stringResource(Res.string.timeline_terminal_interrupt_process),
+                                    icon = RiffetIcons.OctagonX,
+                                    enabled = info?.state == TerminalState.RUNNING,
+                                    danger = true,
+                                    onClick = {
+                                        actionsOpen = false
+                                        confirmInterrupt = true
+                                    },
+                                )
+                            }
                         }
                     }
                     if (customizeKeysOpen) {
@@ -449,11 +505,15 @@ private fun LineInput(onSend: (text: String, submit: Boolean) -> Boolean) {
 /** Forwards the engine's replies to [sink] ([TerminalConnection.sendReply], which drops them without control). */
 private class ReplyOutput : TerminalOutput() {
     var sink: ((String) -> Unit)? = null
+    var clipboardSink: ((String) -> Unit)? = null
+    var acceptClipboard = false
     override fun write(data: ByteArray, offset: Int, count: Int) {
         sink?.invoke(data.decodeToString(offset, offset + count))
     }
     override fun titleChanged(oldTitle: String?, newTitle: String?) = Unit
-    override fun onCopyTextToClipboard(text: String) = Unit
+    override fun onCopyTextToClipboard(text: String) {
+        if (acceptClipboard) clipboardSink?.invoke(text)
+    }
     override fun onPasteTextFromClipboard() = Unit
     override fun onBell() = Unit
     override fun onColorsChanged() = Unit

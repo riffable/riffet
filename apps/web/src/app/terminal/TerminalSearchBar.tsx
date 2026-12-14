@@ -1,12 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
+import { SearchAddon } from '@xterm/addon-search';
+import type { ITheme, Terminal } from '@xterm/xterm';
 import { IconArrowDown, IconArrowUp, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
+import { api, HttpError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 interface Props {
+  terminalId: string;
   query: string;
   caseSensitive: boolean;
   regex: boolean;
@@ -20,25 +24,97 @@ interface Props {
   onClose: () => void;
 }
 
+/** Search state stays with the emulator when its bar or shell tab is hidden. */
+export function useTerminalSearch(palette: ITheme, terminal: RefObject<Terminal | null>) {
+  const addon = useRef<SearchAddon | null>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [regex, setRegex] = useState(false);
+  const [results, setResults] = useState({ index: -1, count: 0 });
+  const attach = useCallback((term: Terminal) => {
+    const search = new SearchAddon();
+    term.loadAddon(search);
+    addon.current = search;
+    const subscription = search.onDidChangeResults(({ resultIndex, resultCount }) => setResults({ index: resultIndex, count: resultCount }));
+    return () => { subscription.dispose(); addon.current = null; };
+  }, []);
+  const run = useCallback((direction: 'next' | 'previous') => {
+    const search = addon.current;
+    if (!search) return;
+    if (!query) {
+      search.clearDecorations();
+      setResults({ index: -1, count: 0 });
+      return;
+    }
+    const highlight = palette.yellow ?? palette.foreground ?? 'currentColor';
+    const options = {
+      caseSensitive, regex, decorations: {
+        matchBackground: palette.selectionBackground,
+        matchOverviewRuler: highlight,
+        activeMatchBackground: highlight,
+        activeMatchColorOverviewRuler: highlight,
+      },
+    };
+    if (direction === 'next') search.findNext(query, options);
+    else search.findPrevious(query, options);
+  }, [caseSensitive, palette.foreground, palette.selectionBackground, palette.yellow, query, regex]);
+  useEffect(() => { if (open) run('next'); }, [open, run]);
+  const close = () => {
+    setOpen(false);
+    addon.current?.clearDecorations();
+    setResults({ index: -1, count: 0 });
+    terminal.current?.focus();
+  };
+  const bar: Omit<Props, 'terminalId'> = {
+    query, caseSensitive, regex, resultIndex: results.index, resultCount: results.count,
+    onQueryChange: setQuery,
+    onToggleCaseSensitive: () => setCaseSensitive((value) => !value),
+    onToggleRegex: () => setRegex((value) => !value),
+    onNext: () => run('next'),
+    onPrevious: () => run('previous'),
+    onClose: close,
+  };
+  return { open, setOpen, close, attach, bar };
+}
+
 export function TerminalSearchBar({
-  query, caseSensitive, regex, resultIndex, resultCount,
+  terminalId, query, caseSensitive, regex, resultIndex, resultCount,
   onQueryChange, onToggleCaseSensitive, onToggleRegex, onNext, onPrevious, onClose,
 }: Props) {
   const { t } = useLingui();
   const inputRef = useRef<HTMLInputElement>(null);
+  const [serverResult, setServerResult] = useState<{ terminalId: string; query: string; count: number }>();
+  const unsupportedRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
   }, []);
 
+  useEffect(() => {
+    if (!query || query.length > 512 || regex || caseSensitive || unsupportedRef.current === terminalId) return;
+    const request = new AbortController();
+    const timer = window.setTimeout(() => {
+      // The server counts all hits independently of the number of positions it returns.
+      void api.searchTerminal(terminalId, query, 1, request.signal).then((result) => {
+        if (!request.signal.aborted) setServerResult({ terminalId, query, count: result.totalMatches });
+      }, (error: unknown) => {
+        if (!request.signal.aborted && error instanceof HttpError && error.status === 404) unsupportedRef.current = terminalId;
+      });
+    }, 180);
+    return () => { window.clearTimeout(timer); request.abort(); };
+  }, [terminalId, query, regex, caseSensitive]);
+
   const counter = !query ? '' : resultCount === 0 ? '0/0' : resultIndex >= 0 ? `${resultIndex + 1}/${resultCount}` : `${resultCount}+`;
+  const serverCount = !regex && !caseSensitive && serverResult?.terminalId === terminalId && serverResult.query === query
+    ? serverResult.count : 0;
 
   return (
     <div
       role="search"
       aria-label={t`在终端中查找`}
-      className="absolute top-2 right-3 z-10 flex items-center gap-1 rounded-lg border border-line bg-elevated p-1 shadow-md"
+      className="absolute top-2 right-3 left-3 z-10 ml-auto flex w-fit max-w-full items-center gap-1 rounded-lg border border-line bg-elevated p-1 shadow-md"
     >
       <Input
         ref={inputRef}
@@ -50,12 +126,19 @@ export function TerminalSearchBar({
         }}
         placeholder={t`查找`}
         aria-label={t`查找内容`}
-        className="h-7 w-44 border-0 bg-transparent px-2 text-xs shadow-none focus-visible:ring-0"
+        className="h-7 w-44 min-w-0 border-0 bg-transparent px-2 text-xs shadow-none focus-visible:ring-0"
       />
       {counter && (
-        <span className={cn('px-1 text-xs tabular-nums', resultCount === 0 ? 'text-danger' : 'text-fg-3')}>
+        <span className={cn('shrink-0 px-1 text-xs tabular-nums', resultCount === 0 && !serverCount ? 'text-danger' : 'text-fg-3')}>
           {counter}
         </span>
+      )}
+      {serverCount > resultCount && (
+        <Tip label={t`完整回看记录中有 ${serverCount} 个匹配`}>
+          <span role="status" aria-label={t`完整回看记录中有 ${serverCount} 个匹配`} className="shrink-0 text-xs tabular-nums text-fg-3">
+            {t`共 ${serverCount} 个`}
+          </span>
+        </Tip>
       )}
       <Tip label={t`区分大小写`}>
         <Button

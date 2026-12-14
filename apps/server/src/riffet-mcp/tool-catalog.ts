@@ -10,6 +10,8 @@ import { SESSION_LIST_TOOL, SESSION_SEND_TOOL } from './session-tools.js';
 import { IM_TOOLS } from './im-tools.js';
 import { REMOTE_TOOL_NAMES } from './remote.js';
 
+export { TERMINAL_NAMES, TERMINAL_TOOLS } from './terminal-tools.js';
+
 /*
  * The fixed part of Riffet MCP (`service.ts`): the tool definitions every conversation may be given, which role sees
  * which 助理 tool, and the argument and result helpers the tool calls share. Nothing here depends on a conversation.

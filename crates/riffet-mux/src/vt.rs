@@ -2160,6 +2160,16 @@ impl VtEngine {
 
     pub fn grid_diagnostics(&self) -> Value {
         let state = self.screen_state().unwrap_or_default();
+        let last_content_row = self
+            .read_text("plain_trimmed", Some(0))
+            .ok()
+            .and_then(|text| {
+                text.split('\n')
+                    .enumerate()
+                    .filter(|(_, line)| !line.trim().is_empty())
+                    .last()
+                    .map(|(row, _)| row + 1)
+            });
         let mut kitty_flags: u8 = 0;
         let mut mouse_tracking = false;
         unsafe {
@@ -2181,6 +2191,7 @@ impl VtEngine {
             "activeAltMode": state.active_alt_mode,
             "cursorX": self.cursor_x(),
             "cursorY": self.cursor_y(),
+            "lastContentRow": last_content_row,
             "cursorPendingWrap": self.cursor_pending_wrap(),
             "cursorVisible": self.cursor_visible(),
             "totalRows": self.total_rows(),

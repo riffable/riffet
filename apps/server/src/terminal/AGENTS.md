@@ -37,6 +37,8 @@ Riffet 终端单宿主管理：通过自研静态单二进制宿主 `riffet-mux`
 
 ## 外部行为
 
+- Shell 的端口和 OOM 计数只在 attach、命令边界和前台命令变化后采样。信号只发给同一已核验进程树中的已绑定后代。OSC 通知和长命令提醒进入收件箱。
+- 快照与录制留在终端所属服务器的私有数据目录。快照导出要求 mux 支持密码输入复查，录制屏蔽密码输入期间的输出并从录制开始时记录。
 - 直接子进程由 `riffet-mux` 宿主独占回收。强停期限内未收到 waitpid 退出结果时返回 `MUX_EXIT_UNCONFIRMED`，保留 socket 等待 SIGCHLD。客户端在同一连接核实退出后发 `ack_destroy`，只有持锁的宿主能删除 socket 和锁文件；Linux 下带 `--cgroup-root` 启动的宿主在最终收尾时排空并清理 cgroup 叶子。
 - `orphans.ts` 在共享进程快照里筛选孤儿候选，再核验实例的 argv 与原服务器锁持有者。孤儿回收只对能绑定到目标的实例发信号，读取不完整时保留。
 - Agent 和登录终端的 `paneTitle` 去掉盲文转圈前缀后只发给这个终端的查看者。Shell 标题去重，按 `TERMINAL_BUDGET.shellTitleWriteMs` 合并入库。

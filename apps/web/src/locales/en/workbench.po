@@ -2677,6 +2677,10 @@ msgstr "Syncing"
 msgid "正在运行的命令会被结束。"
 msgstr "The running command will be ended."
 
+#: src/app/use-terminal-actions.ts
+msgid "正在运行的进程和监听端口会关闭。"
+msgstr "Running processes will stop and listening ports will close."
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "此配置在当前客户端不可用"
 msgstr "This configuration is unavailable in this client"

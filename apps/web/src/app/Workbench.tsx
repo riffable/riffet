@@ -28,6 +28,7 @@ import { Sidebar, type SessionAction } from './Sidebar';
 import { councilAttention } from './state/councilStore';
 import { readDraft, writeDraft } from './session/composerDraft';
 import { joinQuotes, splitQuotes } from './session/quotes';
+import { quoteIntoComposer } from './session/composerQuotes';
 import { DEFAULT_SESSION_VIEW, SessionViewContext } from './session/sessionViewPrefs';
 import { useSidebarSessions } from './useSidebarSessions';
 import { MobileSidebar } from './MobileSidebar';
@@ -740,6 +741,19 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
 
   // Hooks stay above the early return below: a first visit with nothing cached renders it once, then the full shell.
   const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
+  const terminalQuoteTarget = (useWorkspaceCanvas && activeWorkspaceSessionId)
+    || ((isModelChatSession || session?.kind === 'native') && session?.id) || 'new:home';
+  const addTerminalQuote = useCallback((quote: string) => {
+    if (!quoteIntoComposer(terminalQuoteTarget, quote)) {
+      const key = `riffet.draft.${terminalQuoteTarget}`;
+      const draft = readDraft(key);
+      const { quotes, body } = splitQuotes(draft.text);
+      if (!writeDraft(key, { ...draft, text: joinQuotes([...quotes, quote], body) })) {
+        pushError(t`草稿无法保存到浏览器，刷新后会丢失`);
+      }
+    }
+    if (window.matchMedia(MOBILE_LAYOUT_QUERY).matches) ui.setPanelOpen(false);
+  }, [terminalQuoteTarget, ui, t]);
   useEffect(() => {
     if (!useWorkspaceCanvas || (outputDiff && outputDiff.sessionId !== selectedSessionId)) setOutputDiff(undefined);
   }, [useWorkspaceCanvas, selectedSessionId, outputDiff]);
@@ -1394,6 +1408,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           belowTabStrip={stripTabs}
           customPanel={modelChatPanelConfig}
           onReference={addReference}
+          onQuoteToChat={anyPageOpen || (selectedSessionId && !session) ? undefined : addTerminalQuote}
           onOpenWorktree={(path) => void openWorktreeProject(path)}
           onWorktreeMerged={onWorktreeMerged}
           onError={pushError}

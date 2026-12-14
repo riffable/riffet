@@ -11,6 +11,7 @@ export type TerminalCursorStyle = 'block' | 'underline' | 'bar';
 export type TerminalBellMode = 'none' | 'visual' | 'sound';
 export type TerminalFontWeight = '300' | '400' | '500' | '600' | '700' | '800';
 export type TerminalRightClickBehavior = 'menu' | 'copyPaste';
+export type TerminalOsc52Policy = 'ask' | 'allow' | 'deny';
 export type TerminalRendererMode = 'auto' | 'dom';
 export type SettingsPresentation = 'modal' | 'page';
 export const ALL_TERMINAL_MOBILE_KEYS = [
@@ -65,6 +66,7 @@ export interface DisplaySettings {
   terminalFontWeightBold: TerminalFontWeight;
   /** Copy non-empty terminal selection to the clipboard automatically. */
   terminalCopyOnSelect: boolean;
+  terminalOsc52Policy: TerminalOsc52Policy;
   /** Right-click behavior inside the terminal when the app isn't tracking the mouse. */
   terminalRightClick: TerminalRightClickBehavior;
   /** Scroll to bottom automatically when typing or pasting input. */
@@ -107,7 +109,7 @@ export const defaultDisplaySettings: DisplaySettings = {
   terminalPaddingHorizontal: 24, terminalPaddingVertical: 8,
   terminalCursorStyle: 'block', terminalCursorBlink: true, terminalLineHeight: 1.3,
   terminalLetterSpacing: 0, terminalFontWeight: '400', terminalFontWeightBold: '700',
-  terminalCopyOnSelect: false, terminalRightClick: 'menu',
+  terminalCopyOnSelect: false, terminalOsc52Policy: 'ask', terminalRightClick: 'menu',
   terminalScrollOnInput: true, terminalScrollOnOutput: false, terminalScrollSensitivity: 1.0,
   terminalRenderer: 'auto',
   terminalMacOptionIsMeta: false, terminalBell: 'none',
@@ -185,6 +187,8 @@ export function parseDisplaySettings(raw: string): DisplaySettings {
     terminalFontWeightBold: parseFontWeight(parsed.terminalFontWeightBold, defaultDisplaySettings.terminalFontWeightBold),
     terminalCopyOnSelect: typeof parsed.terminalCopyOnSelect === 'boolean'
       ? parsed.terminalCopyOnSelect : defaultDisplaySettings.terminalCopyOnSelect,
+    terminalOsc52Policy: parsed.terminalOsc52Policy === 'allow' || parsed.terminalOsc52Policy === 'deny'
+      ? parsed.terminalOsc52Policy : defaultDisplaySettings.terminalOsc52Policy,
     terminalRightClick: parsed.terminalRightClick === 'copyPaste'
       ? 'copyPaste' : defaultDisplaySettings.terminalRightClick,
     terminalScrollOnInput: typeof parsed.terminalScrollOnInput === 'boolean'

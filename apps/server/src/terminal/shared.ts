@@ -1,6 +1,6 @@
 import type {
   NativeBackendId, TerminalAppearance, TerminalHostKind, TerminalInfo, TerminalProgress,
-  TerminalServerMessage, TerminalServerSettings,
+  TerminalListeningPort, TerminalServerMessage, TerminalServerSettings,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
@@ -48,6 +48,15 @@ export interface TerminalServiceOptions {
   idleDetachMs?: number;
   /** Server-local B-class terminal settings (default shell, shell integration, profiles). */
   shellSettings?: () => TerminalServerSettings | undefined;
+  onTerminalNotice?: (notice: TerminalNotice) => void;
+}
+
+export interface TerminalNotice {
+  terminalId: string;
+  projectId: string;
+  title: string;
+  body: string;
+  kind: 'osc' | 'command' | 'oom';
 }
 
 export interface TerminalCreateInput {
@@ -111,6 +120,7 @@ export type TerminalObservation =
   | { type: 'exit'; terminalId: string; exitCode: number };
 
 export type TerminalObserver = (observation: TerminalObservation) => void;
+export type TerminalEvent = Extract<TerminalServerMessage, { type: 'state' | 'commandBlock' | 'exit' }>;
 
 export type TerminalSurfaceListener = (frame: TerminalSurfaceFrame, reason?: string) => void;
 
@@ -194,6 +204,12 @@ export interface TerminalRuntime {
   passwordInput?: boolean;
   /** Exit code of the most recently finished OSC 133 command block (ephemeral, never persisted). */
   lastExitCode?: number;
+  foregroundCommand?: string;
+  listeningPorts?: TerminalListeningPort[];
+  cgroupOomKills?: number;
+  recording?: boolean;
+  portProbeTimer?: NodeJS.Timeout;
+  portProbeRevision?: number;
 }
 
 /** Overlays ephemeral runtime-only terminal fields onto a stored `TerminalInfo` snapshot without mutating storage. */
@@ -201,15 +217,16 @@ export function overlayRuntimeTerminalState(terminal: TerminalInfo, runtime?: Te
   if (!runtime || terminal.state !== 'running') return terminal;
   const progress = runtime.progress;
   const passwordInput = runtime.passwordInput ? true : undefined;
-  const lastExitCode = runtime.lastExitCode;
-  if (progress === undefined && passwordInput === undefined && lastExitCode === undefined) {
-    return terminal;
-  }
+  const { lastExitCode, foregroundCommand, listeningPorts, cgroupOomKills, recording } = runtime;
   return {
     ...terminal,
     ...(progress !== undefined ? { progress } : {}),
     ...(passwordInput ? { passwordInput: true } : {}),
     ...(lastExitCode !== undefined ? { lastExitCode } : {}),
+    ...(runtime.kind === 'shell' ? { foregroundCommand } : {}),
+    ...(listeningPorts !== undefined ? { listeningPorts } : {}),
+    ...(cgroupOomKills !== undefined ? { cgroupOomKills } : {}),
+    ...(recording !== undefined ? { recording } : {}),
   };
 }
 

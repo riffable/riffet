@@ -45,7 +45,10 @@ export interface RiffetNotice {
   title?: string;
   body: string;
   createdAt: string;
-  source: 'agent' | 'wakeup' | 'plugin';
+  source: 'agent' | 'wakeup' | 'plugin' | 'terminal';
+  /** Terminal notices belong to a project and use an empty sessionId. */
+  projectId?: string;
+  terminalId?: string;
   /** ISO timestamp once the owner marked this inbox message as read. */
   readAt?: string;
   /** Optional display name of the sender (e.g. team member name or plugin name). */

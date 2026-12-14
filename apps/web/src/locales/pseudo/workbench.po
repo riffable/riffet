@@ -2677,6 +2677,10 @@ msgstr ""
 msgid "正在运行的命令会被结束。"
 msgstr ""
 
+#: src/app/use-terminal-actions.ts
+msgid "正在运行的进程和监听端口会关闭。"
+msgstr ""
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "此配置在当前客户端不可用"
 msgstr ""

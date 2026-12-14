@@ -35,6 +35,7 @@ import { clipboardFiles } from './image-upload';
 import type { SlashCommand } from './model';
 import { ModelPicker } from './ModelPicker';
 import { splitQuotes } from './quotes';
+import { useComposerQuotes } from './composerQuotes';
 import { useSwitchSettling } from './sessionFrame';
 import { useHeld } from './sessionLayout';
 import { useComposerAutosize } from './useComposerAutosize';
@@ -192,6 +193,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     textRevisionRef.current += 1;
     setQuotes(next);
   };
+  useComposerQuotes(variant === 'hero' ? draftKey : undefined, (quote) => updateQuotes([...quotesRef.current, quote]));
 
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);

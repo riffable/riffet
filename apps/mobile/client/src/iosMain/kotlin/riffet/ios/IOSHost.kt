@@ -28,6 +28,8 @@ import riffet.shared.ForegroundAppearance
 import riffet.shared.DeviceTokenStore
 import riffet.shared.IssuedDevice
 import riffet.contracts.TerminalAppearance
+import riffet.contracts.TerminalClipboardWrite
+import riffet.contracts.TERMINAL_KEPT_ROWS_PHONE
 import riffet.shared.TerminalConnection
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetConnection
@@ -312,7 +314,16 @@ class IOSHost {
      * The terminal socket for [terminalId], on this host's scope. [onOutput] receives the server's
      * bytes as text; `fresh` marks the full-screen snapshot each connection starts with.
      */
-    fun openTerminal(terminalId: String, clientId: String, onOutput: (String, Boolean, Int, Int) -> Unit): TerminalConnection? {
+    fun openTerminal(terminalId: String, clientId: String, onOutput: (String, Boolean, Int, Int) -> Unit): TerminalConnection? =
+        openTerminal(terminalId, clientId, TERMINAL_KEPT_ROWS_PHONE, null, onOutput)
+
+    private fun openTerminal(
+        terminalId: String,
+        clientId: String,
+        maxScrollbackRows: Int,
+        onClipboardWrite: ((TerminalClipboardWrite) -> Unit)?,
+        onOutput: (String, Boolean, Int, Int) -> Unit,
+    ): TerminalConnection? {
         val api = api ?: return null
         val owner = storeScope ?: return null
         var columns = 100
@@ -320,13 +331,25 @@ class IOSHost {
         return TerminalConnection(api, terminalId, clientId, owner,
             onOutput = { data, fresh -> onOutput(data, fresh, columns, rows) },
             onSnapshotGrid = { cols, height -> columns = cols; rows = height },
+            maxScrollbackRows = maxScrollbackRows,
+            onClipboardWrite = onClipboardWrite,
         ).also { it.start() }
     }
 
     /** A view from an uninstalled store must never open its terminal id on the new server. */
-    fun openTerminalForStore(store: SessionStore, terminalId: String, clientId: String, onOutput: (String, Boolean, Int, Int) -> Unit): TerminalConnection? {
+    fun openTerminalForStore(store: SessionStore, terminalId: String, clientId: String, onOutput: (String, Boolean, Int, Int) -> Unit): TerminalConnection? =
+        openTerminalForStore(store, terminalId, clientId, TERMINAL_KEPT_ROWS_PHONE, null, onOutput)
+
+    fun openTerminalForStore(
+        store: SessionStore,
+        terminalId: String,
+        clientId: String,
+        maxScrollbackRows: Int,
+        onClipboardWrite: ((TerminalClipboardWrite) -> Unit)?,
+        onOutput: (String, Boolean, Int, Int) -> Unit,
+    ): TerminalConnection? {
         if (_store.value !== store) return null
-        return openTerminal(terminalId, clientId, onOutput)
+        return openTerminal(terminalId, clientId, maxScrollbackRows, onClipboardWrite, onOutput)
     }
 
     /** Work that must outlive its caller, such as a notification action. */

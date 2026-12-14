@@ -124,6 +124,7 @@ struct AsciicastRecorder {
     max_bytes: usize,
     events_written: u64,
     truncated: bool,
+    protect_password_input: bool,
 }
 
 impl AsciicastRecorder {
@@ -1240,6 +1241,7 @@ impl MuxHost {
             let ev = Frame::evt_json(&json!({
                 "event": "command_block",
                 "block": block,
+                "passwordInput": self.tracked_password_input,
                 "outputRevision": rev,
             }));
             self.broadcast_event(&ev);
@@ -1265,6 +1267,7 @@ impl MuxHost {
                 "event": "notification",
                 "title": notif.title,
                 "body": notif.body,
+                "passwordInput": self.tracked_password_input,
                 "outputRevision": rev,
             }));
             self.broadcast_event(&ev);
@@ -1458,11 +1461,14 @@ impl MuxHost {
             }
         }
 
+        let was_password_input = self.tracked_password_input;
         let pw_changed = self.refresh_password_input();
 
         if !batch.is_empty() {
             if let Some(ref mut rec) = self.recorder {
-                rec.record_output(&batch);
+                if !rec.protect_password_input || (!was_password_input && !self.tracked_password_input) {
+                    rec.record_output(&batch);
+                }
             }
             let now = Instant::now();
             self.output_seq += 1;
@@ -2241,6 +2247,8 @@ impl MuxHost {
                     "cwd": self.tracked_cwd,
                     "fgCommand": self.tracked_fg_command,
                     "passwordInput": self.tracked_password_input,
+                    "recording": self.recorder.is_some(),
+                    "snapshotPasswordGuard": true,
                     "progress": self.tracked_progress,
                     "subscribers": subscribers,
                     "memoryUsageBytes": memory_usage_bytes,
@@ -2265,6 +2273,14 @@ impl MuxHost {
                 }
                 if let Some(ref ev) = self.cgroup_events {
                     body["cgroupEvents"] = json!(ev);
+                }
+                if let Some(pgid) = self
+                    .pty
+                    .as_ref()
+                    .filter(|_| !self.child_exited)
+                    .and_then(|pty| pty.foreground_pid())
+                {
+                    body["foregroundPgid"] = json!(pgid);
                 }
                 if let Some(ref scope) = self.cgroup_scope {
                     if let Some(stats) = scope.memory_stats() {
@@ -3162,6 +3178,19 @@ impl MuxHost {
             }
 
             "export_snapshot" => {
+                if req.get("protectPasswordInput").and_then(Value::as_bool) == Some(true) {
+                    if self.refresh_password_input() {
+                        self.broadcast_meta_event();
+                    }
+                    if self.tracked_password_input {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "code": "PASSWORD_INPUT_ACTIVE", "error": "password input is active" }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                }
                 let path_opt = match req.get("path") {
                     None | Some(Value::Null) => None,
                     Some(v) => match v.as_str() {
@@ -3383,6 +3412,18 @@ impl MuxHost {
             }
 
             "start_recording" => {
+                let protect_password_input = req.get("protectPasswordInput").and_then(Value::as_bool) == Some(true);
+                if protect_password_input && self.refresh_password_input() {
+                    self.broadcast_meta_event();
+                }
+                if protect_password_input && self.tracked_password_input {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "password input is active" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
                 if self.recorder.is_some() {
                     let reply = Frame::res_json(
                         req_id,
@@ -3511,6 +3552,7 @@ impl MuxHost {
                     max_bytes,
                     events_written: 0,
                     truncated: false,
+                    protect_password_input,
                 };
 
                 if include_initial_seed {

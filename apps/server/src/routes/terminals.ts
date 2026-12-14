@@ -2,10 +2,13 @@ import { requireBackendVisibleToClient, visibleProjectItemsForClient } from '../
 import { LEGACY_DEFAULT_BACKEND_ID } from '../session-identity.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import type { FastifyInstance } from 'fastify';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { AppError, requireString } from '../errors.js';
 import {
   TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, TERMINAL_NO_REPLIES_PROTOCOL, TERMINAL_PROTOCOL, TERMINAL_SCROLLBACK_ROWS,
-  type TerminalClientMessage, type TerminalServerMessage,
+  type TerminalClientMessage, type TerminalPatchInput, type TerminalServerMessage, type TerminalSignalName, type TerminalSignalTarget,
 } from '../../../../packages/contracts/src/index.js';
 import { revisionedList } from './params.js';
 import type { RouteDeps } from './deps.js';
@@ -34,6 +37,40 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
   app.get<{Params:{id:string}}>('/api/terminals/:id',async(request)=>{
     const info=await terminal.get(request.params.id);
     if('warmup' in info)throw new AppError('TERMINAL_NOT_FOUND','Terminal not found',404);
+    return info;
+  });
+  app.patch<{ Params: { id: string }; Body: TerminalPatchInput }>('/api/terminals/:id', async request =>
+    terminal.patch(request.params.id, request.body));
+  app.get<{ Params: { id: string } }>('/api/terminals/:id/processes', async request => terminal.inspectProcesses(request.params.id));
+  app.post<{ Params: { id: string }; Body: { signal: TerminalSignalName; target: TerminalSignalTarget } }>('/api/terminals/:id/signal', async request =>
+    terminal.signalProcesses(request.params.id, request.body));
+  app.get<{ Params: { id: string } }>('/api/terminals/:id/recording', async request => terminal.recordingStatus(request.params.id));
+  app.post<{ Params: { id: string } }>('/api/terminals/:id/recording', async request => terminal.startRecording(request.params.id));
+  app.delete<{ Params: { id: string } }>('/api/terminals/:id/recording', async request => terminal.stopRecording(request.params.id));
+  app.get<{ Params: { id: string } }>('/api/terminals/:id/recording/download', async (request, reply) => {
+    const missing = () => new AppError('TERMINAL_RECORDING_NOT_FOUND', 'Terminal recording not found', 404);
+    const path = terminal.recordingFilePath(request.params.id);
+    if (!path) throw missing();
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => { throw missing(); });
+    try {
+      const stats = await file.stat();
+      if (!stats.isFile() || stats.nlink !== 1 || (stats.mode & 0o777) !== 0o600 || stats.size === 0) throw missing();
+      return reply.type('application/x-asciicast')
+        .header('Content-Disposition', `attachment; filename="${basename(path)}"`)
+        .send(file.createReadStream({ end: stats.size - 1 }));
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
+  });
+  app.post<{ Params: { id: string } }>('/api/terminals/:id/snapshot', async request => {
+    const info = await terminal.saveSnapshot(request.params.id);
+    if (!info) throw new AppError('TERMINAL_SNAPSHOT_UNAVAILABLE', 'A live shell outside password input is required to save a snapshot', 409);
+    return info;
+  });
+  app.get<{ Params: { id: string } }>('/api/terminals/:id/snapshot', async request => {
+    const info = terminal.getSnapshot(request.params.id);
+    if (!info) throw new AppError('TERMINAL_SNAPSHOT_NOT_FOUND', 'Terminal snapshot not found', 404);
     return info;
   });
   app.post<{Body:{projectId:string;sessionId?:string;kind?:'shell'|'cursor'|'login';title?:string;args?:string[];backendId?:string;profileId?:string;cwd?:string}}>('/api/terminals',async(request)=>{

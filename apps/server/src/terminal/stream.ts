@@ -23,6 +23,7 @@ import {
   type MuxSurfaceFramePayload,
 } from './mux-host.js';
 import { QueryStripper } from './query-stripper.js';
+import { probeTerminalListeningPorts } from './process-inspector.js';
 import type { TerminalHost } from './terminal-host.js';
 import {
   ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
@@ -32,7 +33,7 @@ import {
   SEED_RETRY_MAX_MS, SEED_RETRY_MS, setContinuousCoverage, SNAPSHOT_OUTPUT_QUIET_MS,
   STARTUP_SCAN_LINES, terminalName, warmupOf, type TerminalBehaviour, type TerminalObservation,
   type TerminalObserver, type TerminalRuntime, type TerminalSeed, type TerminalSubscribeOptions,
-  type TerminalSubscription, type Viewer,
+  type TerminalSubscription, type Viewer, type TerminalEvent, type TerminalNotice,
 } from './shared.js';
 
 export { splitCompleteUtf8, utf8ToUtf16Length } from './stream-output.js';
@@ -78,10 +79,32 @@ export interface TerminalStreamDeps {
   onMuxAttached?: (id: string, runtime: TerminalRuntime) => void;
   hasSurfaceWatchers?: (id: string) => boolean;
   onClearSurfaceWatchers?: (id: string) => void;
+  onTerminalNotice?: (notice: TerminalNotice) => void;
 }
 
 export class TerminalStream {
+  private readonly eventListeners = new Map<string, Set<(event: TerminalEvent) => void>>();
+  private readonly lastNoticeAt = new Map<string, number>();
   constructor(private readonly deps: TerminalStreamDeps) {}
+
+  subscribeEvents(id: string, listener: (event: TerminalEvent) => void): () => void {
+    const group = this.eventListeners.get(id) ?? new Set();
+    group.add(listener);
+    this.eventListeners.set(id, group);
+    this.cancelIdleDetach(id);
+    void this.deps.ensureRestored(id).catch(() => undefined);
+    return () => {
+      group.delete(listener);
+      if (group.size || this.eventListeners.get(id) !== group) return;
+      this.eventListeners.delete(id);
+      this.scheduleIdleDetach(id);
+    };
+  }
+
+  closeEvents(): void {
+    this.eventListeners.clear();
+    this.lastNoticeAt.clear();
+  }
 
   /**
    * A viewer first gets a `snapshot` (the pane's scrollback, screen and modes from `riffet-mux`),
@@ -369,7 +392,7 @@ export class TerminalStream {
           }
           const emitted = this.updateMetadata(runtime, {
             ...(cwd ? { cwd } : {}),
-            ...(fg ? { foregroundCommand: fg } : {}),
+            foregroundCommand: fg,
             ...(title ? { paneTitle: title } : {}),
           });
           if (passwordChanged && !emitted) {
@@ -377,6 +400,12 @@ export class TerminalStream {
             if (current && current.state !== 'exited') {
               this.emit(info.id, { type: 'state', terminal: this.viewerState(current) });
             }
+          }
+          return;
+        }
+        if (evt.event === 'notification') {
+          if (evt.passwordInput !== true && (typeof evt.body === 'string' || typeof evt.title === 'string')) {
+            this.notice(runtime, 'osc', typeof evt.title === 'string' ? evt.title : 'Terminal', typeof evt.body === 'string' ? evt.body : '');
           }
           return;
         }
@@ -394,8 +423,14 @@ export class TerminalStream {
         if (evt.event === 'command_block') {
           const block = normalizeMuxCommandBlock(evt.block);
           if (block) {
+            const finished = block.status === 'completed' || block.status === 'failed';
+            if (block.status === 'running' || finished) this.scheduleProcessProbe(runtime);
             this.emit(info.id, { type: 'commandBlock', block });
-            if ((block.status === 'completed' || block.status === 'failed') && typeof block.exitCode === 'number') {
+            if (finished && evt.passwordInput !== true && (block.durationMs ?? 0) >= TERMINAL_BUDGET.longCommandNoticeMs) {
+              this.notice(runtime, 'command', block.status === 'completed' ? 'Terminal command completed' : 'Terminal command failed',
+                block.command || runtime.foregroundCommand || 'Shell');
+            }
+            if (finished && typeof block.exitCode === 'number') {
               if (runtime.lastExitCode !== block.exitCode) {
                 runtime.lastExitCode = block.exitCode;
                 const current = this.deps.store.findTerminal(info.id);
@@ -511,6 +546,8 @@ export class TerminalStream {
       snapshotGeneration: 0,
       muxDecoder: new TextDecoder('utf-8'),
       muxSubscribed: false,
+      foregroundCommand: (status.foregroundCommand || status.fgCommand) || undefined,
+      cgroupOomKills: info.kind === 'shell' ? status.cgroupOomKills : undefined,
       ...(initialProgress !== undefined ? { progress: initialProgress } : {}),
       ...(initialPasswordInput ? { passwordInput: true } : {}),
     };
@@ -548,18 +585,21 @@ export class TerminalStream {
       }
     }
     const latestFg = latestStatus.foregroundCommand ?? latestStatus.fgCommand;
+    if (info.kind === 'shell' && latestFg !== undefined) runtime.foregroundCommand = latestFg || undefined;
+    runtime.recording = latestStatus.recording;
     const updated = this.deps.store.updateTerminal(info.id, {
       state: 'running',
       ownerId: undefined,
       epoch: current.epoch + 1,
       ...(latestStatus.cwd ? { cwd: latestStatus.cwd } : {}),
-      ...(latestFg ? { foregroundCommand: latestFg } : {}),
+      ...(latestFg !== undefined ? { foregroundCommand: latestFg || undefined } : {}),
       ...(latestStatus.commandRunning !== undefined ? { commandRunning: latestStatus.commandRunning } : {}),
     });
     this.reportLinkedTerminal(updated, true);
     this.emit(info.id, { type: 'state', terminal: updated });
     if (current.state === 'detached' || current.ownerId) this.deps.notifySessionInputAvailable(updated);
     this.deps.onMuxAttached?.(info.id, runtime);
+    this.scheduleProcessProbe(runtime);
 
     const viewers = this.deps.listeners.get(info.id);
     if (viewers?.size) {
@@ -571,6 +611,65 @@ export class TerminalStream {
         this.scheduleIdleDetach(info.id);
       }
     }
+  }
+
+  cancelProcessProbe(runtime: TerminalRuntime): void {
+    clearTimeout(runtime.portProbeTimer);
+    runtime.portProbeTimer = undefined;
+    runtime.portProbeRevision = (runtime.portProbeRevision ?? 0) + 1;
+  }
+
+  private scheduleProcessProbe(runtime: TerminalRuntime): void {
+    if (runtime.kind !== 'shell' || this.deps.isShuttingDown() ||
+      this.deps.stopping.has(runtime.terminalId) || this.deps.finalizations.has(runtime.terminalId)) return;
+    this.cancelProcessProbe(runtime);
+    const revision = runtime.portProbeRevision;
+    runtime.portProbeTimer = setTimeout(() => {
+      runtime.portProbeTimer = undefined;
+      void this.refreshProcesses(runtime, revision).catch(() => undefined);
+    }, TERMINAL_BUDGET.portProbeDebounceMs).unref();
+  }
+
+  private async refreshProcesses(runtime: TerminalRuntime, revision: number | undefined): Promise<void> {
+    const id = runtime.terminalId;
+    const status = await this.deps.muxHost.status(id);
+    if (!status?.alive) return;
+    const oldPorts = runtime.listeningPorts ?? [];
+    const ports = await probeTerminalListeningPorts(status, oldPorts);
+    if (this.deps.runtime.get(id) !== runtime || runtime.portProbeRevision !== revision ||
+      this.deps.isShuttingDown() || this.deps.stopping.has(id) || this.deps.finalizations.has(id)) return;
+    const info = this.deps.store.findTerminal(id);
+    if (info?.state !== 'running') return;
+    const portChanged = oldPorts.length !== ports.length || ports.some((port, index) => {
+      const old = oldPorts[index];
+      return old?.port !== port.port || old.pid !== port.pid || old.processName !== port.processName;
+    });
+    const previousOomKills = runtime.cgroupOomKills;
+    const oomKills = status.cgroupOomKills ?? previousOomKills;
+    runtime.listeningPorts = ports;
+    runtime.cgroupOomKills = oomKills;
+    if (portChanged || oomKills !== previousOomKills) this.emit(id, { type: 'state', terminal: info });
+    if (previousOomKills !== undefined && oomKills !== undefined && oomKills > previousOomKills) {
+      this.notice(runtime, 'oom', 'Terminal process ran out of memory', 'The system stopped a process in this terminal.');
+    }
+  }
+
+  private notice(runtime: TerminalRuntime, kind: TerminalNotice['kind'], title: string, body: string): void {
+    if (!this.deps.onTerminalNotice || runtime.kind !== 'shell') return;
+    const info = this.deps.store.findTerminal(runtime.terminalId);
+    if (!info || info.state === 'exited') return;
+    if (kind !== 'oom') {
+      if (runtime.passwordInput) return;
+      const now = performance.now();
+      for (const [id, at] of this.lastNoticeAt) {
+        if (now - at >= TERMINAL_BUDGET.noticeCooldownMs) this.lastNoticeAt.delete(id);
+      }
+      if (this.lastNoticeAt.has(info.id)) return;
+      this.lastNoticeAt.set(info.id, now);
+    }
+    const clean = (value: string, length: number) => redactSensitiveText(stripTerminalSequences(value)).trim().slice(0, length);
+    try { this.deps.onTerminalNotice({ terminalId: info.id, projectId: info.projectId, title: clean(title, 120), body: clean(body, 512), kind }); }
+    catch { /* Notices are advisory. */ }
   }
 
   private resolveMuxStreamPacing(id: string): { streamMode: 'raw' | 'sync_paced'; paceMs?: number } {
@@ -649,6 +748,7 @@ export class TerminalStream {
 
   private async onAttachExit(id: string, runtime: TerminalRuntime): Promise<void> {
     if (this.deps.runtime.get(id) !== runtime) return;
+    this.cancelProcessProbe(runtime);
     runtime.outputBacklogged = false;
     setContinuousCoverage(runtime, false);
     clearTimeout(runtime.shellTitleTimer);
@@ -703,7 +803,10 @@ export class TerminalStream {
     const info = this.deps.store.getTerminal(id);
     if (info.state === 'exited' || this.deps.stopping.has(id)) return;
     const source = runtime ?? this.deps.runtime.get(id);
-    if (source) this.flushOutput(id, source, true);
+    if (source) {
+      this.cancelProcessProbe(source);
+      this.flushOutput(id, source, true);
+    }
     const viewers = [...(this.deps.listeners.get(id) ?? [])];
     if (viewers.length) {
       const marker = { sequence: source?.sequence ?? 0, streamId: source?.streamId ?? randomUUID() };
@@ -782,15 +885,26 @@ export class TerminalStream {
       if (runtime.kind === 'shell') this.scheduleShellTitleWrite(runtime);
     }
     const viewerTitleChanged = titleChanged && runtime.kind !== 'shell' && this.hasViewer(id);
-    if (!viewerTitleChanged && !cwd && !foregroundCommand && commandRunning === undefined) return false;
+    const foregroundChanged = runtime.kind === 'shell' && foregroundCommand !== undefined &&
+      (foregroundCommand || undefined) !== runtime.foregroundCommand;
+    if (foregroundChanged) {
+      runtime.foregroundCommand = foregroundCommand || undefined;
+      this.scheduleProcessProbe(runtime);
+    }
+    if (!viewerTitleChanged && !foregroundChanged && !cwd && !foregroundCommand && commandRunning === undefined) return false;
     const current = this.deps.store.findTerminal(id);
     if (!current || current.state === 'exited') return false;
     const nextPatch: Partial<TerminalInfo> = {};
     if (cwd && cwd !== current.cwd) nextPatch.cwd = cwd;
-    if (foregroundCommand && foregroundCommand !== current.foregroundCommand) nextPatch.foregroundCommand = foregroundCommand;
+    if (foregroundCommand !== undefined && (foregroundCommand || undefined) !== current.foregroundCommand) {
+      nextPatch.foregroundCommand = foregroundCommand || undefined;
+    }
     if (commandRunning !== undefined && commandRunning !== current.commandRunning) nextPatch.commandRunning = commandRunning;
     if (Object.keys(nextPatch).length) {
       this.emit(id, { type: 'state', terminal: this.deps.store.updateTerminal(id, nextPatch) });
+      return true;
+    } else if (foregroundChanged) {
+      this.emit(id, { type: 'state', terminal: current });
       return true;
     } else if (viewerTitleChanged) {
       this.emitViewers(id, { type: 'state', terminal: this.viewerState(current) });
@@ -821,16 +935,17 @@ export class TerminalStream {
     if (!(delay > 0) || this.deps.isShuttingDown()) return;
     const info = this.deps.store.findTerminal(id);
     if (!info || info.kind !== 'shell' || info.state === 'exited') return;
-    if (this.deps.listeners.has(id) || this.deps.observers.has(id) || this.deps.hasSurfaceWatchers?.(id)) return;
+    if (this.deps.listeners.has(id) || this.deps.observers.has(id) || this.eventListeners.has(id) || this.deps.hasSurfaceWatchers?.(id)) return;
     this.cancelIdleDetach(id);
     const timer = setTimeout(() => {
       this.deps.idleDetachTimers.delete(id);
-      if (this.deps.isShuttingDown() || this.deps.listeners.has(id) || this.deps.observers.has(id) || this.deps.hasSurfaceWatchers?.(id) || this.deps.hasExclusiveOperation(id)) return;
+      if (this.deps.isShuttingDown() || this.deps.listeners.has(id) || this.deps.observers.has(id) || this.eventListeners.has(id) || this.deps.hasSurfaceWatchers?.(id) || this.deps.hasExclusiveOperation(id)) return;
       const attached = this.deps.runtime.get(id);
       if (!attached || attached.kind !== 'shell') return;
       const current = this.deps.store.findTerminal(id);
       if (!current || current.state === 'exited') return;
       this.deps.runtime.delete(id);
+      this.cancelProcessProbe(attached);
       clearTimeout(attached.shellTitleTimer);
       attached.snapshotGeneration += 1;
       const pendingSnapshot = this.deps.snapshotTimers.get(id);
@@ -855,9 +970,18 @@ export class TerminalStream {
   }
 
   emit(id: string, message: TerminalServerMessage, muxSeq?: number): void {
-    this.emitViewers(id, message.type === 'state' ? { type: 'state', terminal: this.viewerState(message.terminal) } : message, muxSeq);
+    if (message.type === 'state') message = { type: 'state', terminal: this.viewerState(message.terminal) };
+    this.emitViewers(id, message, muxSeq);
     const observation = observationFor(id, message);
     if (observation) this.deliver(id, observation);
+    if (message.type === 'state' || message.type === 'commandBlock' || message.type === 'exit') {
+      const listeners = this.eventListeners.get(id);
+      if (message.type === 'exit') {
+        this.eventListeners.delete(id);
+        this.lastNoticeAt.delete(id);
+      }
+      for (const listener of listeners ?? []) { try { listener(message); } catch { /* A listener's failure is its own. */ } }
+    }
   }
 
   private viewerState(terminal: TerminalInfo): TerminalInfo {

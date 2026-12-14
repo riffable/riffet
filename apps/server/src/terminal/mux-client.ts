@@ -59,9 +59,9 @@ export type MuxJsonEvent =
   | { event: 'sync_frame'; outputRevision?: number; quietMs?: number }
   | { event: 'surface_frame'; reason?: 'sync_frame' | 'quiet' | 'max_interval' | string; frame: Record<string, unknown> }
   | { event: 'output_lagged'; seq?: number; droppedBytes?: number }
-  | { event: 'command_block'; block: Record<string, unknown>; outputRevision?: number }
+  | { event: 'command_block'; block: Record<string, unknown>; outputRevision?: number; passwordInput?: boolean }
   | { event: 'progress'; state: string; progress?: number | null; outputRevision?: number }
-  | { event: 'notification'; title?: string; body?: string; outputRevision?: number }
+  | { event: 'notification'; title?: string; body?: string; outputRevision?: number; passwordInput?: boolean }
   | { event: 'bell'; count?: number; outputRevision?: number }
   | { event: 'clipboard_write'; location?: string; mime?: string; text?: string; byteLen?: number; truncated?: boolean; outputRevision?: number }
   | { event: 'unknown_sequence'; kind?: string; content?: string; truncated?: boolean; outputRevision?: number }

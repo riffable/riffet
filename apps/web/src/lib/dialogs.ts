@@ -22,7 +22,8 @@ export function closeDialog(): void {
 }
 
 /** `confirmLabel` names the result (「删除会话」), never 「确定」. */
-export function confirmDialog(options: { title: string; description?: string; detail?: string; confirmLabel: string; destructive?: boolean }): Promise<boolean> {
+export function confirmDialog(options: { title: string; description?: string; detail?: string; confirmLabel: string; destructive?: boolean; ifIdle?: boolean }): Promise<boolean> {
+  if (options.ifIdle && store.get().current) return Promise.resolve(false);
   return new Promise((resolve) => open({ id: ++sequence, type: 'confirm', ...options, resolve }));
 }
 

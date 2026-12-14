@@ -30,6 +30,8 @@ import type {
   AutomationRun, AutomationTrigger, PushResult, ReviewComment, Run, SearchHit, CodeDefinitions, CodeReferences, Session,
   ExternalSessionDirectory, ExternalSessionPage, SessionDeletionPreview, SessionDeletionReceipt, ToolGroupId, TerminalGridDiagnostics,
   TerminalInfo, TerminalAppearance, TerminalAttachmentPaste, TerminalPasteResult, AppearanceCatalog, ThemeLibrary, ThemeLibraryUpdate,
+  TerminalPatchInput, TerminalCommandBlock, TerminalProcessSummary, TerminalSignalName, TerminalSignalTarget,
+  TerminalRecordingStatus, TerminalSnapshotInfo,
   WorkbenchEvent, WorktreeComparison, WorktreeInfo, ReleaseNotes, ClientAccess, ModelChatConfigPatch, ModelChatSendRequest,
   ModelChatTreeSnapshot, ModelChatWireRecord, RoomSendRequest, RoomSendResponse, RoomSnapshot, RoomTurn,
 } from '@contracts';
@@ -163,6 +165,38 @@ export interface MessageSearchResult { query: string; hits: MessageSearchHit[]; 
 export interface FileSearchResult {
   entries?: FileEntry[];
   hits?: SearchHit[];
+}
+
+export interface TerminalScrollbackOptions {
+  startRow?: number;
+  rowCount?: number;
+  mode?: 'vt' | 'plain';
+  screen?: 'primary' | 'alternate';
+  unwrap?: boolean;
+  trim?: boolean;
+}
+
+export interface TerminalScrollbackResult {
+  screen: string;
+  startRow: number;
+  returnedRows: number;
+  totalScrollbackRows: number;
+  data: string;
+}
+
+export interface TerminalSearchResult {
+  needle: string;
+  totalMatches: number;
+  activeScreen: string;
+  truncated: boolean;
+  matches: Array<{
+    startRow: number;
+    startCol: number;
+    endRow: number;
+    endCol: number;
+    viewportStartRow?: number | null;
+    viewportEndRow?: number | null;
+  }>;
 }
 
 export type NativeHistoryState = ContractNativeHistoryState;
@@ -380,6 +414,30 @@ export const api = {
   terminals: () => request<TerminalInfo[]>('/api/terminals'),
   terminalsIfChanged: (etag?: string) => requestList<TerminalInfo[]>('/api/terminals', etag, timeout()),
   getTerminal: (id: string) => request<TerminalInfo>(`/api/terminals/${encodeURIComponent(id)}`),
+  patchTerminal: (id: string, input: TerminalPatchInput) => request<TerminalInfo>(`/api/terminals/${encodeURIComponent(id)}`, json('PATCH', input)),
+  searchTerminal: (id: string, q: string, maxMatches?: number, signal?: AbortSignal) =>
+    request<TerminalSearchResult>(`/api/terminals/${encodeURIComponent(id)}/search${queryString({ q, maxMatches })}`, { signal }),
+  readTerminalScrollback: (id: string, options: TerminalScrollbackOptions = {}) =>
+    request<TerminalScrollbackResult>(`/api/terminals/${encodeURIComponent(id)}/scrollback${queryString({
+      ...options, unwrap: options.unwrap?.toString(), trim: options.trim?.toString(),
+    })}`),
+  listTerminalCommands: (id: string, limit?: number) =>
+    request<{ blocks: TerminalCommandBlock[] }>(`/api/terminals/${encodeURIComponent(id)}/commands${queryString({ limit })}`),
+  getTerminalProcesses: (id: string, signal: AbortSignal = timeout()) =>
+    request<TerminalProcessSummary>(`/api/terminals/${encodeURIComponent(id)}/processes`, { signal }),
+  signalTerminal: (id: string, input: { signal: TerminalSignalName; target: TerminalSignalTarget }) =>
+    request<{ signaled: number; failed: number; targetPids: number[] }>(`/api/terminals/${encodeURIComponent(id)}/signal`, json('POST', input)),
+  getTerminalRecording: (id: string, signal?: AbortSignal) =>
+    request<TerminalRecordingStatus>(`/api/terminals/${encodeURIComponent(id)}/recording`, { signal }),
+  startTerminalRecording: (id: string) =>
+    request<TerminalRecordingStatus>(`/api/terminals/${encodeURIComponent(id)}/recording`, json('POST')),
+  stopTerminalRecording: (id: string) =>
+    request<TerminalRecordingStatus>(`/api/terminals/${encodeURIComponent(id)}/recording`, json('DELETE')),
+  terminalRecordingDownloadUrl: (id: string) => serverPath(`/api/terminals/${encodeURIComponent(id)}/recording/download`),
+  saveTerminalSnapshot: (id: string) =>
+    request<TerminalSnapshotInfo>(`/api/terminals/${encodeURIComponent(id)}/snapshot`, json('POST')),
+  getTerminalSnapshot: (id: string) =>
+    request<TerminalSnapshotInfo>(`/api/terminals/${encodeURIComponent(id)}/snapshot`),
   terminalGridDiagnostics: (id: string) => request<TerminalGridDiagnostics>(`/api/terminals/${encodeURIComponent(id)}/diagnostics`, { cache: 'no-store', signal: timeout() }),
   claimTerminal: (id: string, body: { clientId: string; takeover?: boolean }) => request<TerminalInfo>(`/api/terminals/${encodeURIComponent(id)}/claim`, json('POST', body)),
   pasteTerminalAttachments: (id: string, body: TerminalAttachmentPaste) => request<TerminalPasteResult>(`/api/terminals/${encodeURIComponent(id)}/paste-attachments`, json('POST', body)),
@@ -968,6 +1026,7 @@ export function terminalSocketUrl(id: string): string {
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('features', CLIENT_FEATURES);
   url.searchParams.set('protocol', String(TERMINAL_NO_REPLIES_PROTOCOL));
+  url.searchParams.set('streamMode', 'sync_paced');
   return url.toString();
 }
 

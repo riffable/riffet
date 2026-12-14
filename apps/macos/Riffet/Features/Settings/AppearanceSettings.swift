@@ -451,6 +451,16 @@ struct TerminalSettings: View {
                         .toggleStyle(.riffetSwitch)
                 }
 
+                SettingsRow("终端写入剪贴板") {
+                    FormSegmented("终端写入剪贴板", selection: $prefs.terminalOsc52Policy) {
+                        Text("每次询问").tag(TerminalOsc52Policy.ask)
+                        Text("允许").tag(TerminalOsc52Policy.allow)
+                        Text("拒绝").tag(TerminalOsc52Policy.deny)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
                 SettingsRow("右键行为") {
                     FormSegmented("右键行为", selection: $prefs.terminalRightClick) {
                         Text("菜单").tag(TerminalRightClickBehavior.menu)

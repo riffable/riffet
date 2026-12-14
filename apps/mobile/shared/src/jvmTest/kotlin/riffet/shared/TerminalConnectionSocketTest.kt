@@ -193,22 +193,30 @@ class TerminalConnectionSocketTest {
     @Test
     fun protocol4BinaryFramesDecompressSnapshotsAnswerPingAndSendBinaryInput() = runBlocking {
         val events = Channel<String>(Channel.UNLIMITED)
+        val clipboard = Channel<TerminalClipboardWrite>(Channel.UNLIMITED)
+        val command = TerminalCommandBlock(id = 12, cwd = "/work", status = "running", startedAtMs = 10)
         val info = TerminalInfo(id = "t1", projectId = "p1", title = "shell", kind = TerminalKind.SHELL, state = TerminalState.RUNNING,
             persistent = true, epoch = 7, cols = 100, rows = 30, createdAt = "2026-01-01T00:00:00Z", ownerId = "phone")
         val bigSnapshot = "\u001bc" + "scrollback line 中文测试\r\n".repeat(250)
-        val server = BinaryTerminalFixture(info, bigSnapshot)
+        val server = BinaryTerminalFixture(info, bigSnapshot, command)
         val client = HttpClient(CIO) { installRiffetClient() }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val connection = TerminalConnection(RiffetApi(client, server.baseUrl), "t1", "phone", scope,
                 onOutput = { text, fresh -> events.trySend("$fresh:${text.length}:${text.take(12)}") },
                 onSnapshotGrid = { cols, rows -> events.trySend("grid:$cols:$rows") },
+                maxScrollbackRows = TERMINAL_KEPT_ROWS_PHONE,
+                onClipboardWrite = { clipboard.trySend(it) },
             )
             connection.start()
             withTimeout(5_000) {
                 assertEquals("grid:100:30", events.receive())
                 assertEquals("true:${bigSnapshot.length}:${bigSnapshot.take(12)}", events.receive())
                 assertEquals("false:7:hello\r\n", events.receive())
+                connection.receiveEmulatorClipboardWrite("same OSC 52 payload from the emulator")
+                assertEquals(TerminalClipboardWrite(text = "hello", byteLen = 5), clipboard.receive())
+                assertTrue(clipboard.tryReceive().isFailure)
+                assertEquals(command, connection.lastCommandBlock.first { it != null })
                 val pongFrame = server.receivedBinary.receive()
                 assertEquals(TerminalWireFrame.PONG, pongFrame[0])
                 // Protocol 5: parser query replies are suppressed, while ?1004 focus reports pass through.
@@ -232,7 +240,11 @@ class TerminalConnectionSocketTest {
     }
 }
 
-private class BinaryTerminalFixture(private val info: TerminalInfo, private val snapshot: String) : AutoCloseable {
+private class BinaryTerminalFixture(
+    private val info: TerminalInfo,
+    private val snapshot: String,
+    private val command: TerminalCommandBlock,
+) : AutoCloseable {
     private val listener = ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"))
     private val sockets = CopyOnWriteArrayList<Socket>()
     val baseUrl = "http://127.0.0.1:${listener.localPort}"
@@ -253,6 +265,8 @@ private class BinaryTerminalFixture(private val info: TerminalInfo, private val 
         val headers = linkedMapOf<String, String>()
         val requestLine = readAsciiLine(rawIn) ?: return
         check(requestLine.contains("protocol=$TERMINAL_NO_REPLIES_PROTOCOL")) { "expected protocol=$TERMINAL_NO_REPLIES_PROTOCOL in $requestLine" }
+        check(requestLine.contains("streamMode=sync_paced"))
+        check(requestLine.contains("maxScrollbackRows=$TERMINAL_KEPT_ROWS_PHONE"))
         while (true) {
             val line = readAsciiLine(rawIn) ?: return
             if (line.isEmpty()) break
@@ -266,6 +280,12 @@ private class BinaryTerminalFixture(private val info: TerminalInfo, private val 
         writeFrame(output, 0x81, RiffetJson.instance.encodeToString(TerminalServerMessage.serializer(), TerminalServerMessage.State(info)).toByteArray())
         writeFrame(output, 0x82, encodeDeflatedSnapshot(5, 100, 30, "s4", snapshot))
         writeFrame(output, 0x82, encodeOutput(6, "s4", "hello\r\n"))
+        writeFrame(output, 0x81, RiffetJson.instance.encodeToString(
+            TerminalServerMessage.serializer(), TerminalServerMessage.CommandBlock(command),
+        ).toByteArray())
+        writeFrame(output, 0x81, RiffetJson.instance.encodeToString(
+            TerminalServerMessage.serializer(), TerminalServerMessage.Clipboard(text = "hello", byteLen = 5),
+        ).toByteArray())
         writeFrame(output, 0x82, encodePing(1_732_000_000_456L))
         while (!socket.isClosed) {
             val frame = readClientFrame(rawIn) ?: break

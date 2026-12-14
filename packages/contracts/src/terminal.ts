@@ -27,6 +27,26 @@ export interface TerminalClipboardWrite {
   byteLen: number;
   truncated?: boolean;
 }
+export interface TerminalListeningPort { port: number; pid: number; processName: string }
+export interface TerminalProcessNode {
+  pid: number; ppid: number; pgid: number; start: string; name: string;
+  command?: string; rssBytes: number; elapsedSec: number; isForeground?: boolean;
+}
+export interface TerminalProcessSummary {
+  terminalId: string; alive: boolean; rootPid?: number; foregroundCommand?: string; commandRunning?: boolean;
+  totalRssBytes: number; processCount: number; processes: TerminalProcessNode[]; listeningPorts: TerminalListeningPort[];
+  cgroupMemoryBytes?: number; cgroupOomKills?: number; complete: boolean; sampledAt: number;
+}
+export interface TerminalRecordingStatus {
+  active: boolean; fileName?: string; startedAtMs?: number; bytesWritten?: number;
+  eventsWritten?: number; truncated?: boolean; chapters?: TerminalCommandBlock[];
+}
+export interface TerminalSnapshotInfo {
+  terminalId: string; savedAt: string; cwd?: string; cols: number; rows: number; lastCommand?: string; bytes: number;
+}
+export type TerminalSignalName = 'SIGINT' | 'SIGTERM' | 'SIGKILL';
+export type TerminalSignalTarget = 'foreground' | 'tree';
+export interface TerminalPatchInput { title?: string | null; agentWritable?: boolean }
 export interface TerminalInfo {
   id: string; projectId: string; sessionId?: string; title: string;
   kind: 'shell' | 'cursor' | 'native' | 'login'; state: 'running' | 'exited' | 'detached';
@@ -52,6 +72,11 @@ export interface TerminalInfo {
   passwordInput?: boolean;
   /** Exit code of the most recently finished OSC 133 command, when known. */
   lastExitCode?: number;
+  customTitle?: string;
+  listeningPorts?: TerminalListeningPort[];
+  cgroupOomKills?: number;
+  agentWritable?: boolean;
+  recording?: boolean;
 }
 /** The live grid's dimensions and one-based row positions. Blank cells do not count as content. */
 export interface TerminalGridDiagnostics {

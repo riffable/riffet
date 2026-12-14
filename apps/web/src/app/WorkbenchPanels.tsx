@@ -33,7 +33,7 @@ export interface PanelTerminalActions {
  * desktop; a sheet on phones. It owns its mount/animation state and reads the panel state itself,
  * so opening, resizing or switching tabs re-renders this, not the workbench.
  */
-export function PanelHost({ project, sessionId, desktop, placement, orientation, canDockRight, pageOpen, belowTabStrip = false, shells, customPanel, onReference, onOpenWorktree, onWorktreeMerged, onError }: {
+export function PanelHost({ project, sessionId, desktop, placement, orientation, canDockRight, pageOpen, belowTabStrip = false, shells, customPanel, onReference, onQuoteToChat, onOpenWorktree, onWorktreeMerged, onError }: {
   project?: ProjectRecord;
   sessionId?: string;
   desktop: boolean;
@@ -53,6 +53,7 @@ export function PanelHost({ project, sessionId, desktop, placement, orientation,
     onChrome: (chrome: PanelChrome) => void;
   };
   onReference: (reference: PromptContextReference) => void;
+  onQuoteToChat?: (text: string) => void;
   onOpenWorktree: (path: string) => void;
   onWorktreeMerged: (info: { originProjectId: string; removedWorktree: boolean }) => void;
   onError: (message: string) => void;
@@ -143,7 +144,7 @@ export function PanelHost({ project, sessionId, desktop, placement, orientation,
   ) : (
     <ErrorBoundary resetKey={current.id}><Suspense fallback={loadingPanel}><ContextPanel key={current.id}
       project={current} sessionId={sessionId} previewTarget={previewTarget} chrome={chrome} shells={shells}
-      onReference={onReference} onError={onError} onOpenWorktree={onOpenWorktree} onWorktreeMerged={onWorktreeMerged}
+      onReference={onReference} onQuoteToChat={onQuoteToChat} onError={onError} onOpenWorktree={onOpenWorktree} onWorktreeMerged={onWorktreeMerged}
     /></Suspense></ErrorBoundary>
   );
   const docked = desktop && panelOpen && !floating;

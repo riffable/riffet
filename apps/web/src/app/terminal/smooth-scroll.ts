@@ -10,6 +10,8 @@ const FLING_MIN_SPEED = 0.03;
 const FLING_SAMPLE_MS = 80;
 /** Alt+wheel scrolls this many times faster, as xterm's own `fastScrollSensitivity` does. */
 const FAST_SCROLL = 5;
+const WHEEL_IDLE_MS = 120;
+const SETTLE_SPEED = 0.2;
 
 /**
  * Pixel-precise scrolling through the emulator's scrollback.
@@ -19,7 +21,7 @@ const FAST_SCROLL = 5;
  * Here the position is kept in pixels: xterm scrolls to the whole row, and the screen is shifted
  * relative to the row xterm has actually painted so a deferred `RenderDebouncer` frame never
  * flashes a full row backwards when crossing a row boundary. The row below the viewport is not
- * drawn, so a strip under one row high stays blank at the bottom edge while resting between rows.
+ * drawn, so wheel idle and touch release settle back to a whole row.
  *
  * The wheel and swipes stay xterm's whenever they belong to the program: a program that reads the
  * mouse gets them as mouse events, and the alternate screen gets them as arrow keys.
@@ -46,14 +48,19 @@ export function attachSmoothScroll(term: Terminal, host: HTMLElement, getSensiti
     // Wait for `onRender` on viewport-sized jumps instead of pushing the stale canvas off-screen.
     if (Math.abs(rowDelta) >= term.rows) return;
     const ratio = window.devicePixelRatio || 1;
-    // Whole device pixels keep text crisp once the scroll settles between rows.
+    // Whole device pixels keep text crisp during sub-row movement.
     const shift = Math.round((rowDelta * cell + offset) * ratio) / ratio;
     screen.style.transform = shift ? `translateY(${-shift}px)` : '';
   };
 
   let fling: number | undefined;
+  let wheelIdle: number | undefined;
   const stopFling = () => {
     if (fling !== undefined) { cancelAnimationFrame(fling); fling = undefined; }
+  };
+  const clearWheelIdle = () => {
+    window.clearTimeout(wheelIdle);
+    wheelIdle = undefined;
   };
 
   /** Moves by `dy` pixels (positive toward newer output); false at either end. */
@@ -79,10 +86,41 @@ export function attachSmoothScroll(term: Terminal, host: HTMLElement, getSensiti
   // Anything else that moves the viewport (new output while following, typing, the scrollbar,
   // back to live, a resize) lands on a whole row.
   const snap = () => {
+    stopFling();
+    clearWheelIdle();
     row = term.buffer.active.viewportY;
     renderedRow = row;
     offset = 0;
     paint();
+  };
+  const settle = () => {
+    stopFling();
+    if (!offset) return;
+    const cell = cellHeight();
+    if (!cell || !ownsScroll()) { snap(); return; }
+    const buffer = term.buffer.active;
+    const target = Math.min(buffer.baseY, Math.max(0, buffer.viewportY + (offset >= cell / 2 ? 1 : 0)));
+    const finish = () => {
+      offset = 0;
+      scrolling = true;
+      try { term.scrollToLine(target); }
+      finally { scrolling = false; }
+      row = term.buffer.active.viewportY;
+      paint();
+    };
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
+    let last = performance.now();
+    const step = (now: number) => {
+      fling = undefined;
+      const dy = (target - term.buffer.active.viewportY) * cell - offset;
+      const distance = Math.max(1, (now - last) * SETTLE_SPEED);
+      last = now;
+      if (!ownsScroll()) snap();
+      else if (Math.abs(dy) <= distance) finish();
+      else if (scrollBy(Math.sign(dy) * distance)) fling = requestAnimationFrame(step);
+      else finish();
+    };
+    fling = requestAnimationFrame(step);
   };
   const subscriptions = [
     term.onScroll(() => {
@@ -117,6 +155,7 @@ export function attachSmoothScroll(term: Terminal, host: HTMLElement, getSensiti
         fling = requestAnimationFrame(step);
       } else {
         fling = undefined;
+        settle();
       }
     };
     fling = requestAnimationFrame(step);
@@ -130,6 +169,8 @@ export function attachSmoothScroll(term: Terminal, host: HTMLElement, getSensiti
     const sensitivity = getSensitivity?.() ?? 1;
     stopFling();
     scrollBy(event.deltaY * lines * sensitivity * (event.altKey ? FAST_SCROLL : 1));
+    clearWheelIdle();
+    if (offset) wheelIdle = window.setTimeout(() => { wheelIdle = undefined; settle(); }, WHEEL_IDLE_MS);
     event.preventDefault();
     event.stopPropagation();
   };
@@ -137,6 +178,7 @@ export function attachSmoothScroll(term: Terminal, host: HTMLElement, getSensiti
   let swipe: { x: number; y: number; mode: 'pending' | 'vertical' | 'ignore'; samples: { y: number; t: number }[] } | undefined;
   const onTouchStart = (event: TouchEvent) => {
     stopFling();
+    clearWheelIdle();
     const touch = event.touches[0];
     swipe = event.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY, mode: 'pending', samples: [] } : undefined;
   };
@@ -173,9 +215,10 @@ export function attachSmoothScroll(term: Terminal, host: HTMLElement, getSensiti
     swipe = undefined;
     const first = samples[0];
     const last = samples[samples.length - 1];
-    if (!first || !last || last.t - first.t <= 0 || performance.now() - last.t > FLING_SAMPLE_MS || !ownsScroll()) return;
-    const speed = (first.y - last.y) / (last.t - first.t);
+    const speed = first && last && last.t > first.t && performance.now() - last.t <= FLING_SAMPLE_MS && ownsScroll()
+      ? (first.y - last.y) / (last.t - first.t) : 0;
     if (Math.abs(speed) >= FLING_MIN_SPEED) startFling(speed);
+    else settle();
   };
 
   host.addEventListener('wheel', onWheel, { capture: true, passive: false });
@@ -186,6 +229,7 @@ export function attachSmoothScroll(term: Terminal, host: HTMLElement, getSensiti
   return {
     dispose() {
       stopFling();
+      clearWheelIdle();
       subscriptions.forEach((subscription) => subscription.dispose());
       host.removeEventListener('wheel', onWheel, true);
       host.removeEventListener('touchstart', onTouchStart);

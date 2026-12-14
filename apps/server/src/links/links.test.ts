@@ -76,6 +76,21 @@ describe('server links', () => {
     expect(classifyLinkRoute('DELETE', '/api/plugin-approvals/:pluginId/:id')).toBe('deny');
   });
 
+  it('serves the terminal foundation routes on the terminal owner through a link', async () => {
+    const id = randomUUID();
+    const routes = [
+      ['PATCH', '', { title: 'Remote shell' }], ['GET', '/processes'],
+      ['POST', '/signal', { signal: 'SIGINT', target: 'foreground' }],
+      ['GET', '/recording'], ['POST', '/recording'], ['DELETE', '/recording'], ['GET', '/recording/download'],
+      ['POST', '/snapshot'], ['GET', '/snapshot'],
+    ] as const;
+    for (const [method, suffix, body] of routes) {
+      expect(classifyLinkRoute(method, `/api/terminals/:id${suffix}`)).toBe('serve');
+      const response = await a.call(method, `/api/servers/${b.serverId}/terminals/${id}${suffix}`, body);
+      expect([response.status, response.body.error?.code]).toEqual([404, 'TERMINAL_NOT_FOUND']);
+    }
+  });
+
   it('lists and decides the peer\'s approvals through the link, and keeps its plugin management closed', async () => {
     const peer = `/api/servers/${b.serverId}`;
     expect((await a.call(`GET`, `${peer}/plugin-approvals`)).status).toBe(200);

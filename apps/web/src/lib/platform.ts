@@ -10,8 +10,14 @@ export function shortcutLabel(key: string): string {
   return isApplePlatform ? `⌘${key}` : `Ctrl+${key}`;
 }
 
+/** URL.hostname normalizes IPv4 spelling and converts mapped IPv6 addresses to hex. */
+export function isLoopbackHost(hostname: string): boolean {
+  return ['localhost', 'localhost.', '::1', '[::1]'].includes(hostname)
+    || /^127(?:\.\d{1,3}){3}$/.test(hostname)
+    || /^\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\]$/.test(hostname);
+}
+
 /** Which machine this workbench is served from: the reader's own, or one reached over the network. */
 export function hostInfo(): { local: boolean; address: string } {
-  const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname);
-  return { local, address: window.location.host };
+  return { local: isLoopbackHost(window.location.hostname), address: window.location.host };
 }

@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 
 /**
- * Quotes for a conversation's composer from outside its transcript: a passage selected in a file's
- * rendered preview, in the side panel. The composer takes them as it takes a transcript quote
+ * Quotes for a composer from outside its transcript, including the file preview and shell panel.
+ * The composer takes them as it takes a transcript quote
  * (`quotes.ts`), so the Agent reads the passage itself, not only where it came from.
  */
 const listeners = new Map<string, Set<(text: string) => void>>();

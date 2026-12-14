@@ -265,7 +265,7 @@ internal class ScreenPainter(private val measurer: TextMeasurer, private val bas
     private var cachedCellWidth = -1f
     private var cachedCellHeight = -1f
     /** Bounded 512-entry LRU cache of compiled row layouts keyed by frozen [TerminalRow] identity. */
-    private val rowCache = LinkedHashMap<RowCacheKey, CompiledRow>(64)
+    private val rowCache = LinkedHashMap<RowCacheKey, CompiledRow>(ROW_CACHE_LIMIT)
 
     fun draw(scope: DrawScope, screen: TerminalFrame, palette: TerminalPalette, cell: CellMetrics) = with(scope) {
         drawRect(Color(palette.background))

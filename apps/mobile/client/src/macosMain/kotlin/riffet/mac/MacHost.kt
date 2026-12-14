@@ -29,6 +29,8 @@ import riffet.shared.DeviceTokenStore
 import riffet.shared.ForegroundAppearance
 import riffet.shared.IssuedDevice
 import riffet.contracts.TerminalAppearance
+import riffet.contracts.TerminalClipboardWrite
+import riffet.contracts.TERMINAL_KEPT_ROWS_MAC
 import riffet.shared.TerminalConnection
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetClientConfig
@@ -377,13 +379,23 @@ class MacHost(private val secrets: SecretStore) {
      * The terminal socket for [terminalId], on this host's scope. [onOutput] receives the server's
      * bytes as text; `fresh` marks the full-screen snapshot each connection starts with.
      */
-    fun openTerminal(terminalId: String, clientId: String, onOutput: (String, Boolean, Int, Int) -> Unit): TerminalConnection? {
+    fun openTerminal(terminalId: String, clientId: String, onOutput: (String, Boolean, Int, Int) -> Unit): TerminalConnection? =
+        openTerminal(terminalId, clientId, null, onOutput)
+
+    fun openTerminal(
+        terminalId: String,
+        clientId: String,
+        onClipboardWrite: ((TerminalClipboardWrite) -> Unit)?,
+        onOutput: (String, Boolean, Int, Int) -> Unit,
+    ): TerminalConnection? {
         val api = api ?: return null
         var columns = 100
         var rows = 40
         return TerminalConnection(api, terminalId, clientId, scope,
             onOutput = { data, fresh -> onOutput(data, fresh, columns, rows) },
             onSnapshotGrid = { cols, height -> columns = cols; rows = height },
+            maxScrollbackRows = TERMINAL_KEPT_ROWS_MAC,
+            onClipboardWrite = onClipboardWrite,
         ).also { it.start() }
     }
 

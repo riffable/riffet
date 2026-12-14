@@ -246,7 +246,7 @@ pub fn signal(handle: &Handle, sig: i32) -> bool {
     if sig == 0 {
         return pin(handle.pid).is_ok_and(|current| current.token == handle.token);
     }
-    matches!(sig, libc::SIGTERM | libc::SIGKILL)
+    matches!(sig, libc::SIGINT | libc::SIGTERM | libc::SIGKILL)
         && unsafe { riffet_signal(handle.token.as_ptr(), sig) == 0 }
 }
 

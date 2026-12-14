@@ -15,7 +15,7 @@ import {
   MIN_TERMINAL_SCROLL_SENSITIVITY, setDisplaySettings, TERMINAL_FONT_PRESETS, TERMINAL_FONT_WEIGHTS,
   useDisplaySettings, type TerminalBellMode, type TerminalCursorStyle,
   type TerminalFontWeight, type TerminalMobileKeyId, type TerminalRendererMode,
-  type TerminalRightClickBehavior,
+  type TerminalOsc52Policy, type TerminalRightClickBehavior,
 } from '@/lib/display-settings';
 import { useTheme } from '@/lib/theme';
 import { customThemeAnsi } from '@/lib/theme-library';
@@ -339,6 +339,18 @@ export function TerminalSettingsSection({ settings, onSaved, onError }: ServerSe
       </Row>
       <Row title={t`选中即复制`}>
         <Switch checked={display.terminalCopyOnSelect} onCheckedChange={(terminalCopyOnSelect) => setDisplaySettings({ terminalCopyOnSelect })} aria-label={t`选中即复制`} />
+      </Row>
+      <Row title={t`终端写入剪贴板`}>
+        <Segmented<TerminalOsc52Policy>
+          ariaLabel={t`终端写入剪贴板`}
+          value={display.terminalOsc52Policy}
+          onChange={(terminalOsc52Policy) => setDisplaySettings({ terminalOsc52Policy })}
+          options={[
+            { value: 'ask', label: t`询问` },
+            { value: 'allow', label: t`允许` },
+            { value: 'deny', label: t`拒绝` },
+          ]}
+        />
       </Row>
       <Row title={t`右键行为`}>
         <Segmented<TerminalRightClickBehavior>

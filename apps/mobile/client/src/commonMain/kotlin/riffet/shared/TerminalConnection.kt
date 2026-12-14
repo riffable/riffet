@@ -31,6 +31,8 @@ import riffet.contracts.CLIENT_WORK_BUDGET_TERMINAL_INPUT_ENTRIES
 import riffet.contracts.TERMINAL_ACK_CHARS
 import riffet.contracts.TerminalAppearance
 import riffet.contracts.TerminalClientMessage
+import riffet.contracts.TerminalClipboardWrite
+import riffet.contracts.TerminalCommandBlock
 import riffet.contracts.TerminalInfo
 import riffet.contracts.TerminalServerMessage
 import riffet.contracts.TerminalState
@@ -91,6 +93,13 @@ private val requestedAppearances = MutableStateFlow<Map<String, TerminalAppearan
 internal fun isTerminalFocusReport(data: String): Boolean =
     data == "\u001b[I" || data == "\u001b[O"
 
+fun terminalClipboardPreview(write: TerminalClipboardWrite): String {
+    val prefix = write.text.take(160)
+    val preview = if (prefix.lastOrNull()?.isHighSurrogate() == true) prefix.dropLast(1) else prefix
+    val singleLine = preview.replace('\r', '␍').replace('\n', '␊').replace('\t', '␉')
+    return if (preview.length < write.text.length || write.truncated == true) "$singleLine…" else singleLine
+}
+
 class TerminalConnection(
     private val api: RiffetApi,
     private val terminalId: String,
@@ -99,12 +108,26 @@ class TerminalConnection(
     private val onOutput: (data: String, fresh: Boolean) -> Unit,
     private val retry: RetryPolicy = RetryPolicy(),
     private val onSnapshotGrid: ((Int, Int) -> Unit)? = null,
+    private val maxScrollbackRows: Int? = null,
+    private val onClipboardWrite: ((TerminalClipboardWrite) -> Unit)? = null,
 ) {
     private val _link = MutableStateFlow<TerminalLink>(TerminalLink.Connecting)
     val link: StateFlow<TerminalLink> = _link.asStateFlow()
 
     private val _info = MutableStateFlow<TerminalInfo?>(null)
     val info: StateFlow<TerminalInfo?> = _info.asStateFlow()
+
+    private val _lastCommandBlock = MutableStateFlow<TerminalCommandBlock?>(null)
+    val lastCommandBlock: StateFlow<TerminalCommandBlock?> = _lastCommandBlock.asStateFlow()
+
+    @Volatile private var legacyClipboard = false
+
+    /** Only legacy JSON streams take clipboard writes from live emulator output. */
+    fun receiveEmulatorClipboardWrite(text: String) {
+        if (legacyClipboard && text.isNotEmpty()) {
+            onClipboardWrite?.invoke(TerminalClipboardWrite(text = text, byteLen = text.encodeToByteArray().size.toLong()))
+        }
+    }
 
     /** The most recent server error or local refusal of user input. */
     private val _notice = MutableStateFlow<String?>(null)
@@ -139,6 +162,8 @@ class TerminalConnection(
 
     fun close() {
         generation += 1
+        legacyClipboard = false
+        _lastCommandBlock.value = null
         disconnect()
         job?.cancel()
         job = null
@@ -287,9 +312,10 @@ class TerminalConnection(
             var activeDial: Int? = null
             try {
                 AppLog.log(TAG, "dial attempt=$attempt terminal=$terminalId")
-                api.terminalSocket(terminalId) {
+                api.terminalSocket(terminalId, maxScrollbackRows = maxScrollbackRows) {
                     // Flips to true once the server sends a protocol 4+ binary frame; older servers stay on JSON.
                     var binaryProtocol = false
+                    var structuredClipboard = false
                     suspend fun emit(message: TerminalClientMessage?) {
                         if (message == null) return
                         if (binaryProtocol && message is TerminalClientMessage.Input) {
@@ -389,6 +415,7 @@ class TerminalConnection(
                                 when (val frame = next.frame) {
                                     is Frame.Binary -> {
                                         binaryProtocol = true
+                                        legacyClipboard = false
                                         when (val decoded = decodeServerBinaryFrame(frame.readBytes())) {
                                             is TerminalBinaryServerFrame.Ping -> send(Frame.Binary(true, encodePongBinaryFrame(decoded.timestamp)))
                                             is TerminalBinaryServerFrame.Pong -> Unit
@@ -400,8 +427,24 @@ class TerminalConnection(
                                     is Frame.Text -> {
                                         val message = decode(frame.readText()) ?: continue
                                         when (message) {
-                                            is TerminalServerMessage.Snapshot -> applySnapshot(message.streamId, message.sequence, message.cols.toInt(), message.rows.toInt(), message.data)
-                                            is TerminalServerMessage.Output -> applyOutput(message.streamId, message.sequence, message.data)
+                                            is TerminalServerMessage.Snapshot -> {
+                                                legacyClipboard = !binaryProtocol && !structuredClipboard
+                                                applySnapshot(message.streamId, message.sequence, message.cols.toInt(), message.rows.toInt(), message.data)
+                                            }
+                                            is TerminalServerMessage.Output -> {
+                                                legacyClipboard = !binaryProtocol && !structuredClipboard
+                                                applyOutput(message.streamId, message.sequence, message.data)
+                                            }
+                                            is TerminalServerMessage.CommandBlock -> _lastCommandBlock.value = message.block
+                                            is TerminalServerMessage.Clipboard -> {
+                                                structuredClipboard = true
+                                                legacyClipboard = false
+                                                if (message.text.isNotEmpty() && (message.mime == "text/plain" || message.mime.startsWith("text/plain;"))) {
+                                                    onClipboardWrite?.invoke(TerminalClipboardWrite(
+                                                        message.location, message.mime, message.text, message.byteLen, message.truncated,
+                                                    ))
+                                                }
+                                            }
                                             is TerminalServerMessage.State -> {
                                                 val previousOwner = _info.value?.ownerId
                                                 _info.value = message.terminal
@@ -466,6 +509,7 @@ class TerminalConnection(
             } catch (error: Throwable) {
                 AppLog.log(TAG, "failed ${error::class.simpleName}: ${error.message}")
             } finally {
+                legacyClipboard = false
                 activeDial?.let { disconnect(it) }
             }
             if (exited) return

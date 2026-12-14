@@ -6,7 +6,7 @@ import { AppError, requireString } from '../errors.js';
 import { isAgentTerminal } from '../terminal/kinds.js';
 import type { RouteDeps } from './deps.js';
 
-/** Saved before writing to tmux: a restart must never replay an unacknowledged paste. */
+/** Saved before writing to riffet-mux: a restart must never replay an unacknowledged paste. */
 interface PasteReceipt {
   terminalId: string;
   fingerprint: string;
@@ -84,7 +84,7 @@ export function registerTerminalAttachmentRoutes(app: FastifyInstance, { store, 
         return { requestId: input.requestId, status: 'completed' };
       } catch (error) {
         if (!attempted) throw error;
-        // tmux may have consumed the paste before its acknowledgement was lost. Do not retry it.
+        // riffet-mux may have consumed the paste before its acknowledgement was lost. Do not retry it.
         store.setSetting(key, { ...receipt, status: 'unknown' });
         return { requestId: input.requestId, status: 'unknown' };
       }

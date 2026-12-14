@@ -16,6 +16,16 @@ msgstr "[进程已退出，退出码 {0}]"
 msgid "[进程已退出]"
 msgstr "[进程已退出]"
 
+#. placeholder {0}: summary.processCount
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "{0, plural, other {# 个进程}}"
+msgstr "{0, plural, other {# 个进程}}"
+
+#. placeholder {0}: result.failed
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "{0, plural, other {未能向 # 个进程发送信号}}"
+msgstr "{0, plural, other {未能向 # 个进程发送信号}}"
+
 #. placeholder {0}: terminal.title
 #: src/app/terminal/TerminalView.tsx
 msgid "{0} 终端"
@@ -109,6 +119,10 @@ msgstr "下条消息生效"
 msgid "下次启动时生效"
 msgstr "下次启动时生效"
 
+#: src/app/terminal/TerminalPane.tsx
+msgid "下载录制"
+msgstr "下载录制"
+
 #: src/app/terminal/TerminalView.tsx
 msgctxt "terminal-interrupt-action"
 msgid "中断"
@@ -126,10 +140,6 @@ msgstr "中断进程 (SIGINT)"
 #: src/app/terminal/useConversationCommands.ts
 msgid "交接会话…"
 msgstr "交接会话…"
-
-#: src/app/terminal/TerminalPane.tsx
-msgid "从预设新建终端"
-msgstr "从预设新建终端"
 
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "代码与本轮开始前一致，无需回退"
@@ -180,14 +190,38 @@ msgstr "保存"
 msgid "保存检查点"
 msgstr "保存检查点"
 
+#: src/app/terminal/TerminalPane.tsx
+msgid "保存画面快照"
+msgstr "保存画面快照"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "信号目标"
+msgstr "信号目标"
+
 #: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "停止中"
 msgstr "停止中"
 
+#: src/app/terminal/TerminalPane.tsx
+msgid "停止录制"
+msgstr "停止录制"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "允许 Agent 写入"
+msgstr "允许 Agent 写入"
+
+#: src/app/terminal/TerminalView.tsx
+msgid "允许终端写入剪贴板？"
+msgstr "允许终端写入剪贴板？"
+
 #: src/app/terminal/useConversationCommands.ts
 msgid "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
 msgstr "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
+
+#: src/app/terminal/TerminalSearchBar.tsx
+msgid "共 {serverCount} 个"
+msgstr "共 {serverCount} 个"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "关闭快速模式"
@@ -210,6 +244,10 @@ msgstr "其他 Agent"
 msgid "其他设备正在控制"
 msgstr "其他设备正在控制"
 
+#: src/app/terminal/TerminalView.tsx
+msgid "写入剪贴板"
+msgstr "写入剪贴板"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "分享会话…"
 msgstr "分享会话…"
@@ -231,6 +269,22 @@ msgstr "切换终端视图"
 msgctxt "terminal-change-delete"
 msgid "删除"
 msgstr "删除"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "刷新进程"
+msgstr "刷新进程"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "前台"
+msgstr "前台"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "前台进程"
+msgstr "前台进程"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "前台进程会立即退出，未保存的数据可能丢失。"
+msgstr "前台进程会立即退出，未保存的数据可能丢失。"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "加入队列"
@@ -321,6 +375,11 @@ msgstr "回退"
 msgid "回退代码到本轮开始前？"
 msgstr "回退代码到本轮开始前？"
 
+#. placeholder {0}: summary.cgroupOomKills
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "因内存不足终止进程 {0} 次"
+msgstr "因内存不足终止进程 {0} 次"
+
 #: src/app/terminal/useConversationCommands.ts
 msgid "在侧边讨论"
 msgstr "在侧边讨论"
@@ -346,6 +405,14 @@ msgstr "处理终端未发送内容后生效"
 msgid "复制 {copy}"
 msgstr "复制 {copy}"
 
+#: src/app/terminal/TerminalPane.tsx
+msgid "复制上一条命令输出"
+msgstr "复制上一条命令输出"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "子进程树"
+msgstr "子进程树"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "存为自动化…"
 msgstr "存为自动化…"
@@ -357,6 +424,10 @@ msgstr "完成后会自动发送排队的消息。"
 #: src/app/terminal/BlockageNotice.tsx
 msgid "完成当前确认后生效"
 msgstr "完成当前确认后生效"
+
+#: src/app/terminal/TerminalSearchBar.tsx
+msgid "完整回看记录中有 {serverCount} 个匹配"
+msgstr "完整回看记录中有 {serverCount} 个匹配"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "密码输入中"
@@ -390,6 +461,10 @@ msgstr "已交接给 {successorAgentLabel}，在新会话中继续。"
 msgid "已保存检查点"
 msgstr "已保存检查点"
 
+#: src/app/terminal/TerminalPane.tsx
+msgid "已保存画面快照"
+msgstr "已保存画面快照"
+
 #: src/app/terminal/ConversationQueries.tsx
 msgid "已停用"
 msgstr "已停用"
@@ -402,6 +477,10 @@ msgstr "已删除的会话"
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "已回退 {0} 个文件"
 msgstr "已回退 {0} 个文件"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "已复制命令输出"
+msgstr "已复制命令输出"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
@@ -424,13 +503,36 @@ msgstr "已退出"
 msgid "已退出计划模式"
 msgstr "已退出计划模式"
 
+#. placeholder {0}: formatBytes(summary.totalRssBytes)
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "常驻内存 {0}"
+msgstr "常驻内存 {0}"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "开始录制"
+msgstr "开始录制"
+
+#: src/app/terminal/TerminalView.tsx
+msgctxt "session-quote-action"
+msgid "引用"
+msgstr "引用"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "引用到会话"
+msgstr "引用到会话"
+
 #: src/app/terminal/BlockageNotice.tsx
+#: src/app/terminal/TerminalProcessesDialog.tsx
 msgid "强制结束"
 msgstr "强制结束"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "强制结束会话？"
 msgstr "强制结束会话？"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "强制结束进程？"
+msgstr "强制结束进程？"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "当前任务暂不接受补充"
@@ -460,6 +562,10 @@ msgstr "当前已切换为 {fallbackActualLabel}"
 msgid "当前提供商没有这个模型"
 msgstr "当前提供商没有这个模型"
 
+#: src/app/terminal/TerminalPane.tsx
+msgid "当前没有可用的上一条命令输出"
+msgstr "当前没有可用的上一条命令输出"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "待恢复"
 msgstr "待恢复"
@@ -487,9 +593,22 @@ msgctxt "terminal-resume-session"
 msgid "恢复会话"
 msgstr "恢复会话"
 
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "所有子进程会立即退出，未保存的数据可能丢失。"
+msgstr "所有子进程会立即退出，未保存的数据可能丢失。"
+
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "打开"
 msgstr "打开"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "打开浏览器面板"
+msgstr "打开浏览器面板"
+
+#. placeholder {0}: firstPort.port
+#: src/app/terminal/TerminalPane.tsx
+msgid "打开端口 {0}"
+msgstr "打开端口 {0}"
 
 #: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
@@ -501,6 +620,11 @@ msgstr "打开终端"
 #: src/app/terminal/TerminalView.tsx
 msgid "接管"
 msgstr "接管"
+
+#. placeholder {0}: formatBytes(summary.cgroupMemoryBytes)
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "控制组内存 {0}"
+msgstr "控制组内存 {0}"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "提供商设置"
@@ -531,6 +655,10 @@ msgstr "无法保存模型设置"
 msgid "无法停止回复"
 msgstr "无法停止回复"
 
+#: src/app/terminal/TerminalPane.tsx
+msgid "无法写入剪贴板"
+msgstr "无法写入剪贴板"
+
 #: src/app/terminal/useNativeConfigSwitch.ts
 msgid "无法切换工作模式"
 msgstr "无法切换工作模式"
@@ -546,6 +674,10 @@ msgstr "无法切换模型"
 #: src/app/terminal/useNativeSendCommands.ts
 msgid "无法发送给参与者"
 msgstr "无法发送给参与者"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "无法发送进程信号"
+msgstr "无法发送进程信号"
 
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "无法另开会话"
@@ -570,6 +702,10 @@ msgstr "无法粘贴附件"
 #: src/app/terminal/nativeSessionNotices.ts
 msgid "无法解析 {backendLabel} 的会话存储，请查看后端版本与诊断信息。"
 msgstr "无法解析 {backendLabel} 的会话存储，请查看后端版本与诊断信息。"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "无法读取终端进程"
+msgstr "无法读取终端进程"
 
 #: src/app/terminal/useNativeQueue.tsx
 msgid "无法读取附件"
@@ -602,6 +738,10 @@ msgstr "更多操作"
 #: src/app/terminal/NativeSession.tsx
 msgid "未命名会话"
 msgstr "未命名会话"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "未读取到终端进程"
+msgstr "未读取到终端进程"
 
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "本轮开始前没有检查点，无法回退代码。"
@@ -673,9 +813,21 @@ msgstr "正在检查控制权"
 msgid "正在申请"
 msgstr "正在申请"
 
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "正在读取进程"
+msgstr "正在读取进程"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "正在重新连接"
 msgstr "正在重新连接"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "此服务器没有提供终端进程信息"
+msgstr "此服务器没有提供终端进程信息"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "此服务器没有提供该终端操作"
+msgstr "此服务器没有提供该终端操作"
 
 #: src/app/terminal/ConversationQueries.tsx
 msgid "没有 MCP 服务"
@@ -684,6 +836,10 @@ msgstr "没有 MCP 服务"
 #: src/app/terminal/ConversationQueries.tsx
 msgid "没有匹配项"
 msgstr "没有匹配项"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "没有可发送信号的进程"
+msgstr "没有可发送信号的进程"
 
 #: src/app/terminal/ConversationQueries.tsx
 msgid "没有可用命令"
@@ -708,6 +864,11 @@ msgstr "用法：/fast [on|off]"
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "由 {parentAgentLabel} 交接自"
 msgstr "由 {parentAgentLabel} 交接自"
+
+#: src/app/terminal/TerminalPane.tsx
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "监听端口"
+msgstr "监听端口"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "目标不能与子命令同名"
@@ -760,9 +921,21 @@ msgstr "粘贴结果待确认，请检查终端。"
 msgid "终端已关闭"
 msgstr "终端已关闭"
 
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "终端已退出"
+msgstr "终端已退出"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "终端控制权或输入位置已变更，请重新粘贴。"
 msgstr "终端控制权或输入位置已变更，请重新粘贴。"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "终端操作"
+msgstr "终端操作"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "终端操作失败"
+msgstr "终端操作失败"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "终端未在运行"
@@ -914,6 +1087,15 @@ msgstr "这条命令不能定时发送"
 msgid "进入计划模式"
 msgstr "进入计划模式"
 
+#: src/app/terminal/TerminalPane.tsx
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "进程与端口"
+msgstr "进程与端口"
+
+#: src/app/terminal/TerminalProcessesDialog.tsx
+msgid "进程树"
+msgstr "进程树"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "连接中"
@@ -970,9 +1152,17 @@ msgstr "重启并应用"
 msgid "重启并应用？"
 msgstr "重启并应用？"
 
+#: src/app/terminal/TerminalPane.tsx
+msgid "重命名"
+msgstr "重命名"
+
 #: src/app/terminal/useConversationCommands.ts
 msgid "重命名会话"
 msgstr "重命名会话"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "重命名终端"
+msgstr "重命名终端"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "重新打开"
@@ -1026,6 +1216,10 @@ msgstr "需要登录 {backendLabel}"
 #: src/app/terminal/NativeSession.tsx
 msgid "需要确认工作区信任"
 msgstr "需要确认工作区信任"
+
+#: src/app/terminal/TerminalPane.tsx
+msgid "预设终端"
+msgstr "预设终端"
 
 #: src/app/terminal/TerminalPane.tsx
 msgid "默认 Shell"

@@ -6,6 +6,15 @@ import SwiftUI
 import RiffetKit
 import UniformTypeIdentifiers
 
+private enum TerminalOsc52Policy: String {
+    case ask, allow, deny
+
+    static let key = "riffet.ios.terminal-osc52-policy"
+    static var current: Self {
+        UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .ask
+    }
+}
+
 struct TerminalPage: View {
     let workbench: Workbench
     let projectID: String
@@ -13,6 +22,7 @@ struct TerminalPage: View {
     var terminalID: String? = nil
     @Environment(\.scenePhase) private var phase
     @Environment(\.palette) private var palette
+    @AppStorage(TerminalOsc52Policy.key) private var terminalOsc52Policy = TerminalOsc52Policy.ask
     @State private var controller = IOSTerminalController()
     @State private var terminals: [TerminalInfo] = []
     @State private var selectedID: String?
@@ -91,6 +101,11 @@ struct TerminalPage: View {
                             Section { Button("结束这个 Shell", systemImage: "xmark.circle", role: .destructive) { terminate = true } }
                         }
                     }
+                    Picker("终端写入剪贴板", selection: $terminalOsc52Policy) {
+                        Text("每次询问").tag(TerminalOsc52Policy.ask)
+                        Text("允许").tag(TerminalOsc52Policy.allow)
+                        Text("拒绝").tag(TerminalOsc52Policy.deny)
+                    }
                 } label: { Label("终端操作", systemImage: "ellipsis.circle") }
             }
         }
@@ -113,6 +128,7 @@ struct TerminalPage: View {
                 // Keep the live socket across brief Control Center pulls or app switches (< 20 s).
                 if controller.connection == nil { reconnect() }
             } else {
+                controller.clipboardRequest = nil
                 beginBackgroundGrace()
             }
         }
@@ -123,6 +139,15 @@ struct TerminalPage: View {
         .confirmationDialog("结束这个 Shell？", isPresented: $terminate, titleVisibility: .visible) {
             Button("结束 Shell", role: .destructive) { Task { await close() } }
         } message: { Text("Shell 及其中运行的进程会结束。") }
+        .alert("允许终端写入剪贴板？", isPresented: Binding(
+            get: { controller.clipboardRequest != nil },
+            set: { if !$0 { controller.clipboardRequest = nil } }
+        ), presenting: controller.clipboardRequest) { request in
+            Button("写入") { controller.confirmClipboardWrite(request) }
+            Button("取消", role: .cancel) {}
+        } message: { request in
+            Text(verbatim: TerminalConnectionKt.terminalClipboardPreview(write: request.write))
+        }
     }
 
     /// One notice for the bar: a failure outranks the connection's own status; a live terminal says nothing.
@@ -274,7 +299,13 @@ final class IOSTerminalController {
     /// No link is trying on its own: paused, or the service was unreachable.
     private(set) var reconnectable = false
     private(set) var pasting = false
+    struct ClipboardRequest {
+        let write: TerminalClipboardWrite
+        let generation: Int
+    }
+    var clipboardRequest: ClipboardRequest?
     @ObservationIgnored var connection: TerminalConnection?
+    @ObservationIgnored private var readingLiveOutput = false
     @ObservationIgnored weak var view: RemoteTerminalView?
     @ObservationIgnored weak var container: RemoteTerminalContainer?
     @ObservationIgnored private var tint: TerminalRetint?
@@ -310,7 +341,16 @@ final class IOSTerminalController {
             guard let self, self.generation == token else { return }
             self.output(data, fresh: fresh, cols: cols, rows: rows)
         }
-        connection = workbench.host.openTerminalForStore(store: workbench.store, terminalId: terminalID, clientId: Self.clientID) { data, fresh, cols, rows in
+        connection = workbench.host.openTerminalForStore(
+            store: workbench.store, terminalId: terminalID, clientId: Self.clientID,
+            maxScrollbackRows: BudgetsKt.TERMINAL_KEPT_ROWS_PHONE,
+            onClipboardWrite: { [weak self] write in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == token else { return }
+                    self.receiveClipboardWrite(write)
+                }
+            }
+        ) { data, fresh, cols, rows in
             inbox.append(data, fresh: fresh.boolValue, cols: cols.intValue, rows: rows.intValue)
         }
         guard let connection else { status = String(localized: "服务器未连接", bundle: .riffet); reconnectable = true; return }
@@ -437,6 +477,7 @@ final class IOSTerminalController {
         view?.inputAllowed = false
         pending = []
         pasting = false
+        clipboardRequest = nil
         originalOutput = ""
         originalBytes = 0
     }
@@ -459,7 +500,30 @@ final class IOSTerminalController {
             if originalBytes <= 2 * 1024 * 1024 { originalOutput?.append(data) }
             else { originalOutput = nil }
         }
+        readingLiveOutput = !fresh
+        defer { readingLiveOutput = false }
         view.feed(text: tint?.transform(data: data) ?? data)
+    }
+
+    func receiveEmulatorClipboardWrite(from source: SwiftTerm.TerminalView, text: String) {
+        guard readingLiveOutput, source === view else { return }
+        connection?.receiveEmulatorClipboardWrite(text: text)
+    }
+
+    private func receiveClipboardWrite(_ write: TerminalClipboardWrite) {
+        guard UIApplication.shared.applicationState == .active else { return }
+        switch TerminalOsc52Policy.current {
+        case .deny: return
+        case .allow: UIPasteboard.general.string = write.text
+        case .ask:
+            if clipboardRequest == nil { clipboardRequest = ClipboardRequest(write: write, generation: generation) }
+        }
+    }
+
+    func confirmClipboardWrite(_ request: ClipboardRequest) {
+        guard request.generation == generation, UIApplication.shared.applicationState == .active,
+              TerminalOsc52Policy.current != .deny else { return }
+        UIPasteboard.general.string = request.write.text
     }
 
     func applyAppearance(theme: ThemeEntry, dark appDark: Bool) {
@@ -642,7 +706,8 @@ private struct IOSTerminalSurface: UIViewRepresentable {
         }
         func bell(source: SwiftTerm.TerminalView) { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
-            // A remote process cannot silently replace the phone's clipboard.
+            guard let text = String(data: content, encoding: .utf8) else { return }
+            controller.receiveEmulatorClipboardWrite(from: source, text: text)
         }
         func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {}
     }

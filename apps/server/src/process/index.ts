@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { constants as osConstants } from 'node:os';
 import { setProcessTableProvider, type ProcessEntry } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET as budget } from '../../../../packages/contracts/src/budgets.js';
 
@@ -396,12 +397,12 @@ export class ProcessControls {
   }
 
   /** A stop operation retains the original kernel reference through its grace period. */
-  async signal(row: ProcessRow, signal: 'SIGTERM' | 'SIGKILL'): Promise<boolean> {
+  async signal(row: ProcessRow, signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL'): Promise<boolean> {
     const held = this.pins.get(`${row.pid}/${row.pgid}/${row.start}`);
     if (!held) return false;
     diagnostics.signals += 1;
     const ok = await query<boolean>({ op: 'signal', token: held.token, keep: true, pid: row.pid,
-      pgid: row.pgid, start: row.start, signal: signal === 'SIGTERM' ? 15 : 9 }) === true;
+      pgid: row.pgid, start: row.start, signal: osConstants.signals[signal] }) === true;
     if (!ok) diagnostics.signalFailures += 1;
     return ok;
   }

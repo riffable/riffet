@@ -12059,6 +12059,26 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Allow" } }
       }
     },
+    "终端写入剪贴板" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Terminal clipboard writes" } }
+      }
+    },
+    "每次询问" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ask each time" } }
+      }
+    },
+    "允许终端写入剪贴板？" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Allow the terminal to write to the clipboard?" } }
+      }
+    },
+    "写入" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Write" } }
+      }
+    },
     "拒绝" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Deny" } }

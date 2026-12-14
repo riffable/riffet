@@ -26,9 +26,10 @@ import { IM_TOOLS, type ImReadingTools } from './im-tools.js';
 import { buildRemoteTools, callRemoteTool, maxRemoteWaitSeconds, REMOTE_TOOL_NAMES, type LinkedServersSource } from './remote.js';
 import type { RemoteJobDelivery } from './remote-delivery.js';
 import { callDeviceTool } from './device-calls.js';
+import { callTerminalTool, type TerminalMcpHost } from './terminal-tools.js';
 import {
   AGENT_NAMES, AGENT_TOOLS, CORE_NAMES, DEVICE_ERRORS, DEVICE_TOOLS, REMOTE_CATALOG, ROOM_READ_TOOL, TASK_NAMES, TASK_TOOLS, TOOLS, WORKBENCH_TOOLS,
-  allowsAssistantTool, errorResult, intArg, stringArg, textResult, type AssistantRole, type DeviceTool, type McpToolResult,
+  TERMINAL_NAMES, TERMINAL_TOOLS, allowsAssistantTool, errorResult, intArg, stringArg, textResult, type AssistantRole, type DeviceTool, type McpToolResult,
 } from './tool-catalog.js';
 
 export type { DeviceTool, McpToolResult } from './tool-catalog.js';
@@ -82,10 +83,11 @@ export interface SessionQuestionTools { ask(sessionId: string, text: unknown, op
 export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; room?: () => RoomReadTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
   boundWorkItem?(sessionId: string): string | undefined;
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
+  terminal?: () => TerminalMcpHost | undefined;
   activeWorkbenchRun?(sessionId: string): string | undefined;
   /** Whether a conversation started from the composer is given a task (`workItems.composerSessions`). */
   composerTasks?: () => boolean;
-  /** The calling backend's own MCP tool timeout, used to clamp remote wait seconds under it. */
+  /** The calling backend's own MCP tool timeout, used to clamp remote and terminal waits. */
   callerMcpTimeoutSeconds?: (backendId: NativeBackendId) => number | undefined;
   /** Async remote-job completion delivery (SSE watchers, foreground leases). */
   remoteDelivery?: RemoteJobDelivery }
@@ -100,6 +102,7 @@ export interface RiffetMcpCatalogSnapshot {
   device: readonly ToolDefinition[];
   screen: readonly ToolDefinition[];
   window: readonly ToolDefinition[];
+  terminal: readonly ToolDefinition[];
   assistant: readonly ToolDefinition[];
   capabilities: ReadonlyArray<{ id: string; domain: string; description: string; inputSchema?: Record<string, unknown> }>;
   plugins: ReadonlyArray<{ id: string; owner: string; toolPrefix: string; enabled: boolean; tools: readonly ToolDefinition[] }>;
@@ -118,7 +121,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   constructor(private readonly deps: RiffetMcpDeps) {}
 
   registerCapabilities(catalog: CapabilityCatalog): void {
-    const reserved = new Set([...CORE_NAMES, ...TASK_NAMES, ...this.deps.assistant?.()?.tools.keys() ?? [],
+    const reserved = new Set([...CORE_NAMES, ...TASK_NAMES, ...TERMINAL_NAMES, ...this.deps.assistant?.()?.tools.keys() ?? [],
       ...DEVICE_TOOLS.map(tool => tool.name), ...WINDOW_TOOLS.map(tool => tool.name), ...SCREEN_TOOLS.map(tool => tool.name), SCREEN_HELP_TOOL.name]);
     for (const name of catalog.commands.keys()) {
       if (reserved.has(name)) throw new Error(`Duplicate Riffet tool: ${name}`);
@@ -166,6 +169,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       device: [...DEVICE_TOOLS.map(deviceDef), deviceAppearanceTool],
       screen: [...SCREEN_TOOLS.map(deviceDef), SCREEN_HELP_TOOL],
       window: WINDOW_TOOLS.map(deviceDef),
+      terminal: TERMINAL_TOOLS,
       assistant: assistantTools,
       capabilities: this.catalog?.entries().map(entry => ({
         id: entry.id,
@@ -301,7 +305,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   }
 
   private reserved(name: string): boolean {
-    return CORE_NAMES.has(name) || this.deps.assistant?.()?.tools.has(name) === true || this.catalog?.commands.has(name) === true;
+    return CORE_NAMES.has(name) || TERMINAL_NAMES.has(name) || this.deps.assistant?.()?.tools.has(name) === true || this.catalog?.commands.has(name) === true;
   }
 
   pluginToolGroups(session: Session): Array<{ id: string; tools: string[] }> {
@@ -395,8 +399,9 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const sessionTools = allowMessages ? [...(assistantTools.some(tool => tool.name === SESSION_LIST_TOOL.name) ? [] : [SESSION_LIST_TOOL]), SESSION_SEND_TOOL] : [];
     // A conversation from an IM chat reads that chat back (docs/design/channels.md「读取聊天」).
     const chatTools = this.deps.chatReading?.()?.allowed(session) === true ? IM_TOOLS : [];
+    const terminalTools = !project.system && this.deps.terminal?.() ? TERMINAL_TOOLS : [];
     const core = [...baseTools, ...(session.workItemId ? TASK_TOOLS : []),
-      ...(allowAgents ? AGENT_TOOLS : []), ...(allowRoomRead ? [ROOM_READ_TOOL] : []), ...sessionTools, ...chatTools, ...assistantTools,
+      ...(allowAgents ? AGENT_TOOLS : []), ...(allowRoomRead ? [ROOM_READ_TOOL] : []), ...sessionTools, ...terminalTools, ...chatTools, ...assistantTools,
       ...(main && this.deps.workbenchAppearance ? [...WORKBENCH_TOOLS, deviceAppearanceTool] : []), ...(main && this.catalog ? discoveryTools : []),
       ...(main ? Array.from(this.catalog?.commands.values() ?? [], command => command.definition) : []),
       ...this.pluginTools(session), ...this.remoteTools(session)];
@@ -460,6 +465,23 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     session = this.deps.store.getSession(sessionId);
     if (session.archivedAt) throw new AppError('ARCHIVED_SESSION', 'This conversation is archived', 409);
     const args = (raw.arguments && typeof raw.arguments === 'object' && !Array.isArray(raw.arguments) ? raw.arguments : {}) as Record<string, unknown>;
+    if (typeof raw.name === 'string' && TERMINAL_NAMES.has(raw.name)) {
+      const terminal = this.deps.terminal?.();
+      if (!terminal || this.deps.store.getProject(session.projectId).system) {
+        return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
+      }
+      try {
+        return textResult(await callTerminalTool(terminal, raw.name, args, {
+          projectId: session.projectId,
+          findTerminal: id => this.deps.store.findTerminal(id),
+          callerSeconds: session.backendId ? this.deps.callerMcpTimeoutSeconds?.(session.backendId) : undefined,
+          signal,
+        }));
+      } catch (error) {
+        if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
+        throw error;
+      }
+    }
     const role = this.assistantRole(session);
     const member = role ? this.memberOf(session) : undefined;
     const mainAdmin = role === 'main' && !isPublicSession(session) && (!member || member.capabilities.workbenchAdmin);

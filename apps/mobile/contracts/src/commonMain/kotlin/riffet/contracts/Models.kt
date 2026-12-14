@@ -616,6 +616,113 @@ data class TerminalAppearance(val foreground: String = "#d2d4d7", val background
 }
 
 @Serializable
+data class TerminalProgress(val state: String, val value: Double? = null)
+
+@Serializable
+data class TerminalListeningPort(val port: Int, val pid: Long, val processName: String)
+
+@Serializable
+data class TerminalCommandBlock(
+    val id: Long,
+    val command: String? = null,
+    val cwd: String,
+    val status: String,
+    val startedAtMs: Long,
+    val finishedAtMs: Long? = null,
+    val durationMs: Long? = null,
+    val exitCode: Long? = null,
+)
+
+@Serializable
+data class TerminalClipboardWrite(
+    val location: String = "standard",
+    val mime: String = "text/plain",
+    val text: String,
+    val byteLen: Long,
+    val truncated: Boolean? = null,
+)
+
+@Serializable
+data class TerminalProcessNode(
+    val pid: Long,
+    val ppid: Long,
+    val pgid: Long,
+    val start: String,
+    val name: String,
+    val command: String? = null,
+    val rssBytes: Long,
+    val elapsedSec: Double,
+    val isForeground: Boolean? = null,
+)
+
+@Serializable
+data class TerminalProcessSummary(
+    val terminalId: String,
+    val alive: Boolean,
+    val rootPid: Long? = null,
+    val foregroundCommand: String? = null,
+    val commandRunning: Boolean? = null,
+    val totalRssBytes: Long,
+    val processCount: Int,
+    val processes: List<TerminalProcessNode>,
+    val listeningPorts: List<TerminalListeningPort>,
+    val cgroupMemoryBytes: Long? = null,
+    val cgroupOomKills: Long? = null,
+    val complete: Boolean,
+    val sampledAt: Long,
+)
+
+@Serializable
+data class TerminalRecordingStatus(
+    val active: Boolean,
+    val fileName: String? = null,
+    val startedAtMs: Long? = null,
+    val bytesWritten: Long? = null,
+    val eventsWritten: Long? = null,
+    val truncated: Boolean? = null,
+    val chapters: List<TerminalCommandBlock>? = null,
+)
+
+@Serializable
+data class TerminalSnapshotInfo(
+    val terminalId: String,
+    val savedAt: String,
+    val cwd: String? = null,
+    val cols: Int,
+    val rows: Int,
+    val lastCommand: String? = null,
+    val bytes: Long,
+)
+
+@Serializable
+data class TerminalSearchMatch(
+    val startRow: Int,
+    val startCol: Int,
+    val endRow: Int,
+    val endCol: Int,
+    val viewportStartRow: Int? = null,
+    val viewportEndRow: Int? = null,
+)
+
+@Serializable
+data class TerminalSearchResult(
+    val needle: String,
+    val totalMatches: Int,
+    val activeScreen: String,
+    val truncated: Boolean,
+    val matches: List<TerminalSearchMatch>,
+)
+
+@Serializable
+data class TerminalScrollbackRange(
+    val screen: String,
+    val startRow: Long,
+    val returnedRows: Int,
+    val totalScrollbackRows: Int,
+    val data: String,
+)
+
+@Serializable
 data class TerminalInfo(
     val id: String,
     val projectId: String,
@@ -637,6 +744,14 @@ data class TerminalInfo(
     val host: String? = null,
     /** A shell's integration reports a command started at the prompt that has not finished; absent while unknown. */
     val commandRunning: Boolean? = null,
+    val progress: TerminalProgress? = null,
+    val passwordInput: Boolean? = null,
+    val lastExitCode: Long? = null,
+    val customTitle: String? = null,
+    val listeningPorts: List<TerminalListeningPort>? = null,
+    val cgroupOomKills: Long? = null,
+    val agentWritable: Boolean? = null,
+    val recording: Boolean? = null,
 )
 
 /** A provider-reported context meter; compaction budgets are distinct from model input windows. */

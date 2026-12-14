@@ -132,6 +132,12 @@
     <string name="timeline_terminal_insert">插入</string>
     <string name="timeline_terminal_send">发送</string>
     <string name="timeline_terminal_customize_keys">自定义快捷按键</string>
+    <string name="terminal_clipboard_policy">终端写入剪贴板</string>
+    <string name="terminal_clipboard_confirm">允许终端写入剪贴板？</string>
+    <string name="terminal_clipboard_write">写入</string>
+    <string name="terminal_clipboard_ask">每次询问</string>
+    <string name="terminal_clipboard_allow">允许</string>
+    <string name="terminal_clipboard_deny">拒绝</string>
     <string name="timeline_terminal_quick_keys_active">当前按键</string>
     <string name="timeline_terminal_quick_keys_available">可选按键</string>
     <string name="timeline_terminal_quick_keys_reset">恢复默认</string>

@@ -132,6 +132,12 @@
     <string name="timeline_terminal_insert">Insert</string>
     <string name="timeline_terminal_send">Send</string>
     <string name="timeline_terminal_customize_keys">Customize quick keys</string>
+    <string name="terminal_clipboard_policy">Terminal clipboard writes</string>
+    <string name="terminal_clipboard_confirm">Allow the terminal to write to the clipboard?</string>
+    <string name="terminal_clipboard_write">Write</string>
+    <string name="terminal_clipboard_ask">Ask every time</string>
+    <string name="terminal_clipboard_allow">Allow</string>
+    <string name="terminal_clipboard_deny">Deny</string>
     <string name="timeline_terminal_quick_keys_active">Active keys</string>
     <string name="timeline_terminal_quick_keys_available">Available keys</string>
     <string name="timeline_terminal_quick_keys_reset">Reset</string>

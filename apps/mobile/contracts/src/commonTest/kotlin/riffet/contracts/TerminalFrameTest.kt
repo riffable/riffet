@@ -57,6 +57,10 @@ class TerminalFrameTest {
             "error" to TerminalServerMessage.Error(code = "E", message = "boom"),
             "exit" to TerminalServerMessage.Exit(exitCode = 1),
             "exit" to TerminalServerMessage.Exit(),
+            "commandBlock" to TerminalServerMessage.CommandBlock(TerminalCommandBlock(
+                id = 1, cwd = "/work", status = "running", startedAtMs = 1,
+            )),
+            "clipboard" to TerminalServerMessage.Clipboard(text = "hi", byteLen = 2),
         )
         for ((name, sample) in samples) {
             val encoded = json.encodeToString(TerminalServerMessage.serializer(), sample)
@@ -67,4 +71,47 @@ class TerminalFrameTest {
         }
     }
 
+    @Test
+    fun `decodes terminal command and clipboard events from the wire`() {
+        val command = assertIs<TerminalServerMessage.CommandBlock>(
+            json.decodeFromString<TerminalServerMessage>(
+                """{"type":"commandBlock","block":{"id":12,"command":"ls","cwd":"/work","status":"failed","startedAtMs":100,"finishedAtMs":120,"durationMs":20,"exitCode":2}}""",
+            ),
+        )
+        assertEquals(TerminalCommandBlock(12, "ls", "/work", "failed", 100, 120, 20, 2), command.block)
+        val clipboard = assertIs<TerminalServerMessage.Clipboard>(
+            json.decodeFromString<TerminalServerMessage>(
+                """{"type":"clipboard","location":"selection","mime":"text/plain","text":"hello","byteLen":10,"truncated":true}""",
+            ),
+        )
+        assertEquals(TerminalServerMessage.Clipboard("selection", "text/plain", "hello", 10, true), clipboard)
+        assertEquals(
+            TerminalServerMessage.Clipboard(text = "hi", byteLen = 2),
+            json.decodeFromString<TerminalServerMessage>("""{"type":"clipboard","text":"hi","byteLen":2}"""),
+        )
+    }
+
+    @Test
+    fun `decodes both legacy and enriched terminal state`() {
+        val base = """{"id":"t1","projectId":"p1","title":"shell","kind":"shell","state":"running","persistent":true,"epoch":1,"cols":80,"rows":24,"createdAt":"2026-01-01T00:00:00Z"}"""
+        val legacy = json.decodeFromString<TerminalInfo>(base)
+        assertEquals(
+            TerminalInfo(id = "t1", projectId = "p1", title = "shell", kind = TerminalKind.SHELL,
+                state = TerminalState.RUNNING, persistent = true, epoch = 1, cols = 80, rows = 24,
+                createdAt = "2026-01-01T00:00:00Z"),
+            legacy,
+        )
+        val enriched = base.dropLast(1) + """,
+            "progress":{"state":"set","value":37.5},"passwordInput":true,"lastExitCode":7,
+            "customTitle":"build","listeningPorts":[{"port":8080,"pid":9000000000,"processName":"node"}],
+            "cgroupOomKills":2,"agentWritable":false,"recording":true}"""
+        assertEquals(
+            legacy.copy(
+                progress = TerminalProgress("set", 37.5), passwordInput = true, lastExitCode = 7,
+                customTitle = "build", listeningPorts = listOf(TerminalListeningPort(8080, 9_000_000_000, "node")),
+                cgroupOomKills = 2, agentWritable = false, recording = true,
+            ),
+            json.decodeFromString<TerminalInfo>(enriched),
+        )
+    }
 }

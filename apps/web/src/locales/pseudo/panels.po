@@ -1029,6 +1029,11 @@ msgstr ""
 msgid "同一文件按连续段快照拆分归属"
 msgstr ""
 
+#. placeholder {0}: terminal.cgroupOomKills
+#: src/app/panels/ContextPanel.tsx
+msgid "因内存不足终止进程 {0} 次"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "图片无法加载"
@@ -1081,6 +1086,10 @@ msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
 msgid "定位当前文件"
+msgstr ""
+
+#: src/app/panels/ContextPanel.tsx
+msgid "密码输入中"
 msgstr ""
 
 #: src/app/panels/FileDiffDialog.tsx
@@ -1136,6 +1145,10 @@ msgstr ""
 
 #: src/app/panels/QuickOpen.tsx
 msgid "当前"
+msgstr ""
+
+#: src/app/panels/ContextPanel.tsx
+msgid "录制中"
 msgstr ""
 
 #: src/app/panels/PanelChrome.tsx
@@ -1516,8 +1529,17 @@ msgstr ""
 msgid "这个文件在你编辑时被改过"
 msgstr ""
 
+#: src/app/panels/ContextPanel.tsx
+msgid "进行中"
+msgstr ""
+
 #: src/app/panels/PanelChrome.tsx
 msgid "退出全屏"
+msgstr ""
+
+#. placeholder {0}: terminal.lastExitCode
+#: src/app/panels/ContextPanel.tsx
+msgid "退出码 {0}"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx

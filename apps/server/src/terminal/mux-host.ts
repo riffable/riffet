@@ -82,10 +82,13 @@ export interface MuxStatus {
   cwd?: string;
   foregroundCommand?: string;
   fgCommand?: string;
+  foregroundPgid?: number;
   paneTitle?: string;
   title?: string;
   commandRunning?: boolean;
   passwordInput?: boolean;
+  recording?: boolean;
+  snapshotPasswordGuard?: boolean;
   progress?: TerminalProgress | null;
   meta?: Record<string, string>;
   buildHash?: string;
@@ -96,6 +99,10 @@ export interface MuxStatus {
   cgroupMemoryBytes?: number;
   cgroupOomKills?: number;
 }
+
+interface MuxSnapshotDimensions { cols: number; rows: number; scrollbackRows: number; alternateScreen: boolean }
+interface MuxRecordingStats { path: string; bytesWritten: number; eventsWritten: number; truncated: boolean }
+interface MuxRecordingOptions { maxBytes?: number; includeInitialSeed?: boolean; title?: string; protectPasswordInput?: boolean }
 
 export interface MuxPaneProcess {
   terminalId: string;
@@ -742,14 +749,46 @@ export class MuxHost {
     return blocks;
   }
 
+  exportSnapshot(id: string, path: string, timeoutMs?: number) {
+    return this.request<MuxSnapshotDimensions & { path: string; bytes: number }>(id, 'export_snapshot', { path, protectPasswordInput: true }, timeoutMs);
+  }
+
+  restoreSnapshot(id: string, path: string) {
+    return this.request<MuxSnapshotDimensions & { restored: boolean }>(id, 'restore_snapshot', { path });
+  }
+
+  startRecording(id: string, path: string, options: MuxRecordingOptions = {}) {
+    return this.request<MuxRecordingStats & { maxBytes: number }>(id, 'start_recording', { ...options, path });
+  }
+
+  stopRecording(id: string) {
+    return this.request<MuxRecordingStats>(id, 'stop_recording');
+  }
+
+  recordingStatus(id: string) {
+    return this.request<{ active: false } | (MuxRecordingStats & { active: true; maxBytes: number; elapsedMs: number })>(id, 'recording_status');
+  }
+
   async status(terminalId: string, timeoutMs = 2_000): Promise<MuxStatus | undefined> {
     try {
       const raw = await this.request<MuxStatus & { progress?: unknown }>(terminalId, 'status', {}, timeoutMs);
       if (!raw || typeof raw !== 'object' || (raw.terminalId && raw.terminalId !== terminalId)) return undefined;
       if (raw.paneDead && raw.signal === 9 && !raw.exitConfirmed) return undefined;
       const progress = normalizeMuxProgress(raw.progress);
+      const counter = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+      const pid = (value: unknown) => counter(value) || undefined;
       return {
         ...raw,
+        daemonPid: pid(raw.daemonPid),
+        childPid: pid(raw.childPid),
+        childStart: typeof raw.childStart === 'string' && raw.childStart ? raw.childStart : undefined,
+        foregroundPgid: pid(raw.foregroundPgid),
+        fgCommand: typeof raw.fgCommand === 'string' ? raw.fgCommand : undefined,
+        foregroundCommand: typeof raw.foregroundCommand === 'string' ? raw.foregroundCommand : undefined,
+        passwordInput: typeof raw.passwordInput === 'boolean' ? raw.passwordInput : undefined,
+        recording: typeof raw.recording === 'boolean' ? raw.recording : undefined,
+        cgroupMemoryBytes: counter(raw.cgroupMemoryBytes),
+        cgroupOomKills: counter(raw.cgroupOomKills),
         ...(raw.progress !== undefined ? { progress: progress ?? null } : {}),
       };
     } catch {

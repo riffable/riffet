@@ -2677,6 +2677,10 @@ msgstr "正在同步"
 msgid "正在运行的命令会被结束。"
 msgstr "正在运行的命令会被结束。"
 
+#: src/app/use-terminal-actions.ts
+msgid "正在运行的进程和监听端口会关闭。"
+msgstr "正在运行的进程和监听端口会关闭。"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "此配置在当前客户端不可用"
 msgstr "此配置在当前客户端不可用"

@@ -1869,6 +1869,7 @@ msgid "停靠阈值"
 msgstr "Dock threshold"
 
 #: src/app/design/overview/Opening.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "允许"
 msgstr "Allow"
 
@@ -5431,6 +5432,7 @@ msgstr "Drawer"
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/TerminalSettingsSection.tsx
 msgid "拒绝"
 msgstr "Deny"
 
@@ -8945,6 +8947,10 @@ msgstr "Composition example"
 msgid "终端"
 msgstr "Terminal"
 
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "终端写入剪贴板"
+msgstr "Terminal clipboard writes"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "终端只接受 #rrggbb，透明度会被忽略。"
 msgstr "The terminal accepts only #rrggbb; transparency is ignored."
@@ -9701,6 +9707,10 @@ msgstr "Translation"
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "试用"
 msgstr "Try"
+
+#: src/app/settings/TerminalSettingsSection.tsx
+msgid "询问"
+msgstr "Ask"
 
 #: src/app/settings/DefaultApprovalSetting.tsx
 msgid "该 Agent 尚未配置提供商"

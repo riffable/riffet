@@ -4,7 +4,7 @@ import { IconLayoutGrid, IconLock, IconPlus, IconTerminal } from '@/components/i
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { Spinner, UnderlineTabs, type SegmentOption } from '@/components/ui/controls';
+import { Badge, Spinner, StatusDot, UnderlineTabs, type SegmentOption } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import type { ProjectRecord, PromptContextReference } from '@/lib/api';
 import { isShellTerminal } from '@/lib/backends';
@@ -32,6 +32,7 @@ interface Props {
   /** The project's shells open as tabs; absent where a project has none. */
   shells?: PanelTerminalActions | undefined;
   onReference: (reference: PromptContextReference) => void;
+  onQuoteToChat?: (text: string) => void;
   onError: (message: string) => void;
   /** Opens a worktree of this project as a project of its own, so sessions can run in it. */
   onOpenWorktree?: (path: string) => void;
@@ -44,7 +45,7 @@ interface Props {
  * (`panelTabs.ts`); what a view is, and whether it is offered, comes from the registry, so adding a
  * view changes nothing here.
  */
-export function ContextPanel({ project, sessionId, previewTarget, chrome, shells, onReference, onError, onOpenWorktree, onWorktreeMerged }: Props) {
+export function ContextPanel({ project, sessionId, previewTarget, chrome, shells, onReference, onQuoteToChat, onError, onOpenWorktree, onWorktreeMerged }: Props) {
   const { t } = useLingui();
   const { nav, ui } = useStores();
   useEffect(() => watchGitStatus(project.id), [project.id]);
@@ -52,6 +53,7 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
   const panelTabs = useUi((state) => state.panelTabs);
   const panelTab = useUi((state) => state.panelTab);
   const views = useSidebarViews(project, sessionId);
+  const browser = views.find((view) => view.id === 'riffet.browser/panel');
   const allTerminals = useLists((state) => state.terminals);
   const terminals = useMemo(() => (shells ? allTerminals.filter((terminal) => !terminal.sessionId && isShellTerminal(terminal) && terminal.projectId === project.id && terminal.state !== 'exited') : []), [allTerminals, shells, project.id]);
   const profiles = useSettings((state) => state.terminal?.profiles);
@@ -104,11 +106,37 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
     if (terminalId) {
       const terminal = terminals.find((item) => item.id === terminalId)!;
       const name = shellNames.get(terminal.id) ?? shellTabLabel(terminal);
-      // A command's own progress (OSC 9;4) shows in the tooltip; the bar itself is in the terminal's toolbar.
-      const percent = typeof terminal.progress?.value === 'number' ? `${Math.round(terminal.progress.value)}%` : undefined;
-      const tooltip = [terminal.paneTitle, terminal.cwd].filter(Boolean).join(' — ') || name;
-      const icon = terminal.passwordInput ? <IconLock className="text-warning" /> : <IconTerminal />;
-      return { value: key, label: name, name, icon, tooltip: percent ? `${tooltip} — ${percent}` : tooltip };
+      const progress = terminal.progress;
+      const percent = typeof progress?.value === 'number' ? `${Math.round(progress.value)}%` : undefined;
+      const port = terminal.listeningPorts?.[0];
+      const failed = Boolean(terminal.lastExitCode) && !terminal.commandRunning;
+      const tooltip = [...new Set([
+        terminal.customTitle || terminal.paneTitle || name,
+        terminal.customTitle ? terminal.paneTitle : undefined,
+        terminal.foregroundCommand,
+        terminal.cwd,
+        terminal.passwordInput ? t`密码输入中` : undefined,
+        terminal.recording ? t`录制中` : undefined,
+        progress ? percent ?? t`进行中` : undefined,
+        terminal.listeningPorts?.map(({ port, processName }) => `:${port} (${processName})`).join(', '),
+        terminal.cgroupOomKills ? t`因内存不足终止进程 ${terminal.cgroupOomKills} 次` : undefined,
+        terminal.lastExitCode ? t`退出码 ${terminal.lastExitCode}` : undefined,
+      ].filter(Boolean))].join(' · ');
+      const icon = (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          {terminal.passwordInput ? <IconLock className="text-warning" /> : <IconTerminal />}
+          {terminal.recording && <StatusDot tone="danger" pulse />}
+          {failed && <StatusDot tone="danger" />}
+        </span>
+      );
+      const label = progress || port ? (
+        <span className="inline-flex max-w-full min-w-0 items-center gap-1 align-middle">
+          <span className="min-w-0 truncate">{name}</span>
+          {progress && <Badge tone={progress.state === 'error' ? 'danger' : 'neutral'} className="tabular-nums">{percent ?? '…'}</Badge>}
+          {port && <Badge className="font-mono">:{port.port}</Badge>}
+        </span>
+      ) : name;
+      return { value: key, label, name, icon, tooltip };
     }
     const view = views.find((item) => item.id === key)!;
     const Icon = viewIcon(view);
@@ -188,6 +216,8 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
           onChanged={shells.onChanged}
           onClose={shells.onClose}
           onError={onError}
+          onQuoteToChat={onQuoteToChat}
+          onOpenView={browser && (() => ui.openPanelTab(browser.id))}
         />
       )}
       </div>

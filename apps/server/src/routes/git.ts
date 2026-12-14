@@ -171,7 +171,10 @@ export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps): void {
         ...(body.commitPending!==undefined?{commitPending:requireString(body.commitPending,'commitPending',5_000)}:{}),removeWorktree:body.removeWorktree===true,
       });
       // Its directory is gone, so the project is archived rather than left pointing at nothing.
-      if(result.removedWorktree)store.updateProject(worktree.id,{archivedAt:new Date().toISOString()});
+      if(result.removedWorktree){
+        store.updateProject(worktree.id,{archivedAt:new Date().toISOString()});
+        await deps.terminal.stopProjectShells(worktree.id).catch(()=>undefined);
+      }
       return result;
     }finally{release();}
   });

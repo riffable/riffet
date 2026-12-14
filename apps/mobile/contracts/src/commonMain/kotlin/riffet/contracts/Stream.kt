@@ -185,6 +185,20 @@ sealed interface TerminalServerMessage {
     @Serializable
     @SerialName("exit")
     data class Exit(val exitCode: Long? = null) : TerminalServerMessage
+
+    @Serializable
+    @SerialName("commandBlock")
+    data class CommandBlock(val block: TerminalCommandBlock) : TerminalServerMessage
+
+    @Serializable
+    @SerialName("clipboard")
+    data class Clipboard(
+        val location: String = "standard",
+        val mime: String = "text/plain",
+        val text: String,
+        val byteLen: Long,
+        val truncated: Boolean? = null,
+    ) : TerminalServerMessage
 }
 
 object TerminalServerMessageSerializer : KSerializer<TerminalServerMessage> {
@@ -195,6 +209,8 @@ object TerminalServerMessageSerializer : KSerializer<TerminalServerMessage> {
         "state" to TerminalServerMessage.State.serializer(),
         "error" to TerminalServerMessage.Error.serializer(),
         "exit" to TerminalServerMessage.Exit.serializer(),
+        "commandBlock" to TerminalServerMessage.CommandBlock.serializer(),
+        "clipboard" to TerminalServerMessage.Clipboard.serializer(),
     )
 
     private fun wireName(value: TerminalServerMessage): String = when (value) {
@@ -203,6 +219,8 @@ object TerminalServerMessageSerializer : KSerializer<TerminalServerMessage> {
         is TerminalServerMessage.State -> "state"
         is TerminalServerMessage.Error -> "error"
         is TerminalServerMessage.Exit -> "exit"
+        is TerminalServerMessage.CommandBlock -> "commandBlock"
+        is TerminalServerMessage.Clipboard -> "clipboard"
     }
 
     override val descriptor = buildClassSerialDescriptor("riffet.contracts.TerminalServerMessage") {

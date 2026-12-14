@@ -24,6 +24,7 @@ enum PreferenceKey {
     static let terminalCursorBlink = "riffet.terminal-cursor-blink"
     static let terminalOptionAsMeta = "riffet.terminal-option-as-meta"
     static let terminalCopyOnSelect = "riffet.terminal-copy-on-select"
+    static let terminalOsc52Policy = "riffet.terminal-osc52-policy"
     static let terminalRightClick = "riffet.terminal-right-click"
     static let terminalScrollOnInput = "riffet.terminal-scroll-on-input"
     static let terminalScrollOnOutput = "riffet.terminal-scroll-on-output"
@@ -289,6 +290,10 @@ enum TerminalBellMode: String, CaseIterable {
     case sound
 }
 
+enum TerminalOsc52Policy: String {
+    case ask, allow, deny
+}
+
 enum TerminalFontWeight: String, CaseIterable {
     case regular
     case medium
@@ -340,6 +345,7 @@ final class DisplayPreferences {
     var terminalCursorBlink: Bool { didSet { save(PreferenceKey.terminalCursorBlink, terminalCursorBlink) } }
     var terminalOptionAsMeta: Bool { didSet { save(PreferenceKey.terminalOptionAsMeta, terminalOptionAsMeta) } }
     var terminalCopyOnSelect: Bool { didSet { save(PreferenceKey.terminalCopyOnSelect, terminalCopyOnSelect) } }
+    var terminalOsc52Policy: TerminalOsc52Policy { didSet { save(PreferenceKey.terminalOsc52Policy, terminalOsc52Policy.rawValue) } }
     var terminalRightClick: TerminalRightClickBehavior { didSet { save(PreferenceKey.terminalRightClick, terminalRightClick.rawValue) } }
     var terminalScrollOnInput: Bool { didSet { save(PreferenceKey.terminalScrollOnInput, terminalScrollOnInput) } }
     var terminalScrollOnOutput: Bool { didSet { save(PreferenceKey.terminalScrollOnOutput, terminalScrollOnOutput) } }
@@ -394,6 +400,8 @@ final class DisplayPreferences {
         terminalCursorBlink = defaults.object(forKey: PreferenceKey.terminalCursorBlink) as? Bool ?? true
         terminalOptionAsMeta = defaults.object(forKey: PreferenceKey.terminalOptionAsMeta) as? Bool ?? true
         terminalCopyOnSelect = defaults.object(forKey: PreferenceKey.terminalCopyOnSelect) as? Bool ?? false
+        terminalOsc52Policy = defaults.string(forKey: PreferenceKey.terminalOsc52Policy)
+            .flatMap(TerminalOsc52Policy.init(rawValue:)) ?? .ask
         terminalRightClick = defaults.string(forKey: PreferenceKey.terminalRightClick)
             .flatMap(TerminalRightClickBehavior.init(rawValue:)) ?? .menu
         terminalScrollOnInput = defaults.object(forKey: PreferenceKey.terminalScrollOnInput) as? Bool ?? true

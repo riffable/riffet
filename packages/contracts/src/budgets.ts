@@ -112,6 +112,19 @@ export const TERMINAL_KEPT_ROWS = { mac: 10_000, web: 10_000, phone: 3_000 } as 
 export const TERMINAL_BUDGET = {
   /** Minimum interval between persistent shell title updates. Native CLI titles only reach viewers. */
   shellTitleWriteMs: 1_000,
+  portProbeDebounceMs: 600,
+  longCommandNoticeMs: 15_000,
+  noticeCooldownMs: 10_000,
+  snapshotMaxCount: 32,
+  snapshotMaxTotalBytes: 64 * MIB,
+  recordingMaxBytes: 16 * MIB,
+  recordingMaxFiles: 24,
+  mcpReadMaxChars: 16_000,
+  mcpWaitMaxSeconds: 120,
+  processDetailMaxRows: 32,
+  processCommandMaxChars: 512,
+  listeningPortMaxCount: 32,
+  snapshotShutdownMs: 750,
   /** Detach the control client of an ordinary shell with no viewer or observer after this idle spell. */
   idleDetachMs: 60_000,
   /** Protocol 4 application-level WebSocket ping interval and pong timeout. */

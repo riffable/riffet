@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { TerminalInfo } from '@contracts';
+import { TERMINAL_BUDGET, type TerminalInfo } from '@contracts';
 import { api } from '@/lib/api';
 import { isShellTerminal } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
@@ -81,18 +81,32 @@ export function useTerminalActions() {
   }, [createShell, lastShellTab, ui]);
 
   /**
-   * A shell waiting at its prompt closes at once, like an IDE's. A running command, or a shell that
-   * never reported its prompt (no shell integration), asks first. The shown shell's own state is
-   * live; for any other the server's copy is read, since a tab not on screen gets no live updates.
+   * An idle shell with no children or listening ports closes at once. A running command or a
+   * shell that never reported its prompt asks first. An off-screen shell needs a fresh state read.
    * The shell leaves the list (and its tab the panel) before the server has stopped it; if stopping
    * fails it comes back, shown.
    */
   const closeTerminal = useCallback(async (terminal: TerminalInfo, options?: { embedded?: boolean; onClosing?: () => void }) => {
     const { panelOpen, panelTab } = ui.get();
     const live = panelOpen && panelTab === terminalTab(terminal.id) && terminal.commandRunning === false;
-    const current = live ? terminal : await api.getTerminal(terminal.id).catch(() => terminal);
-    if (current.commandRunning !== false) {
-      const ok = await confirmDialog({ title: t`关闭终端？`, description: t`正在运行的命令会被结束。`, confirmLabel: t`关闭`, destructive: true });
+    const [current, processes] = await Promise.all([
+      live ? terminal : api.getTerminal(terminal.id).catch(() => terminal),
+      isShellTerminal(terminal) ? api.getTerminalProcesses(terminal.id).catch(() => undefined) : undefined,
+    ]);
+    if (current.commandRunning !== false || processes?.commandRunning === true
+      || (processes?.processCount ?? 0) > 1 || Boolean(processes?.listeningPorts.length)) {
+      const children = processes?.processes.filter((process) => process.pid !== processes.rootPid) ?? [];
+      const names = [...new Set(children.map((process) => process.name || String(process.pid)))];
+      const ports = processes?.listeningPorts.map(({ port, processName }) => `:${port} (${processName})`);
+      const detail = [names.length ? names.slice(0, TERMINAL_BUDGET.processDetailMaxRows).join(', ') : processes?.foregroundCommand,
+        ports?.join(', ')].filter(Boolean).join('\n');
+      const ok = await confirmDialog({
+        title: t`关闭终端？`,
+        description: ports?.length ? t`正在运行的进程和监听端口会关闭。` : t`正在运行的命令会被结束。`,
+        detail,
+        confirmLabel: t`关闭`,
+        destructive: true,
+      });
       if (!ok) return;
     }
     if (!lists.beginTerminalClose(terminal.id)) return;
