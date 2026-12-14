@@ -55,6 +55,9 @@ if [[ "${RIFFET_BUNDLE_SERVER:-NO}" == "YES" ]]; then
   if [[ -x "$PAYLOAD/bin/riffet-mux" ]]; then
     BUNDLED="$BUNDLED"$'\n''export RIFFET_BUNDLED_MUX="$DIR/bin/riffet-mux"'
   fi
+  if [[ -x "$PAYLOAD/bin/riffet-index" ]]; then
+    BUNDLED="$BUNDLED"$'\n''export RIFFET_BUNDLED_INDEX="$DIR/bin/riffet-index"'
+  fi
 else
   # A bundled build before this one left its payload here; only the launcher belongs now.
   find "$DEST" -mindepth 1 -maxdepth 1 ! -name riffet-server -exec rm -rf {} +
@@ -93,6 +96,9 @@ if [[ "${RIFFET_BUNDLE_SERVER:-NO}" == "YES" ]]; then
   for binary in "$DEST"/bin/process/*; do sign "$binary"; done
   if [[ -x "$DEST/bin/riffet-mux" ]]; then
     sign "$DEST/bin/riffet-mux"
+  fi
+  if [[ -x "$DEST/bin/riffet-index" ]]; then
+    sign "$DEST/bin/riffet-index"
   fi
   sign --entitlements "$SRCROOT/scripts/node.entitlements" "$DEST/bin/node"
 fi

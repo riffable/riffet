@@ -15,9 +15,11 @@ on:
       - 'apps/server/src/process/**'
       - 'crates/riffet-proc-core/**'
       - 'crates/riffet-process/**'
+      - 'crates/riffet-index/**'
       - 'packages/plugin-api/src/kit/cli-resolve.ts'
       - 'scripts/native-build-lib.mjs'
       - 'scripts/build-process.mjs'
+      - 'scripts/build-index.mjs'
       - 'scripts/check-generated.mjs'
       - 'scripts/environment-smoke.test.mjs'
       - 'scripts/gen-macos-icons.ts'
@@ -79,6 +81,7 @@ jobs:
         working-directory: apps/macos
         env:
           RIFFET_MUX_BUILD: 'skip'
+          RIFFET_INDEX_BUILD: 'skip'
         run: ./scripts/build.sh test
       - name: Acknowledgements cover the resolved Swift packages
         working-directory: apps/macos

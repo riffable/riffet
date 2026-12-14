@@ -9,6 +9,14 @@ import { RESOURCE_FILE, RESOURCE_PATH, resourceReference, VALUE_TYPES, type Reso
 import { isModuleMarker } from './modules.js';
 import { resolveScopedPath, toProjectRelative } from './scope.js';
 import type { SymbolLookup } from './symbols/indexes.js';
+import type { Declaration as IndexedDeclaration } from './symbols/store.js';
+
+/** Extended `SymbolLookup` carrying the target language family so multi-language lookups never fall back to JVM-only stores for non-JVM files. */
+export interface NavSymbolLookup extends SymbolLookup {
+  declarations(root: string, name: string, family?: string): IndexedDeclaration[] | undefined | Promise<IndexedDeclaration[] | undefined>;
+  wordFiles(root: string, word: string, within: string, family?: string): string[] | undefined | Promise<string[] | undefined>;
+  changedSince(root: string, family?: string): Promise<string[] | undefined>;
+}
 
 // Search-based code navigation, as Sourcegraph's basic code intel and GitHub's search-based navigation
 // do it: no compiler, a table of declaration patterns per language, and the order in which places are
@@ -308,7 +316,7 @@ export class CodeNav {
 
   /** `signal` ends the request's scans, for a client that went away. */
   /** `symbols` is the project's declaration index, when there is one: it narrows definitions and references once it is ready. */
-  constructor(readonly root: string, private readonly paths: () => Promise<Candidates | undefined>, readonly signal?: AbortSignal, readonly symbols?: SymbolLookup) {}
+  constructor(readonly root: string, private readonly paths: () => Promise<Candidates | undefined>, readonly signal?: AbortSignal, readonly symbols?: NavSymbolLookup) {}
 
   list(): Promise<Candidates | undefined> { return this.listing ??= this.paths().catch(() => undefined); }
 
@@ -501,9 +509,10 @@ export async function findDefinitions(nav: CodeNav, query: DefinitionQuery): Pro
   // Java file the scan below would read, so a name it does not know is declared outside the project (a
   // library class): the scan would spend its whole budget finding nothing.
   // Files changed since the index last looked are read for the name too; when git cannot say which, the index does not get to say "none".
-  const changed = family === 'jvm' ? await nav.symbols?.changedSince(nav.root) : undefined;
+  const familyIndexed = family === 'jvm' || Boolean(nav.symbols?.supportsFamily?.(family));
+  const changed = familyIndexed ? await nav.symbols?.changedSince(nav.root, family) : undefined;
   if (changed) {
-    const indexed = await indexedDefinitions(nav, file, word, restated, changed);
+    const indexed = await indexedDefinitions(nav, file, family, word, restated, changed);
     if (indexed?.length) return pack(nav, [...indexed, ...restated]);
     if (indexed) return pack(nav, restated);
   }
@@ -551,8 +560,8 @@ async function freshResources(nav: CodeNav, files: readonly string[], type: stri
 
 /** `undefined` while the index cannot tell (not ready, or it has no such resource: a library's, or not Android code), so the ordinary search goes on. */
 async function indexedResources(nav: CodeNav, file: string, { type, name }: ResourceReference): Promise<CodeLocation[] | undefined> {
-  const indexedRows = nav.symbols?.resources(nav.root, type, name);
-  const changed = indexedRows ? await nav.symbols?.changedSince(nav.root) : undefined;
+  const indexedRows = await nav.symbols?.resources(nav.root, type, name);
+  const changed = indexedRows ? await nav.symbols?.changedSince(nav.root, 'jvm') : undefined;
   if (!indexedRows || !changed) return undefined;
   // Resource files changed since the index last looked: their rows are replaced by what the files say now.
   const fresh = changed.filter(item => RESOURCE_PATH.test(item));
@@ -571,14 +580,14 @@ async function indexedResources(nav: CodeNav, file: string, { type, name }: Reso
 }
 
 /** Declarations of `word` the index knows, nearest to `file` first, overrides after the declaration they restate; `undefined` while there is no ready index. */
-async function indexedDefinitions(nav: CodeNav, file: string, word: string, restated: CodeLocation[], changed: readonly string[]): Promise<CodeLocation[] | undefined> {
-  const found = nav.symbols?.declarations(nav.root, word);
+async function indexedDefinitions(nav: CodeNav, file: string, family: Family, word: string, restated: CodeLocation[], changed: readonly string[]): Promise<CodeLocation[] | undefined> {
+  const found = await nav.symbols?.declarations(nav.root, word, family);
   if (!found) return undefined;
   // What the index holds for a changed file is out of date: its declarations are read from the file instead.
-  const fresh = changed.filter(item => item !== file && FAMILY_OF.get(extOf(item)) === 'jvm');
+  const fresh = changed.filter(item => item !== file && FAMILY_OF.get(extOf(item)) === family);
   const stale = new Set(fresh);
   const order = nearest(file);
-  const rows = found.filter(row => row.path !== file && !stale.has(row.path)).sort((a, b) => order(a.path, b.path) || a.line - b.line).slice(0, MAX_DEFINITIONS * 2);
+  const rows = found.filter(row => row.path !== file && FAMILY_OF.get(extOf(row.path)) === family && !stale.has(row.path)).sort((a, b) => order(a.path, b.path) || a.line - b.line).slice(0, MAX_DEFINITIONS * 2);
   const locations: CodeLocation[] = [];
   const read = await pool(fresh, READ_CONCURRENCY, async (item) => {
     const content = await nav.text(item);
@@ -904,11 +913,12 @@ async function listedScan(nav: CodeNav, base: string, family: Family | undefined
  * the lines found are the ones the project-wide scan finds in the files the index knows. `undefined` when the
  * index cannot narrow: not ready, the word too short or a keyword, or more candidates than `referenceFiles`.
  */
-async function indexedWordScan(nav: CodeNav, file: string, word: string, within: string, changed: readonly string[], accept: (file: string, line: number, text: string) => CodeLocation | undefined, limit: number, deadline: number): Promise<Scan | undefined> {
-  const files = nav.symbols?.wordFiles(nav.root, word, within);
+async function indexedWordScan(nav: CodeNav, file: string, family: Family | undefined, word: string, within: string, changed: readonly string[], accept: (file: string, line: number, text: string) => CodeLocation | undefined, limit: number, deadline: number): Promise<Scan | undefined> {
+  const files = await nav.symbols?.wordFiles(nav.root, word, within, family);
   if (!files) return undefined;
-  const all = new Set(files);
-  for (const item of changed) if (FAMILY_OF.get(extOf(item)) === 'jvm' && (!within || item.startsWith(`${within}/`))) all.add(item);
+  const all = new Set<string>();
+  for (const item of files) if (!family || FAMILY_OF.get(extOf(item)) === family) all.add(item);
+  for (const item of changed) if ((!family || FAMILY_OF.get(extOf(item)) === family) && (!within || item.startsWith(`${within}/`))) all.add(item);
   all.delete(file);
   return readCandidates(nav, [...all].sort(nearest(file)), word, accept, limit, deadline);
 }
@@ -948,10 +958,13 @@ export async function findReferences(nav: CodeNav, query: ReferenceQuery): Promi
   // imports misses `Outer.Inner` through `import Outer` and fully qualified uses.
   const within = query.scope === 'module' ? moduleDir : '';
   // The index is as of its last check: files changed since are read too, and without a list of them (no git, too many) it is not used.
-  const changed = family === 'jvm' ? await nav.symbols?.changedSince(nav.root) : undefined;
-  const narrowed = changed
-    ? await indexedWordScan(nav, file, word, within, changed, accept, MAX_REFERENCES + found.size, deadline)
-    : undefined;
+  // When `allLanguageWordFiles` is set, `wordFiles` itself enforces freshness across all languages.
+  const narrowed = nav.symbols?.allLanguageWordFiles
+    ? await indexedWordScan(nav, file, family, word, within, [], accept, MAX_REFERENCES + found.size, deadline)
+    : await (async () => {
+        const changed = family === 'jvm' ? await nav.symbols?.changedSince(nav.root, family) : undefined;
+        return changed ? indexedWordScan(nav, file, family, word, within, changed, accept, MAX_REFERENCES + found.size, deadline) : undefined;
+      })();
   if (narrowed) { narrowed.hits.forEach(add); complete = narrowed.complete && found.size < MAX_REFERENCES; }
   else for (const base of bases) {
     const budget = deadline - Date.now();

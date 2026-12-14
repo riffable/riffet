@@ -19,6 +19,7 @@ import { parseVersion, versionAtLeast, type CliVersionRange } from './backends/s
 import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
 import { isMuxSourceCheckout, muxOriginLabel, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
+import { isIndexSourceCheckout, probeIndex, type MachineIndexInfo } from './workspace/index-bin.js';
 import { muxRequestOnce } from './terminal/mux-client.js';
 import type { MuxStatus } from './terminal/mux-host.js';
 import { listRiffetMuxDaemons } from './terminal/orphans.js';
@@ -297,6 +298,39 @@ export function runtimeTerminalChecks(input: {
   return [{ id: 'mux', label: 'riffet-mux', status: 'fail', detail: reason, fix: missingMuxFix }];
 }
 
+/** Workspace index binary check for the Runtime section (`riffet-index`). */
+export function runtimeIndexCheck(input: { info: MachineIndexInfo; sourceCheckout?: boolean }): DoctorCheck {
+  const { info } = input;
+  const sourceCheckout = input.sourceCheckout ?? isIndexSourceCheckout();
+  if (info.status === 'ok') {
+    const detail = [info.version ?? 'available', info.origin].filter(Boolean).join(' · ');
+    if (info.stale) {
+      return {
+        id: 'riffet-index',
+        label: 'riffet-index',
+        status: 'warn',
+        detail: `${detail} (stale: crates/riffet-index/ changed since this binary was built)`,
+        fix: 'Run `pnpm build:index` to rebuild riffet-index from the updated source.',
+      };
+    }
+    return { id: 'riffet-index', label: 'riffet-index', status: 'ok', detail };
+  }
+  const detail = info.status === 'unsupported'
+    ? 'not supported on this platform (legacy fallback active)'
+    : info.path
+      ? `${info.reason ?? `failed to run ${info.path}`} (legacy fallback active)`
+      : 'not installed (legacy fallback active)';
+  return {
+    id: 'riffet-index',
+    label: 'riffet-index',
+    status: 'warn',
+    detail,
+    fix: sourceCheckout
+      ? 'Run `pnpm build:index` to build riffet-index, or set RIFFET_INDEX.'
+      : 'Reinstall Riffet with bundled riffet-index binaries, or set RIFFET_INDEX.',
+  };
+}
+
 export interface InspectedMuxDaemon {
   pid: number;
   terminalId?: string;
@@ -528,6 +562,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const terminalChecks = runtimeTerminalChecks({
     machine: input.machine,
   });
+  const indexCheck = runtimeIndexCheck({ info: await probeIndex({ fresh: true }) });
   const processTable = await snapshot();
   const [daemonChecks, taskHostChecks] = processTable
     ? await Promise.all([
@@ -538,7 +573,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, ...terminalChecks, ...daemonChecks] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, indexCheck, ...terminalChecks, ...daemonChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: inWsl() ? 'Install and sign in to an Agent CLI inside this WSL distribution.' : 'Install and sign in to at least one of the CLIs above.' }],

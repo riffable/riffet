@@ -14,7 +14,7 @@ import type {
 } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
-import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult } from '@riffet/contracts';
+import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
 
 export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
@@ -574,6 +574,10 @@ export interface PluginCodeNavigation {
   definition(projectId: string, query: { path: string; line: number; column?: number; word: string }, signal?: AbortSignal): Promise<CodeDefinitions>;
   references(projectId: string, query: { path: string; word: string; scope: 'module' | 'project' }, signal?: AbortSignal): Promise<CodeReferences>;
   outline(projectId: string, path: string): Promise<CodeOutline>;
+  /** Fuzzy path search across the project, honoring `.gitignore` and security boundaries. */
+  findFiles?(projectId: string, q: string, options?: { path?: string; limit?: number }): Promise<FileEntry[]>;
+  /** Indexed full-text or regular-expression search across the project with explicit completeness reporting. */
+  grep?(projectId: string, query: { q: string; path?: string; caseSensitive?: boolean; word?: boolean; regex?: boolean; include?: string; exclude?: string; limit?: number }, signal?: AbortSignal): Promise<SearchResults>;
 }
 
 export interface PluginModelTarget {

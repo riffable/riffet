@@ -1,0 +1,46 @@
+[package]
+name = "riffet-index"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Native workspace search and incremental indexing engine for Riffet"
+
+[lib]
+name = "riffet_index"
+path = "src/lib.rs"
+
+[[bin]]
+name = "riffet-index"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ignore = "0.4"
+grep-searcher = "0.1"
+grep-regex = "0.1"
+grep-matcher = "0.1"
+regex-syntax = "0.8"
+memchr = "2"
+rayon = "1"
+roaring = "0.10"
+memmap2 = "0.9"
+sha2 = "0.10"
+regex = "1"
+tree-sitter = { version = "0.25", default-features = false, features = ["std"] }
+tree-sitter-kotlin-ng = "1.1"
+tree-sitter-java = "0.23"
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-python = "0.25"
+tree-sitter-go = "0.25"
+miniz_oxide = "0.9.1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "z"
+strip = true
+panic = "abort"

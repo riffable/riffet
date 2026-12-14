@@ -100,6 +100,47 @@ for (const target of processTargets) {
 }
 if (!existsSync(processDest)) fail('run pnpm build:process before packing');
 
+// Bundle prebuilt static riffet-index platform binaries into bin/index/ when present (docs/RIFFET-INDEX.md).
+const INDEX_TARGETS = [
+  'riffet-index-darwin-arm64',
+  'riffet-index-darwin-x64',
+  'riffet-index-linux-x64',
+  'riffet-index-linux-arm64',
+];
+const requireIndexBins = process.env.RIFFET_REQUIRE_INDEX_BINS === '1';
+const indexSearchDirs = [
+  process.env.RIFFET_INDEX_DIST_DIR?.trim(),
+  process.env.RIFFET_INDEX_DIST?.trim(),
+  join(root, 'crates/riffet-index/dist'),
+  join(root, 'bin/index'),
+].filter(Boolean);
+const packagedIndex = [];
+const missingIndex = [];
+for (const target of INDEX_TARGETS) {
+  const source = indexSearchDirs.map((dir) => join(dir, target)).find((candidate) => existsSync(candidate));
+  if (!source) {
+    missingIndex.push(target);
+    continue;
+  }
+  const destDir = join(out, 'bin/index');
+  mkdirSync(destDir, { recursive: true });
+  const dest = join(destDir, target);
+  copyFileSync(source, dest);
+  chmodSync(dest, 0o755);
+  packagedIndex.push(target);
+}
+if (requireIndexBins && missingIndex.length) {
+  fail(`RIFFET_REQUIRE_INDEX_BINS=1 requires all ${INDEX_TARGETS.length} riffet-index platform binaries; missing: ${missingIndex.join(', ')}`);
+}
+if (packagedIndex.length) {
+  console.log(`pack-npm: bundled riffet-index binaries (${packagedIndex.length}/${INDEX_TARGETS.length}): ${packagedIndex.join(', ')}`);
+  if (missingIndex.length) {
+    console.warn(`pack-npm: warning: missing riffet-index binaries for ${missingIndex.join(', ')} (set RIFFET_REQUIRE_INDEX_BINS=1 to require all targets).`);
+  }
+} else {
+  console.warn('pack-npm: no prebuilt riffet-index binaries found in crates/riffet-index/dist/ or bin/index/; packaging without bin/index/ (set RIFFET_REQUIRE_INDEX_BINS=1 for release builds).');
+}
+
 const repository = 'https://github.com/riffable/riffet';
 const manifest = {
   name: 'riffet',
@@ -118,6 +159,7 @@ const manifest = {
     'dist/',
     'bin/process/',
     ...(packagedMux.length ? ['bin/mux/'] : []),
+    ...(packagedIndex.length ? ['bin/index/'] : []),
     'scripts/riffet.mjs',
     'LICENSE',
     'NOTICE',

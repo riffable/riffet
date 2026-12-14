@@ -284,7 +284,7 @@ export async function createApp(options: AppOptions = {}) {
   riffetMcpCredentials.prune(id=>{try{return !store.getSession(id).archivedAt;}catch{return false;}});
   let orchestrationRef:OrchestrationService|undefined;
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
-  const workspace=new WorkspaceService({stateDir,projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
+  const workspace=new WorkspaceService({stateDir,ephemeral:isTempStateDir(stateDir),projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
   void workspace.writes.prune().catch(()=>undefined);
   // Paired devices' calls and leases (docs/DEVICES.md §3); leases follow the scheduler's wake-ups.
   const devices=new DeviceChannel({store,auth,workspace,pendingWakeups:()=>orchestrationRef?.pendingWakeups()??[],tlsFingerprint:serverTls.fingerprint});
@@ -315,7 +315,7 @@ export async function createApp(options: AppOptions = {}) {
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()}});
   // Warm CLIs a previous process reserved have no page left to renew them.
   void terminal.endPreviousWarmupsOnce().catch(error=>console.warn('[riffet] warm terminals of an earlier process were not ended',error));
-  const git=new GitService({stateDir});
+  const git=new GitService({stateDir,...(workspace.hasNativeWatch()?{subscribeWorkspaceChanges:(root,listener)=>workspace.subscribeChanges(root,()=>listener()),isWorkspaceWatchActive:()=>workspace.hasNativeWatch()}:{})});
   const sessionLock=new SessionLock();
   let listening:(()=>unknown)|undefined;
   // docs/TASK-BOARD.md §7: what in-process plugins ask the owner to approve (`host.approvals`); the inbox's 要你回答 lists it.
@@ -344,6 +344,8 @@ export async function createApp(options: AppOptions = {}) {
       definition:(id,query,signal)=>workspace.definition(store.getProject(id),query,signal),
       references:(id,query,signal)=>workspace.references(store.getProject(id),query,signal),
       outline:(id,filePath)=>workspace.outline(store.getProject(id),filePath),
+      findFiles:(id,q,options)=>workspace.find(store.getProject(id),{q,...(options?.path?{path:options.path}:{}),limit:Math.min(100,Math.max(1,Math.floor(options?.limit??25)))}),
+      grep:(id,query,signal)=>workspace.search(store.getProject(id),{...query,limit:Math.min(100,Math.max(1,Math.floor(query.limit??40)))},signal),
     },
     // docs/BROWSER.md §2: what a plugin with agent tools or channels may read and do in a conversation.
     sessions:{
@@ -566,6 +568,7 @@ export async function createApp(options: AppOptions = {}) {
   cacheRegistry.register({name:'exec-worker',stats:()=>execWorkerStats(),trim:()=>trimExecWorker()});
   cacheRegistry.register(imageOcrCache);
   cacheRegistry.register(terminal.surfaceFrameCache);
+  cacheRegistry.register(workspace.indexCache);
   // Canvas summaries are written on request, one turn at a time (docs/PLUGIN_ARCHITECTURE.md, canvas).
   const turnSummaries=new TurnSummaryService({db:store.db,deleted:id=>store.isSessionDeleted(id),summaryModel:()=>resolveAuxiliaryModel(settings.getSettings(),'summary'),gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),source:async(sessionId,turn)=>{await timeline.ready(sessionId,'main');return timeline.turnText(sessionId,turn);},record:recordAuxiliaryCall});
   const sessionMedia=new SessionMedia(sessionId=>timeline.namedPaths(sessionId),sessionId=>timeline.revision(sessionId),sessionId=>timeline.ready(sessionId,'main'),

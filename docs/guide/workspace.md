@@ -6,7 +6,7 @@
 
 项目使用真实的本地绝对路径。文件树、文件名搜索和内容搜索限定在项目范围内；项目内的路径仍会检查符号链接，指向项目外的符号链接不能通过文件 API 读取。
 
-内容搜索（`GET /api/projects/:id/search`）遵守 .gitignore，支持 `case`、`word`、`regex`、`path`（目录范围）、`include`（文件掩码，如 `*.kt,*.java`）与 `exclude`；默认是不区分大小写的字面量。`detail=1` 时返回 `{ hits, more, incomplete? }`：`more` 表示本页之后还有匹配，`incomplete`（`time`、`budget`、`error`）表示搜索没能覆盖全部文件，结果可能少于实际，不能当作没有。整词搜索一个标识符且 `include` 只含 `*.kt`、`*.kts`、`*.java` 时，用代码索引的倒排（大小写不敏感的词键）把文件缩小到含这个词的少数几个再搜，抖音上不到 1 秒；其他情形照旧搜全仓。无效正则返回 400 `INVALID_QUERY`。
+内容搜索（`GET /api/projects/:id/search`）遵守 .gitignore，支持 `case`、`word`、`regex`、`path`（目录范围）、`include`（文件掩码，如 `*.kt,*.java`）与 `exclude`；默认是不区分大小写的字面量。`detail=1` 时返回 `{ hits, more, incomplete? }`：`more` 表示本页之后还有匹配，`incomplete`（`time`、`budget`、`error`）表示搜索没能覆盖全部文件，结果可能少于实际，不能当作没有。原生 `riffet-index` 引擎启用时（见 [RIFFET-INDEX.md](../RIFFET-INDEX.md)），跨所有语言的字面量与正则查询（经 HIR 抽取必需字面量）优先走持久化 `mmap` Trigram 倒排缩窄并由进程内 `grep-searcher` 精确核验，未建好或无法收窄时无缝退回同一套并行扫描；回退至遗留后端（`RIFFET_INDEX_BACKEND=legacy` 或缺失原生二进制）时，仅整词搜索单标识符且 `include` 限 `*.kt`、`*.kts`、`*.java` 走旧代码索引倒排，其余走 ripgrep 全仓扫描。无效正则返回 400 `INVALID_QUERY`。
 
 只读预览、单文件引用和编辑器跳转对**项目外的显式绝对路径**是放行的：Agent 经常在 `/tmp` 之类的地方产出截图或临时文件，机主理应能看一眼。这条通路刻意保持狭窄——路径必须是绝对路径、必须已存在、必须是常规文件，没有目录列举、没有搜索。未设置时它跟随监听地址：只监听本机时开启，监听局域网时关闭；「设置 → 文件与编辑器」可以显式开关。无论开关如何，工作台数据目录（令牌、Cookie 密钥、后端 API Key）、`~/.ssh`、`~/.gnupg`、`~/.aws` 等凭证目录、各 CLI 的认证文件，以及 `.env*`、`id_*`、`*.pem`/`*.key` 这类文件都拒绝读取，经符号链接指向它们也一样。代码引用在服务端重新读取，附加到 Agent 提示中。
 
@@ -93,7 +93,7 @@ Mac：W，原生文件预览已有按行跳转；标注模板的高亮和从同�
 
 Git 面板提供状态、工作区与暂存区 Diff、暂存、取消暂存、丢弃和提交。暂存、取消暂存与丢弃既可以对整个文件，也可以对 Diff 里的单个改动块；改动块操作带着读取 Diff 时的内容版本，文件在此期间变化会被拒绝并重新读取。丢弃前先把涉及的文件存成一个只包含这些文件的检查点，撤销就是恢复它，其余文件不受影响；无法保存的文件（如超出容量限制）需要确认后才会丢弃。改动列表除 Uncommitted（未提交的改动）外，还可以切换为 This Turn（相对本回合开始前的 Checkpoint）和 Branch（相对离开主线处）两个范围。History 页显示 Commit 图（当前 Branch 或全部 Branch、Tag），选中一个 Commit 可以看它的说明、改动的文件和每个文件的 Diff；同一页可以切换或新建 Branch、Fetch。落后上游时发布区提供 Pull，只做 fast-forward，本地与远端各有新 Commit 时拒绝。切换 Branch 和 Pull 会改写工作区文件，有回合在运行时不执行。Git 面板的界面文案在各端、各语言下都是英文。
 
-状态是推送的：客户端打开 `GET /api/projects/:id/git/stream`（SSE），先收到当前状态，之后工作区或暂存区每变一次收到一条 `status` 事件。只要有客户端连着，服务端就监听这个项目：macOS 和 Windows 用一个句柄监听整棵目录，其他平台只监听 Git 自己的 index 与 HEAD，并按间隔重读状态来发现文件编辑。变化后等 400 毫秒再读，两次读取的间隔不小于上一次读取耗时的 4 倍（上限 20 秒），所以读一次要几秒的仓库不会被连续的文件写入拖住。被监听期间 `GET .../git/status` 直接返回上一次的结果，`fresh=true` 强制重读。
+状态是推送的：客户端打开 `GET /api/projects/:id/git/stream`（SSE），先收到当前状态，之后工作区或暂存区每变一次收到一条 `status` 事件。只要有客户端连着，服务端就监听这个项目：macOS 和 Windows 用一个句柄监听整棵目录；Linux 在原生 `riffet-index` 启用时，由 `GitService` 订阅 `riffet-index` 的统一工作区变更流（`subscribe_changes`）即时感知文件改动，同时监听 Git 自己的 index 与 HEAD，并把兜底轮询下限放宽到 30 秒（无原生索引时监听 Git 的 index/HEAD 并按 5 秒下限轮询）。变化后等 400 毫秒再读，两次读取的间隔不小于上一次读取耗时的 4 倍（上限 20 秒），所以读一次要几秒的仓库不会被连续的文件写入拖住。被监听期间 `GET .../git/status` 直接返回上一次的结果，`fresh=true` 强制重读。
 
 只读的 Git 查询供代码查看页使用（`GIT_READ_BUDGET`，见 [工作室](../CODE-STUDIO.md) 的 Git 一节）：`GET /api/projects/:id/git/head`、`git/file?path=&rev=`（`rev` 只接受 `HEAD` 或提交哈希）、`git/blame?path=&start=&end=`。它们不取锁、不写配置，设 `GIT_NO_LAZY_FETCH=1`，在部分克隆里缺对象时报 `GIT_OBJECT_UNAVAILABLE`，不会联网拉取。
 
@@ -105,9 +105,9 @@ Checkpoint 是 Riffet 自己的快照，不是 Git 的概念：它把当时所�
 
 ### 代码索引
 
-大仓库里按符号找声明（Go to Symbol）、文件大纲和更窄的跳转 / 引用查找靠一份按项目持久化的声明索引（`apps/server/src/workspace/symbols/`），读 Kotlin（`.kt`、`.kts`）和 Java（`.java`）的声明与标识符，并记下 Android 资源（`res/` 下的文件名、`values` 里的元素、`@+id`）。
+大仓库里按符号找声明（Go to Symbol）、文件大纲、跨语言全文 Trigram 检索与更窄的跳转 / 引用查找默认由原生 `riffet-index` 守护进程提供（状态目录下 `workspace-index/`，见 [RIFFET-INDEX.md](../RIFFET-INDEX.md)，原生覆盖 Kotlin、Java、TypeScript/TSX、JavaScript/JSX、Rust、Python、Go 八门语言、Android 资源与全语言 Trigram 索引）。在无可用二进制或显式设置 `RIFFET_INDEX_BACKEND=legacy` 时，回退至按项目持久化的遗留 SQLite 声明索引（`apps/server/src/workspace/symbols/`），读 Kotlin（`.kt`、`.kts`）和 Java（`.java`）的声明与标识符，并记下 Android 资源（`res/` 下的文件名、`values` 里的元素、`@+id`）：
 
-- 存放：状态目录下 `code-index/<项目根路径 sha256 前 16 位>.db`，一个项目一个 SQLite 文件，存声明（名字、种类、所在类型、行列）、每个文件的包名与 import、标识符倒排（每个词出现在哪些文件，按 256 个文件一块存位图或偏移）、资源定义位置；不存源码。删掉文件即回到未建状态。
+- 存放：遗留索引位于状态目录下 `code-index/<项目根路径 sha256 前 16 位>.db`，一个项目一个 SQLite 文件，存声明（名字、种类、所在类型、行列）、每个文件的包名、标识符倒排（每个词出现在哪些文件，按 256 个文件一块存位图或偏移）、资源定义位置；不存源码。删掉文件即回到未建状态。
 - 何时建：只在有页面观察时建。`POST /api/projects/:id/code/index/watch`（`{ watching: true }`）续约 `CODE_INDEX_BUDGET.watchMs`，索引没有或距上次核对超过 `recheckMs` 时开始建，或按 git 文件清单比对每个文件的大小与修改时间，只重解析变化的、删掉消失的；`{ watching: false }` 或到期没有续约时立即中止并终止子进程。`POST .../code/index` 强制整库重解析（同样续约）。符号搜索、跳转与引用只读现有索引，不开始建；建的过程中符号搜索返回空结果和进度，`GET .../code/index` 读状态。中途停止（离开页面、关闭、重启）后下次接着做。
 - 比对、解析与写库都在子进程里（`symbols/pool.ts`，进程退出才能把解析器与 SQLite 用过的内存全部还给系统，线程做不到）（tree-sitter，语法 wasm 在 `symbols/grammars/`），一次建库完成就全部终止，服务主线程只分派文件清单、读进度，常驻的只有一条查询用的 SQLite 连接。单文件大纲（`GET .../code/outline?path=`）不依赖索引，由一个短命的子进程 现解析，空闲 `outlineIdleMs` 后停止。
 - 何时释放：同时打开的索引不超过 `openIndexes`，最久没用的先关；无访问 `idleCloseMs` 后关闭库并终止 worker；服务关闭时一并关闭。

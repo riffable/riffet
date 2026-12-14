@@ -1,6 +1,6 @@
 # 工作室（Studio）
 
-工作室（2026-12 前叫 Code Studio；插件 ID 仍是 `riffet.code-studio`）是一个工作台页面，按 IDE 的窗口布局打开一个项目：中间是标签页和打开的文件或 Diff，四周是工具窗口——左区 Project、Changes，右区 Agent、Structure 与别的插件给项目的视图，下区 Find、Git、Terminal。布局的取舍见 [CODE-STUDIO-LAYOUT.md](CODE-STUDIO-LAYOUT.md)。它面向在 Android Studio 里只用来看代码的场景：大仓库（抖音 Android：38.6 万个文件、2249 个 Gradle 模块）在 Studio 里同步和索引都很重，这里不需要 Gradle 同步，也不编译。
+工作室（2026-12 前叫 Code Studio；插件 ID 仍是 `riffet.code-studio`）是一个工作台页面，按 IDE 的窗口布局打开一个项目：中间是标签页和打开的文件或 Diff，四周是工具窗口——左区 Project、Changes，右区 Agent、Structure 与别的插件给项目的视图，下区 Find、Git、Terminal。布局的取舍见 [CODE-STUDIO-LAYOUT.md](CODE-STUDIO-LAYOUT.md)。它面向在 Android Studio 里只用来看代码的场景：大仓库（大型 Android 单体仓：38.6 万个文件、2249 个 Gradle 模块）在 Studio 里同步和索引都很重，这里不需要 Gradle 同步，也不编译。
 
 状态：**服务端与 Web 已实现（第一版）**；Mac 与手机不做（见「各端」）。
 
@@ -8,8 +8,8 @@
 
 | 部分 | 位置 | 职责 |
 | --- | --- | --- |
-| 声明索引 | `apps/server/src/workspace/symbols/` | 子进程用 tree-sitter 解析 Kotlin 与 Java 并直接写进按项目的 SQLite，按文件大小与修改时间增量更新；服务主线程只分派路径、读进度和查询 |
-| 跳转与引用 | `apps/server/src/workspace/code-nav.ts` | 原有的基于搜索的导航；索引就绪时先查索引，按类名查引用时只扫引用了它的文件 |
+| 路径、全文与声明索引 | `crates/riffet-index`、`apps/server/src/workspace/index-engine.ts`（遗留回退：`apps/server/src/workspace/symbols/`） | 原生独立 Rust 守护进程 `riffet-index`（见 [RIFFET-INDEX.md](RIFFET-INDEX.md)）承接路径模糊搜索、全语言不可变 `mmap` Trigram 全文/正则索引，以及 8 门语言（Kotlin、Java、TypeScript/TSX、JavaScript/JSX、Rust、Python、Go）原生 Tree-sitter 声明索引、单文件大纲与 Android 资源索引；缺失二进制或 `RIFFET_INDEX_BACKEND=legacy` 时回退至 `symbols/` 的 SQLite + WASM 子进程（仅 Kotlin/Java） |
+| 跳转与引用 | `apps/server/src/workspace/code-nav.ts` | 原有的基于搜索的导航；原生索引就绪时先查声明索引并经跨语言 `word_files`（Trigram 倒排）收窄引用候选文件 |
 | 接口 | `apps/server/src/routes/workspace.ts` | `/api/projects/:id/code/{symbols,outline,index,modules,definition,references}` |
 | 契约 | `packages/contracts/src/workspace.ts` | `CodeSymbol`、`CodeOutline`、`CodeIndexStatus`、`CodeModules` |
 | 宿主组件与写服务 | `apps/web/src/plugins/CodeFile.tsx`、`apps/web/src/plugins/host.ts` | `UiKit.CodeFile`、`UiKit.FileIcon` 与 `PluginHost.workspace`：复用文件面板的 CodeMirror 6 + Shiki、共享草稿池（`fileDrafts`）、乐观锁保存与 `unifiedMergeView` 冲突合并、按文件 LRU 保活的 `EditorState`（切标签保留撤销栈、折叠与选区），以及文件增删改名与回收站撤销 |
@@ -43,8 +43,8 @@
 - 后退与前进：每次跳转（声明、查找结果、搜索、换标签、树里打开）记下离开的位置，⌘[ / ⌘]（Mac 另有 ⌃- / ⌃⇧-；其他系统 Alt+← / Alt+→）或标签行行首的箭头往返；同一文件里相距不到 10 行的不重复记。换项目时清空。
 - 路径栏：文件路径后接光标所在的声明（类 › 方法），点一级跳到它；行尾是引用到会话。在树里定位在树的标题行（两种读法都展开到该文件）。点行号引用那一行。Agent 窗口选着一个会话时，引用写进那个会话的输入框并打开 Agent 窗口（`NavigationService.quote` 的 `sessionId`），页面不动；否则转到该项目的新会话页并加进输入框。
 - 工具窗口与页头任务栏：
-  - 页头最右侧是宿主的「管理插件」图标按钮；其左侧通过 `ViewProps.headerActions` 放置通用的 `UiKit.ProjectTaskBar`（桌面端），按 IDE 顶栏方式展示当前项目主任务提供方的共享参数选择、顶层图标动作（如 Run、Build APK、Meta Sync 等，含接管插件增改的顶层动作）、运行中停止按钮与分组动作菜单，以及其余工具视图（如 Logcat、Configs）的快捷图标。与右区的视图共享同一份参数选择与任务确认弹窗；点击启动或运行中图标时打开对应的窗口并定位到该任务日志。
-  - 别的插件给这个项目的视图各是一个右区窗口——Android 构建插件（`riffet.android`）的 Android、Logcat、Configs，以及接管它的插件（如 Douyin Meta）改过的同一套动作。列哪些与会话侧栏一样判断（项目类型、在侧栏里隐藏的不列，只取按项目的视图），图标按插件声明的顺序排在右栏。视图的实例与侧栏的是同一个，任务属于服务端，换窗口或离开页面只停它的轮询。显示 Agent 或插件视图时右区至少 340 宽（这些视图按侧栏的 320 起做）。视图里打开的文件（构建错误的文件与行）在这里的标签里打开（`ProjectView.onOpenFile`）：绝对路径在项目根下的换成项目内路径，在项目外的提示打不开。Actions 里每个视图有一条「Show …」。接口是 `useProjectViews(projectId)`、`UiKit.ProjectView` 与 `UiKit.ProjectTaskBar`（[插件界面](design/system/plugins.md) §4）。
+  - 页头最右侧是宿主的「管理插件」图标按钮；其左侧通过 `ViewProps.headerActions` 放置通用的 `UiKit.ProjectTaskBar`（桌面端），按 IDE 顶栏方式展示当前项目主任务提供方的共享参数选择、顶层图标动作（如 Run、Build APK、Gradle Sync 等，含接管插件增改的顶层动作）、运行中停止按钮与分组动作菜单，以及其余工具视图（如 Logcat、Configs）的快捷图标。与右区的视图共享同一份参数选择与任务确认弹窗；点击启动或运行中图标时打开对应的窗口并定位到该任务日志。
+  - 别的插件给这个项目的视图各是一个右区窗口——Android 构建插件（`riffet.android`）的 Android、Logcat、Configs，以及接管它的定制构建插件改过的同一套动作。列哪些与会话侧栏一样判断（项目类型、在侧栏里隐藏的不列，只取按项目的视图），图标按插件声明的顺序排在右栏。视图的实例与侧栏的是同一个，任务属于服务端，换窗口或离开页面只停它的轮询。显示 Agent 或插件视图时右区至少 340 宽（这些视图按侧栏的 320 起做）。视图里打开的文件（构建错误的文件与行）在这里的标签里打开（`ProjectView.onOpenFile`）：绝对路径在项目根下的换成项目内路径，在项目外的提示打不开。Actions 里每个视图有一条「Show …」。接口是 `useProjectViews(projectId)`、`UiKit.ProjectView` 与 `UiKit.ProjectTaskBar`（[插件界面](design/system/plugins.md) §4）。
 - 结构：当前文件的声明成树，类型可收起，每层有缩进线，种类字母按代码里同类名字的颜色着色。光标（没有光标时是首个可见行）落在哪个声明里就标出并滚到哪个：服务端给类型与函数带结束行（`CodeOutlineItem.endLine`），所以落在两个方法之间时不会误标前一个。
 - 查找结果（Find 窗口）：按文件分组、可收起，行里标出匹配处；↑↓ 逐条打开（文件行跳过），←→ 收起展开，Esc 收起窗口。收起后从图标栏回到上一次的结果；还没有结果时窗口里是全文搜索与 Search Everywhere 两个入口。
 - 状态栏：左侧为索引状态与未保存文件计数（点击全部保存），右侧为光标行列与多选区/字符计数（点击跳到行）、缩进风格切换（`Spaces: 2/4`、`Tabs: 2/4`）、行尾（`LF`/`CRLF`）、软换行开关与只读/可编辑锁。
@@ -82,9 +82,9 @@
 - 新鲜度：索引是上次核对时的内容；用它回答时再加上自上次核对以来变过的文件（与核对时的 git HEAD 比较的差异、核对时就未提交的文件、未跟踪文件），这些文件直接读。取不到这份清单（非 git 仓库、git 超时、超过 `changedFiles`、服务刚重启还没做完第一次核对）时索引不回答「没有」，退回扫描。刚创建且没 `git add` 的文件最长 20 秒看不到。
 - 释放：`CODE_INDEX_BUDGET.idleCloseMs` 无人查询就关库；同时打开的库至多 `openIndexes` 个；解析子进程建完即退出，内存全部还给系统。
 - 范围：文件清单里的 `.kt`、`.kts`、`.java`，以及 `res/<目录>/<文件>` 形式的 Android 资源文件；超过 `fileBytes` 的源文件不解析，但会作为每次成员引用查找的候选。除声明外还存每个源文件出现的标识符（倒排）和资源定义位置。其他语言的结构面板为空，跳转仍走原来的搜索。
-- 整词文本搜索走倒排（抖音，索引就绪后，2026-11-23）：`mFollowType`（2 个文件）限 `*.kt,*.java` 整词 39 ms–1 秒（首次含变动文件清单约 1 秒），原先全仓扫描 20 秒仍不完整；`getContext` 读满 50 条 0.2–0.4 秒；事件循环最长卡顿 20–50 ms。`include` 含其他类型或不是整词标识符时仍全仓。文件名搜索（`rankPaths`）改分片后事件循环卡顿由 130–200 ms 降到 8–15 ms，耗时不变（100–250 ms）。
-- 文件名候选与未跟踪清单（抖音，51.6 万条路径，2026-11-23）：构建文件名候选原先一次同步算完约 0.75 秒，整个服务停住；现分片让出事件循环，总耗时约 0.45 秒，事件循环最长卡顿 12–18 ms。未跟踪清单改用 `git status -unormal` 加新目录展开，约 2–5 秒（`ls-files -o` 约 15 秒），刷新间隔由 60 秒缩短到 20 秒。内容搜索（限 `*.kt,*.java`、整词、区分大小写）首页 7–11 秒（冷盘），常见词 0.1 秒；找不到的罕见词扫完全仓会撞 20 秒上限，响应标 `incomplete: 'time'`。
-- 实测（抖音 Android，34.1 万个文件：27.6 万个源文件加 6.6 万个资源文件，2026-11-23）：全量建索引约 5 分钟（不含倒排与资源时约 3.5 分钟），库 1.43 GB（其中倒排 157 MB、939 万行；声明 412 万个、资源 32 万行）；服务进程常驻内存建库前后都在 250–350 MB，事件循环最长卡顿不到 1 秒；无变化的核对约 7 秒；类名搜索 1–30 ms；类的引用按 import 收窄时 14 ms（全仓扫描 13 秒以上；之后改为按倒排读，见下）；跳转到库里的类 73 ms。成员引用：罕见方法名 6 ms（ripgrep 16 秒），`onViewCreated`、`getContext` 这类常见名读满 1000 条约 110–140 ms（ripgrep 1.5–2.3 秒，倒排查询本身 13–20 ms）；`R.layout`、`R.string`、`R.id` 与 xml 里的 `@+id` 跳转 0–10 ms。变动文件清单（`changedSince`）：暂存区没变时约 100 ms，2 秒内重复调用走缓存；加上它之后，罕见名引用冷启动约 100–270 ms、常见名读满 1000 条 240–280 ms；库里的类（`Bundle`）定义跳转 105 ms（取不到清单时要扫描全仓，18 秒）。解析子进程的内存主要是 tree-sitter 的 wasm 堆，随解析的文件数增长（1 万个文件约 770 MB，取词与资源解析只多约 13 MB），所以每个子进程解析 `workerRecycleFiles`（1 万）个文件后换掉，建库时四个子进程合计约 3 GB。
+- 整词文本搜索走倒排（大型单体仓，索引就绪后，2026-11-23）：`mFollowType`（2 个文件）限 `*.kt,*.java` 整词 39 ms–1 秒（首次含变动文件清单约 1 秒），原先全仓扫描 20 秒仍不完整；`getContext` 读满 50 条 0.2–0.4 秒；事件循环最长卡顿 20–50 ms。`include` 含其他类型或不是整词标识符时仍全仓。文件名搜索（`rankPaths`）改分片后事件循环卡顿由 130–200 ms 降到 8–15 ms，耗时不变（100–250 ms）。
+- 文件名候选与未跟踪清单（大型单体仓，51.6 万条路径，2026-11-23）：构建文件名候选原先一次同步算完约 0.75 秒，整个服务停住；现分片让出事件循环，总耗时约 0.45 秒，事件循环最长卡顿 12–18 ms。未跟踪清单改用 `git status -unormal` 加新目录展开，约 2–5 秒（`ls-files -o` 约 15 秒），刷新间隔由 60 秒缩短到 20 秒。内容搜索（限 `*.kt,*.java`、整词、区分大小写）首页 7–11 秒（冷盘），常见词 0.1 秒；找不到的罕见词扫完全仓会撞 20 秒上限，响应标 `incomplete: 'time'`。
+- 实测（大型 Android 单体仓，34.1 万个文件：27.6 万个源文件加 6.6 万个资源文件，2026-11-23）：全量建索引约 5 分钟（不含倒排与资源时约 3.5 分钟），库 1.43 GB（其中倒排 157 MB、939 万行；声明 412 万个、资源 32 万行）；服务进程常驻内存建库前后都在 250–350 MB，事件循环最长卡顿不到 1 秒；无变化的核对约 7 秒；类名搜索 1–30 ms；类的引用按 import 收窄时 14 ms（全仓扫描 13 秒以上；之后改为按倒排读，见下）；跳转到库里的类 73 ms。成员引用：罕见方法名 6 ms（ripgrep 16 秒），`onViewCreated`、`getContext` 这类常见名读满 1000 条约 110–140 ms（ripgrep 1.5–2.3 秒，倒排查询本身 13–20 ms）；`R.layout`、`R.string`、`R.id` 与 xml 里的 `@+id` 跳转 0–10 ms。变动文件清单（`changedSince`）：暂存区没变时约 100 ms，2 秒内重复调用走缓存；加上它之后，罕见名引用冷启动约 100–270 ms、常见名读满 1000 条 240–280 ms；库里的类（`Bundle`）定义跳转 105 ms（取不到清单时要扫描全仓，18 秒）。解析子进程的内存主要是 tree-sitter 的 wasm 堆，随解析的文件数增长（1 万个文件约 770 MB，取词与资源解析只多约 13 MB），所以每个子进程解析 `workerRecycleFiles`（1 万）个文件后换掉，建库时四个子进程合计约 3 GB。
 - 上限都在 `packages/contracts/src/budgets.ts#CODE_INDEX_BUDGET`。
 
 ## 3.1 Git
@@ -93,7 +93,7 @@
 
 - `GET /api/projects/:id/git/head` 返回 `{ branch?, head, short }`（游离 HEAD 没有 `branch`）。不是仓库时 `NOT_A_GIT_REPOSITORY`（422），没有提交时 `GIT_NO_COMMITS`（409）。
 - `GET .../git/file?path=&rev=HEAD`：`rev` 只能是 `HEAD` 或 7–64 位十六进制哈希，其他表达式 `INVALID_REV`。一次 `cat-file --batch`；文本超过 `FILE_BUDGET.previewTextBytes` 时截断并带 `truncated`，二进制只带 `binary`，该提交里没有这个文件带 `missing`。
-- `GET .../git/blame?path=&start=&end=`：对工作区文件执行 `git blame --porcelain -L`，未提交的行哈希全零（不在 `commits` 里）；范围超过 `blameMaxLines` 时从 `start` 起截断，超过文件行数时截到文件末尾，返回的 `end` 是实际范围。超过 `blameMs` 杀掉子进程，返回 `GIT_TIMEOUT`（504）；抖音上整文件 blame 超过一分钟，120 行的窗口冷缓存 4–21 秒，同一窗口再读约 4 秒。
+- `GET .../git/blame?path=&start=&end=`：对工作区文件执行 `git blame --porcelain -L`，未提交的行哈希全零（不在 `commits` 里）；范围超过 `blameMaxLines` 时从 `start` 起截断，超过文件行数时截到文件末尾，返回的 `end` 是实际范围。超过 `blameMs` 杀掉子进程，返回 `GIT_TIMEOUT`（504）；大型单体仓上整文件 blame 超过一分钟，120 行的窗口冷缓存 4–21 秒，同一窗口再读约 4 秒。
 - 同一仓库的 blame 一次只跑一个，后来的排队（至多 `blameWaiting` 个，再多返回 `GIT_BUSY` 429）；请求断开时排队的退出、运行中的子进程被杀。结果按（仓库、HEAD、路径、文件修改时间与大小、范围）缓存在一个按条数、字节和空闲时间限制的 LRU 里，滚回去不再调用 git。
 - 不联网：读取都带 `--no-optional-locks` 与 `GIT_NO_LAZY_FETCH=1`（git 2.44 起），部分克隆里缺的对象返回 `GIT_OBJECT_UNAVAILABLE`，不去远端拉。
 
@@ -119,7 +119,7 @@
 
 ## 4. 多服务器
 
-项目文件属于 A 类工作对象；Terminal 窗口的 shell 与 Agent 窗口的会话也是 A 类，建在项目所在的服务器上，沿用 `/api/terminals` 与会话路由已有的链接登记。页面列出所有互联服务器的项目（按服务器分开选，见「页面」），请求经按对象选服务器的请求层发到项目所在的服务器，索引建在那台服务器上；链接策略沿用 `/api/projects` 前缀的 `serve`。打开的标签等记录属于 C 类，只在本浏览器。
+项目文件属于 A 类工作对象；Terminal 窗口的 shell 与 Agent 窗口的会话也是 A 类，建在项目所在的服务器上，沿用 `/api/terminals` 与会话路由已有的链接登记。页面列出所有互联服务器的项目（按服务器分开选，见「页面」），请求经按对象选服务器的请求层发到项目所在的服务器，原生 `riffet-index` 路径/Trigram/8 语言声明索引建在那台服务器上，Agent 的 `code_find`、`code_grep` 及全部 `code_*` 工具也在项目所在服务器上执行；链接策略沿用 `/api/projects` 前缀的 `serve`。打开的标签等记录属于 C 类，只在本浏览器。
 
 ## 5. Agent 工具
 
@@ -127,6 +127,8 @@
 
 | 工具 | 参数 | 回答 |
 |---|---|---|
+| `code_find` | `query`、`path?`、`limit?`（至多 40，默认 20） | 路径模糊匹配：`file`/`dir` + 项目相对路径（遵守 `.gitignore` 与读取边界） |
+| `code_grep` | `query`、`path?`、`caseSensitive?`、`word?`、`regex?`、`include?`、`exclude?`、`limit?`（至多 60，默认 30） | 全语言 Trigram 索引全文/正则搜索：`path:line  行文本`，附 `complete`、`more`、`incomplete?` |
 | `code_search` | `query`、`types?`、`limit?`（至多 40，默认 20） | 声明：`kind 名称 path:line (包名)`，好的在前 |
 | `code_definition` | `path`、`line`、`word`、`column?` | `path:line  行文本`；`column` 缺省取该行第一个 `word`，同行出现两次时再传 |
 | `code_references` | `path`、`word`、`scope?`（`module` 缺省、`project`）、`limit?`（至多 100，默认 40） | `path:line  行文本`，附总数 |
@@ -135,8 +137,8 @@
 
 - 只作用于这条会话所属的项目：没有项目参数，`projectId` 取自会话，经 `host.code` 走与项目路由相同的路径检查（`resolveScopedPath`），读不到项目外的文件。没有项目的会话得到 `NO_PROJECT`。
 - 路径是项目相对路径，行列从 1 起；输出是单行 JSON，行文本截到 160 字符，列表有上限并写明还有多少没列出。
-- 不把「没答出来」写成「没有」：每条结果带 `indexReady`（索引就绪且覆盖全部文件）与 `index`（`ready`、`building 35%`、`failed`、`partial` …），引用另带 `complete`；`code_search` 在索引没好、失败或被截断时附 `note`（如「Index building 35%; results may be missing, fall back to rg」）；跳转与引用在索引没好时由核心扫描项目作答，所以只在跳转为空（「confirm with rg」）或引用超出预算（`complete: false`）时附 `note`。Agent 的调用不会开始建索引：没建过时 `note` 说明索引只在工作室打开时建，让它退回 rg。
-- 描述里写明：大型 Kotlin、Java、Android 仓库优先用它而不是 grep；其他语言只有文本扫描的跳转与引用，没有结构。
+- 不把「没答出来」写成「没有」：每条声明/跳转结果带 `indexReady`（索引就绪且覆盖全部文件）与 `index`（`ready`、`building 35%`、`failed`、`partial` …），引用与 `code_grep` 另带 `complete`（`code_grep` 附 `more`/`incomplete`）；`code_search` 在索引没好、失败或被截断时附 `note`（如「Index building 35%; results may be missing, fall back to rg」）；跳转与引用在索引没好时由核心扫描项目作答，所以只在跳转为空（「confirm with rg」）或引用超出预算（`complete: false`）时附 `note`。Agent 的调用不会开始建索引：没建过时 `note` 说明索引只在工作室打开时建，让它退回 rg。
+- 描述里写明：大型仓库优先用 `code_find`、`code_grep` 与 `code_*` 替代 `find`/`grep`/`rg`；原生 `riffet-index` 覆盖 8 门语言（Kotlin、Java、TypeScript/TSX、JavaScript/JSX、Rust、Python、Go）的声明与大纲、Android 资源以及全语言 Trigram 检索；回退至遗留模式时声明与大纲仅覆盖 Kotlin、Java 与 Android。
 - 多服务器（[规范](guide/multi-server.md) §2）：属于 A 类工作对象。工具在会话运行的服务器上执行，查那台服务器上的项目与它的索引；没有跨服务器的参数，也不查别的项目（§3.6：普通会话的 Riffet MCP 不提供经链接的工具）。工具组的作用范围随 `agentTools` 的登记（对象）；对端离线时会话本身不可用，工具随之不可用。
 
 ## 6. 各端

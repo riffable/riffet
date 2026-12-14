@@ -1,12 +1,13 @@
 #!/bin/bash
 # Builds what Riffet.app carries in Contents/Resources/server (docs/MACOS.md, S1): the official
-# Node runtime, the bundled arm64 riffet-mux single binary, the server's dist/ and only the
-# server's production dependencies.
+# Node runtime, the bundled arm64 riffet-mux and riffet-index single binaries, the server's dist/
+# and only the server's production dependencies.
 #
 #   apps/macos/scripts/build-server-payload.sh [--skip-build]
 #
 # The Node version comes from the repository's .node-version; NODE_VERSION overrides it.
 # Set RIFFET_MUX_BIN to pick a specific arm64 riffet-mux binary, or RIFFET_BUNDLE_MUX=0|1|auto.
+# Set RIFFET_INDEX_BIN to pick a specific arm64 riffet-index binary, or RIFFET_BUNDLE_INDEX=0|1|auto.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,6 +19,7 @@ NODE_VERSION="${NODE_VERSION:-$(cat "$REPO/.node-version")}"
 NODE_VERSION="v${NODE_VERSION#v}"
 ARCH=arm64
 BUNDLE_MUX="${RIFFET_BUNDLE_MUX:-auto}"
+BUNDLE_INDEX="${RIFFET_BUNDLE_INDEX:-auto}"
 SKIP_BUILD=0
 [[ "${1:-}" == "--skip-build" ]] && SKIP_BUILD=1
 
@@ -78,6 +80,54 @@ if [[ "$BUNDLE_MUX" != "0" ]]; then
   fi
 fi
 
+resolve_index_bin() {
+  local candidate
+  for candidate in \
+    "${RIFFET_INDEX_BIN:-}" \
+    "$REPO/bin/index/riffet-index-darwin-arm64" \
+    "$REPO/crates/riffet-index/target/release/riffet-index" \
+    "$REPO/crates/riffet-index/dist/riffet-index-darwin-arm64"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+resolve_and_check_index() {
+  local leftover
+  INDEX_BIN="$(resolve_index_bin || true)"
+  INDEX_VERSION=""
+  [[ -n "$INDEX_BIN" ]] || return 1
+  if ! lipo -archs "$INDEX_BIN" 2>/dev/null | grep -qw "$ARCH"; then
+    echo "error: bundled riffet-index at $INDEX_BIN does not contain $ARCH slice" >&2
+    exit 1
+  fi
+  leftover="$(list_non_system_deps "$INDEX_BIN")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: bundled riffet-index at $INDEX_BIN links non-system dylibs: $leftover" >&2
+    exit 1
+  fi
+  INDEX_VERSION="$("$INDEX_BIN" version 2>/dev/null || true)"
+  INDEX_VERSION="$(printf '%s\n' "$INDEX_VERSION" | head -n 1)"
+  return 0
+}
+
+INDEX_BIN=""
+INDEX_VERSION=""
+if [[ "$BUNDLE_INDEX" != "0" ]]; then
+  if ! resolve_and_check_index; then
+    if [[ "$BUNDLE_INDEX" == "1" && "$SKIP_BUILD" -eq 1 ]]; then
+      echo "error: arm64 riffet-index binary is required (run \`pnpm build:index\`, set RIFFET_INDEX_BIN, or place crates/riffet-index/dist/riffet-index-darwin-arm64)" >&2
+      exit 1
+    fi
+    if [[ "$BUNDLE_INDEX" != "1" ]]; then
+      echo "note: riffet-index binary not found; building payload without bundled riffet-index (set RIFFET_BUNDLE_INDEX=1 to require it)" >&2
+    fi
+  fi
+fi
+
 # Freeze the same identity for the App and its payload, including tag-only changes in the cache key.
 mkdir -p "$MACOS/build"
 if [[ -z "${RIFFET_BUILD_INFO_FILE:-}" ]]; then
@@ -95,6 +145,11 @@ fingerprint() {
     echo "$NODE_VERSION"
     echo "bundle-mux=$BUNDLE_MUX"
     [[ -n "$MUX_BIN" ]] && echo "mux=$MUX_VERSION" && stat -L -f '%m %z' "$MUX_BIN" 2>/dev/null
+    echo "bundle-index=$BUNDLE_INDEX"
+    if [[ -n "$INDEX_BIN" ]]; then
+      echo "index=$INDEX_VERSION"
+      stat -L -f '%m %z' "$INDEX_BIN" 2>/dev/null || true
+    fi
     echo "process-prebuilt=${RIFFET_PROCESS_PREBUILT:-}"
     if [[ -n "${RIFFET_PROCESS_PREBUILT:-}" ]]; then
       for f in "$RIFFET_PROCESS_PREBUILT/riffet-task-darwin-$ARCH" "$RIFFET_PROCESS_PREBUILT/riffet-process-darwin-$ARCH.node"; do
@@ -111,17 +166,18 @@ fingerprint() {
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
-    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-mux crates/riffet-process crates/riffet-proc-core 2>/dev/null \
+    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-mux crates/riffet-process crates/riffet-proc-core crates/riffet-index 2>/dev/null \
       | xargs -0 stat -f '%m %z %N' 2>/dev/null)
   } | shasum | awk '{print $1}'
 }
 STAMP="$MACOS/build/server-payload.fingerprint"
 CURRENT="$(fingerprint)"
 if [[ "${RIFFET_PAYLOAD_FORCE:-0}" != "1" && -x "$OUT/bin/node" && -f "$STAMP" && "$(cat "$STAMP")" == "$CURRENT" ]]; then
-  # A missing mux can be staged by the `pnpm build` below (build-mux runs inside it). Reuse a
-  # mux-less payload only when no build will run, when mux is disabled, or when mux is present;
-  # otherwise fall through so the build gets a chance to stage and bundle the binary.
-  if [[ "$SKIP_BUILD" -eq 1 || "$BUNDLE_MUX" == "0" || -n "$MUX_BIN" ]]; then
+  # A missing mux or index can be staged by the `pnpm build` below (build-mux/build-index run
+  # inside it). Reuse a payload missing either binary only when no build will run, when that
+  # binary is disabled, or when it is already present; otherwise fall through so the build gets
+  # a chance to stage and bundle it.
+  if [[ "$SKIP_BUILD" -eq 1 || ( ( "$BUNDLE_MUX" == "0" || -n "$MUX_BIN" ) && ( "$BUNDLE_INDEX" == "0" || -n "$INDEX_BIN" ) ) ]]; then
     echo "server payload: unchanged, reusing $OUT"
     exit 0
   fi
@@ -140,6 +196,16 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       exit 1
     else
       echo "note: riffet-mux binary still not found after pnpm build; building payload without bundled riffet-mux (set RIFFET_BUNDLE_MUX=1 to require it)" >&2
+    fi
+  fi
+  if [[ "$BUNDLE_INDEX" != "0" && -z "$INDEX_BIN" ]]; then
+    if resolve_and_check_index; then
+      echo "note: riffet-index staged by pnpm build at $INDEX_BIN" >&2
+    elif [[ "$BUNDLE_INDEX" == "1" ]]; then
+      echo "error: arm64 riffet-index binary is required but none was staged after \`pnpm build\` (run \`pnpm build:index\`, set RIFFET_INDEX_BIN, or place crates/riffet-index/dist/riffet-index-darwin-arm64)" >&2
+      exit 1
+    else
+      echo "note: riffet-index binary still not found after pnpm build; building payload without bundled riffet-index (set RIFFET_BUNDLE_INDEX=1 to require it)" >&2
     fi
   fi
 fi
@@ -304,6 +370,18 @@ if [[ -n "$MUX_BIN" ]]; then
   write_mux_licenses "$OUT/bin/MUX-LICENSES"
 fi
 
+if [[ -n "$INDEX_BIN" ]]; then
+  cp -L "$INDEX_BIN" "$OUT/bin/riffet-index"
+  chmod 755 "$OUT/bin/riffet-index"
+  leftover="$(list_non_system_deps "$OUT/bin/riffet-index")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: unresolved non-system dylib in $OUT/bin/riffet-index: $leftover" >&2
+    exit 1
+  fi
+  codesign --force --sign - "$OUT/bin/riffet-index" >/dev/null
+  "$OUT/bin/riffet-index" version >/dev/null
+fi
+
 # The server and the assets it serves; source maps stay out of the app.
 rsync -a --exclude '*.map' "$REPO/dist/" "$OUT/dist/"
 # Riffet's own license and notice must travel with the server the App carries.
@@ -337,4 +415,4 @@ node "$REPO/scripts/build-info.mjs" --verify "$RIFFET_BUILD_INFO_FILE"
 cp "$RIFFET_BUILD_INFO_FILE" "$OUT/RiffetBuildInfo.json"
 fingerprint > "$STAMP"
 
-echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION${MUX_VERSION:+, $MUX_VERSION})"
+echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION${MUX_VERSION:+, $MUX_VERSION}${INDEX_VERSION:+, $INDEX_VERSION})"

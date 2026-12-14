@@ -119,9 +119,9 @@ export class FileWrites {
     return this.locked(root, async () => {
       const { target, relative } = await this.writable(root, input?.path);
       const info = await lstat(target).catch(() => { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); });
-      this.options.noteWrite?.(path.join(root, relative));
       if (input.permanent) {
         await rm(target, { recursive: true, force: true });
+        this.options.noteWrite?.(path.join(root, relative));
         return { path: relative };
       }
       const bytes = info.isDirectory() ? await treeBytes(target, FILE_BUDGET.trashItemBytes) : info.size;
@@ -134,6 +134,7 @@ export class FileWrites {
       await writeFile(path.join(slot, 'record.json'), JSON.stringify(record), { mode: 0o600 });
       try { await moveAcross(target, path.join(slot, 'item')); }
       catch (error) { await rm(slot, { recursive: true, force: true }).catch(() => undefined); throw error; }
+      this.options.noteWrite?.(path.join(root, relative));
       void this.prune().catch(() => undefined);
       return { path: relative, restoreId: id };
     });

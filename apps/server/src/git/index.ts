@@ -24,7 +24,7 @@ export { generatedBranch } from './branches.js';
  * good until something changes; then it is read again, no more often than the read itself allows.
  */
 interface StatusWatch {
-  project: ProjectRef; listeners: Set<(status: GitStatus) => void>; watchers: FSWatcher[];
+  project: ProjectRef; listeners: Set<(status: GitStatus) => void>; watchers: FSWatcher[]; unsubscribes: Array<() => void>;
   value?: GitStatus; json?: string; stale: boolean; running?: Promise<GitStatus>;
   timer?: NodeJS.Timeout; poll?: NodeJS.Timeout; lastRun: number; lastDuration: number;
 }
@@ -42,10 +42,18 @@ export class GitService implements GitHost {
   private closed = false;
   private readonly blameQueue = new SerialQueue();
   private readonly blameCache = new BlameCache();
+  private readonly subscribeWorkspaceChanges?: (root: string, listener: () => void) => () => void;
+  private readonly isWorkspaceWatchActive?: () => boolean;
 
-  constructor(options: { stateDir: string }) {
+  constructor(options: {
+    stateDir: string;
+    subscribeWorkspaceChanges?: (root: string, listener: () => void) => () => void;
+    isWorkspaceWatchActive?: () => boolean;
+  }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
+    this.subscribeWorkspaceChanges = options.subscribeWorkspaceChanges;
+    this.isWorkspaceWatchActive = options.isWorkspaceWatchActive;
   }
 
   repo(project: ProjectRef): Promise<Repo> {
@@ -150,7 +158,7 @@ export class GitService implements GitHost {
     if (this.closed) return () => undefined;
     let watch = this.statusWatches.get(repo.projectRoot);
     if (!watch) {
-      const created: StatusWatch = { project, listeners: new Set(), watchers: [], stale: true, lastRun: 0, lastDuration: 0 };
+      const created: StatusWatch = { project, listeners: new Set(), watchers: [], unsubscribes: [], stale: true, lastRun: 0, lastDuration: 0 };
       watch = created;
       const changed = () => { created.stale = true; this.scheduleStatus(created); };
       const dirs = (await this.git(repo, ['rev-parse', '--absolute-git-dir', '--git-common-dir'], { maxOutputBytes: 8192 })).stdout.split('\n').map(line => line.trim());
@@ -172,9 +180,22 @@ export class GitService implements GitHost {
       if (commonDir && recursive) follow(path.join(commonDir, 'refs'), true, file => !file.endsWith('.lock'));
       const wholeTree = recursive
         && follow(repo.projectRoot, true, file => { const parts = file.split(path.sep); return !parts.includes('.git') && !parts.includes('node_modules'); });
+      // Subscribe to unified `riffet-index` workspace change events only when the OS cannot
+      // recursively watch the whole tree with one handle (Linux), avoiding double-watching or
+      // eagerly spawning `riffet-index` on macOS/Windows.
       if (!wholeTree) {
+        let workspaceUnsub: (() => void) | undefined;
+        if (this.subscribeWorkspaceChanges && (this.isWorkspaceWatchActive?.() ?? true)) {
+          try {
+            workspaceUnsub = this.subscribeWorkspaceChanges(repo.projectRoot, changed);
+            created.unsubscribes.push(workspaceUnsub);
+          } catch {
+            workspaceUnsub = undefined;
+          }
+        }
+        const pollFloor = workspaceUnsub ? 30_000 : 5_000;
         const again = () => {
-          created.poll = setTimeout(() => { changed(); again(); }, Math.max(5_000, created.lastDuration * 10));
+          created.poll = setTimeout(() => { changed(); again(); }, Math.max(pollFloor, created.lastDuration * 10));
           created.poll.unref();
         };
         again();
@@ -202,6 +223,7 @@ export class GitService implements GitHost {
   private closeStatusWatch(watch: StatusWatch): void {
     if (watch.timer) clearTimeout(watch.timer);
     if (watch.poll) clearTimeout(watch.poll);
+    for (const unsubscribe of watch.unsubscribes.splice(0)) try { unsubscribe(); } catch { /* ignore */ }
     for (const watcher of watch.watchers.splice(0)) watcher.close();
   }
 

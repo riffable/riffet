@@ -150,6 +150,10 @@ jobs:
         run: |
           pnpm build:mux -- --source
           cargo test --locked --manifest-path crates/riffet-mux/Cargo.toml
+      - name: Native workspace index and Rust tests
+        run: |
+          pnpm build:index
+          cargo test --locked --manifest-path crates/riffet-index/Cargo.toml
       - name: Tests
         run: pnpm test
       - name: Production build
@@ -205,11 +209,13 @@ jobs:
       - name: Core runtime compatibility tests
         run: npx vitest run apps/server/src/store.test.ts apps/server/src/journal/journal.test.ts apps/server/src/storage/ apps/server/src/plugins-host/install.test.ts apps/server/src/links/links.test.ts apps/server/src/doctor.test.ts apps/server/src/previews/ apps/server/src/timeline/ apps/server/src/process/process.test.ts apps/server/src/tasks/tasks.test.ts
       - name: Production build on Node 22.21
-        # This job runs only a curated Node-22 compatibility subset (no mux live tests); riffet-mux
-        # is a standalone Rust binary with no Node ABI coupling, so the full verify job gates it.
+        # This job runs only a curated Node-22 compatibility subset (no mux/index live tests);
+        # riffet-mux and riffet-index are standalone Rust binaries with no Node ABI coupling, so
+        # the full verify job gates them.
         run: pnpm build
         env:
           RIFFET_MUX_BUILD: 'skip'
+          RIFFET_INDEX_BUILD: 'skip'
       - name: The daemon starts with a bare PATH on Node 22.21
         run: node --test scripts/environment-smoke.test.mjs
         env:

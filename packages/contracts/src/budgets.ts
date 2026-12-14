@@ -1152,6 +1152,28 @@ export const CODE_INDEX_BUDGET = {
   workerRecycleFiles: 10_000,
 } as const;
 
+/** Native workspace path, full-text search and trigram index (`crates/riffet-index` & `apps/server/src/workspace/`). */
+export const WORKSPACE_INDEX_BUDGET = {
+  /** Maximum project path listings retained concurrently in memory (LRU). */
+  maxCachedProjects: 4,
+  /** Maximum active workspaces kept warm inside one `riffet-index` daemon (LRU). */
+  maxWorkspaces: 4,
+  /** Idle time (ms) before a workspace's in-memory path and delta overlay are evicted. */
+  workspaceIdleMs: 10 * 60_000,
+  /** Idle time (ms) with no active requests before the `riffet-index` daemon exits gracefully. */
+  daemonIdleExitMs: 15 * 60_000,
+  /** Maximum Linux inotify directory watches registered per workspace before gracefully degrading. */
+  maxWatchesPerWorkspace: 65_536,
+  /** Maximum file size (bytes) read by full-text search and trigram indexing. */
+  maxFileBytes: 2 * MIB,
+  /** Default full-text search timeout (ms). */
+  searchTimeoutMs: 20_000,
+  /** Maximum bytes per IPC frame on the `riffet-index` Unix socket. */
+  maxFrameBytes: 32 * MIB,
+  /** Delta + tombstone file count before background trigram segment compaction triggers. */
+  compactDeltaFiles: 2_000,
+} as const;
+
 /** Read-only Git lookups for the code viewer (`apps/server/src/git/read.ts`): HEAD, a file at a commit, blame. */
 export const GIT_READ_BUDGET = {
   /** `git rev-parse` and `symbolic-ref` for the head. */

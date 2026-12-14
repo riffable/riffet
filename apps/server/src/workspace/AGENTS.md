@@ -13,7 +13,8 @@ verify:
 - `index.ts#WorkspaceService`：对外文件操作入口。
 - `scope.ts#resolveReadablePath`（唯一读边界）、`write.ts#FileWrites` 与 `write.ts#resolveWritablePath`（唯一写边界）。
 - `file-index.ts#FileIndex`（git/ripgrep 文件清单）、`code-nav.ts#CodeNav`（基于搜索的定义与引用）、`download.ts#zipStream`（打包）。
-- `symbols/indexes.ts#SymbolIndexes`（Kotlin/Java 与 Android 资源索引，`symbols/pool.ts#WorkerPool` 管 `symbols/parse-worker.mjs` 子进程，`symbols/store.ts#SymbolStore` 仅主线程建表查询）。
+- `index-bin.ts`（二进制解析与探测）、`index-client.ts`（Unix socket RPC 客户端）、`index-engine.ts#WorkspaceIndexEngine`（原生 `riffet-index` 引擎封装与自动回退）。
+- `symbols/indexes.ts#SymbolIndexes`（遗留 Kotlin/Java 与 Android 资源索引，`symbols/pool.ts#WorkerPool` 管 `symbols/parse-worker.mjs` 子进程，`symbols/store.ts#SymbolStore` 仅主线程建表查询）。
 
 ## 不变量
 
@@ -23,7 +24,9 @@ verify:
 - 成员项目根（`scope.ts#memberProjectRoot`）根内按普通项目可读（禁写与外链）；托管 worktree 根（`scope.ts#worktreeProjectRoot` / `stateProjectRoot`）根内可读写，`.git`/软链逃逸/同级 worktree 仍拒。
 - `~/` 先经 `scope.ts#expandHomePath` 展开；图片 MIME 看字节（`index.ts#previewImageMimeType`），读文件带上限并复核（`index.ts#readFileBounded`）；附件 base64 校验必须线性防 V8 正则栈溢出。
 - 打包在 git 区只含 git 可见文件，非 git 跳软链与 `node_modules`，超限报错（`download.ts#gitArchiveEntries`）；取消选择器靠退出码/哨兵不解 stderr（`index.ts#pickerCancelled`）；插件 `host.code` 只经 `WorkspaceService` 符号接口。
-- 代码索引库在 `<stateDir>/code-index/`，仅由 `SymbolIndexes` 按 `CODE_INDEX_BUDGET` 开关；worker 仅在建库/大纲时存在且独占写入，声明与 `size`/`mtime` 同事务落库。
+- 原生工作区索引落盘于 `<stateDir>/workspace-index/`（按 `WORKSPACE_INDEX_BUDGET` 治理，共享 `git-<common>/` 与独立 `wt-<root>/`），优先承接路径、全文 Trigram 与 8 语言符号/大纲；设为 `RIFFET_INDEX_BACKEND=legacy` 或无可用二进制时回退至 `FileIndex` + `SymbolIndexes`。
+- 写后除 `noteWrite` 外同步经 `index-engine.ts#WorkspaceIndexEngine.notifyDirty` 刷新增量覆盖层；Linux `GitService` 经 `index-engine.ts#WorkspaceIndexEngine.subscribeChanges`（对外经 `index.ts#WorkspaceService.subscribeChanges`）订阅统一变更流。
+- 遗留代码索引库在 `<stateDir>/code-index/`，仅由 `SymbolIndexes` 按 `CODE_INDEX_BUDGET` 开关；worker 仅在建库/大纲时存在且独占写入，声明与 `size`/`mtime` 同事务落库。
 - 倒排 `postings` 只增不减、`rebuild` 清空并标 `files.unread`（超 `fileBytes`/含 NUL/worker 死亦未读）；含 `$` 词连同拆段记录；变动核对只用 `git diff-files`/`git diff-index --cached` + `GIT_OPTIONAL_LOCKS=0`；`symbols/store.ts#wordHash` 与 worker 保持一致，改结构升 `SCHEMA_VERSION`。
 
 ## 外部行为

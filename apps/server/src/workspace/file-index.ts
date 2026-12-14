@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
+import { WORKSPACE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../errors.js';
 import { resolveCliExecutable } from '../backends/shared/cli-resolve.js';
 import { ripgrepMaskArgs, type SearchOptions } from './search-options.js';
@@ -16,11 +17,19 @@ import { ripgrepMaskArgs, type SearchOptions } from './search-options.js';
 const LIST_TIMEOUT_MS = 30_000;
 const UNTRACKED_TTL_MS = 20_000;
 const MAX_UNTRACKED_DIRS = 200;
-export const SEARCH_TIMEOUT_MS = 20_000;
+export const SEARCH_TIMEOUT_MS = WORKSPACE_INDEX_BUDGET.searchTimeoutMs;
 const MAX_LIST_BYTES = 512 * 1024 * 1024;
 const MAX_LINE = 1000;
 
-interface Listing { tracked: string[]; untracked: string[]; untrackedOk?: boolean; candidates?: Promise<Candidates>; key: string; untrackedAt: number; refreshing?: Promise<void> }
+interface Listing { tracked: string[]; untracked: string[]; untrackedOk?: boolean; candidates?: Promise<Candidates>; key: string; untrackedAt: number; usedAt: number; bytes: number; refreshing?: Promise<void> }
+
+function estimateListingBytes(tracked: readonly string[], untracked: readonly string[]): number {
+  // Approximate UTF-16 string + array slot overhead for paths + derived lowercase basenames.
+  let chars = 0;
+  for (let i = 0; i < tracked.length; i++) chars += tracked[i]!.length + 16;
+  for (let i = 0; i < untracked.length; i++) chars += untracked[i]!.length + 16;
+  return chars * 3;
+}
 
 /** Every file, then every directory, of a project, with each one's name in lower case, built once per listing. */
 export interface Candidates {
@@ -114,6 +123,49 @@ const ripgrep = (): string | undefined => {
 
 export class FileIndex {
   private readonly listings = new Map<string, Listing>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries: number = WORKSPACE_INDEX_BUDGET.maxCachedProjects) {
+    this.maxEntries = Math.max(1, maxEntries);
+  }
+
+  /** Cache usage for `ServerCacheRegistry` (`/api/system/monitor`). */
+  cacheStats(): { entries: number; bytes: number } {
+    let bytes = 0;
+    for (const listing of this.listings.values()) bytes += listing.bytes;
+    return { entries: this.listings.size, bytes };
+  }
+
+  /** Releases cached path listings on server idle or memory pressure. */
+  trim(reason: 'idle' | 'pressure'): void {
+    if (reason === 'idle') {
+      this.listings.clear();
+      return;
+    }
+    if (this.listings.size <= 1) return;
+    // Under memory pressure keep only the single most recently used project listing.
+    const sorted = [...this.listings.entries()].sort((a, b) => b[1].usedAt - a[1].usedAt);
+    this.listings.clear();
+    if (sorted[0]) this.listings.set(sorted[0][0], sorted[0][1]);
+  }
+
+  /** Marks a project listing stale after an in-workbench file create/move/delete. */
+  invalidate(root: string): void {
+    const listing = this.listings.get(root);
+    if (listing) listing.untrackedAt = 0;
+  }
+
+  private evict(): void {
+    while (this.listings.size > this.maxEntries) {
+      let oldestKey: string | undefined;
+      let oldestAt = Infinity;
+      for (const [key, item] of this.listings) {
+        if (item.usedAt < oldestAt) { oldestAt = item.usedAt; oldestKey = key; }
+      }
+      if (!oldestKey) break;
+      this.listings.delete(oldestKey);
+    }
+  }
 
   /**
    * The project's files, project-relative with `/`; `undefined` when neither git nor ripgrep can list
@@ -129,13 +181,17 @@ export class FileIndex {
         const output = await run('git', ['-c', 'core.quotePath=false', 'ls-files', '-z', '--cached'], root).catch(() => undefined);
         if (output === undefined) return undefined;
         const tracked = split(output);
-        listing = { tracked, untracked: listing?.untracked ?? [], untrackedOk: listing?.untrackedOk, key, untrackedAt: listing?.untrackedAt ?? 0 };
+        const untracked = listing?.untracked ?? [];
+        listing = { tracked, untracked, untrackedOk: listing?.untrackedOk, key, untrackedAt: listing?.untrackedAt ?? 0, usedAt: Date.now(), bytes: estimateListingBytes(tracked, untracked) };
         this.listings.set(root, listing);
+        this.evict();
+      } else {
+        listing.usedAt = Date.now();
       }
       if (Date.now() - listing.untrackedAt > UNTRACKED_TTL_MS && !listing.refreshing) {
         const current = listing;
         current.refreshing = untrackedFiles(root)
-          .then(files => { current.untracked = files; current.untrackedOk = true; current.candidates = undefined; }, () => undefined)
+          .then(files => { current.untracked = files; current.untrackedOk = true; current.candidates = undefined; current.bytes = estimateListingBytes(current.tracked, files); }, () => undefined)
           .finally(() => { current.untrackedAt = Date.now(); current.refreshing = undefined; });
         // The first listing of a checkout waits briefly for them; a later one uses what it has.
         if (!current.untrackedAt) await Promise.race([current.refreshing, new Promise(resolve => setTimeout(resolve, 1500))]);
@@ -150,8 +206,11 @@ export class FileIndex {
       const output = await run(rg, ['--no-config', '--files', '--null', '--hidden', '--glob', '!.git'], root).catch(() => undefined);
       if (output === undefined) return undefined;
       const files = split(output);
-      listing = { tracked: files, untracked: [], key, untrackedAt: Date.now() };
+      listing = { tracked: files, untracked: [], key, untrackedAt: Date.now(), usedAt: Date.now(), bytes: estimateListingBytes(files, []) };
       this.listings.set(root, listing);
+      this.evict();
+    } else {
+      listing.usedAt = Date.now();
     }
     return this.withDirs(listing);
   }

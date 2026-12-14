@@ -75,3 +75,8 @@ crates/riffet-proc-core/target/
 crates/riffet-process/target/
 crates/riffet-process/dist/
 /bin/process/
+
+# Native workspace search & incremental index engine build artifacts
+crates/riffet-index/target/
+crates/riffet-index/dist/
+/bin/index/

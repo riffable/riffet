@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { STORAGE_BUDGET, STORAGE_SCAN_MS } from '../../../../packages/contracts/src/budgets.js';
@@ -268,6 +268,7 @@ export class StorageInspector {
       const dedup = await deduplicateCheckpoints(stateDir);
       const liveIds = new Set(store.listSessions().map(session => session.id));
       await workspaceObserver(stateDir).maintain(liveIds).catch(() => undefined);
+      pruneOrphanWorkspaceIndexes(stateDir, store.listProjects().map(project => project.cwd));
       this.externalBlobsCache = undefined;
       const afterDb = databaseBytes(stateDir);
       const result: StorageMaintenanceResult = {
@@ -485,4 +486,184 @@ function readMaintenance(path: string): StorageMaintenanceResult | undefined {
     if (typeof value.at !== 'string' || !Number.isFinite(value.beforeBytes) || !Number.isFinite(value.afterBytes)) return undefined;
     return value;
   } catch { return undefined; }
+}
+
+const ORPHAN_INDEX_MIN_AGE_MS = 24 * 60 * 60_000;
+
+function hash16(value: string): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, 16);
+}
+
+function isMissingFsError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+function resolveGitCommonDirs(root: string): { ok: boolean; commonDirs: string[] } {
+  const gitEntry = join(root, '.git');
+  let info;
+  try {
+    info = statSync(gitEntry);
+  } catch (error) {
+    if (isMissingFsError(error)) return { ok: true, commonDirs: [] };
+    return { ok: false, commonDirs: [] };
+  }
+  if (info.isDirectory()) {
+    const dirs = [resolve(gitEntry)];
+    try {
+      const real = realpathSync(gitEntry);
+      if (!dirs.includes(real)) dirs.push(real);
+    } catch (error) {
+      if (!isMissingFsError(error)) return { ok: false, commonDirs: [] };
+    }
+    return { ok: true, commonDirs: dirs };
+  }
+  if (info.isFile()) {
+    let text: string;
+    try {
+      text = readFileSync(gitEntry, 'utf8').trim();
+    } catch (error) {
+      if (isMissingFsError(error)) return { ok: true, commonDirs: [] };
+      return { ok: false, commonDirs: [] };
+    }
+    if (!text.startsWith('gitdir:')) return { ok: true, commonDirs: [] };
+    const rawGitDir = text.slice('gitdir:'.length).trim();
+    if (!rawGitDir) return { ok: true, commonDirs: [] };
+    const gitDir = isAbsolute(rawGitDir) ? resolve(rawGitDir) : resolve(root, rawGitDir);
+    let commonRaw = gitDir;
+    try {
+      const commonText = readFileSync(join(gitDir, 'commondir'), 'utf8').trim();
+      if (commonText) {
+        commonRaw = isAbsolute(commonText) ? resolve(commonText) : resolve(gitDir, commonText);
+      }
+    } catch (error) {
+      if (!isMissingFsError(error)) return { ok: false, commonDirs: [] };
+    }
+    const dirs = [resolve(commonRaw)];
+    try {
+      const real = realpathSync(commonRaw);
+      if (!dirs.includes(real)) dirs.push(real);
+    } catch (error) {
+      if (!isMissingFsError(error)) return { ok: false, commonDirs: [] };
+    }
+    return { ok: true, commonDirs: dirs };
+  }
+  return { ok: true, commonDirs: [] };
+}
+
+function newestDirMtimeMs(dirPath: string): number | undefined {
+  let newest: number;
+  try {
+    const info = statSync(dirPath);
+    newest = info.mtimeMs;
+    if (!info.isDirectory()) return newest;
+  } catch {
+    return undefined;
+  }
+  let children: string[];
+  try {
+    children = readdirSync(dirPath);
+  } catch {
+    return undefined;
+  }
+  for (const child of children) {
+    try {
+      const childMtime = statSync(join(dirPath, child)).mtimeMs;
+      if (childMtime > newest) newest = childMtime;
+    } catch (error) {
+      if (!isMissingFsError(error)) return undefined;
+    }
+  }
+  return newest;
+}
+
+/** Removes stale `code-index/` and `workspace-index/` caches belonging to removed projects (older than 24h). */
+export function pruneOrphanWorkspaceIndexes(stateDir: string, projectCwds: readonly string[], now = Date.now()): void {
+  const liveRootHashes = new Set<string>();
+  const liveGitCommonHashes = new Set<string>();
+  let gitChecksComplete = true;
+
+  for (const cwd of projectCwds) {
+    const resolved = resolve(cwd);
+    liveRootHashes.add(hash16(resolved));
+    let real: string;
+    try {
+      real = realpathSync(resolved);
+    } catch (error) {
+      if (!isMissingFsError(error)) gitChecksComplete = false;
+      continue;
+    }
+    liveRootHashes.add(hash16(real));
+    const git = resolveGitCommonDirs(real);
+    if (!git.ok) {
+      gitChecksComplete = false;
+      continue;
+    }
+    for (const dir of git.commonDirs) liveGitCommonHashes.add(hash16(dir));
+  }
+
+  const cutoff = now - ORPHAN_INDEX_MIN_AGE_MS;
+
+  const codeIndexDir = join(stateDir, 'code-index');
+  if (existsSync(codeIndexDir)) {
+    let names: string[] = [];
+    try { names = readdirSync(codeIndexDir); } catch { names = []; }
+    const groups = new Map<string, string[]>();
+    for (const name of names) {
+      const match = /^([0-9a-f]{16})\.db(?:-(?:wal|shm))?$/.exec(name);
+      if (!match) continue;
+      const stem = match[1]!;
+      if (liveRootHashes.has(stem)) continue;
+      const full = join(codeIndexDir, name);
+      const group = groups.get(stem);
+      if (group) group.push(full);
+      else groups.set(stem, [full]);
+    }
+    for (const files of groups.values()) {
+      let newest = 0;
+      let statFailed = false;
+      for (const file of files) {
+        try {
+          const mtime = statSync(file).mtimeMs;
+          if (mtime > newest) newest = mtime;
+        } catch (error) {
+          if (!isMissingFsError(error)) {
+            statFailed = true;
+            break;
+          }
+        }
+      }
+      if (statFailed || newest === 0 || newest >= cutoff) continue;
+      for (const file of files) {
+        try { rmSync(file, { force: true }); } catch { /* ignore concurrent delete */ }
+      }
+    }
+  }
+
+  const workspaceIndexDir = join(stateDir, 'workspace-index');
+  if (existsSync(workspaceIndexDir)) {
+    let names: string[] = [];
+    try { names = readdirSync(workspaceIndexDir); } catch { names = []; }
+    for (const name of names) {
+      const legacyOrWt = /^(?:wt-)?([0-9a-f]{16})$/.exec(name);
+      if (legacyOrWt) {
+        if (liveRootHashes.has(legacyOrWt[1]!)) continue;
+        const full = join(workspaceIndexDir, name);
+        const newest = newestDirMtimeMs(full);
+        if (newest !== undefined && newest < cutoff) {
+          try { rmSync(full, { recursive: true, force: true }); } catch { /* ignore concurrent delete */ }
+        }
+        continue;
+      }
+      const gitShared = /^git-([0-9a-f]{16})$/.exec(name);
+      if (gitShared) {
+        if (!gitChecksComplete || liveGitCommonHashes.has(gitShared[1]!)) continue;
+        const full = join(workspaceIndexDir, name);
+        const newest = newestDirMtimeMs(full);
+        if (newest !== undefined && newest < cutoff) {
+          try { rmSync(full, { recursive: true, force: true }); } catch { /* ignore concurrent delete */ }
+        }
+      }
+    }
+  }
 }

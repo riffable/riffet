@@ -2,13 +2,15 @@ import type { DiagramDeclaration } from '../../../../packages/contracts/src/plug
 import { TASK_WORKSPACE_MARKER } from '../task-workspaces/identity.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { lstat, mkdir, open, opendir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, Project, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
-import { canonicalPath, expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, samePath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
+import { canonicalPath, canonicalPathSync, expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, samePath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
@@ -17,6 +19,7 @@ import { CODE_INDEX_BUDGET, FILE_BUDGET } from '../../../../packages/contracts/s
 import { editableText, FileWrites } from './write.js';
 import { modulesOf } from './modules.js';
 import { SymbolIndexes } from './symbols/indexes.js';
+import { WorkspaceIndexEngine } from './index-engine.js';
 
 const MAX_LIST_PAGE = 200;
 const MAX_WALK_ENTRIES = 20_000;
@@ -246,23 +249,112 @@ export function pickerCancelled(platform: NodeJS.Platform, exit: { code: number;
 export class WorkspaceService {
   readonly stateDir: string;
   private readonly fileIndex = new FileIndex();
+  private readonly nativeIndex: WorkspaceIndexEngine;
+  private readonly ephemeral: boolean;
   /** Per-project declaration indexes (`symbols/`), opened on first use and closed by `close()`. */
   private readonly symbols: SymbolIndexes;
   private readonly projects?: () => readonly Project[];
+  private readonly resolvedProjectRoots = new Map<string, string>();
 
   /** Saves, creations, moves and deletions (`write.ts`). */
   readonly writes: FileWrites;
+  /** ServerCacheRegistry adapter covering both `FileIndex` and the native `riffet-index` daemon. */
+  readonly indexCache: {
+    name: string;
+    stats: () => { entries: number; bytes: number };
+    trim: (reason: 'idle' | 'pressure') => void;
+  };
 
-  constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void; projects?: () => readonly Project[] }) {
+  constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void; projects?: () => readonly Project[]; indexBackend?: 'native' | 'legacy'; indexBin?: string; ephemeral?: boolean }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
+    const resolvedTmp = path.resolve(tmpdir());
+    let realTmp: string | undefined;
+    try { realTmp = realpathSync(resolvedTmp); } catch { /* ignore */ }
+    const canonicalState = canonicalPathSync(this.stateDir);
+    this.ephemeral = options.ephemeral ?? (
+      isWithin(resolvedTmp, this.stateDir)
+      || (realTmp !== undefined && (isWithin(realTmp, this.stateDir) || isWithin(realTmp, canonicalState)))
+    );
     if (options.projects) this.projects = options.projects;
-    this.writes = new FileWrites({ stateDir: this.stateDir, noteWrite: options.noteWrite });
+    this.nativeIndex = new WorkspaceIndexEngine({ stateDir: this.stateDir, ephemeral: this.ephemeral, ...(options.indexBackend ? { backend: options.indexBackend } : {}), ...(options.indexBin ? { bin: options.indexBin } : {}) });
+    this.writes = new FileWrites({
+      stateDir: this.stateDir,
+      noteWrite: (absolutePath) => {
+        options.noteWrite?.(absolutePath);
+        this.noteWorkspaceWrite(absolutePath);
+      },
+    });
     this.symbols = new SymbolIndexes({ stateDir: this.stateDir, paths: root => this.fileIndex.paths(root), untracked: root => this.fileIndex.untracked(root) });
+    this.indexCache = {
+      name: 'workspace-index',
+      stats: () => {
+        const legacy = this.fileIndex.cacheStats();
+        const native = this.nativeIndex.cacheStats();
+        return { entries: legacy.entries + native.entries, bytes: legacy.bytes + native.bytes };
+      },
+      trim: (reason) => {
+        this.fileIndex.trim(reason);
+        this.nativeIndex.trim(reason);
+      },
+    };
+  }
+
+  private realRootOf(logicalRoot: string): string | undefined {
+    const cached = this.resolvedProjectRoots.get(logicalRoot);
+    if (cached) return cached;
+    try {
+      const real = realpathSync(logicalRoot);
+      if (this.resolvedProjectRoots.size > 256) this.resolvedProjectRoots.clear();
+      this.resolvedProjectRoots.set(logicalRoot, real);
+      return real;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private noteWorkspaceWrite(absolutePath: string): void {
+    const resolved = path.resolve(absolutePath);
+    const canonical = canonicalPathSync(resolved);
+    for (const project of this.projects?.() ?? []) {
+      const logicalRoot = path.resolve(project.cwd);
+      const realRoot = this.realRootOf(logicalRoot);
+      let matchedRoot: string | undefined;
+      let matchedTarget: string | undefined;
+      if (isWithin(logicalRoot, resolved)) {
+        matchedRoot = logicalRoot;
+        matchedTarget = resolved;
+      } else if (realRoot && isWithin(realRoot, canonical)) {
+        matchedRoot = realRoot;
+        matchedTarget = canonical;
+      } else if (realRoot && isWithin(realRoot, resolved)) {
+        matchedRoot = realRoot;
+        matchedTarget = resolved;
+      }
+      if (!matchedRoot || !matchedTarget) continue;
+      this.fileIndex.invalidate(logicalRoot);
+      if (realRoot && realRoot !== logicalRoot) this.fileIndex.invalidate(realRoot);
+      const rel = path.relative(matchedRoot, matchedTarget).split(path.sep).join('/');
+      if (rel && rel !== '..' && !rel.startsWith('../')) {
+        this.nativeIndex.notifyDirty(realRoot ?? logicalRoot, [rel]);
+      }
+    }
+  }
+
+  /** True when the native `riffet-index` daemon is enabled to push live workspace change events. */
+  hasNativeWatch(): boolean {
+    return this.nativeIndex.isNativeWatchingEnabled();
+  }
+
+  /** Subscribe to real-time workspace file-change events from `riffet-index` (no-op unsubscribe when legacy). */
+  subscribeChanges(root: string, listener: (event: { kind: 'dirty' | 'rescan'; paths?: string[] }) => void): () => void {
+    return this.nativeIndex.subscribeChanges(root, listener);
   }
 
   /** Stops index builds and parser workers and closes the index files; the server calls it on shutdown. */
-  close(): Promise<void> { return this.symbols.close(); }
+  async close(): Promise<void> {
+    await Promise.all([this.symbols.close(), this.nativeIndex.close(this.ephemeral)]);
+  }
 
   /** A read from a parent conversation may name a file by its full path in a managed descendant. */
   async worktreeFile(project: Project, path: string): Promise<{ project: Project; path: string }> {
@@ -349,6 +441,9 @@ export class WorkspaceService {
     const root = await projectRoot(project);
     const base = await resolveScopedPath(root, options.path ?? '.', true);
     const { limit, offset } = pageArgs(options);
+    const within = base === root ? '' : toProjectRelative(root, base);
+    const nativeHits = await this.nativeIndex.search(root, within, needle, limit, offset, signal, options);
+    if (nativeHits) return nativeHits;
     const narrowed = await this.narrowedSearch(root, base, needle, limit, offset, signal, options);
     if (narrowed) return narrowed;
     const searched = await ripgrepSearch(root, base, needle, limit, offset, signal, options);
@@ -449,37 +544,54 @@ export class WorkspaceService {
   /** Where the symbol under the cursor is declared, by search: its file, what that imports, its directory, then the project. */
   async definition(project: ProjectRef, query: DefinitionQuery, signal?: AbortSignal): Promise<CodeDefinitions> {
     const root = await projectRoot(project);
-    return findDefinitions(new CodeNav(root, () => this.fileIndex.paths(root), signal, this.symbols), query);
+    return findDefinitions(new CodeNav(root, () => this.fileIndex.paths(root), signal, this.nativeIndex.createSymbolLookup(this.symbols)), query);
   }
 
   /** Whole-word uses of a symbol in the files of the same language, within the file's module or the whole project. */
   async references(project: ProjectRef, query: ReferenceQuery, signal?: AbortSignal): Promise<CodeReferences> {
     const root = await projectRoot(project);
-    return findReferences(new CodeNav(root, () => this.fileIndex.paths(root), signal, this.symbols), query);
+    return findReferences(new CodeNav(root, () => this.fileIndex.paths(root), signal, this.nativeIndex.createSymbolLookup(this.symbols)), query);
   }
 
   /** Declarations matching `q`, best first; empty with the index's state until it is ready. Asking starts no build: `watchCodeIndex` does. */
   async symbolSearch(project: ProjectRef, q: string, options: { types: boolean; limit: number }): Promise<CodeSymbolResults> {
-    return this.symbols.search(await projectRoot(project), q, options);
+    const root = await projectRoot(project);
+    const native = await this.nativeIndex.symbolSearch(root, q, options);
+    return native ?? this.symbols.search(root, q, options);
   }
 
   /** The declarations of one file, parsed directly: no index needed. */
   async outline(project: ProjectRef, filePath: string): Promise<CodeOutline> {
     const root = await projectRoot(project);
     const target = await resolveReadablePath(root, filePath, false, [this.stateDir]);
-    return this.symbols.outline(target, toProjectRelative(root, target));
+    const relative = toProjectRelative(root, target);
+    const native = await this.nativeIndex.outline(root, relative);
+    return native ?? this.symbols.outline(target, relative);
   }
 
-  async codeIndexStatus(project: ProjectRef): Promise<CodeIndexStatus> { return this.symbols.status(await projectRoot(project)); }
+  async codeIndexStatus(project: ProjectRef): Promise<CodeIndexStatus> {
+    const root = await projectRoot(project);
+    return (await this.nativeIndex.codeIndexStatus(root)) ?? this.symbols.status(root);
+  }
 
-  async rebuildCodeIndex(project: ProjectRef): Promise<CodeIndexStatus> { return this.symbols.rebuild(await projectRoot(project)); }
+  async rebuildCodeIndex(project: ProjectRef): Promise<CodeIndexStatus> {
+    const root = await projectRoot(project);
+    return (await this.nativeIndex.rebuildCodeIndex(root)) ?? this.symbols.rebuild(root);
+  }
 
-  /** Builds and checks the index only while a page renews its `lease`; once every page dropped or let its lease lapse, a build in progress stops (`SymbolIndexes.watch`). */
-  async watchCodeIndex(project: ProjectRef, lease: string, watching: boolean): Promise<CodeIndexStatus> { return this.symbols.watch(await projectRoot(project), lease, watching); }
+  /** Builds and checks the index via `riffet-index` when active (avoiding WASM worker pools), falling back to `SymbolIndexes` otherwise. */
+  async watchCodeIndex(project: ProjectRef, lease: string, watching: boolean): Promise<CodeIndexStatus> {
+    const root = await projectRoot(project);
+    const native = await this.nativeIndex.watchCodeIndex(root, watching);
+    if (native) return native;
+    return this.symbols.watch(root, lease, watching);
+  }
 
   /** The build-system modules of a project, from its file list. */
   async codeModules(project: ProjectRef): Promise<CodeModules> {
     const root = await projectRoot(project);
+    const native = await this.nativeIndex.modules(root, path.basename(root));
+    if (native) return { modules: native };
     const list = await this.fileIndex.paths(root);
     return list ? modulesOf(list, path.basename(root)) : { modules: [] };
   }
@@ -495,6 +607,10 @@ export class WorkspaceService {
     if (await stat(target).then(() => true, () => false)) return target;
     const mention = filePath.replace(/^\.\//, '');
     if (!mention || path.isAbsolute(mention) || mention.startsWith('~') || mention.split('/').includes('..')) return target;
+    const nativeMatch = await this.nativeIndex.resolveSuffix(root, mention);
+    if (nativeMatch !== null) {
+      return nativeMatch === undefined ? target : resolveReadablePath(root, nativeMatch, false, [this.stateDir], harnessImageHomes, this.stateDir, generatedImageHomes);
+    }
     const listing = await this.fileIndex.paths(root);
     if (!listing) return target;
     let named: string | undefined;
@@ -512,10 +628,13 @@ export class WorkspaceService {
    * cannot be listed that way (no git, no ripgrep) and the tree is walked instead.
    */
   private async rankedFind(root: string, base: string, query: string, limit: number, offset: number): Promise<FileEntry[] | undefined> {
-    const listing = await this.fileIndex.paths(root);
-    if (!listing) return undefined;
     const prefix = base === root ? '' : `${toProjectRelative(root, base)}/`;
-    const best = (await rankPaths(listing, query, limit + offset, prefix)).slice(offset);
+    let best = await this.nativeIndex.findPaths(root, query, limit, offset, prefix);
+    if (!best) {
+      const listing = await this.fileIndex.paths(root);
+      if (!listing) return undefined;
+      best = (await rankPaths(listing, query, limit + offset, prefix)).slice(offset);
+    }
     const entries: FileEntry[] = [];
     for (const { path: relative, directory } of best) {
       // Listed paths are git's or ripgrep's: each is checked against the project before it is shown.

@@ -14,13 +14,36 @@ const MAX_TEXT = 160;
 const MAX_OUTLINE = 150;
 
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false });
-const PATHS = 'Paths are relative to the project root; lines and columns are 1-based. Works on the conversation\'s own project only, and only reads (Kotlin, Java, Android resources have an index; other languages are answered by a text scan).';
-const PREFER = 'Prefer it to grep or rg on a large Kotlin, Java or Android repository: it knows declarations, imports and modules and does not scan the tree. The result states whether the index is ready and the answer complete; when it says not, fall back to rg and do not read an empty list as "nothing exists".';
+const PATHS = 'Paths are relative to the project root; lines and columns are 1-based. Works on the conversation\'s own project only, and only reads (native index covers Kotlin, Java, TypeScript/TSX, JavaScript/JSX, Rust, Python, Go, Android resources and full-text trigrams across all languages).';
+const PREFER = 'Prefer it to shelling out to find/grep/rg on large repositories: it uses the persistent workspace path, trigram and multi-language symbol index. The result states whether the index is ready and the answer complete; when it says not, do not read an empty list as "nothing exists".';
 
 export const TOOLS: readonly AgentToolDefinition[] = [
   {
+    name: 'code_find',
+    description: `Fuzzy-find files and directories by name or path segments in this project (honoring .gitignore and security boundaries). Prefer it to shelling out to find on large repositories: it uses the persistent workspace path index. Returns count, more, items (and note when truncated). ${PATHS}`,
+    inputSchema: object({
+      query: { type: 'string', description: 'File name, camel-case initials, or path segments (e.g. "ff", "app/feed/Fragment").' },
+      path: { type: 'string', description: 'Optional project-relative subdirectory to narrow the search.' },
+      limit: { type: 'integer', minimum: 1, maximum: MAX_ITEMS, description: `Default ${DEFAULT_LIMIT}.` },
+    }, ['query']),
+  },
+  {
+    name: 'code_grep',
+    description: `Indexed full-text or regular-expression search across all languages in this project (honoring .gitignore). Returns path:line with clipped line text, plus more/incomplete flags. ${PREFER} ${PATHS}`,
+    inputSchema: object({
+      query: { type: 'string', description: 'Literal text (default) or regular expression when regex=true.' },
+      path: { type: 'string', description: 'Optional project-relative subdirectory.' },
+      caseSensitive: { type: 'boolean', description: 'Case-sensitive matching (default false).' },
+      word: { type: 'boolean', description: 'Match whole words only (default false).' },
+      regex: { type: 'boolean', description: 'Interpret query as a Rust regular expression (default false).' },
+      include: { type: 'string', description: 'Comma-separated file masks (e.g. "*.ts,*.rs").' },
+      exclude: { type: 'string', description: 'Comma-separated file or directory masks to exclude.' },
+      limit: { type: 'integer', minimum: 1, maximum: 60, description: 'Default 30.' },
+    }, ['query']),
+  },
+  {
     name: 'code_search',
-    description: `Find declarations (classes, interfaces, objects, enums, functions, properties) by name in this project, best match first; also matches camel-case initials (FF finds FeedFragment). Set types=true to list only classes, interfaces, objects, enums and annotations. ${PREFER} ${PATHS}`,
+    description: `Find declarations (classes, interfaces, structs, traits, objects, enums, functions, properties) by name in this project, best match first; also matches camel-case initials (FF finds FeedFragment). Set types=true to list only type declarations. ${PREFER} ${PATHS}`,
     inputSchema: object({
       query: { type: 'string', description: 'Part of a name, or camel-case initials.' },
       types: { type: 'boolean', description: 'Only type declarations (default false).' },
@@ -74,6 +97,12 @@ function integer(args: Record<string, unknown>, key: string, min: number, max: n
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw error('INVALID_ARGUMENT', `${key} must be an integer from ${min} to ${max}`, 400);
   return value;
 }
+function boolean(args: Record<string, unknown>, key: string, error: PluginHost['error']): boolean | undefined {
+  const value = args[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'boolean') throw error('INVALID_ARGUMENT', `${key} must be a boolean`, 400);
+  return value;
+}
 
 type Status = Awaited<ReturnType<PluginCodeNavigation['status']>>;
 
@@ -100,6 +129,54 @@ export function toolGroup(host: PluginHost): AgentToolGroup {
       if (!projectId) throw error('NO_PROJECT', 'This conversation has no project, so there is no code to search', 409);
       const { signal } = context;
       switch (name) {
+        case 'code_find': {
+          if (!code.findFiles) throw error('CODE_NAVIGATION_UNAVAILABLE', 'This server does not offer workspace file search to plugins', 501);
+          const query = string(args, 'query', 512, error)!;
+          const within = string(args, 'path', 8192, error, false);
+          const limit = integer(args, 'limit', 1, MAX_ITEMS, error) ?? DEFAULT_LIMIT;
+          const entries = await code.findFiles(projectId, query, { ...(within ? { path: within } : {}), limit: limit + 1 });
+          const more = entries.length > limit;
+          const items = entries.slice(0, limit).map(entry => `${entry.kind === 'directory' ? 'dir' : 'file'} ${entry.path}`);
+          return result({
+            count: items.length,
+            more,
+            items,
+            ...(more ? { note: 'More matches exist beyond this limit; narrow query or path, or raise limit.' } : {}),
+          });
+        }
+        case 'code_grep': {
+          if (!code.grep) throw error('CODE_NAVIGATION_UNAVAILABLE', 'This server does not offer workspace content search to plugins', 501);
+          const q = string(args, 'query', 512, error)!;
+          const within = string(args, 'path', 8192, error, false);
+          const include = string(args, 'include', 2000, error, false);
+          const exclude = string(args, 'exclude', 2000, error, false);
+          const caseSensitive = boolean(args, 'caseSensitive', error);
+          const word = boolean(args, 'word', error);
+          const regex = boolean(args, 'regex', error);
+          const limit = integer(args, 'limit', 1, 60, error) ?? 30;
+          const found = await code.grep(projectId, {
+            q,
+            ...(within ? { path: within } : {}),
+            ...(caseSensitive ? { caseSensitive: true } : {}),
+            ...(word ? { word: true } : {}),
+            ...(regex ? { regex: true } : {}),
+            ...(include ? { include } : {}),
+            ...(exclude ? { exclude } : {}),
+            limit,
+          }, signal);
+          const notes = [
+            ...(found.incomplete ? [`Incomplete (${found.incomplete}): the search did not cover every file; narrow scope or refine the query.`] : []),
+            ...(found.more ? ['More matches exist beyond this limit.'] : []),
+          ];
+          return result({
+            complete: !found.incomplete,
+            more: found.more,
+            ...(found.incomplete ? { incomplete: found.incomplete } : {}),
+            count: found.hits.length,
+            hits: found.hits.slice(0, limit).map(hit => `${hit.path}:${hit.line}  ${clip(hit.text)}`),
+            ...(notes.length ? { note: notes.join(' ') } : {}),
+          });
+        }
         case 'code_index_status': {
           const status = await code.status(projectId);
           const state = indexState(status);
@@ -113,7 +190,7 @@ export function toolGroup(host: PluginHost): AgentToolGroup {
           return result({
             ...state, count: found.items.length,
             items: found.items.slice(0, limit).map(item => `${item.kind} ${item.container ? `${item.container}.` : ''}${item.name} ${item.path}:${item.line}${item.package ? ` (${item.package})` : ''}`),
-            ...(state.indexReady && !found.items.length ? { note: 'No declaration matches. Names are matched by prefix, camel-case initials and substring; libraries and non-Kotlin/Java files are not indexed.' } : {}),
+            ...(state.indexReady && !found.items.length ? { note: 'No declaration matches. Names are matched by prefix, camel-case initials and substring across Kotlin, Java, TypeScript/JS, Rust, Python and Go; external libraries are not indexed.' } : {}),
           });
         }
         case 'code_definition': {
@@ -163,7 +240,7 @@ export function toolGroup(host: PluginHost): AgentToolGroup {
             }
           };
           walk(outline.items, 0);
-          return result({ path: outline.path, ...(outline.package ? { package: outline.package } : {}), items: lines, ...(more ? { note: `${more} more declarations not shown.` } : {}), ...(!outline.items.length ? { note: 'No declarations found: the file is not Kotlin or Java, or could not be parsed.' } : {}) });
+          return result({ path: outline.path, ...(outline.package ? { package: outline.package } : {}), items: lines, ...(more ? { note: `${more} more declarations not shown.` } : {}), ...(!outline.items.length ? { note: 'No declarations found: the file language is not supported for AST outlines, or could not be parsed.' } : {}) });
         }
         default:
           throw error('TOOL_NOT_FOUND', `No tool named ${name}`, 404);

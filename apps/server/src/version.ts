@@ -52,3 +52,10 @@ export const BUNDLED_NODE = process.env.RIFFET_BUNDLED_NODE === '1';
  */
 export const BUNDLED_MUX: string | undefined = process.env.RIFFET_BUNDLED_MUX?.trim() || undefined;
 delete process.env.RIFFET_BUNDLED_MUX;
+
+/**
+ * Path to the private `riffet-index` binary bundled inside the macOS App or distribution package
+ * (`RIFFET_BUNDLED_INDEX`), read once and removed from the environment so child processes never inherit it.
+ */
+export const BUNDLED_INDEX: string | undefined = process.env.RIFFET_BUNDLED_INDEX?.trim() || undefined;
+delete process.env.RIFFET_BUNDLED_INDEX;

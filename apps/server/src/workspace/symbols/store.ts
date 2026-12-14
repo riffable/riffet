@@ -3,7 +3,7 @@ import type { CodeSymbolKind } from '../../../../../packages/contracts/src/index
 import { openSqliteDatabase } from '../../sqlite-storage.js';
 
 /** Bumped when the tables or what is extracted into them change; an index of another version is dropped and rebuilt. */
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /** Files per posting chunk are `1 << CHUNK_BITS`; `parse-worker.mjs` writes with the same value. */
 export const CHUNK_BITS = 8;
@@ -55,10 +55,13 @@ export class SymbolStore {
     // A cache a rebuild replaces: no fsync per commit. Checkpoints run on whichever connection commits, which is a worker's.
     this.db.exec('PRAGMA synchronous=OFF');
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    if (version !== SCHEMA_VERSION) {
+    if (version === 8) {
+      // Schema 9 only drops the unused `imports` table; upgrade valid v8 caches in-place without rebuilding.
+      this.db.exec('DROP TABLE IF EXISTS imports;');
+    } else if (version !== SCHEMA_VERSION) {
       this.db.exec('DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS symbols; DROP TABLE IF EXISTS imports; DROP TABLE IF EXISTS meta; DROP TABLE IF EXISTS type_words; DROP TABLE IF EXISTS postings; DROP TABLE IF EXISTS resources;');
     }
-    // Paths are stored once, in `files`: a monorepo has millions of declarations and imports, and a path
+    // Paths are stored once, in `files`: a monorepo has millions of declarations, and a path
     // repeated on each would make the file several times the size of the source it indexes.
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, mtimeMs REAL NOT NULL, package TEXT NOT NULL DEFAULT '', bad INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
@@ -68,9 +71,6 @@ export class SymbolStore {
       CREATE INDEX IF NOT EXISTS symbols_lower ON symbols(lower_name);
       CREATE INDEX IF NOT EXISTS symbols_initials ON symbols(initials);
       CREATE INDEX IF NOT EXISTS symbols_file ON symbols(file);
-      CREATE TABLE IF NOT EXISTS imports (file INTEGER NOT NULL, fqn TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS imports_file ON imports(file);
-      CREATE INDEX IF NOT EXISTS imports_fqn ON imports(fqn);
       CREATE TABLE IF NOT EXISTS type_words (word TEXT NOT NULL, symbol INTEGER NOT NULL, file INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS type_words_word ON type_words(word);
       CREATE INDEX IF NOT EXISTS type_words_file ON type_words(file);

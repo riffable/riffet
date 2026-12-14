@@ -1,5 +1,5 @@
 // Shared build, freshness-hash, and metadata helpers for native Rust artifacts
-// (`scripts/build-mux.mjs` and `scripts/build-process.mjs`).
+// (`scripts/build-mux.mjs`, `scripts/build-process.mjs`, and `scripts/build-index.mjs`).
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
