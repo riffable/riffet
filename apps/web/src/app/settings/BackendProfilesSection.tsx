@@ -24,6 +24,7 @@ import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { loadPlugins, modelSourcesFor, usePlugins, type ModelSourceEntry } from '@/lib/plugins';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { catalogParams, catalogSelection, parseSelection } from '@/lib/models';
+import { isLoopbackHost } from '@/lib/platform';
 import { toast } from '@/lib/toast';
 import { compareText } from '@/lib/i18n/format';
 import { cleanLabel, errorMessage } from '@/lib/utils';
@@ -155,6 +156,14 @@ function runsAsApi(profile: Pick<NativeBackendProfileSettings, 'modelSource' | '
 /** A gateway named by its host and port, which is what tells two of them apart; the rest of the address is in its editor. */
 function endpointHost(endpoint: string): string {
   try { return new URL(endpoint).host || endpoint; } catch { return endpoint.replace(/^https?:\/\//i, '').replace(/\/+$/, ''); }
+}
+
+function endpointDescription(endpoint: string | null | undefined, hint?: string) {
+  if (!endpoint) return hint;
+  let url: URL;
+  try { url = new URL(endpoint); } catch { return hint; }
+  if (url.protocol !== 'http:' || isLoopbackHost(url.hostname)) return hint;
+  return <>{hint}<span role="status" className="block text-warning"><Trans>HTTP 会明文传输 API Key 和消息内容</Trans></span></>;
 }
 
 /**
@@ -604,7 +613,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                       )}
                       {canConfigureSource && loginRow(namedEntry)}
                       {canConfigureSource && openOverridable.includes('apiEndpoint') && (
-                        <SettingsRow title={t`服务地址`} description={sourceHint}>
+                        <SettingsRow title={t`服务地址`} description={endpointDescription(draft.apiEndpoint, sourceHint)}>
                           <Input aria-label={t`服务地址`} className="h-8 w-64 font-mono max-md:h-11 max-md:w-full" value={draft.apiEndpoint ?? ''} disabled={busy} placeholder={!isApi(source) && named ? namedEntry?.source.defaultEndpoint ?? t`使用来源默认地址` : hint?.placeholder} onChange={(event) => setDraft((current) => ({ ...current, apiEndpoint: event.target.value }))} />
                         </SettingsRow>
                       )}
@@ -742,7 +751,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                   </SettingsRow>
                 )}
                 {addingOverridable.includes('apiEndpoint') && (
-                  <SettingsRow title={t`服务地址`} description={adding.source === 'custom' ? hint?.hint : !isApi(adding.source) && addingEntry ? t`留空则使用 ${addingEntry.source.label} 的默认地址` : undefined}>
+                  <SettingsRow title={t`服务地址`} description={endpointDescription(adding.apiEndpoint, adding.source === 'custom' ? hint?.hint : !isApi(adding.source) && addingEntry ? t`留空则使用 ${addingEntry.source.label} 的默认地址` : undefined)}>
                     <Input aria-label={t`服务地址`} className="h-8 w-64 font-mono max-md:h-11 max-md:w-full" value={adding.apiEndpoint} disabled={busy} placeholder={isApi(adding.source) ? hint?.placeholder : addingEntry?.source.defaultEndpoint ?? t`使用来源默认地址`} onChange={(event) => setAdding((current) => current && { ...current, apiEndpoint: event.target.value })} />
                   </SettingsRow>
                 )}

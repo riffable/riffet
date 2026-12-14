@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { AUXILIARY_MODEL_PURPOSES, DEFAULT_AGENT_MEMBER_ID, MODEL_PICKER_BUDGET, rememberProfileModel, DEFAULT_QUICK_CHAT_PRESETS, NATIVE_MODEL_API_PROTOCOLS, SESSION_VIEW_ELEMENTS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type SessionViewChoices, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
 import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
@@ -163,18 +164,20 @@ export class SettingsService {
   private readonly consumesModelSources: (backendId: NativeBackendId, source?: NativeModelSource) => boolean;
   private readonly profileRules: (backendId: NativeBackendId) => NativeProfileSettingsRules;
   private readonly modelSourceRole: ModelSourceRole;
+  private readonly validateGateway?: (config: Record<string, unknown>) => Promise<void>;
   /**
    * `cliPath` is the executable the server was started with, handed to the backend that had one first as
    * a fallback. `validateProfileConfig` asks that backend's driver whether a config can launch it, before it is saved.
    * `consumesModelSources` says whether a backend's profiles can name a model source (and, when given one, whether that source speaks a protocol the backend consumes); without it none can.
    * `profileRules` says which other settings a backend's profiles may carry; without it none.
    */
-  constructor(options: { cliPath?: string; stateDir: string; validateProfileConfig?(backendId: NativeBackendId, config: Record<string, unknown>): void; consumesModelSources?(backendId: NativeBackendId, source?: NativeModelSource): boolean; profileRules?(backendId: NativeBackendId): NativeProfileSettingsRules; modelSourceRole?: ModelSourceRole }) {
+  constructor(options: { cliPath?: string; stateDir: string; validateProfileConfig?(backendId: NativeBackendId, config: Record<string, unknown>): void; consumesModelSources?(backendId: NativeBackendId, source?: NativeModelSource): boolean; profileRules?(backendId: NativeBackendId): NativeProfileSettingsRules; modelSourceRole?: ModelSourceRole; validateGateway?: (config: Record<string, unknown>) => Promise<void> }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
     this.consumesModelSources = options.consumesModelSources ?? (() => false);
     this.profileRules = options.profileRules ?? (backendId => ({ label: backendId }));
     this.modelSourceRole = options.modelSourceRole ?? (() => undefined);
+    this.validateGateway = options.validateGateway;
     this.cursor = new CursorSettingsCompat({ stateDir: this.stateDir, cliPath: options.cliPath, validateProfileConfig: options.validateProfileConfig });
     // Unreadable settings fail the start, not the first request.
     this.getSettings();
@@ -261,7 +264,7 @@ export class SettingsService {
     return this.getNativeBackendProfiles(backendId);
   }
 
-  saveNativeBackendProfile(backendId:NativeBackendId,profileId:string,input:NativeBackendProfileSettingsUpdate,create=false,materializeBuiltin=false,resolvedDefaultProfileId?:string):NativeBackendProfilesResponse {
+  async saveNativeBackendProfile(backendId:NativeBackendId,profileId:string,input:NativeBackendProfileSettingsUpdate,create=false,materializeBuiltin=false,resolvedDefaultProfileId?:string):Promise<NativeBackendProfilesResponse> {
     if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(profileId))throw new AppError('INVALID_BACKEND_PROFILE','Profile id is invalid');
     if(!input||typeof input!=='object'||Array.isArray(input))throw new AppError('INVALID_BACKEND_PROFILE','Profile settings must be an object');
     const values=input as Record<string,unknown>;
@@ -291,9 +294,9 @@ export class SettingsService {
       if(cursorUpdate.defaultModel!==undefined)this.setSettings({defaultModel:cursorUpdate.defaultModel});
       return this.getNativeBackendProfiles(backendId);
     }
-    const profiles=this.readNativeProfiles();
-    const items=profiles[backendId]??[];
-    const index=items.findIndex(item=>item.id===profileId);
+    let profiles=this.readNativeProfiles();
+    let items=profiles[backendId]??[];
+    let index=items.findIndex(item=>item.id===profileId);
     if(create&&index>=0)throw new AppError('NATIVE_PROFILE_EXISTS','A profile with this id already exists',409);
     if(!create&&index<0&&!materializeBuiltin)throw new AppError('NATIVE_PROFILE_NOT_FOUND','Native backend profile does not exist',404);
     const previous=index>=0?items[index]!:undefined;
@@ -337,6 +340,15 @@ export class SettingsService {
       else next.apiKey=validateApiKey(values.apiKey,'apiKey');
     }else if(previous?.apiKey&&!sameNativeProfileKeyTarget(previous,next,this.modelSourceRole)){
       delete next.apiKey;
+    }
+    if (this.validateGateway && next.modelSource && this.modelSourceRole(next.modelSource) === 'adapter' &&
+        (previous?.modelSource !== next.modelSource || previous.apiEndpoint !== next.apiEndpoint || previous.apiKey !== next.apiKey)) {
+      await this.validateGateway({ modelSource: next.modelSource, apiEndpoint: next.apiEndpoint, apiKey: next.apiKey });
+      // Another request may have edited this file while the adapter was preparing.
+      profiles = this.readNativeProfiles();
+      items = profiles[backendId] ?? [];
+      index = items.findIndex(item => item.id === profileId);
+      if (!isDeepStrictEqual(previous, items[index])) throw new AppError('NATIVE_PROFILE_CHANGED', 'The provider changed. Reload it before saving.', 409);
     }
     const updated=[...items];
     if(index>=0)updated[index]=next;else updated.push(next);

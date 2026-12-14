@@ -338,12 +338,12 @@ describe('an Agent backend from a plugin', () => {
       source('gw', { endpoints: { 'openai-responses': { baseUrl: 'https://gw.example/v1', headers: { 'x-a': '1' } } }, credential: { kind: 'static', key: 'k1' } }),
       source('older', { codexBaseUrl: 'https://older.example/v1', headers: { codex: { 'x-b': '2' } }, credential: { kind: 'static', key: 'k2' } }),
       source('helper', { codexBaseUrl: 'https://helper.example/v1', credential: { kind: 'command', command: '/bin/sh', args: [] } }),
-      source('down', { reason: 'signed out' }),
+      source('down', { reason: 'signed out (test-credential)' }),
       source('chat-only', { endpoints: { 'openai-chat': { baseUrl: 'https://chat.example/v1' } } }, ['openai-chat']),
     ]);
     cleanups.push(() => provideModelSources(() => []));
     const plugin = memoryPlugin({ consumesProtocols: ['openai-responses'] });
-    plugin.backend.profiles = () => ['gw', 'older', 'helper', 'down', 'chat-only', undefined].map((modelSource, index) => ({ id: `p${index}`, name: `p${index}`, config: modelSource ? { modelSource } : {} }));
+    plugin.backend.profiles = () => ['gw', 'older', 'helper', 'down', 'chat-only', undefined].map((modelSource, index) => ({ id: `p${index}`, name: `p${index}`, config: modelSource ? { modelSource, apiKey: 'test-credential' } : {} }));
     const { plugins, service, session } = await build(plugin.plugin);
     await plugins.update('test.agent', { enablement: 'on' });
     await service.ensure(session);
@@ -356,6 +356,9 @@ describe('an Agent backend from a plugin', () => {
     // Unavailable, another protocol, or no source on the profile: nothing.
     for (const profile of ['p3', 'p4', 'p5']) expect(await modelSources.resolve(profile, 'openai-responses'), profile).toBeUndefined();
     expect(await modelSources.resolve('p0', 'anthropic-messages')).toBeUndefined();
+    await expect(modelSources.resolve('p3', 'openai-responses', { required: true })).rejects.toMatchObject({
+      code: 'MODEL_SOURCE_UNAVAILABLE', message: 'down: signed out ([REDACTED])',
+    });
     // Only this Agent's own profiles.
     await expect(modelSources.resolve('cursor-profile', 'openai-responses')).rejects.toMatchObject({ code: 'AGENT_PROFILE_FOREIGN', statusCode: 403 });
   });

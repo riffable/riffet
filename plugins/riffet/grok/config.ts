@@ -98,7 +98,7 @@ export async function grokLaunchConfig(host: AgentHost, profile: AgentProfile): 
   const config = { ...profile.config };
   if (!config.modelSource) return config;
   const protocol = typeof config.apiProtocol === 'string' ? config.apiProtocol : 'anthropic-messages';
-  const endpoint = await host.modelSources.resolve(profile.id, protocol);
+  const endpoint = await host.modelSources.resolve(profile.id, protocol, { required: true });
   if (!endpoint) throw host.error('GROK_PROVIDER_UNAVAILABLE', 'The Grok Build model source is unavailable', 409);
   if (!endpoint.credential || Object.keys(endpoint.headers ?? {}).length) {
     throw host.error('GROK_PROVIDER_UNSUPPORTED', 'Grok Build requires a model source with a static key and no custom headers', 400);

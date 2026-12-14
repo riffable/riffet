@@ -137,9 +137,9 @@ export function agySelection(value: string | undefined): AgySelection | undefine
 /** The profile's configuration with its model source resolved to the endpoint and key agy is started with. */
 export async function agyLaunchConfig(host: AgentHost, profile: AgentProfile): Promise<Record<string, unknown>> {
   const config = { ...profile.config };
-  const endpoint = await host.modelSources.resolve(profile.id, 'google-generative-ai');
-  if (config.modelSource && !endpoint) throw host.error('AGY_PROVIDER_UNAVAILABLE', 'The Antigravity model source is unavailable', 409);
-  if (!endpoint) return config;
+  if (!config.modelSource) return config;
+  const endpoint = await host.modelSources.resolve(profile.id, 'google-generative-ai', { required: true });
+  if (!endpoint) throw host.error('AGY_PROVIDER_UNAVAILABLE', 'The Antigravity model source is unavailable', 409);
   if (!endpoint.credential || Object.keys(endpoint.headers ?? {}).some(key => !['x-goog-api-key'].includes(key.toLowerCase()))) {
     throw host.error('AGY_PROVIDER_UNSUPPORTED', 'Antigravity requires a static Gemini API key without custom headers', 400);
   }

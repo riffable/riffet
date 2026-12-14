@@ -19,7 +19,7 @@ import {
   type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
 import { readyComposer, sameInput } from './composer.js';
-import { agyAppearanceTone, agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
+import { agyAppearanceTone, agyLaunchConfig, agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
 import { streamAgyDiscussion } from './discussion.js';
 import { AntigravityExternalSessions } from './external.js';
 import { applyPendingRestart, queueConfiguration } from './config-queue.js';
@@ -141,7 +141,7 @@ export class AntigravityBackend implements AgentBackend {
   async capabilities(host: AgentHost, profile: AgentProfile): Promise<AgentCapabilities> {
     const executable = parseAgyProfile(profile.config).executable;
     if (this.steerProbe?.executable !== executable || Date.now() - this.steerProbe.at >= 60_000) {
-      this.steerProbe = { executable, at: Date.now(), supported: this.available(host, profile)
+      this.steerProbe = { executable, at: Date.now(), supported: this.probeCli(executable)
         .then(available => available.available && 'version' in available && versionAtLeast(available.version, AGY_STEER_MIN_VERSION))
         .catch(() => false) };
     }
@@ -156,12 +156,15 @@ export class AntigravityBackend implements AgentBackend {
     return canonicalPathSync(parseAgyProfile(profile.config).sourceDir);
   }
 
-  async available(_host: AgentHost, profile: AgentProfile) {
-    const parsed = parseAgyProfile(profile.config);
-    const resolution = resolveCliExecutable({ command: parsed.executable });
+  async available(host: AgentHost, profile: AgentProfile) {
+    return this.probeCli(parseAgyProfile(await agyLaunchConfig(host, profile)).executable);
+  }
+
+  private async probeCli(executable: string) {
+    const resolution = resolveCliExecutable({ command: executable });
     if (!resolution.resolved)
       return { available: false, ...(isCliMissing(resolution) ? { cliMissing: true } : {}), reason: 'Antigravity CLI (agy) was not found' };
-    const result = await runProcess(parsed.executable, ['--version'], { cwd: process.cwd(), timeoutMs: 5000, maxOutputBytes: 4096 }).catch(
+    const result = await runProcess(executable, ['--version'], { cwd: process.cwd(), timeoutMs: 5000, maxOutputBytes: 4096 }).catch(
       () => undefined,
     );
     const version = parseVersion(result?.stdout)?.text;

@@ -516,6 +516,10 @@ msgstr "hero，文本区下限 76，居中"
 msgid "HMAC-SHA256 签名"
 msgstr "HMAC-SHA256 签名"
 
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "HTTP 会明文传输 API Key 和消息内容"
+msgstr "HTTP 会明文传输 API Key 和消息内容"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "id 必须是 custom- 加 8–64 位小写字母、数字或连字符"
 msgstr "id 必须是 custom- 加 8–64 位小写字母、数字或连字符"

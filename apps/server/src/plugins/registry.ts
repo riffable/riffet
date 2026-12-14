@@ -244,6 +244,7 @@ export class PluginRegistry {
       restartDelaysMs: options.restartDelaysMs ?? RESTART_DELAYS_MS, restartStableMs: options.restartStableMs ?? RESTART_STABLE_MS,
     });
     this.guard = new CallGuard({
+      redact: (entry, message) => this.journal.redact(entry.plugin.manifest.id, message),
       log: (entry, level, phase, message) => this.log(entry, level, phase, message), changed: () => this.changed(),
       callTimeoutMs: options.callTimeoutMs, failFastMs: options.failFastMs ?? FAIL_FAST_MS,
     });

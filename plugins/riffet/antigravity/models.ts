@@ -129,7 +129,7 @@ export async function listModels(hub: Hub, host: AgentHost, query: AgentModelQue
   const config = query.profile.config;
   // A profile with its own endpoint never falls back to agy's list: those are not models that endpoint is known to serve.
   const own = Boolean(config.modelSource || config.apiEndpoint);
-  const served = await host.modelSources.models(query.profile.id, 'google-generative-ai').catch(() => undefined);
+  const served = await host.modelSources.models(query.profile.id, 'google-generative-ai');
   const listed = served ? served.map(model => entryOf(model.value, model.name)) : own ? [] : catalog;
   const saved = [...(Array.isArray(config.enabledModels) ? config.enabledModels : []), query.session?.model, config.defaultModel].flatMap(value =>
     typeof value === 'string' && value.trim() ? [parseSelection(value).model] : [],

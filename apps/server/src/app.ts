@@ -232,7 +232,7 @@ export async function createApp(options: AppOptions = {}) {
   configureExecWorker({idleMs:profileBudget.execWorkerIdleMs});
   const legacyCliPath=options.cliPath??process.env.RIFFET_CLI??'cursor-agent';
   // A config that is about to be saved is checked by the driver of the backend it belongs to.
-  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,profileRules:backendId=>nativeBackends.catalog.profileRules(backendId),validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:(backendId,source)=>{const consumes=nativeBackends.catalog.consumesProtocols(backendId);return source?modelSourceSupportsProtocols(source,consumes):consumes.length>0;}});
+  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,validateGateway:config=>nativeBackends.catalog.validateGateway(config),profileRules:backendId=>nativeBackends.catalog.profileRules(backendId),validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:(backendId,source)=>{const consumes=nativeBackends.catalog.consumesProtocols(backendId);return source?modelSourceSupportsProtocols(source,consumes):consumes.length>0;}});
   const themes=new ThemeService({stateDir});
   const owner=new OwnerService({stateDir,avatarStyles:()=>plugins});
   options.onStartupPhase?.('databases');

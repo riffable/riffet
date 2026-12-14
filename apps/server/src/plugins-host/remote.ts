@@ -80,10 +80,15 @@ const httpUrl = (value: unknown): value is string => {
  * `process.exec` and only naming one of its declared executables (`HostService.credentialCommand`): the Agent CLI itself runs it later,
  * outside the sandbox (Claude Code's `apiKeyHelper`, Codex's `auth.command`, the side-chat key refresh), as the user who runs Riffet.
  */
-function resolvedFromChild(value: unknown, label: string, service: HostService): ResolvedSource {
+function resolvedFromChild(value: unknown, label: string, service: HostService, secrets: readonly string[]): ResolvedSource {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { reason: `${label}：没有返回结果` };
   const { reason, endpoints, claudeBaseUrl, codexBaseUrl, credential, headers, disableWebsockets } = value as Record<string, unknown>;
-  if (typeof reason === 'string' && reason) return { reason: reason.slice(0, 500) };
+  if (typeof reason === 'string' && reason) {
+    // Redact before clipping, or the end of the message may contain only a prefix of the key.
+    let safe = reason;
+    for (const secret of secrets) if (secret) safe = safe.replaceAll(secret, '[REDACTED]');
+    return { reason: safe.slice(0, 500) };
+  }
   const result: ResolvedSource = {};
   if (endpoints && typeof endpoints === 'object' && !Array.isArray(endpoints)) {
     // Where each protocol is reached: the same rules as the older members below, for at most eight protocols.
@@ -375,10 +380,10 @@ class RemoteModelSource implements ModelSourceProvider {
     let running = this.preparing.get(key);
     if (!running) {
       const checkShared = this.canUseSharedKey(overrides);
-      const secrets = checkShared ? Object.values(this.secrets()) : [];
+      const secrets = Object.values(this.secrets());
       running = this.addresses.during(overrides, () => this.call('modelSource.prepare', { id: this.id, overrides }, TIMEOUTS.prepare))
         .then(raw => {
-          const value = resolvedFromChild(raw, this.label, this.service);
+          const value = resolvedFromChild(raw, this.label, this.service, [...secrets, overrides.apiKey ?? '']);
           const sharedKey = checkShared && (this.isSharedKey(value, secrets) || this.isSharedKey(value));
           const resolved = { value, at: Date.now(), sharedKey };
           this.resolved.delete(key);

@@ -75,7 +75,7 @@ function cliVersionOf(driver: NativeBackendDriver, availability: NativeBackendAv
   return { cliVersion };
 }
 
-export function safeBackendReason(reason: string, profile: NativeBackendProfileConfig): string {
+export function safeBackendReason(reason: string, profile: Pick<NativeBackendProfileConfig, 'config'>): string {
   let safe = reason;
   for (const [key, value] of Object.entries(profile.config)) {
     if (!/(?:secret|token|password|credential|api[_-]?key)/i.test(key) || typeof value !== 'string' || !value) continue;
@@ -283,6 +283,20 @@ export class BackendCatalog {
   /** A driver's check of a profile config before the settings store it; a backend without a driver is `NATIVE_BACKEND_UNAVAILABLE`. */
   validateProfileConfig(backendId: NativeBackendId, config: Record<string, unknown>): void {
     this.registry.require(backendId).validateProfileConfig?.(config);
+  }
+
+  /** Check the merged connection without fetching a catalog or requiring the user to be signed in to a CLI. */
+  async validateGateway(config: Record<string, unknown>): Promise<void> {
+    const source = modelSourceOf(config);
+    if (!source || !modelSourceProvider(source)) return;
+    try {
+      await prepareSource(config);
+      const reason = resolveSource(source, config).reason;
+      if (reason) throw new Error(reason);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Gateway unavailable';
+      throw new AppError('INVALID_BACKEND_PROFILE', safeBackendReason(`${modelSourceProvider(source)?.label ?? source}: ${reason}`, { config }));
+    }
   }
 
   /** The driver's own model listing, without this service's cache; the CLI runs in `cwd`, which stands in for a project. */
@@ -643,7 +657,13 @@ export class BackendCatalog {
         const listed = await this.listModels(driver, project, selected, session);
         models = options.allModels ? listed : curateModels(listed, selected, session, modelNormalizer(driver, selected));
       }
-      catch (error) { reason = safeBackendReason(error instanceof Error ? error.message : 'Could not load the model catalog', selected); }
+      catch (error) {
+        reason = safeBackendReason(error instanceof Error ? error.message : 'Could not load the model catalog', selected);
+        // Without a curated list the CLI used to supply the default and the session's own model.
+        const fallback = Array.isArray(selected.config.enabledModels) ? selected
+          : { ...selected, config: { ...selected.config, enabledModels: [selected.config.defaultModel] } };
+        models = curateModels([], fallback, session, modelNormalizer(driver, selected));
+      }
     }
     const defaultModel = profileDefaultModel(driver, selected);
     const continuations = session && capabilities.supportsModelSelection ? await this.continuations(driver, selected, profiles, project, session) : [];

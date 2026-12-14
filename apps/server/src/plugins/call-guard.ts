@@ -1,4 +1,4 @@
-import type { Contributions } from '@riffet/plugin-api';
+import type { Contributions, ResolvedSource, SourceOverrides } from '@riffet/plugin-api';
 import type { PluginLogEntry } from '../../../../packages/contracts/src/plugin-management.js';
 import { AppError } from '../errors.js';
 import { TIMEOUTS } from '../plugins-host/remote.js';
@@ -36,6 +36,7 @@ function intercepting<T extends object>(target: T, wrap: Record<string, (origina
 
 /** What the call guard needs of the registry: the journal, the change signal, and the two timing options. */
 export interface CallGuardPort {
+  redact(entry: Entry, message: string): string;
   log(entry: Entry, level: PluginLogEntry['level'], phase: string, message: string): void;
   changed(): void;
   /** Replaces every limit in `CALL_LIMITS_MS`. */
@@ -113,8 +114,29 @@ export class CallGuard {
       ? intercepting(value as object, { bindNative: timed('runtimeAttachment.bindNative'), stop: timed('runtimeAttachment.stop'), act: timed('runtimeAttachment.act') }) : value;
     const replaced: Record<string, unknown> = {};
     if (contributions.modelSources) {
+      // Model source errors reach the profile editor and the run history. A profile key can differ from plugin secrets.
+      const redact = (message: string, overrides: SourceOverrides) => {
+        const key = overrides.apiKey;
+        return this.port.redact(entry, key ? message.replaceAll(key, '[REDACTED]') : message);
+      };
+      const failure = (error: unknown, overrides: SourceOverrides) => {
+        const message = error instanceof Error ? error.message : String(error);
+        const safe = redact(message, overrides);
+        if (safe === message) return error;
+        return error instanceof AppError ? new AppError(error.code, safe, error.statusCode) : new Error(safe);
+      };
+      const read = (operation: 'modelSource.prepare' | 'modelSource.catalog' | 'modelSource.usage') => (original: Method) =>
+        timed(operation)(async (...args) => {
+          try { return await original(...args); }
+          catch (error) { throw failure(error, args[operation === 'modelSource.catalog' ? 1 : 0] ?? {}); }
+        });
       replaced.modelSources = contributions.modelSources.map(source => intercepting(source, {
-        prepare: timed('modelSource.prepare'), catalog: timed('modelSource.catalog'), usage: timed('modelSource.usage'), resolve: sync('modelSource.resolve'),
+        prepare: read('modelSource.prepare'), catalog: read('modelSource.catalog'), usage: read('modelSource.usage'),
+        resolve: original => sync('modelSource.resolve')((overrides: SourceOverrides = {}) => {
+          let result: ResolvedSource;
+          try { result = original(overrides) as ResolvedSource; } catch (error) { throw failure(error, overrides); }
+          return result?.reason ? { reason: redact(result.reason, overrides) } : result;
+        }),
       }));
     }
     if (contributions.sharePublisher) {

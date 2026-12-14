@@ -7,7 +7,7 @@ import {
   type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
 import { GROK_ENV_MANAGED, hasAuth, open } from './launch.js';
-import { GROK_KEY_ENV, GROK_PROTOCOLS, GROK_TESTED_VERSION, grokContinuationKey, grokHome, isBuiltinProvider, parseGrokProfile, sharedGrokData } from './config.js';
+import { GROK_KEY_ENV, GROK_PROTOCOLS, GROK_TESTED_VERSION, grokContinuationKey, grokHome, grokLaunchConfig, isBuiltinProvider, parseGrokProfile, sharedGrokData } from './config.js';
 import { interrupt } from './control.js';
 import { attach, checkInputRelease, detach, exited, requestInterrupt, turnLog, type Hub } from './runtime.js';
 import { grokReady, grokStartupError } from './screen.js';
@@ -92,8 +92,8 @@ export class GrokBackend implements AgentBackend {
     };
   }
 
-  async available(_host: AgentHost, profile: AgentProfile) {
-    const parsed = parseGrokProfile(profile.config);
+  async available(host: AgentHost, profile: AgentProfile) {
+    const parsed = parseGrokProfile(await grokLaunchConfig(host, profile));
     const resolution = resolveCliExecutable({ command: parsed.executable });
     if (!resolution.resolved) return { available: false, ...(isCliMissing(resolution) ? { cliMissing: true } : {}), reason: 'Grok Build CLI (grok) was not found' };
     const result = await runProcess(parsed.executable, ['--version'], { cwd: process.cwd(), timeoutMs: 5000, maxOutputBytes: 4096 }).catch(() => undefined);
@@ -108,7 +108,7 @@ export class GrokBackend implements AgentBackend {
   async listModels(host: AgentHost, query: AgentModelQuery): Promise<ModelInfo[]> {
     const config = query.profile.config;
     const parsed = parseGrokProfile(config);
-    const served = await host.modelSources.models(query.profile.id, parsed.apiProtocol).catch(() => undefined);
+    const served = await host.modelSources.models(query.profile.id, parsed.apiProtocol);
     const saved = [...(parsed.enabledModels ?? []), query.session?.model, parsed.defaultModel].flatMap(value => (value ? [parseSelection(value).model] : []));
     const ids = [...new Set([...(served ?? []).map(model => model.value), ...saved])];
     const names = new Map((served ?? []).map(model => [model.value, model.name]));

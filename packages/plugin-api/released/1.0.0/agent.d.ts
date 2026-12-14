@@ -1212,8 +1212,11 @@ export interface AgentHost {
          * reached over `protocol`. `undefined` when the profile names no source, the source is unavailable or does not
          * serve the protocol. A profile of another Agent is refused. A credential the source runs a command for is not
          * handed over: `credential` is present only for a static key.
+         * Use `required` at launch to reject with the source's sanitized reason if it cannot supply the endpoint.
          */
-        resolve(profileId: string, protocol: GatewayProtocol): Promise<AgentModelEndpoint | undefined>;
+        resolve(profileId: string, protocol: GatewayProtocol, options?: {
+            required?: boolean;
+        }): Promise<AgentModelEndpoint | undefined>;
         /**
          * The models the profile `profileId` reaches over `protocol`: its source's catalog for that protocol, or what its
          * own API endpoint (`config.apiEndpoint`, `config.apiKey`) lists in that protocol's standard directory.

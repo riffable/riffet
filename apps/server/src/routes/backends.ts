@@ -86,7 +86,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const known=nativeBackends.catalog.profileSettings(request.params.id).profiles.some(profile=>profile.id===request.params.profileId);
     if(!known)throw new AppError('NATIVE_PROFILE_NOT_FOUND','Native backend profile does not exist',404);
     const defaultProfileId=nativeBackends.catalog.validateProfile(request.params.id).id;
-    const result=settings.saveNativeBackendProfile(request.params.id,request.params.profileId,request.body,false,true,defaultProfileId);
+    const result=await settings.saveNativeBackendProfile(request.params.id,request.params.profileId,request.body,false,true,defaultProfileId);
     nativeBackends.refreshProfile(request.params.id,request.params.profileId);
     return result;
   });

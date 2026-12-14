@@ -15,6 +15,7 @@ import { loopbackPorts } from '../process/index.js';
 import { backendIdOf } from '../session-identity.js';
 import { bucketOfRun } from '../store/run-lifecycle.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
+import { safeBackendReason } from './catalog.js';
 import { hasCompletedLaterRun } from './input-release.js';
 import { PluginLaneSource, PluginTranscriptSource, stamped, writeBatch } from './plugin-transcript.js';
 import { launchSource, modelSourceOf, modelSourceProvider, sourceCatalog, sourceEndpoint } from './shared/model-source.js';
@@ -75,7 +76,8 @@ const profileView = (profile: NativeBackendProfileConfig): AgentProfile => ({
   id: profile.id, name: profile.name,
   ...(profile.description !== undefined ? { description: profile.description } : {}),
   ...(profile.isDefault !== undefined ? { isDefault: profile.isDefault } : {}),
-  config: profile.config,
+  // A disabled adapter leaves the profile's own API connection. Keep its saved name for settings and quota only.
+  config: profile.config.modelSource && !modelSourceOf(profile.config) ? { ...profile.config, modelSource: undefined } : profile.config,
 });
 
 const projectView = (project: Project) => ({
@@ -821,14 +823,18 @@ export class PluginBackendDriver implements NativeBackendDriver {
         },
       },
       modelSources: {
-        resolve: async (profileId, protocol) => {
+        resolve: async (profileId, protocol, options) => {
           const profile = ownProfile(profileId);
           const source = modelSourceOf(profile.config);
           const provider = source ? modelSourceProvider(source) : undefined;
-          if (!provider || !sourceProtocols(provider).includes(protocol)) return undefined;
-          const { resolved } = launchSource(profile.config);
+          const supported = provider && sourceProtocols(provider).includes(protocol);
+          const resolved = supported ? launchSource(profile.config).resolved : undefined;
           const endpoint = resolved?.reason ? undefined : sourceEndpoint(resolved, protocol);
-          if (!endpoint) return undefined;
+          if (!endpoint) {
+            if (!options?.required) return undefined;
+            const reason = resolved?.reason ?? (provider ? `No endpoint for ${protocol}` : 'Model source unavailable');
+            throw new AppError('MODEL_SOURCE_UNAVAILABLE', safeBackendReason(`${provider?.label ?? source ?? profile.name}: ${reason}`, profile), 409);
+          }
           // A `command` credential runs outside Riffet (the drivers' helper scripts): it is not data to hand over.
           const credential = resolved?.credential?.kind === 'static' ? { kind: 'static' as const, key: resolved.credential.key } : undefined;
           return { baseUrl: endpoint.baseUrl, ...(endpoint.headers ? { headers: { ...endpoint.headers } } : {}), ...(credential ? { credential } : {}) };

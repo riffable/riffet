@@ -34,6 +34,7 @@ verify:
 
 ## 外部行为
 
+- 插件 Agent 需要模型源时，`plugin-backend.ts` 的 `modelSources.resolve` 带 `required` 会报告脱敏原因。适配器停用且档案有自己的地址时，`profileView` 只传普通 API 配置。目录读取失败时 `catalog.ts#entry` 保留手填模型并返回原因。
 - `accountUsageProfile` 指定的账号按当前已存提供商读取，项目、会话和插件页共用该账号缓存。带旧登录态的会话不提供账号读数。返回客户端前只投影基础字段和当前插件摘要，插件停用后缓存命中也不附摘要。
 
 - `AgentHost.terminals.loopbackPorts` 仅向插件返回其当前会话终端内唯一匹配启动记录的进程所监听的回环端口。读取前后核对进程实例和终端归属，换绑、撤权或未查全时不返回端口。

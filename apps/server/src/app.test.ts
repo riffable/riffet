@@ -1795,6 +1795,50 @@ describe('app route surface after ACP removal', () => {
     expect((await call('GET', '/api/backends/codex/profiles')).statusCode).toBe(200);
   });
 
+  it('checks the merged adapter connection before saving without dropping concurrent edits or exposing credentials', async () => {
+    const modelSource = 'fixture.gateway.models';
+    let preparing!: () => void;
+    let resume!: () => void;
+    const ready = new Promise<void>(resolve => { preparing = resolve; });
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    const plugin: Plugin = {
+      manifest: { id: 'fixture.gateway', vendor: 'Fixture', name: 'Gateway', apiVersion: 1, defaultEnabled: true,
+        contributes: { modelSources: [{ id: modelSource, title: { en: 'Gateway' }, role: 'adapter', protocols: ['openai-responses'] }] } },
+      activate: () => ({ modelSources: [{ id: modelSource, label: 'Gateway', role: 'adapter', protocols: ['openai-responses'],
+        async prepare({ apiKey }) { if (apiKey === 'slow') { preparing(); await gate; } },
+        resolve: ({ apiKey }) => apiKey === 'saved-key' ? { reason: `Address rejected for ${apiKey}` } : {},
+        catalog: async () => { throw new Error('Catalog unavailable'); },
+      }] }),
+    };
+    const { call, settings, nativeBackends, projectDir, store } = await boot(undefined, undefined, [plugin]);
+    const url = '/api/backends/codex/profiles';
+    const original = { id: 'fixture', name: 'Original', apiEndpoint: 'http://gateway.example', apiKey: 'saved-key' };
+    expect((await call('POST', url, original)).statusCode).toBe(200);
+    const patch = (body: object) => call('PATCH', url + '/fixture', body);
+    const refused = await patch({ modelSource });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().error.message).toContain('Address rejected');
+    expect(refused.body).not.toContain(original.apiKey);
+    expect(settings.getNativeBackendProfileConfig('codex', 'fixture')?.modelSource).toBeUndefined();
+    const pending = Promise.resolve(patch({ modelSource, apiKey: 'slow' }));
+    await ready;
+    try { expect((await patch({ name: 'Updated' })).statusCode).toBe(200); } finally { resume(); }
+    expect((await pending).statusCode).toBe(409);
+    expect((await patch({ modelSource, apiKey: 'valid', enabledModels: ['manual'] })).statusCode).toBe(200);
+    expect(settings.getNativeBackendProfiles('codex').profiles).toContainEqual(expect.objectContaining({ name: 'Updated', modelSource }));
+    const project = store.createProject(projectDir, 'Manual selection');
+    const driver = nativeBackends.registry.require('codex');
+    vi.spyOn(driver, 'available').mockResolvedValue({ available: true });
+    expect(await nativeBackends.catalog.entry('codex', project, 'fixture')).toMatchObject({
+      available: true, models: [{ value: 'manual' }], reason: 'Catalog unavailable',
+    });
+    expect((await patch({ enabledModels: null, defaultModel: 'default-model' })).statusCode).toBe(200);
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', backendProfileId: 'fixture', model: 'current-model' });
+    expect(await nativeBackends.catalog.entry('codex', project, 'fixture', session)).toMatchObject({
+      available: true, models: [{ value: 'default-model' }, { value: 'current-model' }], reason: 'Catalog unavailable',
+    });
+  });
+
   it('reads the configured gateway catalog from the form and saved profile using the matching key', async () => {
     const requests: Array<[string | undefined, string | undefined, string | undefined]> = [];
     const gateway = createServer((request, response) => {
@@ -1836,7 +1880,15 @@ describe('app route surface after ACP removal', () => {
     const probe = (overrides: object) => call('POST', '/api/backends/codex/model-probe', { modelSource, ...overrides });
     const models = [{ value: 'fixture-model', contextWindow: 4096, configOptions: [{ id: 'effort' }] }];
     expect((await probe(profile)).json().models).toMatchObject(models);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
     expect((await call('POST', '/api/backends/codex/profiles', { ...profile, executable: '/nonexistent/fixture-codex', id: 'fixture', name: 'Fixture' })).statusCode).toBe(200);
+    // Saving checks the launch connection once. Subsequent standard catalog reads still bypass the adapter.
+    const connection = { apiEndpoint: profile.apiEndpoint, apiKey: profile.apiKey };
+    expect(prepare.mock.calls).toEqual([[connection]]);
+    expect(resolve.mock.calls).toEqual([[connection]]);
+    prepare.mockClear();
+    resolve.mockClear();
     expect((await call('GET', `/api/backends/codex/catalog?projectId=${project.id}&profileId=fixture&allModels=1`)).json().models).toMatchObject(models);
     const saved = nativeBackends.catalog.validateProfile('codex', 'fixture');
     expect(await listAuxiliaryModels(id => id === 'codex' ? [saved] : [])).toMatchObject([{ model: 'fixture-model' }]);
@@ -1869,8 +1921,8 @@ describe('app route surface after ACP removal', () => {
       modelSource, apiEndpoint: privateEndpoint, executable: '/nonexistent/fixture-codex', id: 'default-key', name: 'Default key',
     })).statusCode).toBe(200);
     expect((await call('GET', `/api/backends/codex/catalog?projectId=${project.id}&profileId=default-key&allModels=1`)).json().models).toMatchObject(models);
-    expect(prepare.mock.calls).toEqual([[{}], [{}], [{}]]);
-    expect(resolve.mock.calls).toEqual([[{}], [{}], [{}]]);
+    expect(prepare.mock.calls).toEqual([[{}], [{}], [{ apiEndpoint: privateEndpoint }], [{}]]);
+    expect(resolve.mock.calls).toEqual([[{}], [{}], [{ apiEndpoint: privateEndpoint }], [{}]]);
     expect(catalog).not.toHaveBeenCalled();
     expect(requests).toEqual([
       ['GET', '/private/v1/models', undefined],
