@@ -138,6 +138,36 @@ class QueuedDraftRecoveryTest {
         val synthetic = StoreState(sessionId = "session-one", control = unseen).queued.single()
         assertEquals("run-x", synthetic.id)
         assertEquals("control-inbox", synthetic.native?.fingerprint)
+
+        // Rapid second send behind an already-sending message docks immediately even before held/activeTurn arrives.
+        assertEquals(listOf(submitting.id), both.queued.map { it.id })
+
+        // A fresher cancelled/sending Run drops a stale `placement == "queued"` inbox entry immediately.
+        val cancelled = queued.copy(
+            state = RunState.CANCELLED,
+            native = queued.native!!.copy(
+                delivery = NativeDeliveryState.CANCELLED,
+                standing = standingOfStatus(RunStatus.CANCELLED, occupying = false),
+            ),
+        )
+        val staleDock = StoreState(sessionId = "session-one", status = NativeStatus(NativeStatusPhase.BUSY), control = queuedSnapshot)
+            .withDeliveries(mapOf(cancelled.key() to Delivery(cancelled)))
+        assertEquals(emptyList(), staleDock.queued)
+        assertFalse(inQueue(cancelled, queuedSnapshot))
+
+        // A stale local unconfirmed placeholder must never hide a server-confirmed queued inbox entry.
+        val localUnconfirmed = queued.copy(
+            id = queued.commandId,
+            state = RunState.INTERRUPTED,
+            native = queued.native!!.copy(
+                fingerprint = "client-pending",
+                delivery = NativeDeliveryState.UNCERTAIN,
+                standing = standingOfStatus(RunStatus.UNCONFIRMED),
+            ),
+        )
+        val confirmedDock = StoreState(sessionId = "session-one", status = NativeStatus(NativeStatusPhase.BUSY), control = queuedSnapshot)
+            .withDeliveries(mapOf(localUnconfirmed.key() to Delivery(localUnconfirmed)))
+        assertEquals(listOf(queued.id), confirmedDock.queued.map { it.id })
     }
 
     @Test

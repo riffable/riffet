@@ -226,6 +226,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     try { saveNativeSendRequest(entry); }
     catch (error) { latest.current.onError(errorMessage(error, i18n._(msg`无法保存待发送消息，请检查浏览器存储空间`))); return false; }
     tracking.sendInFlight = true;
+    tracking.inFlightCommandId = body.commandId;
     store.set({ sending: true });
     updateRuns(store, tracking, (current) => mergeRun(current, optimisticRun(session, body, entry.createdAt, false, entry)));
     try {
@@ -274,6 +275,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       return true;
     } finally {
       tracking.sendInFlight = false;
+      tracking.inFlightCommandId = undefined;
       if (tracking.sessionId === session.id) store.set({ sending: false });
     }
   }, [session, store, tracking, latest, isOfflineNow]);

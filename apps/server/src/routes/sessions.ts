@@ -93,7 +93,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         const accepted=store.createTaskWorkspaceSubmission(project,clientSessionId,sessionInput,commandId,message,snapshots);
         if(workItemId)workItems.attachSession(clientSessionId,workItemId);return accepted;}));
       requireSessionVisibleToClient(request.headers,result.session,id=>store.getProject(id));
-      reply.code(202);dispatch.kick();return result;
+      reply.code(202);dispatch.kick(result.session.id);return {...result,run:store.getRun(result.run.id)};
     }
     if(body.initialMessage!==undefined){
       if(body.resumePicker)throw new AppError('INVALID_SUBMISSION','Only a new Native conversation accepts an initial message');
@@ -142,7 +142,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         deps.chat.updateConfig(result.session.id,body.chatConfig,result.session);
       }
       deps.bindWorkbench?.(request,result.session,result.run);
-      reply.code(202);dispatch.kick();return result;
+      reply.code(202);dispatch.kick(result.session.id);return {...result,run:store.getRun(result.run.id)};
     }
     const input=await resolveNativeSessionInput(deps,body,request.headers);
     if(body.chatConfig!==undefined&&(body.backendId==='chat'||input.backendId==='chat'))deps.chat?.validateConfigPatch(body.chatConfig);

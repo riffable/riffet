@@ -460,6 +460,21 @@ describe('CursorBackend.dispatchHold', () => {
     host.terminalRecords.set(terminal.id, { ...terminal, state: 'exited' });
     expect(hold()).toBeUndefined();
   });
+
+  it('marks surfaceDirty when notifyTurnChanged clears an active turn during an in-flight tick', async () => {
+    const cli = new FakeCursorCli();
+    cli.turn = 'processing';
+    const { service, session } = harness(cli, { pollMs: 60_000 });
+    await service.refreshStatus(session.id);
+    expect(service.status(session.id).phase).toBe('busy');
+
+    const watch = (service as unknown as { watches: Map<string, { ticking: boolean; surfaceDirty: boolean }> }).watches.get(session.id)!;
+    watch.ticking = true;
+    watch.surfaceDirty = false;
+    service.notifyTurnChanged(session.id);
+    expect(watch.surfaceDirty).toBe(true);
+    watch.ticking = false;
+  });
 });
 
 describe('NativeService.interrupt', () => {

@@ -67,6 +67,8 @@ export interface NativeSessionTracking {
   initialRun?: Run;
   /** A send whose POST has not answered yet. */
   sendInFlight: boolean;
+  /** The command id of the POST currently in flight, so only that outbox entry stays `submitting`. */
+  inFlightCommandId?: string;
   historyRequest?: { generation: string; controller: AbortController };
 }
 

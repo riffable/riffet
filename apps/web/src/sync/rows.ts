@@ -61,6 +61,12 @@ export function timelineItem(row: TimelineRow, sessionId: string, run?: Run, fai
 /** The transcript's items for [rows], each prompt row with its Run; [previous] comes back when nothing changed. */
 export function timelineItems(rows: readonly TimelineRow[], sessionId: string, runs: readonly Run[], previous?: readonly TimelineItem[]): TimelineItem[] {
   const byId = new Map(runs.map((run) => [run.id, run]));
+  const byCommand = new Map<string, Run>();
+  for (const run of runs) {
+    if (!run.commandId) continue;
+    const prior = byCommand.get(run.commandId);
+    if (!prior || prior.native?.fingerprint === 'client-pending') byCommand.set(run.commandId, run);
+  }
   // A failure can arrive before or after its Run update, or leave the loaded window. Derive its
   // owner from this frame's rows; neither text matching nor a persisted flag can handle that.
   const failedRuns = new Set<string>();
@@ -73,12 +79,15 @@ export function timelineItems(rows: readonly TimelineRow[], sessionId: string, r
   }
   const next: TimelineItem[] = [];
   for (const row of rows) {
-    const run = row.kind === 'user' && row.runId ? byId.get(row.runId) : undefined;
-    // A queued message withdrawn before it was sent (edited back, removed) leaves the queue dock with
-    // the control frame, while the timeline drops its pending row only on a later fold. Shown here in
-    // between, it would flash into the transcript; the Run already says it is gone (`buildTimeline`
-    // skips the same runs).
-    if (row.kind === 'user' && row.pending === 'queued' && run && isWithdrawn(run)) continue;
+    const commandId = row.kind === 'user' && row.key.startsWith('user:') ? row.key.slice(5) : undefined;
+    const run = row.kind === 'user'
+      ? (row.runId ? byId.get(row.runId) : undefined) ?? (commandId ? byCommand.get(commandId) : undefined)
+      : undefined;
+    // A `pending: 'queued'` row stands in for a queued/submitting Run before the CLI echoes it.
+    // Without its live Run (pre-hello cached rows, or a row frame arriving ahead of its Run) or
+    // after the Run was withdrawn (edited back, removed, replaced by steer), never leak it into
+    // the main transcript (`MainLane.kt` enforces the same rule on mobile/macOS).
+    if (row.kind === 'user' && row.pending === 'queued' && (!run || isWithdrawn(run))) continue;
     const outcome = run ? nativeTaskOutcome(run) : undefined;
     const failureShown = Boolean(run && runFailed(run) && outcome !== 'unknown'
       && (failedRuns.has(run.id) || outcome === 'failed' && run.native?.nativeTurnId && failedTurns.has(run.native.nativeTurnId)));

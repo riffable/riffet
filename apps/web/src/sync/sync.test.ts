@@ -1430,4 +1430,28 @@ describe('sync v3 outbox', () => {
     const newerPlaced: TimelineRow[] = [{ ...row('later', 4096, 3), event: { ...row('later', 4096, 3).event, createdAt: '2026-10-25T00:05:00Z' } }];
     expect(handoff2.reconcile([scrolledOld], newerPlaced, { hasBefore: true, hasAfter: false, generation: 'g1' })).toEqual([]);
   });
+
+  it('hides orphan pending=queued rows before hello and links user rows by commandId when server runId arrives first', () => {
+    const base = row('a', 1024, 1);
+    const pendingQueued: TimelineRow = {
+      ...row('user:cmd1', 2 ** 52, 2),
+      kind: 'user',
+      text: 'queued text',
+      attachments: [],
+      runId: 'server-run-1',
+      pending: 'queued',
+    } as TimelineRow;
+    // Pre-hello cached window (runs = []): never leak a pending=queued row into the main transcript.
+    expect(timelineItems([base, pendingQueued], 's1', []).map((item) => item.key)).toEqual(['a']);
+
+    // Server row arrived while this tab still holds the local copy keyed by commandId: link by commandId.
+    const local = nativeRun('cmd1', 'cmd1', 'queued', 'submitting', { fingerprint: 'client-pending', delivery: 'queued', stage: 'http_pending' });
+    const linked = timelineItems([base, pendingQueued], 's1', [local]);
+    expect(linked.map((item) => item.key)).toEqual(['a', 'user:cmd1']);
+    expect(linked[1]).toMatchObject({ kind: 'user', run: local });
+
+    // Once withdrawn (cancelled), pending=queued stays hidden even before timeline refolds.
+    const cancelled = nativeRun('server-run-1', 'cmd1', 'cancelled', 'cancelled', { delivery: 'cancelled' });
+    expect(timelineItems([base, pendingQueued], 's1', [cancelled]).map((item) => item.key)).toEqual(['a']);
+  });
 });

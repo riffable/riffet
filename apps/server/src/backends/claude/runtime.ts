@@ -437,7 +437,7 @@ export class ClaudeSessionRuntime {
     if (!this.isLive() || this.state.process === 'exited') return pending ? null : undefined;
     const decision = pending ? this.relaunchAdmission() : this.surfaceObservation.sendSurfaceAdmission(this.surfaceObservation.boundSurface());
     if (!decision.allow) {
-      if (this.hasQueuedRun()) this.watch.wakeForDispatchHold();
+      if (this.hasQueuedRun() || (!pending && this.current.phase === 'idle' && !this.nativeTurnOpen())) this.watch.wakeForDispatchHold();
       return decision.kind === 'interaction' ? 'attention' : 'turn_running';
     }
     return decision.defer ? undefined : null;
@@ -840,6 +840,9 @@ export class ClaudeSessionRuntime {
     const reason = ended.reason === 'interrupted' ? 'Claude confirmed that the turn was interrupted.' : undefined;
     const error = ended.reason === 'stop_failure' ? ended.error ?? CLAUDE_TURN_FAILED : undefined;
     if (target && (!this.stops.interrupting || journaled)) this.steering.finish(target, { type: outcome, ...(reason ? { reason } : {}), ...(error ? { error } : {}) });
+    if (this.isLive() && !this.stops.interrupting && !this.surfaceObservation.sendSurfaceAdmission(this.surfaceObservation.boundSurface()).allow) {
+      this.watch.wakeForDispatchHold();
+    }
     if (!web || this.stops.interrupting) return;
     // Without a readable transcript a hook outcome follows its command id (docs/TURN-LIFECYCLE.md T4).
     const marked = journaled || !!(web.promptId && this.reads.endStatus(web.promptId))

@@ -210,13 +210,20 @@ export class SyncService {
       const control = takeControl();
       if (control) connection.control({ type: 'control', control });
     };
-    const sendStatus = (status: NativeStatus) => {
+    const collectStatus = (status: NativeStatus, out: SyncFrame[]) => {
       provider = status;
       const interaction = status.interaction ?? null;
-      if (changed('interaction', interaction)) connection.control({ type: 'interaction', interaction });
+      if (changed('interaction', interaction)) out.push({ type: 'interaction', interaction });
       const current = withQueue(status);
-      if (changed('status', current)) connection.control({ type: 'status', status: current });
-      sendControl();
+      if (changed('status', current)) out.push({ type: 'status', status: current });
+      if (!opened) return;
+      const snapshot = takeControl();
+      if (snapshot) out.push({ type: 'control', control: snapshot });
+    };
+    const sendStatus = (status: NativeStatus) => {
+      const frames: SyncFrame[] = [];
+      collectStatus(status, frames);
+      connection.controls(frames);
     };
     let control: ControlHandle | undefined;
     let controlError: unknown;
@@ -238,10 +245,10 @@ export class SyncService {
     }
 
     // ---- the store: session and runs --------------------------------------------------------
-    const sendSession = () => {
+    const collectSession = (out: SyncFrame[]) => {
       let session: Session;
       try { session = this.deps.getSession(sessionId); } catch { return; }
-      if (changed('session', session)) connection.control({ type: 'session', session });
+      if (changed('session', session)) out.push({ type: 'session', session });
     };
     // Several updates inside a tick (a commit broadcasts its events back to back) go out once.
     let pendingRuns: Set<string> | undefined, allRuns = false;
@@ -250,17 +257,25 @@ export class SyncService {
       pendingRuns = undefined;
       allRuns = false;
       if (connection.ended) return;
-      sendSession();
+      const frames: SyncFrame[] = [];
+      collectSession(frames);
       let runs: Run[] | undefined;
       if (!all) try { runs = [...ids].map(id => this.deps.getRun(id)); } catch { /* a run that is gone: send them all */ }
-      if (runs) for (const run of runs) connection.control({ type: 'run', run });
-      else connection.control({ type: 'runs', runs: this.deps.runs(sessionId) });
-      // After the runs it names.
-      sendStatus(provider);
+      if (runs) for (const run of runs) frames.push({ type: 'run', run });
+      else frames.push({ type: 'runs', runs: this.deps.runs(sessionId) });
+      // After the runs it names, in the same write so clients receive run + status + control together.
+      collectStatus(provider, frames);
+      connection.controls(frames);
     };
     offs.push(this.deps.subscribe(sessionId, event => {
       if (!opened || !main) return;
-      if (event.type === 'session') { sendSession(); sendStatus(provider); return; }
+      if (event.type === 'session') {
+        const frames: SyncFrame[] = [];
+        collectSession(frames);
+        collectStatus(provider, frames);
+        connection.controls(frames);
+        return;
+      }
       if (event.type !== 'run_updated') return;
       if (!pendingRuns) { pendingRuns = new Set(); queueMicrotask(flushRuns); }
       if (event.runId) pendingRuns.add(event.runId); else allRuns = true;

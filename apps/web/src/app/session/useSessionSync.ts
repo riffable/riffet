@@ -322,7 +322,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       // it settles.
       const echoed = tracking.initialRun ? list.find((run) => run.commandId === tracking.initialRun!.commandId) : undefined;
       if (echoed) tracking.initialRun = echoed;
-      const next = snapshotWithLocalOutbox(session, list, tracking.initialRun);
+      const next = snapshotWithLocalOutbox(session, list, tracking.initialRun, tracking.inFlightCommandId);
       store.set({ runs: next });
       absorbRunMetrics(store, next);
     };
@@ -687,7 +687,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   // prompt is not joined by a spinner and does not fade in again once the server confirms it.
   const loaded = state.loaded || Boolean(seed && keepsInlineReceipt(seed) && !syncedSeeds.has(seed));
   return {
-    ...state, control: synced.control, loaded, timelineVersion, resetVersion: synced.resetVersion, store, timeline, turns, turnsVersion, turnStatusByTurn,
+    ...state, sessionId: session.id, control: synced.control, loaded, timelineVersion, resetVersion: synced.resetVersion, store, timeline, turns, turnsVersion, turnStatusByTurn,
     inlineRun, hasUnknownSubmission, hasUncertainSubmission, subagents, jobs, retryConnection,
     mayStopStartingRun, interrupting: state.interrupting || synced.control?.stops?.some(item => item.state === 'pending') === true,
     loadOlder, ...commands, respondInteraction, syncInteraction, ...extras,

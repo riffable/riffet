@@ -221,7 +221,10 @@ export class NativeService {
     this.publish(watch, { ...status, ...(activeTurn ? { activeTurn } : {}) });
     try { this.followState(watch, this.port.getSession(sessionId), watch.status); } catch { /* a deleted conversation */ }
     this.scheduleWatchTick(watch);
-    if (!activeTurn && watch.status.phase === 'busy') void this.tick(watch);
+    if (!activeTurn && watch.status.phase === 'busy') {
+      if (watch.ticking) watch.surfaceDirty = true;
+      else void this.tick(watch);
+    }
   }
 
   /** The provider's count for a finished turn, routed to the meter that owns the run's metrics. */

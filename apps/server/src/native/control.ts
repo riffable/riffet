@@ -118,16 +118,35 @@ function entryStatus(native: NativeRunDetails): InboxEntry['status'] {
 }
 
 /**
- * Whether what holds the queue is only the next message's own way in (A6): the worker that took it
- * up and is waiting for the session lock, the backoff after the CLI refused it, or the CLI that its
- * delivery launched still starting. Background work, a dialog, a turn, a stop or an earlier message
- * is something else it waits behind.
+ * Whether `queue.held` is only a transient backend readiness gate on an otherwise idle session
+ * (for example a stale dormant screen capture right after a Stop hook, or a brief pane redraw),
+ * rather than a blocker the user's message is queued behind (an active turn, dialog, earlier run,
+ * pending config relaunch, background work, compaction, workspace reservation, stop, or recovery).
  */
-function ownProgress(run: Run, input: ControlSnapshotInput): boolean {
+function isIdleReadinessHold(active: ActiveTurnState | null, input: ControlSnapshotInput): boolean {
+  const held = input.queue.held;
+  if (active !== null || !held || held.runId || held.reason !== 'turn_running') return false;
+  const { status, session, blockage } = input;
+  return status.phase === 'idle'
+    && !session.configPending
+    && !blockage
+    && !status.activity?.background
+    && !status.activity?.compacting;
+}
+
+/**
+ * Whether what holds the queue is only the next message's own way in (A6): the worker that took it
+ * up and is waiting for the session lock, the backoff after the CLI refused it, the CLI that its
+ * delivery launched still starting, or a transient surface-readiness check on an otherwise idle
+ * session. Background work, a dialog, a turn, a stop or an earlier message is something else it
+ * waits behind.
+ */
+function ownProgress(run: Run, active: ActiveTurnState | null, input: ControlSnapshotInput): boolean {
   const held = input.queue.held;
   if (!held || held.runId) return false;
   if (held.reason === 'sending') return input.taken === run.id;
   if (held.reason === 'retrying') return true;
+  if (isIdleReadinessHold(active, input)) return true;
   const { status } = input;
   return held.reason === 'turn_running' && status.phase === 'starting' && run.native!.attempt > 0
     && !status.activity?.background && !status.activity?.compacting;
@@ -141,7 +160,7 @@ function placementOf(run: Run, active: ActiveTurnState | null, input: ControlSna
   // actions remain visible and the dock never hides or mislabels them.
   if (native.intent === 'steer' || native.delivery !== 'queued') return 'sending';
   if (active !== null || queue.next !== run.id) return 'queued';
-  return !queue.held || ownProgress(run, input) ? 'sending' : 'queued';
+  return !queue.held || ownProgress(run, active, input) ? 'sending' : 'queued';
 }
 
 /**
@@ -217,6 +236,9 @@ export function buildSessionControlSnapshot(input: ControlSnapshotInput): Sessio
   const foreground = observedForeground(input.runs);
   const activeTurn = activeTurnOf(input, foreground);
   const inbox = inboxOf(input, activeTurn, foreground);
+  // Keep transient idle readiness gates internal to dispatcher admission: exposing `turn_running`
+  // alongside `activeTurn: null` would make clients dock a direct send on an idle session.
+  const held = isIdleReadinessHold(activeTurn, input) ? undefined : queue.held;
   return {
     revision,
     runtime: runtimeOf(status),
@@ -224,7 +246,7 @@ export function buildSessionControlSnapshot(input: ControlSnapshotInput): Sessio
     ...(input.stops ? { stops: input.stops } : {}),
     ...(input.terminalBinding ? { terminalBinding: input.terminalBinding } : {}),
     inbox,
-    ...(queue.held ? { held: queue.held } : {}),
+    ...(held ? { held } : {}),
     ...(input.blockage !== undefined ? { blockage: input.blockage } : {}),
     capabilities: {
       canStop: activeTurn?.canStop ?? false,

@@ -171,15 +171,18 @@ function offersQueueAction(actions: readonly InboxAction[] | undefined, name: In
 /** What is leaving the queue fades out ahead of its fold, at the exit pace (foundations §7.1); the height keeps the composer's pace. */
 const queueExit = 'opacity-0 transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-accelerate)]';
 
+/** Stable dock identity across optimistic (`id === commandId`) → server receipt (`id === uuid`) handoff. */
+const dockRunKey = (run: Run) => run.commandId || run.id;
+
 /** The rows on screen: the runs, plus any that just left, folding away where they were. */
 function useLeavingRows(runs: Run[]): { run: Run; leaving: boolean }[] {
   const [state, setState] = useState(() => ({ source: runs, rows: runs.map(run => ({ run, leaving: false })) }));
   if (state.source === runs) return state.rows;
-  const present = new Set(runs.map(run => run.id));
+  const present = new Set(runs.map(dockRunKey));
   const rows = runs.map(run => ({ run, leaving: false }));
   // A row already leaving is dropped by the next change; its fold is over or nearly so.
   state.rows.forEach((row, index) => {
-    if (!row.leaving && !present.has(row.run.id)) rows.splice(Math.min(index, rows.length), 0, { run: row.run, leaving: true });
+    if (!row.leaving && !present.has(dockRunKey(row.run))) rows.splice(Math.min(index, rows.length), 0, { run: row.run, leaving: true });
   });
   setState({ source: runs, rows });
   return rows;
@@ -288,7 +291,7 @@ export function QueueDock({ runs, running, offline, waitingForConfig, configWait
         </button>
       </Collapse>
       <Collapse open={visible}><ul className="flex max-h-[180px] flex-col overflow-y-auto">{rows.map(({ run, leaving }) => (
-        <li key={run.id} className={cn('shrink-0', leaving && queueExit)} inert={leaving}><Collapse open={!leaving}>{row(run, !expandable)}</Collapse></li>
+        <li key={dockRunKey(run)} className={cn('shrink-0', leaving && queueExit)} inert={leaving}><Collapse open={!leaving}>{row(run, !expandable)}</Collapse></li>
       ))}</ul></Collapse>
       {unconfirmed && (onRevealUnconfirmed
         ? <button type="button" onClick={onRevealUnconfirmed} className="block px-1.5 pb-1 text-left text-xs text-fg-3 underline-offset-2 transition-colors hover:text-fg hover:underline"><Trans>等待上一条消息确认</Trans></button>

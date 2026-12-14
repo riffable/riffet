@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react';
 import type { Run, RunMetrics, SessionGoal } from '@contracts';
 import type { TimelineItem } from './model';
 import { todoPlanForDock } from './ComposerDock';
-import { inQueue, messagePlace, sendPhase } from './delivery';
+import { queuedRowKeys, resolveQueuedRuns } from './delivery';
 import { isInFlight, isSteerRun, runInput, runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { showsRunningCompaction } from './Activities';
 import { sameMap, sameSet, useStable } from './stable';
@@ -99,53 +99,16 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
   const inlineCommandId = native.inlineRun?.commandId;
   const queue = native.status.queue;
   const control = native.control;
-  const queuedRuns = useMemo(() => {
-    if (control) {
-      const byId = new Map(native.runs.map((run) => [run.id, run]));
-      const byCommand = new Map<string, Run>();
-      for (const run of native.runs) {
-        const prior = byCommand.get(run.commandId);
-        // A server receipt outranks this tab's copy when both still share a command id.
-        if (!prior || prior.native?.fingerprint === 'client-pending') byCommand.set(run.commandId, run);
-      }
-      const inInbox = new Set<string>();
-      for (const entry of control.inbox) {
-        inInbox.add(entry.id);
-        inInbox.add(entry.commandId);
-      }
-      const queued: Run[] = [];
-      const added = new Set<string>();
-      for (const entry of control.inbox) {
-        if (entry.placement !== 'queued') continue;
-        const run = byId.get(entry.id) ?? byCommand.get(entry.commandId);
-        if (!run || added.has(run.id) || run.commandId === inlineCommandId) continue;
-        added.add(run.id);
-        queued.push(run);
-      }
-      // A send this tab drew before the server listed it, and only while a turn or a hold would queue it.
-      if (control.activeTurn !== null || control.held) {
-        for (const run of native.runs) {
-          const details = run.native;
-          if (added.has(run.id) || run.commandId === inlineCommandId || inInbox.has(run.id) || inInbox.has(run.commandId)) continue;
-          if (!details || details.fingerprint !== 'client-pending' || !runStatusIn(run, 'submitting') || isSteerRun(run)) continue;
-          added.add(run.id);
-          queued.push(run);
-        }
-      }
-      return queued;
-    }
-    // Fallback for a server that sends no control snapshot.
-    // The run the server starts next when nothing runs: the oldest one it holds. None while an
-    // earlier send is still on its way into the CLI: the session is about to work, and the rest wait.
-    const starting = native.runs.some((run) => sendPhase(run) === 'starting' || runStatusIn(run, 'awaiting_receipt'));
-    const next = starting ? undefined : native.runs.reduce<Run | undefined>((first, run) => inQueue(run) && (!first || run.createdAt < first.createdAt) ? run : first, undefined);
-    return native.runs.filter((run) => messagePlace(run, working, run === next, queue) === 'dock' && run.commandId !== inlineCommandId);
-  }, [control, native.runs, working, inlineCommandId, queue]);
-  const queuedKeys = useStable(useMemo(() => {
-    if (!queuedRuns.length) return noKeys;
-    const ids = new Set(queuedRuns.map((run) => run.id));
-    return new Set(timeline.flatMap((item) => item.kind === 'user' && item.run && ids.has(item.run.id) ? [item.key] : []));
-  }, [timeline, timelineVersion, queuedRuns]), sameSet);
+  const queuedRuns = useMemo(() => resolveQueuedRuns(native.runs, control, {
+    sessionId: native.sessionId,
+    working,
+    inlineCommandId,
+    queue,
+  }), [control, native.runs, native.sessionId, working, inlineCommandId, queue]);
+  const queuedKeys = useStable(useMemo(
+    () => (queuedRuns.length ? queuedRowKeys(timeline, queuedRuns) : noKeys),
+    [timeline, timelineVersion, queuedRuns],
+  ), sameSet);
   /**
    * The dock above the composer owns the todo list (and the goal), and the side column also lists
    * what each Task call asked for (the CLI documents `description` as the subagent's user-facing

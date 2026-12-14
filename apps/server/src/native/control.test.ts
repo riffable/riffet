@@ -150,4 +150,50 @@ describe('buildSessionControlSnapshot', () => {
     expect(snapshot.inbox[0]!.actions).not.toContain('send_now');
     expect(snapshot.inbox[0]!.actions).toEqual(['edit', 'cancel']);
   });
+
+  it('keeps an idle direct send inline when only a transient provider readiness hold is active (A6)', () => {
+    const first = { ...queued('run-1'), native: { ...queued('run-1').native!, attempt: 0 } };
+    const second = { ...queued('run-2'), createdAt: '2026-11-19T00:00:01.000Z', native: { ...queued('run-2').native!, attempt: 0 } };
+    const idle: NativeStatus = { phase: 'idle' };
+
+    // Idle session before send: do not expose transient `turn_running` readiness hold to clients.
+    const emptyIdle = snap({ status: idle, queue: { held: { reason: 'turn_running' } }, runs: [] });
+    expect(emptyIdle.activeTurn).toBeNull();
+    expect(emptyIdle.held).toBeUndefined();
+
+    // First message stays inline (`sending`); a second message waiting behind it is still queued.
+    const two = snap({ status: idle, queue: { next: first.id, held: { reason: 'turn_running' } }, runs: [first, second] });
+    expect(two.activeTurn).toBeNull();
+    expect(two.held).toBeUndefined();
+    expect(two.inbox.map(entry => [entry.id, entry.placement])).toEqual([
+      [first.id, 'sending'],
+      [second.id, 'queued'],
+    ]);
+
+    // Real blockers on an idle session still keep `held` and dock the message.
+    const withBackground = snap({
+      status: { phase: 'idle', activity: { compacting: false, background: 1 } },
+      queue: { next: first.id, held: { reason: 'turn_running' } },
+      runs: [first],
+    });
+    expect(withBackground.held).toEqual({ reason: 'turn_running' });
+    expect(withBackground.inbox[0]?.placement).toBe('queued');
+
+    const withConfig = snap({
+      session: { ...session, configPending: true },
+      status: idle,
+      queue: { next: first.id, held: { reason: 'turn_running' } },
+      runs: [first],
+    });
+    expect(withConfig.held).toEqual({ reason: 'turn_running' });
+    expect(withConfig.inbox[0]?.placement).toBe('queued');
+
+    const withEarlier = snap({
+      status: idle,
+      queue: { next: first.id, held: { reason: 'turn_running', runId: 'run-0' } },
+      runs: [first],
+    });
+    expect(withEarlier.held).toEqual({ reason: 'turn_running', runId: 'run-0' });
+    expect(withEarlier.inbox[0]?.placement).toBe('queued');
+  });
 });

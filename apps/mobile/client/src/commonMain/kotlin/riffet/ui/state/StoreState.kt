@@ -240,35 +240,50 @@ internal data class StoreState(
     private fun queuedFromControl(snapshot: SessionControlSnapshot): List<Run> {
         val claimed = HashSet<String>()
         val queued = ArrayList<Run>()
+        var inboxHasOccupyingMessage = false
         for (entry in snapshot.inbox) {
             if (entry.id.isNotEmpty()) claimed += entry.id
             if (entry.commandId.isNotEmpty()) claimed += entry.commandId
+            val known = knownRunFor(entry)
+            if (entry.kind == "message") {
+                val occupying = known?.let { !it.isSteer() && it.standing()?.occupying == true }
+                    ?: entry.standing.occupying
+                if (occupying) inboxHasOccupyingMessage = true
+            }
             if (entry.placement != "queued") continue
-            val run = runFor(entry)
+            // A fresher server RunUpsert or local settle can advance/cancel the run ahead of
+            // SyncFrame.Control; never keep a dispatched or cancelled run stuck in the dock.
+            // Conversely, an older `client-pending` placeholder (e.g. `unconfirmed` after a lost
+            // HTTP response) must never hide a server-confirmed inbox entry.
+            if (known != null && known.native?.fingerprint != "client-pending" && !canHoldQueuePlace(known)) continue
+            val run = if (known != null && canHoldQueuePlace(known)) known else syntheticRunFor(entry)
             queued += run
             claimed += run.id
             if (run.commandId.isNotEmpty()) claimed += run.commandId
         }
-        if (snapshot.activeTurn == null && snapshot.held == null) return queued
-        val pending = waiting.filter { run ->
-            val native = run.native
-            // Keep both local submitting sends and freshly accepted QUEUED runs (whose HTTP/RunUpsert
-            // arrived just ahead of SyncFrame.Control) in the dock until the control inbox names them.
-            val localSubmitting = native?.fingerprint == "client-pending" && run.isSubmitting()
-            val acceptedQueued = run.standing()?.status == RunStatus.QUEUED
-            (localSubmitting || acceptedQueued) && !run.isSteer() &&
-                run.id !in claimed && run.commandId !in claimed
+        val sessionBlocked = snapshot.activeTurn != null || snapshot.held != null
+        val waitingIds = waiting.mapTo(HashSet(waiting.size)) { it.id }
+        var earlierOccupying = inboxHasOccupyingMessage
+        val pending = ArrayList<Run>()
+        for (run in runs) {
+            val ordinary = !run.isSteer()
+            val unlisted = run.id !in claimed && (run.commandId.isEmpty() || run.commandId !in claimed)
+            if (unlisted && ordinary && run.id in waitingIds && canHoldQueuePlace(run)) {
+                if (sessionBlocked || earlierOccupying) pending += run
+            }
+            if (ordinary && run.standing()?.occupying == true) earlierOccupying = true
         }
         return if (pending.isEmpty()) queued else queued + pending
     }
 
-    /** The tracked run for an inbox entry, or a dock-only copy when this client has not seen the run yet. */
-    private fun runFor(entry: InboxEntry): Run {
-        val known = runs.firstOrNull { run ->
+    private fun knownRunFor(entry: InboxEntry): Run? =
+        runs.firstOrNull { run ->
             (entry.id.isNotEmpty() && (run.id == entry.id || run.commandId == entry.id)) ||
                 (entry.commandId.isNotEmpty() && (run.commandId == entry.commandId || run.id == entry.commandId))
         }
-        if (known != null) return known
+
+    /** A dock-only copy when the server's inbox lists a queued entry before its Run frame arrives. */
+    private fun syntheticRunFor(entry: InboxEntry): Run {
         val mode = selected?.mode ?: "default"
         return Run(
             id = entry.id,

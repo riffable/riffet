@@ -189,7 +189,7 @@ export function keepsInlineReceipt(run: Run): boolean {
   return run.native ? runOpen(run) || runFailed(run) || runStatusIn(run, 'unconfirmed') : run.state === 'queued' || run.state === 'running' || run.state === 'failed';
 }
 
-export function snapshotWithLocalOutbox(session: Session, snapshot: Run[], seed?: Run): Run[] {
+export function snapshotWithLocalOutbox(session: Session, snapshot: Run[], seed?: Run, inFlightCommandId?: string): Run[] {
   const byId = new Map(snapshot.map((run) => [run.id, run]));
   const commands = new Set(snapshot.map((run) => run.commandId));
   const seedActive = seed && keepsInlineReceipt(seed);
@@ -199,7 +199,10 @@ export function snapshotWithLocalOutbox(session: Session, snapshot: Run[], seed?
       removeNativeSendRequest(session.id, entry.body.commandId);
       continue;
     }
-    byId.set(entry.body.commandId, optimisticRun(session, entry.body, entry.createdAt, true, entry));
+    // A `hello` or `runs` frame arriving while this tab's POST is still in flight must keep only
+    // that in-flight entry in `submitting` instead of flashing `unconfirmed` until POST returns.
+    const inFlight = Boolean(inFlightCommandId && entry.body.commandId === inFlightCommandId);
+    byId.set(entry.body.commandId, optimisticRun(session, entry.body, entry.createdAt, !inFlight, entry));
   }
   return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }

@@ -114,7 +114,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
       return store.acceptNativeRun(session.id,commandId,input,{model:current.model,mode:current.mode,approval:current.approval},request.body.expectedConfigRevision,undefined,snapshots);
     });
     deps.bindWorkbench?.(request,current,result);
-    reply.code(202);dispatch.kick();return store.getRun(result.id);
+    reply.code(202);dispatch.kick(session.id);return store.getRun(result.id);
     });
   });
   app.post<{Params:{id:string};Body:NativeMessageBody & {target?:unknown}}>('/api/sessions/:id/native/steer',async(request,reply)=>{

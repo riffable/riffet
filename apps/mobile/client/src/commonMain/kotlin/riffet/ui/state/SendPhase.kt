@@ -43,13 +43,26 @@ fun sendPhase(run: Run): SendPhase? {
 }
 
 /**
+ * Whether a known [Run] can still occupy the queue dock. On the server (`control.ts#placementOf`),
+ * only an ordinary (non-steer) message still in `queued` (or this client's unanswered `submitting`
+ * copy) can ever be placed `queued`; once a fresher run update moves it onward, a stale inbox
+ * entry must not keep it docked.
+ */
+fun canHoldQueuePlace(run: Run): Boolean {
+    if (run.isSteer()) return false
+    val status = run.standing()?.status
+    return status == RunStatus.QUEUED || status == RunStatus.SUBMITTING
+}
+
+/**
  * A queued message (not a steer) the server holds: it can still be sent now, edited or withdrawn.
  * The [control] snapshot decides (an inbox entry placed `queued`); only a server that sends none (an
  * older one) leaves it to the run's own delivery state.
  */
 fun inQueue(run: Run, control: SessionControlSnapshot? = null): Boolean =
-    if (control != null) control.inbox.any { it.placement == "queued" && (it.id == run.id || it.commandId == run.commandId) }
-    else !run.isSteer() && sendPhase(run) == SendPhase.QUEUED
+    if (!canHoldQueuePlace(run)) false
+    else if (control != null) control.inbox.any { it.placement == "queued" && (it.id == run.id || it.commandId == run.commandId) }
+    else sendPhase(run) == SendPhase.QUEUED
 
 enum class MessagePlace { DOCK, TRANSCRIPT }
 

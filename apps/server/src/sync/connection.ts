@@ -90,6 +90,13 @@ export class SyncConnection {
     this.limit();
   }
 
+  /** Writes a related batch of control frames (e.g. run + status + control) in a single write and gzip flush. */
+  controls(frames: readonly SyncFrame[]): void {
+    if (this.ended || !frames.length) return;
+    this.write(frames.length === 1 ? sse(frames[0]!) : frames.map(frame => sse(frame)).join(''));
+    this.limit();
+  }
+
   rows(frame: RowsFrame): void {
     this.enqueue(sse({ ...frame, upserts: sessionReferenceRowsForClient(frame.upserts, this.sessionReferences) }, `${frame.generation}:${frame.to}`));
   }
