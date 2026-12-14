@@ -1,8 +1,10 @@
 import { type AwakeClock } from './awake-clock.js';
-import { type CellGrid, type TerminalSurfaceFrame } from './surface-grid.js';
+import { findBackgroundBands, rowStartsDim, sliceGrid, type BackgroundBand, type GridSlice } from './surface-geometry.js';
+import { type CellGrid, type TerminalSurfaceFrame, type TerminalSurfaceModes } from './surface-grid.js';
+export { findBackgroundBands, rowStartsDim, sliceGrid, type BackgroundBand, type GridSlice };
 export type KeyboardOwner = 'main_composer' | 'subagent_composer' | 'footer' | 'dialog' | 'terminal_blocker' | 'unknown';
 export type DraftKind = 'empty' | 'placeholder' | 'ownedDraft' | 'foreignDraft' | 'unknown';
-export type SurfaceReason = 'pane_dead' | 'terminal_blocker' | 'alt_screen' | 'geometry_unknown' | 'stale_frame' | 'missing_composer' | 'focus_unknown' | 'focus_conflict' | 'footer' | 'dialog' | 'subagent_composer' | 'foreground_busy' | 'foreground_unknown' | 'ambiguous_status' | 'status_activity' | 'output_growth';
+export type SurfaceReason = 'pane_dead' | 'terminal_blocker' | 'password_input' | 'alt_screen' | 'geometry_unknown' | 'stale_frame' | 'missing_composer' | 'focus_unknown' | 'focus_conflict' | 'footer' | 'dialog' | 'subagent_composer' | 'foreground_busy' | 'foreground_unknown' | 'ambiguous_status' | 'status_activity' | 'output_growth';
 export interface SurfaceObservationContext {
     readonly nativeTurnOpen: boolean;
     readonly expectedOwnedText?: string;
@@ -45,15 +47,54 @@ export interface SurfaceReading {
     readonly draft: DraftKind;
     readonly draftText?: string;
     readonly statusDigest?: string;
+    readonly overlayTag?: string;
     readonly reason?: SurfaceReason;
     readonly unknownSince?: number;
     readonly escalationReady: boolean;
 }
+export type SurfaceOverlayRegion = 'below_composer' | 'above_composer_card' | 'composer_head' | 'fullscreen_absent';
+export interface SurfaceOverlayMatch {
+    readonly zone: SurfaceZone;
+    readonly tag?: string;
+}
+export interface SurfaceOverlayRule {
+    readonly region: SurfaceOverlayRegion;
+    /** Default 16 for `above_composer_card` and `fullscreen_absent`. */
+    readonly maxRows?: number;
+    /** For `above_composer_card`: max blank rows between `composer.top` and card bottom (default 2). */
+    readonly maxGap?: number;
+    /** For `above_composer_card`: max consecutive blank rows allowed inside the card (default 1). */
+    readonly maxInternalBlanks?: number;
+    /** For `above_composer_card`: optional single row skipped directly above `composer.top` (e.g. unboxed BOX_TOP). */
+    readonly skipAboveComposer?: (text: string) => boolean;
+    /** For `above_composer_card`: every non-blank row inside the card must satisfy this predicate; first failure stops upward walk. */
+    readonly cardRow?: (text: string, grid: CellGrid, y: number) => boolean;
+    /** Detector receives ONLY the engine-authorized `GridSlice`. */
+    detect(slice: GridSlice, context: {
+        readonly composer?: SurfaceComposer;
+        readonly footer?: GridSlice;
+    }): SurfaceZone | SurfaceOverlayMatch | undefined;
+}
+/** Snapshot of one non-empty historical row above a settled composer, pairing native rowId with its text. */
+export interface SurfaceAnchorRow {
+    readonly rowId: string;
+    readonly text: string;
+}
+/** Last settled `main_composer` location and native row identity carried across same-size frames. */
+export interface SurfaceAnchor {
+    readonly composer: SurfaceComposer;
+    /** Non-empty historical transcript rows strictly above the anchored composer (`rowId` + trimmed text). */
+    readonly transcriptRows?: readonly SurfaceAnchorRow[];
+    readonly composerRowIds?: readonly string[];
+    readonly cols: number;
+    readonly rows: number;
+}
 export interface TuiSurfaceProfile {
     readonly supportedBuffers: readonly ('normal' | 'alternate')[];
-    locateComposer(grid: CellGrid): SurfaceComposer | undefined;
+    locateComposer(grid: CellGrid, anchor?: SurfaceAnchor): SurfaceComposer | undefined;
     locateStatus?(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined;
     locateOverlay?(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined;
+    readonly overlayRegions?: readonly SurfaceOverlayRule[];
     keyboard?(grid: CellGrid, zones: SurfaceZones, context?: SurfaceObservationContext): Exclude<KeyboardOwner, 'main_composer'> | undefined;
     foreground?(grid: CellGrid, zones: SurfaceZones): Foreground | 'ambiguous';
     background?(grid: CellGrid, zones: SurfaceZones): Background;
@@ -84,7 +125,9 @@ export declare function borderColumns(grid: CellGrid, y: number, leftChar: strin
     right: number;
 } | undefined;
 /** Read one capture without drawing conclusions that require a second observation. */
-export declare function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProfile, context?: SurfaceObservationContext): SurfaceReading;
+export declare function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProfile, context?: SurfaceObservationContext, anchor?: SurfaceAnchor): SurfaceReading;
+/** Whether every physical row inside `zone` (or the full grid when omitted) carries a non-empty native `rowId`. */
+export declare function hasRowIdentity(grid: CellGrid, zone?: SurfaceZone): boolean;
 /** SHA-256 hex digest of the trimmed text lines inside `zone`. */
 export declare function hashSurfaceZone(grid: CellGrid, zone: SurfaceZone): string;
 /** One per binding. Retains two capture samples and the start timestamps of the current holds. */
@@ -95,6 +138,7 @@ export declare class SurfaceTracker {
     private last?;
     private baseline?;
     private unknown?;
+    private anchor?;
     constructor(profile: TuiSurfaceProfile, unknownEscalationMs?: number, clock?: Pick<AwakeClock, 'elapsedSince'>);
     reset(): void;
     /** A failed capture interrupts comparison without discarding a waiting terminal's deadline. */
@@ -102,6 +146,7 @@ export declare class SurfaceTracker {
     observe(frame: TerminalSurfaceFrame, context?: SurfaceObservationContext): SurfaceReading;
     /** Check a lock-held capture against the last settled observation without changing the observation window. */
     readCurrent(frame: TerminalSurfaceFrame, context?: SurfaceObservationContext): SurfaceReading;
+    private usableAnchorFor;
     private unknownFor;
     private withUnknown;
     private rememberUnknown;
@@ -121,7 +166,8 @@ export interface SurfaceStringOptions {
     readonly alternateScreen?: boolean;
     readonly paneInMode?: boolean;
     readonly paneDead?: boolean;
+    readonly passwordInput?: boolean;
+    readonly modes?: TerminalSurfaceModes;
 }
 /** Adapt a string-only capture or fixture. Its dimensions can be supplied where they are known. */
 export declare function surfaceFrameFromString(raw: string, options: SurfaceStringOptions): TerminalSurfaceFrame;
-export {};

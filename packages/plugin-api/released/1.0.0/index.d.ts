@@ -1,11 +1,11 @@
-import type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams } from '@riffet/contracts';
+import type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
-import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult } from '@riffet/contracts';
+import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
 export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
 export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } from '@riffet/contracts';
-export type { CommandMessage, CommandSelection, PluginCommandResult };
+export type { CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, PluginCommandResult, ServerInfo };
 export type * from './im-channel.js';
 /**
  * The plugin API version this host provides. A manifest's `apiVersion` is accepted when it lies in
@@ -469,6 +469,10 @@ export interface PluginHost {
     models?: {
         complete(request: ModelCompletionRequest): Promise<string>;
         stream?(request: ModelStreamRequest): Promise<string>;
+        /** HTTP auxiliary models available to this trusted host; never contains credentials. */
+        listTargets?(): Promise<PluginModelTarget[]>;
+        /** One tool-free request to an explicit, currently available target. */
+        generate?(request: PluginGenerationRequest): Promise<PluginGenerationResult>;
     };
     /**
      * Lists available Agents, Team Members (`AgentMember`) and open projects, and runs a full agent turn returning its
@@ -477,14 +481,50 @@ export interface PluginHost {
      * and on a host that predates it.
      */
     agents?: PluginAgentHost;
+    /**
+     * Peer server links (docs/SERVER-LINKS.md): inspect, join, update, remove, call peer endpoints, and open loopback
+     * TCP tunnels to `127.0.0.1:<port>` on an inbound-enabled peer over the encrypted mTLS + HTTP/2 link. In-process
+     * packages only (built-in, development, explicitly trusted installs); absent for isolated installs and older hosts.
+     */
+    links?: PluginLinksHost;
     /** An error whose message reaches the client unchanged when `statusCode` is below 500. */
     error(code: string, message: string, statusCode?: number): Error;
+}
+export interface PluginLinkStream {
+    status: number;
+    headers: Record<string, string | string[] | undefined>;
+    stream: import('node:stream').Readable;
+    destroy(): void;
+}
+export interface PluginLinksHost {
+    list(): LinkInfo[];
+    servers(): ServerInfo[];
+    onChange(listener: () => void): () => void;
+    join(request: LinkJoinRequest): Promise<LinkInfo>;
+    update(serverId: string, change: LinkUpdateRequest): LinkInfo;
+    remove(serverId: string): Promise<void>;
+    requestJson<T = unknown>(serverId: string, method: 'GET' | 'POST', path: string, body?: unknown, options?: {
+        signal?: AbortSignal;
+        timeoutMs?: number;
+        origin?: string;
+    }): Promise<T>;
+    requestStream(serverId: string, method: 'GET' | 'POST' | 'PUT', path: string, options?: {
+        headers?: Record<string, string>;
+        body?: import('node:stream').Readable | Buffer;
+        signal?: AbortSignal;
+        timeoutMs?: number;
+        origin?: string;
+    }): Promise<PluginLinkStream>;
+    openLoopback(serverId: string, port: number): import('node:stream').Duplex;
 }
 export interface PluginAgentBackendSummary {
     id: NativeBackendId;
     label: string;
     available: boolean;
     defaultModel?: string;
+    /** The default profile's consultation permission. Missing when read-only consultation is unavailable. */
+    consultPermission?: string;
+    supportsStopOnAbort?: boolean;
 }
 export interface PluginAgentMemberSummary {
     id: string;
@@ -538,6 +578,10 @@ export interface PluginAgentRunRequest {
     /** Max wait before aborting the wait (default 5 min, max 15 min). */
     timeoutMs?: number;
     signal?: AbortSignal;
+    /** False keeps a new plugin conversation out of the main list. Continuing a session preserves its visibility. */
+    listed?: boolean;
+    /** For a new conversation only. On abort or timeout, also request a stop for this exact command. */
+    stopOnAbort?: boolean;
     /** Observe changes to this turn while waiting for the result. */
     onProgress?: (progress: PluginAgentRunProgress) => void;
 }
@@ -548,9 +592,14 @@ export interface PluginAgentRunResult {
     /** Clean final assistant Markdown answer from the turn's timeline. */
     answer: string;
     error?: string;
+    /** Resolved model and metering available in the run ledger when the turn ended. */
+    model?: string;
+    usage?: PluginModelUsage;
 }
 export interface PluginAgentHost {
     listBackends(): Promise<PluginAgentBackendSummary[]>;
+    /** Read the chosen Agent's default profile lazily. Listing models can start the CLI. */
+    listModels?(backendId: NativeBackendId, projectId?: string): Promise<ModelInfo[]>;
     listMembers(): PluginAgentMemberSummary[];
     listProjects(): PluginAgentProjectSummary[];
     run(request: PluginAgentRunRequest): Promise<PluginAgentRunResult>;
@@ -576,6 +625,53 @@ export interface PluginCodeNavigation {
         scope: 'module' | 'project';
     }, signal?: AbortSignal): Promise<CodeReferences>;
     outline(projectId: string, path: string): Promise<CodeOutline>;
+    /** Fuzzy path search across the project, honoring `.gitignore` and security boundaries. */
+    findFiles?(projectId: string, q: string, options?: {
+        path?: string;
+        limit?: number;
+    }): Promise<FileEntry[]>;
+    /** Indexed full-text or regular-expression search across the project with explicit completeness reporting. */
+    grep?(projectId: string, query: {
+        q: string;
+        path?: string;
+        caseSensitive?: boolean;
+        word?: boolean;
+        regex?: boolean;
+        include?: string;
+        exclude?: string;
+        limit?: number;
+    }, signal?: AbortSignal): Promise<SearchResults>;
+}
+export interface PluginModelTarget {
+    /** Opaque. Resolve again after a profile or catalog change. */
+    id: string;
+    label: string;
+    backendId: NativeBackendId;
+    model: string;
+    /** Grouping key for the model menu, never a credential or endpoint. */
+    providerId?: string;
+    providerName?: string;
+    /** Values the gateway protocol accepts. A particular model may support fewer. */
+    efforts?: string[];
+}
+/** Provider token counts, when known. Input excludes cache reads and writes. */
+export interface PluginModelUsage {
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+}
+export interface PluginGenerationRequest extends Omit<ModelCompletionRequest, 'use'> {
+    targetId: string;
+    effort?: string;
+}
+export interface PluginGenerationResult {
+    text: string;
+    /** The model reported by the provider. */
+    model?: string;
+    usage?: PluginModelUsage;
+    /** The output budget ended the answer. Metering still counts. */
+    cutOff?: boolean;
 }
 /** What `host.models.complete` sends. Thinking is off where the protocol allows; a reply cut off at `maxOutputTokens` rejects. */
 export interface ModelCompletionRequest {
@@ -810,7 +906,7 @@ export interface DoctorCheck {
     fix?: string;
     /** An Agent's check sets it when its CLI is on this machine; `riffet doctor` reports "no agent CLI" only when no check did. */
     installed?: boolean;
-    /** Set to false for an Agent whose CLI does not need tmux. */
+    /** @deprecated Ignored now that `riffet-mux` is the sole terminal host; kept for 1.0.0 plugin compatibility. */
     requiresTmux?: false;
 }
 /**

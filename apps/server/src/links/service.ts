@@ -1,5 +1,6 @@
 import type http from 'node:http';
 import http2 from 'node:http2';
+import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import type WebSocket from 'ws';
 import { createWebSocketStream } from 'ws';
@@ -14,7 +15,7 @@ import { ALIAS_PATTERN, LinkStore, relaysWeb, slugifyAlias, type StoredLink } fr
 import { PinMismatchError, boundedWrites, plain, secure } from './tunnel.js';
 import { sshTransport } from './ssh.js';
 import { LinkWebPorts, webHost } from './web-ports.js';
-import { STALE, WEB_AUTHORITY, answerControl, control, parseHello, readBody, requestJsonOver, requestStreamOver, respond, serveUnknown, websocketTransport, type Hello, type LinkStream } from './wire.js';
+import { LOOPBACK_AUTHORITY_PREFIX, STALE, WEB_AUTHORITY, answerControl, control, loopbackAuthority, parseHello, parseLoopbackAuthority, readBody, requestJsonOver, requestStreamOver, respond, serveUnknown, websocketTransport, type Hello, type LinkStream } from './wire.js';
 
 /**
  * Links between this server and others (docs/SERVER-LINKS.md). Each link is a pinned pair of certificates and two
@@ -316,6 +317,29 @@ export class LinkService {
     return requestStreamOver(this.open(serverId), method, path, options);
   }
 
+  /** Opens a raw TCP tunnel to `127.0.0.1:<port>` on a linked server through its encrypted HTTP/2 session. */
+  openLoopback(serverId: string, port: number): Duplex {
+    const authority = loopbackAuthority(port);
+    const record = this.records.get(serverId);
+    if (!record || record.removedByPeer) throw new AppError('LINK_NOT_FOUND', 'No such linked server', 404);
+    const label = this.displayName(record);
+    if (!record.outbound) throw new AppError('LINK_NOT_ALLOWED', `${label} does not allow this server to operate it`, 403, undefined, { name: label });
+    const client = this.live.get(serverId)?.client;
+    if (!client || client.destroyed || client.closed) throw new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label });
+    const stream = client.request({ ':method': 'CONNECT', ':authority': authority });
+    const wrapped = plain(stream as unknown as Duplex);
+    stream.once('response', headers => {
+      const status = Number(headers[':status'] ?? 0);
+      if (status !== 200) {
+        const error = status === 403
+          ? new AppError('LINK_NOT_ALLOWED', `${label} refused loopback tunnel to port ${port}`, 403)
+          : new AppError('LINK_LOOPBACK_FAILED', `${label} loopback port ${port} did not accept connection (${status})`, 502);
+        wrapped.destroy(error);
+      }
+    });
+    return wrapped;
+  }
+
   /** `GET /api/links/tunnel`: a tunnel the other side dialed. The TLS certificate says which link it belongs to. */
   async accept(socket: WebSocket, query: { role?: string; join?: string }) {
     // The endpoint is public, so what an unpaired caller can hold open is capped and given a deadline.
@@ -545,10 +569,62 @@ export class LinkService {
       const method = headers[':method'];
       if (method === 'CONNECT') {
         if (!linkId || !this.admits(linkId)) { if (respond(stream, { ':status': 403 })) stream.end(); return; }
+        const authority = String(headers[':authority'] ?? '');
+        if (authority.startsWith(LOOPBACK_AUTHORITY_PREFIX)) {
+          const loopbackPort = parseLoopbackAuthority(authority);
+          if (loopbackPort === undefined) { if (respond(stream, { ':status': 400 })) stream.end(); return; }
+          const peerId = linkId;
+          const live = this.liveOf(peerId);
+          const target = net.createConnection({ host: '127.0.0.1', port: loopbackPort });
+          live.streams.add(target);
+          let connected = false;
+          let responded = false;
+          let ended = false;
+          let connection: Duplex | undefined;
+          const cleanup = () => {
+            if (ended) return;
+            ended = true;
+            if (connection) live.streams.delete(connection);
+            live.streams.delete(target);
+            target.destroy();
+            if (connection) connection.destroy();
+            else if (!responded && !stream.destroyed && !stream.closed) stream.close();
+          };
+          target.once('error', () => {
+            if (!connected && !responded) {
+              responded = true;
+              this.record(peerId, { at: new Date().toISOString(), method: 'CONNECT', path: `loopback:${loopbackPort}`, status: 502 });
+              if (respond(stream, { ':status': 502 })) stream.end();
+            }
+            cleanup();
+          });
+          target.once('connect', () => {
+            if (ended || stream.destroyed || stream.closed || !this.admits(peerId)) {
+              if (!responded && !stream.destroyed && !stream.closed) {
+                responded = true;
+                if (respond(stream, { ':status': 403 })) stream.end();
+              }
+              cleanup();
+              return;
+            }
+            connected = true;
+            responded = true;
+            if (!respond(stream, { ':status': 200 })) { cleanup(); return; }
+            this.record(peerId, { at: new Date().toISOString(), method: 'CONNECT', path: `loopback:${loopbackPort}`, status: 200 });
+            connection = plain(stream as unknown as Duplex);
+            live.streams.add(connection);
+            connection.once('close', cleanup);
+            connection.once('error', cleanup);
+            target.once('close', cleanup);
+            connection.pipe(target).pipe(connection);
+          });
+          stream.once('close', cleanup);
+          return;
+        }
         if (!respond(stream, { ':status': 200 })) return;
         const connection = plain(stream as unknown as Duplex) as Duplex & { [LINK_SOCKET]?: string; [LINK_WEB_SOCKET]?: string };
         // A browser on the peer's machine: no link identity, or it would skip this server's sign-in.
-        if (headers[':authority'] === WEB_AUTHORITY) connection[LINK_WEB_SOCKET] = linkId;
+        if (authority === WEB_AUTHORITY) connection[LINK_WEB_SOCKET] = linkId;
         else connection[LINK_SOCKET] = linkId;
         const live = this.liveOf(linkId);
         live.streams.add(connection);

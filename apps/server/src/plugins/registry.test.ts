@@ -1195,4 +1195,31 @@ describe('a manifest written for another host version', () => {
     expect(apiVersionProblem(1.5)).toBe('apiVersion must be an integer');
     expect(apiVersionProblem(1)).toBeUndefined();
   });
+
+  it('offers host.links to in-process plugins and withholds it from isolated installed packages', async () => {
+    const linksMock = {
+      list: () => [],
+      servers: () => [],
+      onChange: () => () => undefined,
+      join: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
+      requestJson: vi.fn(),
+      requestStream: vi.fn(),
+      openLoopback: vi.fn(),
+    };
+    let seenLinks: unknown;
+    const builtin = custom('acme.link-builtin', host => { seenLinks = host.links; return {}; });
+    const registry = new PluginRegistry({ stateDir: await stateDir(), plugins: [builtin], links: linksMock, developmentPackages: [] });
+    try {
+      await registry.refresh();
+      expect(seenLinks).toBe(linksMock);
+      const isolatedHost = (registry as unknown as { createHost(m: PluginManifest, source: 'installed', trusted?: boolean): PluginHost })
+        .createHost({ id: 'acme.isolated', vendor: 'Acme', name: 'isolated', apiVersion: 1, defaultEnabled: true }, 'installed', false);
+      const trustedHost = (registry as unknown as { createHost(m: PluginManifest, source: 'installed', trusted?: boolean): PluginHost })
+        .createHost({ id: 'acme.trusted', vendor: 'Acme', name: 'trusted', apiVersion: 1, defaultEnabled: true }, 'installed', true);
+      expect(isolatedHost.links).toBeUndefined();
+      expect(trustedHost.links).toBe(linksMock);
+    } finally { await registry.close(); }
+  });
 });

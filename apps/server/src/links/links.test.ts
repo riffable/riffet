@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
 import http2 from 'node:http2';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import WebSocket, { createWebSocketStream } from 'ws';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
@@ -620,6 +620,55 @@ describe('server links', () => {
     for (const tunnel of opened) tunnel.destroy();
     await new Promise(resolve => setTimeout(resolve, 200));
     expect((await a.call('GET', `/api/servers/${b.serverId}/projects`)).status).toBe(200);
+  });
+
+  it('tunnels loopback TCP streams through the link, audits them, and enforces inbound and port bounds', async () => {
+    const echo = net.createServer(socket => { socket.pipe(socket); });
+    await new Promise<void>(resolve => echo.listen({ host: '127.0.0.1', port: 0 }, () => resolve()));
+    const echoPort = (echo.address() as AddressInfo).port;
+    try {
+      // Invalid ports are rejected locally.
+      expect(() => a.links.openLoopback(b.serverId, 0)).toThrow(/port/i);
+      expect(() => a.links.openLoopback(b.serverId, 70_000)).toThrow(/port/i);
+      // B cannot tunnel into A while A's inbound is off.
+      expect(() => b.links.openLoopback(a.serverId, echoPort)).toThrow(/does not allow/i);
+
+      // A can tunnel to B's loopback echo server through the mTLS + HTTP/2 link.
+      const tunnel = a.links.openLoopback(b.serverId, echoPort);
+      const reply = await new Promise<string>((resolve, reject) => {
+        let out = '';
+        tunnel.on('data', chunk => {
+          out += chunk.toString('utf8');
+          if (out.includes('pong-over-link')) resolve(out);
+        });
+        tunnel.once('error', reject);
+        tunnel.write('pong-over-link');
+      });
+      expect(reply).toBe('pong-over-link');
+
+      const audit = await b.call<{ entries: Array<{ method: string; path: string; status: number }> }>('GET', `/api/links/${a.serverId}/audit`);
+      expect(audit.body.entries.some(entry => entry.method === 'CONNECT' && entry.path === `loopback:${echoPort}` && entry.status === 200)).toBe(true);
+
+      // Turning off B's inbound closes active loopback streams immediately.
+      const closed = new Promise<void>(resolve => tunnel.once('close', () => resolve()));
+      expect((await b.call('PATCH', `/api/links/${a.serverId}`, { inbound: false })).status).toBe(200);
+      await closed;
+      expect((await b.call('PATCH', `/api/links/${a.serverId}`, { inbound: true })).status).toBe(200);
+      await until(async () => (await a.call<{ links: Array<{ outbound: boolean }> }>('GET', '/api/links')).body.links[0]?.outbound === true);
+
+      // Connecting to an unused loopback port returns an error on the tunnel rather than hanging.
+      const deadServer = net.createServer();
+      await new Promise<void>(resolve => deadServer.listen({ host: '127.0.0.1', port: 0 }, () => resolve()));
+      const closedPort = (deadServer.address() as AddressInfo).port;
+      await new Promise<void>(resolve => deadServer.close(() => resolve()));
+      const refused = a.links.openLoopback(b.serverId, closedPort);
+      await expect(new Promise<void>((resolve, reject) => {
+        refused.once('error', reject);
+        refused.once('close', () => resolve());
+      })).rejects.toThrow(/did not accept connection/i);
+    } finally {
+      await new Promise<void>(resolve => echo.close(() => resolve()));
+    }
   });
 
   it('ends the link on both sides when one removes it', async () => {

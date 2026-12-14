@@ -337,6 +337,9 @@ export async function createApp(options: AppOptions = {}) {
   let channelsRef:ChannelService|undefined;
   let teamRef:AgentTeamService|undefined;
   let pluginAgentsRef:((pluginId:import('@riffet/plugin-api').PluginManifest['id'])=>import('@riffet/plugin-api').PluginAgentHost)|undefined;
+  let linksRef:LinkService|undefined;
+  const pendingLinkChangeListeners=new Set<{listener:()=>void;unsubscribe?:()=>void;cancelled:boolean}>();
+  const requireLinks=():LinkService=>{if(!linksRef)throw new AppError('SERVICE_STARTING','Server links are starting',503);return linksRef;};
   const riffetMcp=new RiffetMcpService({questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()}});
@@ -364,6 +367,22 @@ export async function createApp(options: AppOptions = {}) {
       listProjects:()=>pluginAgentsRef?pluginAgentsRef(pluginId).listProjects():[],
       run:request=>{if(!pluginAgentsRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return pluginAgentsRef(pluginId).run(request);},
     }),
+    links:{
+      list:()=>linksRef?linksRef.list():[],
+      servers:()=>linksRef?linksRef.servers():[],
+      onChange:listener=>{
+        if(linksRef)return linksRef.onChange(listener);
+        const entry:{listener:()=>void;unsubscribe?:()=>void;cancelled:boolean}={listener,cancelled:false};
+        pendingLinkChangeListeners.add(entry);
+        return ()=>{entry.cancelled=true;pendingLinkChangeListeners.delete(entry);entry.unsubscribe?.();};
+      },
+      join:request=>requireLinks().join(request),
+      update:(serverId,change)=>requireLinks().update(serverId,change),
+      remove:serverId=>requireLinks().remove(serverId),
+      requestJson:(serverId,method,path,body,options)=>requireLinks().requestJson(serverId,method,path,body,options),
+      requestStream:(serverId,method,path,options)=>requireLinks().requestStream(serverId,method,path,options),
+      openLoopback:(serverId,port)=>requireLinks().openLoopback(serverId,port),
+    },
     // docs/PLUGINS.md「代码导航」: read-only, through the same scoped paths the project routes use.
     code:{
       status:id=>workspace.codeIndexStatus(store.getProject(id)),
@@ -499,7 +518,6 @@ export async function createApp(options: AppOptions = {}) {
   // The same routes by pattern, so a request forwarded to a linked server is judged by the route it reaches there.
   const routePatterns=new RoutePatterns();
   app.addHook('onRoute',route=>{for(const method of [route.method].flat()){registeredRoutes.push({method:String(method),url:route.url});routePatterns.add(String(method),route.url);}});
-  let linksRef:LinkService|undefined;
   listening=()=>app.server.address();
   await app.register(websocket,{options:{maxPayload:256*1024}});
   const streams=new Set<import('node:http').ServerResponse>();
@@ -764,6 +782,8 @@ export async function createApp(options: AppOptions = {}) {
       else securityAudit.record(event.kind,actor,{subject:event.name,subjectId:event.serverId,...(event.detail?{detail:event.detail}:{})});
     }});
   linksRef=links;
+  for(const entry of pendingLinkChangeListeners){if(!entry.cancelled)entry.unsubscribe=links.onChange(entry.listener);}
+  pendingLinkChangeListeners.clear();
   links.onRevoke(id=>{ auth.revokeLink(id); remoteJobs.revokeLink(id); remoteDelivery.cancelForServer(id); });
   registerLinkRoutes(app,{links,auth,deviceName:id=>auth.device(id)?.name,secure:request=>accessOf(request).secure,recordSecurity,remoteJobs,remoteInfo});
   app.addHook('onReady',async()=>{links.start();});

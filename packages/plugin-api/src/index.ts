@@ -10,7 +10,7 @@
 
 import type {
   ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo,
-  CommandMessage, CommandSelection, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams,
+  CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams,
 } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
@@ -19,7 +19,7 @@ import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, Cod
 export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
 export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } from '@riffet/contracts';
-export type { CommandMessage, CommandSelection, PluginCommandResult };
+export type { CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, PluginCommandResult, ServerInfo };
 export type * from './im-channel.js';
 
 /**
@@ -466,8 +466,33 @@ export interface PluginHost {
    * and on a host that predates it.
    */
   agents?: PluginAgentHost;
+  /**
+   * Peer server links (docs/SERVER-LINKS.md): inspect, join, update, remove, call peer endpoints, and open loopback
+   * TCP tunnels to `127.0.0.1:<port>` on an inbound-enabled peer over the encrypted mTLS + HTTP/2 link. In-process
+   * packages only (built-in, development, explicitly trusted installs); absent for isolated installs and older hosts.
+   */
+  links?: PluginLinksHost;
   /** An error whose message reaches the client unchanged when `statusCode` is below 500. */
   error(code: string, message: string, statusCode?: number): Error;
+}
+
+export interface PluginLinkStream {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  stream: import('node:stream').Readable;
+  destroy(): void;
+}
+
+export interface PluginLinksHost {
+  list(): LinkInfo[];
+  servers(): ServerInfo[];
+  onChange(listener: () => void): () => void;
+  join(request: LinkJoinRequest): Promise<LinkInfo>;
+  update(serverId: string, change: LinkUpdateRequest): LinkInfo;
+  remove(serverId: string): Promise<void>;
+  requestJson<T = unknown>(serverId: string, method: 'GET' | 'POST', path: string, body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; origin?: string }): Promise<T>;
+  requestStream(serverId: string, method: 'GET' | 'POST' | 'PUT', path: string, options?: { headers?: Record<string, string>; body?: import('node:stream').Readable | Buffer; signal?: AbortSignal; timeoutMs?: number; origin?: string }): Promise<PluginLinkStream>;
+  openLoopback(serverId: string, port: number): import('node:stream').Duplex;
 }
 
 export interface PluginAgentBackendSummary {

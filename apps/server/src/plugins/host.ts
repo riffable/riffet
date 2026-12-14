@@ -54,6 +54,8 @@ export function createPluginHost(id: PluginManifest['id'], options: {
   approvals?: { request(pluginId: string, request: Parameters<NonNullable<PluginHost['approvals']>['request']>[0]): void; withdraw(pluginId: string, id: string): void };
   /** Agent & team member runner (`host.agents`), bound to the calling plugin's id. Absent for isolated installed packages. */
   agents?: (pluginId: PluginManifest['id']) => NonNullable<PluginHost['agents']>;
+  /** Peer server links (`host.links`); offered to trusted in-process plugins only. */
+  links?: PluginHost['links'];
   /** Loopback ports owned by this Riffet server; refused by `gateway.fetchText`. */
   serverPorts?: () => readonly number[];
 }): PluginHost {
@@ -144,6 +146,7 @@ export function createPluginHost(id: PluginManifest['id'], options: {
       withdraw: approvalId => options.approvals!.withdraw(id, approvalId),
     } } : {}),
     ...(options.agents ? { agents: options.agents(id) } : {}),
+    ...(options.links ? { links: options.links } : {}),
     ...(options.invalidateViews ? { views: { invalidate: topic => options.invalidateViews!(topic) } } : {}),
     error: (code, message, statusCode) => new AppError(code, message, statusCode),
   };

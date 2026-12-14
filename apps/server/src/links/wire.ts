@@ -21,6 +21,24 @@ export interface Hello { serverId: string; name: string; inbound: boolean; versi
 /** The CONNECT authority of a browser's relayed connection. A peer without `link-web-v1` would treat it as the link's own. */
 export const WEB_AUTHORITY = 'riffet.web:80';
 
+/** The CONNECT authority prefix for a peer loopback TCP tunnel (`riffet.loopback:<port>`). */
+export const LOOPBACK_AUTHORITY_PREFIX = 'riffet.loopback:';
+
+export function loopbackAuthority(port: number): string {
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new AppError('INVALID_INPUT', 'port must be an integer between 1 and 65535', 400);
+  }
+  return `${LOOPBACK_AUTHORITY_PREFIX}${port}`;
+}
+
+export function parseLoopbackAuthority(authority: string | undefined): number | undefined {
+  if (!authority || !authority.startsWith(LOOPBACK_AUTHORITY_PREFIX)) return undefined;
+  const raw = authority.slice(LOOPBACK_AUTHORITY_PREFIX.length);
+  if (!/^\d{1,5}$/.test(raw)) return undefined;
+  const port = Number(raw);
+  return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
+}
+
 /** Thrown by a dial that found the link changed under it; it is not the link's error. */
 export const STALE = 'The link changed while its tunnel was opening';
 

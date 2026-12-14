@@ -1,7 +1,8 @@
-import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo } from '@riffet/contracts';
+import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
 import type { SurfaceReading } from './kit/surface.js';
 import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
+import type { SurfaceWatchOptions } from './kit/surface-session.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 export declare const AGENT_PROTOCOL_VERSION = 1;
 /** An independent text-only turn. The owner supplies its history, cancellation and output budgets.
@@ -697,6 +698,9 @@ export interface AgentBackend {
     extensionLayout?(profile: AgentProfile): AgentExtensionLayout;
     /** Inspects existing connections only; must not launch the Agent, a thread, MCP or a hook. */
     extensionRuntime?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<ExtensionRuntimeReport>;
+    /** Inspect only this session's existing connection, without starting or reloading anything.
+     * Return undefined when unavailable, [] for an observed empty list. No configuration or credentials. */
+    sessionMcp?(session: Pick<AgentSessionView, 'id' | 'projectId' | 'backendProfileId' | 'nativeSessionId'>): Promise<LoadedExtensions['runtimeMcp']>;
     skillStates?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<Array<{
         path: string;
         enabled: boolean;
@@ -883,9 +887,17 @@ export interface AgentTerminalControl {
         styled?: boolean;
     }): Promise<string | undefined>;
     /** Captures a fresh pane surface while the interaction holds the terminal. */
-    surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
-    keys(keys: string[]): Promise<void>;
-    paste(text: string, submit: boolean): Promise<void>;
+    surfaceFrame?(options?: {
+        overscanAbove?: number;
+        overscanBelow?: number;
+    }): Promise<TerminalSurfaceFrame | undefined>;
+    keys(keys: string[], options?: {
+        expectSurfaceEpoch?: number;
+    }): Promise<void>;
+    paste(text: string, submit: boolean, options?: {
+        requireBracketedPaste?: boolean;
+        expectSurfaceEpoch?: number;
+    }): Promise<void>;
 }
 /**
  * An unused process started ahead of time for a session that does not exist yet (`AgentBackend.prewarm`).
@@ -923,7 +935,13 @@ export interface AgentTerminals {
     /** Captures pane geometry and cells together. Set `fresh` to bypass the completed frame cache. */
     surfaceFrame?(terminalId: string, options?: {
         fresh?: boolean;
+        overscanAbove?: number;
+        overscanBelow?: number;
     }): Promise<TerminalSurfaceFrame | undefined>;
+    /** Subscribes to event-driven terminal surface frames (e.g. `?2026` sync frames or quiet settles). Returns how to stop. */
+    watchSurface?(terminalId: string, listener: (frame: TerminalSurfaceFrame, reason?: string) => void, options?: SurfaceWatchOptions): () => void;
+    /** True when `watchSurface` for this terminal is backed by live host pushes (false on legacy tmux). */
+    supportsSurfaceWatch?(terminalId: string): boolean;
     paste(terminalId: string, text: string, submit: boolean): Promise<void>;
     sendKeys(terminalId: string, keys: string[]): Promise<void>;
     stop(terminalId: string): Promise<void>;
@@ -1105,6 +1123,7 @@ export interface AgentStandingLaunch {
     mcpConfigFiles: string[];
     pluginDirs: string[];
     protectedFiles: string[];
+    /** Zero leaves compaction to the CLI. A positive value requests a specific token threshold. */
     compactAtTokens: number;
     allow?: string[];
     instructionFiles: string[];
@@ -1248,6 +1267,8 @@ export interface AgentHost {
         /** What `record` kept; synchronous, so a transcript read can replay it. */
         changes(sessionId: string, callId: string): readonly Record<string, unknown>[] | undefined;
     };
+    /** Verified file metadata and local path, limited to the input currently being delivered. */
+    readAttachmentMetadata?(id: string): Promise<Attachment>;
     readAttachment(id: string): Promise<{
         attachment: Attachment;
         data: Uint8Array;
