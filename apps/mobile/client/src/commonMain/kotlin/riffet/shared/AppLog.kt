@@ -64,6 +64,11 @@ object AppLog {
         writer
     }
 
+    /** Drain pending records without reading the log history into memory. */
+    suspend fun flush(): Boolean = withContext(Dispatchers.IO) {
+        fileLock.withLock { flushQueued() }
+    }
+
     /** Both files, oldest line first, with everything queued so far written out. */
     suspend fun export(): String = withContext(Dispatchers.IO) {
         fileLock.withLock {
@@ -89,19 +94,16 @@ object AppLog {
         }
     }
 
-    private fun flushQueued() {
+    private fun flushQueued(): Boolean {
         val batch = queue.drain()
-        if (batch.isNotEmpty()) write(batch)
-    }
-
-    private fun write(text: String) {
-        runCatching {
-            files.append(CURRENT, text)
+        if (batch.isEmpty()) return true
+        return runCatching {
+            files.append(CURRENT, batch)
             if (files.size(CURRENT) > ROLL_BYTES) {
                 files.write(PREVIOUS, files.read(CURRENT).orEmpty())
                 files.delete(CURRENT)
             }
-        }
+        }.isSuccess
     }
 
     /** A file name for an export made now, e.g. `riffet-log-10-6_1612-05.txt`. */

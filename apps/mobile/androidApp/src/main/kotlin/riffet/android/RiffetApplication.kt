@@ -1,6 +1,8 @@
 package riffet.android
 
+import android.app.ActivityManager
 import android.app.Application
+import android.app.ApplicationExitInfo
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
@@ -16,10 +18,12 @@ import riffet.cache.createLogFiles
 import riffet.shared.AppLog
 import riffet.shared.AppLanguages
 import riffet.shared.RiffetAndroid
+import riffet.shared.createAppPreferences
 import riffet.shared.preloadAppPreferences
 import riffet.ui.state.traced
 import riffet.ui.platform.CacheRegistry
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.concurrent.ForkJoinPool
 import java.util.Locale
@@ -92,7 +96,44 @@ class RiffetApplication : Application() {
  * it with what led up to it (export redacts credentials). The system's handler still runs after it
  * and shows the usual crash dialog.
  */
-private object CrashLog {
+internal object CrashLog {
+    private const val LAST_EXIT = "diagnostics.lastProcessExitMillis"
+
+    /** Native aborts bypass the JVM handler. Read the system's bounded history once on startup IO. */
+    suspend fun recordPreviousExits(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        try {
+            val manager = context.getSystemService(ActivityManager::class.java) ?: return
+            val preferences = createAppPreferences()
+            val lastExit = preferences.string(LAST_EXIT)?.toLongOrNull() ?: 0L
+            var latest = lastExit
+            // A package update or a WebView exit can be newer than the last crash.
+            val exits = manager.getHistoricalProcessExitReasons(context.packageName, 0, 0)
+            for (exit in exits.asReversed()) {
+                if (exit.processName != context.applicationInfo.processName || exit.timestamp <= lastExit) continue
+                val reason = when (exit.reason) {
+                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+                    ApplicationExitInfo.REASON_CRASH -> "CRASH"
+                    ApplicationExitInfo.REASON_ANR -> "ANR"
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+                    ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                    ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+                    ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "PACKAGE_UPDATED"
+                    else -> exit.reason.toString()
+                }
+                // Descriptions and tombstones can contain conversation text.
+                AppLog.log("exit", "at=${Instant.ofEpochMilli(exit.timestamp)} pid=${exit.pid} reason=$reason " +
+                    "status=${exit.status} pssKiB=${exit.pss} rssKiB=${exit.rss}")
+                latest = maxOf(latest, exit.timestamp)
+            }
+            if (latest > lastExit && AppLog.flush()) preferences.setString(LAST_EXIT, latest.toString())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: RuntimeException) {
+            AppLog.log("exit", "history unavailable: ${error.javaClass.simpleName}")
+        }
+    }
+
     fun install() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -107,11 +148,11 @@ private object CrashLog {
 
     /**
      * Synchronous: the process is about to go. Lines still queued are written out first (the
-     * export flushes [AppLog]'s queue under its lock), then the trace is appended straight to the
+     * flush drains [AppLog]'s queue under its lock), then the trace is appended straight to the
      * file [AppLog] writes, so it lands even if its writer is the thread that died.
      */
     private fun record(thread: Thread, error: Throwable, version: String?) {
-        runCatching { runBlocking { withTimeoutOrNull(FLUSH_MILLIS) { AppLog.export() } } }
+        runCatching { runBlocking { withTimeoutOrNull(FLUSH_MILLIS) { AppLog.flush() } } }
         val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT).format(Date())
         val text = "$time [crash] uncaught on ${thread.name} version=$version android=${Build.VERSION.SDK_INT}\n" +
             error.stackTraceToString().trimEnd() + "\n"

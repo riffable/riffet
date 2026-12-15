@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build and stage the `riffet-prose` Node-API addon, WebAssembly module, JNI libraries, and Apple XCFramework.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeCrateTreeHash, isExecutable, readMeta, resolveCargoBin, writeMetaAtomic } from './native-build-lib.mjs';
@@ -24,6 +24,13 @@ function proseHashSpecs(crateDir = CRATE_DIR) {
 /** Deterministic SHA-256 over every file that affects `riffet-prose`, matching `crates/riffet-prose/build.rs`. */
 export function computeProseSourceHash(crateDir = CRATE_DIR) {
   return computeCrateTreeHash(proseHashSpecs(crateDir));
+}
+
+// Inspect the build hash exported by nativeBuildHash in the actual JNI library.
+// A cached manifest can outlive a copied or partially rebuilt .so.
+function androidLibraryFresh(abi, sourceHash) {
+  const file = join(ANDROID_JNILIBS_DIR, abi, 'libriffet_prose.so');
+  return existsSync(file) && readFileSync(file).includes(sourceHash + '\0');
 }
 
 function commandOnPath(cmd, pathEnv = process.env.PATH ?? '') {
@@ -143,6 +150,18 @@ function main() {
   const wasmBinDest = join(dest, 'riffet_prose.wasm');
   const wasmMetaPath = join(dest, 'riffet_prose.wasm.meta.json');
   const temp = `.${process.pid}.tmp`;
+
+  if (checkOnly && wantAndroid) {
+    const sourceHash = computeProseSourceHash();
+    const abis = existsSync(ANDROID_JNILIBS_DIR) ? readdirSync(ANDROID_JNILIBS_DIR)
+      .filter(abi => existsSync(join(ANDROID_JNILIBS_DIR, abi, 'libriffet_prose.so'))) : [];
+    const stale = abis.filter(abi => !androidLibraryFresh(abi, sourceHash));
+    if (!abis.length || stale.length) {
+      console.error(`riffet-prose: ${stale.length ? 'stale JNI libraries for ' + stale.join(', ') : 'no JNI libraries'}. Run pnpm build:prose --android`);
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   if (checkOnly) {
     const addonExists = existsSync(addon);
@@ -457,12 +476,7 @@ function main() {
   };
 
   const buildAndroid = () => {
-    const androidMetaPath = join(dest, 'android-jni.meta.json');
-    const allPresent = ANDROID_ABIS.every(abi => existsSync(join(ANDROID_JNILIBS_DIR, abi, 'libriffet_prose.so')));
-    if (!force && allPresent) {
-      const androidMeta = readMeta(androidMetaPath);
-      if (androidMeta?.sourceHash === sourceHash) return;
-    }
+    if (!force && ANDROID_ABIS.every(abi => androidLibraryFresh(abi, sourceHash))) return;
 
     const { cargo: resolvedCargo, baseEnv: env } = ensureCargoEnv();
     const ndk = resolveAndroidNdk(env);
@@ -492,12 +506,9 @@ function main() {
       targetDir,
     );
     run(resolvedCargo.bin, ndkArgs, [], { ANDROID_NDK_HOME: ndk });
-    writeMetaAtomic(androidMetaPath, {
-      origin: 'source',
-      sourceHash,
-      abis: ANDROID_ABIS,
-      updatedAt: new Date().toISOString(),
-    }, temp);
+    for (const abi of ANDROID_ABIS) {
+      if (!androidLibraryFresh(abi, sourceHash)) throw new Error(`riffet-prose: stale JNI output for ${abi}`);
+    }
   };
 
   if (runDefault) {

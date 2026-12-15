@@ -12,7 +12,7 @@ verify:
 
 ## 职责
 
-Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控件、会话、输入框、文件、Git、设置、统计、终端等各页，以及各平台的 `expect/actual` 适配。iPhone 与 macOS 不使用这里的界面。
+Android 的 Compose Material 3 界面与平台适配。iPhone 和 macOS 各用原生界面。
 
 ## 入口
 
@@ -27,7 +27,7 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 - 设计组件和主题只接收状态、值和回调。设备外观绑定、配对身份、资源请求与跨端加载在 `ui/app`，`ui/theme` 负责解析、选择和显示。
 - 界面是 `:client` 状态的只读投影；排序、重试、命令 ID 与时间线投影不在这里重算。
 - 页面结构、重组与帧预算受 `pnpm check:compose` 与 `pnpm check:perf` 约束；新页面按页面类型组织，复用 `src/commonMain/kotlin/riffet/ui/design` 的控件，不写一次性控件。
-- 底栏 4 Tab 走 `RiffetRetainedTabPager` 非对称常驻与 `tabPager.mountNextNearest()` 逐个预热；`LocalPageVisibility`（包装 `State<Boolean>`）与 `collectAsStateWhileShown()` 隔离切 Tab 重组。
+- 底栏用 `RiffetRetainedTabPager` 非对称常驻。`LocalPageVisibility` 和 `collectAsStateWhileShown()` 隔离切 Tab 重组。
 - `LiveBrandMark` 环境态单周期归零 0Hz，仅显式 `LiveBrandStyle.Run` 循环；静置页面不得持续 120Hz 绘制或 `Buffer Stuffing`。
 - 用户可见文字走 `composeResources` 与各源集的 `res`，中英文同步，`pnpm check:mobile-strings` 校验。
 - 图标与主题表是生成物，不手改。
@@ -44,6 +44,8 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 - 界面默认用 Lucide，七个旧内置图标包的偏好回退到 Lucide。外观插件图标包按服务器加载，暂不可用时保留选择。
 
 ## 排障
+
+- `checkProseJni` 报旧库时运行 `pnpm build:prose --android`。
 
 - 回前台后页签或转录落后，先查 `src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt#collectAsStateWhileStarted`。窗口停止时只暂停高频界面投影，保留最后快照和滚动位置。分屏可见时继续收集，装饰动画另看焦点和 RESUMED。删除、授权和跳转等一次性事件不能跟着界面暂停。
 
@@ -66,5 +68,5 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 - 子树被意外重建或行高在稳定后变化：按 `apps/mobile/AGENTS.md` 的排查方法打开 `RiffetLifecycle` 日志。
 - 快速连滑底栏 tab 后，手势按上一个 tab 处理（如在「设置」左滑弹出「团队」的详情面板）：`navigation.tab` 要等页面停稳才更新，按 tab 决定手势的条件改读 `tabSwipe.heading`。
 - 若切换语言后只有部分标题保留旧语言，先查两个语言目录，再核对 `AppLanguageEnvironment`。直接调用 `L10n.uiText` 的组件可能没有读取 Compose 的 `LocalConfiguration`，切换语言时也要重组，页面和草稿继续使用原实例。
-- 扫码配对一直停在扫描页、没有任何连接请求：先看日志里 `ImageReader-<宽>x<高>`。CameraX 不指定分辨率时按 640×480 分析，服务器地址多时配对码到版本 12 左右，每个模块不足 3 像素，zxing 解不出；分析分辨率在 [QrScanner.android.kt](src/androidMain/kotlin/riffet/shared/QrScanner.android.kt) 的 `ANALYSIS_RESOLUTION`。
+- 扫码无请求时查 `ImageReader-<宽>x<高>`。CameraX 默认 640×480，复杂配对码每模块不足 3 像素时 zxing 解不出。查 [QrScanner.android.kt](src/androidMain/kotlin/riffet/shared/QrScanner.android.kt) 的 `ANALYSIS_RESOLUTION`。
 - 设计取值与 Web 不一致：先看 `pnpm gen:theme:check` 与 `pnpm gen:icons:check`，再看是否绕过了 `DesignMetrics`。

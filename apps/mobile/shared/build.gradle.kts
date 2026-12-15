@@ -8,6 +8,16 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+// Fresh checkouts can use the Kotlin renderer. Never package stale native parsers.
+val checkProseJni = tasks.register<Exec>("checkProseJni") {
+    inputs.files(fileTree("src/androidMain/jniLibs") { include("*/libriffet_prose.so") }).skipWhenEmpty()
+    workingDir(rootDir.resolve("../.."))
+    commandLine("node", "scripts/build-prose.mjs", "--android", "--check")
+}
+tasks.matching { it.name == "mergeAndroidMainJniLibFolders" }.configureEach {
+    dependsOn(checkProseJni)
+}
+
 kotlin {
     // `jvm()` exists only so the network/auth/connection logic can be compiled and tested on a
     // machine with no Android SDK; the phone builds consume the same commonMain sources. It adds

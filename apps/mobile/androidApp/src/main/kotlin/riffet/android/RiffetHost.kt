@@ -187,6 +187,7 @@ object RiffetHost {
         scope.launch(Dispatchers.IO) {
             AppLog.log("app", "start version=${BuildConfig.VERSION_NAME} android=${android.os.Build.VERSION.SDK_INT} device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
             watchNetwork()
+            CrashLog.recordPreviousExits(appContext)
         }
     }
 

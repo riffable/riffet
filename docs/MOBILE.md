@@ -695,6 +695,7 @@ POST 到 `/api/client-logs`，服务端存进状态目录下的 `client-logs/`�
 
 记录的环节（标签）：
 
+- Android 的 `crash` 记录 Java/Kotlin 未捕获异常。Android 11 及以上启动时还会用 `exit` 补录系统保留的主进程退出原因，按退出时间去重。原生崩溃看 `reason=CRASH_NATIVE` 和信号 `status`，`at` 是实际退出时间（UTC）。内存取自系统最后一次采样，0 表示缺少采样。退出记录省略可能含会话内容的系统描述和原始转储。
 - `stream`：每次拨号（尝试次数、路径）、响应状态与编码、**每个原始事件**（含 15 秒心跳 `ping`）的
   名字、字节数和解出的消息类型、看门狗超时、缺帧（`gap: server previous=… received=…`）、服务端关闭、异常、退避时长。
 - `store`：每帧到达时一行摘要（Append 的序号范围与事件类型、Runs 里最后三条 run 的状态 / 投递 / 阶段 /
@@ -882,6 +883,8 @@ cd apps/mobile
 ./gradlew :contracts:jvmTest :core:jvmTest :client:jvmTest :shared:jvmTest :terminal:jvmTest  # 共享逻辑与离屏交互
 ./gradlew :androidApp:assembleDebug              # 产出 androidApp/build/outputs/apk/debug/*.apk
 ```
+
+Android 构建会检查 `shared/src/androidMain/jniLibs` 中每份 `libriffet_prose.so` 内嵌的源码哈希。未放入原生库时使用 Kotlin 渲染。过期时在仓库根目录运行 `pnpm build:prose --android` 再打包，需要 Android NDK、cargo-ndk 和 Rust 的 `aarch64-linux-android`、`armv7-linux-androideabi`、`x86_64-linux-android` 目标。可用 `ANDROID_NDK_HOME` 指定 NDK 路径。
 
 Debug 构建默认使用仓库中的 `apps/mobile/androidApp/signing/debug.keystore`。相同 application ID 下，
 不同开发机出包后可覆盖安装；新 checkout 无需个人签名配置，也不依赖各机器自动生成的

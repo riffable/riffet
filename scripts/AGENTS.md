@@ -32,6 +32,7 @@ verify:
 
 ## 排障
 
+- `pnpm build:prose --android --check` 检查各 ABI 已放入打包目录的 JNI 库内嵌哈希。无库或存在旧库时退出码为 1。
 - `pnpm check:modules` 报锚点失效或文档超预算：按报错路径核对对应 `AGENTS.md` 中的反引号引用、80 行与 2500 token 上限，或确认是否漏建新模块的 `AGENTS.md`。
 - `pnpm check:layers` 提示已有越层数下降：运行 `node scripts/check-layers.mjs --update` 锁定更低的 `layers-baseline.json`；排查具体越界用 `node scripts/check-layers.mjs --list`。
 - `pnpm verify` 漏跑或误跑某项检查：核对 `aif.ts#GLOBAL_CHECKS`、`aif.ts#DELIVERY_CHECKS` 与 `aif.ts#generatorChecks`。
