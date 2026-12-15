@@ -168,6 +168,7 @@ class ContractFixtureTest {
         ".origin.job",
         ".origin.assistantRunId",
         // Server-side dispatch and turn-chain bookkeeping on `NativeRunDetails`; the phone does not read it.
+        ".native.replaceInput",
         ".native.checkpointAttempted",
         ".native.expectsTurnOutcome",
         ".native.slashCommand",
