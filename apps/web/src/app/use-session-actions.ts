@@ -67,7 +67,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   const upsertTerminal = lists.upsertTerminal;
   const acceptedCreation = useRef<NativeSessionCreateInput | undefined>(undefined);
   const pendingCreation = useRef<NativeSessionCreateInput | undefined>(undefined);
-  const [creationRestore, setCreationRestore] = useState<{ projectId?: string; draft: NonNullable<ComposerProps['restoreDraft']> }>();
+  const [creationRestore, setCreationRestore] = useState<{ projectId?: string; agentMemberId?: string; draft: NonNullable<ComposerProps['restoreDraft']> }>();
   const [pendingCreations, setPendingCreations] = useState<NativeSessionCreateInput[]>([]);
   const nativeCreateRecovery = useRef<Promise<NativeSessionCreateResult[]> | undefined>(undefined);
 
@@ -395,7 +395,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
           const projectId = original?.id ?? current?.id ?? '';
           if (nav.get().projectId !== projectId) clearContext(ui);
           nav.set({ projectId, memberId: body.agentMemberId ?? '', sessionId: '', ...NO_PAGE });
-          setCreationRestore({ projectId: projectId || undefined, draft: {
+          setCreationRestore({ projectId: projectId || undefined, agentMemberId: body.agentMemberId, draft: {
             text: body.initialMessage.text,
             attachments: files.flatMap(item => item.attachment ? [item.attachment] : []),
             context: restoreNewSessionContext(body.initialMessage),

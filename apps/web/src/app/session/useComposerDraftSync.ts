@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type Mutab
 import { useLingui } from '@lingui/react/macro';
 import type { Attachment } from '@contracts';
 import { api, HttpError, isAgentReference, isFileReference, isSessionReference, mergeRestoredReferences, sameContextReference, type NativeSessionCreateInput, type PromptContextReference } from '@/lib/api';
-import { inlineReferenceLabel, mentionRanges, referenceLabel } from './agentMentions';
+import { inlineReferenceLabel, mentionRanges, referenceLabel, restoreAgentPickerSlots } from './agentMentions';
 import type { PendingUpload } from './composerAttachmentIntake';
 import { creationDraftRemainder, markDraftUnsaved, readDraft, recoveredCreationEvent, unsavedDrafts, writeDraft, type StoredDraft } from './composerDraft';
 import { joinQuotes, splitQuotes } from './quotes';
@@ -75,7 +75,7 @@ export function useComposerDraftSync(options: {
     const stored = readDraft(storageKey);
     resetForDraft(stored.attachments, stored.pendingUploads ?? [], stored.keys);
     const storedText = splitQuotes(stored.text);
-    updateText(storedText.body);
+    updateText(restoreAgentPickerSlots(storedText.body, stored.references));
     updateQuotes(storedText.quotes);
     resetTrigger();
     setScheduledAt(null);
@@ -162,7 +162,8 @@ export function useComposerDraftSync(options: {
     consumedRestores.add(restoreDraft);
     const current = textRef.current;
     const restored = splitQuotes(restoreDraft.text);
-    const nextText = current.trim() ? `${restored.body}\n${current}` : restored.body;
+    const body = restoreAgentPickerSlots(restored.body, restoreDraft.context ?? []);
+    const nextText = current.trim() ? `${body}\n${current}` : body;
     updateText(nextText);
     if (restored.quotes.length) updateQuotes([...restored.quotes, ...quotesRef.current]);
     updateAttachments((existing) => [...restoreDraft.attachments.filter((item) => !existing.some((other) => other.id === item.id)), ...existing]);
@@ -202,13 +203,18 @@ export function useComposerDraftSync(options: {
   }, [attachments.length, onDraftChange, quotes.length, text]);
 
   useEffect(() => {
-    if (storageKey !== 'riffet.draft.new:home') return;
+    if (!storageKey.startsWith('riffet.draft.new:')) return;
     const acknowledge = (event: Event) => {
-      const detail = (event as CustomEvent<{ body: NativeSessionCreateInput; handled: boolean; saved: boolean }>).detail;
-      if (detail.handled) return;
+      const detail = (event as CustomEvent<{ key: string; body: NativeSessionCreateInput; handled: boolean; saved: boolean }>).detail;
+      if (detail.key !== storageKey || detail.handled) return;
       detail.handled = true;
-      const remaining = creationDraftRemainder(currentDraft(), detail.body);
-      if (remaining.text !== textRef.current) updateText(remaining.text);
+      const draft = currentDraft();
+      const remaining = creationDraftRemainder(draft, detail.body);
+      // Stored text includes quote blocks, while the textarea only owns the body.
+      if (remaining.text !== draft.text) {
+        updateText('');
+        updateQuotes([]);
+      }
       updateAttachments(remaining.attachments);
       if (remaining.references !== referencesRef.current) updateReferences(remaining.references);
       pendingDraftRef.current = null;

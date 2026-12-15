@@ -757,7 +757,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               moves the inline mention highlight layer in lockstep instead of stranding it at top: 0. */}
           <div className={cn('relative flex flex-col', compact && 'min-w-0 flex-1', fullscreen && 'min-h-0 flex-1', voice && draftEmpty && 'hidden')}>
             {fullscreen && triggerMenu}
-            <ComposerMentionLayer textarea={textareaElement} text={text} references={visibleReferences} slashRanges={invokedSlashRanges} source={props.agentMentions} openIndex={mentionMenu} onOpenIndex={setMentionMenu} onChangeReference={changeReference} />
+            <ComposerMentionLayer textarea={textareaElement} text={text} references={visibleReferences} slashRanges={invokedSlashRanges} source={props.agentMentions} openStart={mentionMenu} onOpenStart={setMentionMenu} onChangeReference={changeReference} />
             <textarea
               ref={attachTextarea}
               rows={1}

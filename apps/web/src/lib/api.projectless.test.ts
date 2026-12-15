@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FILE_BUDGET } from '@contracts';
 import { api, apiFor, attachmentPath, CLIENT_FEATURES, HttpError, restoreContext, restoreNewSessionContext, mergeRestoredReferences, listNativeCreateRequests, nativeSubmissionFailure, removeNativeCreateRequest, saveNativeCreateRequest, withClientFeatures } from './api';
-import { acknowledgeRecoveredCreationDraft } from '../app/session/composerDraft';
+import { acknowledgeRecoveredCreationDraft, creationDraftKey } from '../app/session/composerDraft';
 
 beforeEach(() => {
   const values = new Map<string, string>();
@@ -88,6 +88,46 @@ describe('projectless request contract', () => {
     vi.stubGlobal('fetch', fetcher);
     await expect(api.createNativeSession(restored[0]!)).rejects.toThrow();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('applies a late creation receipt only to the originating member, even for identical drafts in one project', () => {
+    vi.stubGlobal('window', { dispatchEvent: vi.fn() });
+    const agent = { backendId: 'claude' as const };
+    const draft = JSON.stringify({
+      projectId: 'project', text: 'ask @Claude Code\u2003 first', attachments: [],
+      references: [{ kind: 'agent', ...agent, label: 'Claude Code' }],
+    });
+    const key = (id?: string) => `riffet.draft.${creationDraftKey(id)}`;
+    for (const id of ['a', 'b', undefined]) sessionStorage.setItem(key(id), draft);
+    const request = {
+      clientSessionId: 'created', projectId: 'project', agentMemberId: 'a', backendId: 'codex' as const,
+      initialMessage: { commandId: 'command', text: 'ask @Claude Code first', agents: [agent] },
+    };
+    expect(acknowledgeRecoveredCreationDraft(request)).toBe(true);
+    expect(sessionStorage.getItem(key('a'))).toBeNull();
+    expect(sessionStorage.getItem(key('b'))).toBe(draft);
+    expect(sessionStorage.getItem(key())).toBe(draft);
+
+    const edited = { ...JSON.parse(draft), text: 'then ask @Claude Code\u2003' };
+    sessionStorage.setItem(key('b'), JSON.stringify(edited));
+    expect(acknowledgeRecoveredCreationDraft({ ...request, agentMemberId: 'b' })).toBe(true);
+    expect(JSON.parse(sessionStorage.getItem(key('b'))!)).toEqual(edited);
+  });
+
+  it('preserves edits to the spacing after a Markdown quote when acknowledging a mention', () => {
+    vi.stubGlobal('window', { dispatchEvent: vi.fn() });
+    const key = 'riffet.draft.new:home';
+    const draft = { text: '> note\nask @Claude Code\u2003 first', attachments: [], references: [] };
+    const request = {
+      clientSessionId: 'created', projectId: 'project', backendId: 'codex' as const,
+      initialMessage: { commandId: 'command', text: '> note\n\nask @Claude Code first' },
+    };
+    sessionStorage.setItem(key, JSON.stringify(draft));
+    expect(acknowledgeRecoveredCreationDraft(request)).toBe(true);
+    expect(sessionStorage.getItem(key)).toBe(JSON.stringify(draft));
+    request.initialMessage.text = '> note\nask @Claude Code first';
+    expect(acknowledgeRecoveredCreationDraft(request)).toBe(true);
+    expect(sessionStorage.getItem(key)).toBeNull();
   });
 
   it('clears accepted attachment IDs while preserving newer draft input and another directory’s references', () => {

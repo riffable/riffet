@@ -109,7 +109,7 @@ export function useComposerAtomicMentions({
     if (!hit) return;
     const ref = referencesRef.current[hit.index];
     const isRawAgent = Boolean(agentMentions && ref && isAgentReference(ref) && !ref.memberId);
-    if (isRawAgent) setMentionMenu(hit.index);
+    if (isRawAgent) setMentionMenu(hit.start);
     if (pos > hit.start && pos < hit.end) {
       const edge = isRawAgent ? hit.end : ((pos - hit.start) <= (hit.end - pos) ? hit.start : hit.end);
       element.setSelectionRange(edge, edge);
@@ -127,7 +127,7 @@ export function useComposerAtomicMentions({
         const inside = inlineMentionRangeAt(element.value, referencesRef.current, start);
         const ref = inside ? referencesRef.current[inside.index] : undefined;
         if (inside && start > inside.start && start < inside.end && ref && isAgentReference(ref) && !ref.memberId) {
-          clickedAgentMentionRef.current = inside.index;
+          clickedAgentMentionRef.current = inside.start;
           element.setSelectionRange(inside.end, inside.end);
           syncTrigger(element.value, inside.end);
           return;

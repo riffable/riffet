@@ -59,6 +59,19 @@ export const AGENT_PICKER_SLOT = '\u2003';
 /** Removes composer-only picker slots before sending or comparing submitted text. */
 export const stripAgentPickerSlots = (text: string) => text.replaceAll(AGENT_PICKER_SLOT, '');
 
+/** A queued or rejected message comes back without the space reserved for each Agent's menu. */
+export function restoreAgentPickerSlots(text: string, references: readonly PromptContextReference[]): string {
+  let cursor = 0;
+  let result = '';
+  for (const { index, end } of inlineMentionRanges(text, references)) {
+    const reference = references[index]!;
+    if (!isAgentReference(reference) || reference.memberId || text[end - 1] === AGENT_PICKER_SLOT) continue;
+    result += text.slice(cursor, end) + AGENT_PICKER_SLOT;
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
 /** Characters immediately before `@` that indicate an email or ASCII identifier rather than a mention. */
 const BEFORE_MENTION_REJECT = /[A-Za-z0-9._%+-]/;
 /** Characters immediately after an ASCII mention label that continue the same ASCII identifier or path. */
@@ -308,6 +321,16 @@ export function AgentMentionPicker({ reference, source, open, onOpenChange, onCh
   );
 }
 
+interface PickerPosition {
+  start: number;
+  index: number;
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  hasSlot: boolean;
+}
+
 interface Box { top: number; left: number; width: number; height: number; style: Record<string, string> }
 
 const MIRROR_STYLE_PROPS = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'tabSize', 'textIndent'] as const;
@@ -332,7 +355,7 @@ function sameBox(a: Box | undefined, b: Box): boolean {
  * mention opens. The textarea keeps the text, caret, selection, undo and input methods; this only
  * copies its layout, so each mark lies exactly under its words.
  */
-export function ComposerMentionLayer({ textarea, text, references, slashRanges = [], source, openIndex, onOpenIndex, onChangeReference }: {
+export function ComposerMentionLayer({ textarea, text, references, slashRanges = [], source, openStart, onOpenStart, onChangeReference }: {
   /**
    * The textarea once it is attached. An element rather than a ref: the layer comes before the
    * textarea, so its layout effects run before the textarea's ref is set, and a draft that has marks
@@ -343,23 +366,15 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
   references: readonly PromptContextReference[];
   slashRanges?: readonly { start: number; end: number }[];
   source?: AgentMentionSource;
-  /** The reference whose menu is open, by its index in `references`. */
-  openIndex: number | undefined;
-  onOpenIndex: (index: number | undefined) => void;
+  /** The start of the occurrence opening the menu. Repeated mentions share one reference. */
+  openStart: number | undefined;
+  onOpenStart: (start: number | undefined) => void;
   onChangeReference: (index: number, next: PromptContextReference) => void;
 }) {
-  const inlineRefs = useMemo(
-    () => references.flatMap((reference, index) => {
-      const label = inlineReferenceLabel(reference);
-      return label ? [{ reference, index, label }] : [];
-    }),
-    [references],
-  );
   const marks = useMemo(() => {
     const items: Array<{ start: number; end: number; mentionIndex?: number }> = [];
-    const refLabels = inlineRefs.map((entry) => entry.label);
-    for (const range of mentionRanges(text, refLabels)) {
-      items.push({ start: range.start, end: range.end, mentionIndex: inlineRefs[range.index]!.index });
+    for (const range of inlineMentionRanges(text, references)) {
+      items.push({ start: range.start, end: range.end, mentionIndex: range.index });
     }
     for (const range of slashRanges) {
       items.push({ start: range.start, end: range.end });
@@ -373,14 +388,13 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
       cursor = item.end;
     }
     return merged;
-  }, [text, inlineRefs, slashRanges]);
+  }, [text, references, slashRanges]);
   const { t } = useLingui();
   const [box, setBox] = useState<Box>();
   const [fontVersion, setFontVersion] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
-  const [anchor, setAnchor] = useState<{ top: number; left: number; width: number; height: number }>();
-  const [badges, setBadges] = useState<Array<{ index: number; top: number; left: number; height: number; configured: boolean }>>([]);
+  const [positions, setPositions] = useState<PickerPosition[]>([]);
   const hasMarks = marks.length > 0;
   useLayoutEffect(() => {
     if (!textarea || !hasMarks) { setBox(undefined); return; }
@@ -415,67 +429,43 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
   }, [textarea, hasMarks]);
   // Scrolled with the textarea, so a mark stays under its words.
   useLayoutEffect(() => { if (layer) layer.scrollTop = scrollTop; }, [layer, scrollTop, text, box]);
-  // The open menu hangs from its mention's first mark.
-  const openAgent = useMemo(() => {
-    const openRef = openIndex === undefined ? undefined : references[openIndex];
-    return openRef && isAgentReference(openRef) && !openRef.memberId ? { reference: openRef, index: openIndex! } : undefined;
-  }, [openIndex, references]);
-  const openAgentIndex = openAgent?.index;
+  // A wrapped mark's bounding box spans multiple lines. Measure the actual last character instead.
   useLayoutEffect(() => {
-    if (!layer || !box || !source) {
-      setAnchor(prev => (prev === undefined ? prev : undefined));
-      setBadges(prev => (prev.length ? [] : prev));
-      return;
-    }
-    const nextBadges: Array<{ index: number; top: number; left: number; height: number; configured: boolean }> = [];
-    const seen = new Set<number>();
-    const visibleTop = box.top - 4;
-    const visibleBottom = box.top + box.height - 6;
-    layer.querySelectorAll<HTMLElement>('[data-mention]').forEach((mark) => {
-      const idx = Number(mark.dataset.mention);
-      if (!Number.isInteger(idx) || seen.has(idx)) return;
-      const ref = references[idx];
-      if (!ref || !isAgentReference(ref) || ref.memberId) return;
-      if (!mark.textContent?.endsWith(AGENT_PICKER_SLOT)) return;
-      seen.add(idx);
-      const top = box.top + mark.offsetTop - scrollTop;
-      if (top < visibleTop || top > visibleBottom) return;
-      const slotWidth = Math.max(12, Math.min(18, Math.round(mark.offsetHeight * 0.75)));
-      nextBadges.push({
-        index: idx,
-        top,
-        left: box.left + mark.offsetLeft + mark.offsetWidth - slotWidth,
-        height: mark.offsetHeight,
-        configured: Boolean(ref.model || ref.backendProfileId),
+    const next: PickerPosition[] = [];
+    if (layer && box && source) {
+      layer.querySelectorAll<HTMLElement>('[data-mention]').forEach((mark) => {
+        const index = Number(mark.dataset.mention);
+        const ref = references[index];
+        if (!ref || !isAgentReference(ref) || ref.memberId) return;
+        const slot = mark.querySelector('span');
+        const target = slot ?? mark;
+        const top = box.top + target.offsetTop - scrollTop;
+        if (top + target.offsetHeight <= box.top || top >= box.top + box.height) return;
+        next.push({
+          start: Number(mark.dataset.start), index, hasSlot: Boolean(slot),
+          top, left: box.left + target.offsetLeft, width: target.offsetWidth, height: target.offsetHeight,
+        });
       });
-    });
-    setBadges(prev => (
-      prev.length === nextBadges.length && prev.every((item, i) => {
-        const other = nextBadges[i]!;
-        return item.index === other.index && item.top === other.top && item.left === other.left && item.height === other.height && item.configured === other.configured;
-      }) ? prev : nextBadges
+    }
+    setPositions(prev => (
+      prev.length === next.length && prev.every((item, i) => {
+        const other = next[i]!;
+        return item.start === other.start && item.index === other.index && item.hasSlot === other.hasSlot
+          && item.top === other.top && item.left === other.left && item.width === other.width && item.height === other.height;
+      }) ? prev : next
     ));
-
-    if (openAgentIndex === undefined) {
-      setAnchor(prev => (prev === undefined ? prev : undefined));
-      return;
-    }
-    const mark = layer.querySelector<HTMLElement>(`[data-mention="${openAgentIndex}"]`);
-    if (!mark) {
-      setAnchor(prev => (prev === undefined ? prev : undefined));
-      return;
-    }
-    const next = { top: box.top + mark.offsetTop - scrollTop, left: box.left + mark.offsetLeft, width: mark.offsetWidth, height: mark.offsetHeight };
-    setAnchor(prev => (prev && prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.height === next.height ? prev : next));
-  }, [openAgentIndex, layer, box, scrollTop, text, fontVersion, references, source]);
+  }, [layer, box, scrollTop, marks, fontVersion, references, source]);
+  const anchor = positions.find(position => position.start === openStart);
+  const openAgent = anchor && references[anchor.index];
   if (!box || !hasMarks) return null;
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const item of marks) {
     if (item.start > cursor) parts.push(<Fragment key={`t${cursor}`}>{text.slice(cursor, item.start)}</Fragment>);
+    const value = text.slice(item.start, item.end);
     parts.push(
-      <mark key={`m${item.start}`} data-mention={item.mentionIndex} className={`${MARK} text-transparent`}>
-        {text.slice(item.start, item.end)}
+      <mark key={`m${item.start}`} data-mention={item.mentionIndex} data-start={item.start} className={`${MARK} text-transparent`}>
+        {value.endsWith(AGENT_PICKER_SLOT) ? <>{value.slice(0, -1)}<span>{AGENT_PICKER_SLOT}</span></> : value}
       </mark>,
     );
     cursor = item.end;
@@ -493,37 +483,39 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
         {/* A trailing newline still takes its line, as it does in the textarea. */}
         {'\u200b'}
       </div>
-      {source && badges.map(badge => {
-        const isOpen = openAgentIndex === badge.index;
+      {source && positions.map(badge => {
+        const ref = references[badge.index];
+        if (!badge.hasSlot || !ref || !isAgentReference(ref) || ref.memberId) return null;
+        const isOpen = openStart === badge.start;
         return (
           <button
-            key={`b${badge.index}`}
+            key={`b${badge.start}`}
             type="button"
             tabIndex={-1}
             aria-label={t`选择模型与参数`}
             onMouseDown={event => event.preventDefault()}
             onClick={event => {
               event.stopPropagation();
-              onOpenIndex(isOpen ? undefined : badge.index);
+              onOpenStart(isOpen ? undefined : badge.start);
             }}
             style={{ top: badge.top, left: badge.left, height: badge.height }}
             className={cn(
               'absolute z-10 inline-flex w-3.5 items-center justify-center rounded-piece transition-colors',
-              isOpen ? 'text-accent' : badge.configured ? 'text-fg-3 hover:text-fg' : 'text-fg-4 hover:text-fg-2',
+              isOpen ? 'text-accent' : (ref.model || ref.backendProfileId) ? 'text-fg-3 hover:text-fg' : 'text-fg-4 hover:text-fg-2',
             )}
           >
             <IconChevronDown aria-hidden className="size-3 rotate-180" />
           </button>
         );
       })}
-      {source && openAgent && anchor && (
-        <div className="pointer-events-none absolute" style={anchor}>
+      {source && anchor && openAgent && isAgentReference(openAgent) && !openAgent.memberId && (
+        <div className="pointer-events-none absolute" style={{ top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height }}>
           <AgentMentionPicker
-            reference={openAgent.reference}
+            reference={openAgent}
             source={source}
             open
-            onOpenChange={next => { if (!next) { onOpenIndex(undefined); requestAnimationFrame(() => textarea?.focus({ preventScroll: true })); } }}
-            onChange={next => onChangeReference(openAgent.index, next)}
+            onOpenChange={next => { if (!next) { onOpenStart(undefined); requestAnimationFrame(() => textarea?.focus({ preventScroll: true })); } }}
+            onChange={next => onChangeReference(anchor.index, next)}
           />
         </div>
       )}

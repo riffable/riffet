@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { publishBackendLabels } from '@/lib/backends';
-import { AGENT_PICKER_SLOT, inlineMentionRanges, keepWrittenReferences, readRememberedAgentMentionModel, rememberAgentMentionModel, stripAgentPickerSlots } from './agentMentions';
+import { AGENT_PICKER_SLOT, inlineMentionRanges, keepWrittenReferences, readRememberedAgentMentionModel, rememberAgentMentionModel, restoreAgentPickerSlots, stripAgentPickerSlots } from './agentMentions';
 
 describe('agent mentions in a draft', () => {
   it('stay matched to the label they were written with when the served Agent names change', () => {
@@ -20,6 +20,18 @@ describe('agent mentions in a draft', () => {
     const draft = `@Claude Code${AGENT_PICKER_SLOT} hi`;
     expect(inlineMentionRanges(draft, references)).toEqual([{ index: 0, start: 0, end: 13 }]);
     expect(stripAgentPickerSlots(draft)).toBe('@Claude Code hi');
+  });
+
+  it('restores repeated Agent mentions at the end of a message without changing the sent text or team mentions', () => {
+    const references = [
+      { kind: 'agent' as const, backendId: 'claude' as const, label: 'Claude Code' },
+      { kind: 'agent' as const, backendId: 'claude' as const, memberId: 'reviewer', label: 'Reviewer' },
+    ];
+    const sent = '@Claude Code 和 @Reviewer，最后交给 @Claude Code';
+    const draft = restoreAgentPickerSlots(sent, references);
+    expect(draft).toBe(`@Claude Code${AGENT_PICKER_SLOT} 和 @Reviewer，最后交给 @Claude Code${AGENT_PICKER_SLOT}`);
+    expect(restoreAgentPickerSlots(draft, references)).toBe(draft);
+    expect(stripAgentPickerSlots(draft)).toBe(sent);
   });
 
   it('remembers and validates the last picked provider & model per server and backend', () => {

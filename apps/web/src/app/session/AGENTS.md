@@ -38,11 +38,11 @@ co-change:
 - 过程块折叠触顶（目标值 < 0）时 `readingAnchor.ts#readingAnchorTop` 钳位到 `0`，不回退锚定到折叠中的过程块标题；流式草稿被正式行替换时凭 `data-row-slot` 保持锚点连续；`captureReadingAnchor` 二分查找跳过未参与布局的节点并在异常命中空结果时线性回退。
 - 读者在转录区内选中文字时由 `TranscriptView.tsx#TranscriptView` 冻结 `rowTurns` 重分组，避免流式工具/状态把选中正文卸载。
 - 草稿里的行内 `@` 引用按写入正文时存下的名字匹配（`agentMentions.tsx#referenceLabel`），不按 Agent 当前的名字：名字来自最近一次列出 Agent 的服务器，会在草稿之下变化，而正文不会。
-- 输入框高亮层（`agentMentions.tsx#ComposerMentionLayer`）排在 textarea 之前，按 textarea 元素本身（`Composer.tsx#Composer` 的回调 ref 存成 state）测量，不读 ref：它的 layout effect 先于 textarea 挂 ref 执行，草稿一挂载就带标记时（切回会话）读 ref 只会拿到 `null`，之后不再测量。
+- `agentMentions.tsx#ComposerMentionLayer` 在 textarea 挂 ref 前执行布局，按回调 ref 存到 state 的元素测量。每处 `@Agent` 的箭头跟随末尾占位符，跨行时整段宽度会让箭头越界。
 
 ## 外部行为
 - `Timeline.tsx#UserMessage` 在确认发送失败且没有对应失败记录时展示原因和恢复操作。有 `native.diagnostic` 时也要优先按错误码查文案，原始诊断只折叠一层。恢复动作读 `RunStanding`，目录中的 `target` 只用于导航。
-- `useComposerUploads.ts` 在同一次上传中固定目标服务器，普通文件按服务端确认的偏移分块上传，重试换上传 ID。进度只在附件芯片订阅，草稿只保留元数据。首页任务和快速聊天共享草稿，切到直连模型发送前还要检查已有附件是否超出内联上限。
+- `useComposerUploads.ts` 在同一次上传中固定目标服务器，普通文件按服务端确认的偏移分块上传，重试换上传 ID。进度只在附件芯片订阅，草稿只保留元数据。首页任务和快速聊天共享草稿，直连模型发送前检查附件内联上限。成员新会话按 `composerDraft.ts#creationDraftKey` 隔离草稿、引用和回执，核对回执时去掉箭头占位符。
 - `slashRouting.ts` 只将完整的首个斜杠标记交给命令分发。无参查询的菜单、提交和定时发送共用一份归属判定。选区引用拼成 Markdown 前先核对命令，避免误发为普通消息。目录未完整加载时保留本地写操作的草稿，避免抢占尚未发现的同名技能。
 - `toolView.ts#groupAdjacentToolRunEntries` 在调用执行中就按相邻的 `mergeKey` 合并。回合结束后，仍缺结果的调用单独保留「未完成」。
 - `ComposerDock` 在排队区域说明消息等待新设置生效；等待期间只提供队列编辑和移除，派发由服务端按当前生效设置恢复。

@@ -97,7 +97,7 @@ export function handleComposerKeyDown(
     const hit = inlineMentionRanges(event.currentTarget.value, context.referencesRef.current)
       .find(range => pos >= range.start && pos <= range.end);
     const ref = hit ? context.referencesRef.current[hit.index] : undefined;
-    if (hit && ref && isAgentReference(ref) && !ref.memberId) { event.preventDefault(); context.setMentionMenu(hit.index); return; }
+    if (hit && ref && isAgentReference(ref) && !ref.memberId) { event.preventDefault(); context.setMentionMenu(hit.start); return; }
   }
   if (context.menuOpen && context.menuLength) {
     if (event.key === 'ArrowDown') { event.preventDefault(); context.setHighlight((value) => (value + 1) % context.menuLength); return; }

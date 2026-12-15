@@ -29,6 +29,7 @@ import { BackendPicker } from './session/BackendPicker';
 import { useAgentModels } from './session/agentModels';
 import { DirectoryMenu } from './session/DirectoryMenu';
 import { AttemptsDialog, AttemptsHistory } from './session/Attempts';
+import { creationDraftKey } from './session/composerDraft';
 import { Composer, type ComposerProps } from './session/Composer';
 import { failureSettings, presentSendFailure } from './session/failurePresentation';
 import { FailureNotice } from './session/TimelineBlocks';
@@ -104,7 +105,7 @@ export interface NewSessionComposerProps {
   onSelectProject: (project: ProjectRecord) => void;
   onSelectNoProject?: () => void;
   onCreationPersisted?: (recover?: boolean) => void;
-  creationRestore?: { projectId?: string; draft: NonNullable<ComposerProps['restoreDraft']> };
+  creationRestore?: { projectId?: string; agentMemberId?: string; draft: NonNullable<ComposerProps['restoreDraft']> };
   pendingCreations?: NativeSessionCreateInput[];
   onRecoverCreation?: (body: NativeSessionCreateInput, retry?: boolean | 'restore') => void;
   /** Starts a session in a directory that is not registered yet, after asking for the path. */
@@ -281,6 +282,11 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const extensionPick = extensionToggles && project ? { backendId, ...(activeProfileId ? { profileId: activeProfileId } : {}), projectId: project.id, toggles: extensionToggles, off: extensionsOff, onChange: (next: string[]) => setExtensionsOffPick({ scope: extensionScope, off: next }) } : undefined;
   const extensionsOffered = useExtensionsOffered(extensionPick);
   const { nav, ui } = useStores();
+  const draftKey = creationDraftKey(member?.id);
+  // After unmount, late receipts update the stored draft. Drop the live copy so stale references cannot return.
+  useEffect(() => {
+    if (member?.id) return () => ui.clearReferencesFor(draftKey);
+  }, [ui, draftKey, member?.id]);
   const projectList = useLists((state) => state.projects);
   const ruleContext = useMemo(() => {
     const originProject = project?.worktree ? projectList.find((item) => item.id === project.worktree?.originProjectId) : undefined;
@@ -638,8 +644,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         referenceProjectId={referenceProjectId}
         inlineAttachmentsOnly={quickChat}
         referencesEnabled={!quickChat}
-        // One composer and one draft across task/chat tabs; only task references are project-bound.
-        draftKey="new:home"
+        draftKey={draftKey}
         fullscreen={fullscreen}
         onFullscreenChange={onFullscreenChange}
         enterBehavior={settings.composerEnterBehavior}
@@ -836,7 +841,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             })}
           </div>
         ) : undefined}
-        restoreDraft={creationRestore && creationRestore.projectId === project?.id ? creationRestore.draft : undefined}
+        restoreDraft={creationRestore && creationRestore.projectId === project?.id && creationRestore.agentMemberId === member?.id ? creationRestore.draft : undefined}
         onSubmitPersisted={onCreationPersisted}
         onSubmit={(prompt, attachments, context, onStored) => {
           const command = leadingSlashCommand(prompt);

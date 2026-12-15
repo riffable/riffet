@@ -26,7 +26,7 @@ import { NoProjects, NewSessionHome, NewSessionComposer } from './ProjectHome';
 import { ConversationHostContext, type ConversationHost } from './conversationHost';
 import { Sidebar, type SessionAction } from './Sidebar';
 import { councilAttention } from './state/councilStore';
-import { readDraft, writeDraft } from './session/composerDraft';
+import { creationDraftKey, readDraft, writeDraft } from './session/composerDraft';
 import { joinQuotes, splitQuotes } from './session/quotes';
 import { quoteIntoComposer } from './session/composerQuotes';
 import { DEFAULT_SESSION_VIEW, SessionViewContext } from './session/sessionViewPrefs';
@@ -651,12 +651,13 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     if (row.sessionId) openSessionById(row.sessionId);
   }, [openSessionById]);
 
+  const memberDraft = activeMember && !session && !anyPageOpen ? creationDraftKey(activeMember.id) : undefined;
   const addReference = useCallback((reference: PromptContextReference) => {
-    const targetSessionId = activeWorkspaceSessionId || nav.get().sessionId;
+    const targetSessionId = memberDraft || activeWorkspaceSessionId || nav.get().sessionId;
     if (targetSessionId) ui.addReferenceFor(targetSessionId, reference);
     else ui.addReference(reference);
     if (window.matchMedia(MOBILE_LAYOUT_QUERY).matches) ui.setPanelOpen(false);
-  }, [activeWorkspaceSessionId, nav, ui]);
+  }, [memberDraft, activeWorkspaceSessionId, nav, ui]);
 
   /**
    * Switches provider because a model belonging to it was chosen, so the model is saved in the
@@ -741,8 +742,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
 
   // Hooks stay above the early return below: a first visit with nothing cached renders it once, then the full shell.
   const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
-  const terminalQuoteTarget = (useWorkspaceCanvas && activeWorkspaceSessionId)
-    || ((isModelChatSession || session?.kind === 'native') && session?.id) || 'new:home';
+  const terminalQuoteTarget = memberDraft || (useWorkspaceCanvas && activeWorkspaceSessionId)
+    || ((isModelChatSession || session?.kind === 'native') && session?.id) || creationDraftKey();
   const addTerminalQuote = useCallback((quote: string) => {
     if (!quoteIntoComposer(terminalQuoteTarget, quote)) {
       const key = `riffet.draft.${terminalQuoteTarget}`;
@@ -909,7 +910,12 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     return (
       <>
       <NewSessionHome
+        key={memberDraft}
         {...composerProps}
+        {...(memberDraft && {
+          references: referencesBySession[memberDraft] ?? [],
+          onReferencesChange: (next: PromptContextReference[]) => ui.setReferencesFor(memberDraft, next),
+        })}
         serverId={homeServerId}
         serverOptions={homeServerOptions}
         onSelectServer={selectHomeServer}

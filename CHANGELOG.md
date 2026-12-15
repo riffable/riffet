@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On the web, each team member now has a separate new-conversation draft. The model picker arrow stays with each @Agent mention, including at line breaks and at the end of a message.
 - Fixed Antigravity (and Grok Build) conversations briefly flashing “Waiting for terminal” above the input box right after sending a message, and stopped treating idle terminal drafts as terminal-attention warnings when no queued message is blocked.
 - Project shell terminals now expose a semantic surface view (`terminal_read` with `mode: "surface"`) and guarded interactive TUI steps (`terminal_act`), with automatic password-prompt handoff; TUI Agent sessions (Claude Code, Cursor, Antigravity, Grok Build) also consume pushed terminal frames directly with atomic write guards for lower latency and safer paste/interrupt handling.
 - Fixed Claude Code messages stalling as unconfirmed with a leftover terminal draft when the message text matches the CLI’s dimmed prompt suggestion.

@@ -3,6 +3,8 @@ import { msg } from '@lingui/core/macro';
 import { isNativeBackendId, type Attachment } from '@contracts';
 import { restoreContext, sameContextReference, isFileReference, type NativeSessionCreateInput, type PromptContextReference } from '@/lib/api';
 import { mentionsDeletedSession } from '@/lib/session-deletion';
+import { inlineMentionRanges, stripAgentPickerSlots } from './agentMentions';
+import { splitQuotes } from './quotes';
 import type { PendingUpload } from './composerAttachmentIntake';
 
 /**
@@ -31,17 +33,24 @@ const isReference = (value: unknown): value is PromptContextReference => {
   return item?.kind === 'session' ? typeof item.sessionId === 'string' && Boolean(item.sessionId) && (item.fromRunId === undefined || typeof item.fromRunId === 'string' && Boolean(item.fromRunId)) && (item.title === undefined || typeof item.title === 'string') && (item.backendId === undefined || isNativeBackendId(item.backendId)) : typeof item?.path === 'string' && (item.line === undefined || typeof item.line === 'number');
 };
 
+// Task and quick chat share the home draft. A member owns its draft even when two members share a project.
+export const creationDraftKey = (memberId?: string) => memberId ? `new:member:${memberId}` : 'new:home';
+
 export const recoveredCreationEvent = 'riffet:acknowledge-creation-draft';
 
 export function creationDraftRemainder(draft: StoredDraft, body: NativeSessionCreateInput): StoredDraft {
   const submittedIds = new Set(body.initialMessage.attachments?.map(({ id }) => id) ?? []);
   const submittedReferences = restoreContext(body.initialMessage);
+  // Compare the stored Markdown directly. Rebuilding quote blocks would normalize the user's line breaks.
+  const accepted = stripAgentPickerSlots(draft.text).trim() === stripAgentPickerSlots(body.initialMessage.text).trim();
+  // A later edit can still use the same Agent. Keep its reference as long as the mention survives.
+  const written = new Set(accepted ? [] : inlineMentionRanges(splitQuotes(draft.text).body, draft.references).map(range => range.index));
   return {
     ...draft,
-    text: draft.text.trim() === body.initialMessage.text.trim() ? '' : draft.text,
+    text: accepted ? '' : draft.text,
     attachments: draft.attachments.filter(({ id }) => !submittedIds.has(id)),
     references: body.backendId !== 'chat'
-      ? draft.references.filter(reference => (isFileReference(reference) && draft.projectId !== body.projectId) || !submittedReferences.some(item => sameContextReference(item, reference)))
+      ? draft.references.filter((reference, index) => written.has(index) || (isFileReference(reference) && draft.projectId !== body.projectId) || !submittedReferences.some(item => sameContextReference(item, reference)))
       : draft.references,
     ...(draft.keys ? { keys: Object.fromEntries(Object.entries(draft.keys).filter(([id]) => !submittedIds.has(id))) } : {}),
   };
@@ -49,11 +58,11 @@ export function creationDraftRemainder(draft: StoredDraft, body: NativeSessionCr
 
 /** Synchronize the mounted composer before navigating, then acknowledge its persisted sent text. */
 export function acknowledgeRecoveredCreationDraft(body: NativeSessionCreateInput): boolean {
-  const detail = { body, handled: false, saved: true };
+  const key = `riffet.draft.${creationDraftKey(body.agentMemberId)}`;
+  const detail = { key, body, handled: false, saved: true };
   window.dispatchEvent(new CustomEvent(recoveredCreationEvent, { detail }));
   if (detail.handled) return detail.saved;
   if (!detail.saved) return false;
-  const key = 'riffet.draft.new:home';
   try { sessionStorage.getItem(key); } catch { return false; }
   const draft = readDraft(key);
   return writeDraft(key, creationDraftRemainder(draft, body));
