@@ -13,6 +13,7 @@ import { toast } from '@/lib/toast';
 import { errorMessage, formatDateTime } from '@/lib/utils';
 import { shareCapabilityMessage, shares } from '@/lib/shares';
 import { useNow } from '@/lib/use-now';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { palettesOf, useAppearance } from '@/lib/appearance';
 import { localizedText } from '@/lib/plugins';
 import { useTheme } from '@/lib/theme';
@@ -159,11 +160,14 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     return () => { current = false; controller.abort(); };
   }, [open, sessionId, selectionMode, Boolean(draft), turnsRevision]);
 
+  const pollStatusRef = useRef<() => void>(() => {});
+  const statusPollEnabled = open && !pdf && Boolean(share?.operation) && share?.operation !== 'uncertain';
+  useVisibleInterval(() => pollStatusRef.current(), 2000, statusPollEnabled);
   useEffect(() => {
-    if (pdf || !open || !share?.operation || share.operation === 'uncertain') return;
+    if (!statusPollEnabled) return;
     let current = true;
     let reading = false;
-    const timer = window.setInterval(() => {
+    const poll = () => {
       if (actionBusy.current || reading) return;
       reading = true;
       const readRevision = ++statusRevision.current;
@@ -175,9 +179,10 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       }).catch(reason => {
         if (current && readRevision === statusRevision.current) setError(errorMessage(reason, t`无法读取分享状态`));
       }).finally(() => { reading = false; });
-    }, 2000);
-    return () => { current = false; window.clearInterval(timer); };
-  }, [open, sessionId, share?.operation, pdf]);
+    };
+    pollStatusRef.current = poll;
+    return () => { current = false; pollStatusRef.current = () => {}; };
+  }, [statusPollEnabled, sessionId, share?.operation]);
 
   useEffect(() => {
     if (!open || !draft) return;

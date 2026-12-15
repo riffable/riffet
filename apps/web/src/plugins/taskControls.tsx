@@ -151,6 +151,7 @@ function readStorageRaw(key: string): string | null {
 
 function writeStorageRaw(key: string, value: string): void {
   rawCache.set(key, value);
+  // perf-rules: allow raw string store must keep an empty action id distinct from a missing key
   try { localStorage.setItem(key, value); } catch { /* kept in memory for this view only */ }
   const set = storageListeners.get(key);
   if (set) for (const listener of set) listener();

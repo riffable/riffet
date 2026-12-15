@@ -11,6 +11,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { api, type LaunchIds, type ProjectRecord } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, errorMessage, formatDateTime, newId } from '@/lib/utils';
 import { PageScaffold } from '../PageScaffold';
 import { ServerAction } from '../ServerAvailability';
@@ -104,12 +105,7 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
   }, []);
   useEffect(() => { void reload(); }, [reload]);
   // Next and last runs move on their own while the page is open, and are stale after it was hidden.
-  useEffect(() => {
-    const visible = () => { if (document.visibilityState === 'visible') void reload(); };
-    const timer = window.setInterval(visible, 30_000);
-    document.addEventListener('visibilitychange', visible);
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
-  }, [reload]);
+  useVisibleInterval(() => void reload(), 30_000);
 
   const live = useMemo(() => projects.filter((item) => !item.archivedAt), [projects]);
   const projectName = (id: string | undefined) => id ? projects.find((item) => item.id === id)?.name ?? t`已移除的项目` : undefined;

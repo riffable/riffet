@@ -13,6 +13,7 @@ import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type MergeOptions, type ProjectRecord } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { refreshGitStatus } from '../state/gitStatusStore';
 import { useServerAvailability } from '../state/serverAvailability';
@@ -106,15 +107,11 @@ export function PublishSection({ project, status, sessionId, active, onError, on
   // Checks still running are worth watching while someone has the section open and in view. Back
   // after longer than one interval away (panel closed, page hidden), they are read at once.
   const pending = pull.pullRequest?.checks.state === 'pending';
+  // Activating the section while checks run reads them at once unless a pull just happened.
   useEffect(() => {
-    if (!active || !open || !pending) return;
-    const visible = () => document.visibilityState === 'visible';
-    const resume = () => { if (visible() && Date.now() - pulledAt.current >= CHECKS_POLL_MS) void refreshPull(); };
-    resume();
-    const timer = window.setInterval(() => { if (visible()) void refreshPull(); }, CHECKS_POLL_MS);
-    document.addEventListener('visibilitychange', resume);
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', resume); };
+    if (active && open && pending && document.visibilityState === 'visible' && Date.now() - pulledAt.current >= CHECKS_POLL_MS) void refreshPull();
   }, [active, open, pending, refreshPull]);
+  useVisibleInterval(() => void refreshPull(), CHECKS_POLL_MS, active && open && pending);
 
   const server = useServerAvailability({ objectId: project.id });
 

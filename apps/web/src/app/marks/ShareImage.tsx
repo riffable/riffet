@@ -9,7 +9,7 @@ import { useBackendLabel } from '@/lib/backends';
 import { formatDate, formatNumber } from '@/lib/i18n/format';
 import { parseSelection } from '@/lib/models';
 import { toast } from '@/lib/toast';
-import { cleanLabel, cn, errorMessage } from '@/lib/utils';
+import { cleanLabel, cn, errorMessage, writeStored } from '@/lib/utils';
 import { NARROW_CODE_CHARS, prefersWide, shareExcerpt, shareScale } from './shareExcerpt';
 import { Markdown } from '../session/Markdown';
 import { PrintRenderingContext } from '../session/printRendering';
@@ -119,7 +119,7 @@ function readPrefs(): Prefs {
   } catch { return DEFAULT_PREFS; }
 }
 function writePrefs(prefs: Prefs) {
-  try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* Storage may be unavailable. */ }
+  writeStored(PREFS_KEY, JSON.stringify(prefs));
 }
 
 const quoteTier = (length: number) => length <= 60 ? 'l' : length <= 160 ? 'm' : 's';

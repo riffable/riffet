@@ -9,7 +9,7 @@ import { registerBounded } from '@/lib/cache-registry';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { cachedCatalog, rememberCatalog } from '@/lib/catalog-cache';
 import { toast } from '@/lib/toast';
-import { errorMessage, readStored, singleFlight } from '@/lib/utils';
+import { errorMessage, readStored, singleFlight, writeStored } from '@/lib/utils';
 import type { ProfileCatalog } from '../ProjectHome';
 import { STORAGE_KEYS } from './navStore';
 import { createStore } from '@/lib/store';
@@ -102,10 +102,8 @@ function readRemoteHome(): Record<string, RemoteHomeChoice> {
 }
 
 function writeRemoteHome(map: Readonly<Record<string, RemoteHomeChoice>>): void {
-  try {
-    const entries = Object.entries(map).slice(-REMOTE_HOME_LIMIT);
-    window.localStorage.setItem(REMOTE_HOME_KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch { /* Storage may be unavailable. */ }
+  const entries = Object.entries(map).slice(-REMOTE_HOME_LIMIT);
+  writeStored(REMOTE_HOME_KEY, JSON.stringify(Object.fromEntries(entries)));
 }
 
 /**

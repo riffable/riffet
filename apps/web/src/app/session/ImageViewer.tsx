@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { ImageOcrResult } from '@contracts';
+import { WEB_STORAGE_BUDGET, type ImageOcrResult } from '@contracts';
 import { IconDownload, IconImage, IconTextSelect, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -11,7 +11,7 @@ import { canReadOcrBlob, parseOcrTarget, recognizeImage } from './imageOcr';
 import { getImageOcrSelection } from './ImageOcrLayer';
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { boundedCache } from '@/lib/bounded-cache';
-import { registerBounded } from '@/lib/cache-registry';
+import { registerBounded, writeLocalCache } from '@/lib/cache-registry';
 import { cn } from '@/lib/utils';
 import { startViewerMotion } from './imageViewerMotion';
 import { isTextField } from '@/lib/tap-focus';
@@ -38,9 +38,23 @@ export interface PixelSize { width: number; height: number }
  */
 const STORAGE_KEY = 'riffet.imageSizes';
 const STORED_LIMIT = 500;
+// Rebuildable localStorage cache: a quarter of the list-copy budget, inside the origin quota.
+const STORED_BYTES = WEB_STORAGE_BUDGET.listBytes / 4;
 let stored: Map<string, [number, number]> | undefined;
 let storeTimer: ReturnType<typeof setTimeout> | undefined;
 const persistable = (src: string) => src.length <= 1024 && !src.startsWith('data:') && !src.startsWith('blob:');
+
+function serializeStoredSizes(availableChars: number): string {
+  let entries = [...stored!.entries()];
+  const encode = (list: typeof entries) => JSON.stringify(list.map(([key, [w, h]]) => [key, w, h]));
+  let text = encode(entries);
+  // Halve away the oldest entries until the payload fits (mirrors list-cache), instead of reserializing per entry.
+  while (text.length > availableChars && entries.length > 1) {
+    entries = entries.slice(Math.ceil(entries.length / 2));
+    text = encode(entries);
+  }
+  return text;
+}
 
 function storedSizes(): Map<string, [number, number]> {
   if (stored) return stored;
@@ -77,8 +91,7 @@ export function rememberImageSize(src: string, width: number, height: number): v
   // A page of images loads in a burst; one write covers it.
   clearTimeout(storeTimer);
   storeTimer = setTimeout(() => {
-    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...sizes].map(([key, [w, h]]) => [key, w, h]))); }
-    catch { /* Over quota or unavailable: the in-memory sizes still serve this page. */ }
+    writeLocalCache(STORAGE_KEY, STORED_BYTES, serializeStoredSizes);
   }, 500);
 }
 

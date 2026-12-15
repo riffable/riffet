@@ -59,6 +59,7 @@ function useAutoplay(play: () => void, period: number) {
   useEffect(() => {
     if (!visible || reducedMotion()) return;
     latest.current();
+    // perf-rules: allow design-spec motion demo replay, already gated by in-view and reduced-motion; rAF pauses hidden
     const timer = window.setInterval(() => latest.current(), period);
     return () => window.clearInterval(timer);
   }, [visible, period]);

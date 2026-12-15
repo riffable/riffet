@@ -37,6 +37,7 @@ export function useZoneDrag(commit: (ids: string[]) => void, onStart: () => void
     // Near either end the zone scrolls itself, so a tab can travel past what is showing.
     const box = current.zone.getBoundingClientRect();
     const direction = event.clientX < box.left + EDGE ? -1 : event.clientX > box.right - EDGE ? 1 : 0;
+    // perf-rules: allow 16ms drag edge-scroll loop, started/stopped imperatively with the drag gesture
     if (direction) edgeTimer.current = window.setInterval(() => { current.zone.scrollLeft += direction * EDGE_STEP; }, 16);
     const over = (event.target as Element).closest<HTMLElement>('[data-tab-id][draggable="true"]');
     if (!over || over === current.node || !current.zone.contains(over)) return;

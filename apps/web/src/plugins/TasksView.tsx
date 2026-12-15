@@ -12,7 +12,7 @@ import { HttpError } from '@/lib/errors';
 import { formatDuration } from '@/lib/format-duration';
 import { clearFocusedTask, tasksApi, useFocusedTask, useTaskActions } from '@/lib/tasks';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
-import { cn, formatBytes, timeAgo } from '@/lib/utils';
+import { cn, formatBytes, timeAgo, writeStored } from '@/lib/utils';
 import type { DeclarativeViewProps } from './catalog';
 import { RecordsLog } from './LogRecords';
 import { useOpenProjectFile } from './projectFileOpener';
@@ -234,7 +234,7 @@ function TaskDetail({ task, log, visible, title, stateLabel, logStyle, cancelBus
   useVisibleInterval(() => setNow(Date.now()), 1000, visible && open);
 
   const [wrap, setWrap] = useState(() => { try { return localStorage.getItem(WRAP_KEY) === '1'; } catch { return false; } });
-  const toggleWrap = () => setWrap((value) => { try { localStorage.setItem(WRAP_KEY, value ? '0' : '1'); } catch { /* this view only */ } return !value; });
+  const toggleWrap = () => setWrap((value) => { writeStored(WRAP_KEY, value ? '0' : '1'); return !value; });
 
   const diagnostics = [...(task.diagnostics ?? [])].sort((a, b) => Number(b.severity === 'error') - Number(a.severity === 'error'));
   const errors = diagnostics.filter((item) => item.severity === 'error').length;

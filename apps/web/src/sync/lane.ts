@@ -178,6 +178,7 @@ export class LaneSync {
     });
     if (this.token === token) this.source = source;
     else source.close();
+    // perf-rules: allow stream silence watchdog in a non-React lane class; it stops on suspend/dispose and redials a dead stream
     this.watchdog ??= setInterval(() => {
       if ((this.connection === 'open' || this.connection === 'connecting') && Date.now() - this.lastFrameAt > SILENT_MS) this.connect();
     }, WATCHDOG_MS);

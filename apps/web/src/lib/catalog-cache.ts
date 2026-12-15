@@ -23,6 +23,7 @@ export function storedReadings<T>(storageKey: string, valid: (entry: unknown) =>
   };
   const persist = (list: Stored<T>[]): void => {
     for (let kept = list; kept.length; kept = kept.slice(0, Math.floor(kept.length / 2))) {
+      // perf-rules: allow quota failure drives halving eviction and retry, which writeStored cannot express
       try { window.localStorage.setItem(storageKey, JSON.stringify(kept)); return; }
       catch { /* Over quota: retry with the newer half. */ }
     }

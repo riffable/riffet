@@ -3,6 +3,7 @@ import { msg } from '@lingui/core/macro';
 import { isNativeBackendId, type Attachment } from '@contracts';
 import { restoreContext, sameContextReference, isFileReference, type NativeSessionCreateInput, type PromptContextReference } from '@/lib/api';
 import { mentionsDeletedSession } from '@/lib/session-deletion';
+import { writeStored } from '@/lib/utils';
 import { inlineMentionRanges, stripAgentPickerSlots } from './agentMentions';
 import { splitQuotes } from './quotes';
 import type { PendingUpload } from './composerAttachmentIntake';
@@ -141,5 +142,5 @@ export function readVoiceMode(): boolean {
   try { return window.localStorage.getItem(VOICE_MODE_KEY) === '1'; } catch { return false; }
 }
 export function writeVoiceMode(on: boolean) {
-  try { if (on) window.localStorage.setItem(VOICE_MODE_KEY, '1'); else window.localStorage.removeItem(VOICE_MODE_KEY); } catch { /* Storage may be unavailable. */ }
+  writeStored(VOICE_MODE_KEY, on ? '1' : undefined);
 }

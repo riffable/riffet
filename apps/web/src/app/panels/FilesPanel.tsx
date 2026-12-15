@@ -22,7 +22,7 @@ import { HtmlPagePreview } from './HtmlPagePreview';
 import { toast } from '@/lib/toast';
 import { isPluginDiagramFile, usePreviewTheme } from '@/lib/content-preview';
 import { useServerDiagrams } from '@/lib/diagram-catalog';
-import { cn, errorMessage, formatBytes } from '@/lib/utils';
+import { cn, errorMessage, formatBytes, writeStored } from '@/lib/utils';
 import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { ImageViewer, loadedImageSize, rememberImageSize } from '../session/ImageViewer';
@@ -249,7 +249,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   /** The tree column's width in the wide layout, kept per browser; a drag paints it before it settles. */
   const [treeWidth, setTreeWidth] = useState(savedTreeWidth);
   const treeColumn = useRef<HTMLDivElement>(null);
-  const settleTreeWidth = (width: number) => { setTreeWidth(width); try { localStorage.setItem(TREE_WIDTH.key, String(width)); } catch { /* the width holds for this page */ } };
+  const settleTreeWidth = (width: number) => { setTreeWidth(width); writeStored(TREE_WIDTH.key, String(width)); };
   const [previewLoading, setPreviewLoading] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   /** Bumped by Refresh: a rendered page reloads even when its file did not change, as a browser's would. */

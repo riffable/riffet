@@ -54,6 +54,7 @@ export function startClientMetrics(): void {
     } catch { /* Best effort. */ }
   };
   window.setTimeout(() => report(), 60_000);
+  // perf-rules: allow client metrics must sample and report while the tab is backgrounded, including keepalive on hide
   window.setInterval(() => report(), REPORT_EVERY_MS);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') report(true); });
 }

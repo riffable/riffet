@@ -81,7 +81,9 @@ export function startMainThreadMonitor(): void {
         for (const entry of list.getEntries() as LongAnimationFrame[]) if (entry.duration >= MIN_FRAME_MS) add(frameRecord(entry));
       } catch { /* A malformed entry must not reach the app. */ }
     }).observe({ type: 'long-animation-frame', buffered: true });
+    // perf-rules: allow background hang diagnostics keep sampling growth in hidden tabs to explain later jank
     setInterval(() => { try { snapshots = [...snapshots, { type: 'snapshot', ...growth() }].slice(-MAX_SNAPSHOTS); } catch { /* Best effort. */ } }, SNAPSHOT_EVERY_MS);
+    // perf-rules: allow diagnostic batch upload runs on a fixed cadence and flushes keepalive on hide/pagehide
     setInterval(() => flush(), UPLOAD_EVERY_MS);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(true); });
     window.addEventListener('pagehide', () => flush(true));

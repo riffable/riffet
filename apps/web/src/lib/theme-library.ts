@@ -25,6 +25,7 @@ import { customThemeCss, readShareAppearance } from './theme-palette';
 export { customThemeCss } from './theme-palette';
 import { api } from './api';
 import { isKnownTheme, themes, type ThemeDefinition } from './themes';
+import { writeStored } from './utils';
 
 export const THEME_LIBRARY_KEY = 'riffet.theme.library.v1';
 const STYLE_ID = 'riffet-custom-themes';
@@ -85,8 +86,9 @@ function readCachedLibrary(): ThemeLibrary {
 }
 
 function writeCachedLibrary(value: ThemeLibrary): void {
-  try { window.localStorage.setItem(THEME_LIBRARY_KEY, JSON.stringify(value)); }
-  catch { /* a full or disabled storage must not stop the theme from applying */ }
+  // A single validated document (mirrors the appearance catalog cache): the whole library is written
+  // or left absent, never a partially trimmed subset. writeStored swallows unavailable storage.
+  writeStored(THEME_LIBRARY_KEY, JSON.stringify(value));
 }
 
 /** Rewrites the injected sheet only when its content changed, so ordinary re-applies cost nothing. */

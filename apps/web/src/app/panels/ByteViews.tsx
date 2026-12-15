@@ -4,6 +4,7 @@ import { FILE_BUDGET, type FilePreview } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
 import { readFileRange } from '@/lib/files';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, formatBytes } from '@/lib/utils';
 
 const ROW_BYTES = 16;
@@ -120,6 +121,9 @@ export function TailView({ url, preview, active, render }: {
   const end = useRef(0);
   const decoder = useRef(new TextDecoder());
   const body = useRef<HTMLDivElement>(null);
+  const pollTailRef = useRef<() => void>(() => {});
+  const tailPolling = following && active && text !== undefined;
+  useVisibleInterval(() => pollTailRef.current(), FILE_BUDGET.followMs, tailPolling);
   // While following, what was just written stays in view.
   useEffect(() => {
     if (!following) return;
@@ -176,13 +180,9 @@ export function TailView({ url, preview, active, render }: {
         });
       } catch { /* the next tick asks again */ } finally { reading = false; }
     };
-    // A hidden page does not follow; it catches up once when shown again.
-    let missed = false;
-    const timer = window.setInterval(() => { if (document.visibilityState === 'hidden') missed = true; else void poll(); }, FILE_BUDGET.followMs);
-    const onVisibility = () => { if (document.visibilityState === 'visible' && missed) { missed = false; void poll(); } };
-    document.addEventListener('visibilitychange', onVisibility);
+    pollTailRef.current = () => void poll();
     void poll();
-    return () => { stopped = true; controller.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
+    return () => { stopped = true; controller.abort(); pollTailRef.current = () => {}; };
   }, [following, active, url, text === undefined]);
 
   if (failed) return <EmptyState title={t`无法读取文件`} />;

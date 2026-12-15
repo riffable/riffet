@@ -850,6 +850,7 @@ export function createListsStore(deps: ListsDeps) {
         const connectAfterBootstrap = () => connect(initialGeneration);
         void pendingBootstrap.result.then(connectAfterBootstrap, connectAfterBootstrap);
       } else connect();
+      // perf-rules: allow push-disconnected list fallback poll must keep running in the background to recover
       const timer = window.setInterval(() => { if (missed || !pushed || Date.now() - lastPoll >= PUSHED_POLL_MS) poll(); }, 5000);
       // While the stream is up it has told every project change; without it the projects are read again.
       let lastRefresh = 0;

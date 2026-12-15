@@ -1119,6 +1119,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     stopRepeat();
     sendInput(data);
     if (repeat) repeatTimers.current.delay = window.setTimeout(() => {
+      // perf-rules: allow held-key repeat must keep firing for the gesture and is cleared on release/unmount
       repeatTimers.current.interval = window.setInterval(() => sendInput(data), KEY_REPEAT_MS);
     }, KEY_REPEAT_DELAY_MS);
   };

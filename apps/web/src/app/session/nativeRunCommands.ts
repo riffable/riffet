@@ -107,6 +107,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
   };
   const trackStop = (key: string, body: { requestId: string }, runId?: string, onWithdrawn?: (withdrawn: boolean) => void) => {
     const saved = JSON.stringify(body);
+    // perf-rules: allow stop receipt is read back and a failed quota write must surface to the user
     localStorage.setItem(key, saved);
     if (localStorage.getItem(key) !== saved) throw new Error(i18n._(msg`无法保存待发送消息，请检查浏览器存储空间`));
     markLocalStopsDirty();

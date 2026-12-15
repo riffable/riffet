@@ -17,7 +17,7 @@ import { copyWithToast } from '@/lib/files';
 import { extensionKinds, extensionScopes } from '@/lib/extensions';
 import { compareText, formatClock } from '@/lib/i18n/format';
 import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
-import { cn, errorMessage } from '@/lib/utils';
+import { cn, errorMessage, writeStored } from '@/lib/utils';
 import { invalidateSlashCatalogs } from '../session/useSlashCatalog';
 import { useNav, useStores } from '../state/stores';
 import { ExtensionCatalog } from './ExtensionCatalog';
@@ -59,7 +59,7 @@ function readRememberedSource(): SourceId | undefined {
 }
 
 function writeRememberedSource(value: SourceId): void {
-  try { window.localStorage.setItem(LAST_SOURCE_KEY, value); } catch { /* Storage may be unavailable. */ }
+  writeStored(LAST_SOURCE_KEY, value);
 }
 
 function backendRank(id: NativeBackendId): number {

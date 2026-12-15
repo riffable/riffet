@@ -12,6 +12,7 @@ import { api, messageContext, type PromptContextReference } from '@/lib/api';
 import { formatDate } from '@/lib/i18n/format';
 import { cn, errorMessage } from '@/lib/utils';
 import { toast } from '@/lib/toast';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { formatWhen, nameFromPrompt, ONCE_PRESETS, onceDate, onceLabel, onceTrigger, type OncePreset } from './automation';
 
 const pad2 = (value: number) => String(value).padStart(2, '0');
@@ -66,12 +67,10 @@ export function CustomTimeDialog({
       hourListRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'center' });
       minuteListRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'center' });
     });
-    const timer = window.setInterval(() => setTick((n) => n + 1), 15_000);
-    return () => {
-      cancelAnimationFrame(raf);
-      window.clearInterval(timer);
-    };
+    return () => { cancelAnimationFrame(raf); };
   }, [open]);
+  // The relative "in N minutes" labels need a fresh clock while the dialog is open.
+  useVisibleInterval(() => setTick((n) => n + 1), 15_000, open);
 
   const now = new Date();
   const today = dayStart(now);
@@ -541,11 +540,8 @@ export function useSessionFollowUps(sessionId: string) {
   useEffect(() => {
     setItems([]);
     void refresh();
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 30_000);
-    const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [refresh]);
+  useVisibleInterval(() => void refresh(), 30_000);
   const nextDue = items[0]?.nextRunAt;
   useEffect(() => {
     if (!nextDue) return;

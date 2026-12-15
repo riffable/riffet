@@ -18,6 +18,7 @@ export function migrateNativeOutbox(): void {
       const destination = prefix + key;
       const prior = localStorage.getItem(destination);
       if (prior !== null && prior !== value) continue;
+      // perf-rules: allow migration must read back and only then drop the session copy
       localStorage.setItem(destination, value);
       if (localStorage.getItem(destination) === value) sessionStorage.removeItem(key);
     } catch { /* Keep the tab's recovery copy until persistent storage accepts it. */ }
@@ -49,6 +50,7 @@ export function writeNativeOutbox(key: string, value: string, updateOnly = false
       ...(old.rejected ? { rejected: true } : {}), ...(old.failure && !next.failure ? { failure: old.failure } : {}),
       ...(old.invalidReason ? { invalidReason: old.invalidReason } : {}) });
   }
+  // perf-rules: allow outbox write is followed by a read-back and throws a user-facing quota error
   localStorage.setItem(destination, value);
   if (localStorage.getItem(destination) !== value) throw new Error(i18n._(msg`无法保存待发送消息，请检查浏览器存储空间`));
 }

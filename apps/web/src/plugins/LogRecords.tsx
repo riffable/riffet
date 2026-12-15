@@ -4,7 +4,7 @@ import type { TaskLogRecords, TaskLogTone } from '@contracts';
 import { IconPause, IconPlay, IconSearch, IconTrash2, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Tip } from '@/components/ui/tooltip';
-import { cn } from '@/lib/utils';
+import { cn, writeStored } from '@/lib/utils';
 
 /**
  * A log of records, as Android Studio's Logcat draws one: the fields as columns, the level as a
@@ -101,7 +101,7 @@ export function RecordsLog({ log, records, tone, wrap, storageKey }: {
   const columns = records.columns ?? [];
 
   const [query, setQueryState] = useState(() => { try { return localStorage.getItem(`${storageKey}.query`) ?? ''; } catch { return ''; } });
-  const setQuery = (value: string) => { setQueryState(value); try { localStorage.setItem(`${storageKey}.query`, value); } catch { /* this view only */ } };
+  const setQuery = (value: string) => { setQueryState(value); writeStored(`${storageKey}.query`, value); };
   const [history, setHistory] = useState<string[]>(() => {
     try { const value: unknown = JSON.parse(localStorage.getItem(`${storageKey}.history`) ?? '[]'); return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, HISTORY) : []; } catch { return []; }
   });
@@ -110,7 +110,7 @@ export function RecordsLog({ log, records, tone, wrap, storageKey }: {
     if (!trimmed) return;
     const next = [trimmed, ...history.filter((item) => item !== trimmed)].slice(0, HISTORY);
     setHistory(next);
-    try { localStorage.setItem(`${storageKey}.history`, JSON.stringify(next)); } catch { /* this view only */ }
+    writeStored(`${storageKey}.history`, JSON.stringify(next));
   };
 
   // Pause holds what is drawn; Clear hides what has arrived so far, found again by its last lines.

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { UPDATE_CHECK_BUDGET, type UpdateCheck } from '@contracts';
 import { api } from './api';
+import { writeStored } from './utils';
 
 /*
  * The newer release, if the server's last check found one. The sidebar and the About page read the
@@ -41,7 +42,7 @@ function load(): void {
 export function markUpdateSeen(version: string): void {
   if (seen === version) return;
   seen = version;
-  try { localStorage.setItem(SEEN_KEY, version); } catch { /* private mode: the notice stays prominent */ }
+  writeStored(SEEN_KEY, version);
   emit();
 }
 

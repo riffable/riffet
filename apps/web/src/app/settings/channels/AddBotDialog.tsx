@@ -10,6 +10,7 @@ import { Notice } from '@/components/ui/notice';
 import { api } from '@/lib/api';
 import { formatTime } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, errorMessage } from '@/lib/utils';
 import { BindCandidateRow, BindCodeView, CheckItem, providerName, providerOf, useChannelHealth, type CheckState } from './shared';
 
@@ -335,11 +336,7 @@ function ProgressStep({ provider, accountId, manual, state, onChanged, onEdit, o
   const platform = providerName(provider, i18n.locale, account?.kind);
   useEffect(() => { if (complete) setSettled(true); }, [complete]);
   // The server announces changes; a slow poll covers one that is missed.
-  useEffect(() => {
-    if (settled) return;
-    const timer = window.setInterval(onChanged, 3000);
-    return () => window.clearInterval(timer);
-  }, [settled, onChanged]);
+  useVisibleInterval(onChanged, 3000, !settled);
   const decideCandidate = async (id: string, decision: 'confirm' | 'dismiss') => {
     setCandidateBusy(true); setCandidateError('');
     try { await api.decideChannelBindCandidate(id, { decision }); setHandledIds((current) => [...current, id]); onChanged(); }

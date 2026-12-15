@@ -535,6 +535,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
       else if (result.claimId) claimId = claims.current = result.claimId;
     }).catch(() => undefined);
     const start = window.setTimeout(warm, PREWARM_BUDGET.startDelayMs);
+    // perf-rules: allow prewarm claim lease renewal is a heartbeat that must keep the warm slot alive while hidden
     const renew = window.setInterval(warm, PREWARM_BUDGET.renewMs);
     const leave = () => release();
     window.addEventListener('pagehide', leave);

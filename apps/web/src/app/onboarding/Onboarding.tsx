@@ -12,6 +12,7 @@ import { api, type ProjectRecord } from '@/lib/api';
 import { useBackendLabel } from '@/lib/backends';
 import { regularProjects } from '@/lib/project-family';
 import { hostInfo } from '@/lib/platform';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, errorMessage, tildePath } from '@/lib/utils';
 import { DirectoryPicker } from '../DirectoryPicker';
 import { SessionSideSetting } from '../session/SessionSideSetting';
@@ -164,18 +165,14 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
   const skipProject = () => { if (projectlessTasks) onSelectNoProject(); advance('project'); };
 
   // While the phone page is up: a new phone among the devices, and a fresh code before this one lapses.
-  useEffect(() => {
-    if (page !== 'phone' || paired) return;
-    const timer = window.setInterval(() => {
-      void api.devices().then(({ devices }) => {
-        if (!baseline.current) { baseline.current = new Set(devices.map((device) => device.id)); return; }
-        const found = devices.find((device) => !baseline.current?.has(device.id) && (device.platform === 'ios' || device.platform === 'android'));
-        if (found) setPaired(found);
-      }).catch(() => undefined);
-      if (pairing && Date.now() > pairing.expiresAt - 15_000) void preparePairing();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [page, paired, pairing, preparePairing]);
+  useVisibleInterval(() => {
+    void api.devices().then(({ devices }) => {
+      if (!baseline.current) { baseline.current = new Set(devices.map((device) => device.id)); return; }
+      const found = devices.find((device) => !baseline.current?.has(device.id) && (device.platform === 'ios' || device.platform === 'android'));
+      if (found) setPaired(found);
+    }).catch(() => undefined);
+    if (pairing && Date.now() > pairing.expiresAt - 15_000) void preparePairing();
+  }, 2000, page === 'phone' && !paired);
   // Nothing to scan on this server after all: the page would only wait.
   useEffect(() => { if (page === 'phone' && !phoneNeeded) onFinish(); }, [page, phoneNeeded, onFinish]);
 

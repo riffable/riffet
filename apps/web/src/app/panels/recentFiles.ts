@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 
+import { writeStored } from '@/lib/utils';
+
 /**
  * The files last viewed in a project, in the order their tabs were opened, each with when it was
  * last shown. Kept in this browser's storage per project, so the tabs and "recent" survive a
@@ -29,7 +31,7 @@ export function useRecentFiles(projectId: string, keep: readonly string[] = []) 
     return { projectId, files: update(base) };
   }), [projectId]);
   const save = useCallback((next: RecentFile[]) => {
-    try { localStorage.setItem(key(projectId), JSON.stringify(next)); } catch { /* storage full or off: the tabs still work for this page */ }
+    writeStored(key(projectId), JSON.stringify(next));
     return next;
   }, [projectId]);
 

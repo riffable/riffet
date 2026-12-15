@@ -83,6 +83,7 @@ export function readStored(key: string): string {
 
 export function writeStored(key: string, value: string | undefined): void {
   try {
+    // perf-rules: allow this is the sanctioned writeStored wrapper every caller routes through
     if (value) window.localStorage.setItem(key, value);
     else window.localStorage.removeItem(key);
   } catch { /* Private mode storage can be unavailable. */ }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { LINK_BUDGET, type LinkAuditEntry, type LinkInfo, type LinkInviteResult, type LinkSelfInfo, type LinkUpdateRequest } from '@contracts';
 import { IconCircleAlert, IconEllipsis, IconExternalLink, IconHistory, IconLink, IconPencilLine, IconRefreshCw, IconTerminal, IconUnlink } from '@/components/icons';
@@ -12,6 +12,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
 import { hostInfo } from '@/lib/platform';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, errorMessage, timeAgo } from '@/lib/utils';
 import { formatServerPlatform } from '../useServerLabel';
 import { SettingsGroup, SettingsRow } from './SettingsLayout';
@@ -33,17 +34,19 @@ export function LinksSection() {
   const [dialog, setDialog] = useState<'ssh' | 'invite' | 'join'>();
   const [editing, setEditing] = useState<LinkInfo>();
   const [auditing, setAuditing] = useState<LinkInfo>();
+  const readRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const controller = new AbortController();
     const read = () => api.links(controller.signal)
       .then(({ links: list, self: selfInfo }) => { setLinks(list); if (selfInfo) setSelf(selfInfo); setError(''); })
       .catch((reason) => { if (!controller.signal.aborted) setError(errorMessage(reason, t`无法读取互联的服务器`)); });
+    readRef.current = read;
     void read();
-    // A tunnel coming up or dropping shows while the page is open.
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void read(); }, LINK_BUDGET.settingsPollMs);
-    return () => { controller.abort(); window.clearInterval(timer); };
+    return () => { controller.abort(); readRef.current = () => {}; };
   }, [revision]);
+  // A tunnel coming up or dropping shows while the page is open; the shared hook skips hidden tabs.
+  useVisibleInterval(() => readRef.current(), LINK_BUDGET.settingsPollMs);
 
   const refresh = () => setRevision((value) => value + 1);
   const run = async (serverId: string, action: () => Promise<unknown>, failure: string) => {

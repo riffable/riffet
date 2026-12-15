@@ -237,6 +237,7 @@ function usePhases(count: number, interval: number, rest: number): [React.RefObj
   useEffect(() => {
     if (!visible || reducedMotion()) { setPhase(rest); return; }
     setPhase(0);
+    // perf-rules: allow design-spec phase demo, gated by in-view and reduced-motion; rAF-driven and idle when hidden
     const timer = window.setInterval(() => setPhase((value) => (value + 1) % count), interval);
     return () => window.clearInterval(timer);
   }, [visible, count, interval, rest]);

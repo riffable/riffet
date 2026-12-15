@@ -11,6 +11,7 @@ import { api } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
 import { formatDuration } from '@/lib/stats-format';
 import { toast } from '@/lib/toast';
+import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { errorMessage, formatBytes, timeAgo } from '@/lib/utils';
 import { LegendItem } from '../stats/chart-shared';
 import { SettingsGroup as Group, SettingsRow as Row } from './SettingsLayout';
@@ -81,12 +82,8 @@ function useStorage() {
   }, [refresh]);
 
   const scanning = data?.scanning ?? false;
-  useEffect(() => {
-    if (!scanning) return;
-    // Only while a scan runs: the figures otherwise change too slowly to be worth polling.
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, STORAGE_SCAN_MS.poll);
-    return () => window.clearInterval(timer);
-  }, [scanning, refresh]);
+  // Only while a scan runs: the figures otherwise change too slowly to be worth polling.
+  useVisibleInterval(() => void refresh(), STORAGE_SCAN_MS.poll, scanning);
 
   return { data, error, refresh, apply };
 }
