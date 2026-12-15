@@ -23,7 +23,7 @@ struct SessionRowMenu {
  * composed for its hover card. The relative label is in the text (not just the clock), so a
  * row's card ages at the same minute tick the list already re-renders on.
  */
-@MainActor func sessionHoverInfo(session: Session, project: String?, models: [ModelInfo], now: Int64) -> SessionHoverInfo {
+@MainActor func sessionHoverInfo(session: Session, project: String?, server: ServerBadgeInfo? = nil, models: [ModelInfo], now: Int64) -> SessionHoverInfo {
     let at = activityAt(session: session)
     let when = [relativeLabel(value: at, now: now) ?? "", formatDateTime(value: at) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     // The stored model is a raw selection (`…[context=1m,effort=high]`); the card repeats the
@@ -33,6 +33,8 @@ struct SessionRowMenu {
         title: session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle,
         state: session.state,
         project: project,
+        server: server?.label,
+        serverOffline: server?.offline ?? false,
         backend: session.agentID,
         agent: backendLabel(session.agentID),
         model: model.isEmpty ? nil : model,

@@ -25524,6 +25524,56 @@
           }
         }
       }
+    },
+    "服务器范围": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server scope"
+          }
+        }
+      }
+    },
+    "本机与本机发起": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This machine & remote from here"
+          }
+        }
+      }
+    },
+    "全部服务器": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All servers"
+          }
+        }
+      }
+    },
+    "仅本机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This machine only"
+          }
+        }
+      }
+    },
+    "恢复默认服务器范围": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset server scope"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

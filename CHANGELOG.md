@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The Mac sidebar now matches the web’s server scope: by default it lists this server’s conversations and remote ones started from here, adds a Server scope filter menu and resettable chip when linked servers are present, and marks remote sessions and projects with their server indicator.
 - Fixed Android file previews so supported audio and video play and seek without downloading the whole file first.
 - On Android, the conversation’s right sidebar lists Agent calls. Open a called conversation from the list and go back to the caller.
 - On Android, a circular down arrow in the lower-right corner of the terminal jumps back to live output, matching the conversation screen.

@@ -262,6 +262,18 @@ struct CustomSidebar: View {
     @ViewBuilder private func activeFilterChips(_ style: StyleSpec) -> some View {
         if workbench.sidebar.hasActiveFilters {
             FlowLayout(spacing: Space.xs) {
+                if workbench.sidebar.serverFiltered {
+                    let filter = workbench.sidebar.serverFilter
+                    let symbol = filter == "all" ? "link" : filter == "local" ? "laptopcomputer" : "server.rack"
+                    let title: String = {
+                        if filter == "all" { return String(localized: "全部服务器") }
+                        if filter == "local" { return String(localized: "仅本机") }
+                        return workbench.sidebar.peerServers.first(where: { $0.id == filter })?.name ?? filter
+                    }()
+                    filterChip(symbol: symbol, title: title, clearHelp: String(localized: "恢复默认服务器范围"), style: style) {
+                        workbench.sidebar.serverFilter = "relevant"
+                    }
+                }
                 if workbench.sidebar.activeOnly {
                     filterChip(title: String(localized: "仅进行中"), clearHelp: String(localized: "取消仅进行中筛选"), style: style) {
                         workbench.sidebar.activeOnly = false
@@ -321,7 +333,7 @@ struct CustomSidebar: View {
 
     private func emptyMessage(tree: Bool) -> String {
         let sidebar = workbench.sidebar
-        if !sidebar.inlineNeedle.isEmpty || !sidebar.tag.isEmpty || sidebar.showArchived || (sidebar.unreadOnly && sidebar.activeOnly) {
+        if !sidebar.inlineNeedle.isEmpty || !sidebar.tag.isEmpty || sidebar.serverFiltered || sidebar.showArchived || (sidebar.unreadOnly && sidebar.activeOnly) {
             return String(localized: "没有匹配的结果")
         }
         if sidebar.unreadOnly { return String(localized: "没有未读会话") }
@@ -482,14 +494,16 @@ struct CustomSidebar: View {
             ? displayProject.map { $0.isTaskWorkspace ? String(localized: "未关联项目") : $0.name }
             : nil
         let now = Int64(workbench.minute.timeIntervalSince1970 * 1000)
+        let serverBadge = workbench.sidebar.serverBadges[session.id]
         return CustomSessionRow(
             session: session,
             title: title,
             quiet: quiet,
-            info: { sessionHoverInfo(session: session, project: displayProject?.name, models: workbench.catalogs.cached(for: session)?.models ?? [], now: now) },
+            info: { sessionHoverInfo(session: session, project: displayProject?.name, server: serverBadge, models: workbench.catalogs.cached(for: session)?.models ?? [], now: now) },
             selected: workbench.sidebarRowSelected(session),
             taskStatus: session.workItemId.flatMap { workbench.sidebar.taskStatuses[$0] },
             projectName: projectName,
+            serverBadge: serverBadge,
             activity: relativeLabel(value: activityAt(session: session), now: now),
             style: style,
             menu: workbench.sidebarRowMenu(for: session, rename: { renameText = session.title; renaming = session }, editTags: { taggingSession = session }),

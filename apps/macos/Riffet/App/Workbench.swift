@@ -255,6 +255,7 @@ final class Workbench {
                 if let id = homeProjectId { visitProject(id) }
                 if showingHome { loadReferences(sessionId: nil, projectId: homeProjectId) }
             }
+            sidebar.selectedProjectChanged()
             guard showingHome else { return }
             terminalDock.hide()
             exitInspectorMaximized()
@@ -987,6 +988,7 @@ final class Workbench {
         homeTaskSelection = id ?? "__projectless__"
         UserDefaults.standard.set(homeTaskSelection, forKey: homeTaskSelectionKey)
         homeProjectId = id
+        sidebar.selectedProjectChanged()
     }
 
     /// Opens the quick-chat tab with text supplied by a system entry, or the task composer

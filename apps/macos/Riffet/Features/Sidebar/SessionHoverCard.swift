@@ -8,6 +8,8 @@ struct SessionHoverInfo: Equatable {
     var title: String
     var state: SessionState
     var project: String?
+    var server: String? = nil
+    var serverOffline = false
     /// Backend identity behind the display name in `agent`, for its mark.
     var backend: String
     var agent: String
@@ -43,6 +45,11 @@ struct SessionHoverCardView: View {
                 if let project = info.project, !project.isEmpty {
                     line { symbol("folder") } text: { project }
                 }
+                if let server = info.server, !server.isEmpty {
+                    let tint = info.serverOffline ? palette.warning : palette.fg2
+                    let iconTint = info.serverOffline ? palette.warning : palette.fg4
+                    line(tint: tint) { symbol("server.rack", tint: iconTint) } text: { server }
+                }
                 line { symbol("clock") } text: { info.activity }
             }
         }
@@ -63,16 +70,16 @@ struct SessionHoverCardView: View {
             .overlay(shape.strokeBorder(palette.line, lineWidth: 1 / max(1, displayScale)))
     }
 
-    private func symbol(_ name: String) -> some View {
-        Image(icon: name).font(.riffet(size: S(10.5))).foregroundStyle(palette.fg4)
+    private func symbol(_ name: String, tint: Color? = nil) -> some View {
+        Image(icon: name).font(.riffet(size: S(10.5))).foregroundStyle(tint ?? palette.fg4)
     }
 
-    private func line<Icon: View>(@ViewBuilder icon: () -> Icon, text: () -> String) -> some View {
+    private func line<Icon: View>(tint: Color? = nil, @ViewBuilder icon: () -> Icon, text: () -> String) -> some View {
         HStack(spacing: Space.sm) {
             icon().frame(width: 12)
             Text(text())
                 .font(.riffet(size: S(12)))
-                .foregroundStyle(palette.fg2)
+                .foregroundStyle(tint ?? palette.fg2)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }

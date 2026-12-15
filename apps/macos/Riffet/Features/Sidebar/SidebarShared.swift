@@ -255,6 +255,17 @@ enum SidebarFilterMenu {
         add(String(localized: "只看未读"), on: workbench.sidebar.unreadOnly) { workbench.sidebar.unreadOnly.toggle() }
         add(String(localized: "仅进行中"), on: workbench.sidebar.activeOnly) { workbench.sidebar.activeOnly.toggle() }
         menu.addItem(MenuAction.item(String(localized: "全部标为已读")) { Task { try? await workbench.store.markAllSeen() } })
+        let peers = workbench.sidebar.peerServers
+        if !peers.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: String(localized: "服务器范围")))
+            add(String(localized: "本机与本机发起"), on: workbench.sidebar.serverFilter == "relevant") { workbench.sidebar.serverFilter = "relevant" }
+            add(String(localized: "全部服务器"), on: workbench.sidebar.serverFilter == "all") { workbench.sidebar.serverFilter = "all" }
+            add(String(localized: "仅本机"), on: workbench.sidebar.serverFilter == "local") { workbench.sidebar.serverFilter = "local" }
+            for peer in peers {
+                add(peer.name, on: workbench.sidebar.serverFilter == peer.id) { workbench.sidebar.serverFilter = peer.id }
+            }
+        }
         let tags = workbench.sidebar.availableTags
         if !tags.isEmpty {
             menu.addItem(.separator())

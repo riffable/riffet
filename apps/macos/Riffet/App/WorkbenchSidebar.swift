@@ -17,6 +17,8 @@ final class WorkbenchSidebar {
     private(set) var availableTags: [String] = []
     /// Each task's status by its id, for the rows of the conversations that belong to one.
     private(set) var taskStatuses: [String: String] = [:]
+    /// Linked server badges for visible sessions and projects, recomputed only when they change.
+    private(set) var serverBadges: [String: ServerBadgeInfo] = [:]
     /// How the reader arranged the sidebar (`PROJECT` or `TIME`).
     var layout: String = UserDefaults.standard.string(forKey: "riffet.sidebar-layout") ?? "TIME" {
         didSet { UserDefaults.standard.set(layout, forKey: "riffet.sidebar-layout"); rebuild() }
@@ -49,6 +51,32 @@ final class WorkbenchSidebar {
     var tag = "" {
         didSet { rebuild() }
     }
+    private static let serverFilterKey = "riffet.sidebar-server-filter"
+    /// Stored server scope (`"relevant"`, `"all"`, `"local"`, or a peer server's id).
+    private var storedServerFilter: String = UserDefaults.standard.string(forKey: "riffet.sidebar-server-filter") ?? "relevant"
+    /// Linked peers the workbench can operate (web `useSidebarSessions`'s `peerServers`).
+    var peerServers: [ServerInfo] {
+        guard let workbench else { return [] }
+        return workbench.servers.filter { !$0.isSelf && $0.outbound && $0.compatible }
+    }
+    var hasLinkedServers: Bool { !peerServers.isEmpty }
+    /// Active server scope: `"relevant"` (default, entry + remote started here), `"all"`, `"local"`, or a peer's `id`.
+    var serverFilter: String {
+        get {
+            let peers = peerServers
+            guard !peers.isEmpty else { return "relevant" }
+            if storedServerFilter == "all" || storedServerFilter == "local" || peers.contains(where: { $0.id == storedServerFilter }) {
+                return storedServerFilter
+            }
+            return "relevant"
+        }
+        set {
+            storedServerFilter = newValue
+            UserDefaults.standard.set(newValue == "relevant" ? nil : newValue, forKey: Self.serverFilterKey)
+            rebuild()
+        }
+    }
+    var serverFiltered: Bool { hasLinkedServers && serverFilter != "relevant" }
     /// Inline sidebar filter bar state, kept separate from the ⌘K palette's `query`.
     var inlineFilterOpen = false
     /// Projects the reader collapsed despite `forceOpen` during the current inline filter query.
@@ -64,7 +92,7 @@ final class WorkbenchSidebar {
         }
     }
     var inlineNeedle: String { inlineQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var hasActiveFilters: Bool { activeOnly || unreadOnly || showArchived || !tag.isEmpty }
+    var hasActiveFilters: Bool { serverFiltered || activeOnly || unreadOnly || showArchived || !tag.isEmpty }
     var query = "" {
         didSet { if query != oldValue { clearMessageHits() } }
     }
@@ -122,6 +150,7 @@ final class WorkbenchSidebar {
     /// The query [serverHits] answer; hits for another query are not shown.
     @ObservationIgnored private var serverQuery = ""
     @ObservationIgnored private var pending = false
+    @ObservationIgnored private var lastSelectedSidebarProjectId: String?
 
     static let projectLimit = 5
 
@@ -146,11 +175,51 @@ final class WorkbenchSidebar {
         }
     }
 
-    /// Call visibility and the unread/active filters depend on the currently open conversation.
+    private func scopeSpec(for filter: String) -> (ServerScopeKind, String?) {
+        switch filter {
+        case "all": (.all, nil)
+        case "local": (.local, nil)
+        case "relevant": (.relevant, nil)
+        default: (.peer, filter)
+        }
+    }
+
+    /// The sidebar group id of the project currently selected on Home or in the open conversation.
+    private var selectedSidebarProjectId: String? {
+        guard let workbench, let rawId = workbench.currentProjectId else { return nil }
+        var current = workbench.project(rawId)
+        var visited: Set<String> = []
+        while let project = current, let originId = project.worktree?.originProjectId, visited.insert(project.id).inserted {
+            guard let origin = workbench.project(originId) else { break }
+            current = origin
+        }
+        return current?.id
+    }
+
+    private var selectedProjectScopeChanged: Bool {
+        layout == "PROJECT"
+            && serverFilter == "relevant"
+            && list?.hasObjectServers() == true
+            && selectedSidebarProjectId != lastSelectedSidebarProjectId
+    }
+
+    /// Call visibility, server scope and the unread/active filters depend on the currently open conversation.
     func openSessionChanged(previous: Session? = nil) {
-        if unreadOnly || activeOnly || previous?.origin?.kind == "call" || workbench?.selected?.origin?.kind == "call" {
+        let outOfScopeChange: Bool = {
+            guard let list, list.hasObjectServers(), serverFilter != "all" else { return false }
+            let (scope, peerId) = scopeSpec(for: serverFilter)
+            if let previous, !HomeServersKt.inServerScope(session: previous, scope: scope, peerId: peerId, list: list) { return true }
+            if let current = workbench?.selected, !HomeServersKt.inServerScope(session: current, scope: scope, peerId: peerId, list: list) { return true }
+            return false
+        }()
+        if unreadOnly || activeOnly || outOfScopeChange || selectedProjectScopeChanged || previous?.origin?.kind == "call" || workbench?.selected?.origin?.kind == "call" {
             schedule()
         }
+    }
+
+    /// Project layout under `relevant` keeps the currently selected empty remote project visible.
+    func selectedProjectChanged() {
+        if selectedProjectScopeChanged { schedule() }
     }
 
     private func rebuild() {
@@ -159,10 +228,16 @@ final class WorkbenchSidebar {
         let statuses = Dictionary((list.workItems ?? []).map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
         if statuses != taskStatuses { taskStatuses = statuses }
         let open = openSessionId
+        let activeFilter = serverFilter
+        let (scope, peerId) = scopeSpec(for: activeFilter)
         let unlisted = SidebarModelKt.unlistedSessionIds(sessions: list.sessions, openSessionId: open, projects: list.projects)
         let assistantProjects = Set(list.projects.filter(\.isAssistant).map(\.id))
         let listed = list.sessions.filter {
-            $0.backendId != .chat && $0.agentMemberId == nil && !assistantProjects.contains($0.projectId) && !unlisted.contains($0.id)
+            $0.backendId != .chat
+                && $0.agentMemberId == nil
+                && !assistantProjects.contains($0.projectId)
+                && !unlisted.contains($0.id)
+                && ($0.id == open || activeFilter == "all" || HomeServersKt.inServerScope(session: $0, scope: scope, peerId: peerId, list: list))
         }
         let tags = Set(listed.lazy.filter { $0.archivedAt == nil }.flatMap(\.tags)).sorted()
         if tags != availableTags { availableTags = tags }
@@ -177,8 +252,34 @@ final class WorkbenchSidebar {
         } else {
             let groups = visibleGroups(projects: projects, sessions: sessions, query: inlineQuery, showArchived: showArchived)
             let keepEmpty = tag.isEmpty && !unreadOnly && !activeOnly && inlineNeedle.isEmpty
-            self.groups = keepEmpty ? groups : groups.filter { !$0.sessions.isEmpty }
+            let selectedProjectId = selectedSidebarProjectId
+            lastSelectedSidebarProjectId = selectedProjectId
+            self.groups = groups.filter { group in
+                if !group.sessions.isEmpty { return true }
+                guard keepEmpty, group.project.system == nil else { return false }
+                if activeFilter == "all" { return true }
+                let ownerServer = list.serverOf(objectId: group.project.id)
+                if activeFilter == "local" { return ownerServer.isEmpty }
+                if activeFilter == "relevant" { return ownerServer.isEmpty || group.project.id == selectedProjectId }
+                return ownerServer == activeFilter
+            }
         }
+        var badges: [String: ServerBadgeInfo] = [:]
+        if list.hasObjectServers() {
+            for session in sessions {
+                if let badge = HomeServersKt.serverBadgeFor(objectId: session.id, list: list) {
+                    badges[session.id] = badge
+                }
+            }
+            if layout == "PROJECT" {
+                for group in groups {
+                    if let badge = HomeServersKt.serverBadgeFor(objectId: group.project.id, list: list) {
+                        badges[group.project.id] = badge
+                    }
+                }
+            }
+        }
+        if badges != serverBadges { serverBadges = badges }
         if pinsInTabOrder, tabsShown { orderPinsAsTabs() }
     }
 

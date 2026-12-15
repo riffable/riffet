@@ -167,6 +167,8 @@ struct CustomSessionRow: View, Equatable {
     /// The project name in the time layout, where projects share one list. It comes up over the
     /// title's end under the pointer, so the title keeps the whole row at rest and never reflows.
     var projectName: String? = nil
+    /// Linked server badge for remote conversations; nil for the entry server.
+    var serverBadge: ServerBadgeInfo? = nil
     /// The relative time at the trailing edge; 待确认 takes its place while the agent waits.
     let activity: String?
     let style: StyleSpec
@@ -181,7 +183,7 @@ struct CustomSessionRow: View, Equatable {
 
     static func == (lhs: CustomSessionRow, rhs: CustomSessionRow) -> Bool {
         lhs.session == rhs.session && lhs.title == rhs.title && lhs.quiet == rhs.quiet && lhs.selected == rhs.selected && lhs.taskStatus == rhs.taskStatus
-            && lhs.projectName == rhs.projectName && lhs.activity == rhs.activity && lhs.style == rhs.style
+            && lhs.projectName == rhs.projectName && lhs.serverBadge == rhs.serverBadge && lhs.activity == rhs.activity && lhs.style == rhs.style
     }
 
     var body: some View {
@@ -215,6 +217,9 @@ struct CustomSessionRow: View, Equatable {
                     .overlay(alignment: .trailing) {
                         if let place { placeLabel(place).opacity(isHovered ? 1 : 0) }
                     }
+                if let serverBadge {
+                    serverBadgeView(serverBadge)
+                }
                 trailing
             }
             .padding(.horizontal, rowInset)
@@ -244,6 +249,30 @@ struct CustomSessionRow: View, Equatable {
                 .truncationMode(.tail)
         }
         .padding(.leading, Space.xs)
+    }
+
+    /// Quiet link icon when 1 peer exists, or short alias pill when 2+ peers exist (`docs/SERVER-LINKS.md §10`).
+    /// Full server name and offline status live in `SessionHoverCard`, so the row never pops two overlays.
+    @ViewBuilder private func serverBadgeView(_ badge: ServerBadgeInfo) -> some View {
+        let tint = badge.offline ? palette.warning : palette.fg4
+        if badge.multiPeer {
+            MaxWidth(limit: Space.xxl * 2) {
+                Text(badge.alias)
+                    .font(.riffet(size: S(style.text.label), design: .monospaced))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, Space.xs)
+            .padding(.vertical, Space.xxs)
+            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .accessibilityLabel(badge.label)
+        } else {
+            Image(icon: "link")
+                .font(.riffet(size: S(style.text.label)))
+                .foregroundStyle(tint)
+                .accessibilityLabel(badge.label)
+        }
     }
 
     /// The time, or 待确认 while the agent waits for the reader.
@@ -307,6 +336,15 @@ struct CustomProjectRow: View {
                             .font(.riffet(size: S(style.text.label - 1)))
                             .foregroundStyle(palette.fg4)
                             .accessibilityLabel("已置顶")
+                    }
+                    if let serverBadge = workbench.sidebar.serverBadges[project.id] {
+                        MaxWidth(limit: style.layout.sidebarWidth * 0.4) {
+                            Text(serverBadge.label)
+                                .font(.riffet(size: S(style.text.label)))
+                                .foregroundStyle(serverBadge.offline ? palette.warning : palette.fg4)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                     }
                     if let worktree = project.worktree {
                         Text(worktree.branch).font(.riffet(size: S(style.text.label), design: .monospaced)).foregroundStyle(palette.fg4).lineLimit(1)
