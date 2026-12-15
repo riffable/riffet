@@ -1155,6 +1155,10 @@ msgstr ""
 msgid "悬浮"
 msgstr ""
 
+#: src/app/panels/FilesPanel.tsx
+msgid "打开所在文件夹"
+msgstr ""
+
 #: src/app/panels/FileDiffDialog.tsx
 msgid "打开源码"
 msgstr ""
@@ -1244,11 +1248,6 @@ msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
-msgid "文件不存在"
-msgstr ""
-
-#: src/app/panels/FilesPanel.tsx
-#: src/app/panels/FileTabView.tsx
 msgid "文件可能已更改，或超过图片预览大小上限。"
 msgstr ""
 
@@ -1312,7 +1311,6 @@ msgctxt "panels-open-in-editor-failed"
 msgid "无法在编辑器中打开"
 msgstr ""
 
-#: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "无法打开文件"
 msgstr ""
@@ -1334,7 +1332,6 @@ msgstr ""
 msgid "无法读取文件"
 msgstr ""
 
-#: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTree.tsx
 msgid "无法读取目录"
 msgstr ""
@@ -1479,11 +1476,6 @@ msgstr ""
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "覆盖保存"
-msgstr ""
-
-#: src/app/panels/FilesPanel.tsx
-#: src/app/panels/FileTabView.tsx
-msgid "该文件在项目目录之外。可在「设置 → 文件与编辑器」中允许只读预览项目外文件。"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx

@@ -61,8 +61,56 @@ export function openProjectFile(projectId: string, path: string): void {
 }
 
 export function absolutePath(root: string | undefined, path: string): string {
-  if (path.startsWith('/') || path === '~' || path.startsWith('~/') || !root) return path;
+  if (isExplicitFilePath(path) || !root) return path;
   return `${root.replace(/\/+$/, '')}/${path}`;
+}
+
+const WINDOWS_PATH_ROOT = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+(?:[\\/]+|$))/;
+
+export function isExplicitFilePath(path: string): boolean {
+  return path.startsWith('/') || path.startsWith('\\\\') || path === '~' || path.startsWith('~/') || WINDOWS_PATH_ROOT.test(path);
+}
+
+/** A parent address on the server, preserving the spelling and separators it gave us. */
+export function parentFilePath(path: string): string | undefined {
+  const root = WINDOWS_PATH_ROOT.exec(path)?.[0];
+  if (root) {
+    const tail = path.slice(root.length).replace(/[\\/]+$/, '');
+    if (!tail) return undefined;
+    const separator = Math.max(tail.lastIndexOf('/'), tail.lastIndexOf('\\'));
+    return separator < 0 ? root : path.slice(0, root.length + separator);
+  }
+  const trimmed = path.replace(/\/+$/, '') || '/';
+  if (trimmed === '/' || trimmed === '~') return undefined;
+  const separator = trimmed.lastIndexOf('/');
+  return separator === 0 ? '/' : trimmed.slice(0, Math.max(0, separator));
+}
+
+/** An address inside this project can use its project-relative spelling for listing and file actions. */
+export function projectDirectoryAddress(root: string, address: string): string {
+  const windows = WINDOWS_PATH_ROOT.test(root);
+  const base = (windows ? root.replace(/\\/g, '/') : root).replace(/\/+$/, '');
+  const target = windows ? address.replace(/\\/g, '/') : address;
+  const prefix = windows ? base.toLowerCase() : base;
+  const comparable = windows ? target.toLowerCase() : target;
+  if (comparable === prefix || comparable === prefix + '/') return '';
+  if (comparable.startsWith(prefix + '/') && !target.split('/').includes('..')) return target.slice(base.length + 1);
+  return address;
+}
+
+/** A failed read belongs to the open file or directory, where it can explain what to do next. */
+export function fileReadFailure(error: unknown, kind: 'file' | 'directory', path: string) {
+  const code = error instanceof HttpError ? error.code : undefined;
+  if (code === 'PATH_DENIED') return { title: i18n._(msg`此位置受保护`) };
+  if (code === 'FILE_NOT_FOUND' || code === 'PATH_NOT_FOUND') {
+    return { title: kind === 'file' ? i18n._(msg`文件不存在`) : i18n._(msg`文件夹不存在`) };
+  }
+  const title = kind === 'file' ? i18n._(msg`无法打开文件`) : i18n._(msg`无法读取目录`);
+  if (kind === 'file' && code === 'INVALID_PATH' && isExplicitFilePath(path)) {
+    return { title, retry: true, description: i18n._(msg`可在文件所在服务器的「设置 → 文件与编辑器」中允许只读浏览项目外文件。`) };
+  }
+  const description = errorMessage(error, title);
+  return { title, description: description === title ? undefined : description, retry: code !== 'INVALID_PATH' && code !== 'PATH_OUTSIDE_PROJECT' && code !== 'NOT_A_FILE' && code !== 'NOT_A_DIRECTORY' };
 }
 
 /** The Clipboard API is missing on plain-HTTP LAN addresses, which is how phones usually connect. */

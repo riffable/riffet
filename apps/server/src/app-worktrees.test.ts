@@ -381,7 +381,7 @@ describe('app route surface after ACP removal', () => {
       const local = await call('POST', url, { path: 'artifact.json' });
       expect(local.statusCode).toBe(200);
       expect(local.json()).toEqual({ opened: true });
-      expect(reveal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: project.id }), 'artifact.json', { allowOutside: true });
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: project.id }), 'artifact.json', expect.objectContaining({ allowOutside: true }));
     } finally { reveal.mockRestore(); }
   });
 });

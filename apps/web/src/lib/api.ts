@@ -464,11 +464,11 @@ export const api = {
   setTerminalAppearance: (id: string, body: TerminalAppearance) => request<TerminalInfo>(`/api/terminals/${encodeURIComponent(id)}/appearance`, json('POST', body)),
   interruptTerminal: (id: string) => request<void>(`/api/terminals/${encodeURIComponent(id)}/interrupt`, json('POST')),
   deleteTerminal: (id: string) => request<void>(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  files: (projectId: string, path = '', limit?: number, offset?: number) => {
+  files: (projectId: string, path = '', limit?: number, offset?: number, signal?: AbortSignal) => {
     const params = new URLSearchParams({ path });
     if (limit !== undefined) params.set('limit', String(limit));
     if (offset !== undefined) params.set('offset', String(offset));
-    return request<FileEntry[]>(`/api/projects/${encodeURIComponent(projectId)}/files?${params.toString()}`);
+    return request<FileEntry[]>(`/api/projects/${encodeURIComponent(projectId)}/files?${params.toString()}`, signal ? { signal } : {});
   },
   find: (projectId: string, query: string, signal?: AbortSignal) => request<FileSearchResult | FileEntry[]>(`/api/projects/${encodeURIComponent(projectId)}/find?q=${encodeURIComponent(query)}`, signal ? { signal } : {}),
   search: (projectId: string, query: string, signal?: AbortSignal) => request<SearchHit[]>(`/api/projects/${encodeURIComponent(projectId)}/search?q=${encodeURIComponent(query)}`, signal ? { signal } : {}),

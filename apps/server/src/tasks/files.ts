@@ -28,7 +28,7 @@ export function projectContext(project: { id: string; name: string }, root: stri
       return stat(target).then(() => true, () => false);
     },
     async readText(relPath, maxBytes) {
-      const target = await resolveReadablePath(root, relPath, false, [stateDir]);
+      const target = await resolveReadablePath(root, relPath, [stateDir]);
       let handle;
       try { handle = await open(target, 'r'); } catch (error) { if (missing(error) || (error as NodeJS.ErrnoException).code === 'EISDIR') return undefined; throw error; }
       try {

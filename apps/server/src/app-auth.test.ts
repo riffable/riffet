@@ -53,6 +53,40 @@ describe('reading files outside the project', () => {
     const write = await call('PUT', `/api/projects/${origin.id}/file`, { path: target, content: 'changed', expectedHash: preview.json().hash });
     expect(write.statusCode).toBe(403);
     expect(await readFile(target, 'utf8')).toBe('worktree version');
+    const list = (dir: string) => call('GET', `/api/projects/${origin.id}/files?path=${encodeURIComponent(dir)}`);
+    expect((await list(directory)).statusCode).not.toBe(200);
+    await call('PATCH', '/api/settings', { allowOutsideRead: true });
+    expect((await read(origin.id, directory)).json().error.code).toBe('NOT_A_FILE');
+    expect((await list(directory)).json().map((entry: { name: string }) => entry.name)).toEqual(['example.ts', filename]);
+    expect((await list(stray)).statusCode).toBe(403);
+  });
+
+  it('lets a bound project browse member notes and outputs read-only without opening other state', async () => {
+    const { call, store, projectDir, stateDir } = await boot();
+    const project = store.createProject(await realpath(projectDir), 'Bound');
+    const other = store.createProject(await realpath(dirname(projectDir)), 'Unrelated');
+    const created = await call('POST', '/api/team/members', { name: 'Reviewer', scope: { kind: 'project', projectIds: [project.id] } });
+    expect(created.statusCode, created.body).toBe(201);
+    const home = join(await realpath(stateDir), 'team', created.json().id);
+    const memory = join(home, 'memory');
+    const note = join(memory, 'release.md');
+    await mkdir(join(home, 'files'), { recursive: true });
+    await writeFile(note, '# Release');
+    await writeFile(join(home, 'files', 'report.md'), 'Report');
+    await symlink(join(stateDir, 'access-token'), join(memory, 'link.md'));
+    const get = (resource: string, path: string, id = project.id) => call('GET', `/api/projects/${id}/${resource}?path=${encodeURIComponent(path)}`);
+    const preview = await get('file', note);
+    expect(preview.json()).toMatchObject({ path: note, content: '# Release' });
+    expect(preview.json().editable).not.toBe(true);
+    expect((await get('file/raw', join(home, 'files', 'report.md'))).body).toBe('Report');
+    expect((await get('file', memory)).json().error.code).toBe('NOT_A_FILE');
+    const entries = (await get('files', memory)).json();
+    expect(entries).toContainEqual(expect.objectContaining({ path: note }));
+    expect(entries).not.toContainEqual(expect.objectContaining({ name: 'link.md' }));
+    expect((await get('file', join(memory, 'link.md'))).statusCode).toBe(403);
+    expect((await get('files', home)).statusCode).toBe(403);
+    expect((await get('file', note, other.id)).statusCode).toBe(403);
+    expect((await call('PUT', `/api/projects/${project.id}/file`, { path: note, content: 'changed', expectedHash: preview.json().hash })).statusCode).toBe(403);
   });
 
   it('never serves the workbench state or credential files, even with outside reads enabled', async () => {
@@ -78,6 +112,11 @@ describe('reading files outside the project', () => {
     await symlink(join(stateDir, 'access-token'), join(outsideDir, 'innocent.txt'));
     expect((await read(join(outsideDir, 'innocent.txt'))).statusCode).toBe(403);
 
+    // Rejected names and symlinks must not consume a page or expose state through directory metadata.
+    const list = (path: string) => call('GET', `/api/projects/${project.id}/files?limit=1&path=${encodeURIComponent(path)}`);
+    expect((await list(outsideDir)).json()).toEqual([expect.objectContaining({ path: shot, name: 'shot.txt' })]);
+    expect((await list(stateDir)).statusCode).toBe(403);
+
     // A project's own .env stays readable, but a project above the state directory cannot reach it.
     await writeFile(join(projectDir, '.env'), 'LOCAL=1\n');
     expect((await read('.env')).statusCode).toBe(200);
@@ -96,6 +135,8 @@ describe('reading files outside the project', () => {
     expect((await call('GET', url)).statusCode).toBe(200);
     const relayed = await app.inject({ method: 'GET', url, headers: { host: '127.0.0.1:4317', 'x-forwarded-for': '100.64.0.7' } });
     expect(relayed.statusCode).not.toBe(200);
+    const directory = `/api/projects/${project.id}/files?path=${encodeURIComponent(outsideDir)}`;
+    expect((await app.inject({ method: 'GET', url: directory, headers: { host: '127.0.0.1:4317', 'x-forwarded-for': '100.64.0.7' } })).statusCode).not.toBe(200);
   });
 
   it('defaults outside reads off when the server listens beyond loopback', async () => {

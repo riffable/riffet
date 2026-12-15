@@ -22,7 +22,7 @@ export async function resolveWritablePath(root: string, input: string, deniedRoo
   const real = await canonicalPath(target);
   const realRoot = await canonicalPath(root);
   if (isGitMetadataPath(path.relative(root, target)) || isGitMetadataPath(path.relative(realRoot, real))) throw new AppError('PATH_DENIED', 'Git\'s own files are not changed through the workbench', 403);
-  if (await isSecretPath(real, deniedRoots, false, [], undefined, [], await worktreeProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be changed through the workbench', 403);
+  if (await isSecretPath(real, deniedRoots, false, {}, await worktreeProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be changed through the workbench', 403);
   return { target, relative };
 }
 

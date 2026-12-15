@@ -108,7 +108,7 @@
     <!-- Files and editor -->
     <string name="settings_file_access">文件访问</string>
     <string name="settings_allow_outside_read">允许预览项目外的文件</string>
-    <string name="settings_allow_outside_read_desc">只读；文件树和搜索仍限项目内</string>
+    <string name="settings_allow_outside_read_desc">可只读浏览项目外目录，搜索和编辑仅限项目内。</string>
     <string name="settings_editor">编辑器</string>
     <string name="settings_editor_command">编辑器命令</string>
     <string name="settings_editor_command_desc">在服务器电脑上打开文件时使用。</string>

@@ -3979,12 +3979,12 @@
         }
       }
     },
-    "只读；文件树和搜索仍限项目内" : {
+    "可只读浏览项目外目录，搜索和编辑仅限项目内。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read-only; the file tree and search stay in the project"
+            "value" : "Browse folders outside the project in read-only mode. Search and editing stay within the project."
           }
         }
       }

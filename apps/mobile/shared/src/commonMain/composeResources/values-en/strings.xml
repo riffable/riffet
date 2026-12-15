@@ -108,7 +108,7 @@
     <!-- Files and editor -->
     <string name="settings_file_access">File access</string>
     <string name="settings_allow_outside_read">Allow previewing files outside the project</string>
-    <string name="settings_allow_outside_read_desc">Read-only; the file tree and search stay in the project</string>
+    <string name="settings_allow_outside_read_desc">Browse folders outside the project in read-only mode. Search and editing stay within the project.</string>
     <string name="settings_editor">Editor</string>
     <string name="settings_editor_command">Editor command</string>
     <string name="settings_editor_command_desc">Used when opening files on the server computer.</string>

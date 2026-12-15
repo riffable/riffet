@@ -236,6 +236,10 @@ msgctxt "run-state"
 msgid "取消"
 msgstr "Cancelled"
 
+#: src/lib/files.ts
+msgid "可在文件所在服务器的「设置 → 文件与编辑器」中允许只读浏览项目外文件。"
+msgstr "You can allow read-only access outside the project in Settings → Files & Editor on the server that hosts the file."
+
 #: src/lib/stats-series.ts
 msgid "周一"
 msgstr "Mon"
@@ -492,6 +496,14 @@ msgid "数字"
 msgstr "Number"
 
 #: src/lib/files.ts
+msgid "文件不存在"
+msgstr "File not found"
+
+#: src/lib/files.ts
+msgid "文件夹不存在"
+msgstr "Folder not found"
+
+#: src/lib/files.ts
 msgid "文件夹太大，无法打包下载（上限 2 万个文件或 2 GiB）"
 msgstr "Folder is too large to download as an archive (limit: 20,000 files or 2 GiB)"
 
@@ -527,6 +539,10 @@ msgstr "Couldn't save the outgoing message. Check the browser's storage space."
 msgid "无法打包下载"
 msgstr "Couldn't download the archive"
 
+#: src/lib/files.ts
+msgid "无法打开文件"
+msgstr "Couldn't open the file"
+
 #: src/components/ui/secret-input.tsx
 #: src/lib/files.ts
 msgid "无法访问剪贴板"
@@ -535,6 +551,10 @@ msgstr "Couldn't access the clipboard"
 #: src/components/ui/secret-input.tsx
 msgid "无法读取密钥"
 msgstr "Couldn't read the key"
+
+#: src/lib/files.ts
+msgid "无法读取目录"
+msgstr "Couldn't read the folder"
 
 #: src/lib/api/native-outbox.ts
 msgid "无法读取补充草稿，请恢复后重试"
@@ -636,6 +656,10 @@ msgstr "Body text"
 #: src/lib/theme-role-labels.ts
 msgid "正文 / 页面"
 msgstr "Body text / Page"
+
+#: src/lib/files.ts
+msgid "此位置受保护"
+msgstr "This location is protected"
 
 #: src/lib/theme-role-labels.ts
 msgid "气泡背景"

@@ -20,7 +20,7 @@ verify:
 
 - 所有读写必经 `scope.ts#resolveReadablePath` 与 `write.ts#resolveWritablePath`（禁直调 `readFile`/`writeFile`/`rename`/`rm`）；写边界拒项目根、`.git`（不分大小写、去 Windows 尾点/空格，对写名与真实路径各判一次）、状态目录与凭证目录。
 - 保存必比对 `expectedHash`（sha256），写/移/删/撤共用项目锁 `write.ts#FileWrites.locked`；`FilePreview.editable` 须与 `save` 一致；删除先落槽位记录再移文件（防 `write.ts#FileWrites.prune` 并发误删）；写后调 `noteWrite`（接 `apps/server/src/backends/shared/workspace-observer.ts#noteEdit`）。
-- 项目外读仅在 `allowOutsideRead` 开启时放行常规文件（`scope.ts#resolveExternalFile`），凭证路径（`scope.ts#isSecretPath`，含软链）始终拒；只读特例：当前 `stateDir` 下 Antigravity `brain`、Cursor `cursor-standing` 产物、`~/.trae/cli/plans/`，以及 `generatedImageHomes` 图片路由。
+- `allowOutsideRead` 放行项目外常规文件和单层目录（`scope.ts#resolveExternalPath`）。凭证按真实路径拦截，目录分页前排除软链、特殊文件和敏感项。产物例外见 `scope.ts#readableArtifactRoot`，生成图片走 `generatedImageHomes`。
 - 成员项目根（`scope.ts#memberProjectRoot`）根内按普通项目可读（禁写与外链）；托管 worktree 根（`scope.ts#worktreeProjectRoot` / `stateProjectRoot`）根内可读写，`.git`/软链逃逸/同级 worktree 仍拒。
 - `~/` 先经 `scope.ts#expandHomePath` 展开；图片 MIME 看字节（`index.ts#previewImageMimeType`），读文件带上限并复核（`index.ts#readFileBounded`）；附件 base64 校验必须线性防 V8 正则栈溢出。
 - 打包在 git 区只含 git 可见文件，非 git 跳软链与 `node_modules`，超限报错（`download.ts#gitArchiveEntries`）；取消选择器靠退出码/哨兵不解 stderr（`index.ts#pickerCancelled`）；插件 `host.code` 只经 `WorkspaceService` 符号接口。
@@ -30,6 +30,8 @@ verify:
 - 倒排 `postings` 只增不减、`rebuild` 清空并标 `files.unread`（超 `fileBytes`/含 NUL/worker 死亦未读）；含 `$` 词连同拆段记录；变动核对只用 `git diff-files`/`git diff-index --cached` + `GIT_OPTIONAL_LOCKS=0`；`symbols/store.ts#wordHash` 与 worker 保持一致，改结构升 `SCHEMA_VERSION`。
 
 ## 外部行为
+
+- 项目成员的 memory 和 files 目录只在文件路由核对项目绑定后按项目外设置只读放行。经服务器链接不授予成员访问权。
 
 - 普通文件分块写入由 `attachment-uploads.ts#AttachmentUploads` 管理。大文件只通过 `readAttachmentMetadata` 取得已校验路径，下载按范围读取，交付给 CLI 时复制到带原文件名的路径。`readAttachment` 只给需要完整字节的操作，保留 24 MiB 上限。
 

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconArrowDownToLine, IconArrowLeft, IconBinary, IconChevronRight, IconCopy, IconCornerUpRight, IconDownload, IconEllipsis, IconExternalLink, IconEye, IconFile, IconFileCode2, IconFilePlus, IconFolder, IconFolderPlus, IconImage, IconPencilLine, IconPlus, IconRefreshCw, IconSearch, IconSquareArrowOutUpRight, IconStar, IconTarget, IconTrash2, IconX } from '@/components/icons';
+import { IconArrowDownToLine, IconArrowLeft, IconBinary, IconChevronRight, IconCopy, IconCornerUpRight, IconDownload, IconEllipsis, IconExternalLink, IconEye, IconFile, IconFileCode2, IconFilePlus, IconFolder, IconFolderOpen, IconFolderPlus, IconImage, IconPencilLine, IconPlus, IconRefreshCw, IconSearch, IconSquareArrowOutUpRight, IconStar, IconTarget, IconTrash2, IconX } from '@/components/icons';
 import { WORKSPACE_PANE_BUDGET, type CodeLocation, type FileEntry, type FilePreview, type SearchHit } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { ContentPreview } from '@/components/ContentPreview';
@@ -17,7 +17,8 @@ import { registerBounded } from '@/lib/cache-registry';
 import { isAssistantProject } from '@/lib/project-family';
 import { isApplePlatform, shortcutLabel } from '@/lib/platform';
 import { matches, useShortcutHint } from '../shortcuts';
-import { absolutePath, copyWithToast, downloadProjectFile, downloadProjectFolder, openProjectFile, projectFileUrl } from '@/lib/files';
+import { absolutePath, copyWithToast, downloadProjectFile, downloadProjectFolder, fileReadFailure, isExplicitFilePath, openProjectFile, parentFilePath, projectDirectoryAddress, projectFileUrl } from '@/lib/files';
+import { serverOfObject } from '@/lib/server-routing';
 import { HtmlPagePreview } from './HtmlPagePreview';
 import { toast } from '@/lib/toast';
 import { isPluginDiagramFile, usePreviewTheme } from '@/lib/content-preview';
@@ -44,7 +45,7 @@ import { useFileEditing } from './useFileEditing';
 import { useFileOperations } from './useFileOperations';
 import { useServerAvailability } from '../state/serverAvailability';
 import { Notice } from '@/components/ui/notice';
-import { useLists, useStores, useUi } from '../state/stores';
+import { useCatalog, useLists, useSettings, useStores, useUi } from '../state/stores';
 import { quoteIntoComposer } from '../session/composerQuotes';
 import { viewIcon } from '@/plugins/viewIcons';
 import { PluginView } from '@/plugins/PluginView';
@@ -62,13 +63,14 @@ const rowAction = 'grid size-5 shrink-0 place-items-center rounded text-fg-3 opa
 function FileMenu({ projectId, root, path, kind, open, onOpenChange, onReference, onOpenInEditor, onRevealInFinder, favorited, onToggleFavorite, writes }: {
   projectId: string; root: string; path: string; kind: FileEntry['kind'];
   open: boolean; onOpenChange: (open: boolean) => void;
-  onReference?: () => void; onOpenInEditor: () => void; onRevealInFinder?: () => void;
+  onReference?: () => void; onOpenInEditor?: () => void; onRevealInFinder?: () => void;
   /** Folders only: whether it is one of the project's favorites, and the switch. */
   favorited?: boolean; onToggleFavorite?: () => void;
   /** Where the server writes files: creating inside a folder, renaming and deleting. */
   writes?: { onCreate: (kind: FileEntry['kind']) => void; onRename: () => void; onDelete: () => void } | undefined;
 }) {
   const { t } = useLingui();
+  const outside = isExplicitFilePath(path);
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
@@ -81,21 +83,21 @@ function FileMenu({ projectId, root, path, kind, open, onOpenChange, onReference
             <DropdownMenuItem onSelect={() => downloadProjectFile(projectId, path)}><IconDownload /><Trans>下载</Trans></DropdownMenuItem>
             <DropdownMenuItem onSelect={() => openProjectFile(projectId, path)}><IconExternalLink /><Trans>在新标签页打开</Trans></DropdownMenuItem>
           </>
-        ) : (
+        ) : !outside && (
           <>
             {onToggleFavorite && <DropdownMenuItem onSelect={onToggleFavorite}><IconStar />{favorited ? <Trans>取消收藏</Trans> : <Trans>收藏文件夹</Trans>}</DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => void downloadProjectFolder(projectId, path)}><IconDownload /><Trans>下载为 ZIP</Trans></DropdownMenuItem>
           </>
         )}
-        <DropdownMenuItem onSelect={onOpenInEditor}><IconSquareArrowOutUpRight /><Trans>在编辑器中打开</Trans></DropdownMenuItem>
+        {onOpenInEditor && <DropdownMenuItem onSelect={onOpenInEditor}><IconSquareArrowOutUpRight /><Trans>在编辑器中打开</Trans></DropdownMenuItem>}
         {onRevealInFinder && <DropdownMenuItem onSelect={onRevealInFinder}><IconFolder /><Trans>在 Finder 中显示</Trans></DropdownMenuItem>}
         {writes && kind === 'directory' && <>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => writes.onCreate('file')}><IconFilePlus /><Trans>新建文件</Trans></DropdownMenuItem>
           <DropdownMenuItem onSelect={() => writes.onCreate('directory')}><IconFolderPlus /><Trans>新建文件夹</Trans></DropdownMenuItem>
         </>}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => void copyWithToast(path, t`已复制相对路径`)}><IconCopy /><Trans>复制相对路径</Trans></DropdownMenuItem>
+        {(!outside || kind === 'file') && <DropdownMenuSeparator />}
+        {!outside && <DropdownMenuItem onSelect={() => void copyWithToast(path, t`已复制相对路径`)}><IconCopy /><Trans>复制相对路径</Trans></DropdownMenuItem>}
         <DropdownMenuItem onSelect={() => void copyWithToast(absolutePath(root, path), t`已复制绝对路径`)}><IconCopy /><Trans>复制绝对路径</Trans></DropdownMenuItem>
         {writes && <>
           <DropdownMenuSeparator />
@@ -147,6 +149,15 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const panelOpen = useUi((state) => state.panelOpen);
   const [searchOpen, setSearchOpen] = useState(false);
   const [path, setPath] = useState(() => panelViewStates.get(project.id)?.path ?? '');
+  const outsideDirectory = isExplicitFilePath(path);
+  const parentDir = parentFilePath(path);
+  const projectParentDir = parentFilePath(project.cwd);
+  const serverId = serverOfObject(project.id);
+  const localOutsideRead = useSettings((settings) => settings.allowOutsideRead);
+  const remoteOutsideRead = useCatalog((catalog) => serverId ? catalog.remoteSettings[serverId]?.allowOutsideRead : undefined);
+  const allowOutsideRead = (serverId ? remoteOutsideRead : localOutsideRead) !== false;
+  const directoryUp = !allowOutsideRead && outsideDirectory ? undefined : parentDir ?? (!path && allowOutsideRead ? projectParentDir : undefined);
+  const [listingFailure, setListingFailure] = useState<ReturnType<typeof fileReadFailure>>();
   const [entries, setEntries] = useState<FileEntry[]>([]);
   /** This project's favorite folders, relative to its root; read while the files view shows. */
   const favorites = useFolderFavorites(project.id, panelOpen && shown);
@@ -210,9 +221,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const [imageLoadError, setImageLoadError] = useState(false);
   const [openImageKey, setOpenImageKey] = useState<string>();
   const previewImageThumb = useRef<HTMLImageElement>(null);
-  // A missing or outside-blocked file says so in place; retrying missing cannot help, and a toast would say it twice.
-  const [previewMissing, setPreviewMissing] = useState(false);
-  /** Another way to look at the open file: its bytes, or the end of a long text. */
+  const [previewFailure, setPreviewFailure] = useState<ReturnType<typeof fileReadFailure>>();
   /** Another way to view the open file: hex, its end, or a plugin's view of it (its view id). */
   const [viewAs, setViewAs] = useState<'hex' | 'tail' | (string & {})>();
   const fileViews = useFileViews(project, previewFilePath);
@@ -221,7 +230,6 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     ? `${project.id}\0${preview.path}\0${preview.hash}`
     : undefined;
   if (openImageKey !== undefined && openImageKey !== imageKey) setOpenImageKey(undefined);
-  const [previewBlocked, setPreviewBlocked] = useState(false);
   const previewRequest = useRef(0);
   /** `openPreview` / `clearPreview`, for handlers set up before them. */
   const openPreviewRef = useRef<(path: string, mode?: TabOpenMode) => Promise<void>>(async () => undefined);
@@ -250,7 +258,6 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const [treeWidth, setTreeWidth] = useState(savedTreeWidth);
   const treeColumn = useRef<HTMLDivElement>(null);
   const settleTreeWidth = (width: number) => { setTreeWidth(width); writeStored(TREE_WIDTH.key, String(width)); };
-  const [previewLoading, setPreviewLoading] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   /** Bumped by Refresh: a rendered page reloads even when its file did not change, as a browser's would. */
   const [pageReload, setPageReload] = useState(0);
@@ -321,14 +328,15 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     for (const holder of [usagesAbort, definitionAbort, searchAbort]) holder.current?.abort();
     paginationRequest.current = undefined; handledPreviewToken.current = undefined; here.current = undefined;
     setHistory([]); setUsages(undefined); setSymbolMenu(undefined); setNavigating(false); setJump(undefined); setQuickOpen(undefined);
-    setReveal(undefined); setSiteEntry(undefined); setViewAs(undefined); setPreviewMissing(false); setPreviewBlocked(false); setImageLoadError(false);
+    setReveal(undefined); setSiteEntry(undefined); setViewAs(undefined); setPreviewFailure(undefined); setImageLoadError(false);
     topLines.current.clear();
     directoryVisits.current.clear(); searchScroll.current = 0; focusSearch.current = false;
     const saved = panelViewStates.get(project.id);
     if (saved?.previewPath && saved.topLine) topLines.current.set(saved.previewPath, saved.topLine);
     pendingRestore.current = { projectId: project.id, saved };
     syncedProject.current = undefined;
-    setFetching(false); setPreviewLoading(false); setSearching(false); setLoadingMore(false); setPath(saved?.path ?? ''); setPreviewPath(undefined); setPreview(undefined);
+    setFetching(false); setSearching(false); setLoadingMore(false); setPath(saved?.path ?? ''); setPreviewPath(undefined); setPreview(undefined);
+    setListingFailure(undefined);
     setEntries([]); setHasMore(false); setSearchOpen(false); setQuery(''); setFound(undefined); setHits(undefined); setMenuPath(undefined);
     return () => {
       previewRequest.current += 1; searchRequest.current += 1; listingRequest.current += 1; usagesRequest.current += 1; definitionRequest.current += 1;
@@ -343,10 +351,19 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     const request = ++listingRequest.current;
     paginationRequest.current = undefined;
     setLoadingMore(false);
-    if (!panelOpen || !shown || wide) return;
+    if (!allowOutsideRead) {
+      for (const dir of directoryVisits.current.keys()) if (isExplicitFilePath(dir)) directoryVisits.current.delete(dir);
+    }
+    if (outsideDirectory && !allowOutsideRead) {
+      setPath(''); setEntries([]); setHasMore(false); setFetching(false); setListingFailure(undefined);
+      return;
+    }
+    if (!panelOpen || !shown || (wide && !outsideDirectory)) return;
+    const controller = new AbortController();
     const cached = getDirectoryVisit(path);
     setEntries(cached?.entries ?? []);
     setHasMore(cached?.hasMore ?? false);
+    setListingFailure(undefined);
     setFetching(true);
     void (async () => {
       try {
@@ -354,18 +371,26 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         const result: FileEntry[] = [];
         let more = false;
         do {
-          const page = await api.files(project.id, path, PAGE, result.length);
+          const page = await api.files(project.id, path, PAGE, result.length, controller.signal);
           if (request !== listingRequest.current) return;
           result.push(...page);
           more = page.length === PAGE;
         } while (more && result.length < (cached?.entries.length ?? PAGE));
         setDirectoryVisit(path, { entries: result, hasMore: more, scrollTop: directoryVisits.current.get(path)?.scrollTop ?? 0 });
         setEntries(result); setHasMore(more);
-      } catch (error) { if (request === listingRequest.current) onError(errorMessage(error, t`无法读取目录`)); }
+      } catch (error) {
+        if (request !== listingRequest.current) return;
+        directoryVisits.current.delete(path);
+        setEntries([]); setHasMore(false);
+        setListingFailure(fileReadFailure(error, 'directory', path));
+      }
       finally { if (request === listingRequest.current) { setFetching(false); setListedKey(listingKey); } }
     })();
-    return () => { if (request === listingRequest.current) listingRequest.current += 1; };
-  }, [project.id, path, listingKey, shown, panelOpen, refreshToken, onError, wide, getDirectoryVisit, setDirectoryVisit]);
+    return () => {
+      if (request === listingRequest.current) listingRequest.current += 1;
+      controller.abort();
+    };
+  }, [project.id, path, listingKey, shown, panelOpen, refreshToken, wide, outsideDirectory, allowOutsideRead, getDirectoryVisit, setDirectoryVisit]);
 
   const rememberScroll = useCallback(() => {
     const visit = directoryVisits.current.get(path);
@@ -377,33 +402,41 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     previewRequest.current += 1;
     definitionRequest.current += 1; definitionAbort.current?.abort(); setNavigating(false);
     here.current = undefined;
-    setPreviewPath(undefined); setPreview(undefined); setPreviewLoading(false);
+    setPreviewPath(undefined); setPreview(undefined);
     setHistory([]); setJump(undefined); setSiteEntry(undefined); setViewAs(undefined);
-    setPreviewMissing(false); setPreviewBlocked(false); setImageLoadError(false);
+    setPreviewFailure(undefined); setImageLoadError(false);
   }, []);
   clearPreviewRef.current = clearPreview;
 
-  const closePreviewTab = (file: string) => {
+  const closePreviewTab = useCallback((file: string) => {
     if (fileTabs.preview === file && !fileDrafts.get(project.id, file)) {
       editorSessions.drop(panelEditorKey(project.id, file));
     }
     fileTabs.closePreview(file);
-  };
+  }, [fileTabs.preview, fileTabs.closePreview, project.id]);
 
-  const openDirectory = (next: string) => {
+  const openDirectory = useCallback((address: string) => {
+    const next = projectDirectoryAddress(project.cwd, address);
     rememberScroll();
-    if (previewFilePath !== undefined) closePreviewTab(previewFilePath);
-    clearPreview();
+    if (!wide) {
+      if (previewFilePathRef.current !== undefined) closePreviewTab(previewFilePathRef.current);
+      clearPreview();
+    } else if (next && !isExplicitFilePath(next)) {
+      setReveal((current) => ({ path: next, token: (current?.token ?? 0) + 1, expand: true }));
+    }
     searchRequest.current += 1;
     setSearchOpen(false); setSearching(false); setMenuPath(undefined);
     focusSearch.current = false;
+    usagesRequest.current += 1;
+    usagesAbort.current?.abort();
+    setUsages(undefined);
     if (next === path) return;
     // Invalidate before the next render, including a pending "load more" response.
     listingRequest.current += 1; paginationRequest.current = undefined;
     const cached = getDirectoryVisit(next);
-    setEntries(cached?.entries ?? []); setHasMore(cached?.hasMore ?? false); setLoadingMore(false);
+    setEntries(cached?.entries ?? []); setHasMore(cached?.hasMore ?? false); setLoadingMore(false); setListingFailure(undefined);
     setPath(next);
-  };
+  }, [rememberScroll, wide, closePreviewTab, clearPreview, path, getDirectoryVisit, project.cwd]);
 
   const goBack = () => {
     rememberScroll();
@@ -416,7 +449,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     else if (searchOpen) {
       searchRequest.current += 1;
       setSearchOpen(false); setSearching(false); focusSearch.current = false;
-    } else if (path) openDirectory(path.split('/').slice(0, -1).join('/'));
+    } else if (directoryUp !== undefined || path) openDirectory(directoryUp ?? '');
     else onClose();
   };
   const overlay = useOverlayState({
@@ -451,11 +484,9 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     setPreview((current) => current?.path === filePath ? current : undefined);
     setMenuPath(undefined);
     setImageLoadError(false);
-    setPreviewMissing(false);
-    setPreviewBlocked(false);
+    setPreviewFailure(undefined);
     setViewAs(undefined);
     setRendered(!line);
-    setPreviewLoading(true);
     if (revealTab) show();
     try {
       const result = await api.preview(project.id, filePath);
@@ -473,21 +504,22 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     }
     catch (error) {
       if (request !== previewRequest.current) return;
-      if (error instanceof HttpError && error.code === 'FILE_NOT_FOUND') { setPreviewMissing(true); return; }
+      if (error instanceof HttpError && error.code === 'NOT_A_FILE') {
+        fileTabs.close(filePath);
+        clearPreview();
+        openDirectory(filePath);
+        return;
+      }
       // Text too long to read whole: its end, which for a log is what is wanted.
       if (error instanceof HttpError && error.code === 'FILE_TOO_LARGE' && error.params?.size) {
         setPreview({ path: filePath, content: '', hash: '', size: Number(error.params.size), binary: false, truncated: true });
         setViewAs('tail');
         return;
       }
-      // The server refuses out-of-project paths when the setting is off; say so in Chinese
-      // instead of surfacing the raw "Path must stay inside the project directory".
-      const blocked = error instanceof HttpError && (error.code === 'PATH_OUTSIDE_PROJECT' || error.code === 'INVALID_PATH');
-      if (blocked) { setPreviewBlocked(true); return; }
-      onError(errorMessage(error, t`无法打开文件`));
+      setPreview(undefined);
+      setPreviewFailure(fileReadFailure(error, 'file', filePath));
     }
-    finally { if (request === previewRequest.current) setPreviewLoading(false); }
-  }, [project.id, onError, show, rememberScroll, recent.touch, openFileTab, fileTabs.normalize]);
+  }, [project.id, show, rememberScroll, recent.touch, openFileTab, fileTabs.normalize, fileTabs.close, clearPreview, openDirectory]);
   openPreviewRef.current = (file, mode) => openPreview(file, undefined, undefined, mode);
 
   /** Opens `to`, remembering the place it was asked from for Back. */
@@ -543,7 +575,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     const kept = wide ? [] : history;
     setUsages({ word: at.word, origin, locations: [], complete: false, searching: true, history: kept });
     setSearchOpen(false);
-    if (!wide) { previewRequest.current += 1; setPreviewPath(undefined); setPreview(undefined); setPreviewLoading(false); setHistory([]); }
+    if (!wide) { previewRequest.current += 1; setPreviewPath(undefined); setPreview(undefined); setPreviewFailure(undefined); setHistory([]); }
     void (async () => {
       for (const scope of ['module', 'project'] as const) {
         try {
@@ -671,11 +703,11 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     const entered = wide && !wasWide.current;
     wasWide.current = wide;
     if (!entered) return;
-    if (previewFilePath && !previewFilePath.startsWith('/') && !previewFilePath.startsWith('~')) {
+    if (previewFilePath && !isExplicitFilePath(previewFilePath)) {
       setReveal((current) => ({ path: previewFilePath, token: (current?.token ?? 0) + 1 }));
     } else if (usages && previewPath === undefined) {
       void openPreview(usages.origin.path, usages.origin.line);
-    } else if (path) {
+    } else if (path && !outsideDirectory) {
       setReveal((current) => ({ path, token: (current?.token ?? 0) + 1, expand: true }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to entering wide mode
@@ -737,17 +769,24 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       .finally(() => { if (paginationRequest.current === request) { paginationRequest.current = undefined; setLoadingMore(false); } });
   };
 
-  const refreshFiles = () => {
-    if (wide) setRefreshToken((value) => value + 1);
-    setPageReload((value) => value + 1);
-    // Refreshing a page reached by a link keeps the site it was reached in.
-    if (previewPath !== undefined) { const site = siteEntry; void openPreview(previewPath); setSiteEntry(site); return; }
+  const refreshDirectory = () => {
     rememberScroll();
     listingRequest.current += 1; paginationRequest.current = undefined;
     setFetching(true); setLoadingMore(false); setRefreshToken((value) => value + 1);
   };
 
-  const crumbs = path ? path.split('/') : [];
+  const refreshFiles = () => {
+    setPageReload((value) => value + 1);
+    refreshDirectory();
+    // Refreshing a page reached by a link keeps the site it was reached in.
+    if (previewPath !== undefined && (!previewFailure || previewFailure.retry)) {
+      const site = siteEntry;
+      void openPreview(previewPath);
+      setSiteEntry(site);
+    }
+  };
+
+  const crumbs = path && !outsideDirectory ? path.split('/') : [];
 
   const favoritesRow = (current: string | undefined, pick: (folder: string) => void) => favorites.favorites.length > 0 && (
     // The project's favorite folders, a jump away from wherever the listing is.
@@ -772,6 +811,8 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   /** A row's hover actions and its menu, for the listing and the tree alike. */
   const rowActions = (entry: FileEntry, full: string) => {
     const menuOpen = menuPath === full;
+    const outside = isExplicitFilePath(full);
+    const canOpen = !outside || entry.kind === 'file';
     return (
       <>
         {entry.kind === 'file' && (
@@ -784,36 +825,32 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
           projectId={project.id} root={project.cwd} path={full} kind={entry.kind}
           open={menuOpen} onOpenChange={(open) => setMenuPath(open ? full : undefined)}
           {...(entry.kind === 'file' ? { onReference: () => onReference({ path: full }) } : {})}
-          onOpenInEditor={() => openInEditor(full)}
-          {...(revealInFinder ? { onRevealInFinder: () => revealInFinder(full) } : {})}
-          {...(entry.kind === 'directory' ? { favorited: Boolean(favoriteAt(full)), onToggleFavorite: () => toggleFavorite(full) } : {})}
-          writes={writable ? { onCreate: (kind) => void operations.create(kind, full), onRename: () => void operations.rename(full), onDelete: () => void operations.remove(full) } : undefined}
+          {...(canOpen ? { onOpenInEditor: () => openInEditor(full) } : {})}
+          {...(canOpen && revealInFinder ? { onRevealInFinder: () => revealInFinder(full) } : {})}
+          {...(entry.kind === 'directory' && !outside ? { favorited: Boolean(favoriteAt(full)), onToggleFavorite: () => toggleFavorite(full) } : {})}
+          writes={writable && !outside ? { onCreate: (kind) => void operations.create(kind, full), onRename: () => void operations.rename(full), onDelete: () => void operations.remove(full) } : undefined}
         />
       </>
     );
   };
 
   const openSearch = () => { rememberScroll(); focusSearch.current = true; usagesRequest.current += 1; setUsages(undefined); setSearchOpen(true); setMenuPath(undefined); };
-  const closeSearch = () => { searchRequest.current += 1; setSearchOpen(false); setSearching(false); focusSearch.current = false; };
-  /** In the wide layout a folder opens in the tree; in the narrow one, as the listing. */
-  const showFolder = (folder: string) => {
-    if (!wide) { openDirectory(folder); return; }
-    closeSearch();
-    setReveal((current) => ({ path: folder, token: (current?.token ?? 0) + 1, expand: true }));
-  };
-
   const listingPage = (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className={cn('flex min-h-0 flex-1 flex-col', wide && usages && 'hidden')}>
       <div className="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto px-3 text-xs no-hover:h-11">
-        {path && <Button size="icon-xs" variant="quiet" aria-label={t`返回上级目录`} onClick={goBack}><IconArrowLeft /></Button>}
+        {directoryUp !== undefined && <Button size="icon-xs" variant="quiet" aria-label={t`返回上级目录`} onClick={() => openDirectory(directoryUp)}><IconArrowLeft /></Button>}
         <button type="button" onClick={() => openDirectory('')} className={cn('shrink-0 rounded px-1 py-0.5 hover:bg-hover no-hover:min-h-11 no-hover:px-2', path ? 'text-fg-3' : 'font-medium text-fg')}>{project.name}</button>
+        {outsideDirectory && <>
+          <IconChevronRight className="size-3 shrink-0 text-fg-4" />
+          <Tip label={path}><span className="min-w-0 truncate text-left font-medium text-fg [direction:rtl]"><bdi>{path}</bdi></span></Tip>
+        </>}
         {crumbs.map((part, index) => (
           <span key={index} className="flex shrink-0 items-center gap-0.5">
             <IconChevronRight className="size-3 text-fg-4" />
             <button type="button" onClick={() => openDirectory(crumbs.slice(0, index + 1).join('/'))} className={cn('rounded px-1 py-0.5 hover:bg-hover no-hover:min-h-11 no-hover:px-2', index === crumbs.length - 1 ? 'font-medium text-fg' : 'text-fg-3')}>{part}</button>
           </span>
         ))}
-        {path && (
+        {path && !outsideDirectory && (
           <Tip label={favoriteAt(path) ? t`取消收藏此文件夹` : t`收藏此文件夹`}>
             <button type="button" aria-label={favoriteAt(path) ? t`取消收藏此文件夹` : t`收藏此文件夹`} aria-pressed={Boolean(favoriteAt(path))} onClick={() => toggleFavorite(path)} className="ml-auto grid size-6 shrink-0 place-items-center rounded text-fg-3 hover:bg-hover hover:text-fg max-md:size-10">
               {favoriteAt(path) ? <FavoriteStar /> : <IconStar className="size-3.5" />}
@@ -825,7 +862,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       <div ref={directoryListRef} onScroll={(event) => { const visit = directoryVisits.current.get(path); if (visit) visit.scrollTop = event.currentTarget.scrollTop; }} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {loading && !entries.length && <div className="flex justify-center py-10"><Spinner /></div>}
         {entries.map((entry) => {
-          const full = [path, entry.name].filter(Boolean).join('/');
+          const full = entry.path;
           return (
             <div key={full} onContextMenu={(event) => { event.preventDefault(); setMenuPath(full); }} className={cn('group/file flex h-7 items-center gap-2 rounded-control px-2 hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11', menuPath === full && 'bg-hover')}>
               <button type="button" onClick={() => entry.kind === 'directory' ? openDirectory(full) : void openPreview(full)} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left text-sm text-fg">
@@ -840,7 +877,11 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         {hasMore && (
           <Button size="xs" variant="ghost" className="mx-2 mt-1" disabled={loading || loadingMore} onClick={loadMore}>{loadingMore ? <Trans>加载中…</Trans> : <Trans>加载更多</Trans>}</Button>
         )}
-        {!loading && !entries.length && <EmptyState title={t`空目录`} />}
+        {!loading && !entries.length && (listingFailure ? (
+          <EmptyState title={listingFailure.title} description={listingFailure.description}>
+            {listingFailure.retry && <Button variant="secondary" onClick={refreshDirectory}><IconRefreshCw /><Trans>重试</Trans></Button>}
+          </EmptyState>
+        ) : <EmptyState title={t`空目录`} />)}
       </div>
     </div>
   );
@@ -857,7 +898,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     else clearPreview();
   };
   /** Creating a file or a folder in [folder], where the server writes files. */
-  const newMenu = (folder: string) => writable && (
+  const newMenu = (folder: string) => writable && !isExplicitFilePath(folder) && (
     <DropdownMenu>
       <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
         <Tip label={t`新建`} disabled={server.offline}><DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`新建`} disabled={server.offline}><IconPlus /></Button></DropdownMenuTrigger></Tip>
@@ -871,13 +912,14 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const locate = () => { if (previewFilePath) setReveal((current) => ({ path: previewFilePath, token: (current?.token ?? 0) + 1 })); };
   // Kept mounted under the usages, so what was open in it stays open.
   const treePage = (
-    <div className={cn('flex min-h-0 flex-1 flex-col', usages && 'hidden')}>
+    <div className={cn('flex min-h-0 flex-1 flex-col', (usages || outsideDirectory) && 'hidden')}>
       <div className="flex h-9 shrink-0 items-center gap-1 pl-3 pr-1.5">
+        {allowOutsideRead && projectParentDir !== undefined && <Tip label={t`返回上级目录`}><Button size="icon-xs" variant="quiet" aria-label={t`返回上级目录`} onClick={() => openDirectory(projectParentDir)}><IconArrowLeft /></Button></Tip>}
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg-2">{project.name}</span>
         {newMenu('')}
-        <Tip label={t`定位当前文件`}><Button size="icon-xs" variant="quiet" aria-label={t`定位当前文件`} disabled={!previewFilePath} onClick={locate}><IconTarget /></Button></Tip>
+        <Tip label={t`定位当前文件`}><Button size="icon-xs" variant="quiet" aria-label={t`定位当前文件`} disabled={!previewFilePath || isExplicitFilePath(previewFilePath)} onClick={locate}><IconTarget /></Button></Tip>
       </div>
-      {favoritesRow(undefined, showFolder)}
+      {favoritesRow(undefined, openDirectory)}
       <FileTree
         projectId={project.id} active={previewFilePath} reveal={reveal} refreshToken={refreshToken}
         icon={(entry, open) => <FileIcon entry={entry} {...(open !== undefined ? { open } : {})} />} actions={rowActions}
@@ -888,6 +930,8 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     </div>
   );
 
+  const outsideFile = previewFilePath !== undefined && isExplicitFilePath(previewFilePath);
+  const containingFolder = outsideFile && preview ? parentFilePath(preview.path) : undefined;
   const previewPage = previewFilePath !== undefined && (
     <div
       className="flex min-h-0 flex-1 flex-col"
@@ -918,18 +962,23 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
               </Button>
             </Tip>
           )}
-          <OpenFileBesideButton
+          {containingFolder !== undefined && allowOutsideRead && <Tip label={t`打开所在文件夹`}>
+            <Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`打开所在文件夹`} onClick={() => openDirectory(containingFolder)}><IconFolderOpen /></Button>
+          </Tip>}
+          {preview && <OpenFileBesideButton
             file={{ projectId: project.id, path: previewFilePath, view: 'code', line: jump?.line ?? topLines.current.get(previewFilePath) }}
             onOpened={onClose}
-          />
-          <Tip label={t`引用整个文件`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`引用整个文件`} onClick={() => onReference({ path: previewFilePath })}><IconPlus /></Button></Tip>
+          />}
+          {preview && <Tip label={t`引用整个文件`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`引用整个文件`} onClick={() => onReference({ path: previewFilePath })}><IconPlus /></Button></Tip>}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-48">
-              <DropdownMenuItem onSelect={() => openInEditor(previewFilePath)}><IconSquareArrowOutUpRight /><Trans>在编辑器中打开</Trans></DropdownMenuItem>
-              {revealInFinder && <DropdownMenuItem onSelect={() => revealInFinder(previewFilePath)}><IconFolder /><Trans>在 Finder 中显示</Trans></DropdownMenuItem>}
-              <DropdownMenuItem onSelect={() => openProjectFile(project.id, previewFilePath)}><IconExternalLink /><Trans>在新标签页打开</Trans></DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => downloadProjectFile(project.id, previewFilePath)}><IconDownload /><Trans>下载</Trans></DropdownMenuItem>
+              {preview && <>
+                <DropdownMenuItem onSelect={() => openInEditor(previewFilePath)}><IconSquareArrowOutUpRight /><Trans>在编辑器中打开</Trans></DropdownMenuItem>
+                {revealInFinder && <DropdownMenuItem onSelect={() => revealInFinder(previewFilePath)}><IconFolder /><Trans>在 Finder 中显示</Trans></DropdownMenuItem>}
+                <DropdownMenuItem onSelect={() => openProjectFile(project.id, previewFilePath)}><IconExternalLink /><Trans>在新标签页打开</Trans></DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => downloadProjectFile(project.id, previewFilePath)}><IconDownload /><Trans>下载</Trans></DropdownMenuItem>
+              </>}
               {preview && !preview.binary && <DropdownMenuItem onSelect={() => void copyPreviewContent(preview)}><IconCopy /><Trans>复制文件内容</Trans></DropdownMenuItem>}
               {preview && !edit.editing && <DropdownMenuSeparator />}
               {preview && !edit.editing && viewAs !== undefined && preview.hash && <DropdownMenuItem onSelect={() => setViewAs(undefined)}><IconEye /><Trans>返回预览</Trans></DropdownMenuItem>}
@@ -939,19 +988,19 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
                 const Icon = viewIcon(view);
                 return <DropdownMenuItem key={view.id} onSelect={() => setViewAs(view.id)}><Icon />{view.title}</DropdownMenuItem>;
               })}
-              <DropdownMenuSeparator />
+              {preview && <DropdownMenuSeparator />}
               <DropdownMenuItem onSelect={() => void copyWithToast(previewFilePath, t`已复制路径`)}><IconCopy /><Trans>复制路径</Trans></DropdownMenuItem>
-              {!previewFilePath.startsWith('/') && previewFilePath !== '~' && !previewFilePath.startsWith('~/') && <DropdownMenuItem onSelect={() => void copyWithToast(absolutePath(project.cwd, previewFilePath), t`已复制绝对路径`)}><IconCopy /><Trans>复制绝对路径</Trans></DropdownMenuItem>}
+              {!outsideFile && <DropdownMenuItem onSelect={() => void copyWithToast(absolutePath(project.cwd, previewFilePath), t`已复制绝对路径`)}><IconCopy /><Trans>复制绝对路径</Trans></DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </div>
-      {previewLoading && !preview ? <div className="flex justify-center py-10"><Spinner /></div> : !preview ? previewMissing ? (
-        <EmptyState title={t`文件不存在`} />
-      ) : previewBlocked ? (
-        <EmptyState title={t`无法打开文件`} description={t`该文件在项目目录之外。可在「设置 → 文件与编辑器」中允许只读预览项目外文件。`}><Button variant="secondary" onClick={() => void openPreview(previewFilePath)}><IconRefreshCw /><Trans>重试</Trans></Button></EmptyState>
+      {!preview ? previewFailure ? (
+        <EmptyState title={previewFailure.title} description={previewFailure.description}>
+          {previewFailure.retry && <Button variant="secondary" onClick={() => void openPreview(previewFilePath)}><IconRefreshCw /><Trans>重试</Trans></Button>}
+        </EmptyState>
       ) : (
-        <EmptyState title={t`无法打开文件`}><Button variant="secondary" onClick={() => void openPreview(previewFilePath)}><IconRefreshCw /><Trans>重试</Trans></Button></EmptyState>
+        <div className="flex justify-center py-10"><Spinner /></div>
       ) : pluginFileView ? (
         <PluginView entry={pluginFileView} projectId={project.id} path={preview.path} visible={panelOpen && shown} />
       ) : viewAs === 'hex' ? (
@@ -1080,7 +1129,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         {/* Typing keeps the last names until the next ones arrive. */}
         {searchMode === 'name' && found?.map((entry) => (
           <Tip key={entry.path} label={entry.path}>
-            <button type="button" onClick={() => entry.kind === 'directory' ? showFolder(entry.path) : void openPreview(entry.path)} className={cn('flex min-h-8 w-full items-center gap-2 rounded-control px-2 text-left hover:bg-hover max-md:min-h-12 max-md:py-1.5 no-hover:min-h-12', wide && entry.path === previewFilePath && 'bg-active hover:bg-active')}>
+            <button type="button" onClick={() => entry.kind === 'directory' ? openDirectory(entry.path) : void openPreview(entry.path)} className={cn('flex min-h-8 w-full items-center gap-2 rounded-control px-2 text-left hover:bg-hover max-md:min-h-12 max-md:py-1.5 no-hover:min-h-12', wide && entry.path === previewFilePath && 'bg-active hover:bg-active')}>
               <span className="shrink-0"><FileIcon entry={entry} /></span>
               <span className={cn('flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-stretch max-md:gap-0.5', wide && 'flex-col items-stretch gap-0')}>
                 <span className="min-w-0 shrink-0 truncate text-sm text-fg-2 max-md:shrink"><Matched text={entry.name} query={query} /></span>
@@ -1153,8 +1202,8 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         {wide && <Tip label={t`搜索文件`} kbd={quickOpenHint}><Button size="icon-xs" variant="quiet" aria-label={t`搜索文件`} onClick={() => setQuickOpen('name')}><IconSearch /></Button></Tip>}
         {!wide && previewPath === undefined && <Tip label={searchOpen ? t`返回文件列表` : t`搜索文件`}><Button size="icon-xs" variant="quiet" className={cn('max-md:size-10', searchOpen && 'bg-active text-fg')} aria-label={searchOpen ? t`返回文件列表` : t`搜索文件`} onClick={() => { if (searchOpen) goBack(); else openSearch(); }}>{searchOpen ? <IconArrowLeft /> : <IconSearch />}</Button></Tip>}
         {!wide && previewPath === undefined && !searchOpen && !usages && newMenu(path)}
-        {!wide && previewPath === undefined && !searchOpen && !usages && <Tip label={path ? t`下载此文件夹（ZIP）` : t`下载整个项目（ZIP）`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`下载文件夹`} onClick={() => void downloadProjectFolder(project.id, path)}><IconDownload /></Button></Tip>}
-        {(wide || !searchOpen || previewPath !== undefined) && <Tip label={t`刷新`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`刷新`} onClick={refreshFiles}><IconRefreshCw /></Button></Tip>}
+        {!wide && previewPath === undefined && !searchOpen && !usages && !outsideDirectory && <Tip label={path ? t`下载此文件夹（ZIP）` : t`下载整个项目（ZIP）`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`下载文件夹`} onClick={() => void downloadProjectFolder(project.id, path)}><IconDownload /></Button></Tip>}
+        {(wide || !searchOpen || previewPath !== undefined) && (!previewFailure || previewFailure.retry || wide) && <Tip label={t`刷新`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`刷新`} onClick={refreshFiles}><IconRefreshCw /></Button></Tip>}
         </>,
         headerSlot,
       )}
@@ -1162,7 +1211,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       {shown && (wide ? (
         <div className="flex min-h-0 flex-1">
           <div ref={treeColumn} className="relative flex shrink-0 flex-col edge-r" style={{ width: treeWidth }}>
-            {treePage}{usagesPage}
+            {treePage}{outsideDirectory && listingPage}{usagesPage}
             <ResizeHandle
               axis="x" grow={1} value={treeWidth} min={TREE_WIDTH.min} max={TREE_WIDTH.max} label={t`调整文件树宽度`} className="absolute inset-y-0 -right-1 w-2"
               onPreview={(width) => { if (treeColumn.current) treeColumn.current.style.width = `${width}px`; }}
@@ -1190,7 +1239,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         <QuickOpen
           open={quickOpen !== undefined} onOpenChange={(open) => { if (!open) setQuickOpen(undefined); }} mode={quickOpen ?? 'name'}
           projectId={project.id} recent={recent.byRecency.map((file) => file.path)} current={previewFilePath}
-          onOpenFile={(file, line) => void openPreview(file, line)} onShowFolder={showFolder} onError={onError}
+          onOpenFile={(file, line) => void openPreview(file, line)} onShowFolder={openDirectory} onError={onError}
         />
       )}
 

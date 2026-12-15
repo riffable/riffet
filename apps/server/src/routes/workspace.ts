@@ -9,7 +9,8 @@ import { CODE_INDEX_BUDGET, FILE_BUDGET } from '../../../../packages/contracts/s
 import type { CodeLocation, ImageOcrFileInput } from '@riffet/contracts';
 import { attachmentInfo, type UploadChunk } from '../workspace/attachment-uploads.js';
 import { previewImageData, readFileBounded } from '../workspace/index.js';
-import { resolveManagedWorktreePath } from '../workspace/scope.js';
+import { linkOfRequest } from '../links/socket.js';
+import { resolveManagedWorktreePath, type ReadOptions } from '../workspace/scope.js';
 import { MAX_VISUALIZATION_BYTES, renderVisualization, VISUALIZATION_CSP } from '../visualization.js';
 import { contentDisposition } from '../workspace/download.js';
 import { mediaPreviewPage, renderFilePreview } from '../previews/index.js';
@@ -49,8 +50,17 @@ function uploadHeaders(request: FastifyRequest, owner: Array<string | undefined>
 export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const {store,settings,workspace,nativeBackends,allowOutsideRead,auth}=deps;
   const localFileActions = (request: FastifyRequest) => isLoopbackHost(request.ip) && !proxiedRequest(request.headers);
-  const projectFile = (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown) =>
-    workspace.worktreeFile(store.getProject(request.params.id),requireString(filePath,'path',8192));
+  // Team data belongs to this server. A link can read ordinary project files, not private member homes.
+  const readOptions = (request: FastifyRequest, projectId: string): ReadOptions => {
+    const allowOutside = allowOutsideRead(request.headers);
+    if (!allowOutside || linkOfRequest(request.raw)) return { allowOutside };
+    return { allowOutside, canReadMember: id => {
+      const member = deps.team?.()?.find(id);
+      return member?.scope.kind === 'project' && member.scope.projectIds?.includes(projectId) === true;
+    } };
+  };
+  const projectFile = (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown, allowRoot = false) =>
+    workspace.worktreeFile(store.getProject(request.params.id),requireString(filePath,'path',8192),allowRoot);
   const absoluteLocations = async (root:string,locations:CodeLocation[]) => {
     const paths=new Map([...new Set(locations.map(location=>location.path))].map(relative=>[
       relative,resolveManagedWorktreePath(root,relative,workspace.stateDir).catch(()=>undefined),
@@ -62,7 +72,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     return checked.filter(location=>location!==undefined);
   };
   let backfill:Promise<void>|undefined;
-  app.get<{Params:{id:string};Querystring:{path?:string;limit?:string;offset?:string;cursor?:string}}>('/api/projects/:id/files',async(request)=>workspace.files(store.getProject(request.params.id),{path:request.query.path,limit:pageSize(request.query.limit),offset:sequence(request.query.offset),cursor:request.query.cursor}));
+  app.get<{Params:{id:string};Querystring:{path?:string;limit?:string;offset?:string;cursor?:string}}>('/api/projects/:id/files',async(request)=>workspace.files(store.getProject(request.params.id),{path:request.query.path,limit:pageSize(request.query.limit),offset:sequence(request.query.offset),cursor:request.query.cursor},readOptions(request, request.params.id)));
   app.get<{Params:{id:string};Querystring:{q?:string;limit?:string;offset?:string}}>('/api/projects/:id/find',async(request)=>workspace.find(store.getProject(request.params.id),{q:request.query.q??'',limit:pageSize(request.query.limit),offset:sequence(request.query.offset)}));
   /** Aborted when the client goes away before the answer, so its ripgrep scans stop with it. */
   const untilGone = (reply: FastifyReply) => { const controller = new AbortController(); reply.raw.once('close', () => { if (!reply.raw.writableFinished) controller.abort(); }); return controller.signal; };
@@ -140,8 +150,9 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     return{query,hits,pending};
   });
   app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file',async(request)=>{
-    const file=await projectFile(request,request.query.path);
-    const preview=await workspace.preview(file.project,file.path,{allowOutside:allowOutsideRead(request.headers),diagrams:deps.diagrams.declarations()});
+    const access=readOptions(request,request.params.id);
+    const file=await projectFile(request,request.query.path,access.allowOutside);
+    const preview=await workspace.preview(file.project,file.path,{...access,diagrams:deps.diagrams.declarations()});
     if(file.project.id===request.params.id)return preview;
     // The parent project still owns the preview tab. Preserve the absolute address for later reads.
     return {...preview,path:file.path,editable:false};
@@ -149,7 +160,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
   const readProjectImage = async (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown) => {
     const {attachments:harnessImageHomes,generated:generatedImageHomes}=nativeBackends.catalog.imageHomes();
     const file=await projectFile(request,filePath);
-    return workspace.readPreviewImage(file.project,file.path,{allowOutside:allowOutsideRead(request.headers),harnessImageHomes,generatedImageHomes});
+    return workspace.readPreviewImage(file.project,file.path,{...readOptions(request, file.project.id),harnessImageHomes,generatedImageHomes});
   };
   app.get<{Params:{id:string};Querystring:{path:string;maxEdge?:string}}>('/api/projects/:id/file/image',async(request,reply)=>{
     const {mimeType,data}=await readProjectImage(request,request.query.path);
@@ -170,8 +181,8 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     }));
   app.get<{Params:{id:string};Querystring:{path:string;download?:string;render?:string;page?:string} & PreviewQuery}>('/api/projects/:id/file/raw',async(request,reply)=>{
     const target=await projectFile(request,request.query.path);
-    const allowOutside=allowOutsideRead(request.headers);
-    const file=await workspace.rawFile(target.project,target.path,{allowOutside});
+    const access=readOptions(request, target.project.id);
+    const file=await workspace.rawFile(target.project,target.path,access);
     if(request.query.render==='preview'&&request.query.download!=='1'&&previewKind(file.name,undefined,deps.diagrams.declarations())==='media'){
       // Streamed through a file-site address: the player runs in an opaque origin without the session cookie.
       const token=auth.issueFileSite(request,{projectId:target.project.id,root:path.dirname(file.path),only:file.name});
@@ -185,7 +196,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
         if(/^attachment:[a-f0-9-]{36}$/i.test(source))return previewImageData((await workspace.readAttachment(source.slice('attachment:'.length))).data);
         const relative=decodeURIComponent(source.split(/[?#]/,1)[0]!);
         const absolute=path.resolve(path.dirname(file.path),relative);
-        if(target.project.id===request.params.id)return workspace.readPreviewImage(target.project,absolute,{allowOutside});
+        if(target.project.id===request.params.id)return workspace.readPreviewImage(target.project,absolute,access);
         const image=await resolveManagedWorktreePath(target.project.cwd,absolute,workspace.stateDir);
         return workspace.readPreviewImage(target.project,image);
       },deps.diagrams);
@@ -227,7 +238,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     try{
       const scope=split>0?auth.fileSite(request.params['*'].slice(0,split)):undefined;
       if(!scope)throw new AppError('UNAUTHENTICATED','This preview has expired; reopen the file',401);
-      const file=await workspace.siteFile(store.getProject(scope.projectId),scope.root,relative,{allowOutside:allowOutsideRead(request.headers),only:scope.only});
+      const file=await workspace.siteFile(store.getProject(scope.projectId),scope.root,relative,{...readOptions(request, scope.projectId),only:scope.only});
       // Revalidated rather than refetched: a page's shared assets come back on every link followed.
       const etag=`W/"${file.size.toString(36)}-${Math.floor(file.mtime.getTime()).toString(36)}"`;
       reply.header('Cache-Control','private, no-cache').header('ETag',etag).header('Last-Modified',file.mtime.toUTCString());
@@ -252,7 +263,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
   });
   app.post<{Params:{id:string};Body:{path:string;line?:number}}>('/api/projects/:id/open',async(request)=>{
     const file=await projectFile(request,request.body?.path);
-    return workspace.openInEditor(file.project,file.path,request.body.line,settings.getSettings().editorCommand,{allowOutside:allowOutsideRead(request.headers)});
+    return workspace.openInEditor(file.project,file.path,request.body.line,settings.getSettings().editorCommand,readOptions(request, file.project.id));
   });
   // Changes to project files (`workspace/write.ts`); a save names the version it was edited from.
   app.put<{Params:{id:string};Body:{path:string;content:string;expectedHash:string}}>('/api/projects/:id/file',async(request)=>workspace.writes.save(store.getProject(request.params.id),{path:requireString(request.body?.path,'path',8192),content:request.body.content,expectedHash:requireString(request.body.expectedHash,'expectedHash',128)}));
@@ -267,7 +278,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
   app.post<{Params:{id:string};Body:{path:string}}>('/api/projects/:id/reveal',async(request)=>{
     if(!localFileActions(request))throw new AppError('LOCAL_ACCESS_ONLY','Finder actions only accept direct local connections',403);
     const file=await projectFile(request,request.body?.path);
-    return workspace.revealInFinder(file.project,file.path,{allowOutside:allowOutsideRead(request.headers)});
+    return workspace.revealInFinder(file.project,file.path,readOptions(request, file.project.id));
   });
   // Keep octet-stream local to the two existing, authenticated chat routes. The parser bounds
   // each request even without Content-Length. JSON bodies keep their existing Fastify limit.

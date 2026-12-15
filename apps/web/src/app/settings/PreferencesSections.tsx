@@ -219,7 +219,7 @@ export function FilesSettingsSection({ settings, onSaved, onError, onDirtyChange
     </Group>}
     <DirectoryPicker open={pickerOpen} onOpenChange={setPickerOpen} initialPath={root.trim() || location?.path} onPick={setRoot} onError={onError} />
     <Group title={t`文件访问`}>
-      <Row title={t`允许预览项目外的文件`} description={t`只读打开项目外路径；文件树与搜索仍限定在项目内。`}>
+      <Row title={t`允许预览项目外的文件`} description={t`可只读浏览项目外目录，搜索和编辑仅限项目内。`}>
         <Switch aria-label={t`允许预览项目外的文件`} checked={settings.allowOutsideRead !== false} disabled={busy} onCheckedChange={(value) => void outside(value)} />
       </Row>
     </Group>

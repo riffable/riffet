@@ -26,7 +26,7 @@ import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { isAssistantProject } from '@/lib/project-family';
-import { downloadProjectFile, openProjectFile, projectFileUrl } from '@/lib/files';
+import { downloadProjectFile, fileReadFailure, openProjectFile, projectFileUrl } from '@/lib/files';
 import { isPluginDiagramFile, usePreviewTheme } from '@/lib/content-preview';
 import { useServerDiagrams } from '@/lib/diagram-catalog';
 import { cn, errorMessage, formatBytes } from '@/lib/utils';
@@ -104,9 +104,7 @@ export function FileTabView({
   const { diagrams } = useServerDiagrams(project.id);
   const previewTheme = usePreviewTheme(diagrams?.revision);
   const [preview, setPreview] = useState<FilePreview>();
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewMissing, setPreviewMissing] = useState(false);
-  const [previewBlocked, setPreviewBlocked] = useState(false);
+  const [previewFailure, setPreviewFailure] = useState<ReturnType<typeof fileReadFailure>>();
   const [rendered, setRendered] = useState(!line);
   const [siteEntry, setSiteEntry] = useState<string>();
   const [pageHistory, setPageHistory] = useState<string[]>([]);
@@ -159,9 +157,7 @@ export function FileTabView({
     latest.current.source = undefined;
     setSource(undefined);
     setPreview(undefined);
-    setPreviewLoading(true);
-    setPreviewMissing(false);
-    setPreviewBlocked(false);
+    setPreviewFailure(undefined);
     setImageLoadError(false);
     setViewAs(undefined);
     setRendered(!latest.current.line);
@@ -176,24 +172,16 @@ export function FileTabView({
       } catch (error) {
         if (request !== previewRequest.current) return;
         setSource({ key: sourceKey });
-        if (error instanceof HttpError && error.code === 'FILE_NOT_FOUND') {
-          setPreviewMissing(true);
-          return;
-        }
         if (error instanceof HttpError && error.code === 'FILE_TOO_LARGE' && error.params?.size) {
           setPreview({ path, content: '', hash: '', size: Number(error.params.size), binary: false, truncated: true });
           setViewAs('tail');
           return;
         }
-        const blocked = error instanceof HttpError && (error.code === 'PATH_OUTSIDE_PROJECT' || error.code === 'INVALID_PATH');
-        if (blocked) { setPreviewBlocked(true); return; }
-        onError(errorMessage(error, t`无法打开文件`));
-      } finally {
-        if (request === previewRequest.current) setPreviewLoading(false);
+        setPreviewFailure(fileReadFailure(error, 'file', path));
       }
     })();
     return () => { previewRequest.current += 1; };
-  }, [project.id, path, sourceKey, refreshToken, onError, t]);
+  }, [project.id, path, sourceKey, refreshToken]);
 
   useEffect(() => {
     if (!line) return;
@@ -263,12 +251,12 @@ export function FileTabView({
     setCommentOpen(false);
   };
 
-  const codeBody = previewLoading && !preview ? <div className="flex justify-center py-10"><Spinner /></div> : !preview ? previewMissing ? (
-    <EmptyState title={t`文件不存在`} />
-  ) : previewBlocked ? (
-    <EmptyState title={t`无法打开文件`} description={t`该文件在项目目录之外。可在「设置 → 文件与编辑器」中允许只读预览项目外文件。`} />
+  const codeBody = !preview ? previewFailure ? (
+    <EmptyState title={previewFailure.title} description={previewFailure.description}>
+      {previewFailure.retry && <Button variant="secondary" onClick={() => setRefreshToken((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button>}
+    </EmptyState>
   ) : (
-    <EmptyState title={t`无法打开文件`}><Button variant="secondary" onClick={() => setRefreshToken((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button></EmptyState>
+    <div className="flex justify-center py-10"><Spinner /></div>
   ) : viewAs === 'hex' ? (
     <HexView key={preview.path} url={projectFileUrl(project.id, preview.path)} size={preview.size} />
   ) : viewAs === 'tail' ? (

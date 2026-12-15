@@ -1,6 +1,55 @@
 import SwiftUI
 import RiffetKit
 
+private func hasWindowsDrive(_ path: String) -> Bool {
+    guard !path.hasPrefix("/"), FileFormatKt.isAbsolutePath(path: path) else { return false }
+    let separator = path.dropFirst(2).first
+    return separator == "/" || separator == "\\"
+}
+
+/// File panel paths refer to the server, so split each path without consulting the local filesystem.
+func filePanelPath(_ path: String) -> String {
+    let windows = path.hasPrefix("\\\\") || hasWindowsDrive(path)
+    var result = windows ? path.replacingOccurrences(of: "\\", with: "/") : path
+    let minimumCount = windows && !result.hasPrefix("//") ? 3 : 1
+    while result.count > minimumCount && result.hasSuffix("/") { result.removeLast() }
+    return result
+}
+
+func isFilePanelAbsolute(_ path: String) -> Bool {
+    path.hasPrefix("/") || hasWindowsDrive(path) || path.hasPrefix("\\\\") || path == "~" || path.hasPrefix("~/")
+}
+
+func filePanelCrumbs(_ path: String) -> [(label: String, path: String)] {
+    let path = filePanelPath(path)
+    if path.hasPrefix("/"), !path.hasPrefix("//") {
+        return DirectoryPathsKt.browseCrumbs(path: path).map { ($0.label, $0.path) }
+    }
+    var parts = path.split(separator: "/").map(String.init)
+    var crumbs: [(label: String, path: String)] = []
+    var cursor = ""
+    if path.hasPrefix("//"), parts.count >= 2 {
+        cursor = "//" + parts.prefix(2).joined(separator: "/")
+        parts.removeFirst(2)
+        crumbs.append((cursor, cursor))
+    } else if let drive = parts.first, drive.hasSuffix(":"), hasWindowsDrive(path) {
+        cursor = drive + "/"
+        parts.removeFirst()
+        crumbs.append((cursor, cursor))
+    }
+    for part in parts {
+        cursor = cursor.isEmpty ? part : DirectoryPathsKt.browseChildPath(parent: cursor, name: part)
+        crumbs.append((part, cursor))
+    }
+    return crumbs
+}
+
+func filePanelParent(_ path: String) -> String? {
+    let crumbs = filePanelCrumbs(path)
+    if crumbs.count > 1 { return crumbs[crumbs.count - 2].path }
+    return isFilePanelAbsolute(path) || path.isEmpty ? nil : ""
+}
+
 /// A place in a project file that code navigation points at; `line` and `column` are 1-based.
 struct CodeLocation: Decodable, Hashable {
     let path: String

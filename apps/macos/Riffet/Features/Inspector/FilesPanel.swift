@@ -13,6 +13,7 @@ struct FilesPanel: View {
     @State private var entries: [FileEntry] = []
     @State private var hasMore = false
     @State private var loading = false
+    @State private var listingRequest = 0
     @State private var searching = false
     @State private var searchOpen = false
     @State private var searchMode = SearchMode.name
@@ -38,6 +39,15 @@ struct FilesPanel: View {
     enum SearchMode: String { case name, content }
 
     private static let page = 100
+
+    private var allowOutside: Bool { workbench.settings?.allowOutsideRead?.boolValue ?? workbench.local }
+    private var outside: Bool { isFilePanelAbsolute(path) }
+    private var parent: String? {
+        if path.isEmpty {
+            return allowOutside ? filePanelParent(project.cwd) : nil
+        }
+        return filePanelParent(path)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,8 +75,7 @@ struct FilesPanel: View {
         .task(id: project.id) {
             // Edits of the file left open in the other project are asked about before they are dropped.
             let reset = {
-                path = ""
-                preview = nil
+                browse("")
                 closeUsages()
                 recent = RecentFiles(projectId: project.id)
                 found = nil
@@ -80,6 +89,9 @@ struct FilesPanel: View {
             await favorites.load(workbench.host.api)
         }
         .onChange(of: path) { _, _ in Task { await load() } }
+        .onChange(of: allowOutside) { _, enabled in
+            if !enabled, outside { setDirectory("") }
+        }
         // Back on this tab, the folder is read again behind what it showed.
         .onChange(of: panelVisible) { _, visible in if visible { Task { await load() } } }
         .discardConfirmation(isPresented: Binding(get: { pendingLeave != nil }, set: { if !$0 { pendingLeave = nil } })) {
@@ -153,46 +165,26 @@ struct FilesPanel: View {
 
     /// A mentioned path that turned out to be a folder: list it instead of previewing it.
     private func browse(_ folder: String) {
-        func stripTrailingSlashes(_ value: String) -> String {
-            var result = value
-            while result.count > 1 && result.hasSuffix("/") { result.removeLast() }
-            return result
-        }
-        func stripRoot(_ target: String, root: String) -> String? {
-            guard !root.isEmpty else { return nil }
-            if target == root { return "" }
-            if root == "/" { return target.hasPrefix("/") ? String(target.dropFirst()) : nil }
-            if target.hasPrefix(root + "/") { return String(target.dropFirst(root.count + 1)) }
-            return nil
-        }
-
-        let rawRoot = stripTrailingSlashes(project.cwd)
-        var roots = [rawRoot]
-        if workbench.local, !rawRoot.isEmpty, FileManager.default.fileExists(atPath: rawRoot) {
-            let resolvedRoot = stripTrailingSlashes(URL(fileURLWithPath: rawRoot).resolvingSymlinksInPath().path)
-            if !resolvedRoot.isEmpty, !roots.contains(resolvedRoot) { roots.append(resolvedRoot) }
-        }
-        roots.sort { $0.count > $1.count }
-
-        let rawFolder = stripTrailingSlashes(folder)
-        var relative = rawFolder
-        var candidates = [rawFolder]
-        if workbench.local, rawFolder.hasPrefix("/"), FileManager.default.fileExists(atPath: rawFolder) {
-            let resolvedFolder = stripTrailingSlashes(URL(fileURLWithPath: rawFolder).resolvingSymlinksInPath().path)
-            if !resolvedFolder.isEmpty, !candidates.contains(resolvedFolder) { candidates.append(resolvedFolder) }
-        }
-        outer: for candidate in candidates {
-            for root in roots {
-                if let stripped = stripRoot(candidate, root: root) {
-                    relative = stripped
-                    break outer
-                }
-            }
-        }
-        if relative.hasPrefix("./") { relative = String(relative.dropFirst(2)) }
+        let root = filePanelPath(project.cwd)
+        let folder = filePanelPath(folder)
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        let next: String
+        if folder == root || folder == "." { next = "" }
+        else if !root.isEmpty, folder.hasPrefix(prefix) { next = String(folder.dropFirst(prefix.count)) }
+        else if folder.hasPrefix("./") { next = String(folder.dropFirst(2)) }
+        else { next = folder }
         searchOpen = false
         preview = nil
-        path = relative
+        setDirectory(next)
+    }
+
+    private func setDirectory(_ next: String) {
+        guard next != path else { return }
+        listingRequest += 1
+        show([], hasMore: false)
+        notice = nil
+        loading = true
+        path = next
     }
 
     // MARK: List
@@ -213,11 +205,24 @@ struct FilesPanel: View {
                 .padding(.top, Space.sm)
             }
             HStack(spacing: Space.xxs) {
+                if !searchOpen, let parent {
+                    Button { browse(parent) } label: { Image(icon: "chevron.left").font(RiffetFont.caption) }
+                        .buttonStyle(IconButtonStyle())
+                        .tip("返回上级目录")
+                        .padding(.leading, Space.sm)
+                }
+                if outside {
+                    Button { browse("") } label: { Image(icon: "folder").font(RiffetFont.caption) }
+                        .buttonStyle(IconButtonStyle())
+                        .tip("返回项目目录")
+                }
                 if searchOpen { searchField } else { breadcrumb }
-                Button { withAnimation(Motion.standard) { searchOpen.toggle() } } label: { Image(icon: searchOpen ? "list.bullet" : "magnifyingglass").font(.riffet(size: S(12))) }
-                    .buttonStyle(IconButtonStyle(active: searchOpen))
-                    .tip(searchOpen ? "返回文件列表" : "搜索文件")
-                if !searchOpen, !path.isEmpty {
+                if !outside {
+                    Button { withAnimation(Motion.standard) { searchOpen.toggle() } } label: { Image(icon: searchOpen ? "list.bullet" : "magnifyingglass").font(.riffet(size: S(12))) }
+                        .buttonStyle(IconButtonStyle(active: searchOpen))
+                        .tip(searchOpen ? "返回文件列表" : "搜索文件")
+                }
+                if !outside, !searchOpen, !path.isEmpty {
                     let starred = favorites.favorite(at: path) != nil
                     Button { Task { await favorites.toggle(path) } } label: {
                         Image(icon: starred ? "star.fill" : "star").font(.riffet(size: S(12))).foregroundStyle(starred ? palette.warning : palette.fg3)
@@ -225,12 +230,14 @@ struct FilesPanel: View {
                     .buttonStyle(IconButtonStyle())
                     .tip(starred ? "取消收藏此文件夹" : "收藏此文件夹")
                 }
-                if !searchOpen {
+                if !outside, !searchOpen {
                     Button { Task { notice = await ProjectDownloads.saveFolder(projectId: project.id, path: path, projectName: project.name) } } label: {
                         Image(icon: "arrow.down.circle").font(.riffet(size: S(12)))
                     }
                     .buttonStyle(IconButtonStyle())
                     .tip(path.isEmpty ? "下载整个项目（ZIP）" : "下载此文件夹（ZIP）")
+                }
+                if !searchOpen {
                     Button { Task { await load() } } label: { Image(icon: "arrow.clockwise").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
                         .tip("刷新")
@@ -286,15 +293,14 @@ struct FilesPanel: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(entries, id: \.name) { entry in
-                            let full = [path, entry.name].filter { !$0.isEmpty }.joined(separator: "/")
-                            FileListRow(entry: entry, path: full, showsDirectory: false, starred: entry.kind == .directory && favorites.favorite(at: full) != nil, onReference: entry.kind == .file ? { workbench.addReference(path: full) } : nil) {
-                                if entry.kind == .directory { path = full } else { open(full) }
+                        ForEach(entries, id: \.path) { entry in
+                            FileListRow(entry: entry, path: entry.path, showsDirectory: false, starred: !outside && entry.kind == .directory && favorites.favorite(at: entry.path) != nil, onReference: entry.kind == .file ? { workbench.addReference(path: entry.path) } : nil) {
+                                if entry.kind == .directory { browse(entry.path) } else { open(entry.path) }
                             }
-                            .contextMenu { menu(full, kind: entry.kind) }
+                            .contextMenu { menu(entry.path, kind: entry.kind) }
                         }
                         if hasMore {
-                            Button("加载更多") { Task { await loadMore() } }.buttonStyle(ChipButtonStyle()).padding(.vertical, Space.sm)
+                            Button("加载更多") { Task { await loadMore() } }.buttonStyle(ChipButtonStyle()).disabled(loading).padding(.vertical, Space.sm)
                         }
                         if entries.isEmpty {
                             Text("空目录").font(.riffet(size: S(12))).foregroundStyle(palette.fg4).padding(.top, Space.xl)
@@ -315,7 +321,7 @@ struct FilesPanel: View {
                 if searchMode == .name {
                     ForEach(found ?? [], id: \.path) { entry in
                         FileListRow(entry: entry, path: entry.path, showsDirectory: true, onReference: entry.kind == .file ? { workbench.addReference(path: entry.path) } : nil) {
-                            if entry.kind == .directory { searchOpen = false; path = entry.path } else { open(entry.path) }
+                            if entry.kind == .directory { browse(entry.path) } else { open(entry.path) }
                         }
                         .contextMenu { menu(entry.path, kind: entry.kind) }
                     }
@@ -343,32 +349,36 @@ struct FilesPanel: View {
     /// Where the list is, as segments that each go back up to that folder.
     private var breadcrumb: some View {
         ScrollViewReader { proxy in
+            let crumbs = filePanelCrumbs(path)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
+                HStack(spacing: Space.xxs) {
                     // The folder shown is in ink; the ones above it are a step quieter and go back up.
-                    let parts = path.split(separator: "/").map(String.init)
-                    Button { path = "" } label: {
-                        Label(project.name, icon: "folder")
-                            .font(RiffetFont.text(RiffetTextSize.xs, weight: path.isEmpty ? .medium : .regular))
-                            .foregroundStyle(path.isEmpty ? palette.fg : palette.fg3)
+                    if !outside {
+                        Button { browse("") } label: {
+                            Label(project.name, icon: "folder")
+                                .font(RiffetFont.text(RiffetTextSize.xs, weight: path.isEmpty ? .medium : .regular))
+                                .foregroundStyle(path.isEmpty ? palette.fg : palette.fg3)
+                        }
+                        .buttonStyle(ChipButtonStyle())
                     }
-                    .buttonStyle(ChipButtonStyle())
-                    ForEach(parts.indices, id: \.self) { index in
-                        let current = index == parts.count - 1
-                        Image(icon: "chevron.right").font(.riffet(size: S(8), weight: .medium)).foregroundStyle(palette.fg4)
-                        Button { path = parts[0...index].joined(separator: "/") } label: {
-                            Text(verbatim: parts[index])
+                    ForEach(crumbs, id: \.path) { crumb in
+                        let current = crumb.path == path
+                        if !outside || crumb.path != crumbs.first?.path {
+                            Image(icon: "chevron.right").font(.riffet(size: S(8), weight: .medium)).foregroundStyle(palette.fg4)
+                        }
+                        Button { browse(crumb.path) } label: {
+                            Text(verbatim: crumb.label)
                                 .font(RiffetFont.text(RiffetTextSize.xs, weight: current ? .medium : .regular))
                                 .foregroundStyle(current ? palette.fg : palette.fg3)
                         }
                         .buttonStyle(ChipButtonStyle())
-                        .id(index)
+                        .id(crumb.path)
                     }
                     // The project's favorite folders follow where the list is, a jump away from it.
-                    if !favorites.favorites.isEmpty {
+                    if !outside, !favorites.favorites.isEmpty {
                         HStack(spacing: Space.xxs) {
                             ForEach(favorites.favorites, id: \.id) { favorite in
-                                FolderFavoriteChip(model: favorites, favorite: favorite, current: favorite.path == path) { path = favorite.path }
+                                FolderFavoriteChip(model: favorites, favorite: favorite, current: favorite.path == path) { browse(favorite.path) }
                             }
                         }
                         .padding(.leading, Space.sm)
@@ -376,29 +386,33 @@ struct FilesPanel: View {
                 }
                 .padding(.horizontal, Space.sm)
             }
-            .onChange(of: path) { _, _ in proxy.scrollTo(path.split(separator: "/").count - 1, anchor: .trailing) }
+            .onChange(of: path) { _, next in proxy.scrollTo(next, anchor: .trailing) }
         }
     }
 
     @ViewBuilder
     private func menu(_ file: String, kind: FileEntryKind) -> some View {
+        let absolute = isFilePanelAbsolute(file)
+        let location = absolute ? file : (project.cwd as NSString).appendingPathComponent(file)
         if kind == .file {
             Button("引用到对话") { workbench.addReference(path: file) }
             Button("下载") { Task { notice = await ProjectDownloads.saveFile(projectId: project.id, path: file) } }
-        } else {
+        } else if !absolute {
             Button(favorites.favorite(at: file) == nil ? "收藏文件夹" : "取消收藏") { Task { await favorites.toggle(file) } }
             Button("下载为 ZIP") { Task { notice = await ProjectDownloads.saveFolder(projectId: project.id, path: file, projectName: project.name) } }
         }
         if workbench.local {
-            Divider()
-            Button("在编辑器中打开") { FileOpener.open(path: file, line: nil, projectId: project.id, workbench: workbench) }
+            if kind == .file || !absolute {
+                Divider()
+                Button("在编辑器中打开") { FileOpener.open(path: file, line: nil, projectId: project.id, workbench: workbench) }
+            }
             Button("在 Finder 中显示") {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (project.cwd as NSString).appendingPathComponent(file))])
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: location)])
             }
         }
         Divider()
         Button("复制路径") { copyToPasteboard(file) }
-        Button("复制绝对路径") { copyToPasteboard((project.cwd as NSString).appendingPathComponent(file)) }
+        if !absolute { Button("复制绝对路径") { copyToPasteboard(location) } }
     }
 
     // MARK: Loading
@@ -413,32 +427,39 @@ struct FilesPanel: View {
     /// Shows the folder as it was last read, if it was, while it is read again.
     private func load() async {
         let requested = (project.id, path)
+        listingRequest += 1
+        let request = listingRequest
         let key = FileListing.key(project.id, path)
-        if let cached = FileListing.cache.object(forKey: key) { show(cached.entries, hasMore: cached.hasMore) }
+        if !outside, let cached = FileListing.cache.object(forKey: key) { show(cached.entries, hasMore: cached.hasMore) }
         loading = true
-        defer { if requested == (project.id, path) { loading = false } }
+        defer { if request == listingRequest, requested == (project.id, path) { loading = false } }
         do {
             let listed = try await workbench.host.api?.files(projectId: project.id, path: path, limit: KotlinInt(int: Int32(Self.page)), offset: KotlinInt(int: 0)) ?? []
-            guard requested == (project.id, path) else { return }
+            guard !Task.isCancelled, request == listingRequest, requested == (project.id, path) else { return }
             show(sorted(listed), hasMore: listed.count == Self.page)
-            FileListing.cache.setObject(FileListing(entries: entries, hasMore: hasMore), forKey: key)
+            if !outside { FileListing.cache.setObject(FileListing(entries: entries, hasMore: hasMore), forKey: key) }
         } catch {
-            guard requested == (project.id, path) else { return }
+            guard !Task.isCancelled, request == listingRequest, requested == (project.id, path) else { return }
             entries = []
-            self.error = error.riffetMessage
+            hasMore = false
+            self.error = filePanelError(error, outside: outside, allowOutside: allowOutside)
         }
     }
 
     private func loadMore() async {
+        guard !loading else { return }
         let requested = (project.id, path)
+        let request = listingRequest
+        let offset = entries.count
         do {
-            let next = try await workbench.host.api?.files(projectId: project.id, path: path, limit: KotlinInt(int: Int32(Self.page)), offset: KotlinInt(int: Int32(entries.count))) ?? []
-            guard requested == (project.id, path) else { return }
+            let next = try await workbench.host.api?.files(projectId: project.id, path: path, limit: KotlinInt(int: Int32(Self.page)), offset: KotlinInt(int: Int32(offset))) ?? []
+            guard !Task.isCancelled, request == listingRequest, requested == (project.id, path), entries.count == offset else { return }
             let names = Set(entries.map(\.name))
             entries += next.filter { !names.contains($0.name) }
             hasMore = next.count == Self.page
-            FileListing.cache.setObject(FileListing(entries: entries, hasMore: hasMore), forKey: FileListing.key(project.id, path))
+            if !outside { FileListing.cache.setObject(FileListing(entries: entries, hasMore: hasMore), forKey: FileListing.key(project.id, path)) }
         } catch {
+            guard !Task.isCancelled, request == listingRequest, requested == (project.id, path) else { return }
             notice = String(localized: "无法加载更多：\(error.riffetMessage)")
         }
     }
@@ -470,6 +491,20 @@ struct FilesPanel: View {
         } catch {
             notice = String(localized: "搜索失败：\(error.riffetMessage)")
         }
+    }
+}
+
+private func filePanelError(_ error: Error, outside: Bool, allowOutside: Bool) -> String {
+    switch error.riffetCode {
+    case "PATH_DENIED":
+        return String(localized: "这个位置受保护，无法在工作台中读取。")
+    case "PATH_OUTSIDE_PROJECT", "INVALID_PATH":
+        if outside, !allowOutside {
+            return String(localized: "可在「设置 → 文件与编辑器」中允许读取项目外的文件。")
+        }
+        return error.riffetMessage
+    default:
+        return error.riffetMessage
     }
 }
 
@@ -674,11 +709,20 @@ struct FilePreviewPage: View {
 
     private var isHTML: Bool { ["html", "htm"].contains(((preview?.path ?? path) as NSString).pathExtension.lowercased()) }
     private var effectivePath: String { (isHTML && htmlRendered ? sitePage : nil) ?? preview?.path ?? path }
-    private var isAbsoluteOrTilde: Bool { effectivePath.hasPrefix("/") || effectivePath == "~" || effectivePath.hasPrefix("~/") }
+    private var outside: Bool { isFilePanelAbsolute(effectivePath) }
+    private var allowOutside: Bool { workbench.settings?.allowOutsideRead?.boolValue ?? workbench.local }
+
+    private func returnToList() {
+        if allowOutside, outside, preview != nil, error == nil, let folder = filePanelParent(effectivePath), let openFolder {
+            openFolder(folder)
+        } else {
+            back()
+        }
+    }
 
     private func moreEntries() -> [NativeMenuEntry] {
         var entries: [NativeMenuEntry] = []
-        if workbench.local {
+        if workbench.local, preview != nil, error == nil {
             let targetPath: String = if effectivePath == "~" || effectivePath.hasPrefix("~/") {
                 (effectivePath as NSString).expandingTildeInPath
             } else if effectivePath.hasPrefix("/") {
@@ -690,10 +734,10 @@ struct FilePreviewPage: View {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: targetPath)])
             })
         }
-        if preview?.binary == false { entries.append(.item(String(localized: "复制文件内容")) { Task { await copyContent() } }) }
-        entries.append(.separator)
+        if preview?.binary == false, error == nil { entries.append(.item(String(localized: "复制文件内容")) { Task { await copyContent() } }) }
+        if !entries.isEmpty { entries.append(.separator) }
         entries.append(.item(String(localized: "复制路径")) { copyToPasteboard(effectivePath) })
-        if !isAbsoluteOrTilde { entries.append(.item(String(localized: "复制绝对路径")) { copyToPasteboard((project.cwd as NSString).appendingPathComponent(effectivePath)) }) }
+        if !outside { entries.append(.item(String(localized: "复制绝对路径")) { copyToPasteboard((project.cwd as NSString).appendingPathComponent(effectivePath)) }) }
         entries.append(.separator)
         entries.append(.item(String(localized: "刷新")) { reload += 1 })
         return entries
@@ -701,7 +745,7 @@ struct FilePreviewPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailHeader(title: (effectivePath as NSString).lastPathComponent, subtitle: (effectivePath as NSString).deletingLastPathComponent, back: back) {
+            DetailHeader(title: (filePanelPath(effectivePath) as NSString).lastPathComponent, subtitle: filePanelParent(effectivePath), back: returnToList) {
                 if canRender, preview?.binary == false, !editing {
                     Button { htmlRendered.toggle() } label: { Image(icon: htmlRendered ? "chevron.left.forwardslash.chevron.right" : "eye").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
@@ -718,16 +762,18 @@ struct FilePreviewPage: View {
                         .buttonStyle(IconButtonStyle(active: editing))
                         .tip("编辑")
                 }
-                Button { workbench.addReference(path: effectivePath) } label: { Image(icon: "plus").font(.riffet(size: S(12))) }
-                    .buttonStyle(IconButtonStyle())
-                    .tip("引用整个文件")
-                Button { Task { notice = await ProjectDownloads.saveFile(projectId: project.id, path: effectivePath) } } label: { Image(icon: "arrow.down.circle").font(.riffet(size: S(12))) }
-                    .buttonStyle(IconButtonStyle())
-                    .tip("下载")
-                if workbench.local {
-                    Button { FileOpener.open(path: effectivePath, line: target?.0, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(12))) }
+                if preview != nil, error == nil {
+                    Button { workbench.addReference(path: effectivePath) } label: { Image(icon: "plus").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
-                        .tip("在编辑器中打开")
+                        .tip("引用整个文件")
+                    Button { Task { notice = await ProjectDownloads.saveFile(projectId: project.id, path: effectivePath) } } label: { Image(icon: "arrow.down.circle").font(.riffet(size: S(12))) }
+                        .buttonStyle(IconButtonStyle())
+                        .tip("下载")
+                    if workbench.local {
+                        Button { FileOpener.open(path: effectivePath, line: target?.0, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(12))) }
+                            .buttonStyle(IconButtonStyle())
+                            .tip("在编辑器中打开")
+                    }
                 }
                 NativeMenuButton(entries: moreEntries) {
                     Image(icon: "ellipsis").font(.riffet(size: S(12)))
@@ -764,15 +810,16 @@ struct FilePreviewPage: View {
         .onChange(of: discards) { _, _ in if editing { endEditing() } }
         .discardConfirmation(isPresented: $confirmEndEditing) { endEditing() }
         .onDisappear { navigation?.cancel(); unsaved = false }
-        .task(id: "\(path)|\(reload)") {
+        .task(id: "\(path)|\(reload)|\(allowOutside)") {
             htmlRendered = target == nil
             // A file opened lately shows at once and is read again behind it; 刷新 always waits for the read.
             let key = "\(project.id)\u{1}\(path)" as NSString
-            if reload == 0, preview == nil, let cached = Self.recent.object(forKey: key) { preview = cached }
+            if !outside, reload == 0, preview == nil, let cached = Self.recent.object(forKey: key) { preview = cached }
             do {
                 let next = try await workbench.host.api?.preview(projectId: project.id, path: path)
+                guard !Task.isCancelled else { return }
                 if let next {
-                    Self.recent.setObject(next, forKey: key)
+                    if !isFilePanelAbsolute(next.path) { Self.recent.setObject(next, forKey: key) }
                     // While editing, the preview stays the version the edits started from: it names the save's expected hash.
                     if !editing, preview?.hash_ != next.hash_ || preview?.path != next.path || preview?.truncated != next.truncated { preview = next }
                     if !next.binary || next.image != nil { onShown?(next.path) }
@@ -781,10 +828,10 @@ struct FilePreviewPage: View {
                 }
                 error = nil
             } catch {
+                guard !Task.isCancelled else { return }
                 Self.recent.removeObject(forKey: key)
                 if error.riffetCode == "NOT_A_FILE", let openFolder { openFolder(path); return }
-                let blocked = error.riffetCode == "PATH_OUTSIDE_PROJECT" || error.riffetCode == "INVALID_PATH"
-                self.error = blocked ? String(localized: "该文件在项目目录之外。可在「设置 → 文件与编辑器」中允许只读预览项目外文件。") : error.riffetMessage
+                self.error = filePanelError(error, outside: isFilePanelAbsolute(path), allowOutside: allowOutside)
             }
         }
     }

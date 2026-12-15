@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On the web and Mac, you can browse folders outside the project in read-only mode and return to the project. A project can now open notes and files from its team members when outside previews are enabled.
+
 - Codex sessions no longer ask you to trust hooks already approved by system policy.
 
 - On the web, switching between active conversations (including long running turns with reused subagents) no longer jumps, collapses and re-expands tool groups, flips the sidebar between Background Tasks and Subagents, or resets the elapsed timer: recent conversations now stay warm in memory across switches, subagent/task summaries and turn timing are preserved regardless of history window paging, and streaming long turns render incrementally with less main-thread overhead.

@@ -75,7 +75,7 @@ struct FilesSettingsView: View {
                     get: { workbench.settings?.allowOutsideRead?.boolValue != false },
                     set: { value in Task { error = await save(managementSettingsPatch(allowOutsideRead: value)) } }
                 )).tint(palette.primary).disabled(saving)
-            } header: { RiffetSectionTitle(String(localized: "文件访问", bundle: .riffet)) } footer: { Text(String(localized: "只读；文件树和搜索仍限项目内", bundle: .riffet)) }
+            } header: { RiffetSectionTitle(String(localized: "文件访问", bundle: .riffet)) } footer: { Text(String(localized: "可只读浏览项目外目录，搜索和编辑仅限项目内。", bundle: .riffet)) }
 
             // One value, edited on its own page (mobile.md §2.3), not a field inside the card.
             Section {

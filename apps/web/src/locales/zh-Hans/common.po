@@ -236,6 +236,10 @@ msgctxt "run-state"
 msgid "取消"
 msgstr "取消"
 
+#: src/lib/files.ts
+msgid "可在文件所在服务器的「设置 → 文件与编辑器」中允许只读浏览项目外文件。"
+msgstr "可在文件所在服务器的「设置 → 文件与编辑器」中允许只读浏览项目外文件。"
+
 #: src/lib/stats-series.ts
 msgid "周一"
 msgstr "周一"
@@ -492,6 +496,14 @@ msgid "数字"
 msgstr "数字"
 
 #: src/lib/files.ts
+msgid "文件不存在"
+msgstr "文件不存在"
+
+#: src/lib/files.ts
+msgid "文件夹不存在"
+msgstr "文件夹不存在"
+
+#: src/lib/files.ts
 msgid "文件夹太大，无法打包下载（上限 2 万个文件或 2 GiB）"
 msgstr "文件夹太大，无法打包下载（上限 2 万个文件或 2 GiB）"
 
@@ -527,6 +539,10 @@ msgstr "无法保存待发送消息，请检查浏览器存储空间"
 msgid "无法打包下载"
 msgstr "无法打包下载"
 
+#: src/lib/files.ts
+msgid "无法打开文件"
+msgstr "无法打开文件"
+
 #: src/components/ui/secret-input.tsx
 #: src/lib/files.ts
 msgid "无法访问剪贴板"
@@ -535,6 +551,10 @@ msgstr "无法访问剪贴板"
 #: src/components/ui/secret-input.tsx
 msgid "无法读取密钥"
 msgstr "无法读取密钥"
+
+#: src/lib/files.ts
+msgid "无法读取目录"
+msgstr "无法读取目录"
 
 #: src/lib/api/native-outbox.ts
 msgid "无法读取补充草稿，请恢复后重试"
@@ -636,6 +656,10 @@ msgstr "正文"
 #: src/lib/theme-role-labels.ts
 msgid "正文 / 页面"
 msgstr "正文 / 页面"
+
+#: src/lib/files.ts
+msgid "此位置受保护"
+msgstr "此位置受保护"
 
 #: src/lib/theme-role-labels.ts
 msgid "气泡背景"

@@ -3085,10 +3085,6 @@ msgstr "只用于二到三个短选项"
 msgid "只读"
 msgstr "只读"
 
-#: src/app/settings/PreferencesSections.tsx
-msgid "只读打开项目外路径；文件树与搜索仍限定在项目内。"
-msgstr "只读打开项目外路径；文件树与搜索仍限定在项目内。"
-
 #: src/app/design/components/InputsChapter.tsx
 msgid "只读的值"
 msgstr "只读的值"
@@ -3100,6 +3096,10 @@ msgstr "只退出这个浏览器。"
 #: src/app/design/components/NavigationChapter.tsx
 msgid "可关闭"
 msgstr "可关闭"
+
+#: src/app/settings/PreferencesSections.tsx
+msgid "可只读浏览项目外目录，搜索和编辑仅限项目内。"
+msgstr "可只读浏览项目外目录，搜索和编辑仅限项目内。"
 
 #: src/app/design/catalog.tsx
 msgid "可复用的部件，各有变体、尺寸与状态。每种组件每端一个实现。"

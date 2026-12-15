@@ -160,7 +160,7 @@ struct FilesSettings: View {
             }
         }
         SettingsBlock("文件访问") {
-            SettingsRow(String(localized: "允许预览项目外的文件"), detail: String(localized: "只读打开项目外路径；文件树与搜索仍限项目内。")) {
+            SettingsRow(String(localized: "允许预览项目外的文件"), detail: String(localized: "可只读浏览项目外目录，搜索和编辑仅限项目内。")) {
                 Toggle("允许预览项目外的文件", isOn: Binding(
                     get: { outside },
                     set: { value in Task { await saveOutside(workbench, value) } }

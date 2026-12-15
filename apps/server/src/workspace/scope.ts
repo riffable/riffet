@@ -27,27 +27,36 @@ export function isGitMetadataPath(relative: string): boolean {
   return relative.split(path.sep).some(part => /^\.git[. ]*$/i.test(part));
 }
 
-/**
- * Resolve an explicit absolute path that lives outside the project.
- *
- * Used for single-file read-only access (preview, editor hand-off, one file reference) so
- * the user can actually look at what the agent just produced — e.g. a screenshot in /tmp.
- * It stays deliberately narrow: the path must be absolute, must exist and must be a
- * regular file. No directory listing, no search, no globbing. Callers gate it on the
- * `allowOutsideRead` workbench setting so a LAN deployment can turn it back off.
- *
- * Only the image route supplies configured harness homes. Their normalized image objects can
- * be read, but explicit denied roots and unrelated credential stores still take precedence.
- */
-export async function resolveExternalFile(input: string, deniedRoots: readonly string[] = [], harnessImageHomes: readonly string[] = [], artifactStateDir?: string, generatedImageHomes: readonly string[] = []): Promise<string> {
-  if (typeof input !== 'string' || !input || input.includes('\0')) throw new AppError('INVALID_PATH', 'Path is invalid');
-  if (!path.isAbsolute(input)) throw new AppError('INVALID_PATH', 'An absolute path is required');
-  let real: string;
-  try { real = await realpath(path.resolve(input)); } catch { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); }
-  if (await isSecretPath(real, deniedRoots, true, harnessImageHomes, artifactStateDir, generatedImageHomes)) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
-  let info;
-  try { info = await stat(real); } catch { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); }
-  if (!info.isFile()) throw new AppError('NOT_A_FILE', 'Path is not a regular file');
+/** Only the interactive workspace routes can grant access to a bound member's outputs. */
+export interface ReadOptions {
+  allowOutside?: boolean;
+  canReadMember?: (id: string) => boolean;
+  harnessImageHomes?: readonly string[];
+  generatedImageHomes?: readonly string[];
+}
+
+interface ReadScope extends ReadOptions {
+  artifactStateDir?: string;
+  directory?: boolean;
+}
+
+/** Keep a refused directory traversal distinct from a missing directory. */
+export function directoryReadError(error: unknown): AppError {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTDIR'
+    ? new AppError('PATH_NOT_FOUND', 'Directory does not exist', 404)
+    : new AppError('DIRECTORY_UNREADABLE', 'Directory cannot be read', 403);
+}
+
+/** An outside read names one existing file or one directory. Search and writes stay project-scoped. */
+async function resolveExternalPath(real: string | undefined, deniedRoots: readonly string[], options: ReadScope): Promise<string> {
+  if (!real) throw new AppError(options.directory ? 'PATH_NOT_FOUND' : 'FILE_NOT_FOUND', 'Path does not exist', 404);
+  const info = await stat(real).catch(error => {
+    if (options.directory) throw directoryReadError(error);
+    throw new AppError('FILE_NOT_FOUND', 'Path does not exist', 404);
+  });
+  if (await isSecretPath(real, deniedRoots, true, { ...options, directory: info.isDirectory() })) throw new AppError('PATH_DENIED', 'This location is protected', 403);
+  if (!options.directory && !info.isFile()) throw new AppError('NOT_A_FILE', 'Path is not a regular file');
   return real;
 }
 
@@ -59,6 +68,16 @@ export async function resolveExternalFile(input: string, deniedRoots: readonly s
 const SECRET_HOME_DIRECTORIES = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config/gcloud', '.config/gh', '.riffet', '.local/share/riffet', '.trae'];
 const SECRET_HOME_FILES = ['.netrc', '.git-credentials', '.npmrc', '.pypirc', '.claude.json', '.codex/auth.json', '.claude/.credentials.json', '.config/cursor/auth.json', '.factory/auth.json', '.claude/settings.json', '.cursor/cli-config.json', '.traecli.toml', '.gemini/oauth_creds.json', '.gemini/google_accounts.json', '.gemini/antigravity-cli/settings.json'];
 const SECRET_NAME = /^(?:\.env(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.+\.(?:pem|key|p12|pfx|keystore|jks))$/i;
+/** Filter before pagination. External listings skip symlinks, so only immediate children of
+ * an already checked physical directory need comparing with protected roots and file names. */
+export async function externalEntryFilter(directory: string, stateDir: string): Promise<(name: string) => boolean> {
+  const home = await canonicalPath(homedir());
+  const paths = [...SECRET_HOME_DIRECTORIES, ...SECRET_HOME_FILES].map(name => path.join(home, name));
+  const protectedPaths = await Promise.all([stateDir, ...paths].map(file => canonicalPath(file)));
+  const hidden = new Set(protectedPaths.filter(file => path.dirname(file) === directory).map(file => path.basename(file)));
+  return name => !hidden.has(name) && !SECRET_NAME.test(name);
+}
+
 const SESSION_ARTIFACT_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const GENERATED_IMAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,191}\.(?:png|jpe?g|gif|webp|bmp|avif)$/i;
 
@@ -81,29 +100,33 @@ async function isGeneratedImagePath(real: string, generatedImageHomes: readonly 
 
 /**
  * Session-scoped agent output files written inside a protected Riffet/harness directory:
- * - Active `stateDir`: Antigravity's `antigravity-cli/brain/<conversationId>/` and Cursor standing's
+ * - Active `stateDir`: bound team member memory and files, Antigravity's `antigravity-cli/brain/<conversationId>/` and Cursor standing's
  *   `plans/`, `projects/<slug>/terminals/`, `projects/<slug>/agent-tools/`.
  * - User home: TRAE CLI's `~/.trae/cli/plans/`.
  * Always rejects credential filenames (`.env`, keys) regardless of `byName`.
  */
-async function readableArtifactRoot(artifactStateDir: string | undefined, real: string, home: string): Promise<{ root: string; kind: 'state' | 'trae' } | undefined> {
+async function readableArtifactRoot({ artifactStateDir, canReadMember, directory }: ReadScope, real: string, home: string): Promise<{ root: string; kind: 'state' | 'trae' } | undefined> {
   if (!artifactStateDir || SECRET_NAME.test(path.basename(real))) return undefined;
   const resolvedStateDir = await canonicalPath(artifactStateDir);
   if (isWithin(resolvedStateDir, real)) {
     const stateRel = path.relative(resolvedStateDir, real);
     if (stateRel) {
       const parts = stateRel.split(path.sep);
+      // A project member works in the checkout but keeps notes and deliverables in its own home.
+      if (parts[0] === 'team' && parts[1] && SESSION_ARTIFACT_SEGMENT.test(parts[1])
+        && (parts[2] === 'memory' || parts[2] === 'files') && (directory || parts.length >= 4)
+        && canReadMember?.(parts[1])) return { root: resolvedStateDir, kind: 'state' };
       // `<stateDir>/plugin-data/riffet.antigravity/sessions/<sessionId>/native/antigravity-cli/brain/<conversationId>/<file...>`
       // `<stateDir>/plugin-data/riffet.antigravity/standing/<memberKey>/antigravity-cli/brain/<conversationId>/<file...>`
       if (parts[0] === 'plugin-data' && parts[1] === 'riffet.antigravity' && (
-        (parts.length >= 9
+        (parts.length >= (directory ? 8 : 9)
           && parts[2] === 'sessions'
           && SESSION_ARTIFACT_SEGMENT.test(parts[3]!)
           && parts[4] === 'native'
           && parts[5] === 'antigravity-cli'
           && parts[6] === 'brain'
           && SESSION_ARTIFACT_SEGMENT.test(parts[7]!))
-        || (parts.length >= 8
+        || (parts.length >= (directory ? 7 : 8)
           && parts[2] === 'standing'
           && SESSION_ARTIFACT_SEGMENT.test(parts[3]!)
           && parts[4] === 'antigravity-cli'
@@ -115,8 +138,8 @@ async function readableArtifactRoot(artifactStateDir: string | undefined, real: 
       // `<stateDir>/cursor-standing/plans/<file...>`
       // `<stateDir>/cursor-standing/projects/<slug>/(terminals|agent-tools)/<file...>`
       if (parts[0] === 'cursor-standing' && (
-        (parts.length >= 3 && parts[1] === 'plans')
-        || (parts.length >= 5 && parts[1] === 'projects' && SESSION_ARTIFACT_SEGMENT.test(parts[2]!) && (parts[3] === 'terminals' || parts[3] === 'agent-tools'))
+        (parts.length >= (directory ? 2 : 3) && parts[1] === 'plans')
+        || (parts.length >= (directory ? 4 : 5) && parts[1] === 'projects' && SESSION_ARTIFACT_SEGMENT.test(parts[2]!) && (parts[3] === 'terminals' || parts[3] === 'agent-tools'))
       )) {
         return { root: resolvedStateDir, kind: 'state' };
       }
@@ -127,7 +150,7 @@ async function readableArtifactRoot(artifactStateDir: string | undefined, real: 
     const traeRel = path.relative(resolvedTrae, real);
     if (traeRel) {
       const parts = traeRel.split(path.sep);
-      if (parts.length >= 3 && parts[0] === 'cli' && parts[1] === 'plans') {
+      if (parts.length >= (directory ? 2 : 3) && parts[0] === 'cli' && parts[1] === 'plans') {
         return { root: resolvedTrae, kind: 'trae' };
       }
     }
@@ -164,6 +187,7 @@ export async function managedWorktreeFile(
   input: string,
   stateDir: string,
   projects: () => readonly Project[],
+  allowRoot = false,
 ): Promise<{ project: Project; path: string } | undefined> {
   const expanded = expandHomePath(input);
   if (!path.isAbsolute(expanded) || expanded.includes('\0')) return undefined;
@@ -180,7 +204,7 @@ export async function managedWorktreeFile(
   }
   if (!relativeToState) return undefined;
   const parts = relativeToState.split(path.sep);
-  if (parts[0] !== 'worktrees' || !WORKTREE_PROJECT_HASH.test(parts[1] ?? '') || parts.length < 4) return undefined;
+  if (parts[0] !== 'worktrees' || !WORKTREE_PROJECT_HASH.test(parts[1] ?? '') || parts.length < (allowRoot ? 3 : 4)) return undefined;
   const root = path.join(state, ...parts.slice(0, 3));
   const relative = parts.slice(3).join(path.sep);
   if (await samePath(root, origin.cwd)) return { project: origin, path: path.join(root, relative) };
@@ -204,7 +228,7 @@ export async function managedWorktreeFile(
   }
 
   if (await worktreeProjectRoot(root, [stateDir]) !== root) return undefined;
-  return { project: owner, path: await resolveManagedWorktreePath(root, relative, stateDir) };
+  return { project: owner, path: relative ? await resolveManagedWorktreePath(root, relative, stateDir) : root };
 }
 
 /** Keep paths read on behalf of a parent inside an already resolved worktree. */
@@ -212,7 +236,7 @@ export async function resolveManagedWorktreePath(root: string, relative: string,
   const target = await resolveScopedPath(root, relative);
   const real = await canonicalPath(target);
   const gitMetadata = [target, real].some(file => isGitMetadataPath(path.relative(root, file)));
-  if (gitMetadata || SECRET_NAME.test(path.basename(target)) || await isSecretPath(real, [stateDir], true, [], undefined, [], root)) {
+  if (gitMetadata || SECRET_NAME.test(path.basename(target)) || await isSecretPath(real, [stateDir], true, {}, root)) {
     throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
   }
   return target;
@@ -250,7 +274,8 @@ export async function stateProjectRoot(root: string, deniedRoots: readonly strin
  * [byName] also refuses any `.env` or key file by its name; a project's own copies are left readable.
  * [allowedProjectRoot] (from `stateProjectRoot` or `worktreeProjectRoot`) lifts the denial of the state directories around it for paths inside it.
  */
-export async function isSecretPath(real: string, deniedRoots: readonly string[] = [], byName = true, harnessImageHomes: readonly string[] = [], artifactStateDir?: string, generatedImageHomes: readonly string[] = [], allowedProjectRoot?: string): Promise<boolean> {
+export async function isSecretPath(real: string, deniedRoots: readonly string[] = [], byName = true, options: ReadScope = {}, allowedProjectRoot?: string): Promise<boolean> {
+  const { harnessImageHomes = [], generatedImageHomes = [] } = options;
   const canonicalReal = await canonicalPath(real);
   if (byName && SECRET_NAME.test(path.basename(canonicalReal))) return true;
   const home = await canonicalPath(homedir());
@@ -268,7 +293,7 @@ export async function isSecretPath(real: string, deniedRoots: readonly string[] 
       && /^[0-9a-f]{64}$/.test(parts[4]!) && parts[3] === parts[4]!.slice(0, 2)) harnessImage = true;
   }
   const generatedImage = await isGeneratedImagePath(canonicalReal, generatedImageHomes);
-  const artifact = await readableArtifactRoot(artifactStateDir, canonicalReal, home);
+  const artifact = await readableArtifactRoot(options, canonicalReal, home);
   const canonicalAllowedRoot = allowedProjectRoot ? await canonicalPath(allowedProjectRoot) : undefined;
   // A DSH store or Codex home may live in the Riffet config container. This exception never overrides the
   // active state directory, SSH stores or any other credential root, even when configured there.
@@ -304,29 +329,32 @@ export function expandHomePath(input: string): string {
 
 /**
  * Resolve a path for reading. Project paths keep the strict scoping; an explicit absolute
- * (or `~/`) path outside the project falls back to the relaxed single-file read when allowed.
+ * (or `~/`) path outside the project may grant a single-file read or a directory listing.
  * Read-only image callers may also pass `generatedImageHomes` to allow agent-generated images
  * under `<home>/generated_images/<thread>/<image>` even when general outside reads are disabled.
  */
-export async function resolveReadablePath(root: string, input: string, allowOutside = false, deniedRoots: readonly string[] = [], harnessImageHomes: readonly string[] = [], artifactStateDir?: string, generatedImageHomes: readonly string[] = []): Promise<string> {
-  const expanded = typeof input === 'string' ? expandHomePath(input) : input;
+export async function resolveReadablePath(root: string, input: string, deniedRoots: readonly string[] = [], options: ReadScope = {}): Promise<string> {
+  const { allowOutside, harnessImageHomes = [], artifactStateDir, generatedImageHomes = [], directory } = options;
+  if (typeof input !== 'string' || input.includes('\0')) throw new AppError('INVALID_PATH', 'Path is invalid');
+  const expanded = expandHomePath(input);
   let scoped = expanded;
   if (path.isAbsolute(expanded) && !isWithin(root, path.resolve(expanded))) {
     const realRoot = await canonicalPath(root);
-    const real = await realpath(path.resolve(expanded)).catch(() => undefined);
+    const real = await realpath(path.resolve(expanded)).catch(error => {
+      if (directory && allowOutside) throw directoryReadError(error);
+      return undefined;
+    });
     if (real && isWithin(realRoot, real)) {
       scoped = real;
-    } else if (allowOutside) {
-      return resolveExternalFile(expanded, deniedRoots, harnessImageHomes, artifactStateDir, generatedImageHomes);
-    } else if (generatedImageHomes.length && real && await isGeneratedImagePath(real, generatedImageHomes)) {
-      return resolveExternalFile(expanded, deniedRoots, harnessImageHomes, artifactStateDir, generatedImageHomes);
+    } else if (allowOutside || (generatedImageHomes.length && real && await isGeneratedImagePath(real, generatedImageHomes))) {
+      return resolveExternalPath(real, deniedRoots, options);
     }
   }
-  const target = await resolveScopedPath(root, scoped);
+  const target = await resolveScopedPath(root, scoped, directory);
   // A project rooted at the home directory (or above the state directory) holds the same stores.
   const real = await canonicalPath(target);
-  if (await isSecretPath(real, deniedRoots, false, harnessImageHomes, artifactStateDir, generatedImageHomes, await stateProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+  if (await isSecretPath(real, deniedRoots, false, options, await stateProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
   // Trusted-store reads must use the canonical path whose credential policy was checked.
-  if (harnessImageHomes.length || generatedImageHomes.length || (artifactStateDir && await readableArtifactRoot(artifactStateDir, real, await canonicalPath(homedir())))) return real;
+  if (harnessImageHomes.length || generatedImageHomes.length || (artifactStateDir && await readableArtifactRoot(options, real, await canonicalPath(homedir())))) return real;
   return target;
 }

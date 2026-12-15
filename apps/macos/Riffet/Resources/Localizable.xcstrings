@@ -8913,22 +8913,32 @@
         }
       }
     },
-    "只读打开项目外路径；文件树与搜索仍限项目内。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paths outside the project open read-only; the file tree and search stay within the project."
-          }
-        }
-      }
-    },
     "可删除": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Deletable"
+          }
+        }
+      }
+    },
+    "可只读浏览项目外目录，搜索和编辑仅限项目内。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse folders outside the project in read-only mode. Search and editing stay within the project."
+          }
+        }
+      }
+    },
+    "可在「设置 → 文件与编辑器」中允许读取项目外的文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow reading files outside the project in Settings → Files & Editors."
           }
         }
       }
@@ -19544,6 +19554,16 @@
         }
       }
     },
+    "返回上级目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to parent folder"
+          }
+        }
+      }
+    },
     "返回主会话": {
       "localizations": {
         "en": {
@@ -19600,6 +19620,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Back to details"
+          }
+        }
+      }
+    },
+    "返回项目目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to project folder"
           }
         }
       }
@@ -19822,6 +19852,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This Shell and its running processes will end."
+          }
+        }
+      }
+    },
+    "这个位置受保护，无法在工作台中读取。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This location is protected and can't be read in the workbench."
           }
         }
       }
