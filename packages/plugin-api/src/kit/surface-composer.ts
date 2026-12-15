@@ -1,20 +1,28 @@
+import { isAfterWriteReceipt } from './surface-actuator.js';
 import { matchGridWrappedRows, matchWrappedRows, wipeOwnedComposer } from './surface-draft.js';
-import type { TerminalSurfaceFrame } from './surface-grid.js';
-import type { SurfaceReading } from './surface.js';
+import type { TerminalSurfaceFrame, TerminalWriteReceipt } from './surface-grid.js';
+import type { SurfaceReading, SurfaceZone } from './surface.js';
 import { waitFor } from './wait-for.js';
 
-export interface PasteStep {
+export interface PasteStep<TState = unknown> {
   readonly kind: 'text' | 'image' | 'attachment';
   readonly text: string;
-  /** Optional custom verification for this step; defaults to `matchesDraftCodec`. */
-  readonly verify?: (frame: TerminalSurfaceFrame, reading: SurfaceReading, accumulatedText: string) => boolean;
+  /** Optional target zone for default verification (`'composer'` by default). */
+  readonly zone?: 'composer' | 'overlay' | 'frame';
+  /** Optional custom verification for this step; defaults to `matchesDraftCodec` (or zone check). */
+  readonly verify?: (
+    frame: TerminalSurfaceFrame,
+    reading: SurfaceReading,
+    accumulatedText: string,
+    state?: TState,
+  ) => boolean;
 }
 
-export interface DraftCodec {
+export interface DraftCodec<TState = unknown> {
   /** Normalize expected text the way this CLI renders it (e.g. `\r\n` -> `\n`, `\t` -> 4 spaces). */
   readonly normalize?: (rawText: string) => string;
   /** Split input into ordered paste steps (e.g. images first, then text). Defaults to one `text` step. */
-  readonly chunk?: (rawText: string) => readonly PasteStep[];
+  readonly chunk?: (rawText: string) => readonly PasteStep<TState>[];
   /** Match collapsed paste chips such as `[Pasted text #1 +5 lines]`. */
   readonly matchChip?: (draftText: string, expectedText: string, frame: TerminalSurfaceFrame, reading: SurfaceReading) => boolean;
   /** Match CLI-specific scrolled or decorated representations (e.g. `↑ N more lines`). */
@@ -23,7 +31,7 @@ export interface DraftCodec {
   readonly isOwnedPrefix?: (draftText: string, attemptedText: string, frame: TerminalSurfaceFrame, reading: SurfaceReading) => boolean;
 }
 
-export interface ComposerWipePolicy {
+export interface ComposerWipePolicy<TState = unknown> {
   /** Keys sent to clear an owned draft; Ctrl-C is forbidden by default. */
   readonly keys?: readonly string[];
   readonly keyPauseMs?: number;
@@ -33,12 +41,16 @@ export interface ComposerWipePolicy {
   /** Brief settle delay after wipe finishes to verify delayed PTY paste bytes do not reappear. */
   readonly settleMs?: number;
   /** Additional gate required before/after wipe (e.g. confirming no leftover image attachments). */
-  readonly canWithdraw?: (frame: TerminalSurfaceFrame | undefined, reading: SurfaceReading) => Promise<boolean> | boolean;
+  readonly canWithdraw?: (
+    frame: TerminalSurfaceFrame | undefined,
+    reading: SurfaceReading,
+    state?: TState,
+  ) => Promise<boolean> | boolean;
   /** Abort wipe immediately when true (e.g. native turn opened or stop requested). */
   readonly abortCheck?: () => Promise<boolean> | boolean;
 }
 
-export interface ComposerSubmitPolicy {
+export interface ComposerSubmitPolicy<TState = unknown> {
   readonly mode: 'single' | 'guarded_retry';
   /** Key sent to submit the staged draft. Defaults to `'Enter'`. */
   readonly enterKey?: string;
@@ -53,13 +65,34 @@ export interface ComposerSubmitPolicy {
   /** Fallback poll spacing during confirmation (ms). */
   readonly confirmIntervalMs?: number;
   /** True when the frame is a transient post-Enter echo/redraw that must not trigger a resend. */
-  readonly isTransientFrame?: (frame: TerminalSurfaceFrame, reading: SurfaceReading) => boolean;
+  readonly isTransientFrame?: (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: TState) => boolean;
   /** Authoritative proof that the CLI took the submitted input. */
-  readonly isTaken?: (frame: TerminalSurfaceFrame | undefined, reading: SurfaceReading) => Promise<boolean> | boolean;
+  readonly isTaken?: (
+    frame: TerminalSurfaceFrame | undefined,
+    reading: SurfaceReading,
+    state?: TState,
+  ) => Promise<boolean> | boolean;
   /** True when an approval/choice/dialog overlay appeared after Enter; aborts any resend immediately. */
-  readonly abortOverlay?: (frame: TerminalSurfaceFrame, reading: SurfaceReading) => boolean;
+  readonly abortOverlay?: (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: TState) => boolean;
   /** Final gate checked immediately before any retry Enter; must return true to allow resending. */
-  readonly canResend?: (frame: TerminalSurfaceFrame, reading: SurfaceReading, attempt: number) => Promise<boolean> | boolean;
+  readonly canResend?: (
+    frame: TerminalSurfaceFrame,
+    reading: SurfaceReading,
+    attempt: number,
+    state?: TState,
+  ) => Promise<boolean> | boolean;
+}
+
+export interface ComposerStageRetryPolicy<TState = unknown> {
+  /** Total staging attempts including the initial attempt (e.g. 2 = 1 initial + 1 wipe-and-retry). */
+  readonly maxAttempts: number;
+  /** Optional backoff delay in ms after wiping a failed/corrupted paste before retrying. */
+  readonly backoffMs?: (attempt: number) => number;
+  /**
+   * Optional early corruption detector (e.g. mangled cold-resume paste): cuts the stage wait short,
+   * marks the visible draft erasable as our failed paste, wipes it cleanly, and retries staging.
+   */
+  readonly isCorrupted?: (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: TState) => boolean;
 }
 
 export interface ComposerPasteOptions {
@@ -74,19 +107,29 @@ export interface ComposerKeysOptions {
 export interface ComposerTxControl {
   paste(text: string, submit: boolean, options?: ComposerPasteOptions): Promise<void>;
   keys(keys: string[], options?: ComposerKeysOptions): Promise<void>;
+  /** Receipt-returning paste writer (preferred over `paste` when provided). */
+  writePaste?(text: string, submit: boolean, options?: ComposerPasteOptions): Promise<TerminalWriteReceipt | undefined>;
+  /** Receipt-returning key writer (preferred over `keys` when provided). */
+  writeKeys?(keys: string[], options?: ComposerKeysOptions): Promise<TerminalWriteReceipt | undefined>;
 }
 
-export interface ComposerTxOptions {
+export interface ComposerSurfaceSample<TState = undefined> {
+  readonly frame?: TerminalSurfaceFrame;
+  readonly reading: SurfaceReading;
+  readonly state?: TState;
+}
+
+export interface ComposerTxOptions<TState = undefined> {
   readonly control: ComposerTxControl;
-  readonly read: (expectedOwnedText?: string) => Promise<{ frame?: TerminalSurfaceFrame; reading: SurfaceReading }>;
+  readonly read: (expectedOwnedText?: string) => Promise<ComposerSurfaceSample<TState>>;
   readonly text: string;
-  readonly codec?: DraftCodec;
+  readonly codec?: DraftCodec<TState>;
   /** Optional event-driven wake source (e.g. `session.createWake(terminalId)`). */
   readonly wake?: (notify: () => void) => () => void;
   /** Reject precheck when the terminal explicitly reports `frame.modes?.bracketedPaste === false`. */
   readonly requireBracketedPaste?: boolean;
   /** Optional custom precheck gate in addition to `!passwordInput`, bracketed paste, and `main_composer`. */
-  readonly canStart?: (frame: TerminalSurfaceFrame, reading: SurfaceReading) => Promise<boolean> | boolean;
+  readonly canStart?: (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: TState) => Promise<boolean> | boolean;
   /** Invoked once immediately after precheck succeeds and before the first paste write. */
   readonly commitFence: () => Promise<void>;
   /** Optional abort check evaluated during staging and before pressing Enter. */
@@ -95,8 +138,10 @@ export interface ComposerTxOptions {
   readonly stageTimeoutMs?: number;
   /** Fallback poll interval while waiting for staged text. Defaults to 80 ms. */
   readonly stageIntervalMs?: number;
-  readonly wipe?: ComposerWipePolicy;
-  readonly submit: ComposerSubmitPolicy;
+  /** Optional wipe-and-retry policy for corrupted or incomplete staging attempts before Enter. */
+  readonly stageRetries?: ComposerStageRetryPolicy<TState>;
+  readonly wipe?: ComposerWipePolicy<TState>;
+  readonly submit: ComposerSubmitPolicy<TState>;
   /** Optional clock override (defaults to `Date.now`). */
   readonly now?: () => number;
 }
@@ -110,12 +155,14 @@ export type ComposerTxBlockReason =
   | 'foreign_draft'
   | 'precheck_rejected';
 
-export type ComposerTxResult =
+export type ComposerTxResult<TState = undefined> =
   | {
       readonly status: 'blocked';
       readonly reason: ComposerTxBlockReason;
       readonly frame?: TerminalSurfaceFrame;
       readonly reading: SurfaceReading;
+      readonly state?: TState;
+      readonly receipt?: TerminalWriteReceipt;
     }
   | {
       readonly status: 'withdrawn';
@@ -123,12 +170,16 @@ export type ComposerTxResult =
       readonly reason: string;
       readonly frame?: TerminalSurfaceFrame;
       readonly reading: SurfaceReading;
+      readonly state?: TState;
+      readonly receipt?: TerminalWriteReceipt;
     }
   | {
       readonly status: 'submitted';
       readonly enterCount: number;
       readonly frame?: TerminalSurfaceFrame;
       readonly reading: SurfaceReading;
+      readonly state?: TState;
+      readonly receipt?: TerminalWriteReceipt;
     }
   | {
       readonly status: 'unconfirmed';
@@ -136,12 +187,81 @@ export type ComposerTxResult =
       readonly enterCount: number;
       readonly frame?: TerminalSurfaceFrame;
       readonly reading: SurfaceReading;
+      readonly state?: TState;
+      readonly receipt?: TerminalWriteReceipt;
+    };
+
+export type ConfirmResendAction =
+  | 'submitted'
+  | 'aborted'
+  | 'continue'
+  | { readonly action?: 'submitted' | 'aborted' | 'continue'; readonly receipt?: TerminalWriteReceipt }
+  | void;
+
+export interface ConfirmSubmittedComposerOptions<TState = undefined> {
+  readonly read: (expectedOwnedText?: string) => Promise<ComposerSurfaceSample<TState>>;
+  readonly text: string;
+  readonly codec?: DraftCodec<TState>;
+  /** Optional write receipt from Enter; frames at or before this revision (same epoch) are skipped. */
+  readonly receipt?: TerminalWriteReceipt;
+  /** Optional event-driven wake source (e.g. `session.createWake(terminalId)`). */
+  readonly wake?: (notify: () => void) => () => void;
+  /** Authoritative proof that the CLI took the submitted input. Defaults to empty composer or busy foreground. */
+  readonly isTaken?: (
+    frame: TerminalSurfaceFrame | undefined,
+    reading: SurfaceReading,
+    state?: TState,
+  ) => Promise<boolean> | boolean;
+  /** Optional overlay detector that stops late confirmation with `'overlay_aborted'`. */
+  readonly abortOverlay?: (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: TState) => boolean;
+  /** Optional abort check (e.g. session disposed, stop requested, binding changed). */
+  readonly abortCheck?: () => Promise<boolean> | boolean;
+  /** Optional deadline extender (e.g. while another turn is open); bounded by `maxTimeoutMs`. */
+  readonly extendWhile?: (
+    frame: TerminalSurfaceFrame | undefined,
+    reading: SurfaceReading,
+    state?: TState,
+  ) => boolean;
+  /** Optional lock-reacquiring callback invoked when the staged draft remains idle in the composer. */
+  readonly onResendEligible?: (
+    frame: TerminalSurfaceFrame,
+    reading: SurfaceReading,
+    state?: TState,
+  ) => Promise<ConfirmResendAction> | ConfirmResendAction;
+  /** Minimum gap between `onResendEligible` invocations (ms). Defaults to 1500. */
+  readonly minResendGapMs?: number;
+  /** Base confirmation timeout (ms). Defaults to 10_000. */
+  readonly timeoutMs?: number;
+  /** Hard upper timeout when `extendWhile` extends the deadline (ms). Defaults to `timeoutMs * 3`. */
+  readonly maxTimeoutMs?: number;
+  /** Fallback poll interval when `wake` does not fire (ms). Defaults to 150. */
+  readonly intervalMs?: number;
+  readonly signal?: AbortSignal;
+  readonly now?: () => number;
+}
+
+export type ConfirmSubmittedComposerResult<TState = undefined> =
+  | {
+      readonly status: 'confirmed';
+      readonly frame?: TerminalSurfaceFrame;
+      readonly reading?: SurfaceReading;
+      readonly state?: TState;
+      readonly receipt?: TerminalWriteReceipt;
+    }
+  | {
+      readonly status: 'unconfirmed';
+      readonly reason: 'timeout' | 'aborted' | 'password_input' | 'pane_dead' | 'overlay_aborted';
+      readonly frame?: TerminalSurfaceFrame;
+      readonly reading?: SurfaceReading;
+      readonly state?: TState;
+      readonly receipt?: TerminalWriteReceipt;
     };
 
 const DEFAULT_STAGE_TIMEOUT_MS = 4_000;
 const DEFAULT_STAGE_INTERVAL_MS = 80;
 const DEFAULT_CONFIRM_TIMEOUT_MS = 10_000;
 const DEFAULT_CONFIRM_INTERVAL_MS = 100;
+const DEFAULT_DETACHED_INTERVAL_MS = 150;
 const DEFAULT_MIN_RESEND_GAP_MS = 1_500;
 const DEFAULT_MAX_RETRIES = 3;
 
@@ -155,19 +275,57 @@ const pause = (ms: number) => new Promise<void>(resolve => {
   timer.unref?.();
 });
 
-function normalizeExpected(rawText: string, codec?: DraftCodec): string {
+function normalizeExpected<TState>(rawText: string, codec?: DraftCodec<TState>): string {
   return codec?.normalize ? codec.normalize(rawText) : rawText.replace(/\r\n/g, '\n');
+}
+
+function readZoneText(frame: TerminalSurfaceFrame, zone: SurfaceZone): string {
+  const lines: string[] = [];
+  for (let y = zone.top; y < zone.bottom; y++) {
+    if (zone.left === 0 && zone.right === frame.grid.cols) {
+      lines.push((frame.grid.rowText(y) ?? '').trimEnd());
+    } else {
+      let line = '';
+      for (let x = zone.left; x < zone.right; x++) {
+        const cell = frame.grid.cell(x, y);
+        if (cell && !cell.continuation) line += cell.char;
+      }
+      lines.push(line.trimEnd());
+    }
+  }
+  return lines.join('\n');
+}
+
+function matchesStepZone<TState>(
+  frame: TerminalSurfaceFrame,
+  reading: SurfaceReading,
+  step: PasteStep<TState>,
+  accumulatedText: string,
+  codec?: DraftCodec<TState>,
+): boolean {
+  const target = accumulatedText || step.text;
+  if (!step.zone || step.zone === 'composer') {
+    return matchesDraftCodec(frame, reading, target, codec);
+  }
+  const normalized = normalizeExpected(target, codec).trim();
+  if (!normalized) return true;
+  if (step.zone === 'overlay') {
+    const overlay = reading.zones.overlay;
+    if (!overlay) return false;
+    return readZoneText(frame, overlay).includes(normalized);
+  }
+  return frame.grid.plainText().includes(normalized);
 }
 
 /**
  * Unified draft verification ladder:
  * `ownedDraft` -> `matchChip` -> `matchCustom` -> `matchGridWrappedRows` (softWrapped-aware) -> `matchWrappedRows`.
  */
-export function matchesDraftCodec(
+export function matchesDraftCodec<TState = unknown>(
   frame: TerminalSurfaceFrame,
   reading: SurfaceReading,
   rawText: string,
-  codec?: DraftCodec,
+  codec?: DraftCodec<TState>,
 ): boolean {
   if (reading.keyboard !== 'main_composer') return false;
   if (reading.draft === 'ownedDraft') return true;
@@ -183,11 +341,30 @@ export function matchesDraftCodec(
   return matchWrappedRows(draftText.split('\n'), trimmedExpected);
 }
 
+function withMeta<TState>(
+  sample: ComposerSurfaceSample<TState>,
+  receipt?: TerminalWriteReceipt,
+): {
+  readonly frame?: TerminalSurfaceFrame;
+  readonly reading: SurfaceReading;
+  readonly state?: TState;
+  readonly receipt?: TerminalWriteReceipt;
+} {
+  return {
+    ...(sample.frame !== undefined ? { frame: sample.frame } : {}),
+    reading: sample.reading,
+    ...(sample.state !== undefined ? { state: sample.state } : {}),
+    ...(receipt !== undefined ? { receipt } : {}),
+  };
+}
+
 /**
  * Runs the 5-step composer transaction inside the caller's existing terminal interaction lock:
- * precheck -> commitFence -> multi-step stage -> safe pre-Enter withdraw -> single or guarded-retry commit.
+ * precheck -> commitFence -> multi-step stage (with optional wipe-and-retry) -> safe pre-Enter withdraw -> single or guarded-retry commit.
  */
-export async function stageAndSubmitComposer(options: ComposerTxOptions): Promise<ComposerTxResult> {
+export async function stageAndSubmitComposer<TState = undefined>(
+  options: ComposerTxOptions<TState>,
+): Promise<ComposerTxResult<TState>> {
   const {
     control,
     read,
@@ -200,38 +377,69 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
     abortCheck,
     stageTimeoutMs = DEFAULT_STAGE_TIMEOUT_MS,
     stageIntervalMs = DEFAULT_STAGE_INTERVAL_MS,
+    stageRetries,
     wipe,
     submit,
     now = Date.now,
   } = options;
 
+  let lastReceipt: TerminalWriteReceipt | undefined;
+
+  const writePaste = async (
+    pasteText: string,
+    pasteOpts?: ComposerPasteOptions,
+  ): Promise<TerminalWriteReceipt | undefined> => {
+    if (control.writePaste) {
+      const receipt = await (pasteOpts
+        ? control.writePaste(pasteText, false, pasteOpts)
+        : control.writePaste(pasteText, false));
+      if (receipt !== undefined) lastReceipt = receipt;
+      return receipt;
+    }
+    await (pasteOpts ? control.paste(pasteText, false, pasteOpts) : control.paste(pasteText, false));
+    return undefined;
+  };
+
+  const writeKeys = async (
+    keys: string[],
+    keyOpts?: ComposerKeysOptions,
+  ): Promise<TerminalWriteReceipt | undefined> => {
+    if (control.writeKeys) {
+      const receipt = await (keyOpts ? control.writeKeys(keys, keyOpts) : control.writeKeys(keys));
+      if (receipt !== undefined) lastReceipt = receipt;
+      return receipt;
+    }
+    await (keyOpts ? control.keys(keys, keyOpts) : control.keys(keys));
+    return undefined;
+  };
+
   // ── Step 1: Precheck (zero writes before commitFence) ─────────────────────
   const initial = await read();
   if (!initial.frame) {
-    return { status: 'blocked', reason: 'frame_unavailable', reading: initial.reading };
+    return { status: 'blocked', reason: 'frame_unavailable', ...withMeta(initial) };
   }
   if (initial.frame.passwordInput || initial.reading.reason === 'password_input') {
-    return { status: 'blocked', reason: 'password_input', frame: initial.frame, reading: initial.reading };
+    return { status: 'blocked', reason: 'password_input', ...withMeta(initial) };
   }
   if (requireBracketedPaste && initial.frame.modes?.bracketedPaste === false) {
-    return { status: 'blocked', reason: 'bracketed_paste_disabled', frame: initial.frame, reading: initial.reading };
+    return { status: 'blocked', reason: 'bracketed_paste_disabled', ...withMeta(initial) };
   }
   if (initial.reading.keyboard !== 'main_composer') {
-    return { status: 'blocked', reason: 'not_ready', frame: initial.frame, reading: initial.reading };
+    return { status: 'blocked', reason: 'not_ready', ...withMeta(initial) };
   }
   if (canStart) {
-    if (!(await canStart(initial.frame, initial.reading))) {
+    if (!(await canStart(initial.frame, initial.reading, initial.state))) {
       const reason: ComposerTxBlockReason = initial.reading.draft === 'foreignDraft'
         ? 'foreign_draft'
         : 'precheck_rejected';
-      return { status: 'blocked', reason, frame: initial.frame, reading: initial.reading };
+      return { status: 'blocked', reason, ...withMeta(initial) };
     }
   } else {
     if (initial.reading.draft === 'foreignDraft') {
-      return { status: 'blocked', reason: 'foreign_draft', frame: initial.frame, reading: initial.reading };
+      return { status: 'blocked', reason: 'foreign_draft', ...withMeta(initial) };
     }
     if (!isEmptyReading(initial.reading) || initial.reading.foreground === 'busy') {
-      return { status: 'blocked', reason: 'not_ready', frame: initial.frame, reading: initial.reading };
+      return { status: 'blocked', reason: 'not_ready', ...withMeta(initial) };
     }
   }
 
@@ -239,21 +447,24 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
   await commitFence();
 
   // ── Step 4 helper: Safe pre-Enter withdraw (never called after Enter!) ────
-  const withdrawBeforeEnter = async (attemptedRaw: string, withdrawReason: string): Promise<ComposerTxResult> => {
+  const withdrawBeforeEnter = async (
+    attemptedRaw: string,
+    withdrawReason: string,
+  ): Promise<Extract<ComposerTxResult<TState>, { readonly status: 'withdrawn' }>> => {
     const normalizedAttempted = normalizeExpected(attemptedRaw, codec);
     let latest = await read(normalizedAttempted);
     // Only `wipe.abortCheck` aborts withdrawal itself; outer `abortCheck` is what triggers
     // clean pre-Enter withdrawal when a stop request interrupts staging.
     const isWipeAborted = async () => Boolean(await wipe?.abortCheck?.());
     if (await isWipeAborted()) {
-      return { status: 'withdrawn', clean: false, reason: 'withdraw_aborted', frame: latest.frame, reading: latest.reading };
+      return { status: 'withdrawn', clean: false, reason: 'withdraw_aborted', ...withMeta(latest, lastReceipt) };
     }
-    if (wipe?.canWithdraw && !(await wipe.canWithdraw(latest.frame, latest.reading))) {
-      return { status: 'withdrawn', clean: false, reason: 'withdraw_blocked', frame: latest.frame, reading: latest.reading };
+    if (wipe?.canWithdraw && !(await wipe.canWithdraw(latest.frame, latest.reading, latest.state))) {
+      return { status: 'withdrawn', clean: false, reason: 'withdraw_blocked', ...withMeta(latest, lastReceipt) };
     }
 
     let verifiedPreviousCompact: string | undefined;
-    const mayErase = (sample: { frame?: TerminalSurfaceFrame; reading: SurfaceReading }): boolean => {
+    const mayErase = (sample: ComposerSurfaceSample<TState>): boolean => {
       if (!sample.frame || sample.frame.passwordInput) return false;
       if (sample.reading.keyboard !== 'main_composer') return false;
       if (isEmptyReading(sample.reading)) return true;
@@ -266,6 +477,10 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
         return true;
       }
       if (codec?.matchChip?.(draftText, normalizedAttempted, sample.frame, sample.reading)) {
+        verifiedPreviousCompact = compactWhitespace(draftText);
+        return true;
+      }
+      if (attemptedRaw.length > 0 && stageRetries?.isCorrupted?.(sample.frame, sample.reading, sample.state)) {
         verifiedPreviousCompact = compactWhitespace(draftText);
         return true;
       }
@@ -291,7 +506,7 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
         draftText: sample => sample.reading.draftText,
         abortCheck: async () => {
           if (await isWipeAborted()) return true;
-          if (wipe?.canWithdraw && !(await wipe.canWithdraw(latest.frame, latest.reading))) return true;
+          if (wipe?.canWithdraw && !(await wipe.canWithdraw(latest.frame, latest.reading, latest.state))) return true;
           return false;
         },
         wake,
@@ -307,8 +522,7 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
           status: 'withdrawn',
           clean: false,
           reason: wiped.aborted ? 'withdraw_aborted' : 'wipe_incomplete',
-          frame: latest.frame,
-          reading: latest.reading,
+          ...withMeta(latest, lastReceipt),
         };
       }
     }
@@ -318,81 +532,134 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
     latest = await read(normalizedAttempted);
     const clean = isEmptyReading(latest.reading)
       && !(await isWipeAborted())
-      && (!wipe?.canWithdraw || Boolean(await wipe.canWithdraw(latest.frame, latest.reading)));
+      && (!wipe?.canWithdraw || Boolean(await wipe.canWithdraw(latest.frame, latest.reading, latest.state)));
     return {
       status: 'withdrawn',
       clean,
       reason: clean ? withdrawReason : 'withdraw_reappeared',
-      frame: latest.frame,
-      reading: latest.reading,
+      ...withMeta(latest, lastReceipt),
     };
   };
 
-  const isOverlay = (frame: TerminalSurfaceFrame, reading: SurfaceReading): boolean =>
-    Boolean(submit.abortOverlay?.(frame, reading))
+  const isOverlay = (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: TState): boolean =>
+    Boolean(submit.abortOverlay?.(frame, reading, state))
     || reading.keyboard === 'dialog'
     || reading.zones.overlay !== undefined;
 
-  // ── Step 3: Multi-step staging ────────────────────────────────────────────
-  const steps: readonly PasteStep[] = codec?.chunk ? codec.chunk(text) : [{ kind: 'text', text }];
+  // ── Step 3: Multi-step staging (with optional wipe-and-retry) ─────────────
+  const steps: readonly PasteStep<TState>[] = codec?.chunk ? codec.chunk(text) : [{ kind: 'text', text }];
   const enforceBracketedOnHost = requireBracketedPaste || initial.frame.modes?.bracketedPaste === true;
+  const maxStageAttempts = Math.max(1, stageRetries?.maxAttempts ?? 1);
   let expectedSurfaceEpoch = initial.frame.surfaceEpoch;
-  let accumulatedText = '';
   let attemptedRaw = '';
-  let confirmedSurface: { frame?: TerminalSurfaceFrame; reading: SurfaceReading } = initial;
+  let confirmedSurface: ComposerSurfaceSample<TState> = initial;
   let stageConfirmedAt = now();
 
-  for (const step of steps) {
-    if (await abortCheck?.()) {
-      return withdrawBeforeEnter(attemptedRaw, 'stage_aborted');
-    }
-    const pasteOpts: ComposerPasteOptions | undefined = enforceBracketedOnHost || expectedSurfaceEpoch !== undefined
-      ? {
-          ...(enforceBracketedOnHost ? { requireBracketedPaste: true } : {}),
-          ...(expectedSurfaceEpoch !== undefined ? { expectSurfaceEpoch: expectedSurfaceEpoch } : {}),
-        }
-      : undefined;
-    try {
-      await (pasteOpts ? control.paste(step.text, false, pasteOpts) : control.paste(step.text, false));
-    } catch (error) {
-      const code = (error as { code?: unknown } | undefined)?.code;
-      if (!attemptedRaw) {
-        if (code === 'PASTE_MODE_INACTIVE') {
-          return { status: 'blocked', reason: 'bracketed_paste_disabled', frame: confirmedSurface.frame, reading: confirmedSurface.reading };
-        }
-        if (code === 'SURFACE_EPOCH_MISMATCH') {
-          return { status: 'blocked', reason: 'surface_epoch_changed', frame: confirmedSurface.frame, reading: confirmedSurface.reading };
-        }
+  for (let stageAttempt = 1; stageAttempt <= maxStageAttempts; stageAttempt++) {
+    let accumulatedText = '';
+    attemptedRaw = '';
+    let attemptFailed: { readonly reason: string; readonly retryable: boolean } | undefined;
+
+    for (const step of steps) {
+      if (await abortCheck?.()) {
+        return withdrawBeforeEnter(attemptedRaw, 'stage_aborted');
       }
-      return withdrawBeforeEnter(attemptedRaw, 'paste_failed');
-    }
-    if (step.kind === 'text') {
-      accumulatedText = accumulatedText ? `${accumulatedText}${step.text}` : step.text;
-    }
-    attemptedRaw = attemptedRaw ? `${attemptedRaw}\n${step.text}` : step.text;
-    const expectedForStep = normalizeExpected(accumulatedText || step.text, codec);
+      const pasteOpts: ComposerPasteOptions | undefined = enforceBracketedOnHost || expectedSurfaceEpoch !== undefined
+        ? {
+            ...(enforceBracketedOnHost ? { requireBracketedPaste: true } : {}),
+            ...(expectedSurfaceEpoch !== undefined ? { expectSurfaceEpoch: expectedSurfaceEpoch } : {}),
+          }
+        : undefined;
+      let stepReceipt: TerminalWriteReceipt | undefined;
+      try {
+        stepReceipt = await writePaste(step.text, pasteOpts);
+      } catch (error) {
+        const code = (error as { code?: unknown } | undefined)?.code;
+        if (!attemptedRaw && stageAttempt === 1) {
+          if (code === 'PASTE_MODE_INACTIVE') {
+            return { status: 'blocked', reason: 'bracketed_paste_disabled', ...withMeta(confirmedSurface, lastReceipt) };
+          }
+          if (code === 'SURFACE_EPOCH_MISMATCH') {
+            return { status: 'blocked', reason: 'surface_epoch_changed', ...withMeta(confirmedSurface, lastReceipt) };
+          }
+        }
+        return withdrawBeforeEnter(attemptedRaw, 'paste_failed');
+      }
+      if (stepReceipt?.surfaceEpoch !== undefined) {
+        expectedSurfaceEpoch = stepReceipt.surfaceEpoch;
+      }
+      if (step.kind === 'text') {
+        accumulatedText = accumulatedText ? `${accumulatedText}${step.text}` : step.text;
+      }
+      attemptedRaw = attemptedRaw ? `${attemptedRaw}\n${step.text}` : step.text;
+      const expectedForStep = normalizeExpected(accumulatedText || step.text, codec);
 
-    const staged = await waitFor<{ frame: TerminalSurfaceFrame; reading: SurfaceReading } | 'aborted'>(
-      async () => {
-        if (await abortCheck?.()) return 'aborted';
-        const current = await read(expectedForStep);
-        if (!current.frame) return false;
-        if (current.frame.passwordInput || current.reading.reason === 'password_input') return 'aborted';
-        if (current.frame.syncActive === true) return false;
-        const ok = step.verify
-          ? step.verify(current.frame, current.reading, accumulatedText)
-          : matchesDraftCodec(current.frame, current.reading, accumulatedText || step.text, codec);
-        return ok ? { frame: current.frame, reading: current.reading } : false;
-      },
-      { timeoutMs: stageTimeoutMs, intervalMs: stageIntervalMs, wake },
-    );
+      type StageProbeResult =
+        | { readonly kind: 'ok'; readonly sample: ComposerSurfaceSample<TState> & { readonly frame: TerminalSurfaceFrame } }
+        | { readonly kind: 'corrupted'; readonly sample: ComposerSurfaceSample<TState> & { readonly frame: TerminalSurfaceFrame } }
+        | 'aborted';
 
-    if (!staged || staged === 'aborted') {
-      return withdrawBeforeEnter(attemptedRaw, staged === 'aborted' ? 'stage_aborted' : 'stage_timeout');
+      const staged = await waitFor<StageProbeResult>(
+        async () => {
+          if (await abortCheck?.()) return 'aborted';
+          const current = await read(expectedForStep);
+          if (!current.frame) return false;
+          if (current.frame.passwordInput || current.reading.reason === 'password_input') return 'aborted';
+          if (!isAfterWriteReceipt(current.frame, stepReceipt)) return false;
+          if (current.frame.syncActive === true) return false;
+          const ok = step.verify
+            ? step.verify(current.frame, current.reading, accumulatedText, current.state)
+            : matchesStepZone(current.frame, current.reading, step, accumulatedText, codec);
+          if (ok) {
+            return { kind: 'ok', sample: { ...current, frame: current.frame } };
+          }
+          if (stageRetries?.isCorrupted?.(current.frame, current.reading, current.state)) {
+            return { kind: 'corrupted', sample: { ...current, frame: current.frame } };
+          }
+          return false;
+        },
+        { timeoutMs: stageTimeoutMs, intervalMs: stageIntervalMs, wake },
+      );
+
+      if (staged === 'aborted') {
+        return withdrawBeforeEnter(attemptedRaw, 'stage_aborted');
+      }
+      if (!staged || staged.kind === 'corrupted') {
+        attemptFailed = {
+          reason: staged ? 'stage_corrupted' : 'stage_timeout',
+          retryable: true,
+        };
+        break;
+      }
+      confirmedSurface = staged.sample;
+      if (staged.sample.frame.surfaceEpoch !== undefined) expectedSurfaceEpoch = staged.sample.frame.surfaceEpoch;
+      stageConfirmedAt = now();
     }
-    confirmedSurface = staged;
-    if (staged.frame.surfaceEpoch !== undefined) expectedSurfaceEpoch = staged.frame.surfaceEpoch;
-    stageConfirmedAt = now();
+
+    if (!attemptFailed) break;
+
+    const wiped = await withdrawBeforeEnter(attemptedRaw, attemptFailed.reason);
+    if (!attemptFailed.retryable || !wiped.clean || stageAttempt >= maxStageAttempts) {
+      return wiped;
+    }
+    const backoff = stageRetries?.backoffMs?.(stageAttempt) ?? 0;
+    if (backoff > 0) await pause(backoff);
+    if (await abortCheck?.()) {
+      return { ...wiped, reason: 'stage_aborted' };
+    }
+    const beforeRetry = await read();
+    if (
+      !beforeRetry.frame
+      || beforeRetry.frame.passwordInput
+      || beforeRetry.reading.reason === 'password_input'
+      || !isEmptyReading(beforeRetry.reading)
+    ) {
+      return { status: 'withdrawn', clean: false, reason: 'stage_retry_blocked', ...withMeta(beforeRetry, lastReceipt) };
+    }
+    confirmedSurface = beforeRetry;
+    if (beforeRetry.frame.surfaceEpoch !== undefined) {
+      expectedSurfaceEpoch = beforeRetry.frame.surfaceEpoch;
+    }
   }
 
   // Optional anti-coalesce pause before the first Enter (still pre-Enter, so abort or screen drift withdraws cleanly).
@@ -405,7 +672,7 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
     }
     const postCooldown = await read(expectedFull);
     if (!postCooldown.frame || postCooldown.frame.passwordInput || postCooldown.reading.reason === 'password_input'
-      || isOverlay(postCooldown.frame, postCooldown.reading)
+      || isOverlay(postCooldown.frame, postCooldown.reading, postCooldown.state)
       || postCooldown.reading.keyboard !== 'main_composer'
       || !matchesDraftCodec(postCooldown.frame, postCooldown.reading, text, codec)) {
       return withdrawBeforeEnter(attemptedRaw, 'post_cooldown_changed');
@@ -420,30 +687,31 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
     ? { expectSurfaceEpoch: expectedSurfaceEpoch }
     : undefined;
   let enterCount = 0;
+  let activeEnterReceipt: TerminalWriteReceipt | undefined;
   try {
-    await (enterOpts ? control.keys([enterKey], enterOpts) : control.keys([enterKey]));
+    activeEnterReceipt = await writeKeys([enterKey], enterOpts);
     enterCount = 1;
   } catch {
     return {
       status: 'unconfirmed',
       reason: 'write_failed',
       enterCount,
-      frame: confirmedSurface.frame,
-      reading: confirmedSurface.reading,
+      ...withMeta(confirmedSurface, lastReceipt),
     };
   }
   let lastEnterAt = now();
 
   if (submit.mode === 'single') {
     if (!submit.isTaken) {
-      return { status: 'submitted', enterCount, frame: confirmedSurface.frame, reading: confirmedSurface.reading };
+      return { status: 'submitted', enterCount, ...withMeta(confirmedSurface, lastReceipt) };
     }
     let latest = confirmedSurface;
-    const confirmed = await waitFor<ComposerTxResult>(
+    const confirmed = await waitFor<ComposerTxResult<TState>>(
       async () => {
         latest = await read(expectedFull);
-        if (await submit.isTaken!(latest.frame, latest.reading)) {
-          return { status: 'submitted', enterCount, frame: latest.frame, reading: latest.reading };
+        if (latest.frame && !isAfterWriteReceipt(latest.frame, activeEnterReceipt)) return false;
+        if (await submit.isTaken!(latest.frame, latest.reading, latest.state)) {
+          return { status: 'submitted', enterCount, ...withMeta(latest, lastReceipt) };
         }
         return false;
       },
@@ -458,12 +726,11 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
       status: 'unconfirmed',
       reason: 'confirm_timeout',
       enterCount,
-      frame: latest.frame,
-      reading: latest.reading,
+      ...withMeta(latest, lastReceipt),
     };
   }
 
-  // Guarded retry mode: enforce anti-coalesce cooldown, transient-frame skip, and immediate overlay abort.
+  // Guarded retry mode: enforce anti-coalesce cooldown, receipt anchoring, transient-frame skip, and immediate overlay abort.
   const minResendGapMs = submit.minResendGapMs ?? DEFAULT_MIN_RESEND_GAP_MS;
   const maxRetries = submit.maxRetries ?? DEFAULT_MAX_RETRIES;
   const confirmTimeoutMs = submit.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS;
@@ -471,24 +738,31 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
   const deadline = now() + confirmTimeoutMs;
   let latest = confirmedSurface;
 
-  const checkTaken = async (frame: TerminalSurfaceFrame | undefined, reading: SurfaceReading): Promise<boolean> => {
-    if (submit.isTaken) return Boolean(await submit.isTaken(frame, reading));
-    return isEmptyReading(reading) || reading.foreground === 'busy';
+  const checkTaken = async (sample: ComposerSurfaceSample<TState>): Promise<boolean> => {
+    if (submit.isTaken) return Boolean(await submit.isTaken(sample.frame, sample.reading, sample.state));
+    return isEmptyReading(sample.reading) || sample.reading.foreground === 'busy';
   };
 
-  const outcome = await waitFor<ComposerTxResult>(
+  const outcome = await waitFor<ComposerTxResult<TState>>(
     async () => {
       latest = await read(expectedFull);
-      if (await checkTaken(latest.frame, latest.reading)) {
-        return { status: 'submitted', enterCount, frame: latest.frame, reading: latest.reading };
+      if (latest.frame && !isAfterWriteReceipt(latest.frame, activeEnterReceipt)) {
+        return false;
+      }
+      if (await checkTaken(latest)) {
+        return { status: 'submitted', enterCount, ...withMeta(latest, lastReceipt) };
       }
       if (latest.frame?.passwordInput || latest.reading.reason === 'password_input') {
-        return { status: 'unconfirmed', reason: 'password_input', enterCount, frame: latest.frame, reading: latest.reading };
+        return { status: 'unconfirmed', reason: 'password_input', enterCount, ...withMeta(latest, lastReceipt) };
       }
-      if (latest.frame && isOverlay(latest.frame, latest.reading)) {
-        return { status: 'unconfirmed', reason: 'overlay_aborted', enterCount, frame: latest.frame, reading: latest.reading };
+      if (latest.frame && isOverlay(latest.frame, latest.reading, latest.state)) {
+        return { status: 'unconfirmed', reason: 'overlay_aborted', enterCount, ...withMeta(latest, lastReceipt) };
       }
-      if (!latest.frame || latest.frame.syncActive === true || submit.isTransientFrame?.(latest.frame, latest.reading)) {
+      if (
+        !latest.frame
+        || latest.frame.syncActive === true
+        || submit.isTransientFrame?.(latest.frame, latest.reading, latest.state)
+      ) {
         return false;
       }
       const currentTime = now();
@@ -497,21 +771,21 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
       if (currentTime - lastEnterAt < minResendGapMs) return false;
 
       const allowed = submit.canResend
-        ? Boolean(await submit.canResend(latest.frame, latest.reading, enterCount))
+        ? Boolean(await submit.canResend(latest.frame, latest.reading, enterCount, latest.state))
         : (latest.reading.keyboard === 'main_composer' && matchesDraftCodec(latest.frame, latest.reading, text, codec));
       if (!allowed) return false;
 
       // Re-read after an async `canResend` gate before pressing another Enter.
       if (submit.canResend) {
         latest = await read(expectedFull);
-        if (await checkTaken(latest.frame, latest.reading)) {
-          return { status: 'submitted', enterCount, frame: latest.frame, reading: latest.reading };
+        if (await checkTaken(latest)) {
+          return { status: 'submitted', enterCount, ...withMeta(latest, lastReceipt) };
         }
         if (latest.frame?.passwordInput || latest.reading.reason === 'password_input') {
-          return { status: 'unconfirmed', reason: 'password_input', enterCount, frame: latest.frame, reading: latest.reading };
+          return { status: 'unconfirmed', reason: 'password_input', enterCount, ...withMeta(latest, lastReceipt) };
         }
-        if (!latest.frame || isOverlay(latest.frame, latest.reading)) {
-          return { status: 'unconfirmed', reason: 'overlay_aborted', enterCount, frame: latest.frame, reading: latest.reading };
+        if (!latest.frame || isOverlay(latest.frame, latest.reading, latest.state)) {
+          return { status: 'unconfirmed', reason: 'overlay_aborted', enterCount, ...withMeta(latest, lastReceipt) };
         }
       }
 
@@ -519,9 +793,9 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
         ? { expectSurfaceEpoch: latest.frame.surfaceEpoch }
         : undefined;
       try {
-        await (retryOpts ? control.keys([enterKey], retryOpts) : control.keys([enterKey]));
+        activeEnterReceipt = await writeKeys([enterKey], retryOpts);
       } catch {
-        return { status: 'unconfirmed', reason: 'write_failed', enterCount, frame: latest.frame, reading: latest.reading };
+        return { status: 'unconfirmed', reason: 'write_failed', enterCount, ...withMeta(latest, lastReceipt) };
       }
       enterCount += 1;
       lastEnterAt = now();
@@ -534,7 +808,120 @@ export async function stageAndSubmitComposer(options: ComposerTxOptions): Promis
     status: 'unconfirmed',
     reason: 'confirm_timeout',
     enterCount,
-    frame: latest.frame,
-    reading: latest.reading,
+    ...withMeta(latest, lastReceipt),
+  };
+}
+
+/**
+ * Lock-free, `watchSurface`-driven late confirmation helper anchored to `writeReceipt` + `DraftCodec` + `isTaken`.
+ * Allows drivers (such as Claude `submitLate`) to release the short terminal interaction lock and confirm cleanly
+ * outside the lock without hand-rolling poll loops.
+ */
+export async function confirmSubmittedComposer<TState = undefined>(
+  options: ConfirmSubmittedComposerOptions<TState>,
+): Promise<ConfirmSubmittedComposerResult<TState>> {
+  const {
+    read,
+    text,
+    codec,
+    wake,
+    isTaken,
+    abortOverlay,
+    abortCheck,
+    extendWhile,
+    onResendEligible,
+    minResendGapMs = DEFAULT_MIN_RESEND_GAP_MS,
+    timeoutMs = DEFAULT_CONFIRM_TIMEOUT_MS,
+    intervalMs = DEFAULT_DETACHED_INTERVAL_MS,
+    signal,
+    now = Date.now,
+  } = options;
+
+  const expectedFull = normalizeExpected(text, codec);
+  const maxTimeoutMs = Math.max(timeoutMs, options.maxTimeoutMs ?? (extendWhile ? timeoutMs * 3 : timeoutMs));
+  const startedAt = now();
+  const hardDeadline = startedAt + maxTimeoutMs;
+  let deadline = startedAt + timeoutMs;
+  let activeReceipt = options.receipt;
+  let lastResendAt = startedAt;
+  let latest: ComposerSurfaceSample<TState> | undefined;
+
+  const makeMeta = () => ({
+    ...(latest?.frame !== undefined ? { frame: latest.frame } : {}),
+    ...(latest?.reading !== undefined ? { reading: latest.reading } : {}),
+    ...(latest?.state !== undefined ? { state: latest.state } : {}),
+    ...(activeReceipt !== undefined ? { receipt: activeReceipt } : {}),
+  });
+
+  const checkTaken = async (sample: ComposerSurfaceSample<TState>): Promise<boolean> => {
+    if (isTaken) return Boolean(await isTaken(sample.frame, sample.reading, sample.state));
+    return isEmptyReading(sample.reading) || sample.reading.foreground === 'busy';
+  };
+
+  const result = await waitFor<ConfirmSubmittedComposerResult<TState>>(
+    async () => {
+      if (signal?.aborted || (await abortCheck?.())) {
+        return { status: 'unconfirmed', reason: 'aborted', ...makeMeta() };
+      }
+      latest = await read(expectedFull);
+      if (latest.frame?.paneDead || latest.reading.reason === 'pane_dead') {
+        return { status: 'unconfirmed', reason: 'pane_dead', ...makeMeta() };
+      }
+      if (latest.frame && !isAfterWriteReceipt(latest.frame, activeReceipt)) {
+        return false;
+      }
+      if (await checkTaken(latest)) {
+        return { status: 'confirmed', ...makeMeta() };
+      }
+      if (latest.frame?.passwordInput || latest.reading.reason === 'password_input') {
+        return { status: 'unconfirmed', reason: 'password_input', ...makeMeta() };
+      }
+      if (
+        latest.frame
+        && (
+          Boolean(abortOverlay?.(latest.frame, latest.reading, latest.state))
+          || latest.reading.keyboard === 'dialog'
+          || latest.reading.zones.overlay !== undefined
+        )
+      ) {
+        return { status: 'unconfirmed', reason: 'overlay_aborted', ...makeMeta() };
+      }
+      if (latest.frame?.syncActive === true) return false;
+
+      const currentTime = now();
+      if (extendWhile?.(latest.frame, latest.reading, latest.state)) {
+        deadline = Math.min(hardDeadline, currentTime + timeoutMs);
+      }
+      if (currentTime >= deadline) {
+        return { status: 'unconfirmed', reason: 'timeout', ...makeMeta() };
+      }
+
+      if (
+        onResendEligible
+        && latest.frame
+        && latest.reading.keyboard === 'main_composer'
+        && matchesDraftCodec(latest.frame, latest.reading, text, codec)
+        && currentTime - lastResendAt >= minResendGapMs
+      ) {
+        const res = await onResendEligible(latest.frame, latest.reading, latest.state);
+        lastResendAt = now();
+        if (res === 'submitted') return { status: 'confirmed', ...makeMeta() };
+        if (res === 'aborted') return { status: 'unconfirmed', reason: 'aborted', ...makeMeta() };
+        if (res && typeof res === 'object') {
+          if (res.receipt !== undefined) activeReceipt = res.receipt;
+          if (res.action === 'submitted') return { status: 'confirmed', ...makeMeta() };
+          if (res.action === 'aborted') return { status: 'unconfirmed', reason: 'aborted', ...makeMeta() };
+        }
+      }
+      return false;
+    },
+    { timeoutMs: maxTimeoutMs, intervalMs, wake, signal, maxStallAllowanceMs: 0 },
+  );
+
+  if (result) return result;
+  return {
+    status: 'unconfirmed',
+    reason: signal?.aborted ? 'aborted' : 'timeout',
+    ...makeMeta(),
   };
 }

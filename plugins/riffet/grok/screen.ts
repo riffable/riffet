@@ -224,6 +224,7 @@ export const GROK_SURFACE_PROFILE: TuiSurfaceProfile = {
   focusWithoutCursor: true,
   placeholderStyles: ['dim', 'inverse_then_dim', 'muted_fg'],
   isOpaqueDraft: text => PASTE_CHIP.test(text.trim()),
+  watchRowsFromBottom: 18,
 };
 
 export const normalizeGrokDraft = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').trimEnd();
@@ -280,7 +281,7 @@ function isGrokOwnedPrefix(reading: SurfaceReading, draftText: string, expectedT
   return Boolean(flatShown) && (flatExpected.startsWith(flatShown) || flatExpected.endsWith(flatShown));
 }
 
-export const GROK_DRAFT_CODEC: DraftCodec = {
+export const GROK_DRAFT_CODEC: DraftCodec<GrokSurface> = {
   normalize: normalizeGrokDraft,
   matchChip: (draftText, expectedText) => matchGrokPasteChip(draftText, expectedText),
   matchCustom: (_frame, reading, expectedText) =>
@@ -415,6 +416,23 @@ export class GrokSurfaceReader {
       allowPlainPlaceholder: true,
     });
     return buildGrokSurface(frame, reading);
+  }
+
+  observePushed(
+    frame: TerminalSurfaceFrame,
+    binding: Binding,
+    options: { observe?: boolean; nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
+  ): GrokSurface | undefined {
+    const expectedOwnedText = options.expectedOwnedText !== undefined
+      ? normalizeGrokDraft(options.expectedOwnedText)
+      : undefined;
+    const resolved = this.session.observePushed(frame, binding, {
+      observe: options.observe ?? true,
+      nativeTurnOpen: options.nativeTurnOpen ?? false,
+      ...(expectedOwnedText !== undefined ? { expectedOwnedText } : {}),
+      allowPlainPlaceholder: true,
+    });
+    return resolved ? buildGrokSurface(resolved.frame, resolved.reading) : undefined;
   }
 
   /** Records a missing capture on the underlying SurfaceSession tracker so unknown holds escalate on schedule. */

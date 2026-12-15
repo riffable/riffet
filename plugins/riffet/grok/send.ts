@@ -1,11 +1,11 @@
 import { GROK_RUNTIME_BUDGET } from '@contracts';
 import {
-  inputAttachment, materializeAttachment, stageAndSubmitComposer, waitFor, wipeOwnedComposer,
-  type ComposerTxControl,
+  inputAttachment, matchesDraftCodec, materializeAttachment, stageAndSubmitComposer, waitFor,
+  type ComposerTxControl, type DraftCodec,
 } from '@riffet/plugin-api/kit';
-import type { AgentDelivery, AgentHost, AgentSendRequest, AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
+import type { AgentDelivery, AgentHost, AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
 import { attach, changed, drain, watch, type Hub, type Runtime } from './runtime.js';
-import { GROK_DRAFT_CODEC, grokComposerEmpty, grokDraftOwnedPrefix, type GrokSurface } from './screen.js';
+import { GROK_DRAFT_CODEC, grokComposerEmpty, type GrokSurface } from './screen.js';
 
 /** Commands that change the conversation or leave the CLI; they run in the terminal. */
 const TERMINAL_COMMANDS = new Set(['clear', 'new', 'exit', 'quit', 'resume', 'model', 'm', 'logout', 'login']);
@@ -54,36 +54,6 @@ async function ready(hub: Hub, host: AgentHost, request: AgentSendRequest): Prom
   return found;
 }
 
-/** Clears an owned draft after a pre-Enter stop interrupted staging (Enter was never pressed). */
-async function wipeAfterPreEnterInterrupt(
-  hub: Hub,
-  runtime: Runtime,
-  host: AgentHost,
-  control: AgentTerminalControl,
-  binding: { id: string; epoch: number },
-  expectedText: string,
-  wake?: (notify: () => void) => () => void,
-): Promise<boolean> {
-  const { cleared } = await wipeOwnedComposer({
-    control,
-    read: async () => {
-      const frame = await runtime.surface.capture(host.terminals, binding, { control });
-      return runtime.surface.inspect(frame, binding, { observe: false, expectedOwnedText: expectedText });
-    },
-    isEmpty: grokComposerEmpty,
-    mayErase: surface => grokDraftOwnedPrefix(surface, expectedText),
-    draftText: surface => surface.reading.draftText,
-    abortCheck: async () => {
-      await drain(hub, runtime);
-      return runtime.log.open().length > 0;
-    },
-    wake,
-    forbidCtrlC: true,
-    maxRounds: MAX_WIPE_ROUNDS,
-  });
-  return cleared;
-}
-
 export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest): Promise<AgentDelivery> {
   const { runtime, stopSeq } = await ready(hub, host, request);
   const extras = await files(host, request);
@@ -109,6 +79,7 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
       quietMs: 30,
       maxIntervalMs: 80,
       deltaOnly: true,
+      watchRowsFromBottom: 18,
     });
     const sessionWake = watch(hub, sessionId);
     const wake = (notify: () => void) => {
@@ -120,47 +91,71 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
       };
     };
 
-    let lastSurface: GrokSurface | undefined;
     let mark: { prompts: number; at: number } | undefined;
-    let interruptedBeforeEnter = false;
-
-    const txControl: ComposerTxControl = {
-      paste: (value, submit) => control.paste(value, submit),
-      keys: async keys => {
-        if (keys.includes('Enter')) {
-          if (runtime.interruptSeq !== stopSeq) {
-            interruptedBeforeEnter = true;
-            throw new Error('interrupted before enter');
-          }
-          mark = { prompts: runtime.prompts, at: Date.now() };
-          runtime.pending = mark;
+    const runKeys = async <T>(keys: string[], write: () => Promise<T>): Promise<T> => {
+      const nextMark = keys.includes('Enter') ? { prompts: runtime.prompts, at: Date.now() } : undefined;
+      if (nextMark) {
+        mark = nextMark;
+        runtime.pending = nextMark;
+      }
+      try {
+        return await write();
+      } catch (error) {
+        if (nextMark && (error as { code?: unknown } | undefined)?.code === 'SURFACE_EPOCH_MISMATCH') {
+          if (runtime.pending === nextMark) runtime.pending = undefined;
         }
-        await control.keys(keys);
-      },
+        throw error;
+      }
     };
 
-    const result = await stageAndSubmitComposer({
+    const txControl: ComposerTxControl = {
+      paste: (value, submit, options) => (options ? control.paste(value, submit, options) : control.paste(value, submit)),
+      keys: (keys, options) => runKeys(keys, () => (options ? control.keys(keys, options) : control.keys(keys))),
+      ...(control.writePaste
+        ? {
+            writePaste: (value, submit, options) =>
+              options ? control.writePaste!(value, submit, options) : control.writePaste!(value, submit),
+          }
+        : {}),
+      ...(control.writeKeys
+        ? {
+            writeKeys: (keys, options) =>
+              runKeys(keys, () => (options ? control.writeKeys!(keys, options) : control.writeKeys!(keys))),
+          }
+        : {}),
+    };
+
+    const codec: DraftCodec<GrokSurface> = {
+      ...GROK_DRAFT_CODEC,
+      chunk: rawText => [{
+        kind: 'text',
+        text: rawText,
+        verify: (frame, reading, accumulatedText) =>
+          runtime.interruptSeq === stopSeq && matchesDraftCodec(frame, reading, accumulatedText, GROK_DRAFT_CODEC),
+      }],
+    };
+
+    const result = await stageAndSubmitComposer<GrokSurface>({
       control: txControl,
       read: async expectedOwnedText => {
         const frame = await runtime.surface.capture(host.terminals, terminal, { control });
-        const surface = runtime.surface.inspect(frame, terminal, {
+        const state = runtime.surface.inspect(frame, terminal, {
           observe: false,
           ...(expectedOwnedText !== undefined ? { expectedOwnedText } : {}),
         });
-        lastSurface = surface;
-        return { frame, reading: surface.reading };
+        return { frame, reading: state.reading, state };
       },
       text,
-      codec: GROK_DRAFT_CODEC,
+      codec,
       wake,
-      canStart: (_frame, reading) => {
-        const surface = lastSurface!;
-        return reading.foreground === 'ready'
-          && grokComposerEmpty(surface)
-          && !surface.state.approval
-          && !surface.state.trust
-          && runtime.log.open().length === 0;
-      },
+      canStart: (_frame, reading, state) => Boolean(
+        state
+        && reading.foreground === 'ready'
+        && grokComposerEmpty(state)
+        && !state.state.approval
+        && !state.state.trust
+        && runtime.log.open().length === 0,
+      ),
       commitFence: async () => {
         await host.commitDispatchFence(request.runId, {
           nativeSessionId: runtime.launch.nativeSessionId,
@@ -183,12 +178,11 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
         mode: 'single',
         confirmTimeoutMs: SUBMIT_WAIT_MS,
         confirmIntervalMs: POLL_MS,
-        isTaken: async () => {
+        isTaken: async (_frame, _reading, state) => {
           if (runtime.interruptSeq !== stopSeq) return true;
           await drain(hub, runtime);
           if (mark && runtime.prompts > mark.prompts) return true;
-          const surface = lastSurface;
-          return Boolean(surface && (surface.state.busy || surface.state.queued || grokComposerEmpty(surface)));
+          return Boolean(state && (state.state.busy || state.state.queued || grokComposerEmpty(state)));
         },
       },
     });
@@ -196,11 +190,12 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
     if (result.status === 'submitted') return;
 
     if (result.status === 'blocked') {
+      const surface = result.state;
       const interactionRequired = result.reason === 'foreign_draft'
         || result.reason === 'password_input'
         || result.reading.keyboard === 'dialog'
         || result.reading.draft === 'foreignDraft'
-        || Boolean(lastSurface?.state.approval || lastSurface?.state.trust);
+        || Boolean(surface?.state.approval || surface?.state.trust);
       throw host.error(
         interactionRequired ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
         'Grok Build is not ready for input',
@@ -208,26 +203,17 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
       );
     }
 
-    if (result.status === 'withdrawn' && result.reason === 'stage_aborted') {
-      if (result.clean && runtime.log.open().length === 0) {
-        throw host.error('NATIVE_INPUT_NOT_TAKEN', 'Grok Build send was stopped before submitting', 409);
-      }
-      throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build send was interrupted before submission could be confirmed', 409);
-    }
-
-    if ((result.status === 'withdrawn' && result.reason === 'withdraw_aborted') || interruptedBeforeEnter) {
-      const cleared = await wipeAfterPreEnterInterrupt(hub, runtime, host, control, terminal, text, surfaceWake).catch(() => false);
-      if (cleared && runtime.log.open().length === 0) {
-        throw host.error('NATIVE_INPUT_NOT_TAKEN', 'Grok Build send was stopped before submitting', 409);
-      }
-      throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build send was interrupted before submission could be confirmed', 409);
-    }
-
     if (result.status === 'withdrawn') {
       if (result.clean && runtime.log.open().length === 0) {
-        throw host.error('NATIVE_INPUT_NOT_TAKEN', 'Grok Build did not show the full pasted input; the draft was cleared without submitting', 409);
+        const message = result.reason === 'stage_aborted'
+          ? 'Grok Build send was stopped before submitting'
+          : 'Grok Build did not show the full pasted input; the draft was cleared without submitting';
+        throw host.error('NATIVE_INPUT_NOT_TAKEN', message, 409);
       }
-      throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build did not take the pasted input', 409);
+      const message = result.reason === 'stage_aborted'
+        ? 'Grok Build send was interrupted before submission could be confirmed'
+        : 'Grok Build did not take the pasted input';
+      throw host.error('GROK_INPUT_UNCONFIRMED', message, 409);
     }
 
     throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build did not confirm the submitted input', 409);

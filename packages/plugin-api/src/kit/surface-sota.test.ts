@@ -1,11 +1,51 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from './errors.js';
-import { matchesDraftCodec, stageAndSubmitComposer, type DraftCodec } from './surface-composer.js';
-import { type CellGrid, type CellGridRow, type TerminalSurfaceFrame, type TerminalSurfaceModes } from './surface-grid.js';
+import { actKeys, actPaste, runInterruptTransaction } from './surface-actuator.js';
+import {
+  confirmSubmittedComposer,
+  matchesDraftCodec,
+  stageAndSubmitComposer,
+  type DraftCodec,
+} from './surface-composer.js';
+import {
+  decodeSurfaceGrid,
+  type CellGrid,
+  type CellGridRow,
+  type TerminalSurfaceFrame,
+  type TerminalSurfaceModes,
+  type TerminalWriteReceipt,
+} from './surface-grid.js';
 import { navigateSurface, readSurfaceNode, type SurfaceNavigationGraph } from './surface-navigation.js';
-import { SurfaceSession, type SurfaceBinding, type SurfaceTerminalPort } from './surface-session.js';
-import { formatSurfaceTrace, parseSurfaceTrace, replaySurfaceFrames, type SurfaceTraceHeader } from './surface-trace.js';
-import { readSurface, surfaceFrameFromString, UNKNOWN_ESCALATION_MS, type SurfaceStringOptions, type TuiSurfaceProfile } from './surface.js';
+import { extractSurfaceScene } from './surface-scene.js';
+import {
+  formatSurfaceSceneForAgent,
+  locateBoxedPrompt,
+  serializeGridRowsWithSgr,
+} from './surface-widgets.js';
+import {
+  SurfaceSession,
+  type SurfaceBinding,
+  type SurfaceTerminalPort,
+  type SurfaceWatchOptions,
+} from './surface-session.js';
+import {
+  formatDecisionEvent,
+  formatSurfaceTrace,
+  parseDecisionEvent,
+  parseSurfaceTrace,
+  replaySurfaceFrames,
+  replaySurfaceTrace,
+  type SurfaceDecisionRecord,
+  type SurfaceTraceHeader,
+} from './surface-trace.js';
+import {
+  readSurface,
+  surfaceFrameFromString,
+  SurfaceTracker,
+  UNKNOWN_ESCALATION_MS,
+  type SurfaceStringOptions,
+  type TuiSurfaceProfile,
+} from './surface.js';
 
 const RULE = '─────────────────────';
 
@@ -714,5 +754,864 @@ describe('SurfaceTrace', () => {
       { id: 6, fg: 'unknown', reason: 'password_input', esc: false },
       { id: 7, fg: 'unknown', reason: 'password_input', esc: true },
     ]);
+  });
+
+  it('formats, parses, and replays redacted "d" surface decision events against frames', () => {
+    const header: SurfaceTraceHeader = { version: 2, width: 60, height: 8, backendId: 'test.cli' };
+    const frames: TerminalSurfaceFrame[] = [
+      makeFrame({ frameId: 10, capturedAt: 100, status: 'Working…' }),
+      makeFrame({ frameId: 11, capturedAt: 300, status: 'Ready' }),
+      makeFrame({ frameId: 12, capturedAt: 500, passwordInput: true }),
+    ];
+    const d1: SurfaceDecisionRecord = {
+      frameId: 10,
+      action: 'precheck',
+      keyboard: 'main_composer',
+      foreground: 'busy',
+      reason: 'foreground_busy',
+      outcome: 'wait',
+    };
+    const d2: SurfaceDecisionRecord = {
+      frameId: 11,
+      action: 'submit',
+      keyboard: 'main_composer',
+      foreground: 'ready',
+      reason: null,
+      outcome: 'submitted',
+    };
+    const d3: SurfaceDecisionRecord = {
+      frameId: 12,
+      action: 'guard',
+      keyboard: 'terminal_blocker',
+      reason: 'password_input',
+    };
+
+    const ev1 = formatDecisionEvent(0.1, d1);
+    const ev2 = formatDecisionEvent(0.3, d2);
+    const ev3 = formatDecisionEvent(0.5, d3);
+    expect(ev1[1]).toBe('d');
+    expect(parseDecisionEvent(ev1)).toEqual(d1);
+    expect(parseDecisionEvent([0.2, 'm', '{"action":"down","button":"left","col":3,"row":4,"mods":[]}'])).toBeUndefined();
+
+    const jsonl = formatSurfaceTrace(header, [
+      ev1,
+      [0.2, 'm', '{"action":"down","button":"left","col":3,"row":4,"mods":[]}'],
+      ev2,
+      ev3,
+    ]);
+    const replayed = replaySurfaceTrace(jsonl, frames, profile);
+    expect(replayed.allMatched).toBe(true);
+    expect(replayed.decisions).toHaveLength(3);
+    expect(replayed.decisions.every(d => d.matched && d.mismatches.length === 0)).toBe(true);
+
+    // Mismatching expectation surfaces exact field diffs and flips allMatched to false.
+    const failingJsonl = formatSurfaceTrace(header, [
+      formatDecisionEvent(0.3, { frameId: 11, foreground: 'busy', reason: 'foreground_busy' }),
+    ]);
+    const failing = replaySurfaceTrace(failingJsonl, frames, profile);
+    expect(failing.allMatched).toBe(false);
+    expect(failing.decisions[0]!.matched).toBe(false);
+    expect(failing.decisions[0]!.mismatches).toEqual([
+      { field: 'foreground', expected: 'busy', actual: 'ready' },
+      { field: 'reason', expected: 'foreground_busy', actual: undefined },
+    ]);
+  });
+});
+
+function attachRowMeta(
+  frame: TerminalSurfaceFrame,
+  rowIds?: readonly string[],
+  dirtyRows?: ReadonlySet<number>,
+  frameDirty?: TerminalSurfaceFrame['dirty'],
+): TerminalSurfaceFrame {
+  const grid: CellGrid = {
+    cols: frame.grid.cols,
+    rows: frame.grid.rows,
+    styleAvailable: frame.grid.styleAvailable,
+    truncated: frame.grid.truncated,
+    row(y): CellGridRow | undefined {
+      const inner = frame.grid.row(y);
+      if (!inner) return undefined;
+      return {
+        ...inner,
+        ...(rowIds?.[y] !== undefined ? { rowId: rowIds[y] } : {}),
+        ...(dirtyRows !== undefined ? { dirty: dirtyRows.has(y) } : {}),
+      };
+    },
+    cell: (x, y) => frame.grid.cell(x, y),
+    rowText: y => frame.grid.rowText(y),
+    styledRuns: y => frame.grid.styledRuns(y),
+    plainText: () => frame.grid.plainText(),
+  };
+  return {
+    ...frame,
+    grid,
+    ...(frameDirty !== undefined ? { dirty: frameDirty } : {}),
+  };
+}
+
+describe('Surface v2 Scene IR, Widget Locators, and Lossless SGR Serializer', () => {
+  it('extracts boxes, choice lists, focus styles, rowId/dirty motion, and redacts passwordInput in formatSurfaceSceneForAgent', () => {
+    const bg = '\x1b[48;2;24;24;32m';
+    const raw = [
+      '╭─ Approve tool ───────────╮',
+      '│ ❯ 1. Allow once          │',
+      '│   2. Allow always        │',
+      '│   3. Deny                │',
+      '╰──────────────────────────╯',
+      '  [x] Remember choice',
+      '  [ ] Dry run',
+      ` ${bg}${' '.repeat(34)}\x1b[49m `,
+      ` ${bg} token=sk-secret1234567890abcdef   \x1b[49m `,
+      '⠋ Running checks (2s)',
+    ].join('\n');
+    const baseFrame = surfaceFrameFromString(raw, {
+      cols: 36,
+      rows: 10,
+      styleAvailable: true,
+      cursorVisible: false,
+      terminalId: 't1',
+      paneId: 'p1',
+      epoch: 1,
+      frameId: 1,
+    });
+    const frame1 = attachRowMeta(
+      { ...baseFrame, coverage: 'continuous', outputRevision: 10, surfaceEpoch: 2 },
+      ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9'],
+      new Set([9]),
+      'partial',
+    );
+
+    const scene1 = extractSurfaceScene(frame1);
+    expect(scene1.boxes).toEqual([
+      {
+        left: 0,
+        right: 28,
+        top: 0,
+        bottom: 5,
+        kind: 'rounded',
+        title: 'Approve tool',
+        inner: { left: 1, right: 27, top: 1, bottom: 4 },
+      },
+      {
+        left: 1,
+        right: 35,
+        top: 7,
+        bottom: 9,
+        kind: 'background_band',
+        inner: { left: 1, right: 35, top: 7, bottom: 9 },
+      },
+    ]);
+    expect(scene1.choiceLists).toHaveLength(2);
+    expect(scene1.choiceLists[0]).toMatchObject({
+      selectedIndex: 0,
+      items: [
+        { index: 0, row: 1, text: 'Allow once', selected: true, kind: 'numbered', focusStyle: 'cursor_prefix' },
+        { index: 1, row: 2, text: 'Allow always', selected: false, kind: 'numbered' },
+        { index: 2, row: 3, text: 'Deny', selected: false, kind: 'numbered' },
+      ],
+    });
+    expect(scene1.choiceLists[1]).toMatchObject({
+      items: [
+        { index: 0, row: 5, text: 'Remember choice', checked: true, kind: 'checkbox' },
+        { index: 1, row: 6, text: 'Dry run', checked: false, kind: 'checkbox' },
+      ],
+    });
+    expect(scene1.busyHint).toBe(true);
+    expect(scene1.focus.kind).toBe('highlighted_row');
+    expect(scene1.focus.row).toBe(1);
+
+    // Agent snapshot redacts secret tokens in viewport and retains semantic structure.
+    const snapshot = formatSurfaceSceneForAgent(scene1, frame1, { maxChars: 2_000 });
+    expect(snapshot.passwordInput).toBe(false);
+    expect(String(snapshot.viewport)).toContain('[REDACTED]');
+    expect(String(snapshot.viewport)).not.toContain('sk-secret1234567890abcdef');
+
+    // Software single-cell inverse cursor and hardware hollow cursor focus resolution.
+    const swFrame = surfaceFrameFromString('❯ \x1b[7m \x1b[0m\n', {
+      cols: 20,
+      rows: 2,
+      styleAvailable: true,
+      cursorVisible: false,
+    });
+    expect(extractSurfaceScene(swFrame).focus).toMatchObject({ kind: 'software_inverse', x: 2, y: 0, focused: true });
+
+    const hollowFrame = surfaceFrameFromString('❯ hi\n', {
+      cols: 20,
+      rows: 2,
+      styleAvailable: true,
+      cursorVisible: true,
+      cursorX: 4,
+      cursorY: 0,
+      cursorVisualStyle: 'block_hollow',
+    });
+    expect(extractSurfaceScene(hollowFrame).focus).toMatchObject({
+      kind: 'hardware',
+      x: 4,
+      y: 0,
+      cursorVisualStyle: 'block_hollow',
+      focused: false,
+    });
+
+    // Motion classification across prev -> next: unchanged, in_place_update, scroll_append.
+    const unchanged = attachRowMeta(
+      { ...baseFrame, coverage: 'continuous', outputRevision: 10, frameId: 2 },
+      ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9'],
+      new Set(),
+      'none',
+    );
+    expect(extractSurfaceScene(unchanged, frame1).motion).toEqual({
+      kind: 'unchanged',
+      dirtyRows: [],
+      appendedRowIds: [],
+    });
+
+    const scrolledBase = surfaceFrameFromString(
+      raw.replace('⠋ Running checks (2s)', '✓ Checks passed'),
+      { cols: 36, rows: 10, styleAvailable: true, cursorVisible: false, terminalId: 't1', paneId: 'p1', epoch: 1, frameId: 3 },
+    );
+    const scrolled = attachRowMeta(
+      { ...scrolledBase, coverage: 'continuous', outputRevision: 11 },
+      ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10'],
+      new Set([9]),
+      'partial',
+    );
+    expect(extractSurfaceScene(scrolled, frame1).motion).toEqual({
+      kind: 'scroll_append',
+      dirtyRows: [9],
+      appendedRowIds: ['r10'],
+    });
+
+    // Password input hides viewport/box text and flags handoffRequired: true.
+    const pwdFrame: TerminalSurfaceFrame = { ...frame1, passwordInput: true };
+    const pwdScene = extractSurfaceScene(pwdFrame);
+    const pwdSnapshot = formatSurfaceSceneForAgent(pwdScene, pwdFrame);
+    expect(pwdSnapshot).toMatchObject({ passwordInput: true, handoffRequired: true, busyHint: false });
+    expect(pwdSnapshot.viewport).toBeUndefined();
+    expect(pwdSnapshot.boxes).toBeUndefined();
+    expect(pwdSnapshot.choiceLists).toBeUndefined();
+  });
+
+  it('locates boxed prompts with scrollbar exclusion and anchor anti-hijack', () => {
+    const raw = [
+      '╭──────────────────╮',
+      '│ ❯ quoted prompt  │',
+      '╰──────────────────╯',
+      '╭──────────────────╮',
+      '│ ❯ live draft   █ │',
+      '╰──────────────────╯',
+    ].join('\n');
+    const frame = attachRowMeta(
+      surfaceFrameFromString(raw, { cols: 24, rows: 6, styleAvailable: true }),
+      ['q0', 'q1', 'q2', 'c0', 'c1', 'c2'],
+    );
+    const located = locateBoxedPrompt(frame.grid, {
+      promptGlyphs: ['❯'],
+      excludeRightScrollbar: true,
+    });
+    expect(located).toEqual({
+      left: 0,
+      right: 20,
+      top: 3,
+      bottom: 6,
+      input: { left: 4, right: 17, top: 4, bottom: 5 },
+      continuationLeft: 4,
+      hint: { x: 4, y: 4 },
+    });
+
+    // Untouched anchored transcript row prevents hijacking the quoted box if the live box vanishes.
+    const quotedOnly = attachRowMeta(
+      surfaceFrameFromString(raw.split('\n').slice(0, 3).concat(['', '', '']).join('\n'), {
+        cols: 24,
+        rows: 6,
+        styleAvailable: true,
+      }),
+      ['q0', 'q1', 'q2', 'c0', 'c1', 'c2'],
+    );
+    expect(locateBoxedPrompt(quotedOnly.grid, {
+      promptGlyphs: ['❯'],
+      anchor: {
+        composer: located!,
+        transcriptRows: [{ rowId: 'q1', text: '│ ❯ quoted prompt  │' }],
+        cols: 24,
+        rows: 6,
+      },
+    })).toBeUndefined();
+  });
+
+  it('losslessly round-trips styled CellGrids via serializeGridRowsWithSgr -> decodeSurfaceGrid', () => {
+    const rawLines = [
+      '\x1b[1;31mBoldRed\x1b[0m \x1b[2;4;38;5;208mDimUnder256\x1b[0m',
+      '\x1b[7;38;2;12;34;56;48;2;200;210;220mInvRgb 界\x1b[0m plain',
+      ' \x1b[48;2;18;18;18m   bg-band trailing   \x1b[49m ',
+      'Plain unstyled row',
+    ];
+    const original = decodeSurfaceGrid(rawLines, { cols: 40, rows: 4, styled: true });
+    const serialized = serializeGridRowsWithSgr(original);
+    const decoded = decodeSurfaceGrid(serialized, { cols: 40, rows: 4, styled: true });
+
+    for (let y = 0; y < original.rows; y++) {
+      expect(decoded.rowText(y)).toBe(original.rowText(y));
+      expect(decoded.styledRuns(y)).toEqual(original.styledRuns(y));
+      for (let x = 0; x < original.cols; x++) {
+        expect(decoded.cell(x, y)).toEqual(original.cell(x, y));
+      }
+    }
+
+    // Unstyled grid serializes directly to plain rowText without SGR codes.
+    const unstyled = decodeSurfaceGrid(rawLines, { cols: 40, rows: 4, styled: false });
+    const plainSerialized = serializeGridRowsWithSgr(unstyled);
+    expect(plainSerialized.every(line => !line.includes('\x1b'))).toBe(true);
+    expect(plainSerialized[0]).toBe('BoldRed DimUnder256');
+  });
+});
+
+describe('SurfaceTracker v2 dirty fast-path and hollow cursor hint', () => {
+  it('treats block_hollow hardware cursor without software cursor as unfocused and respects dirty=none/row.dirty=false', () => {
+    const hollow = makeFrame({ frameId: 1, cursorX: 2, cursorY: 4 });
+    expect(readSurface({ ...hollow, cursorVisualStyle: 'block_hollow' }, profile)).toMatchObject({
+      keyboard: 'unknown',
+      reason: 'focus_unknown',
+    });
+
+    const tracker = new SurfaceTracker(profile);
+    const f1 = attachRowMeta(
+      makeFrame({ frameId: 1, capturedAt: 100, status: '⠋ Working (1s)', outputRevision: 5 }),
+      ['t0', 's0', 's1', 'c0', 'c1', 'c2', 'f0'],
+      new Set([2]),
+      'partial',
+    );
+    expect(tracker.observe(f1).foreground).toBe('ready');
+
+    // Explicit frame.dirty='none' with unchanged outputRevision skips false motion.
+    const f2 = attachRowMeta(
+      makeFrame({ frameId: 2, capturedAt: 200, status: '⠙ Working (2s)', outputRevision: 5 }),
+      ['t0', 's0', 's1', 'c0', 'c1', 'c2', 'f0'],
+      new Set(),
+      'none',
+    );
+    expect(tracker.observe(f2)).toMatchObject({ foreground: 'ready', reason: undefined });
+
+    // Explicit row.dirty=false across all status rows with unchanged rowIds does not trigger status_activity.
+    const f3 = attachRowMeta(
+      makeFrame({ frameId: 3, capturedAt: 300, status: '⠹ Working (3s)', outputRevision: 6 }),
+      ['t0', 's0', 's1', 'c0', 'c1', 'c2', 'f0'],
+      new Set([4]),
+      'partial',
+    );
+    expect(tracker.observe(f3)).toMatchObject({ foreground: 'ready', reason: undefined });
+  });
+});
+
+describe('SurfaceActuator and InterruptTransaction', () => {
+  const defaultModes: TerminalSurfaceModes = {
+    bracketedPaste: true,
+    applicationCursor: false,
+    focusReporting: false,
+    kittyKeyboardFlags: 0,
+  };
+
+  it('enforces password/epoch/version guards and anchors postconditions to TerminalWriteReceipt', async () => {
+    const writeKeys = vi.fn(
+      async (_ks: string[], _opts?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt> =>
+        ({ outputRevision: 10, surfaceEpoch: 3 }),
+    );
+    const writePaste = vi.fn(
+      async (
+        _text: string,
+        _submit: boolean,
+        _opts?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number },
+      ): Promise<TerminalWriteReceipt> => ({ outputRevision: 20, surfaceEpoch: 3 }),
+    );
+    const control = {
+      keys: vi.fn(async () => {}),
+      paste: vi.fn(async () => {}),
+      writeKeys,
+      writePaste,
+    };
+
+    // Password input blocks before any write.
+    const pwdRes = await actKeys({
+      control,
+      keys: ['Enter'],
+      readFrame: async () => ({ ...makeFrame({ passwordInput: true }), surfaceEpoch: 3 }),
+    });
+    expect(pwdRes).toMatchObject({ ok: false, reason: 'password_input' });
+    expect(writeKeys).not.toHaveBeenCalled();
+
+    // Surface epoch mismatch blocks before any write.
+    const epochRes = await actKeys({
+      control,
+      keys: ['Enter'],
+      expectSurfaceEpoch: 4,
+      readFrame: async () => ({ ...makeFrame(), surfaceEpoch: 3 }),
+    });
+    expect(epochRes).toMatchObject({ ok: false, reason: 'surface_epoch_changed' });
+
+    // Unverified CLI version blocks before any write.
+    const verRes = await actPaste({
+      control,
+      text: 'hi',
+      version: '0.5.0',
+      verifiedVersions: [{ minimum: '1.0.0', testedThrough: '2.0.0' }],
+      readFrame: async () => ({ ...makeFrame({ modes: defaultModes }), surfaceEpoch: 3 }),
+    });
+    expect(verRes).toMatchObject({ ok: false, reason: 'unverified_version' });
+
+    // Receipt revision anchoring skips stale rev <= 10 and accepts rev 11.
+    let rev = 10;
+    let draft = 'old';
+    const wakeListeners = new Set<() => void>();
+    const actRes = await actKeys({
+      control: {
+        ...control,
+        writeKeys: async (ks, opts) => {
+          const receipt = await writeKeys(ks, opts);
+          // Emit stale frame at rev=10 (even if text looks matched), then fresh rev=11.
+          setTimeout(() => {
+            draft = 'done';
+            for (const fn of wakeListeners) fn();
+          }, 5);
+          setTimeout(() => {
+            rev = 11;
+            for (const fn of wakeListeners) fn();
+          }, 15);
+          return receipt;
+        },
+      },
+      keys: ['Enter'],
+      readFrame: async () => ({
+        ...makeFrame({ draftLines: [draft], outputRevision: rev, frameId: rev }),
+        surfaceEpoch: 3,
+      }),
+      wake: fn => {
+        wakeListeners.add(fn);
+        return () => { wakeListeners.delete(fn); };
+      },
+      expect: frame => (frame.grid.plainText().includes('done') ? `rev:${frame.outputRevision}` : false),
+      timeoutMs: 1_000,
+      intervalMs: 500,
+    });
+    expect(actRes).toMatchObject({
+      ok: true,
+      value: 'rev:11',
+      attempts: 1,
+      receipt: { outputRevision: 10, surfaceEpoch: 3 },
+    });
+    expect(writeKeys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: 3 });
+
+    // actPaste forwards requireBracketedPaste & expectSurfaceEpoch.
+    const pasteRes = await actPaste({
+      control,
+      text: 'payload',
+      requireBracketedPaste: true,
+      readFrame: async () => ({ ...makeFrame({ modes: defaultModes }), surfaceEpoch: 3 }),
+    });
+    expect(pasteRes).toMatchObject({ ok: true, attempts: 1, receipt: { outputRevision: 20, surfaceEpoch: 3 } });
+    expect(writePaste).toHaveBeenCalledWith('payload', false, { requireBracketedPaste: true, expectSurfaceEpoch: 3 });
+  });
+
+  it('runs runInterruptTransaction with minRepeatGapMs cooldown, target re-verification, and receipt anchoring', async () => {
+    const sentTimes: number[] = [];
+    const sentKeys: string[] = [];
+    let rev = 1;
+    let status = 'Working…';
+    const wakeListeners = new Set<() => void>();
+    const verifyTarget = vi.fn(() => true);
+
+    const res = await runInterruptTransaction({
+      control: {
+        paste: async () => {},
+        keys: async () => {},
+        writeKeys: async ks => {
+          sentKeys.push(...ks);
+          sentTimes.push(Date.now());
+          const writeRev = rev;
+          if (sentTimes.length === 1) {
+            setTimeout(() => {
+              rev += 1; // Still busy -> triggers retry after minRepeatGapMs.
+              for (const fn of wakeListeners) fn();
+            }, 10);
+          } else {
+            setTimeout(() => {
+              status = 'Ready';
+              rev += 1;
+              for (const fn of wakeListeners) fn();
+            }, 10);
+          }
+          return { outputRevision: writeRev, surfaceEpoch: 5 };
+        },
+      },
+      read: async () => {
+        const frame: TerminalSurfaceFrame = {
+          ...makeFrame({ status, outputRevision: rev, frameId: rev }),
+          surfaceEpoch: 5,
+        };
+        return { frame, reading: readSurface(frame, profile) };
+      },
+      key: 'Escape',
+      verifyTarget,
+      checkOutcome: (_frame, reading, attempt) => {
+        if (attempt === 0) return false;
+        if (reading.foreground === 'ready') return 'confirmed';
+        return 'retry';
+      },
+      minRepeatGapMs: 80,
+      maxAttempts: 2,
+      attemptTimeoutMs: 500,
+      intervalMs: 25,
+      wake: fn => {
+        wakeListeners.add(fn);
+        return () => { wakeListeners.delete(fn); };
+      },
+    });
+
+    expect(res.status).toBe('confirmed');
+    expect(res.attempts).toBe(2);
+    expect(sentKeys).toEqual(['Escape', 'Escape']);
+    expect(verifyTarget).toHaveBeenCalledWith(expect.anything(), expect.anything(), 1);
+    expect(verifyTarget).toHaveBeenCalledWith(expect.anything(), expect.anything(), 2);
+    expect(sentTimes[1]! - sentTimes[0]!).toBeGreaterThanOrEqual(70);
+
+    // Target disappearing before retry stops with target_changed and zero extra writes.
+    const retryWrites = vi.fn(async (): Promise<TerminalWriteReceipt> => ({ outputRevision: 1, surfaceEpoch: 5 }));
+    let retryRev = 1;
+    const drifted = await runInterruptTransaction({
+      control: { paste: async () => {}, keys: async () => {}, writeKeys: async () => { retryRev = 2; return retryWrites(); } },
+      read: async () => {
+        const frame: TerminalSurfaceFrame = {
+          ...makeFrame({ status: 'Working…', outputRevision: retryRev, frameId: retryRev }),
+          surfaceEpoch: 5,
+        };
+        return { frame, reading: readSurface(frame, profile) };
+      },
+      verifyTarget: (_frame, _reading, attempt) => attempt === 1,
+      checkOutcome: (_frame, _reading, attempt) => (attempt === 0 ? false : 'retry'),
+      maxAttempts: 2,
+      attemptTimeoutMs: 200,
+      intervalMs: 10,
+    });
+    expect(drifted).toMatchObject({ status: 'target_changed', attempts: 1 });
+    expect(retryWrites).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SurfaceSession v2 observePushed, watchResolved, and afterReceipt', () => {
+  const binding: SurfaceBinding = { id: 'term-1', epoch: 1, paneId: 'pane-1' };
+
+  it('observes pushed frames with zero redundant capture, drops stale frames, and propagates watchRowsFromBottom/overscanAbove', async () => {
+    const surfaceFrame = vi.fn(async () => makeFrame({ frameId: 99 }));
+    const receivedWatchOpts: Array<SurfaceWatchOptions | undefined> = [];
+    let push: ((frame: TerminalSurfaceFrame, reason?: string) => void) | undefined;
+
+    const port: SurfaceTerminalPort = {
+      surfaceFrame,
+      watchSurface: (_id, listener, opts) => {
+        receivedWatchOpts.push(opts);
+        push = listener;
+        return () => { push = undefined; };
+      },
+    };
+    const windowedProfile: TuiSurfaceProfile = {
+      ...profile,
+      watchRowsFromBottom: 14,
+      overscanAbove: 4,
+    };
+    const session = new SurfaceSession(port, windowedProfile);
+
+    // Direct observePushed rejects binding mismatch and non-increasing frameIds.
+    const f1 = makeFrame({ frameId: 5, status: 'Ready' });
+    expect(session.observePushed(makeFrame({ frameId: 6, epoch: 2 }), binding)).toBeUndefined();
+    expect(session.observePushed(f1, binding)?.reading.foreground).toBe('ready');
+    expect(session.observePushed(makeFrame({ frameId: 5 }), binding)).toBeUndefined();
+    expect(session.observePushed(makeFrame({ frameId: 4 }), binding)).toBeUndefined();
+    expect(surfaceFrame).not.toHaveBeenCalled();
+
+    // watchResolved forwards profile watchRowsFromBottom + overscanAbove and delivers pushed readings directly.
+    const events: Array<{ frameId: number; fg: string; reason?: string }> = [];
+    const stop = session.watchResolved(
+      'term-1',
+      () => binding,
+      ev => { events.push({ frameId: ev.frame.frameId, fg: ev.reading.foreground, reason: ev.reason }); },
+      { mode: 'sync_or_quiet' },
+    );
+    expect(receivedWatchOpts[0]).toMatchObject({ mode: 'sync_or_quiet', watchRowsFromBottom: 14, overscanAbove: 4 });
+
+    push!(makeFrame({ frameId: 5, status: 'Working…' }), 'stale'); // Ignored (frameId <= 5)
+    push!(makeFrame({ frameId: 6, status: 'Working…' }), 'sync');
+    expect(events).toEqual([{ frameId: 6, fg: 'busy', reason: 'sync' }]);
+    expect(surfaceFrame).not.toHaveBeenCalled();
+    stop();
+
+    // Explicit watchRowsFromBottom: 0 overrides profile default in watch().
+    const stop2 = session.watch('term-1', () => {}, { watchRowsFromBottom: 0 });
+    expect(receivedWatchOpts[1]?.watchRowsFromBottom).toBe(0);
+    stop2();
+
+    // waitForFrame afterReceipt anchors against outputRevision and surfaceEpoch.
+    const waiting = session.waitForFrame(
+      binding,
+      frame => `rev:${frame.outputRevision}/ep:${frame.surfaceEpoch}`,
+      { timeoutMs: 1_000, fallbackIntervalMs: 500, afterReceipt: { outputRevision: 20, surfaceEpoch: 2 } },
+    );
+    setTimeout(() => {
+      push!({ ...makeFrame({ frameId: 7, outputRevision: 20 }), surfaceEpoch: 2 }, 'stale_rev');
+    }, 5);
+    setTimeout(() => {
+      push!({ ...makeFrame({ frameId: 8, outputRevision: 1 }), surfaceEpoch: 3 }, 'epoch_bump');
+    }, 15);
+    const waited = await waiting;
+    expect(waited?.value).toBe('rev:1/ep:3');
+    session.dispose();
+  });
+});
+
+describe('stageAndSubmitComposer<TState> v2 and confirmSubmittedComposer', () => {
+  const defaultModes: TerminalSurfaceModes = {
+    bracketedPaste: true,
+    applicationCursor: false,
+    focusReporting: false,
+    kittyKeyboardFlags: 0,
+  };
+
+  it('forwards TState, anchors confirmations to writePaste/writeKeys receipts, and retries corrupted pastes via stageRetries', async () => {
+    interface DriverState {
+      readonly tag: string;
+      readonly taken: boolean;
+    }
+    let draft = '';
+    let rev = 1;
+    let pasteAttempt = 0;
+    let taken = false;
+    const seenTags: string[] = [];
+    const pressed: string[] = [];
+    const wakeListeners = new Set<() => void>();
+    const notify = () => { for (const fn of wakeListeners) fn(); };
+
+    const result = await stageAndSubmitComposer<DriverState>({
+      control: {
+        paste: async () => { throw new Error('should prefer writePaste'); },
+        keys: async ks => {
+          pressed.push(...ks);
+          if (ks.includes('C-u')) {
+            draft = '';
+            rev += 1;
+            notify();
+          }
+        },
+        writePaste: async text => {
+          pasteAttempt += 1;
+          const writeRev = rev;
+          setTimeout(() => {
+            // Attempt 1 arrives corrupted; Attempt 2 lands intact.
+            draft = pasteAttempt === 1 ? 'CORRUPTED_PASTE' : text;
+            rev += 1;
+            notify();
+          }, 5);
+          return { outputRevision: writeRev, surfaceEpoch: 9 };
+        },
+        writeKeys: async ks => {
+          pressed.push(...ks);
+          const writeRev = rev;
+          if (ks.includes('Enter')) {
+            // Even if taken flips before repaint, stale frame at writeRev is ignored until rev advances.
+            taken = true;
+            setTimeout(() => {
+              draft = '';
+              rev += 1;
+              notify();
+            }, 10);
+          }
+          return { outputRevision: writeRev, surfaceEpoch: 9 };
+        },
+      },
+      read: async expectedOwnedText => {
+        const frame: TerminalSurfaceFrame = {
+          ...makeFrame({ draftLines: [draft], outputRevision: rev, frameId: rev, modes: defaultModes }),
+          surfaceEpoch: 9,
+        };
+        return {
+          frame,
+          reading: readSurface(frame, profile, { nativeTurnOpen: false, expectedOwnedText }),
+          state: { tag: `rev-${rev}`, taken },
+        };
+      },
+      text: 'clean prompt',
+      wake: fn => {
+        wakeListeners.add(fn);
+        return () => { wakeListeners.delete(fn); };
+      },
+      canStart: (_frame, _reading, state) => {
+        if (state) seenTags.push(`start:${state.tag}`);
+        return true;
+      },
+      commitFence: async () => {},
+      stageTimeoutMs: 500,
+      stageIntervalMs: 20,
+      stageRetries: {
+        maxAttempts: 2,
+        backoffMs: () => 5,
+        isCorrupted: (_frame, reading, state) => {
+          if (reading.draftText === 'CORRUPTED_PASTE') {
+            if (state) seenTags.push(`corrupt:${state.tag}`);
+            return true;
+          }
+          return false;
+        },
+      },
+      wipe: { keyPauseMs: 0, settleMs: 0 },
+      submit: {
+        mode: 'single',
+        confirmTimeoutMs: 500,
+        confirmIntervalMs: 20,
+        isTaken: (_frame, _reading, state) => {
+          if (state) seenTags.push(`taken:${state.tag}`);
+          return Boolean(state?.taken);
+        },
+      },
+    });
+
+    expect(pasteAttempt).toBe(2);
+    expect(pressed).toContain('C-u');
+    expect(pressed).toContain('Enter');
+    expect(result).toMatchObject({
+      status: 'submitted',
+      enterCount: 1,
+      state: { taken: true },
+      receipt: { surfaceEpoch: 9 },
+    });
+    expect(seenTags.some(t => t.startsWith('start:'))).toBe(true);
+    expect(seenTags.some(t => t.startsWith('corrupt:'))).toBe(true);
+    expect(seenTags.some(t => t.startsWith('taken:'))).toBe(true);
+  });
+
+  it('confirms detached submissions outside the lock via confirmSubmittedComposer anchored to writeReceipt', async () => {
+    let rev = 10;
+    let draft = 'late prompt';
+    const wakeListeners = new Set<() => void>();
+    const notify = () => { for (const fn of wakeListeners) fn(); };
+
+    setTimeout(() => {
+      // Stale rev 10 even with empty draft must be skipped until rev advances past receipt (10).
+      draft = '';
+      notify();
+    }, 5);
+    setTimeout(() => {
+      rev = 11;
+      notify();
+    }, 20);
+
+    const confirmed = await confirmSubmittedComposer<{ readonly revSeen: number }>({
+      read: async expectedOwnedText => {
+        const frame: TerminalSurfaceFrame = {
+          ...makeFrame({ draftLines: [draft], outputRevision: rev, frameId: rev }),
+          surfaceEpoch: 4,
+        };
+        return {
+          frame,
+          reading: readSurface(frame, profile, { nativeTurnOpen: false, expectedOwnedText }),
+          state: { revSeen: rev },
+        };
+      },
+      text: 'late prompt',
+      receipt: { outputRevision: 10, surfaceEpoch: 4 },
+      wake: fn => {
+        wakeListeners.add(fn);
+        return () => { wakeListeners.delete(fn); };
+      },
+      timeoutMs: 1_000,
+      intervalMs: 500,
+    });
+
+    expect(confirmed).toMatchObject({
+      status: 'confirmed',
+      state: { revSeen: 11 },
+      receipt: { outputRevision: 10, surfaceEpoch: 4 },
+    });
+  });
+
+  it('passes expectSurfaceEpoch/requireBracketedPaste to navigateSurface writeKeys/writePaste and anchors redraws to receipts', async () => {
+    const graph: SurfaceNavigationGraph<'menu' | 'done'> = {
+      nodes: {
+        menu: frame => (frame.grid.plainText().includes('Menu:') ? { labels: ['Save'], focus: 'Save' } : undefined),
+        done: frame => (frame.grid.plainText().includes('Saved:') ? { labels: ['Saved'] } : undefined),
+      },
+      edges: [
+        {
+          id: 'save',
+          from: 'menu',
+          key: 'Enter',
+          to: ['done'],
+          kind: 'navigate',
+          versions: [{ minimum: '1.0.0', testedThrough: '2.0.0' }],
+          stageText: {
+            text: 'val',
+            verify: frame => frame.grid.plainText().includes('Input: val'),
+          },
+        },
+      ],
+    };
+
+    let screenText = 'Menu:\nInput: old\n> Save';
+    let rev = 5;
+    let frameId = 1;
+    const watchers = new Set<(frame: TerminalSurfaceFrame) => void>();
+    const mk = (): TerminalSurfaceFrame => ({
+      ...surfaceFrameFromString(screenText, {
+        cols: 40,
+        rows: 3,
+        styleAvailable: false,
+        terminalId: 't1',
+        paneId: 'p1',
+        epoch: 1,
+        frameId: ++frameId,
+        capturedAt: frameId * 100,
+        modes: defaultModes,
+      }),
+      coverage: 'continuous',
+      outputRevision: rev,
+      quietMs: 100,
+      surfaceEpoch: 12,
+    });
+    const writeKeys = vi.fn(async (): Promise<TerminalWriteReceipt> => {
+      const writeRev = rev;
+      setTimeout(() => {
+        screenText = 'Saved: val\n\n';
+        rev = writeRev + 1;
+        const snap = mk();
+        for (const fn of watchers) fn(snap);
+      }, 10);
+      return { outputRevision: writeRev, surfaceEpoch: 12 };
+    });
+    const writePaste = vi.fn(async (text: string): Promise<TerminalWriteReceipt> => {
+      const writeRev = rev;
+      setTimeout(() => {
+        screenText = `Menu:\nInput: ${text}\n> Save`;
+        rev = writeRev + 1;
+        const snap = mk();
+        for (const fn of watchers) fn(snap);
+      }, 5);
+      return { outputRevision: writeRev, surfaceEpoch: 12 };
+    });
+
+    const navRes = await navigateSurface({
+      graph,
+      version: '1.5.0',
+      target: { node: 'done' },
+      capture: async () => mk(),
+      press: async () => { throw new Error('should prefer writeKeys'); },
+      writeKeys,
+      writePaste,
+      watch: fn => {
+        watchers.add(fn);
+        return () => { watchers.delete(fn); };
+      },
+      intervalMs: 1_000,
+      timeoutMs: 2_000,
+    });
+
+    expect(navRes.status).toBe('reached');
+    expect(writePaste).toHaveBeenCalledWith('val', false, { requireBracketedPaste: true, expectSurfaceEpoch: 12 });
+    expect(writeKeys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: 12 });
   });
 });

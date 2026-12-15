@@ -131,6 +131,10 @@ export interface TuiSurfaceProfile {
   unstyledPlaceholder?(text: string, grid: CellGrid, zones: SurfaceZones, frame: TerminalSurfaceFrame): boolean;
   /** A UI token such as a collapsed paste chip that may be styled but represents existing input. */
   isOpaqueDraft?(text: string): boolean;
+  /** Default bottom-window row count passed to `watchSurface` when the caller omits `watchRowsFromBottom`. */
+  readonly watchRowsFromBottom?: number;
+  /** Default rows captured above the viewport when `watchResolved` subscribes without an explicit `overscanAbove`. */
+  readonly overscanAbove?: number;
 }
 
 const IDLE_CONTEXT: SurfaceObservationContext = { nativeTurnOpen: false };
@@ -335,6 +339,7 @@ function composerFocus(frame: TerminalSurfaceFrame, composer: SurfaceComposer, s
     const hardware = { x: frame.cursorX, y: frame.cursorY };
     if (software && (software.x !== hardware.x || software.y !== hardware.y)) return 'focus_conflict';
     if (!cursorInInput(frame, composer) || frame.grid.cell(hardware.x, hardware.y)?.continuation) return 'focus_unknown';
+    if (frame.cursorVisualStyle === 'block_hollow' && !software) return 'focus_unknown';
     return undefined;
   }
   if (software || profile.focusWithoutCursor || (composer.legacyFocus && STRING_FRAME in frame)) return undefined;
@@ -483,6 +488,8 @@ interface SurfaceSample extends FrameEvidence {
   readonly statusStyleDigest?: string;
   readonly statusTail: readonly string[];
   readonly statusRowIds?: readonly string[];
+  readonly statusClean?: boolean;
+  readonly frameUnchanged?: boolean;
   readonly tailRowIds?: readonly string[];
   readonly transcriptTailText: string;
   readonly transcriptTailRow: string;
@@ -515,7 +522,15 @@ function zoneTailRowIds(grid: CellGrid, zone: SurfaceZone | undefined): readonly
   return ids.length > 0 ? ids : undefined;
 }
 
-function sample(frame: TerminalSurfaceFrame, reading: SurfaceReading): SurfaceSample {
+function zoneAllRowsClean(grid: CellGrid, zone: SurfaceZone): boolean {
+  if (zone.top >= zone.bottom) return false;
+  for (let y = zone.top; y < zone.bottom; y++) {
+    if (grid.row(y)?.dirty !== false) return false;
+  }
+  return true;
+}
+
+function sample(frame: TerminalSurfaceFrame, reading: SurfaceReading, previous?: SurfaceSample): SurfaceSample {
   const { terminalId, paneId, epoch, streamId, frameId, outputRevision, capturedAt, coverage, cols, rows, alternateScreen, grid } = frame;
   const { status, transcript } = reading.zones;
   const transcriptTail = zoneTail(grid, transcript);
@@ -529,16 +544,50 @@ function sample(frame: TerminalSurfaceFrame, reading: SurfaceReading): SurfaceSa
     && (transcriptRowIds || statusRowIds)
     ? [...(transcriptRowIds ?? []), ...(statusRowIds ?? [])]
     : undefined;
+  const frameUnchanged = Boolean(
+    previous
+    && frame.dirty === 'none'
+    && previous.outputRevision !== undefined
+    && outputRevision === previous.outputRevision
+    && sameZone(previous.reading.zones.composer, reading.zones.composer)
+    && sameZone(previous.reading.zones.status, status),
+  );
+  const statusClean = Boolean(
+    status
+    && previous
+    && sameZone(previous.reading.zones.status, status)
+    && (
+      frameUnchanged
+      || (
+        zoneAllRowsClean(grid, status)
+        && (
+          (previous.statusRowIds && statusRowIds && sameRowIds(previous.statusRowIds, statusRowIds))
+          || ((frame.dirty === 'partial' || frame.dirty === 'none')
+            && (!previous.statusRowIds || !statusRowIds || sameRowIds(previous.statusRowIds, statusRowIds)))
+        )
+      )
+    ),
+  );
+  const statusDigests = status
+    ? (statusClean
+        ? {
+            ...(previous?.statusTextDigest !== undefined ? { statusTextDigest: previous.statusTextDigest } : {}),
+            ...(previous?.statusStyleDigest !== undefined ? { statusStyleDigest: previous.statusStyleDigest } : {}),
+          }
+        : zoneDigests(grid, status))
+    : undefined;
   return {
     terminalId, paneId, epoch, streamId, frameId, outputRevision, capturedAt, coverage, cols, rows, alternateScreen,
     reading: sampleReading(reading),
-    ...(status && zoneDigests(grid, status)),
+    ...statusDigests,
     statusTail: statusTail.map(row => row.slice(0, TAIL_ROW_UNITS)),
     ...(statusRowIds ? { statusRowIds } : {}),
+    ...(statusClean ? { statusClean: true } : {}),
+    ...(frameUnchanged ? { frameUnchanged: true } : {}),
     ...(tailRowIds ? { tailRowIds } : {}),
     transcriptTailText: transcriptTailText.join('\n'),
     transcriptTailRow: transcriptTailText.findLast(row => Boolean(row.trim())) ?? '',
-    tailDigest: createHash('sha256').update(tail.join('\n')).digest('hex'),
+    tailDigest: frameUnchanged && previous ? previous.tailDigest : createHash('sha256').update(tail.join('\n')).digest('hex'),
     tailText: tailText.join('\n'),
     tailRow: tailText.findLast(row => Boolean(row.trim())) ?? '',
   };
@@ -659,6 +708,7 @@ function rowIdAppended(before: readonly string[], after: readonly string[]): boo
 }
 
 function motion(a: SurfaceSample, b: SurfaceSample): SurfaceReason | undefined {
+  if (b.frameUnchanged) return undefined;
   if (a.reading.keyboard !== 'main_composer' || b.reading.keyboard !== 'main_composer') return undefined;
   const hasTailIdentity = Boolean(a.tailRowIds && b.tailRowIds);
   if (hasTailIdentity && a.tailRowIds && b.tailRowIds
@@ -669,6 +719,7 @@ function motion(a: SurfaceSample, b: SurfaceSample): SurfaceReason | undefined {
   if (hasTailIdentity && outputGrowthText(a.transcriptTailText, a.transcriptTailRow, b.transcriptTailText, b.transcriptTailRow)) {
     return 'output_growth';
   }
+  if (b.statusClean) return undefined;
   if (!a.reading.zones.status || !sameZone(a.reading.zones.status, b.reading.zones.status)) return undefined;
   if (a.statusTextDigest === b.statusTextDigest) {
     if (a.statusStyleDigest && b.statusStyleDigest && a.statusStyleDigest !== b.statusStyleDigest) return 'status_activity';
@@ -755,8 +806,8 @@ export class SurfaceTracker {
       return this.readCurrent(frame, context);
     }
     const reading = readSurface(frame, this.profile, context, this.usableAnchorFor(frame));
-    const current = sample(frame, reading);
-    const previous = prior && comparable(prior, current) ? prior : undefined;
+    const previous = prior && comparable(prior, frame) ? prior : undefined;
+    const current = sample(frame, reading, previous);
     const moving = previous && motion(previous, current);
     const ambiguousSince = reading.reason === 'ambiguous_status'
       ? (previous && !moving && sameOutput(previous, current) ? previous.ambiguousSince : undefined) ?? frame.capturedAt
@@ -811,7 +862,7 @@ export class SurfaceTracker {
       const digest = reading.zones.status ? hashSurfaceZone(frame.grid, reading.zones.status) : undefined;
       return withStatusDigest(this.withUnknown(reading, frame), digest);
     }
-    const current = sample(frame, reading);
+    const current = sample(frame, reading, prior);
     const moving = frame.frameId !== prior.frameId ? motion(prior, current) : undefined;
     if (moving && reading.foreground !== 'busy') {
       return withStatusDigest({ ...reading, foreground: 'busy', reason: moving }, current.statusTextDigest);
@@ -871,6 +922,7 @@ export interface SurfaceStringOptions {
   readonly cursorX?: number;
   readonly cursorY?: number;
   readonly cursorVisible?: boolean;
+  readonly cursorVisualStyle?: TerminalSurfaceFrame['cursorVisualStyle'];
   readonly alternateScreen?: boolean;
   readonly paneInMode?: boolean;
   readonly paneDead?: boolean;
@@ -905,6 +957,7 @@ export function surfaceFrameFromString(raw: string, options: SurfaceStringOption
     paneDead: options.paneDead ?? false,
     ...(options.passwordInput !== undefined ? { passwordInput: options.passwordInput } : {}),
     ...(options.modes !== undefined ? { modes: options.modes } : {}),
+    ...(options.cursorVisualStyle !== undefined ? { cursorVisualStyle: options.cursorVisualStyle } : {}),
     grid,
   };
   return frame;

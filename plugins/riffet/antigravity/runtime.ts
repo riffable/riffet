@@ -6,7 +6,7 @@ import { readJson } from './bridge.js';
 import { sha, type AgySurfaceReader } from './composer.js';
 import type { PreparedAgySession } from './config.js';
 import { agyRecord, type AgyRecord, type AgySnapshot } from './protocol.js';
-import { canonicalPathSync, type DeferredSteerInputs } from '@riffet/plugin-api/kit';
+import { canonicalPathSync, type DeferredSteerInputs, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { AgySteerHookServer } from './steer-hooks.js';
 import type { AgyModel } from './models.js';
 import type { AgyRpc } from './rpc.js';
@@ -36,6 +36,7 @@ export interface Runtime {
   surfaceUnwatch?: () => void;
   surfaceWake?: ReturnType<typeof setTimeout>;
   surfaceWakePending?: boolean;
+  pushedSurfaceFrame?: TerminalSurfaceFrame;
   failure?: string;
   ownershipMisses?: number;
   cancelling?: boolean;
@@ -144,6 +145,7 @@ export function detach(hub: Hub, id: string): void {
   if (!runtime) return;
   runtime.stopped = true;
   runtime.surfaceWakePending = false;
+  runtime.pushedSurfaceFrame = undefined;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
   hub.steerHooks.unbind(id, runtime.launch.nonce);
   clearTimeout(runtime.timer);

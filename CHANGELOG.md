@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Project shell terminals now expose a semantic surface view (`terminal_read` with `mode: "surface"`) and guarded interactive TUI steps (`terminal_act`), with automatic password-prompt handoff; TUI Agent sessions (Claude Code, Cursor, Antigravity, Grok Build) also consume pushed terminal frames directly with atomic write guards for lower latency and safer paste/interrupt handling.
 - Fixed Claude Code messages stalling as unconfirmed with a leftover terminal draft when the message text matches the CLI’s dimmed prompt suggestion.
 - Fixed an Android crash when opening conversations with Chinese text in Markdown quotes. On Android 11 and later, diagnostic logs now include system exit reasons after a restart.
 - On Web, Mac, iPhone and Android, failed messages show the reason, the error code when available and the recovery options for that conversation. You can expand and copy the diagnostic without leaving the conversation.

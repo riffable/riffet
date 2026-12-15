@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
-import { AppError, navigateSurface, readSurfaceNode, waitFor, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
-import type { AgentHost, AgentRunRef, AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
+import {
+  AppError, isAfterWriteReceipt, navigateSurface, readSurfaceNode, waitFor,
+  type TerminalSurfaceFrame, type TerminalWriteReceipt,
+} from '@riffet/plugin-api/kit';
+import type { AgentHost, AgentRunRef, AgentSendRequest, AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
 import type { NativeTurnTarget } from '@contracts';
 import { ChatReader, userQuery, type ChatSnapshot } from '../native/chat-store.js';
+import { CURSOR_INTERACTION_WATCH_OPTIONS } from '../native/input-delivery.js';
 import { cursorLiveOpen, cursorLiveTurnIs, type CursorLive } from '../native/live.js';
+import { createCursorSurfaceWake, watchCursorSurface } from '../native/screen.js';
 import { cursorSteerComposerReady, cursorSteerDraftRemainder, cursorSteerGraph, cursorSteerTextReadable, cursorSteerWithdrawalGraph, isCursorSteerBuildVerified } from '../native/steer-surface.js';
 
 const MAX_RECEIPT_SUFFIX = 512;
@@ -58,6 +63,12 @@ export function cursorTerminalSteerReceipt(
 }
 
 type SteerRequest = AgentSendRequest & { target: NativeTurnTarget; beforeWrite?: () => void };
+type SurfaceNavWatch = (listener: (frame: TerminalSurfaceFrame) => void) => () => void;
+
+function createSteerWatch(terminals: AgentHost['terminals'], terminalId: string): SurfaceNavWatch | undefined {
+  if (!terminals.watchSurface || terminals.supportsSurfaceWatch?.(terminalId) === false) return undefined;
+  return listener => watchCursorSurface(terminals, terminalId, frame => listener(frame), CURSOR_INTERACTION_WATCH_OPTIONS) ?? (() => {});
+}
 
 /** Returns undefined only before the fence. After it, every failure belongs to this one attempt. */
 export async function submitCursorTerminalSteer(
@@ -96,6 +107,8 @@ export async function submitCursorTerminalSteer(
       throw new AppError('TERMINAL_INTERACTION_STALE', 'The Cursor terminal binding changed', 409);
     }
   };
+  const wake = createCursorSurfaceWake(host.terminals, terminalId, CURSOR_INTERACTION_WATCH_OPTIONS);
+  const watch = createSteerWatch(host.terminals, terminalId);
   try {
     return await host.terminals.interact(terminalId, async control => {
       if (!control.surfaceFrame) return undefined;
@@ -120,27 +133,47 @@ export async function submitCursorTerminalSteer(
       try {
         const current = await capture();
         if (!current || !cursorSteerComposerReady(current)) throw unconfirmed();
-        await control.paste(text, false);
+        const pasteOpts = current.modes?.bracketedPaste === true || current.surfaceEpoch !== undefined
+          ? {
+              ...(current.modes?.bracketedPaste === true ? { requireBracketedPaste: true } : {}),
+              ...(current.surfaceEpoch !== undefined ? { expectSurfaceEpoch: current.surfaceEpoch } : {}),
+            }
+          : undefined;
+        const pasteReceipt = control.writePaste
+          ? await (pasteOpts ? control.writePaste(text, false, pasteOpts) : control.writePaste(text, false))
+          : (await (pasteOpts ? control.paste(text, false, pasteOpts) : control.paste(text, false)), undefined);
         pasted = true;
         const graph = cursorSteerGraph(version, text);
         // Wait for the PTY bytes to reach the composer, then let the edge capture it again.
         const draft = await waitFor(async () => {
           try { beforeWrite(); } catch (error) { return { error }; }
           const frame = await capture();
-          return frame && readSurfaceNode(graph, frame)?.node === 'draft' ? { frame } : undefined;
-        }, { timeoutMs: 1800, intervalMs: 40, maxStallAllowanceMs: 0 });
+          if (!frame || !isAfterWriteReceipt(frame, pasteReceipt) || frame.syncActive === true) return undefined;
+          return readSurfaceNode(graph, frame)?.node === 'draft' ? { frame } : undefined;
+        }, { timeoutMs: 1800, intervalMs: 40, wake, maxStallAllowanceMs: 0 });
         if (!draft) throw unconfirmed();
         if ('error' in draft) throw draft.error;
         for (const step of ['queue', 'promote'] as const) {
+          const writeStepKeys = async (
+            keys: string[],
+            keyOpts?: { readonly expectSurfaceEpoch?: number },
+          ): Promise<TerminalWriteReceipt | undefined> => {
+            enteringQueue = step === 'queue';
+            try {
+              const receipt = control.writeKeys
+                ? await (keyOpts !== undefined ? control.writeKeys(keys, keyOpts) : control.writeKeys(keys))
+                : (await (keyOpts !== undefined ? control.keys(keys, keyOpts) : control.keys(keys)), undefined);
+              if (enteringQueue) { queueWriteStarted = true; queued = true; }
+              return receipt;
+            } finally { enteringQueue = false; }
+          };
           const result = await navigateSurface({
             graph, version, commit: step, target: { node: step === 'queue' ? 'draft' : 'queued', focus: text }, capture,
-            press: async key => {
-              enteringQueue = step === 'queue';
-              try {
-                await control.keys([key]);
-                if (enteringQueue) { queueWriteStarted = true; queued = true; }
-              } finally { enteringQueue = false; }
-            }, beforeCommit: beforeWrite,
+            press: async (key, keyOpts) => { await writeStepKeys([key], keyOpts); },
+            ...(control.writeKeys ? { writeKeys: writeStepKeys } : {}),
+            ...(control.writePaste ? { writePaste: control.writePaste.bind(control) } : {}),
+            watch,
+            beforeCommit: beforeWrite,
           });
           if (result.status !== 'reached') break;
         }
@@ -149,7 +182,7 @@ export async function submitCursorTerminalSteer(
         // An Enter which reached the terminal API might have been issued even if the API threw.
         if (pasted && !queueWriteStarted) {
           clearing = true;
-          await clearCursorSteerDraft(version, text, capture, key => control.keys([key]), beforeClear).catch(() => undefined);
+          await clearCursorSteerDraft(version, text, capture, control, beforeClear, watch).catch(() => undefined);
         }
         throw error;
       }
@@ -189,6 +222,7 @@ export async function withdrawCursorTerminalSteer(
         throw new AppError('NATIVE_RECOVERY_UNSAFE', 'The Cursor input changed before withdrawal', 409);
       }
     };
+    const watch = createSteerWatch(host.terminals, terminalId);
     return await host.terminals.interact(terminalId, async control => {
       const result = await navigateSurface({
         graph: cursorSteerWithdrawalGraph(version, text), version, commit: 'withdraw', target: { node: 'staged', focus: text },
@@ -196,7 +230,10 @@ export async function withdrawCursorTerminalSteer(
           const frame = await control.surfaceFrame?.();
           return frame?.terminalId === terminalId && frame.epoch === terminal.epoch ? frame : undefined;
         },
-        press: key => control.keys([key]),
+        press: (key, keyOpts) => (keyOpts !== undefined ? control.keys([key], keyOpts) : control.keys([key])),
+        ...(control.writeKeys ? { writeKeys: control.writeKeys.bind(control) } : {}),
+        ...(control.writePaste ? { writePaste: control.writePaste.bind(control) } : {}),
+        watch,
         beforeCommit: async () => {
           check();
           if (!await noReceipt()) throw new AppError('NATIVE_RECOVERY_UNSAFE', 'A receipt may already exist for the staged input', 409);
@@ -208,14 +245,25 @@ export async function withdrawCursorTerminalSteer(
   finally { host.transcript.wake(run.sessionId); }
 }
 
-async function clearCursorSteerDraft(version: string | undefined, text: string, capture: () => Promise<TerminalSurfaceFrame | undefined>,
-  press: (key: string) => Promise<void>, beforeCommit: () => void): Promise<void> {
+async function clearCursorSteerDraft(
+  version: string | undefined,
+  text: string,
+  capture: () => Promise<TerminalSurfaceFrame | undefined>,
+  control: AgentTerminalControl,
+  beforeCommit: () => void,
+  watch?: SurfaceNavWatch,
+): Promise<void> {
   const frame = await capture();
   const remainder = frame && cursorSteerDraftRemainder(frame, text);
   if (remainder === undefined) return;
   const clear = (draft: string, rest: string) => navigateSurface({
     graph: cursorSteerGraph(version, draft, { remainder: rest }), version, commit: 'clear-draft',
-    target: { node: 'draft', focus: draft }, capture, press, beforeCommit,
+    target: { node: 'draft', focus: draft }, capture,
+    press: (key, keyOpts) => (keyOpts !== undefined ? control.keys([key], keyOpts) : control.keys([key])),
+    ...(control.writeKeys ? { writeKeys: control.writeKeys.bind(control) } : {}),
+    ...(control.writePaste ? { writePaste: control.writePaste.bind(control) } : {}),
+    watch,
+    beforeCommit,
   });
   const result = await clear(text, remainder);
   if (remainder && result.status === 'reached' && result.state.node === 'shortDraft') await clear(remainder, '');

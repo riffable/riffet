@@ -14,7 +14,7 @@ import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { TranscriptIngest } from '../../sync/ingest.js';
 import { journalSentInputs } from '../../sync/sent-input.js';
 import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
-import { ComposerDriver } from './composer.js';
+import { CLAUDE_DRAFT_CODEC, ComposerDriver } from './composer.js';
 import { ClaudeBackendAdapter } from './index.js';
 import { inspectClaudeScreen } from './launch.js';
 import { ClaudeSurfaceReader } from './surface.js';
@@ -22,6 +22,7 @@ import { ClaudeScreenWatch } from './screen-watch.js';
 import type { ClaudeScreenState } from './launch.js';
 import { LaneRead, decode } from './lane-read.js';
 import { ClaudeSends } from './sends.js';
+import { ClaudeStops } from './stops.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 import { seedNativeRun } from '../../store/testing.js';
@@ -557,11 +558,11 @@ describe('Glasspane Phase 2', () => {
     });
     cleanup.push(() => watch.dispose());
 
-    // 1. Start polling so watchSurface subscribes. Push busy frame #1, pausing its capture in flight.
+    // 1. Start polling so watchSurface subscribes, and start an in-flight refreshScreenState() capture for busy frame #1.
     watch.schedulePolling();
     expect(watchListeners.size).toBe(1);
     const push = () => { for (const fn of watchListeners) fn(makeFrame(currentStatus, frameSeq + 1)); };
-    push();
+    void watch.refreshScreenState();
     await vi.waitFor(() => expect(releaseFirstCapture).toBeDefined());
     expect(watch.screenDialogTask).toBeDefined();
 
@@ -588,5 +589,245 @@ describe('Glasspane Phase 2', () => {
     observedSurface = { ...observedSurface!, foreground: 'busy' };
     queuedRun = false;
     await vi.waitFor(() => expect(observedSurface?.foreground).toBe('ready'), { timeout: 2_000 });
+  });
+
+  it('consumes pushed watchSurface frames directly with zero capture RPCs and ignores stale frameIds', async () => {
+    const session = { id: 'session-direct-push', projectId: 'project-1', kind: 'native', backendId: 'claude', terminalId: 'term-push', nativeSessionId: nativeId, configPending: false } as Session;
+    const terminal: TerminalInfo = { id: 'term-push', projectId: 'project-1', sessionId: session.id, title: 'Claude', kind: 'native', state: 'running', persistent: true, epoch: 2, cols: 80, rows: 24, createdAt: '' };
+    const rule = '─'.repeat(80);
+    const makeFrame = (statusLine: string, frameId: number) => surfaceFrameFromString(
+      `${statusLine}\n${rule}\n❯ \n${rule}\n  bypass permissions`,
+      { terminalId: terminal.id, paneId: 'mux:term-push', epoch: terminal.epoch, frameId, capturedAt: Date.now(), cols: 80, rows: 5, cursorVisible: true, cursorX: 2, cursorY: 2, styleAvailable: true },
+    );
+
+    const surfaceFrame = vi.fn(async () => makeFrame('✻ Worked for 1s · done 1:00 PM', 99));
+    const watchListeners = new Set<(frame: ReturnType<typeof makeFrame>) => void>();
+    const watchOpts: unknown[] = [];
+    const host = {
+      getSession: () => session,
+      terminal: {
+        get: async () => terminal,
+        surfaceFrame,
+        watchSurface: (_id: string, listener: (frame: ReturnType<typeof makeFrame>) => void, opts?: unknown) => {
+          watchOpts.push(opts);
+          watchListeners.add(listener);
+          return () => { watchListeners.delete(listener); };
+        },
+        supportsSurfaceWatch: () => true,
+      },
+    } as unknown as NativeBackendHost;
+
+    let observedSurface: ClaudeScreenState | undefined;
+    const surfaceReader = new ClaudeSurfaceReader(host.terminal, () => false);
+    const watch = new ClaudeScreenWatch({
+      binding: { terminalId: terminal.id, terminalExited: false, started: true, isLive: () => true, refreshTerminalStatus: async () => undefined, applyPendingConfig: async () => undefined } as never,
+      composer: {} as never,
+      host,
+      interactions: { hasPending: () => false, hasUndelivered: () => false, hasDelivered: () => false, delivered: () => [] } as never,
+      nativeSessionId: nativeId,
+      reads: { refreshTranscript: async () => undefined, activities: () => [], openToolUses: () => [], tailPosition: undefined, hasTurnOutput: () => false } as never,
+      sends: { activeWebTurn: undefined, pendingSend: undefined } as never,
+      stops: { interrupting: false, stopping: false } as never,
+      surfaceReader,
+      transcript: { openToolUses: () => [], activities: () => [] } as never,
+      listeners: new Set([() => undefined]),
+      disposed: () => false,
+      monitorStarted: () => true,
+      hasQueuedRun: () => false,
+      hookTurn: () => undefined,
+      journalTurn: () => undefined,
+      nativeTurn: () => undefined,
+      turnSeq: () => 1,
+      screenAttention: () => false,
+      session: () => session,
+      state: () => ({ process: 'alive', mainTurn: { kind: 'idle' }, background: [] }),
+      surface: () => observedSurface,
+      status: () => ({ phase: 'idle' }),
+      checkSilence: () => undefined,
+      dispatchSignal: () => ({ state: { process: 'alive', mainTurn: { kind: 'idle' } } }),
+      mainTurnConverged: () => undefined,
+      observeSurface: surface => { observedSurface = surface; },
+      recordUnknown: () => undefined,
+      screenConvergenceSupported: async () => true,
+      setScreenAttention: () => undefined,
+      setStatus: () => undefined,
+    });
+    cleanup.push(() => watch.dispose());
+
+    watch.schedulePolling();
+    // Steady-state screen watch stays full-viewport (no watchRowsFromBottom restriction).
+    expect(watchOpts[0]).not.toHaveProperty('watchRowsFromBottom');
+
+    const push = (statusLine: string, frameId: number) => {
+      for (const fn of watchListeners) fn(makeFrame(statusLine, frameId));
+    };
+    push('✽ Noodling… (2s)', 10);
+    await vi.waitFor(() => expect(observedSurface?.foreground).toBe('busy'));
+    push('✻ Worked for 2s · done 1:01 PM', 11);
+    await vi.waitFor(() => expect(observedSurface?.foreground).toBe('ready'));
+    // Out-of-order stale frameId is ignored without regressing state or invoking surfaceFrame.
+    push('✽ Noodling… (2s)', 10);
+    await Promise.resolve();
+    expect(observedSurface?.foreground).toBe('ready');
+    expect(surfaceFrame).not.toHaveBeenCalled();
+  });
+
+  it('guards paste and Enter with bracketedPaste/surfaceEpoch, anchors to writeReceipt, and retries once on SURFACE_EPOCH_MISMATCH', async () => {
+    vi.useFakeTimers();
+    const lock = new SessionLock();
+    const session = { id: 'work-guarded', nativeSessionId: nativeId, terminalId: 'tty-guarded' } as Session;
+    const terminal = { id: 'tty-guarded', epoch: 1, state: 'running' } as TerminalInfo;
+    let frameId = 0;
+    let rev = 10;
+    let surfaceEpoch = 7;
+    let draft = '';
+    const watchOpts: unknown[] = [];
+    const wakeListeners = new Set<(frame: ReturnType<typeof buildFrame>) => void>();
+    const buildFrame = () => ({
+      ...surfaceFrameFromString(
+        ['─'.repeat(60), `❯ ${draft}`, '─'.repeat(60), '  normal mode'].join('\n'),
+        { styleAvailable: true, cursorVisible: true, cursorX: 2 + draft.length, cursorY: 1, terminalId: terminal.id, epoch: terminal.epoch, frameId: ++frameId },
+      ),
+      outputRevision: rev,
+      surfaceEpoch,
+      modes: { bracketedPaste: true, applicationCursor: false, focusReporting: false, kittyKeyboardFlags: 0 },
+    });
+    const notifyWatch = () => { const f = buildFrame(); for (const fn of wakeListeners) fn(f); };
+    const writePaste = vi.fn(async (text: string) => {
+      // Simulate paste text appearing on a stale rev first, then advancing rev after receipt.
+      draft = text;
+      setTimeout(() => { rev = 11; notifyWatch(); }, 15);
+      return { outputRevision: 10, surfaceEpoch };
+    });
+    let enterAttempts = 0;
+    const writeKeys = vi.fn(async (_keys: string[], opts?: { expectSurfaceEpoch?: number }) => {
+      enterAttempts += 1;
+      if (enterAttempts === 1) {
+        surfaceEpoch = 8;
+        rev = 12;
+        throw Object.assign(new Error('Surface epoch changed'), { code: 'SURFACE_EPOCH_MISMATCH' });
+      }
+      expect(opts).toEqual({ expectSurfaceEpoch: 8 });
+      return { outputRevision: rev, surfaceEpoch };
+    });
+    const port = {
+      get: async () => terminal,
+      surfaceFrame: async () => buildFrame(),
+      supportsSurfaceWatch: () => true,
+      watchSurface: (_id: string, listener: (frame: ReturnType<typeof buildFrame>) => void, opts?: unknown) => {
+        watchOpts.push(opts);
+        wakeListeners.add(listener);
+        return () => { wakeListeners.delete(listener); };
+      },
+      withInteraction: async <T>(_id: string, task: (control: TerminalInteractionControl) => Promise<T>) =>
+        task({ screen: async () => undefined, surfaceFrame: async () => buildFrame(), keys: async () => undefined, paste: async () => undefined, writeKeys, writePaste }),
+    };
+    const host = {
+      terminal: port, getSession: () => session,
+      withSessionLock: <T>(id: string, task: () => T | Promise<T>) => lock.withSession(id, async () => task()),
+    } as unknown as NativeBackendHost;
+    const surfaceReader = new ClaudeSurfaceReader(host.terminal, () => false);
+    const composer = new ComposerDriver({ terminal: host.terminal, surfaceReader, sessionId: () => session.id, assertExpectedStop: async () => undefined });
+    const sends = new ClaudeSends({
+      composer, host, nativeSessionId: nativeId, transcript: {} as never, disposed: () => false, session: () => session, started: () => true,
+      state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
+      terminalId: () => terminal.id, surfaceReader, blocksSend: () => false,
+      inspect: (frame, info, options) => {
+        const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
+        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+      },
+      observeSurface: () => undefined, logSurface: () => undefined, logSubmitBlock: () => undefined, recordReceiptOrphan: () => undefined,
+      refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
+      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
+      stopLateTurn: async () => undefined, untestedVersion: async () => undefined, waitUntil: async () => false,
+    });
+
+    const sending = sends.send({
+      session, project: {} as NativeBackendSendRequest['project'],
+      profile: { id: 'local', name: 'Claude', backendId: 'claude', config: {} },
+      input: input('guarded hello'), commandId: 'cmd-g', runId: 'run-g', config: { mode: 'agent' }, commitDispatchFence: () => ({} as Run),
+    });
+    // At t=5ms rev is still 10 (<= pasteReceipt.outputRevision), so Enter must not have fired yet.
+    await vi.advanceTimersByTimeAsync(5);
+    expect(writePaste).toHaveBeenCalledExactlyOnceWith('guarded hello', false, { requireBracketedPaste: true, expectSurfaceEpoch: 7 });
+    expect(writeKeys).not.toHaveBeenCalled();
+    expect(watchOpts[0]).toMatchObject({ watchRowsFromBottom: 18 });
+
+    // Once rev advances to 11, first Enter hits SURFACE_EPOCH_MISMATCH (7 -> 8) and retries cleanly on epoch 8.
+    await vi.advanceTimersByTimeAsync(150);
+    await expect(sending).resolves.toBeUndefined();
+    expect(writeKeys).toHaveBeenCalledTimes(2);
+    expect(writeKeys.mock.calls[0]).toEqual([['Enter'], { expectSurfaceEpoch: 7 }]);
+    expect(writeKeys.mock.calls[1]).toEqual([['Enter'], { expectSurfaceEpoch: 8 }]);
+
+    // CLAUDE_DRAFT_CODEC normalizes tabs/trailing newlines and matches chips & bash `!` drafts.
+    expect(CLAUDE_DRAFT_CODEC.normalize!('a\tb\r\n')).toBe('a    b');
+    const bashFrame = surfaceFrameFromString(['─'.repeat(60), '! ls', '─'.repeat(60), '  normal mode'].join('\n'), { styleAvailable: false, terminalId: 'tty', epoch: 1 });
+    const bashReading = surfaceReader.resolve(bashFrame, { id: 'tty', epoch: 1 }, false, '!ls').reading;
+    expect(CLAUDE_DRAFT_CODEC.matchCustom!(bashFrame, bashReading, '!ls')).toBe(true);
+  });
+
+  it('wakes stopLateTurn on watchSurface push and guards stop keys with expectSurfaceEpoch', async () => {
+    const session = { id: 'work-stop', projectId: 'project-1', nativeSessionId: nativeId, terminalId: 'tty-stop' } as Session;
+    const terminal = { id: 'tty-stop', projectId: 'project-1', sessionId: session.id, kind: 'native', epoch: 2, state: 'running' } as TerminalInfo;
+    let busy = false;
+    let frameId = 0;
+    const wakeListeners = new Set<(frame: ReturnType<typeof makeFrame>) => void>();
+    const makeFrame = () => ({
+      ...surfaceFrameFromString(
+        [busy ? '✽ Noodling… (1s)' : '✻ Worked for 1s · done 1:00 PM', '─'.repeat(60), '❯ ', '─'.repeat(60), '  normal mode'].join('\n'),
+        { styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 2, terminalId: terminal.id, epoch: terminal.epoch, frameId: ++frameId },
+      ),
+      surfaceEpoch: 14,
+    });
+    const writeKeys = vi.fn(async () => ({ outputRevision: 5, surfaceEpoch: 14 }));
+    const port = {
+      get: async () => terminal,
+      surfaceFrame: async () => makeFrame(),
+      supportsSurfaceWatch: () => true,
+      watchSurface: (_id: string, listener: (frame: ReturnType<typeof makeFrame>) => void) => {
+        wakeListeners.add(listener);
+        return () => { wakeListeners.delete(listener); };
+      },
+      withInteraction: async <T>(_id: string, task: (control: TerminalInteractionControl) => Promise<T>) =>
+        task({ screen: async () => undefined, surfaceFrame: async () => makeFrame(), keys: async () => undefined, paste: async () => undefined, writeKeys }),
+    };
+    const host = {
+      terminal: port, getSession: () => session,
+      withSessionLock: async <T>(_id: string, task: () => Promise<T>) => task(),
+    } as unknown as NativeBackendHost;
+    const surfaceReader = new ClaudeSurfaceReader(host.terminal, () => true);
+    const composer = new ComposerDriver({ terminal: host.terminal, surfaceReader, sessionId: () => session.id, assertExpectedStop: async () => undefined });
+    let ended = false;
+    const stops = new ClaudeStops({
+      composer, host, interactions: { hasPending: () => false, cancelPending: () => undefined } as never,
+      nativeSessionId: nativeId, sends: { clearOwnInput: async () => undefined, restoredInput: () => undefined } as never,
+      statusWaiters: new Set(), steering: { reject: () => undefined } as never,
+      transcript: { hasTurnOutput: () => false, endStatus: () => (ended ? 'cancelled' : undefined) } as never,
+      surfaceReader,
+      inspect: (frame, info) => {
+        const current = surfaceReader.resolve(frame, info, false);
+        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+      },
+      lastActivityAt: () => 0, nativeTurn: () => ({ nativeSessionId: nativeId, turnId: 'p1' }), outputPromptId: () => undefined,
+      journalTurn: () => ({ turnId: 'p1', promptId: 'p1' }), hookTurn: () => ({ promptId: 'p1' }),
+      hookEnd: () => undefined, probeMainTurn: async () => undefined, screenAttention: () => false,
+      session: () => session,
+      state: () => ({ process: 'alive', mainTurn: { kind: 'running', promptId: 'p1' }, background: [] }) as never,
+      status: () => ({ phase: 'busy' }), terminalExited: () => false, terminalId: () => terminal.id,
+      turnSeq: () => 1, refreshTerminalStatus: async () => undefined,
+      refreshTranscript: async () => { if (writeKeys.mock.calls.length > 0) ended = true; },
+      logSurface: () => undefined, restorePublishedTurn: () => undefined, setStatus: () => undefined,
+      untestedVersion: async () => undefined, waitUntil: async () => true, withdrawPublishedTurn: () => undefined,
+    });
+
+    const started = Date.now();
+    const stopPromise = stops.stopLateTurn('p1');
+    await vi.waitFor(() => expect(wakeListeners.size).toBe(1));
+    busy = true;
+    for (const fn of wakeListeners) fn(makeFrame());
+    await stopPromise;
+    expect(Date.now() - started).toBeLessThan(200);
+    expect(writeKeys).toHaveBeenCalledExactlyOnceWith(['Escape'], { expectSurfaceEpoch: 14 });
   });
 });

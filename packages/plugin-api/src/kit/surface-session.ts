@@ -1,6 +1,7 @@
 import type { AwakeClock } from './awake-clock.js';
 import { AppError } from './errors.js';
-import type { TerminalSurfaceFrame } from './surface-grid.js';
+import { isAfterWriteReceipt } from './surface-actuator.js';
+import type { TerminalSurfaceFrame, TerminalWriteReceipt } from './surface-grid.js';
 import {
   SurfaceTracker,
   surfaceFrameFromString,
@@ -71,12 +72,28 @@ export interface SurfaceWatchSubscriptionOptions extends SurfaceWatchOptions {
   readonly getBinding?: () => Promise<SurfaceBinding | undefined> | SurfaceBinding | undefined;
 }
 
+export interface SurfaceWatchResolvedEvent {
+  readonly frame: TerminalSurfaceFrame;
+  readonly reading: SurfaceReading;
+  readonly reason?: string;
+}
+
+export interface SurfaceWatchResolvedOptions extends Omit<SurfaceWatchSubscriptionOptions, 'getBinding'> {
+  readonly resolveOptions?:
+    | SurfaceResolveOptions
+    | ((frame: TerminalSurfaceFrame, binding: SurfaceBinding) => SurfaceResolveOptions);
+  /** Whether pushed frames advance `SurfaceTracker` temporal history (defaults to `true`). */
+  readonly observe?: boolean;
+}
+
 export interface SurfaceWaitForFrameOptions {
   readonly control?: SurfaceControlPort;
   readonly timeoutMs: number;
   readonly fallbackIntervalMs?: number;
   readonly afterFrameId?: number;
   readonly afterRevision?: number;
+  /** Require frames strictly newer than this host write receipt (`outputRevision` or `surfaceEpoch`). */
+  readonly afterReceipt?: TerminalWriteReceipt;
   readonly stableMs?: number;
   readonly observe?: boolean;
   readonly context?: SurfaceObservationContext;
@@ -148,6 +165,21 @@ function extractWatchOptions(options: SurfaceWatchOptions): SurfaceWatchOptions 
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+interface ObservedFrameMark {
+  readonly terminalId: string;
+  readonly epoch: number;
+  readonly paneId: string;
+  readonly streamId?: string;
+  readonly frameId: number;
+}
+
+function sameObservedScope(mark: ObservedFrameMark, frame: TerminalSurfaceFrame): boolean {
+  return mark.terminalId === frame.terminalId
+    && mark.epoch === frame.epoch
+    && mark.paneId === frame.paneId
+    && mark.streamId === frame.streamId;
+}
+
 /**
  * Per-binding surface coordinator owning a `SurfaceTracker`, monotonic fallback frame ids,
  * binding-safe captures, and optional `watchSurface` subscriptions / wake helpers.
@@ -156,13 +188,30 @@ export class SurfaceSession {
   private readonly tracker: SurfaceTracker;
   private readonly watchers = new Set<() => void>();
   private fallbackFrameId = 0;
+  private lastObserved?: ObservedFrameMark;
 
   constructor(
     private readonly port: SurfaceTerminalPort,
-    profile: TuiSurfaceProfile,
+    private readonly profile: TuiSurfaceProfile,
     private readonly options: SurfaceSessionOptions = {},
   ) {
     this.tracker = new SurfaceTracker(profile, options.unknownEscalationMs, options.clock);
+  }
+
+  private recordObserved(frame: TerminalSurfaceFrame): void {
+    if (
+      !this.lastObserved
+      || !sameObservedScope(this.lastObserved, frame)
+      || frame.frameId > this.lastObserved.frameId
+    ) {
+      this.lastObserved = {
+        terminalId: frame.terminalId,
+        epoch: frame.epoch,
+        paneId: frame.paneId,
+        ...(frame.streamId !== undefined ? { streamId: frame.streamId } : {}),
+        frameId: frame.frameId,
+      };
+    }
   }
 
   private staleError(binding: SurfaceBinding, frame: TerminalSurfaceFrame): Error {
@@ -237,6 +286,34 @@ export class SurfaceSession {
     const reading = options.observe
       ? this.tracker.observe(frame, context)
       : this.tracker.readCurrent(frame, context);
+    if (options.observe) this.recordObserved(frame);
+    return { frame, reading };
+  }
+
+  /**
+   * Observe a host-pushed `TerminalSurfaceFrame` directly without re-capturing.
+   * Returns `undefined` when the binding mismatches or `frame.frameId` is not newer than the last observed frame.
+   */
+  observePushed(
+    frame: TerminalSurfaceFrame,
+    binding: SurfaceBinding,
+    options: SurfaceResolveOptions = {},
+  ): { frame: TerminalSurfaceFrame; reading: SurfaceReading } | undefined {
+    if (!matchesBinding(frame, binding)) return undefined;
+    if (this.lastObserved && sameObservedScope(this.lastObserved, frame) && frame.frameId <= this.lastObserved.frameId) {
+      return undefined;
+    }
+    const allowPlain = options.allowPlainPlaceholder ?? this.options.allowPlainPlaceholder;
+    const context: SurfaceObservationContext = {
+      nativeTurnOpen: options.nativeTurnOpen ?? false,
+      ...(options.expectedOwnedText !== undefined ? { expectedOwnedText: options.expectedOwnedText } : {}),
+      ...(allowPlain ? { allowPlainPlaceholder: true } : {}),
+    };
+    const observe = options.observe ?? true;
+    const reading = observe
+      ? this.tracker.observe(frame, context)
+      : this.tracker.readCurrent(frame, context);
+    if (observe) this.recordObserved(frame);
     return { frame, reading };
   }
 
@@ -262,7 +339,12 @@ export class SurfaceSession {
     onFrame: (frame: TerminalSurfaceFrame, reason?: string) => void,
     options: SurfaceWatchSubscriptionOptions = {},
   ): () => void {
-    const watchOpts = extractWatchOptions(options);
+    const watchOpts = extractWatchOptions({
+      ...(options.watchRowsFromBottom === undefined && this.profile.watchRowsFromBottom !== undefined
+        ? { watchRowsFromBottom: this.profile.watchRowsFromBottom }
+        : {}),
+      ...options,
+    });
     if (this.canPushWatch(terminalId)) {
       let active = true;
       const unsubscribe = this.port.watchSurface!(terminalId, (frame, reason) => {
@@ -323,6 +405,58 @@ export class SurfaceSession {
     return stop;
   }
 
+  /**
+   * Subscribe via `watch()` using `profile.watchRowsFromBottom` and `profile.overscanAbove` defaults
+   * (unless explicitly overridden) and deliver resolved readings directly from pushed frames.
+   */
+  watchResolved(
+    terminalId: string,
+    getBinding: () => Promise<SurfaceBinding | undefined> | SurfaceBinding | undefined,
+    onReading: (event: SurfaceWatchResolvedEvent) => void,
+    options: SurfaceWatchResolvedOptions = {},
+  ): () => void {
+    const { resolveOptions, observe = true, ...watchRest } = options;
+    const mergedWatchOptions: SurfaceWatchSubscriptionOptions = {
+      ...watchRest,
+      ...(watchRest.overscanAbove === undefined && this.profile.overscanAbove !== undefined
+        ? { overscanAbove: this.profile.overscanAbove }
+        : {}),
+      ...(watchRest.watchRowsFromBottom === undefined && this.profile.watchRowsFromBottom !== undefined
+        ? { watchRowsFromBottom: this.profile.watchRowsFromBottom }
+        : {}),
+      getBinding,
+    };
+    let active = true;
+    const deliver = (frame: TerminalSurfaceFrame, binding: SurfaceBinding | undefined, reason?: string) => {
+      if (!active || !binding || binding.id !== terminalId) return;
+      const perFrameOpts = typeof resolveOptions === 'function'
+        ? resolveOptions(frame, binding)
+        : resolveOptions;
+      const mergedResolve: SurfaceResolveOptions = {
+        ...perFrameOpts,
+        observe: perFrameOpts?.observe ?? observe,
+      };
+      const resolved = mergedResolve.observe
+        ? this.observePushed(frame, binding, mergedResolve)
+        : (matchesBinding(frame, binding) ? this.resolve(frame, binding, mergedResolve) : undefined);
+      if (resolved) {
+        onReading({ ...resolved, ...(reason !== undefined ? { reason } : {}) });
+      }
+    };
+    const stop = this.watch(terminalId, (frame, reason) => {
+      const maybeBinding = getBinding();
+      if (maybeBinding && typeof (maybeBinding as PromiseLike<SurfaceBinding | undefined>).then === 'function') {
+        void Promise.resolve(maybeBinding).then(binding => deliver(frame, binding, reason)).catch(() => {});
+      } else {
+        deliver(frame, maybeBinding as SurfaceBinding | undefined, reason);
+      }
+    }, mergedWatchOptions);
+    return () => {
+      active = false;
+      stop();
+    };
+  }
+
   /** Returns a `waitFor`-compatible wake function backed by `port.watchSurface`, or `undefined` when unavailable. */
   createWake(terminalId: string, options?: SurfaceWatchOptions): ((notify: () => void) => () => void) | undefined {
     if (!this.canPushWatch(terminalId)) return undefined;
@@ -353,6 +487,7 @@ export class SurfaceSession {
       timeoutMs,
       afterFrameId,
       afterRevision,
+      afterReceipt,
       stableMs,
       observe = false,
       context,
@@ -436,6 +571,9 @@ export class SurfaceSession {
           if (afterRevision !== undefined && (frame.outputRevision === undefined || frame.outputRevision <= afterRevision)) {
             return false;
           }
+          if (afterReceipt !== undefined && !isAfterWriteReceipt(frame, afterReceipt)) {
+            return false;
+          }
           if (frame.syncActive === true) return false;
 
           const resolvedContext: SurfaceObservationContext = context ?? {
@@ -445,6 +583,7 @@ export class SurfaceSession {
           const reading = observe
             ? this.tracker.observe(frame, resolvedContext)
             : this.tracker.readCurrent(frame, resolvedContext);
+          if (observe) this.recordObserved(frame);
           const value = predicate(frame, reading);
           if (value === false || value === undefined) {
             stableSinceWall = undefined;
@@ -475,6 +614,7 @@ export class SurfaceSession {
 
   reset(): void {
     this.tracker.reset();
+    this.lastObserved = undefined;
   }
 
   /** Unsubscribes all active `watch` / `createWake` registrations owned by this session. */

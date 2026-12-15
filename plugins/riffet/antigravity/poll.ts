@@ -1,4 +1,5 @@
 import { SERVER_BUDGET, type NativeStatus } from '@contracts';
+import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { launchRejectedAuto } from './bridge.js';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { agyToolPermission } from './config.js';
@@ -112,6 +113,23 @@ const ACTIVE_POLL_MS = 750;
 const IDLE_POLL_MS = 3000;
 const SURFACE_WAKE_MS = 25;
 
+function cachePushedSurfaceFrame(runtime: Runtime, frame: TerminalSurfaceFrame): void {
+  if (!runtime.pushedSurfaceFrame
+    || frame.epoch !== runtime.pushedSurfaceFrame.epoch
+    || frame.frameId > runtime.pushedSurfaceFrame.frameId) {
+    runtime.pushedSurfaceFrame = frame;
+  }
+}
+
+function takePushedSurfaceFrame(runtime: Runtime, explicit?: TerminalSurfaceFrame): TerminalSurfaceFrame | undefined {
+  const cached = runtime.pushedSurfaceFrame;
+  runtime.pushedSurfaceFrame = undefined;
+  if (!explicit) return cached;
+  if (!cached) return explicit;
+  if (cached.epoch === explicit.epoch && cached.frameId > explicit.frameId) return cached;
+  return explicit;
+}
+
 function wakeFromSurface(hub: Hub, runtime: Runtime): void {
   if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling) return;
   if (runtime.tick) {
@@ -128,7 +146,8 @@ function wakeFromSurface(hub: Hub, runtime: Runtime): void {
     }
     clearTimeout(runtime.timer);
     runtime.timer = undefined;
-    void refresh(hub, runtime).finally(() => schedule(hub, runtime));
+    const pushed = takePushedSurfaceFrame(runtime);
+    void refresh(hub, runtime, pushed).finally(() => schedule(hub, runtime));
   }, SURFACE_WAKE_MS);
   runtime.surfaceWake.unref?.();
 }
@@ -137,7 +156,10 @@ function ensureSurfaceWatch(hub: Hub, runtime: Runtime): void {
   if (runtime.surfaceUnwatch || !runtime.host.terminals.watchSurface) return;
   try {
     runtime.surfaceUnwatch = runtime.surface.watch(
-      () => wakeFromSurface(hub, runtime),
+      frame => {
+        cachePushedSurfaceFrame(runtime, frame);
+        wakeFromSurface(hub, runtime);
+      },
       { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true },
     );
   } catch {
@@ -189,6 +211,7 @@ async function pollFailed(hub: Hub, runtime: Runtime, surface?: Surface): Promis
   if (!exited && (runtime.ownershipMisses ?? 0) >= OWNERSHIP_MISSES) runtime.failure = OWNERSHIP_FAILED;
   if (runtime.failure) {
     runtime.surfaceWakePending = false;
+    runtime.pushedSurfaceFrame = undefined;
     clearTimeout(runtime.surfaceWake);
     runtime.surfaceWake = undefined;
     runtime.surfaceUnwatch?.();
@@ -230,9 +253,13 @@ export async function endOpenTurns(runtime: Runtime): Promise<void> {
   }
 }
 
-export function refresh(hub: Hub, runtime: Runtime): Promise<void> {
-  if (runtime.tick) return runtime.tick;
-  const tick = poll(hub, runtime)
+export function refresh(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSurfaceFrame): Promise<void> {
+  if (runtime.tick) {
+    if (pushedFrame) cachePushedSurfaceFrame(runtime, pushedFrame);
+    return runtime.tick;
+  }
+  const candidate = takePushedSurfaceFrame(runtime, pushedFrame);
+  const tick = poll(hub, runtime, candidate)
     .catch(() => pollFailed(hub, runtime))
     .finally(() => {
       if (runtime.tick === tick) runtime.tick = undefined;
@@ -417,8 +444,21 @@ function isCliBusy(error: unknown): boolean {
   return (error as { code?: unknown } | undefined)?.code === 'CLI_BUSY';
 }
 
-export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
+export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSurfaceFrame): Promise<void> {
   if (runtime.stopped || runtime.cancelling || runtime.failure || hub.closed) return;
+  let pendingPushed = takePushedSurfaceFrame(runtime, pushedFrame);
+  const readObservedSurface = async (): Promise<Surface> => {
+    if (pendingPushed) {
+      const candidate = pendingPushed;
+      pendingPushed = undefined;
+      const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+      if (terminal && terminal.id === runtime.launch.terminalId) {
+        const observed = runtime.surface.observePushed(candidate, { id: terminal.id, epoch: terminal.epoch }, { observe: true });
+        if (observed) return observed;
+      }
+    }
+    return runtime.surface.read({ observe: true });
+  };
   const waitingForSetup = runtime.status.requiredAction?.reason === 'setup';
   const verifyInterval = runtime.status.phase === 'idle' && !runtime.status.activity?.background ? VERIFY_IDLE_MS : VERIFY_ACTIVE_MS;
   if (runtime.rpc && (!runtime.verifiedAt || Date.now() - runtime.verifiedAt > verifyInterval)) {
@@ -436,7 +476,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   }
   let surface: Surface | undefined;
   if (!runtime.rpc || runtime.status.phase === 'starting' || waitingForSetup) {
-    surface = await runtime.surface.read({ observe: true });
+    surface = await readObservedSurface();
     if (runtime.stopped || hub.closed || runtime.cancelling) return;
     if (awaitingSetup(hub, runtime, surface)) return;
   }
@@ -458,7 +498,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
       resetTerminalSurface(runtime);
       runtime.status = { phase: 'attention', interaction, connection: { state: 'connected' } };
     } else {
-      const current = surface ?? await runtime.surface.read({ observe: true });
+      const current = surface ?? await readObservedSurface();
       if (runtime.stopped || hub.closed || runtime.cancelling) return;
       if (awaitingSetup(hub, runtime, current)) return;
       const { requiredAction } = terminalWait(runtime, current);
@@ -519,7 +559,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   let phase: NativeStatus['phase'] = derivePhase(runtime, status);
   let requiredAction: NativeStatus['requiredAction'];
   if (phase === 'idle') {
-    const current = surface ?? await runtime.surface.read({ observe: true });
+    const current = surface ?? await readObservedSurface();
     if (runtime.stopped || hub.closed || runtime.cancelling) return;
     if (awaitingSetup(hub, runtime, current)) return;
     ({ phase, requiredAction } = terminalWait(runtime, current));

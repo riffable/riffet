@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { GROK_RUNTIME_BUDGET } from '@contracts';
 import type { NativeStatus } from '@contracts';
 import type { AgentContext, AgentHost, AgentRunRef } from '@riffet/plugin-api/experimental/agent';
-import { samePathSync, verifyTerminalInputRelease } from '@riffet/plugin-api/kit';
+import { samePathSync, verifyTerminalInputRelease, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { readHookDrops, TurnLog, type HookEvent } from './bridge.js';
-import { grokComposerEmpty, GrokSurfaceReader, idleScreen, normalizeGrokDraft, type GrokScreen, type GrokSurface } from './screen.js';
+import { GROK_SURFACE_PROFILE, grokComposerEmpty, GrokSurfaceReader, idleScreen, normalizeGrokDraft, type GrokScreen, type GrokSurface } from './screen.js';
 import { userRowNativeId } from './turns.js';
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -47,6 +47,8 @@ export interface Runtime {
   receipted: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
   surfaceUnwatch?: () => void;
+  surfaceWatchRoi?: number;
+  pushedFrame?: TerminalSurfaceFrame;
   polling?: Promise<void>;
   pollAgain?: boolean;
   draining?: Promise<void>;
@@ -139,6 +141,8 @@ export function detach(hub: Hub, sessionId: string): void {
   runtime.timer = undefined;
   runtime.surfaceUnwatch?.();
   runtime.surfaceUnwatch = undefined;
+  runtime.surfaceWatchRoi = undefined;
+  runtime.pushedFrame = undefined;
   runtime.surface.dispose();
   hub.runtimes.delete(sessionId);
 }
@@ -274,17 +278,35 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   await drain(hub, runtime);
   const nativeSessionId = session.nativeSessionId ?? runtime.launch.nativeSessionId;
   const turnOpen = runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId);
-  const frame = await runtime.surface.capture(runtime.host.terminals, terminal, { fresh: true }).catch(() => undefined);
-  const checked = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
-  if (!checked || checked.state === 'exited') return await exited(hub, runtime);
-  if (checked.epoch !== terminal.epoch) return;
-  const surface = frame
-    ? runtime.surface.inspect(frame, terminal, { observe: true, nativeTurnOpen: turnOpen })
-    : await runtime.surface.observeMissing(terminal);
+  const pushed = runtime.pushedFrame;
+  runtime.pushedFrame = undefined;
+  let frame: TerminalSurfaceFrame | undefined;
+  let surface: GrokSurface | undefined;
+  if (pushed) {
+    const observed = runtime.surface.observePushed(pushed, terminal, { observe: true, nativeTurnOpen: turnOpen });
+    if (observed) {
+      frame = pushed;
+      surface = observed;
+    }
+  }
+  if (!surface) {
+    frame = await runtime.surface.capture(runtime.host.terminals, terminal, { fresh: true }).catch(() => undefined);
+    const checked = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+    if (!checked || checked.state === 'exited') return await exited(hub, runtime);
+    if (checked.epoch !== terminal.epoch) return;
+    surface = frame
+      ? runtime.surface.inspect(frame, terminal, { observe: true, nativeTurnOpen: turnOpen })
+      : await runtime.surface.observeMissing(terminal);
+  }
   runtime.lastSurface = surface;
   runtime.screen = surface.state;
   runtime.retrying = surface.retrying;
-  if (surface.state.ready) runtime.started = true;
+  if (surface.state.ready) {
+    runtime.started = true;
+    if (runtime.surfaceUnwatch && runtime.surfaceWatchRoi !== GROK_SURFACE_PROFILE.watchRowsFromBottom) {
+      attachSurfaceWatch(hub, runtime);
+    }
+  }
   if (surface.reading.escalationReady && frame) {
     if (!runtime.surfaceDriftReported) {
       runtime.surfaceDriftReported = true;
@@ -391,6 +413,38 @@ export function attach(hub: Hub, host: AgentHost, sessionId: string): Promise<Ru
   return task;
 }
 
+function attachSurfaceWatch(hub: Hub, runtime: Runtime): void {
+  if (runtime.stopped || hub.closed || !runtime.host.terminals.watchSurface) return;
+  // Watch the full viewport during startup so a fullscreen trust prompt is never skipped; once ready, restrict to bottom ROI.
+  const wantRoi = runtime.started ? GROK_SURFACE_PROFILE.watchRowsFromBottom : 0;
+  if (runtime.surfaceUnwatch && runtime.surfaceWatchRoi === wantRoi) return;
+  runtime.surfaceUnwatch?.();
+  runtime.surfaceUnwatch = undefined;
+  runtime.surfaceWatchRoi = undefined;
+  try {
+    runtime.surfaceUnwatch = runtime.surface.watch(
+      runtime.host.terminals,
+      runtime.launch.terminalId,
+      frame => {
+        if (!runtime.pushedFrame || frame.epoch !== runtime.pushedFrame.epoch || frame.frameId > runtime.pushedFrame.frameId) {
+          runtime.pushedFrame = frame;
+        }
+        wakePoll(hub, runtime);
+      },
+      {
+        mode: 'sync_or_quiet',
+        quietMs: 80,
+        maxIntervalMs: 300,
+        deltaOnly: true,
+        ...(wantRoi !== undefined ? { watchRowsFromBottom: wantRoi } : {}),
+      },
+    );
+    runtime.surfaceWatchRoi = wantRoi;
+  } catch {
+    // Terminal unavailable or rejected watch; periodic timer remains active.
+  }
+}
+
 async function attachOnce(hub: Hub, host: AgentHost, sessionId: string): Promise<Runtime | undefined> {
   if (hub.closed) return;
   const known = hub.runtimes.get(sessionId);
@@ -411,18 +465,7 @@ async function attachOnce(hub: Hub, host: AgentHost, sessionId: string): Promise
     return undefined;
   }
   if (!runtime.stopped) {
-    if (host.terminals.watchSurface) {
-      try {
-        runtime.surfaceUnwatch = runtime.surface.watch(
-          host.terminals,
-          launch.terminalId,
-          () => wakePoll(hub, runtime),
-          { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true },
-        );
-      } catch {
-        // Terminal unavailable or rejected watch; periodic timer remains active.
-      }
-    }
+    attachSurfaceWatch(hub, runtime);
     schedule(hub, runtime);
   }
   return runtime.stopped ? undefined : runtime;

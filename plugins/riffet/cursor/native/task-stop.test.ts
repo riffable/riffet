@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { decodeSurfaceGrid, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { describe, expect, it, vi } from 'vitest';
+import { decodeSurfaceGrid, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
 import type { AgentSessionView, AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
 import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
@@ -360,5 +360,33 @@ describe('stopTask declarative navigation', () => {
     const none = harness(noneCli);
     await expect(stopTask(none.port, none.session.id, none.terminal.id, target)).rejects.toMatchObject({ code: 'ACTIVITY_ENDED' });
     expect(noneCli.keys).toEqual([]);
+  });
+
+  it('forwards expectSurfaceEpoch through writeKeys for every task-stop navigation and close step', async () => {
+    const cli = new FakeTaskListCli([{ kind: 'shell', title: 'sleep 60', elapsed: 3 }]);
+    const { port, session, terminal } = harness(cli);
+    const writeKeys = vi.fn(async (keys: string[], _opts?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt> => {
+      const beforeRev = cli.frame().outputRevision!;
+      for (const key of keys) cli.press(key);
+      return { outputRevision: beforeRev, surfaceEpoch: 15 };
+    });
+    const origInteract = port.terminals.interact.bind(port.terminals);
+    port.terminals.interact = (id, task, opts) => origInteract(id, raw => task({
+      ...raw,
+      surfaceFrame: async () => ({ ...cli.frame(), surfaceEpoch: 15 }),
+      keys: async () => { throw new Error('expected writeKeys'); },
+      writeKeys,
+    }), opts);
+
+    const target: TaskTarget = { kind: 'shell', titles: ['sleep 60'], peers: [{ titles: ['sleep 60'] }] };
+    await stopTask(port, session.id, terminal.id, target, '2026.12.02-5c6ebdc');
+    expect(writeKeys.mock.calls).toEqual([
+      [['Down'], { expectSurfaceEpoch: 15 }],
+      [['Enter'], { expectSurfaceEpoch: 15 }],
+      [['k'], { expectSurfaceEpoch: 15 }],
+      [['Escape'], { expectSurfaceEpoch: 15 }],
+    ]);
+    expect(cli.mode).toBe('main');
+    expect(cli.tasks).toHaveLength(0);
   });
 });

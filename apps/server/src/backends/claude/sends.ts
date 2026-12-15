@@ -1,4 +1,4 @@
-import type { SurfaceReading, TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { isAfterWriteReceipt, waitFor, type SurfaceReading, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
 import type { ClaudeSurfaceReader } from './surface.js';
 import type { ClaudeScreenState } from './launch.js';
 import { statSync } from 'node:fs';
@@ -222,7 +222,7 @@ export class ClaudeSends {
       const untested = await this.deps.untestedVersion();
       try { await this.deps.refreshTranscript(); }
       catch { throw new AppError('CLI_BUSY', 'Claude Code transcript could not be checked before sending', 409); }
-      const { epoch, entered } = await this.deps.host.withSessionLock(this.deps.session().id, async () => {
+      const { epoch, entered, pasteReceipt } = await this.deps.host.withSessionLock(this.deps.session().id, async () => {
         const decision = admit({ op: 'send', stage: 'write', writeInProgress: Boolean(this.pendingSend)
           || this.deps.disposed() || this.deps.terminalId() !== terminalId });
         if (!decision.allow) {
@@ -300,15 +300,15 @@ export class ClaudeSends {
           pending.fenced = true;
           this.recentSends.push(pending);
           if (this.recentSends.length > MAX_RECENT_SENDS) this.recentSends.shift();
-          await control.paste(text, false);
-          const entered = await this.deps.composer.submitPaste(control, info, pending, candidate => !check(candidate, info));
-          return { epoch: terminal.epoch, entered };
+          const pasteReceipt = await this.deps.composer.writePaste(control, text, frame);
+          const entered = await this.deps.composer.submitPaste(control, info, pending, candidate => !check(candidate, info), pasteReceipt);
+          return { epoch: terminal.epoch, entered, pasteReceipt };
         });
       });
       if (!entered && !pending.received && !pending.promptSeen) {
         checkSendInterrupt(pending);
         report();
-        await this.submitLate(terminalId, epoch, pending, check, report);
+        await this.submitLate(terminalId, epoch, pending, check, report, pasteReceipt);
       }
       // A /clear is a binding change. Keep admission closed until the old journal has drained and
       // SessionStart has registered the replacement runtime. Neither write lock is held here.
@@ -335,33 +335,34 @@ export class ClaudeSends {
   }
 
   /** This path can submit a late paste once; successful submission leaves receipt waiting to the actor. */
-  private async submitLate(terminalId: string, epoch: number, pending: PendingSend, check: SubmitCheck,
-    report: (reason?: SubmitBlock, frame?: TerminalSurfaceFrame) => void): Promise<void> {
-    let deadline = performance.now() + SUBMIT_LATE_TIMEOUT_MS;
-    const screenTurnDeadline = performance.now() + RECEIPT_TIMEOUT_MS;
+  private async submitLate(
+    terminalId: string,
+    epoch: number,
+    pending: PendingSend,
+    check: SubmitCheck,
+    report: (reason?: SubmitBlock, frame?: TerminalSurfaceFrame) => void,
+    pasteReceipt?: TerminalWriteReceipt,
+  ): Promise<void> {
+    const startedAt = performance.now();
+    let deadline = startedAt + SUBMIT_LATE_TIMEOUT_MS;
+    const screenTurnDeadline = startedAt + RECEIPT_TIMEOUT_MS;
     const wake = this.deps.surfaceReader.createWake(terminalId, { mode: 'sync_or_quiet', quietMs: 40, maxIntervalMs: 200, deltaOnly: true });
-    let woken: (() => void) | undefined;
-    let missed = false;
-    const stopWake = wake?.(() => { if (woken) woken(); else missed = true; });
-    const waitNext = () => new Promise<void>(resolvePause => {
-      if (missed) { missed = false; resolvePause(); return; }
-      const done = () => { clearTimeout(timer); woken = undefined; resolvePause(); };
-      const timer = setTimeout(done, SUBMIT_LATE_POLL_MS);
-      timer.unref?.();
-      woken = done;
-    });
-    try {
-      while (!this.deps.disposed()) {
-        await waitNext();
+    const outcome = await waitFor<'done' | 'timeout' | { error: unknown }>(async () => {
+      try {
+        if (this.deps.disposed()) return 'timeout';
         checkSendInterrupt(pending);
-        if (pending.received || pending.promptSeen) return;
+        if (pending.received || pending.promptSeen) return 'done';
         const terminal = await this.deps.host.terminal.get(terminalId);
         if (terminal.epoch !== epoch || terminal.state !== 'running') {
           throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code terminal changed before confirming the paste', 409);
         }
-        const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
-        const block = check(frame, terminal);
+        const captured = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
         const now = performance.now();
+        if (captured && (!isAfterWriteReceipt(captured, pasteReceipt) || captured.syncActive === true)) {
+          if (this.deps.state().mainTurn.kind !== 'idle') deadline = now + SUBMIT_LATE_TIMEOUT_MS;
+          return now >= deadline ? 'timeout' : undefined;
+        }
+        const block = check(captured, terminal);
         // A terminal prompt or task notification can start between our send fence and the actual
         // paste. Keep the same draft and fence until that turn ends; Enter during it may absorb
         // the text and render another user row. With only screen evidence the wait stays bounded.
@@ -370,10 +371,9 @@ export class ClaudeSends {
         }
         if (block) {
           report();
-          if (now >= deadline) break;
-          continue;
+          return now >= deadline ? 'timeout' : undefined;
         }
-        if (now > deadline) break;
+        if (now > deadline) return 'timeout';
         const entered = await this.deps.host.withSessionLock(this.deps.session().id, async () => {
           checkSendInterrupt(pending);
           const session = this.deps.host.getSession(this.deps.session().id);
@@ -384,20 +384,23 @@ export class ClaudeSends {
           }
           return this.deps.host.terminal.withInteraction(terminalId, control =>
             this.deps.composer.submitVisiblePaste(control, info, pending, candidate =>
-              performance.now() <= deadline && !check(candidate, info)));
+              performance.now() <= deadline && !check(candidate, info), pasteReceipt));
         }).catch(error => {
           if (error instanceof AppError && error.code === 'TERMINAL_INTERACTION_BUSY') {
-            report('interaction_busy', frame);
+            report('interaction_busy', captured);
             return false;
           }
           throw error;
         });
-        if (entered || pending.received || pending.promptSeen) return;
+        if (entered || pending.received || pending.promptSeen) return 'done';
         report();
+        return performance.now() >= deadline ? 'timeout' : undefined;
+      } catch (error) {
+        return { error };
       }
-    } finally {
-      stopWake?.();
-    }
+    }, { timeoutMs: Number.POSITIVE_INFINITY, intervalMs: SUBMIT_LATE_POLL_MS, wake, maxStallAllowanceMs: 0 });
+    if (outcome === 'done') return;
+    if (outcome && typeof outcome === 'object') throw outcome.error;
     throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code has not confirmed the message was submitted', 409);
   }
 

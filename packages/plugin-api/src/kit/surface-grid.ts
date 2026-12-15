@@ -56,6 +56,12 @@ export interface CellGrid {
   plainText(): string;
 }
 
+export interface TerminalWriteReceipt {
+  readonly bytesWritten?: number;
+  readonly outputRevision?: number;
+  readonly surfaceEpoch?: number;
+}
+
 export interface TerminalSurfaceFrame {
   readonly terminalId: string;
   readonly paneId: string;
@@ -87,6 +93,8 @@ export interface TerminalSurfaceFrame {
   readonly overscanBelow?: number;
   /** Captured physical rows above the viewport when overscanAbove > 0 (oldest to newest). */
   readonly overscanAboveRows?: readonly CellGridRow[];
+  /** Captured physical rows below the viewport when overscanBelow > 0 (top to bottom). */
+  readonly overscanBelowRows?: readonly CellGridRow[];
 }
 
 interface DecodeOptions {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isAfterWriteReceipt, type CellGridRow, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
 import { CURSOR_APPROVAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
 import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
@@ -16,9 +17,33 @@ export type ScreenAnswerFollowup = (screen: string, terminal: TerminalInfo) => N
 const CURSOR_FEEDBACK_PROMPT = /^\s*→\s*Tell the agent what to do instead\b/m;
 const pause = (waitWake?: () => Promise<void>) => waitWake ? waitWake() : new Promise<void>(resolve => setTimeout(resolve, 40));
 const stale = () => new AppError('NATIVE_INTERACTION_STALE', 'The CLI prompt changed; sync and try again', 409);
+const joinOverscan = (rows: readonly CellGridRow[], screen: string) => `${rows.map(row => row.text).join('\n')}\n${screen}`;
+
+interface CapturedSurface {
+  screen?: string;
+  frame?: TerminalSurfaceFrame;
+  passwordInput?: boolean;
+}
+
+interface ObservedDialogIdentity {
+  rawId: string;
+  token: string;
+  surfaceEpoch?: number;
+  outputRevision?: number;
+  styleAvailable?: boolean;
+}
 
 export interface NativeInteractionsOptions {
+  /** Whether tall approval dialogs scroll their header above the viewport and need overscan/scrollback recovery. */
+  approvalDialogScrolls?: boolean;
+  /** Backward-compatible alias for `approvalDialogScrolls`. */
   recoverCursorApprovals?: boolean;
+  /**
+   * Optional predicate matching a post-reject feedback box that an empty Enter dismisses.
+   * Defaults to the scrolling-approval feedback prompt only when `approvalDialogScrolls` /
+   * `recoverCursorApprovals` is enabled.
+   */
+  dismissFeedbackPrompt?: (screen: string) => boolean;
   /**
    * Whether a screen that shows no dialog has the CLI back at its own prompt, which completes an
    * answer at once instead of after several empty reads. Only a backend with a recognisable status
@@ -34,31 +59,133 @@ export interface NativeInteractionsOptions {
 export class NativeInteractions {
   private readonly salt = randomUUID();
   private readonly active = new Set<string>();
-  private readonly observed = new Map<string, { rawId: string; token: string }>();
+  private readonly observed = new Map<string, ObservedDialogIdentity>();
   private readonly requests = new Map<string, { payload: string; promise: Promise<NativeInteractionResult>; done: boolean; evictable: boolean }>();
 
   constructor(private readonly terminal: DialogTerminal, private readonly options: NativeInteractionsOptions = {}) {}
+
+  private get scrollsApprovalDialogs(): boolean {
+    return Boolean(this.options.approvalDialogScrolls || this.options.recoverCursorApprovals);
+  }
+
+  private hasSurfaceFrame(control?: Control): boolean {
+    return Boolean(control ? control.surfaceFrame : this.terminal.surfaceFrame);
+  }
+
+  private isUsableFrame(frame: TerminalSurfaceFrame | undefined, info: Pick<TerminalInfo, 'id' | 'epoch'>): frame is TerminalSurfaceFrame {
+    return Boolean(
+      frame
+      && frame.terminalId === info.id
+      && frame.epoch === info.epoch
+      && !frame.passwordInput
+      && !frame.paneDead
+      && !frame.paneInMode
+      && !frame.truncated
+      && !frame.grid.truncated
+      && frame.cols === frame.grid.cols
+      && frame.rows === frame.grid.rows,
+    );
+  }
 
   observe(screen: string | undefined, info: Pick<TerminalInfo, 'id' | 'epoch'>): DialogScreen | undefined {
     return this.record(screen === undefined ? undefined : parseDialog(screen, info), info.id);
   }
 
-  private async read(screen: string | undefined, info: Pick<TerminalInfo, 'id' | 'epoch'>): Promise<DialogScreen | undefined> {
-    let parsed = screen === undefined ? undefined : parseDialog(screen, info);
-    if (screen !== undefined && this.options.recoverCursorApprovals && cursorApprovalNeedsHistory(screen, parsed)) {
-      const history = await this.terminal.screen(info.id, { scrollback: CURSOR_APPROVAL_SCROLLBACK_ROWS });
-      parsed = history === undefined ? undefined : parseCursorApprovalHistory(screen, history, info);
+  /**
+   * Observes a structured `TerminalSurfaceFrame`, failing closed on password prompts, recovering tall
+   * scrolled approvals directly from `frame.overscanAboveRows` when enabled, and retaining frame metadata.
+   */
+  observeFrame(frame: TerminalSurfaceFrame, info: Pick<TerminalInfo, 'id' | 'epoch'>): DialogScreen | undefined {
+    if (frame.passwordInput) return this.record(undefined, info.id);
+    if (!this.isUsableFrame(frame, info)) return undefined;
+    const screen = frame.grid.plainText();
+    let parsed = parseDialog(screen, info);
+    if (this.scrollsApprovalDialogs && cursorApprovalNeedsHistory(screen, parsed)) {
+      parsed = frame.overscanAboveRows?.length
+        ? parseCursorApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info)
+        : undefined;
     }
-    return this.record(parsed, info.id);
+    return this.record(parsed, info.id, frame);
   }
 
-  private record(parsed: DialogScreen | undefined, terminalId: string): DialogScreen | undefined {
+  private async resolveDialog(
+    surface: CapturedSurface,
+    info: Pick<TerminalInfo, 'id' | 'epoch'>,
+    control?: Control,
+  ): Promise<{ parsed: DialogScreen | undefined; screen?: string; frame?: TerminalSurfaceFrame; passwordInput?: boolean }> {
+    let { screen, frame } = surface;
+    if (screen === undefined) return { parsed: undefined, frame };
+    let parsed = parseDialog(screen, info);
+    if (!this.scrollsApprovalDialogs || !cursorApprovalNeedsHistory(screen, parsed)) {
+      return { parsed, screen, frame };
+    }
+    let triedOverscan = false;
+    if (frame?.overscanAboveRows?.length) {
+      const recovered = parseCursorApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info);
+      if (recovered) return { parsed: recovered, screen, frame };
+      if (frame.overscanAbove === undefined || frame.overscanAbove >= CURSOR_APPROVAL_SCROLLBACK_ROWS) {
+        triedOverscan = true;
+      }
+    } else if (frame && (frame.overscanAbove ?? 0) >= CURSOR_APPROVAL_SCROLLBACK_ROWS) {
+      triedOverscan = true;
+    }
+    if (!triedOverscan && this.hasSurfaceFrame(control)) {
+      const withOverscan = await this.captureSurface(info, control, { overscanAbove: CURSOR_APPROVAL_SCROLLBACK_ROWS });
+      if (withOverscan.passwordInput) return { parsed: undefined, passwordInput: true };
+      if (withOverscan.screen !== undefined && withOverscan.frame) {
+        screen = withOverscan.screen;
+        frame = withOverscan.frame;
+        if (frame.overscanAboveRows?.length) {
+          const recovered = parseCursorApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info);
+          return { parsed: recovered, screen, frame };
+        }
+        if ((frame.overscanAbove ?? 0) >= CURSOR_APPROVAL_SCROLLBACK_ROWS) {
+          const reparsed = parseDialog(screen, info);
+          return { parsed: cursorApprovalNeedsHistory(screen, reparsed) ? undefined : reparsed, screen, frame };
+        }
+      }
+    }
+    if (!triedOverscan) {
+      const history = await this.terminal.screen(info.id, { scrollback: CURSOR_APPROVAL_SCROLLBACK_ROWS });
+      parsed = history === undefined ? undefined : parseCursorApprovalHistory(screen, history, info);
+      return { parsed, screen, frame };
+    }
+    return { parsed: undefined, screen, frame };
+  }
+
+  private async readCaptured(
+    info: Pick<TerminalInfo, 'id' | 'epoch'>,
+    control?: Control,
+  ): Promise<{ dialog: DialogScreen | undefined; screen?: string; frame?: TerminalSurfaceFrame; passwordInput?: boolean }> {
+    const surface = await this.captureSurface(info, control);
+    if (surface.passwordInput) {
+      this.record(undefined, info.id);
+      return { dialog: undefined, passwordInput: true };
+    }
+    const resolved = await this.resolveDialog(surface, info, control);
+    if (resolved.passwordInput) {
+      this.record(undefined, info.id);
+      return { dialog: undefined, passwordInput: true };
+    }
+    return {
+      dialog: this.record(resolved.parsed, info.id, resolved.frame),
+      screen: resolved.screen,
+      frame: resolved.frame,
+    };
+  }
+
+  private record(parsed: DialogScreen | undefined, terminalId: string, frame?: TerminalSurfaceFrame): DialogScreen | undefined {
     if (!parsed) { if (!this.active.has(terminalId)) this.observed.delete(terminalId); return; }
     let identity = this.observed.get(terminalId);
     if (identity?.rawId !== parsed.interaction.id) {
       identity = { rawId: parsed.interaction.id, token: `${this.salt}:${randomUUID()}` };
       this.observed.set(terminalId, identity);
       while (this.observed.size > 128) this.observed.delete(this.observed.keys().next().value!);
+    }
+    if (frame) {
+      identity.surfaceEpoch = frame.surfaceEpoch;
+      identity.outputRevision = frame.outputRevision;
+      identity.styleAvailable = frame.grid.styleAvailable;
     }
     parsed.interaction.id = identity.token;
     parsed.interaction.transport = 'terminal';
@@ -79,29 +206,39 @@ export class NativeInteractions {
     return previous.promise;
   }
 
-  private async captureScreen(info: Pick<TerminalInfo, 'id' | 'epoch'>, control?: Control): Promise<string | undefined> {
+  private async captureSurface(
+    info: Pick<TerminalInfo, 'id' | 'epoch'>,
+    control?: Control,
+    options: { overscanAbove?: number } = {},
+  ): Promise<CapturedSurface> {
     if (control?.surfaceFrame) {
-      const frame = await control.surfaceFrame();
-      if (!frame || frame.terminalId !== info.id || frame.epoch !== info.epoch
-        || frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated
-        || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) return undefined;
-      return frame.grid.plainText();
+      const frame = await (options.overscanAbove !== undefined
+        ? control.surfaceFrame({ overscanAbove: options.overscanAbove })
+        : control.surfaceFrame());
+      if (frame?.passwordInput) return { passwordInput: true };
+      if (!this.isUsableFrame(frame, info)) return {};
+      return { screen: frame.grid.plainText(), frame };
     }
     if (!control && this.terminal.surfaceFrame) {
-      const frame = await this.terminal.surfaceFrame(info.id, { fresh: true });
-      if (!frame || frame.terminalId !== info.id || frame.epoch !== info.epoch
-        || frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated
-        || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) return undefined;
-      return frame.grid.plainText();
+      const frame = await this.terminal.surfaceFrame(info.id, {
+        fresh: true,
+        ...(options.overscanAbove !== undefined ? { overscanAbove: options.overscanAbove } : {}),
+      });
+      if (frame?.passwordInput) return { passwordInput: true };
+      if (!this.isUsableFrame(frame, info)) return {};
+      return { screen: frame.grid.plainText(), frame };
     }
-    return control ? await control.screen() : await this.terminal.screen(info.id);
+    return { screen: control ? await control.screen() : await this.terminal.screen(info.id) };
   }
 
   async current(session: Session): Promise<NativeInteraction | null> {
     if (!session.terminalId || session.archivedAt) return null;
     const info = await this.terminal.get(session.terminalId);
-    if (info.state !== 'running') return null;
-    return (await this.read(await this.captureScreen(info), info))?.interaction ?? null;
+    if (info.state !== 'running' || info.passwordInput) {
+      this.record(undefined, info.id);
+      return null;
+    }
+    return (await this.readCaptured(info)).dialog?.interaction ?? null;
   }
 
   respond(session: Session, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup, release?: () => boolean): Promise<NativeInteractionResult> {
@@ -168,29 +305,75 @@ export class NativeInteractions {
           }
         };
         const info = await this.terminal.get(terminalId);
-        let current = await this.read(await this.captureScreen(info, control), info);
+        if (info.state !== 'running' || info.passwordInput) throw stale();
+        const initial = await this.readCaptured(info, control);
+        if (initial.passwordInput) throw stale();
+        let current = initial.dialog;
+        let latestFrame = initial.frame;
         if (!current || current.interaction.id !== input.interactionId || current.interaction.revision !== input.revision) throw stale();
         if (!current.interaction.actions.some(action => action.id === input.action)) throw new AppError('INVALID_INTERACTION_ACTION', 'The current interaction does not support this action');
         const identity = current.interaction.id;
-        const cursorApproval = this.options.recoverCursorApprovals && hasCursorApprovalTitle(current.interaction.title);
+        const cursorApproval = this.scrollsApprovalDialogs && hasCursorApprovalTitle(current.interaction.title);
+        const shouldDismissFeedback = (screen: string): boolean => {
+          if (this.options.dismissFeedbackPrompt) return this.options.dismissFeedbackPrompt(screen);
+          return cursorApproval && CURSOR_FEEDBACK_PROMPT.test(screen);
+        };
         const optionId = input.action.startsWith('option:') ? input.action.slice('option:'.length) : undefined;
         let wrote = false;
-        const write = async (operation: () => Promise<unknown>): Promise<void> => {
+        const write = async (operation: () => Promise<TerminalWriteReceipt | undefined>): Promise<TerminalWriteReceipt | undefined> => {
           // Capture/acquisition and redraws await independently of protocol notifications. A
           // matching screen alone cannot endorse automation after the driver revoked its policy.
           if (guard && !(await guard(current!.interaction))) throw stale();
-          wrote = true;
           missed = false;
-          await operation();
+          try {
+            const receipt = await operation();
+            wrote = true;
+            return receipt;
+          } catch (error) {
+            const code = (error as { code?: unknown } | undefined)?.code;
+            if (!wrote && (code === 'SURFACE_EPOCH_MISMATCH' || code === 'PASTE_MODE_INACTIVE')) throw stale();
+            wrote = true;
+            throw error;
+          }
         };
-        const readSame = () => this.changed(control, info, identity, () => true, waitStep, pushBacked);
+        const writeKeys = (keys: string[]): Promise<TerminalWriteReceipt | undefined> => {
+          const keyOpts = latestFrame?.surfaceEpoch !== undefined ? { expectSurfaceEpoch: latestFrame.surfaceEpoch } : undefined;
+          return write(async () => {
+            if (control.writeKeys) {
+              return keyOpts ? await control.writeKeys(keys, keyOpts) : await control.writeKeys(keys);
+            }
+            await (keyOpts ? control.keys(keys, keyOpts) : control.keys(keys));
+            return undefined;
+          });
+        };
+        const writePaste = (text: string, submit: boolean): Promise<TerminalWriteReceipt | undefined> => {
+          const pasteOpts = latestFrame
+            ? {
+                requireBracketedPaste: latestFrame.modes?.bracketedPaste === true,
+                ...(latestFrame.surfaceEpoch !== undefined ? { expectSurfaceEpoch: latestFrame.surfaceEpoch } : {}),
+              }
+            : undefined;
+          return write(async () => {
+            if (control.writePaste) {
+              return pasteOpts ? await control.writePaste(text, submit, pasteOpts) : await control.writePaste(text, submit);
+            }
+            await (pasteOpts ? control.paste(text, submit, pasteOpts) : control.paste(text, submit));
+            return undefined;
+          });
+        };
+        const readChanged = async (predicate: (screen: DialogScreen) => boolean, receipt?: TerminalWriteReceipt): Promise<DialogScreen> => {
+          const next = await this.changed(control, info, identity, predicate, waitStep, pushBacked, receipt);
+          if (next.frame) latestFrame = next.frame;
+          return next.dialog;
+        };
+        const readSame = () => readChanged(() => true);
         const move = async (target: number) => {
           for (let count = 0; count < 110; count++) {
             current = await readSame();
             if (current.focus === target) return;
             const before = current.focus;
-            await write(() => control.keys([before < target ? 'Down' : 'Up']));
-            current = await this.changed(control, info, identity, item => item.focus !== before, waitStep, pushBacked);
+            const receipt = await writeKeys([before < target ? 'Down' : 'Up']);
+            current = await readChanged(item => item.focus !== before, receipt);
           }
           throw stale();
         };
@@ -215,8 +398,8 @@ export class NativeInteractions {
               if (!current.interaction.multiple && !wanted) continue;
               await move(index);
               const before = current.rows[index]!.selected;
-              await write(() => control.keys(['Space']));
-              current = await this.changed(control, info, identity, item => item.rows[index]?.selected !== before, waitStep, pushBacked);
+              const receipt = await writeKeys(['Space']);
+              current = await readChanged(item => item.rows[index]?.selected !== before, receipt);
             }
             current = await readSame();
             const otherIndex = current.rows.findIndex(row => row.other);
@@ -228,16 +411,16 @@ export class NativeInteractions {
               // following bracketed paste, causing CLIs whose Ctrl+U handler matches `startsWith`
               // to discard the entire paste.
               if (current.interaction.otherValue) {
-                await write(() => control.keys(['End']));
+                await writeKeys(['End']);
                 await pause(waitStep);
                 current = await readSame();
                 if (current.interaction.otherValue) {
-                  await write(() => control.keys(['C-u']));
-                  current = await this.changed(control, info, identity, item => !item.interaction.otherValue, waitStep, pushBacked);
+                  const clearReceipt = await writeKeys(['C-u']);
+                  current = await readChanged(item => !item.interaction.otherValue, clearReceipt);
                 }
               }
-              await write(() => control.paste(other, false));
-              current = await this.changed(control, info, identity, item => matchesOtherValue(item, other) && item.interaction.otherSelected === true, waitStep, pushBacked);
+              const pasteReceipt = await writePaste(other, false);
+              current = await readChanged(item => matchesOtherValue(item, other) && item.interaction.otherSelected === true, pasteReceipt);
             }
             current = await readSame();
             if (current.interaction.options.some(option => option.selected !== selected.has(option.id)) || (other ? !matchesOtherValue(current, other) || !current.interaction.otherSelected : current.interaction.otherSelected)) throw stale();
@@ -254,7 +437,7 @@ export class NativeInteractions {
           if (optionId !== undefined && current.rows[current.focus]?.id !== optionId) throw stale();
           const inOther = current.rows[current.focus]?.other;
           const key = input.action === 'previous' ? (inOther ? 'BTab' : 'Left') : input.action === 'next' ? (inOther ? 'Tab' : 'Right') : input.action === 'skip' ? 'Escape' : 'Enter';
-          await write(() => control.keys([key]));
+          let confirmReceipt = await writeKeys([key]);
           // A driver can recognize its own next page and require a real prompt to close the dialog.
           // Bound both total wait and debounce by wall-clock time so fast `watchSurface` pushes
           // cannot truncate the 2 s timeout or collapse the 200 ms inter-page flicker guard.
@@ -262,8 +445,15 @@ export class NativeInteractions {
           const confirmDeadline = Date.now() + 2_000;
           for (let attempt = 0; pushBacked ? true : attempt < 50; attempt++) {
             await pause(waitStep);
-            const screen = await this.captureScreen(info, control);
-            const next = await this.read(screen, info);
+            const captured = await this.readCaptured(info, control);
+            if (captured.passwordInput) throw stale();
+            if (captured.frame) latestFrame = captured.frame;
+            if (captured.frame && confirmReceipt && !isAfterWriteReceipt(captured.frame, confirmReceipt)) {
+              if (pushBacked && Date.now() >= confirmDeadline) break;
+              continue;
+            }
+            const screen = captured.screen;
+            const next = captured.dialog;
             if (next && next.interaction.id !== identity) {
               if (!guard || await guard(next.interaction)) return { status: 'advanced', interaction: next.interaction };
               return { status: 'uncertain' };
@@ -284,12 +474,14 @@ export class NativeInteractions {
                 if (pushBacked && now >= confirmDeadline) break;
                 continue;
               }
+              if (!feedbackSent && shouldDismissFeedback(screen)) {
+                feedbackSent = true;
+                confirmReceipt = await writeKeys(['Enter']);
+                gone = 0;
+                goneSince = 0;
+                continue;
+              }
               if (cursorApproval) {
-                if (!feedbackSent && CURSOR_FEEDBACK_PROMPT.test(screen)) {
-                  feedbackSent = true;
-                  await write(() => control.keys(['Enter']));
-                  continue;
-                }
                 if (!hasCursorApprovalTitle(screen) && this.options.settledScreen?.(screen)) return { status: 'completed' };
                 if (pushBacked && now >= confirmDeadline) break;
                 continue;
@@ -320,19 +512,36 @@ export class NativeInteractions {
     });
   }
 
-  private async currentFromControl(control: Control, info: TerminalInfo) { return this.read(await this.captureScreen(info, control), info); }
+  private async currentFromControl(control: Control, info: TerminalInfo) {
+    return (await this.readCaptured(info, control)).dialog;
+  }
 
-  private async changed(control: Control, info: TerminalInfo, identity: string, predicate: (screen: DialogScreen) => boolean, waitStep?: () => Promise<void>, pushBacked = false): Promise<DialogScreen> {
+  private async changed(
+    control: Control,
+    info: TerminalInfo,
+    identity: string,
+    predicate: (screen: DialogScreen) => boolean,
+    waitStep?: () => Promise<void>,
+    pushBacked = false,
+    receipt?: TerminalWriteReceipt,
+  ): Promise<{ dialog: DialogScreen; frame?: TerminalSurfaceFrame }> {
     const deadline = Date.now() + 1_600;
     for (let attempt = 0; pushBacked ? true : attempt < 40; attempt++) {
-      const parsed = await this.read(await this.captureScreen(info, control), info);
+      const captured = await this.readCaptured(info, control);
+      if (captured.passwordInput) throw stale();
+      if (captured.frame && receipt && !isAfterWriteReceipt(captured.frame, receipt)) {
+        if (pushBacked && Date.now() >= deadline) break;
+        await pause(waitStep);
+        continue;
+      }
+      const parsed = captured.dialog;
       if (!parsed) {
         if (pushBacked && Date.now() >= deadline) break;
         await pause(waitStep);
         continue;
       }
       if (parsed.interaction.id !== identity) throw stale();
-      if (predicate(parsed)) return parsed;
+      if (predicate(parsed)) return { dialog: parsed, frame: captured.frame };
       if (pushBacked && Date.now() >= deadline) break;
       await pause(waitStep);
     }

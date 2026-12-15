@@ -688,7 +688,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
     };
     const interactions = this.interactions ??= new NativeInteractions(native.terminal, {
       ...(this.backend.settledScreen ? { settledScreen: screen => this.backend.settledScreen!(screen) } : {}),
-      recoverCursorApprovals: this.backend.traits?.approvalDialogScrolls === true,
+      approvalDialogScrolls: this.backend.traits?.approvalDialogScrolls === true,
     });
     const lock = <T>(sessionId: string, operation: () => Promise<T> | T, options?: { detached?: boolean }): Promise<T> => {
       own(sessionId);
@@ -904,11 +904,15 @@ export class PluginBackendDriver implements NativeBackendDriver {
           const signal = this.stopGuard.getStore()?.signal;
           return native.terminal.withInteraction(terminalId, control => {
             const capture = control.surfaceFrame?.bind(control);
+            const writeKeys = control.writeKeys?.bind(control);
+            const writePaste = control.writePaste?.bind(control);
             if (!capture && !signal) return task(control);
             return task({
               screen: control.screen.bind(control),
               keys: (...args) => { signal?.throwIfAborted(); return control.keys(...args); },
               paste: (...args) => { signal?.throwIfAborted(); return control.paste(...args); },
+              ...(writeKeys ? { writeKeys: (keys, keyOptions) => { signal?.throwIfAborted(); return writeKeys(keys, keyOptions); } } : {}),
+              ...(writePaste ? { writePaste: (text, submit, pasteOptions) => { signal?.throwIfAborted(); return writePaste(text, submit, pasteOptions); } } : {}),
               ...(capture ? { surfaceFrame: frameOptions => readOwnSurface(terminalId, () => capture(frameOptions)) } : {}),
             });
           }, options);

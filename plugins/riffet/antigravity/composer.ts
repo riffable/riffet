@@ -203,6 +203,11 @@ const MISSING_READING: SurfaceReading = {
   reason: 'missing_composer', escalationReady: false,
 };
 
+export interface AgySurface {
+  readonly choiceOpen: boolean;
+  readonly imageMarks: string;
+}
+
 export class AgySurfaceReader {
   private readonly session: SurfaceSession;
 
@@ -259,6 +264,20 @@ export class AgySurfaceReader {
     }
   }
 
+  observePushed(
+    frame: TerminalSurfaceFrame,
+    binding: SurfaceBinding,
+    options: { observe?: boolean; nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
+  ): { frame: TerminalSurfaceFrame; reading: SurfaceReading } | undefined {
+    if (binding.id !== this.terminalId) return undefined;
+    return this.session.observePushed(frame, binding, {
+      observe: options.observe ?? true,
+      nativeTurnOpen: options.nativeTurnOpen ?? false,
+      ...(options.expectedOwnedText !== undefined ? { expectedOwnedText: options.expectedOwnedText } : {}),
+      allowPlainPlaceholder: true,
+    });
+  }
+
   createWake(options?: SurfaceWatchOptions): ((notify: () => void) => () => void) | undefined {
     return this.session.createWake(this.terminalId, options);
   }
@@ -313,6 +332,7 @@ export function onboardingScreen(screen: string | undefined): boolean {
 
 const compact = (value: string) => value.replace(/\s/g, '');
 const IMAGE_MARK = /\[Image[^\]\n]*\]|\d+\s*media attached/gi;
+const COMPOSER_IMAGE_MARK = /\d*\s*media attached|image\/(?:png|jpeg|jpg|webp|gif)|\[Image[^\]\n]*\]?/gi;
 const PASTE_CHIP = /^\[Pasted text #\d+ (?:\+(\d+) lines?|(\d+) chars?)\]$/;
 const withoutImageMarks = (value: string) => value.replace(IMAGE_MARK, '').trim();
 const hasImageMark = (value: string) => withoutImageMarks(value) !== value.trim();
@@ -320,6 +340,26 @@ const hasComposerDraft = (reading: SurfaceReading) =>
   editableComposer(reading) && (reading.draft === 'ownedDraft' || reading.draft === 'foreignDraft');
 export const imageOnlyDraft = (reading: SurfaceReading) => hasComposerDraft(reading)
   && reading.draftText !== undefined && !withoutImageMarks(reading.draftText);
+
+/**
+ * Image attachment markers scoped to the composer and below-composer region (falling back to the full frame
+ * when the composer zone is missing), so unrelated transcript prose containing `[Image ...]` never pollutes
+ * image staging verification.
+ */
+export function composerImageMarks(
+  frame: TerminalSurfaceFrame | undefined,
+  reading?: SurfaceReading,
+): string {
+  if (!frame) return '';
+  const composer = reading?.zones.composer;
+  const text = composer
+    ? Array.from(
+        { length: Math.max(0, frame.grid.rows - composer.top) },
+        (_, index) => frame.grid.rowText(composer.top + index) ?? '',
+      ).join('\n')
+    : frame.grid.plainText();
+  return (text.match(COMPOSER_IMAGE_MARK) ?? []).join('|');
+}
 
 /** Accept a partial paste, then only the remainder after a wipe key has shortened it. */
 export function eraseOwnedPaste(attempted: string, imagePath: boolean): (reading: SurfaceReading) => boolean {
@@ -367,24 +407,41 @@ function matchAgyScrolledTail(
   return offset !== undefined && offset >= skipped;
 }
 
-export const AGY_DRAFT_CODEC: DraftCodec = {
+function matchAgyDraft(
+  draftText: string,
+  expectedText: string,
+  options: {
+    readonly hasImages?: boolean;
+    readonly frame?: TerminalSurfaceFrame;
+    readonly reading?: SurfaceReading;
+  } = {},
+): boolean {
+  const { hasImages = false, frame, reading } = options;
+  const rendered = hasImages ? withoutImageMarks(draftText) : draftText;
+  if (matchAgyPasteChip(rendered, expectedText)) return true;
+  const trimmed = normalizeAgyDraft(expectedText).trimEnd();
+  const visible = rendered.split('\n');
+  const canUseGrid = (!hasImages || rendered === draftText) && Boolean(frame && reading?.zones.composer);
+  if (canUseGrid) {
+    if (matchGridWrappedRows(frame!.grid, reading!.zones.composer!, trimmed)) return true;
+  } else if (matchWrappedRows(visible, trimmed)) {
+    return true;
+  }
+  if (frame && reading) return matchAgyScrolledTail(visible, trimmed, frame, reading);
+  return false;
+}
+
+export const AGY_DRAFT_CODEC: DraftCodec<AgySurface> = {
   normalize: normalizeAgyDraft,
-  matchChip: (draftText, expectedText) => matchAgyPasteChip(withoutImageMarks(draftText), expectedText),
+  matchChip: (draftText, expectedText) =>
+    matchAgyPasteChip(draftText, expectedText)
+    || (!hasImageMark(expectedText) && matchAgyPasteChip(withoutImageMarks(draftText), expectedText)),
   matchCustom: (frame, reading, expectedText) => {
+    if (reading.draft === 'placeholder' || reading.draft === 'unknown') return false;
     const draftText = reading.draftText;
     if (draftText === undefined) return false;
-    const trimmed = expectedText.trimEnd();
-    const rendered = withoutImageMarks(draftText);
-    const visible = rendered.split('\n');
-    if (rendered !== draftText && matchWrappedRows(visible, trimmed)) return true;
-    return matchAgyScrolledTail(visible, trimmed, frame, reading);
-  },
-  isOwnedPrefix: (draftText, attemptedText, _frame, reading) => {
-    if (!editableComposer(reading)) return false;
-    if (reading.draft === 'empty' || reading.draft === 'placeholder') return true;
-    const current = compact(draftText);
-    const expected = compact(attemptedText);
-    return Boolean(current && expected && expected.startsWith(current));
+    const stripImages = !hasImageMark(expectedText) && hasImageMark(draftText);
+    return matchAgyDraft(draftText, expectedText, { hasImages: stripImages, frame, reading });
   },
 };
 
@@ -394,20 +451,8 @@ export const AGY_DRAFT_CODEC: DraftCodec = {
  * still carries the full text, which `receipts` matches afterwards.
  */
 export const composerHolds = (composer: string, text: string, hasImages = false,
-  binding?: { frame?: TerminalSurfaceFrame; reading: SurfaceReading }): boolean => {
-  const rendered = hasImages ? withoutImageMarks(composer) : composer;
-  if (matchAgyPasteChip(rendered, text)) return true;
-  const trimmed = normalizeAgyDraft(text).trimEnd();
-  const visible = rendered.split('\n');
-  const canUseGrid = (!hasImages || rendered === composer) && Boolean(binding?.frame && binding.reading.zones.composer);
-  if (canUseGrid) {
-    if (matchGridWrappedRows(binding!.frame!.grid, binding!.reading.zones.composer!, trimmed)) return true;
-  } else if (matchWrappedRows(visible, trimmed)) {
-    return true;
-  }
-  if (binding) return matchAgyScrolledTail(visible, trimmed, binding.frame, binding.reading);
-  return false;
-};
+  binding?: { frame?: TerminalSurfaceFrame; reading: SurfaceReading }): boolean =>
+  matchAgyDraft(composer, text, { hasImages, frame: binding?.frame, reading: binding?.reading });
 
 /**
  * Whether a USER_INPUT body is the text Riffet typed. In plan mode agy records it as `/plan <text>` (1.5.7);

@@ -19,12 +19,58 @@ export interface SurfaceTraceHeader {
 }
 
 /**
- * Trace event channel code:
- * `o` output, `r` resize, `k` keys, `p` paste, `m` marker.
+ * Trace event channel code (aligned with `crates/riffet-mux/src/server.rs`):
+ * `o` output, `r` resize, `k` keys, `p` paste metadata, `m` redacted mouse metadata,
+ * `d` redacted surface decision/assertion event.
  */
-export type SurfaceTraceEventType = 'o' | 'r' | 'k' | 'p' | 'm';
+export type SurfaceTraceEventType = 'o' | 'r' | 'k' | 'p' | 'm' | 'd';
 
 export type SurfaceTraceEvent = readonly [number, SurfaceTraceEventType, string];
+
+/** Redacted surface decision or replay assertion attached to a trace (`'d'` event). */
+export interface SurfaceDecisionRecord {
+  /** Frame identifier (`TerminalSurfaceFrame.frameId`) this decision/assertion targets. */
+  readonly frameId?: number;
+  /** Zero-based index into the replayed frame sequence when `frameId` is omitted. */
+  readonly frameIndex?: number;
+  /** Redacted stage or action tag (e.g. `'precheck'`, `'submit'`, `'overlay'`, `'interrupt'`). */
+  readonly action?: string;
+  readonly keyboard?: SurfaceReading['keyboard'];
+  readonly foreground?: SurfaceReading['foreground'];
+  readonly background?: SurfaceReading['background'];
+  readonly draft?: SurfaceReading['draft'];
+  /** Expected `reading.reason`; `null` explicitly asserts `reading.reason === undefined`. */
+  readonly reason?: SurfaceReading['reason'] | null;
+  /** Expected `reading.overlayTag`; `null` explicitly asserts `reading.overlayTag === undefined`. */
+  readonly overlayTag?: string | null;
+  readonly escalationReady?: boolean;
+  /** Optional redacted driver verdict/outcome label (e.g. `'submitted'`, `'blocked'`, `'confirmed'`). */
+  readonly outcome?: string;
+}
+
+export interface SurfaceDecisionMismatch {
+  readonly field: 'keyboard' | 'foreground' | 'background' | 'draft' | 'reason' | 'overlayTag' | 'escalationReady';
+  readonly expected: unknown;
+  readonly actual: unknown;
+}
+
+export interface SurfaceDecisionComparison {
+  readonly ts: number;
+  readonly recorded: SurfaceDecisionRecord;
+  readonly frameId?: number;
+  readonly actual?: SurfaceReading;
+  readonly matched: boolean;
+  readonly mismatches: readonly SurfaceDecisionMismatch[];
+}
+
+export interface SurfaceTraceReplayResult {
+  readonly header: SurfaceTraceHeader;
+  readonly events: readonly SurfaceTraceEvent[];
+  readonly frames: readonly TerminalSurfaceFrame[];
+  readonly entries: readonly SurfaceReplayEntry[];
+  readonly decisions: readonly SurfaceDecisionComparison[];
+  readonly allMatched: boolean;
+}
 
 export interface SurfaceTraceSnapshot {
   readonly event: string;
@@ -44,7 +90,7 @@ export interface ReplaySurfaceFramesOptions {
   readonly clock?: Pick<AwakeClock, 'elapsedSince'>;
 }
 
-const VALID_EVENT_TYPES = new Set<SurfaceTraceEventType>(['o', 'r', 'k', 'p', 'm']);
+const VALID_EVENT_TYPES = new Set<SurfaceTraceEventType>(['o', 'r', 'k', 'p', 'm', 'd']);
 
 function parseHeader(raw: unknown): SurfaceTraceHeader {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -130,6 +176,86 @@ export function formatSurfaceTrace(header: SurfaceTraceHeader, events: readonly 
   return `${lines.join('\n')}\n`;
 }
 
+function sanitizeDecisionRecord(raw: unknown): SurfaceDecisionRecord {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid surface decision record: expected JSON object');
+  }
+  const obj = raw as Record<string, unknown>;
+  const out: {
+    frameId?: number;
+    frameIndex?: number;
+    action?: string;
+    keyboard?: SurfaceReading['keyboard'];
+    foreground?: SurfaceReading['foreground'];
+    background?: SurfaceReading['background'];
+    draft?: SurfaceReading['draft'];
+    reason?: SurfaceReading['reason'] | null;
+    overlayTag?: string | null;
+    escalationReady?: boolean;
+    outcome?: string;
+  } = {};
+
+  if (obj.frameId !== undefined) {
+    if (typeof obj.frameId !== 'number' || !Number.isSafeInteger(obj.frameId)) {
+      throw new Error('Invalid surface decision record: frameId must be a safe integer');
+    }
+    out.frameId = obj.frameId;
+  }
+  if (obj.frameIndex !== undefined) {
+    if (typeof obj.frameIndex !== 'number' || !Number.isSafeInteger(obj.frameIndex) || obj.frameIndex < 0) {
+      throw new Error('Invalid surface decision record: frameIndex must be a non-negative integer');
+    }
+    out.frameIndex = obj.frameIndex;
+  }
+  for (const key of ['action', 'keyboard', 'foreground', 'background', 'draft', 'outcome'] as const) {
+    if (obj[key] !== undefined) {
+      if (typeof obj[key] !== 'string') {
+        throw new Error(`Invalid surface decision record: ${key} must be a string`);
+      }
+      (out as Record<string, unknown>)[key] = obj[key];
+    }
+  }
+  for (const key of ['reason', 'overlayTag'] as const) {
+    if (obj[key] !== undefined) {
+      if (obj[key] !== null && typeof obj[key] !== 'string') {
+        throw new Error(`Invalid surface decision record: ${key} must be a string or null`);
+      }
+      (out as Record<string, unknown>)[key] = obj[key];
+    }
+  }
+  if (obj.escalationReady !== undefined) {
+    if (typeof obj.escalationReady !== 'boolean') {
+      throw new Error('Invalid surface decision record: escalationReady must be a boolean');
+    }
+    out.escalationReady = obj.escalationReady;
+  }
+  return out;
+}
+
+/** Encode a redacted `SurfaceDecisionRecord` as a `'d'` surface trace event tuple. */
+export function formatDecisionEvent(ts: number, record: SurfaceDecisionRecord): SurfaceTraceEvent {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < 0) {
+    throw new Error('Invalid surface decision event: timestamp must be a non-negative number');
+  }
+  const sanitized = sanitizeDecisionRecord(record);
+  return [ts, 'd', JSON.stringify(sanitized)];
+}
+
+/**
+ * Decode a `'d'` surface trace event into a validated `SurfaceDecisionRecord`.
+ * Returns `undefined` for non-`'d'` trace events and throws on malformed `'d'` payloads.
+ */
+export function parseDecisionEvent(event: SurfaceTraceEvent): SurfaceDecisionRecord | undefined {
+  if (event[1] !== 'd') return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(event[2]);
+  } catch (error) {
+    throw new Error(`Invalid surface decision event JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return sanitizeDecisionRecord(parsed);
+}
+
 /**
  * Deterministically replay a sequence of captured frames through `SurfaceTracker`,
  * using frame timestamps directly unless a custom `AwakeClock` is supplied.
@@ -147,4 +273,74 @@ export function replaySurfaceFrames(
     const reading = tracker.observe(frame, context);
     return { frameId: frame.frameId, reading };
   });
+}
+
+function compareDecision(
+  recorded: SurfaceDecisionRecord,
+  actual: SurfaceReading | undefined,
+): SurfaceDecisionMismatch[] {
+  const mismatches: SurfaceDecisionMismatch[] = [];
+  const check = (
+    field: SurfaceDecisionMismatch['field'],
+    expected: unknown,
+    actualValue: unknown,
+  ) => {
+    if (expected === undefined) return;
+    const normalizedExpected = expected === null ? undefined : expected;
+    if (actualValue !== normalizedExpected) {
+      mismatches.push({ field, expected, actual: actualValue });
+    }
+  };
+  check('keyboard', recorded.keyboard, actual?.keyboard);
+  check('foreground', recorded.foreground, actual?.foreground);
+  check('background', recorded.background, actual?.background);
+  check('draft', recorded.draft, actual?.draft);
+  check('reason', recorded.reason, actual?.reason);
+  check('overlayTag', recorded.overlayTag, actual?.overlayTag);
+  check('escalationReady', recorded.escalationReady, actual?.escalationReady);
+  return mismatches;
+}
+
+/**
+ * Parse a JSONL trace, replay `frames` through `SurfaceTracker`, and verify every `'d'` decision/assertion
+ * event against the replayed `SurfaceReading`s.
+ */
+export function replaySurfaceTrace(
+  jsonl: string,
+  frames: readonly TerminalSurfaceFrame[],
+  profile: TuiSurfaceProfile,
+  options: ReplaySurfaceFramesOptions = {},
+): SurfaceTraceReplayResult {
+  const { header, events } = parseSurfaceTrace(jsonl);
+  const entries = replaySurfaceFrames(frames, profile, options);
+  const byFrameId = new Map<number, SurfaceReplayEntry>();
+  for (const entry of entries) byFrameId.set(entry.frameId, entry);
+
+  const decisions: SurfaceDecisionComparison[] = [];
+  for (const event of events) {
+    const recorded = parseDecisionEvent(event);
+    if (!recorded) continue;
+    const entry = recorded.frameId !== undefined
+      ? byFrameId.get(recorded.frameId)
+      : recorded.frameIndex !== undefined
+        ? entries[recorded.frameIndex]
+        : undefined;
+    const mismatches = compareDecision(recorded, entry?.reading);
+    decisions.push({
+      ts: event[0],
+      recorded,
+      ...(entry !== undefined ? { frameId: entry.frameId, actual: entry.reading } : {}),
+      matched: mismatches.length === 0,
+      mismatches,
+    });
+  }
+
+  return {
+    header,
+    events,
+    frames,
+    entries,
+    decisions,
+    allMatched: decisions.every(decision => decision.matched),
+  };
 }

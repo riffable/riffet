@@ -6,6 +6,7 @@
 
 ### 工作台
 
+- 项目 Shell 终端新增语义表面快照（`terminal_read` 支持 `mode: "surface"`）与受守卫的交互式 TUI 分步操作（`terminal_act`，密码输入态自动移交人类）；Claude Code、Cursor、Antigravity 与 Grok Build 会话全面启用推送帧直消费与原子写守卫，降低交互延迟并提升粘贴与打断可靠性。
 - 修复在 Claude Code 中发送与灰色建议提示完全相同的消息时，消息滞留在终端输入框并提示「暂时无法确认是否已发送」的问题。
 - 修复 Android 打开含中文 Markdown 引用的会话时可能闪退的问题。Android 11 及以上重启应用后，诊断日志会补录系统记录的进程退出原因。
 - Web、Mac、iPhone 和 Android 会话发送失败时，直接显示原因、已有的错误码和可用的恢复操作。展开可复制原始诊断。

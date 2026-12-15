@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppError, surfaceFrameFromString } from '@riffet/plugin-api/kit';
+import { AppError, surfaceFrameFromString, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
 import { type AgentSessionView, type AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
 import { CursorBackend } from '../backend.js';
 import { CursorSteerBridge } from '../backend/steer.js';
@@ -404,6 +404,60 @@ describe('NativeService.deliver', () => {
     expect(scrolledCli.keys).toEqual(['Enter', 'Enter']);
     expect(scrolledCli.sent).toEqual([sixLines]);
   }, 15_000);
+
+  it('forwards requireBracketedPaste and expectSurfaceEpoch through strictInputHandle writePaste/writeKeys and blocks disabled bracketedPaste before fence', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    let rev = 10;
+    let frameId = 1;
+    let bracketedPaste = false;
+    const makeFrame = (): TerminalSurfaceFrame => ({
+      ...surfaceFrameFromString(cli.screen(), {
+        terminalId: session.terminalId,
+        epoch: 1,
+        frameId: ++frameId,
+        styleAvailable: false,
+        modes: { bracketedPaste, applicationCursor: false, focusReporting: false, kittyKeyboardFlags: 0 },
+      }),
+      coverage: 'continuous',
+      outputRevision: rev,
+      surfaceEpoch: 7,
+    });
+    const writePaste = vi.fn(async (text: string): Promise<TerminalWriteReceipt> => {
+      const writeRev = rev;
+      cli.bar += text;
+      rev = writeRev + 1;
+      return { outputRevision: writeRev, surfaceEpoch: 7 };
+    });
+    const writeKeys = vi.fn(async (keys: string[]): Promise<TerminalWriteReceipt> => {
+      const writeRev = rev;
+      for (const key of keys) cli.press(key);
+      rev = writeRev + 1;
+      return { outputRevision: writeRev, surfaceEpoch: 7 };
+    });
+    host.terminals.surfaceFrame = async () => makeFrame();
+    host.control = {
+      screen: async () => cli.screen(),
+      surfaceFrame: async () => makeFrame(),
+      keys: async () => { throw new Error('expected writeKeys'); },
+      paste: async () => { throw new Error('expected writePaste'); },
+      writeKeys,
+      writePaste,
+    };
+
+    const blockedFence = vi.fn();
+    await expect(service.deliver(session, 'guarded prompt', blockedFence)).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    expect(blockedFence).not.toHaveBeenCalled();
+    expect(writePaste).not.toHaveBeenCalled();
+
+    bracketedPaste = true;
+    const fence = vi.fn();
+    await service.deliver(session, 'guarded prompt', fence);
+    expect(fence).toHaveBeenCalledTimes(1);
+    expect(writePaste).toHaveBeenCalledWith('guarded prompt', false, { requireBracketedPaste: true, expectSurfaceEpoch: 7 });
+    expect(writeKeys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: 7 });
+    expect(cli.sent).toEqual(['guarded prompt']);
+  });
 });
 
 describe('CursorBackend.dispatchHold', () => {
@@ -617,9 +671,14 @@ describe('NativeService.interrupt', () => {
 });
 
 describe('watchSurface event wake', () => {
-  it('wakes a watched session early on surface changes, coalesces bursts, and unsubscribes on dispose', async () => {
+  it('consumes matching pushed frames directly without redundant capture, falls back on stale epoch, and unsubscribes on dispose', async () => {
     const cli = new FakeCursorCli();
     const { service, session, host } = harness(cli, { pollMs: 60_000 });
+    let frameId = 0;
+    const capture = vi.fn(async () => surfaceFrameFromString(cli.screen(), {
+      terminalId: session.terminalId, epoch: 1, frameId: ++frameId, styleAvailable: false,
+    }));
+    host.terminals.surfaceFrame = capture;
     let surfaceListener: ((frame: ReturnType<typeof surfaceFrameFromString>, reason?: string) => void) | undefined;
     const unwatch = vi.fn(() => { surfaceListener = undefined; });
     host.terminals.watchSurface = vi.fn((_terminalId, listener) => {
@@ -634,10 +693,11 @@ describe('watchSurface event wake', () => {
       await settlePhase(service, 'idle');
       expect(host.terminals.watchSurface).toHaveBeenCalledTimes(1);
       expect(surfaceListener).toBeDefined();
+      const capturesBeforePush = capture.mock.calls.length;
 
       // Transition pane to busy and emit a burst of surface events well before the 60 s poll interval.
       cli.submit('long task');
-      const frame = surfaceFrameFromString(cli.screen(), { terminalId: session.terminalId, epoch: 1, styleAvailable: false });
+      const frame = surfaceFrameFromString(cli.screen(), { terminalId: session.terminalId, epoch: 1, frameId: ++frameId, styleAvailable: false });
       const started = Date.now();
       surfaceListener!(frame, 'sync');
       surfaceListener!(frame, 'sync');
@@ -645,6 +705,15 @@ describe('watchSurface event wake', () => {
       await settlePhase(service, 'busy');
       expect(Date.now() - started).toBeLessThan(1_000);
       expect(statuses).toContain('busy');
+      // Pushed frame was consumed directly with zero extra RPC capture.
+      expect(capture).toHaveBeenCalledTimes(capturesBeforePush);
+
+      // A stale-epoch pushed frame is discarded and falls back to capture.
+      cli.turn = 'idle';
+      const stale = surfaceFrameFromString(cli.screen(), { terminalId: session.terminalId, epoch: 99, frameId: ++frameId, styleAvailable: false });
+      surfaceListener!(stale, 'sync');
+      await settlePhase(service, 'idle');
+      expect(capture.mock.calls.length).toBeGreaterThan(capturesBeforePush);
     } finally {
       unsubscribe();
       service.dispose(session.id);
@@ -652,30 +721,82 @@ describe('watchSurface event wake', () => {
     expect(unwatch).toHaveBeenCalledTimes(1);
   });
 
-  it('wakes waitForPrompt via watchSurface as soon as a booting CLI draws its prompt and cleans up', async () => {
+  it('wakes waitForPrompt and confirmInterrupt via watchSurface with watchRowsFromBottom: 18 and forwards expectSurfaceEpoch', async () => {
     const cli = new FakeCursorCli();
     const { service, session, host } = harness(cli);
     let booting = true;
-    host.screen = () => (booting ? '  starting cursor-agent…' : cli.screen());
-    let surfaceListener: ((frame: ReturnType<typeof surfaceFrameFromString>, reason?: string) => void) | undefined;
-    const unwatch = vi.fn(() => { surfaceListener = undefined; });
-    host.terminals.watchSurface = vi.fn((_terminalId, listener) => {
-      surfaceListener = listener;
-      return unwatch;
+    let rev = 1;
+    let frameId = 0;
+    const makeFrame = (): TerminalSurfaceFrame => ({
+      ...surfaceFrameFromString(booting ? '  starting cursor-agent…' : cli.screen(), {
+        terminalId: session.terminalId, epoch: 1, frameId: ++frameId, styleAvailable: false,
+      }),
+      coverage: 'continuous',
+      outputRevision: rev,
+      surfaceEpoch: 11,
     });
+    host.terminals.surfaceFrame = async () => makeFrame();
+    const watchOptionsSeen: unknown[] = [];
+    const listeners = new Set<(frame: TerminalSurfaceFrame, reason?: string) => void>();
+    const unwatch = vi.fn();
+    host.terminals.watchSurface = vi.fn((_terminalId, listener, opts) => {
+      watchOptionsSeen.push(opts);
+      listeners.add(listener);
+      return () => { listeners.delete(listener); unwatch(); };
+    });
+    const emit = () => {
+      const f = makeFrame();
+      for (const fn of [...listeners]) fn(f, 'sync');
+    };
     const unobserve = vi.fn();
     host.terminals.observe = vi.fn(() => unobserve);
+    const writeKeys = vi.fn(async (keys: string[]): Promise<TerminalWriteReceipt> => {
+      const writeRev = rev;
+      for (const key of keys) cli.press(key);
+      rev = writeRev + 1;
+      emit();
+      return { outputRevision: writeRev, surfaceEpoch: 11 };
+    });
+    const writePaste = vi.fn(async (text: string): Promise<TerminalWriteReceipt> => {
+      const writeRev = rev;
+      cli.bar += text;
+      rev = writeRev + 1;
+      emit();
+      return { outputRevision: writeRev, surfaceEpoch: 11 };
+    });
+    host.control = {
+      screen: async () => cli.screen(),
+      surfaceFrame: async () => makeFrame(),
+      keys: async () => { throw new Error('expected writeKeys'); },
+      paste: async () => { throw new Error('expected writePaste'); },
+      writeKeys,
+      writePaste,
+    };
 
     const started = Date.now();
     const delivery = service.deliver(session, 'hello via watchSurface', () => {});
     await pause(20);
-    expect(surfaceListener).toBeDefined();
+    expect(listeners.size).toBeGreaterThan(0);
+    expect(watchOptionsSeen[0]).toMatchObject({ watchRowsFromBottom: 18 });
     booting = false;
-    surfaceListener!(surfaceFrameFromString(cli.screen(), { terminalId: session.terminalId, epoch: 1, styleAvailable: false }), 'sync');
+    rev += 1;
+    emit();
     await delivery;
-    expect(Date.now() - started).toBeLessThan(250);
+    expect(Date.now() - started).toBeLessThan(350);
     expect(cli.sent).toEqual(['hello via watchSurface']);
     expect(unwatch).toHaveBeenCalled();
     expect(unobserve).toHaveBeenCalledTimes(1);
+
+    // Interrupt while processing uses watchSurface wake + writeKeys with expectSurfaceEpoch.
+    cli.turn = 'processing';
+    cli.exitArmedUntil = 0;
+    rev += 1;
+    writeKeys.mockClear();
+    const outcome = await service.interrupt(session);
+    expect(outcome).toEqual({ kind: 'interrupted' });
+    expect(writeKeys).toHaveBeenCalledWith(['C-c'], { expectSurfaceEpoch: 11 });
+    expect(listeners.size).toBeLessThanOrEqual(1);
+    service.dispose(session.id);
+    expect(listeners.size).toBe(0);
   });
 });

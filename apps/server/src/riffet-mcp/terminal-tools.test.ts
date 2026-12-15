@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CellGridRow, TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { surfaceFrameFromString, type CellGridRow, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TERMINAL_BUDGET, type TerminalCommandBlock, type TerminalInfo, type TerminalListeningPort } from '../../../../packages/contracts/src/index.js';
 import { createApp } from '../app.js';
@@ -44,7 +44,14 @@ function fixture(info = shell()) {
   const emit = (event: TerminalEvent) => { for (const listener of listeners) listener(event); };
   const push = (frame: TerminalSurfaceFrame) => { for (const watcher of watchers) watcher(frame); };
   const interactions = vi.fn();
-  const control = {
+  const control: {
+    surfaceFrame: ReturnType<typeof vi.fn<NonNullable<TerminalInteractionControl['surfaceFrame']>>>;
+    screen: ReturnType<typeof vi.fn<TerminalInteractionControl['screen']>>;
+    keys: ReturnType<typeof vi.fn<TerminalInteractionControl['keys']>>;
+    paste: ReturnType<typeof vi.fn<TerminalInteractionControl['paste']>>;
+    writeKeys?: ReturnType<typeof vi.fn<NonNullable<TerminalInteractionControl['writeKeys']>>>;
+    writePaste?: ReturnType<typeof vi.fn<NonNullable<TerminalInteractionControl['writePaste']>>>;
+  } = {
     surfaceFrame: vi.fn(async () => surface()), screen: vi.fn(async () => undefined),
     keys: vi.fn<TerminalInteractionControl['keys']>(async () => {}),
     paste: vi.fn<TerminalInteractionControl['paste']>(async () => {}),
@@ -98,21 +105,23 @@ describe('terminal tools', () => {
     for (const info of [...inaccessible, shell('closed', { state: 'exited' })]) h.records.set(info.id, info);
     await expect(h.call('terminal_list')).resolves.toMatchObject({ terminals: [{ id: 'shell', agentWritable: true, listeningPorts: [port] }] });
     for (const { id } of inaccessible) {
-      for (const name of ['terminal_read', 'terminal_wait', 'terminal_run']) {
+      for (const name of ['terminal_read', 'terminal_wait', 'terminal_run', 'terminal_act']) {
         await expect(h.call(name, { terminalId: id })).rejects.toMatchObject({ code: 'TERMINAL_NOT_FOUND' });
       }
     }
     expect(h.host.get).not.toHaveBeenCalled();
     await expect(h.call('terminal_run', { terminalId: 'closed', interrupt: true })).rejects.toMatchObject({ code: 'TERMINAL_NOT_FOUND' });
+    await expect(h.call('terminal_act', { terminalId: 'closed', steps: [{ action: 'keys', keys: ['Enter'] }] })).rejects.toMatchObject({ code: 'TERMINAL_NOT_FOUND' });
   });
 
   it('hands off an existing password prompt before reading, observing, or writing', async () => {
     const h = fixture(shell('shell', { agentWritable: true, passwordInput: true }));
-    for (const mode of ['screen', 'scrollback', 'commands', 'search']) {
+    for (const mode of ['screen', 'surface', 'scrollback', 'commands', 'search']) {
       await expect(h.call('terminal_read', { mode, query: 'secret' })).resolves.toMatchObject({ passwordInput: true, handoffRequired: true });
     }
     await expect(h.call('terminal_wait', { condition: 'text', pattern: 'secret' })).resolves.toEqual({ settled: false, reason: 'password_handoff', passwordInput: true });
     await expect(h.call('terminal_run', { command: 'secret' })).rejects.toMatchObject({ code: 'PASSWORD_INPUT_ACTIVE' });
+    await expect(h.call('terminal_act', { steps: [{ action: 'keys', keys: ['Enter'] }] })).rejects.toMatchObject({ code: 'PASSWORD_INPUT_ACTIVE' });
     expect(h.host.subscribeEvents).not.toHaveBeenCalled();
     expect(h.host.surfaceFrame).not.toHaveBeenCalled();
     expect(h.interactions).not.toHaveBeenCalled();
@@ -199,6 +208,168 @@ describe('terminal tools', () => {
     expect(result).toMatchObject({ executed: true, completed: false, handoffRequired: true });
     expect(result).not.toHaveProperty('tail');
     expect(h.listeners.size).toBe(0);
+  });
+
+  it('reads a redacted structured surface scene in mode=surface and hands off password frames', async () => {
+    const h = fixture();
+    const menu = [
+      '┌──────── Menu ────────┐',
+      '│ ❯ 1. Deploy service  │',
+      '│   2. Cancel          │',
+      '│ API_KEY=sk-secret123 │',
+      '└──────────────────────┘',
+    ].join('\n');
+    const menuFrame: TerminalSurfaceFrame = {
+      ...surfaceFrameFromString(menu, { styleAvailable: false, terminalId: 'shell', epoch: 0, frameId: 5 }),
+      surfaceEpoch: 42,
+      outputRevision: 9,
+    };
+    h.host.surfaceFrame.mockResolvedValueOnce(menuFrame);
+    const snapshot = await h.call('terminal_read', { mode: 'surface' });
+    expect(snapshot).toMatchObject({
+      terminalId: 'shell',
+      mode: 'surface',
+      surfaceEpoch: 42,
+      outputRevision: 9,
+      boxes: [{ kind: 'single', title: 'Menu' }],
+      choiceLists: [{ selectedIndex: 0, items: [{ text: 'Deploy service', selected: true }, { text: 'Cancel', selected: false }] }],
+    });
+    expect(JSON.stringify(snapshot)).not.toContain('sk-secret123');
+
+    h.host.surfaceFrame.mockResolvedValueOnce(surface([], { passwordInput: true }));
+    await expect(h.call('terminal_read', { mode: 'surface' })).resolves.toMatchObject({
+      terminalId: 'shell',
+      passwordInput: true,
+      handoffRequired: true,
+    });
+  });
+
+  it('validates terminal_act writability and arguments before running guarded keys, paste, and wait steps', async () => {
+    const h = fixture();
+    await expect(h.call('terminal_act', { steps: [{ action: 'keys', keys: ['Down'] }] }))
+      .rejects.toMatchObject({ code: 'TERMINAL_NOT_WRITABLE' });
+    expect(h.interactions).not.toHaveBeenCalled();
+
+    h.state({ agentWritable: true });
+    for (const bad of [
+      {},
+      { steps: [] },
+      { steps: [{ action: 'unknown' }] },
+      { steps: [{ action: 'keys', keys: [] }] },
+      { steps: [{ action: 'keys', keys: Array.from({ length: 21 }, () => 'a') }] },
+      { steps: [{ action: 'keys', keys: ['a'], extra: true }] },
+      { steps: [{ action: 'paste', text: '' }] },
+      { steps: [{ action: 'paste', text: 'a\0b' }] },
+      { steps: [{ action: 'paste', text: '好'.repeat(6000) }] },
+      { steps: [{ action: 'wait_text' }] },
+      { steps: [{ action: 'keys', keys: ['Enter'] }], returnSurface: 'yes' },
+    ]) {
+      await expect(h.call('terminal_act', bad)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+    expect(h.interactions).not.toHaveBeenCalled();
+
+    const bpModes = { bracketedPaste: true, applicationCursor: false, focusReporting: false, kittyKeyboardFlags: 0 };
+    const before: TerminalSurfaceFrame = {
+      ...surfaceFrameFromString('❯ Option A\n  Option B', { styleAvailable: false, terminalId: 'shell', epoch: 0, frameId: 1 }),
+      coverage: 'continuous',
+    };
+    const after: TerminalSurfaceFrame = {
+      ...surfaceFrameFromString('  Option A\n❯ Option B\nDone!', { styleAvailable: false, terminalId: 'shell', epoch: 0, frameId: 2 }),
+      coverage: 'continuous',
+    };
+    h.control.writeKeys = vi.fn(async () => ({ bytesWritten: 3, outputRevision: 11, surfaceEpoch: 42 }));
+    h.control.writePaste = vi.fn(async () => ({ bytesWritten: 11, outputRevision: 12, surfaceEpoch: 42 }));
+    h.control.surfaceFrame
+      .mockResolvedValueOnce({ ...before, surfaceEpoch: 42, modes: bpModes })
+      .mockResolvedValueOnce({ ...before, surfaceEpoch: 42, modes: bpModes })
+      .mockResolvedValueOnce({ ...before, surfaceEpoch: 43, modes: bpModes });
+    h.host.surfaceFrame
+      .mockResolvedValueOnce({ ...after, surfaceEpoch: 44, outputRevision: 13 })
+      .mockResolvedValueOnce({ ...after, surfaceEpoch: 44, outputRevision: 13, quietMs: 500 })
+      .mockResolvedValueOnce({ ...after, surfaceEpoch: 44, outputRevision: 13, quietMs: 500 });
+
+    const acted = await h.call('terminal_act', {
+      steps: [
+        { action: 'keys', keys: ['Down'] },
+        { action: 'paste', text: 'line1\nline2', submit: true },
+        { action: 'wait_text', pattern: 'Done!', timeoutSeconds: 5 },
+        { action: 'wait_quiet', quietMs: 250, timeoutSeconds: 5 },
+      ],
+    });
+
+    expect(acted).toMatchObject({
+      terminalId: 'shell',
+      ok: true,
+      steps: [
+        { index: 0, action: 'keys', ok: true, receipt: { bytesWritten: 3, outputRevision: 11, surfaceEpoch: 42 } },
+        { index: 1, action: 'paste', ok: true, receipt: { bytesWritten: 3, outputRevision: 11, surfaceEpoch: 42 } },
+        { index: 2, action: 'wait_text', ok: true },
+        { index: 3, action: 'wait_quiet', ok: true },
+      ],
+      surface: {
+        surfaceEpoch: 44,
+        viewport: '  Option A\n❯ Option B\nDone!',
+      },
+    });
+    expect(h.control.writeKeys).toHaveBeenNthCalledWith(1, ['Down'], { expectSurfaceEpoch: 42 });
+    expect(h.control.writePaste).toHaveBeenCalledWith('line1\nline2', false, { requireBracketedPaste: true, expectSurfaceEpoch: 42 });
+    expect(h.control.writeKeys).toHaveBeenNthCalledWith(2, ['Enter'], { expectSurfaceEpoch: 43 });
+  });
+
+  it('stops terminal_act cleanly on password_input, sync_active, or missing bracketed paste without leaking surface', async () => {
+    const h = fixture(shell('shell', { agentWritable: true }));
+
+    // Password prompt discovered during keys step -> stops with handoffRequired and omits surface.
+    h.control.surfaceFrame.mockResolvedValueOnce(surface([], { passwordInput: true }));
+    const pwd = await h.call('terminal_act', {
+      steps: [
+        { action: 'keys', keys: ['Enter'] },
+        { action: 'keys', keys: ['y'] },
+      ],
+    });
+    expect(pwd).toMatchObject({
+      terminalId: 'shell',
+      ok: false,
+      stoppedAt: 0,
+      reason: 'password_input',
+      passwordInput: true,
+      handoffRequired: true,
+      steps: [{ index: 0, action: 'keys', ok: false, reason: 'password_input' }],
+    });
+    expect(pwd).not.toHaveProperty('surface');
+    expect(h.control.keys).not.toHaveBeenCalled();
+
+    // Multiline paste without bracketed paste -> stops cleanly at step 0 with bracketed_paste_disabled.
+    h.control.surfaceFrame.mockResolvedValueOnce(surface([], {
+      modes: { bracketedPaste: false, applicationCursor: false, focusReporting: false, kittyKeyboardFlags: 0 },
+    }));
+    const noBp = await h.call('terminal_act', {
+      steps: [{ action: 'paste', text: 'a\nb' }],
+      returnSurface: false,
+    });
+    expect(noBp).toEqual({
+      terminalId: 'shell',
+      ok: false,
+      stoppedAt: 0,
+      reason: 'bracketed_paste_disabled',
+      steps: [{ index: 0, action: 'paste', ok: false, reason: 'bracketed_paste_disabled' }],
+    });
+    expect(h.control.paste).not.toHaveBeenCalled();
+
+    // Active synchronized output block -> stops cleanly with sync_active.
+    h.control.surfaceFrame.mockResolvedValueOnce(surface([], { syncActive: true }));
+    const synced = await h.call('terminal_act', {
+      steps: [{ action: 'keys', keys: ['Down'] }],
+      returnSurface: false,
+    });
+    expect(synced).toEqual({
+      terminalId: 'shell',
+      ok: false,
+      stoppedAt: 0,
+      reason: 'sync_active',
+      steps: [{ index: 0, action: 'keys', ok: false, reason: 'sync_active' }],
+    });
+    expect(h.control.keys).not.toHaveBeenCalled();
   });
 });
 
@@ -294,7 +465,7 @@ it.skipIf(!muxExecutable())('exposes project terminal tools and runs a command t
     const rpc = (method: string, params?: object) => booted.riffetMcp.handle(`Bearer ${credential}`, method, params);
     const call = (name: string, args: object) => rpc('tools/call', { name, arguments: args });
     const names = (await rpc('tools/list') as { tools: Array<{ name: string }> }).tools.map(tool => tool.name);
-    expect(names.filter(name => name.startsWith('terminal_'))).toEqual(['terminal_list', 'terminal_read', 'terminal_wait', 'terminal_run']);
+    expect(names.filter(name => name.startsWith('terminal_'))).toEqual(['terminal_list', 'terminal_read', 'terminal_wait', 'terminal_run', 'terminal_act']);
     booted.settings.setSettings({ terminal: { profiles: [{
       id: 'test', name: 'Test', command: '/bin/bash', args: ['--noprofile', '--norc', '-i'], env: { HOME: dir, PS1: 'mcp-test-prompt> ' },
     }] } });

@@ -29,7 +29,7 @@ import type {
 } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
 import type { SurfaceReading } from './kit/surface.js';
-import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
+import type { TerminalSurfaceFrame, TerminalWriteReceipt } from './kit/surface-grid.js';
 import type { SurfaceWatchOptions } from './kit/surface-session.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 
@@ -833,6 +833,10 @@ export interface AgentTerminalControl {
   surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
   keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
   paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
+  /** Sends keys and returns the host's atomic write receipt (`outputRevision`/`surfaceEpoch`) when available. */
+  writeKeys?(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
+  /** Pastes text (and optional Enter) and returns the host's atomic write receipt when available. */
+  writePaste?(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
 }
 
 /**

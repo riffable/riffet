@@ -345,4 +345,60 @@ describe('terminal dialogs in the backend service', () => {
     expect(observer.merge(currentSession, { phase: 'offline' })).toEqual({ phase: 'offline' });
     observer.releaseAll();
   });
+
+  it('clears cached dialogs on frame.passwordInput and avoids rapid refreshes while watchSurface watches the active terminal', async () => {
+    vi.useFakeTimers();
+    const { TerminalDialogObserver } = await import('./shared/terminal-dialogs.js');
+    const { surfaceFrameFromString } = await import('@riffet/plugin-api/kit');
+    let pushFrame: ((frame: ReturnType<typeof surfaceFrameFromString>) => void) | undefined;
+    let endorsed = true;
+    let frameId = 1;
+    const surfaceFrame = vi.fn(async () => surfaceFrameFromString(TRUST_SCREEN, {
+      terminalId: terminalInfo.id, epoch: terminalInfo.epoch, frameId: frameId++, styleAvailable: false,
+    }));
+    const observer = new TerminalDialogObserver({
+      get: async () => terminalInfo,
+      screen: async () => TRUST_SCREEN,
+      withInteraction: async () => { throw new Error('unused'); },
+      surfaceFrame,
+      watchSurface: (_id, listener) => {
+        pushFrame = listener;
+        return () => { pushFrame = undefined; };
+      },
+      supportsSurfaceWatch: () => true,
+    }, () => endorsed);
+
+    const currentSession = session();
+    let changes = 0;
+    observer.watch(currentSession.id, () => currentSession, () => { changes += 1; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(surfaceFrame).toHaveBeenCalledTimes(1);
+    expect(observer.current(currentSession)?.title).toBe('Accessing workspace:');
+
+    // While watchSurface actively watches the current terminal, 1.5 s rebind ticks must NOT issue rapid refreshes.
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(surfaceFrame).toHaveBeenCalledTimes(1);
+
+    // Endorsement revocation still clears the active dialog on the next tick without extra capture IPC.
+    endorsed = false;
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(observer.current(currentSession)).toBeUndefined();
+    expect(surfaceFrame).toHaveBeenCalledTimes(1);
+    expect(changes).toBeGreaterThanOrEqual(2);
+
+    // Re-endorse and push a dialog, then push a passwordInput frame: cached dialog clears immediately.
+    endorsed = true;
+    pushFrame!(surfaceFrameFromString(TRUST_SCREEN, {
+      terminalId: terminalInfo.id, epoch: terminalInfo.epoch, frameId: 10, styleAvailable: false,
+    }));
+    expect(observer.current(currentSession)?.title).toBe('Accessing workspace:');
+    pushFrame!({
+      ...surfaceFrameFromString(TRUST_SCREEN, {
+        terminalId: terminalInfo.id, epoch: terminalInfo.epoch, frameId: 11, styleAvailable: false,
+      }),
+      passwordInput: true,
+    });
+    expect(observer.current(currentSession)).toBeUndefined();
+    observer.releaseAll();
+  });
 });

@@ -87,6 +87,22 @@ export class ClaudeStops {
 
   constructor(private readonly deps: ClaudeStopsDeps) {}
 
+  private createStopWake(terminalId: string | undefined, signal?: AbortSignal): (notify: () => void) => () => void {
+    const surfaceWake = terminalId
+      ? this.deps.surfaceReader.createWake(terminalId, { mode: 'sync_or_quiet', quietMs: 40, maxIntervalMs: 200, deltaOnly: true })
+      : undefined;
+    return notify => {
+      this.deps.statusWaiters.add(notify);
+      const stopSurface = surfaceWake?.(notify);
+      if (signal) signal.addEventListener('abort', notify, { once: true });
+      return () => {
+        this.deps.statusWaiters.delete(notify);
+        stopSurface?.();
+        if (signal) signal.removeEventListener('abort', notify);
+      };
+    };
+  }
+
   /** A turn the CLI ends without writing so: persist its end after reading what is on disk (G6). */
   async endJournalTurn(status: TurnEndStatus, promptId: string, error?: string, verify?: () => Promise<boolean>): Promise<boolean> {
     const at = new Date().toISOString();
@@ -133,7 +149,7 @@ export class ClaudeStops {
       if (!terminal || terminal.state !== 'running') return undefined;
       const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
       return frame && this.deps.inspect(frame, terminal).foreground === 'busy' ? 'running' : undefined;
-    }, { timeoutMs: LATE_STOP_WAIT_MS, intervalMs: 250, wake: notify => { this.deps.statusWaiters.add(notify); return () => { this.deps.statusWaiters.delete(notify); }; } });
+    }, { timeoutMs: LATE_STOP_WAIT_MS, intervalMs: 250, wake: this.createStopWake(this.deps.terminalId()) });
     if (shown === 'over') return;
     const failed = (reason: string) => {
       console.warn('[claude] stop of a prompt that started after the stop failed', { sessionId: this.deps.session().id, promptId, reason });
@@ -362,17 +378,7 @@ export class ClaudeStops {
           if (signal?.aborted) return true;
           try { return await probe() ? true : undefined; }
           catch (error) { return { error }; }
-        }, {
-          timeoutMs, intervalMs: 250,
-          wake: notify => {
-            this.deps.statusWaiters.add(notify);
-            signal?.addEventListener('abort', notify, { once: true });
-            return () => {
-              this.deps.statusWaiters.delete(notify);
-              signal?.removeEventListener('abort', notify);
-            };
-          },
-        });
+        }, { timeoutMs, intervalMs: 250, wake: this.createStopWake(terminalId, signal) });
         let confirmation = await confirm(STOP_CONFIRM_MS);
         // Let a still-valid passive observation mature. Its clock belongs to the turn, including
         // across repeated Stop requests within this runtime. Retain the normal timeout for a busy CLI.
@@ -419,8 +425,20 @@ export class ClaudeStops {
         throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code is not showing its main turn. Check its terminal.', 409);
       }
       await verify();
-      if (control) await control.keys([key]);
-      else await terminalService.sendKeys(terminalId, [key]);
+      const keyOpts = frame?.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : undefined;
+      try {
+        if (control) {
+          if (control.writeKeys) await (keyOpts ? control.writeKeys([key], keyOpts) : control.writeKeys([key]));
+          else await (keyOpts ? control.keys([key], keyOpts) : control.keys([key]));
+        } else {
+          await (keyOpts ? terminalService.sendKeys(terminalId, [key], keyOpts) : terminalService.sendKeys(terminalId, [key]));
+        }
+      } catch (error) {
+        if ((error as { code?: unknown } | undefined)?.code === 'SURFACE_EPOCH_MISMATCH') {
+          throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code terminal surface changed before stopping. Check its terminal.', 409);
+        }
+        throw error;
+      }
       return surface?.kind === 'composer' && (surface.draftKind === 'empty' || surface.draftKind === 'placeholder');
     };
     const empty = await this.deps.composer.interact(terminalId, control =>

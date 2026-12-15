@@ -4,7 +4,10 @@ import {
   SurfaceTracker, matchesDraftCodec, readSurface, surfaceFrameFromString,
   type CellGrid, type CellGridRow, type SurfaceStringOptions, type TerminalSurfaceFrame,
 } from '@riffet/plugin-api/kit';
-import { AGY_DRAFT_CODEC, ANTIGRAVITY_SURFACE_PROFILE, choiceOpen, composerHolds, editableComposer, emptyComposer, wipeComposer } from './composer.js';
+import {
+  AGY_DRAFT_CODEC, ANTIGRAVITY_SURFACE_PROFILE, choiceOpen, composerHolds, composerImageMarks,
+  editableComposer, emptyComposer, wipeComposer,
+} from './composer.js';
 
 const read = (screen: string, options: Partial<SurfaceStringOptions> = {}, expectedOwnedText?: string) =>
   readSurface(surfaceFrameFromString(screen, { styleAvailable: false, ...options }), ANTIGRAVITY_SURFACE_PROFILE, {
@@ -387,4 +390,24 @@ it('prevents quoted transcript rule pairs from hijacking the composer across fra
   const second = tracker.observe({ ...frame2, streamId: 's1' });
   expect(second).toMatchObject({ keyboard: 'unknown', reason: 'missing_composer' });
   expect(editableComposer(second)).toBe(false);
+});
+
+it('scopes composerImageMarks to composer/below-composer rows and aligns AGY_DRAFT_CODEC with image-marked drafts', () => {
+  const screen = [
+    '● Earlier assistant quoted [Image #1] and 1 media attached in transcript prose',
+    rule,
+    '> [Image #2] describe this',
+    rule,
+    '  1 media attached · image/png',
+  ].join('\n');
+  const frame = surfaceFrameFromString(screen, { styleAvailable: false });
+  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
+  expect(composerImageMarks(frame, reading)).toBe('[Image #2]|1 media attached|image/png');
+  expect(matchesDraftCodec(frame, reading, 'describe this', AGY_DRAFT_CODEC)).toBe(true);
+  expect(composerHolds(reading.draftText ?? '', 'describe this', true, { frame, reading })).toBe(true);
+
+  // Without a composer zone, composerImageMarks cleanly falls back to the full frame.
+  const noComposer = surfaceFrameFromString('1 media attached\n[Image #1]', { styleAvailable: false });
+  const missingReading = readSurface(noComposer, ANTIGRAVITY_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
+  expect(composerImageMarks(noComposer, missingReading)).toBe('1 media attached|[Image #1]');
 });

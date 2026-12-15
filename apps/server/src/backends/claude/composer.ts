@@ -1,6 +1,9 @@
 import { AppError } from '../../errors.js';
-import { matchScrolledTailOffset, navigateSurface, readSurfaceNode, wipeOwnedComposer, type CellGrid, type SurfaceComposer,
-  type SurfaceNavigationOptions, type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import {
+  isAfterWriteReceipt, matchScrolledTailOffset, navigateSurface, readSurfaceNode, wipeOwnedComposer,
+  type CellGrid, type DraftCodec, type SurfaceComposer, type SurfaceNavigationOptions, type SurfaceNavigationResult,
+  type TerminalSurfaceFrame, type TerminalWriteReceipt,
+} from '@riffet/plugin-api/kit';
 import type { NativeStopRequest, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import {
   CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, CLAUDE_SURFACE_PROFILE, claudeComposerClipped, claudeComposerHiddenRows, claudeStringFrame,
@@ -23,6 +26,10 @@ const SUBMIT_VISIBLE_TIMEOUT_MS = 2_000;
 const SUBMIT_POLL_MS = 60;
 /** How many tasks one stop works through the CLI's "Background" list. */
 const MAX_BACKGROUND_STOPS = 12;
+/** Narrow bottom-window watch for composer/footer/dialog interactions (steady-state watch stays full-screen). */
+const COMPOSER_WATCH_OPTIONS = {
+  mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true, watchRowsFromBottom: 18,
+} as const;
 
 export interface PendingSend {
   commandId: string;
@@ -136,6 +143,92 @@ function imageDraftMatches(shown: string, text: string): boolean {
   return collapseChipSpacing(shown.replace(IMAGE_CHIP, '\0')) === collapseChipSpacing(rendered);
 }
 
+function claudeScrolledOrClipped(frame: TerminalSurfaceFrame, composer: SurfaceComposer): { clipped: boolean; hidden: number } {
+  return {
+    clipped: claudeComposerClipped(composer),
+    hidden: claudeComposerHiddenRows(frame.grid.rowText(composer.top) ?? ''),
+  };
+}
+
+function matchClaudePasteChip(shown: string, expected: string): boolean {
+  if (!PASTE_CHIP.test(shown)) return false;
+  const breaks = expected.split('\n').length - 1;
+  const chipLines = / \+(\d+) lines?/.exec(shown);
+  return chipLines ? breaks > 0 && Number(chipLines[1]) === breaks : breaks === 0 && expected.length > 800;
+}
+
+function matchClaudeScrolledDraft(frame: TerminalSurfaceFrame, composer: SurfaceComposer, shown: string, expected: string, hidden: number): boolean {
+  const lines = shown.split('\n');
+  // Match the visible suffix backward from the end of `expected` at the end caret,
+  // with enough preceding text to account for the hidden rows.
+  const endY = composer.input.bottom - 1;
+  const endX = inputEndColumn(frame.grid, composer, endY);
+  const endCursor = frame.cursorVisible
+    ? frame.cursorY === endY && frame.cursorX >= endX
+    : Boolean(frame.grid.cell(endX, endY)?.style.inverse);
+  if (!endCursor || lines.join('').trim().length < 16) return false;
+  const offset = matchScrolledTailOffset(lines, expected);
+  if (offset === undefined || offset < Math.max(1, hidden)) return false;
+  const remaining = expected.slice(offset);
+  return wrappedDraftPrefix(frame.grid, composer, shown, remaining) === remaining;
+}
+
+/** Claude composer draft codec: bash `!` normalization, paste chips, Ink 2-col wrap matching, image chips, and scrolled tails. */
+export const CLAUDE_DRAFT_CODEC: DraftCodec = {
+  normalize: claudePasteText,
+  matchChip: (shown, expectedText, frame, reading) =>
+    matchClaudePasteChip(shown, claudeExpectedDraft(expectedText, frame, reading.zones.composer)),
+  matchCustom: (frame, reading, expectedText) => {
+    const composer = reading.zones.composer;
+    const shown = reading.draftText;
+    if (!composer || !shown) return false;
+    const expected = claudeExpectedDraft(expectedText, frame, composer);
+    const { clipped, hidden } = claudeScrolledOrClipped(frame, composer);
+    if (hidden || clipped) return matchClaudeScrolledDraft(frame, composer, shown, expected, hidden);
+    if (wrappedDraftPrefix(frame.grid, composer, shown, expected) === expected) return true;
+    return shown.search(IMAGE_CHIP) !== -1 && imageDraftMatches(shown, expected);
+  },
+  isOwnedPrefix: (draftText, attemptedText, frame, reading) => {
+    const composer = reading.zones.composer;
+    if (!composer || reading.keyboard !== 'main_composer') return false;
+    const { clipped, hidden } = claudeScrolledOrClipped(frame, composer);
+    if (hidden || clipped) return false;
+    const expected = claudeExpectedDraft(attemptedText, frame, composer);
+    if (reading.draft === 'ownedDraft') return true;
+    if (reading.draft === 'foreignDraft' && draftText && !PASTE_CHIP.test(draftText) && draftText.search(IMAGE_CHIP) === -1) {
+      return wrappedDraftPrefix(frame.grid, composer, draftText, expected) !== undefined;
+    }
+    return false;
+  },
+};
+
+async function writeControlKeys(
+  control: Pick<TerminalInteractionControl, 'keys' | 'writeKeys'>,
+  keys: string[],
+  frame?: TerminalSurfaceFrame,
+): Promise<TerminalWriteReceipt | undefined> {
+  const opts = frame?.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : undefined;
+  if (control.writeKeys) return opts ? control.writeKeys(keys, opts) : control.writeKeys(keys);
+  await (opts ? control.keys(keys, opts) : control.keys(keys));
+  return undefined;
+}
+
+async function writeControlPaste(
+  control: Pick<TerminalInteractionControl, 'paste' | 'writePaste'>,
+  text: string,
+  frame?: TerminalSurfaceFrame,
+): Promise<TerminalWriteReceipt | undefined> {
+  const opts = frame?.modes?.bracketedPaste === true || frame?.surfaceEpoch !== undefined
+    ? {
+        ...(frame.modes?.bracketedPaste === true ? { requireBracketedPaste: true } : {}),
+        ...(frame.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : {}),
+      }
+    : undefined;
+  if (control.writePaste) return opts ? control.writePaste(text, false, opts) : control.writePaste(text, false);
+  await (opts ? control.paste(text, false, opts) : control.paste(text, false));
+  return undefined;
+}
+
 export interface ScreenAnswer { text: string; choice: number }
 
 type ClaudeWalkOptions = Omit<SurfaceNavigationOptions<ClaudeNavigationNode>, 'graph' | 'capture' | 'press' | 'version'>;
@@ -144,8 +237,10 @@ type ClaudeWalkResult = SurfaceNavigationResult<ClaudeNavigationNode>;
 interface QuestionControl {
   screen(): Promise<string | undefined>;
   surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
-  keys(keys: string[]): Promise<void>;
-  paste(text: string, submit: boolean): Promise<void>;
+  keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
+  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
+  writeKeys?(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
+  writePaste?(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
 }
 
 
@@ -169,14 +264,25 @@ export class ComposerDriver {
   private surfaceWatch(terminalId: string | undefined): ((listener: (frame: TerminalSurfaceFrame) => void) => () => void) | undefined {
     if (!terminalId || !this.deps.terminal.watchSurface) return undefined;
     if (this.deps.terminal.supportsSurfaceWatch && !this.deps.terminal.supportsSurfaceWatch(terminalId)) return undefined;
-    return listener => this.deps.surfaceReader.watch(terminalId, frame => listener(frame), {
-      mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true,
-    });
+    return listener => this.deps.surfaceReader.watch(terminalId, frame => listener(frame), COMPOSER_WATCH_OPTIONS);
   }
 
   private async walk(terminal: TerminalInfo, control: TerminalInteractionControl, options: ClaudeWalkOptions): Promise<ClaudeWalkResult> {
-    return navigateSurface({ watch: this.surfaceWatch(terminal.id), ...options, graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(terminal.id),
-      capture: () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control), press: key => control.keys([key]) });
+    return navigateSurface({
+      watch: this.surfaceWatch(terminal.id),
+      ...options,
+      graph: CLAUDE_NAVIGATION_GRAPH,
+      version: await this.deps.cliVersion?.(terminal.id),
+      capture: () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control),
+      press: (key, keyOpts) => (keyOpts ? control.keys([key], keyOpts) : control.keys([key])),
+      ...(control.writeKeys ? { writeKeys: control.writeKeys } : {}),
+      ...(control.writePaste ? { writePaste: control.writePaste } : {}),
+    });
+  }
+
+  /** Paste text into the composer with bracketed-paste & surface-epoch guards, returning the host write receipt. */
+  writePaste(control: TerminalInteractionControl, text: string, frame?: TerminalSurfaceFrame): Promise<TerminalWriteReceipt | undefined> {
+    return writeControlPaste(control, text, frame);
   }
 
   /** Give the main composer the keyboard before a send. */
@@ -206,24 +312,34 @@ export class ComposerDriver {
    * Enter is pressed here after the lease confirms the paste and the composer keyboard owner.
    */
   async submitPaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend,
-    canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean): Promise<boolean> {
-    const wake = this.deps.surfaceReader.createWake(terminal.id, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true });
-    return (await waitFor(async () => await this.submitVisiblePaste(control, terminal, pending, canSubmit)
+    canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean, pasteReceipt?: TerminalWriteReceipt): Promise<boolean> {
+    const wake = this.deps.surfaceReader.createWake(terminal.id, COMPOSER_WATCH_OPTIONS);
+    return (await waitFor(async () => await this.submitVisiblePaste(control, terminal, pending, canSubmit, pasteReceipt)
       || pending.received || pending.promptSeen || undefined,
       { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS, wake, maxStallAllowanceMs: 0 })) === true;
   }
 
   /** Each Enter requires a fresh, changed main composer containing the complete prompt. */
   async submitVisiblePaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend,
-    canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean): Promise<boolean> {
+    canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean, pasteReceipt?: TerminalWriteReceipt): Promise<boolean> {
     checkSendInterrupt(pending);
     if (pending.submittedAt !== undefined || pending.received || pending.promptSeen) return false;
     const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+    if (frame && (!isAfterWriteReceipt(frame, pasteReceipt) || frame.syncActive === true)) return false;
     if (!canSubmit(frame)) return false;
+    if (!frame) return false;
     checkSendInterrupt(pending);
     if (pending.submittedAt !== undefined || pending.received || pending.promptSeen) return false;
     pending.submittedAt = Date.now();
-    await control.keys(['Enter']);
+    try {
+      await writeControlKeys(control, ['Enter'], frame);
+    } catch (error) {
+      if ((error as { code?: unknown } | undefined)?.code === 'SURFACE_EPOCH_MISMATCH') {
+        pending.submittedAt = undefined;
+        return false;
+      }
+      throw error;
+    }
     return true;
   }
 
@@ -236,36 +352,13 @@ export class ComposerDriver {
     if (reading.keyboard !== 'main_composer') return 'composer_keyboard';
     if (reading.draft === 'unknown') return 'draft_unreadable';
     if (reading.draft === 'empty' || reading.draft === 'placeholder') return 'draft_empty';
-    const clipped = claudeComposerClipped(composer);
-    const hidden = claudeComposerHiddenRows(frame.grid.rowText(composer.top) ?? '');
+    const { clipped, hidden } = claudeScrolledOrClipped(frame, composer);
     if (!hidden && !clipped && reading.draft === 'ownedDraft') return;
     if (!shown) return 'draft_empty';
     if (reading.draft !== 'foreignDraft') return 'draft_unreadable';
     const expected = claudeExpectedDraft(text, frame, composer);
-    if (PASTE_CHIP.test(shown)) {
-      const breaks = expected.split('\n').length - 1;
-      const chipLines = / \+(\d+) lines?/.exec(shown);
-      const matches = chipLines ? breaks > 0 && Number(chipLines[1]) === breaks : breaks === 0 && expected.length > 800;
-      return matches ? undefined : 'paste_chip_mismatch';
-    }
-    if (hidden || clipped) {
-      const lines = shown.split('\n');
-      // Match the visible suffix backward from the end of `expected` at the end caret,
-      // with enough preceding text to account for the hidden rows.
-      const endY = composer.input.bottom - 1;
-      const endX = inputEndColumn(frame.grid, composer, endY);
-      const endCursor = frame.cursorVisible
-        ? frame.cursorY === endY && frame.cursorX >= endX
-        : Boolean(frame.grid.cell(endX, endY)?.style.inverse);
-      if (endCursor && lines.join('').trim().length >= 16) {
-        const offset = matchScrolledTailOffset(lines, expected);
-        if (offset !== undefined && offset >= Math.max(1, hidden)) {
-          const remaining = expected.slice(offset);
-          if (wrappedDraftPrefix(frame.grid, composer, shown, remaining) === remaining) return;
-        }
-      }
-      return 'wrapped_draft_mismatch';
-    }
+    if (PASTE_CHIP.test(shown)) return matchClaudePasteChip(shown, expected) ? undefined : 'paste_chip_mismatch';
+    if (hidden || clipped) return matchClaudeScrolledDraft(frame, composer, shown, expected, hidden) ? undefined : 'wrapped_draft_mismatch';
     if (wrappedDraftPrefix(frame.grid, composer, shown, expected) === expected) return;
     if (shown.search(IMAGE_CHIP) === -1) return 'wrapped_draft_mismatch';
     return imageDraftMatches(shown, expected) ? undefined : 'image_draft_mismatch';
@@ -357,7 +450,12 @@ export class ComposerDriver {
       return this.deps.surfaceReader.resolve(frame, terminal, false, raw);
     };
     await wipeOwnedComposer({
-      control: beforeWrite ? { keys: async keys => { await beforeWrite(); await control.keys(keys); } } : control,
+      control: {
+        keys: async keys => {
+          if (beforeWrite) await beforeWrite();
+          await writeControlKeys(control, keys, latest);
+        },
+      },
       read,
       isEmpty: sample => Boolean(sample.frame && sample.reading?.keyboard === 'main_composer'
         && (sample.reading.draft === 'empty' || sample.reading.draft === 'placeholder')),
@@ -379,7 +477,7 @@ export class ComposerDriver {
         return true;
       },
       draftText: sample => sample.reading?.draftText,
-      wake: this.deps.surfaceReader.createWake(terminal.id, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 60, deltaOnly: true }),
+      wake: this.deps.surfaceReader.createWake(terminal.id, COMPOSER_WATCH_OPTIONS),
       keys: ['C-u', 'C-k', 'BSpace'],
       keyPauseMs: 50,
       afterKeyWaitMs: 60,
@@ -395,7 +493,7 @@ export class ComposerDriver {
     terminal: TerminalInfo,
     stillCurrent: (frame: string) => boolean,
     maxSteps = 12,
-  ): Promise<void> {
+  ): Promise<TerminalSurfaceFrame> {
     const capture = async () => {
       const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
       if (!frame) return undefined;
@@ -409,7 +507,9 @@ export class ComposerDriver {
       version: await this.deps.cliVersion?.(terminal.id),
       target: { node: 'confirm-focused' },
       capture,
-      press: key => control.keys([key]),
+      press: (key, keyOpts) => (keyOpts ? control.keys([key], keyOpts) : control.keys([key])),
+      ...(control.writeKeys ? { writeKeys: control.writeKeys } : {}),
+      ...(control.writePaste ? { writePaste: control.writePaste } : {}),
       watch: this.surfaceWatch(terminal.id),
       maxSteps,
       validate: (_state, frame) => {
@@ -418,7 +518,7 @@ export class ComposerDriver {
         }
       },
     });
-    if (result.status === 'reached') return;
+    if (result.status === 'reached') return result.frame;
     if (result.status === 'stopped' && result.reason === 'validation_failed' && result.error instanceof AppError) throw result.error;
     throw new AppError('NATIVE_INTERACTION_STALE', 'Claude Code’s Continue row could not be focused.', 409);
   }
@@ -442,14 +542,22 @@ export class ComposerDriver {
     const terminalId = initial.terminalId || undefined;
     const watch = this.surfaceWatch(terminalId);
     const wake = terminalId
-      ? this.deps.surfaceReader.createWake(terminalId, { mode: 'sync_or_quiet', quietMs: 25, maxIntervalMs: 40, deltaOnly: true })
+      ? this.deps.surfaceReader.createWake(terminalId, { ...COMPOSER_WATCH_OPTIONS, maxIntervalMs: 40 })
       : undefined;
     const verifyQuestion = (frame: TerminalSurfaceFrame) => {
       const current = readClaudeQuestion(frame);
       return current && current.identity === question.identity && stillCurrent(frame.grid.plainText()) ? current : undefined;
     };
-    const result = await navigateSurface({ graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(terminalId),
-      target: { node: 'question', focus: label }, commit: 'submit-answer', capture, press: key => control.keys([key]), watch,
+    const result = await navigateSurface({
+      graph: CLAUDE_NAVIGATION_GRAPH,
+      version: await this.deps.cliVersion?.(terminalId),
+      target: { node: 'question', focus: label },
+      commit: 'submit-answer',
+      capture,
+      press: (key, keyOpts) => (keyOpts ? control.keys([key], keyOpts) : control.keys([key])),
+      ...(control.writeKeys ? { writeKeys: control.writeKeys } : {}),
+      ...(control.writePaste ? { writePaste: control.writePaste } : {}),
+      watch,
       validate: (_state, frame) => {
         if (!verifyQuestion(frame)) throw new Error(stale);
       },
@@ -460,10 +568,11 @@ export class ComposerDriver {
         if (!current || current.focus !== label) throw new Error(stale);
         if (current.question.typed !== text) {
           if (current.question.typed !== undefined) throw new Error(needTerminal);
-          await control.paste(text, false);
+          const pasteReceipt = await writeControlPaste(control, text, frame);
           const shown = await waitFor(async () => {
             const next = await capture();
-            const value = next && verifyQuestion(next);
+            if (!next || !isAfterWriteReceipt(next, pasteReceipt) || next.syncActive === true) return false;
+            const value = verifyQuestion(next);
             return value?.focus === label && value.question.typed === text;
           }, { timeoutMs: 1800, intervalMs: 40, wake, maxStallAllowanceMs: 0 });
           if (!shown) throw new Error('Claude Code did not show the typed answer. Open the terminal to answer.');

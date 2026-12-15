@@ -1508,29 +1508,34 @@ it('wakes polling immediately via watchSurface and enforces Enter cooldown despi
   let screen = `${rule}\n> \n${rule}`;
   let frameId = 0;
   const listeners = new Set<(frame: kit.TerminalSurfaceFrame, reason?: string) => void>();
+  const watchOpts: Array<kit.SurfaceWatchOptions | undefined> = [];
   const unwatchSpy = vi.fn();
   const mkFrame = () => kit.surfaceFrameFromString(screen, {
     styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId,
     capturedAt: Date.now(), cols: 24, cursorX: 2, cursorY: 1, cursorVisible: true,
   });
-  f.host.terminals.surfaceFrame = vi.fn(async () => mkFrame());
-  f.host.terminals.watchSurface = vi.fn((_id, listener) => {
+  const surfaceFrameSpy = vi.fn(async () => mkFrame());
+  f.host.terminals.surfaceFrame = surfaceFrameSpy;
+  f.host.terminals.watchSurface = vi.fn((_id, listener, options) => {
+    watchOpts.push(options);
     listeners.add(listener);
     return () => { listeners.delete(listener); unwatchSpy(); };
   });
 
-  // 1. schedule attaches watchSurface; pushing a dialog frame wakes poll well before IDLE_POLL_MS (3000 ms).
+  // 1. schedule attaches watchSurface; pushing a dialog frame consumes it directly via observePushed (no redundant surfaceFrame RPC).
   schedule(h, f.runtime);
   expect(listeners.size).toBe(1);
   screen = `${rule}\n> \n${rule}\n> 1. Yes, allow`;
   for (const listener of listeners) listener(mkFrame(), 'quiet');
   await kit.waitFor(() => f.runtime.status.phase === 'attention', { timeoutMs: 500, intervalMs: 15 });
   expect(f.runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+  expect(surfaceFrameSpy).not.toHaveBeenCalled();
 
   // Clear dialog back to idle before testing submitComposer with rapid watchSurface wakes.
   screen = `${rule}\n> \n${rule}`;
   for (const listener of listeners) listener(mkFrame(), 'quiet');
   await kit.waitFor(() => f.runtime.status.phase === 'idle', { timeoutMs: 500, intervalMs: 15 });
+  expect(surfaceFrameSpy).not.toHaveBeenCalled();
 
   const paste = vi.fn(async (text: string) => {
     screen = `${rule}\n> ${text}\n${rule}`;
@@ -1555,9 +1560,74 @@ it('wakes polling immediately via watchSurface and enforces Enter cooldown despi
     input: { text: 'hello', context: [], attachmentIds: [] },
   })).resolves.toEqual({ state: 'submitted' });
   expect(keys.mock.calls).toEqual([[['Enter']]]);
+  expect(watchOpts.some(opt => opt?.watchRowsFromBottom === 18)).toBe(true);
 
   // 2. detach unsubscribes watchSurface and disposes surface watchers cleanly.
   f.backend.detach(f.host, f.session.id);
   expect(unwatchSpy).toHaveBeenCalled();
   expect(listeners.size).toBe(0);
+});
+
+it('forwards writePaste/writeKeys atomic guards and receipt anchoring across image + text staging via stageAndSubmitComposer', async () => {
+  const f = await fixture();
+  const rule = '─'.repeat(32);
+  let screen = `● Transcript mentions [Image #0]\n${rule}\n> \n${rule}`;
+  let frameId = 0;
+  let outputRevision = 20;
+  const surfaceEpoch = 11;
+  const mkFrame = (): kit.TerminalSurfaceFrame => ({
+    ...kit.surfaceFrameFromString(screen, {
+      styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId,
+      capturedAt: Date.now(), cols: 40, cursorX: 2, cursorY: 2, cursorVisible: true,
+    }),
+    outputRevision,
+    surfaceEpoch,
+    modes: { bracketedPaste: true, applicationCursor: false, focusReporting: false, kittyKeyboardFlags: 0 },
+  });
+  f.host.readAttachment = vi.fn(async (id: string) => ({
+    attachment: { id, mimeType: 'image/png', name: `${id}.png`, path: join(f.root, 'uploads', `${id}.png`) },
+    data: new Uint8Array([1, 2, 3]),
+  })) as any;
+
+  const writePaste = vi.fn(async (value: string, _submit: boolean, _opts?: unknown): Promise<kit.TerminalWriteReceipt> => {
+    const receipt = { outputRevision, surfaceEpoch };
+    if (value.endsWith('.png')) {
+      screen = `● Transcript mentions [Image #0]\n${rule}\n> [Image #1]\n${rule}`;
+    } else {
+      screen = `● Transcript mentions [Image #0]\n${rule}\n> [Image #1] ${value}\n${rule}`;
+    }
+    outputRevision += 1;
+    return receipt;
+  });
+  const writeKeys = vi.fn(async (keys: string[], _opts?: unknown): Promise<kit.TerminalWriteReceipt> => {
+    const receipt = { outputRevision, surfaceEpoch };
+    if (keys.includes('Enter')) {
+      screen = `● Transcript mentions [Image #0]\n${rule}\n> \n${rule}`;
+      outputRevision += 1;
+    }
+    return receipt;
+  });
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({
+      surfaceFrame: async () => mkFrame(),
+      screen: async () => screen,
+      paste: async () => { throw new Error('expected writePaste'); },
+      keys: async () => { throw new Error('expected writeKeys'); },
+      writePaste,
+      writeKeys,
+    }),
+  );
+
+  await expect(f.backend.send(f.host, {
+    context: f.context,
+    runId: 'run-img-text',
+    commandId: 'cmd-img-text',
+    config: { mode: 'agent' },
+    input: { text: 'caption here', context: [], attachmentIds: ['shot'] },
+  })).resolves.toEqual({ state: 'submitted' });
+
+  expect(writePaste).toHaveBeenCalledTimes(2);
+  expect(writePaste).toHaveBeenNthCalledWith(1, expect.stringContaining('.png'), false, { requireBracketedPaste: true, expectSurfaceEpoch: surfaceEpoch });
+  expect(writePaste).toHaveBeenNthCalledWith(2, 'caption here', false, { requireBracketedPaste: true, expectSurfaceEpoch: surfaceEpoch });
+  expect(writeKeys).toHaveBeenCalledExactlyOnceWith(['Enter'], { expectSurfaceEpoch: surfaceEpoch });
 });

@@ -1,11 +1,12 @@
 import {
-  AppError, navigateSurface, stripTerminalSequences, surfaceFrameFromString, waitFor, type CliVersionRange,
-  type SurfaceNavigationEdge, type SurfaceNavigationGraph, type SurfaceNavigationState, type TerminalSurfaceFrame,
+  AppError, isAfterWriteReceipt, navigateSurface, stripTerminalSequences, surfaceFrameFromString, waitFor,
+  type CliVersionRange, type SurfaceNavigationEdge, type SurfaceNavigationGraph, type SurfaceNavigationState,
+  type TerminalSurfaceFrame,
 } from '@riffet/plugin-api/kit';
 import { CURSOR_CLI_VERSIONS } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
 import { CURSOR_INTERACTION_WATCH_OPTIONS } from './input-delivery.js';
-import { captureCursorControl, createCursorSurfaceWake, cursorComposerEmpty, inspectCursorSurface } from './screen.js';
+import { captureCursorControl, createCursorSurfaceWake, cursorComposerEmpty, inspectCursorSurface, watchCursorSurface } from './screen.js';
 import { strictInputHandle } from './strict-input-handle.js';
 
 /**
@@ -315,7 +316,7 @@ export async function stopTask(
     let fallbackFrameId = 0;
     let syntheticViewport: { cols: number; rows: number } | undefined;
     const captureRaw = async (): Promise<TerminalSurfaceFrame | undefined> => {
-      if (control.surfaceFrame) return captureCursorControl(control, info);
+      if (control.surfaceFrame) return captureCursorControl(control, info, port.terminals);
       const text = await control.screen({ styled: true });
       if (text === undefined) return undefined;
       const rawLines = text.split(/\r?\n/);
@@ -379,11 +380,8 @@ export async function stopTask(
     const effectiveVersion = version;
     const graph = cursorTaskStopGraph(target);
     const watch = port.terminals.watchSurface && port.terminals.supportsSurfaceWatch?.(terminalId) !== false
-      ? (listener: (frame: TerminalSurfaceFrame) => void) => port.terminals.watchSurface!(
-          terminalId,
-          frame => listener(frame),
-          CURSOR_INTERACTION_WATCH_OPTIONS,
-        )
+      ? (listener: (frame: TerminalSurfaceFrame) => void) =>
+          watchCursorSurface(port.terminals, terminalId, frame => listener(frame), CURSOR_INTERACTION_WATCH_OPTIONS) ?? (() => {})
       : undefined;
 
     let captureError: unknown;
@@ -400,10 +398,16 @@ export async function stopTask(
     };
 
     let listOpen = false;
-    const press = async (key: string) => {
+    const press = async (key: string, keyOpts?: { readonly expectSurfaceEpoch?: number }) => {
       if (key === 'Enter') listOpen = true;
-      await control.keys([key]);
+      await (keyOpts !== undefined ? control.keys([key], keyOpts) : control.keys([key]));
     };
+    const writeKeys = control.writeKeys
+      ? async (keys: string[], keyOpts?: { readonly expectSurfaceEpoch?: number }) => {
+          if (keys.includes('Enter')) listOpen = true;
+          return keyOpts !== undefined ? control.writeKeys!(keys, keyOpts) : control.writeKeys!(keys);
+        }
+      : undefined;
 
     try {
       const openResult = await navigateSurface({
@@ -412,6 +416,7 @@ export async function stopTask(
         target: { node: 'pager' },
         capture: guardedCapture,
         press,
+        ...(writeKeys ? { writeKeys } : {}),
         watch,
         validate,
         rollback: false,
@@ -453,6 +458,7 @@ export async function stopTask(
         commit: 'kill-task',
         capture: guardedCapture,
         press,
+        ...(writeKeys ? { writeKeys } : {}),
         watch,
         validate,
         rollback: false,
@@ -501,7 +507,8 @@ export async function stopTask(
             version: effectiveVersion,
             target: { node: 'main' },
             capture: captureRaw,
-            press: key => control.keys([key]),
+            press: (key, keyOpts) => (keyOpts !== undefined ? control.keys([key], keyOpts) : control.keys([key])),
+            ...(control.writeKeys ? { writeKeys: control.writeKeys.bind(control) } : {}),
             watch,
             rollback: false,
             timeoutMs: STEP_TIMEOUT_MS,
@@ -511,10 +518,14 @@ export async function stopTask(
           if (closed?.status !== 'reached') {
             const still = await captureRaw().catch(() => undefined);
             if (still && parsePager(still.grid.plainText())) {
-              await control.keys(['Escape']).catch(() => undefined);
+              const escOpts = still.surfaceEpoch !== undefined ? { expectSurfaceEpoch: still.surfaceEpoch } : undefined;
+              const escReceipt = control.writeKeys
+                ? await (escOpts ? control.writeKeys(['Escape'], escOpts) : control.writeKeys(['Escape'])).catch(() => undefined)
+                : (await (escOpts ? control.keys(['Escape'], escOpts) : control.keys(['Escape'])).catch(() => undefined), undefined);
               await waitFor(async () => {
                 const after = await captureRaw().catch(() => undefined);
-                return after && !parsePager(after.grid.plainText()) ? true : false;
+                if (!after || !isAfterWriteReceipt(after, escReceipt)) return false;
+                return !parsePager(after.grid.plainText()) ? true : false;
               }, { timeoutMs: STEP_TIMEOUT_MS, intervalMs: NAV_POLL_MS, wake }).catch(() => undefined);
             }
           }

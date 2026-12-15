@@ -82,14 +82,15 @@
 ### B3 · `Terminal × Agent` 双向语义闭环与 Web 交互升级
 
 #### 2.6 受控 Riffet MCP 终端协作工具（`apps/server/src/riffet-mcp/terminal-tools.ts`）
-遵循 `apps/server/src/riffet-mcp/tool-catalog.ts` 「工具清单固定、不触发 `list_changed`、不破坏 prompt cache」原则，为每个绑定了代码项目的会话稳定提供 4 个极简原语（严格限定 `terminal.projectId === session.projectId && terminal.kind === 'shell' && !terminal.sessionId`）：
+遵循 `apps/server/src/riffet-mcp/tool-catalog.ts` 「工具清单固定、不触发 `list_changed`、不破坏 prompt cache」原则，为每个绑定了代码项目的会话稳定提供 5 个极简原语（严格限定 `terminal.projectId === session.projectId && terminal.kind === 'shell' && !terminal.sessionId`）：
 
 | 工具 | 职责与硬守卫 |
 |---|---|
 | `terminal_list` | 列出当前项目存活 Shell 终端（含 `id`、`title`/`customTitle`、`cwd`、`foregroundCommand`、`commandRunning`、`lastExitCode`、`listeningPorts`、`passwordInput`、`agentWritable`、`recording`）；绝不暴露 Agent CLI 终端与其他项目终端 |
-| `terminal_read` | 按 `mode: 'screen' \| 'scrollback' \| 'commands' \| 'search'` 读取去软换行（`unwrap: true`）输出、结构化命令块或 `libghostty-vt` 全量搜索命中，结果按字符预算截断；`passwordInput === true` 时拒读原文并返回 `handoffRequired: true` |
+| `terminal_read` | 按 `mode: 'screen' \| 'surface' \| 'scrollback' \| 'commands' \| 'search'` 读取去软换行（`unwrap: true`）输出、通用语义表面快照（`extractSurfaceScene` 焦点/框线/选项列表/模式位/脏行运动）、结构化命令块或 `libghostty-vt` 全量搜索命中，结果按字符预算截断；`passwordInput === true` 时拒读原文并返回 `handoffRequired: true` |
 | `terminal_wait` | 事件驱动等待 `condition: 'command_done' \| 'port_ready' \| 'text' \| 'quiet'`，复用 `watchSurface` + 命令块/端口事件钩子，超时上限受 `callerMcpTimeoutSeconds` 与 120s 双重裁剪；检测到 `passwordInput === true` 立即返回 `reason: 'password_handoff'` |
 | `terminal_run` | 向 Shell 发送命令或中断（`interrupt: true`）；强制校验 `agentWritable === true`（未显式授权返回 `TERMINAL_NOT_WRITABLE`）、`!passwordInput`（物理拒绝 `PASSWORD_INPUT_ACTIVE`）与 `TerminalLock` 单写锁；可选 `waitSeconds` 等待本条命令块完成并返回退出码与去折行尾输出 |
+| `terminal_act` | 在已授权写入的交互式 TUI 终端中按步执行受守卫的 `keys` / `paste` / `wait_quiet` / `wait_text`（经 `actKeys`/`actPaste` 强制校验 `agentWritable`、`!passwordInput`、`expectSurfaceEpoch`、`requireBracketedPaste` 与 `TerminalWriteReceipt`），遇首个失败或密码态立即停止并可选返回脱敏语义快照 |
 
 #### 2.7 Web 终端体验升级（零工具条、严守设计规范）
 - **传输与渲染修复**：Web WS 默认传 `streamMode=sync_paced`；修复 `apps/web/src/app/terminal/smooth-scroll.ts` 半行静止底边空隙；非贴底状态下 resize reseed 按距底偏移锚定并恢复可见回看区。

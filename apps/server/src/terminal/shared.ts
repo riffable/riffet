@@ -3,7 +3,7 @@ import type {
   TerminalListeningPort, TerminalServerMessage, TerminalServerSettings,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
-import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
+import type { TerminalSurfaceFrame, TerminalWriteReceipt } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { normalizeWarmup } from '../session-identity.js';
 import { AppError } from '../errors.js';
 import type { MuxSessionClient } from './mux-client.js';
@@ -148,6 +148,8 @@ export interface TerminalInteractionControl {
   surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
   keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
   paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
+  writeKeys?(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
+  writePaste?(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
 }
 
 export interface TerminalRuntime {

@@ -2,7 +2,7 @@ import type {
   NativeContext, NativeJob, NativeStatus, NativeStreamMessage, NativeWorkbenchEvent, RunMetrics, Session, SessionState,
 } from '@contracts';
 import type { AgentDispatchHold } from '@riffet/plugin-api/experimental/agent';
-import { SurfaceTracker, type StatsSink } from '@riffet/plugin-api/kit';
+import { SurfaceTracker, type StatsSink, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { CursorTranscriptMeter } from './cursor-metrics.js';
 import { CURSOR_SURFACE_PROFILE } from './screen.js';
 import type { ChatMeta } from './chat-store.js';
@@ -112,6 +112,8 @@ export class Watch {
   /** Event-driven surface watch unsubscribe handle and the terminal it is bound to. */
   surfaceUnwatch?: () => void;
   surfaceTerminalId?: string;
+  /** Latest pushed frame awaiting direct consumption by the next steady-state status pass. */
+  pendingSurfaceFrame?: TerminalSurfaceFrame;
   /** A surface change arrived while a tick was already running, so schedule a throttled follow-up tick. */
   surfaceDirty = false;
   /** True while `timer` holds an early surface-triggered wake instead of the full poll interval. */
@@ -187,6 +189,7 @@ export class Watch {
     const unwatch = this.surfaceUnwatch;
     this.surfaceUnwatch = undefined;
     this.surfaceTerminalId = undefined;
+    this.pendingSurfaceFrame = undefined;
     this.surfaceDirty = false;
     this.surfaceWakeScheduled = false;
     try { unwatch?.(); } catch { /* best-effort unsubscribe */ }

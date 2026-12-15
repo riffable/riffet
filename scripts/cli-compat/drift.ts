@@ -1,8 +1,16 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { SurfaceTraceEvent, SurfaceTraceHeader } from '@riffet/plugin-api/kit';
 import { compareVersions, parseVersion } from '../../packages/plugin-api/src/kit/cli-version.js';
 import { REPO_ROOT } from './manifest.js';
+import {
+  captureTerminalFailureTrace,
+  writeRedactedSurfaceTrace,
+  type CapturedFailureTrace,
+  type FailureTraceTerminal,
+  type SurfaceDecisionInput,
+} from './surface-trace-capture.js';
 
 export interface VocabularySnapshot {
   backendId: string;
@@ -569,4 +577,65 @@ export function exportRedactedDriftCandidate(
   const filePath = resolve(outDir, `${safeBackend}-${safeVersion}-drift.json`);
   writeFileSync(filePath, `${JSON.stringify(redacted, null, 2)}\n`, 'utf8');
   return { filePath, payload: redacted };
+}
+
+export interface ExportSurfaceFailureTraceOptions {
+  readonly outDir: string;
+  readonly backendId: string;
+  readonly version?: string;
+  readonly scenario?: string;
+  readonly terminal?: FailureTraceTerminal;
+  readonly terminalId?: string;
+  readonly header?: SurfaceTraceHeader;
+  readonly events?: readonly SurfaceTraceEvent[];
+  readonly decisions?: readonly SurfaceDecisionInput[];
+  readonly redactTerms?: readonly string[];
+  readonly maxBytes?: number;
+}
+
+/**
+ * Exports a redacted, `0600` asciicast v2 + `'d'` decision `.cast` trace on `cli:compat` failure
+ * or drift, either by snapshotting a live terminal or serializing collected trace events.
+ */
+export async function exportSurfaceFailureTrace(
+  options: ExportSurfaceFailureTraceOptions,
+): Promise<CapturedFailureTrace> {
+  if (options.terminal && options.terminalId) {
+    return captureTerminalFailureTrace(
+      options.terminal,
+      options.terminalId,
+      {
+        outDir: options.outDir,
+        backendId: options.backendId,
+        ...(options.version ? { cliVersion: options.version } : {}),
+        ...(options.scenario ? { scenario: options.scenario } : {}),
+        ...(options.events ? { events: options.events } : {}),
+        ...(options.redactTerms ? { redactTerms: options.redactTerms } : {}),
+        ...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
+      },
+      options.decisions,
+    );
+  }
+  const safeBackend = options.backendId.replace(/[^a-zA-Z0-9._-]+/g, '-') || 'backend';
+  const safeVersion = (options.version || 'unknown').replace(/[^a-zA-Z0-9._-]+/g, '-') || 'unknown';
+  const safeScenario = options.scenario?.replace(/[^a-zA-Z0-9._-]+/g, '-');
+  const filePath = resolve(
+    options.outDir,
+    `${safeBackend}-${safeVersion}${safeScenario ? `-${safeScenario}` : ''}-failure.cast`,
+  );
+  const header: SurfaceTraceHeader = {
+    version: 2,
+    width: options.header?.width ?? 80,
+    height: options.header?.height ?? 24,
+    backendId: options.header?.backendId ?? options.backendId,
+    ...(options.header?.cliVersion ?? options.version ? { cliVersion: options.header?.cliVersion ?? options.version } : {}),
+    ...(options.header?.title ?? options.scenario ? { title: options.header?.title ?? options.scenario } : {}),
+    ...(options.header?.timestamp !== undefined ? { timestamp: options.header.timestamp } : {}),
+    ...(options.header?.env ? { env: options.header.env } : {}),
+  };
+  const written = writeRedactedSurfaceTrace(filePath, header, options.events ?? [], options.decisions, {
+    ...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
+    ...(options.redactTerms ? { redactTerms: options.redactTerms } : {}),
+  });
+  return { ...written, header, frameCaptured: false };
 }

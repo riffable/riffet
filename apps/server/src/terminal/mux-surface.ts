@@ -314,9 +314,23 @@ export function buildStoredRow(wire: MuxWireRow, frameCols: number): StoredMuxRo
   });
 }
 
+function toOverscanRow(wireRow: MuxWireRow): CellGridRow {
+  return Object.freeze({
+    text: wireRow.text ?? '',
+    ...(wireRow.softWrapped ? { softWrapped: true } : {}),
+    ...(wireRow.geometryUnknown ? { geometryUnknown: true } : {}),
+    ...(typeof wireRow.rowId === 'string' && wireRow.rowId.length > 0 ? { rowId: wireRow.rowId } : {}),
+    ...(typeof wireRow.dirty === 'boolean' ? { dirty: wireRow.dirty } : {}),
+  });
+}
+
 export function partitionMuxRows(
   payload: Pick<MuxSurfaceFramePayload, 'cols' | 'rows' | 'rowsData'>,
-): { viewportRows: readonly StoredMuxRow[]; overscanAboveRows?: readonly CellGridRow[] } {
+): {
+  viewportRows: readonly StoredMuxRow[];
+  overscanAboveRows?: readonly CellGridRow[];
+  overscanBelowRows?: readonly CellGridRow[];
+} {
   const emptyRow = emptyStoredRow(payload.cols);
   const hasViewportY = payload.rowsData.some(row => typeof row.viewportY === 'number');
   if (!hasViewportY) {
@@ -330,28 +344,24 @@ export function partitionMuxRows(
 
   const viewportRows: StoredMuxRow[] = new Array<StoredMuxRow>(payload.rows).fill(emptyRow);
   const above: Array<{ vy: number; row: CellGridRow }> = [];
+  const below: Array<{ vy: number; row: CellGridRow }> = [];
   for (const wireRow of payload.rowsData) {
     const vy = wireRow.viewportY;
     if (typeof vy !== 'number' || !Number.isInteger(vy)) continue;
     if (vy < 0) {
-      above.push({
-        vy,
-        row: Object.freeze({
-          text: wireRow.text ?? '',
-          ...(wireRow.softWrapped ? { softWrapped: true } : {}),
-          ...(wireRow.geometryUnknown ? { geometryUnknown: true } : {}),
-          ...(typeof wireRow.rowId === 'string' && wireRow.rowId.length > 0 ? { rowId: wireRow.rowId } : {}),
-          ...(typeof wireRow.dirty === 'boolean' ? { dirty: wireRow.dirty } : {}),
-        }),
-      });
+      above.push({ vy, row: toOverscanRow(wireRow) });
     } else if (vy < payload.rows) {
       viewportRows[vy] = buildStoredRow(wireRow, payload.cols);
+    } else {
+      below.push({ vy, row: toOverscanRow(wireRow) });
     }
   }
   above.sort((a, b) => a.vy - b.vy);
+  below.sort((a, b) => a.vy - b.vy);
   return {
     viewportRows: Object.freeze(viewportRows),
     ...(above.length > 0 ? { overscanAboveRows: Object.freeze(above.map(entry => entry.row)) } : {}),
+    ...(below.length > 0 ? { overscanBelowRows: Object.freeze(below.map(entry => entry.row)) } : {}),
   };
 }
 
@@ -516,6 +526,7 @@ export function assembleMuxSurfaceFrame(
   overscanAboveRows: readonly CellGridRow[] | undefined,
   nextFrameId: () => number,
   runtime?: TerminalRuntime,
+  overscanBelowRows?: readonly CellGridRow[],
 ): { frame: TerminalSurfaceFrame; raw: readonly string[] } {
   const { cols, rows, cursorX, cursorY } = geometry;
   const hasHostTiming = typeof payload.outputRevision === 'number'
@@ -571,6 +582,7 @@ export function assembleMuxSurfaceFrame(
     ...(typeof payload.overscanAbove === 'number' && Number.isFinite(payload.overscanAbove) ? { overscanAbove: payload.overscanAbove } : {}),
     ...(typeof payload.overscanBelow === 'number' && Number.isFinite(payload.overscanBelow) ? { overscanBelow: payload.overscanBelow } : {}),
     ...(overscanAboveRows && overscanAboveRows.length > 0 ? { overscanAboveRows } : {}),
+    ...(overscanBelowRows && overscanBelowRows.length > 0 ? { overscanBelowRows } : {}),
     grid,
   });
   const raw = grid.storedRows().map(row => row.text);
@@ -587,7 +599,7 @@ export function buildMuxSurfaceFrame(
 ): { frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined {
   const geometry = validatePayloadGeometry(payload);
   if (!geometry) return undefined;
-  const { viewportRows, overscanAboveRows } = partitionMuxRows(payload);
+  const { viewportRows, overscanAboveRows, overscanBelowRows } = partitionMuxRows(payload);
   const grid = MuxCellGrid.fromStoredRows(
     geometry.cols,
     geometry.rows,
@@ -595,7 +607,7 @@ export function buildMuxSurfaceFrame(
     Boolean(payload.truncated),
     viewportRows,
   );
-  return assembleMuxSurfaceFrame(terminalId, epoch, payload, geometry, grid, overscanAboveRows, nextFrameId, runtime);
+  return assembleMuxSurfaceFrame(terminalId, epoch, payload, geometry, grid, overscanAboveRows, nextFrameId, runtime, overscanBelowRows);
 }
 
 export interface MuxSurfaceWatchConfig {
@@ -761,6 +773,7 @@ export class MuxSurfaceBaselineCache {
 
     let grid: MuxCellGrid;
     let overscanAboveRows: readonly CellGridRow[] | undefined;
+    let overscanBelowRows: readonly CellGridRow[] | undefined;
 
     if (payload.delta === true) {
       if (!prevMatches || hasOverscan) return undefined;
@@ -785,6 +798,7 @@ export class MuxSurfaceBaselineCache {
     } else {
       const partitioned = partitionMuxRows(payload);
       overscanAboveRows = partitioned.overscanAboveRows;
+      overscanBelowRows = partitioned.overscanBelowRows;
       grid = MuxCellGrid.fromStoredRows(
         cols,
         rows,
@@ -803,6 +817,7 @@ export class MuxSurfaceBaselineCache {
       overscanAboveRows,
       nextFrameId,
       runtime,
+      overscanBelowRows,
     );
 
     if (!hasOverscan) {

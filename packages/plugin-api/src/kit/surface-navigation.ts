@@ -1,5 +1,6 @@
-import type { TerminalSurfaceFrame } from './surface-grid.js';
+import type { TerminalSurfaceFrame, TerminalWriteReceipt } from './surface-grid.js';
 import { isVerifiedCliVersion, type CliVersionRange } from './cli-version.js';
+import { isAfterWriteReceipt } from './surface-actuator.js';
 import { waitFor } from './wait-for.js';
 
 export interface SurfaceNodeMatch {
@@ -54,9 +55,23 @@ export interface SurfaceNavigationOptions<Node extends string> {
   readonly commit?: string;
   /** Supply fresh captures and single-key writes from the caller's terminal interaction lock. */
   capture(): Promise<TerminalSurfaceFrame | undefined>;
-  press(key: string): Promise<void>;
+  press(key: string, options?: { readonly expectSurfaceEpoch?: number }): Promise<void>;
   /** Optional bracketed paste writer for edges carrying `stageText`. */
-  readonly paste?: (text: string) => Promise<void>;
+  readonly paste?: (
+    text: string,
+    options?: { readonly requireBracketedPaste?: boolean; readonly expectSurfaceEpoch?: number },
+  ) => Promise<void>;
+  /** Optional receipt-returning key writer (preferred over `press` when provided). */
+  readonly writeKeys?: (
+    keys: string[],
+    options?: { readonly expectSurfaceEpoch?: number },
+  ) => Promise<TerminalWriteReceipt | undefined>;
+  /** Optional receipt-returning paste writer (preferred over `paste` when provided). */
+  readonly writePaste?: (
+    text: string,
+    submit: boolean,
+    options?: { readonly requireBracketedPaste?: boolean; readonly expectSurfaceEpoch?: number },
+  ) => Promise<TerminalWriteReceipt | undefined>;
   /** Optional event-driven frame watch (e.g. `watchSurface`) used to wake redraw observation immediately. */
   readonly watch?: (listener: (frame: TerminalSurfaceFrame) => void) => () => void;
   validate?(state: SurfaceNavigationState<Node>, frame: TerminalSurfaceFrame): void | Promise<void>;
@@ -143,8 +158,49 @@ function sameBinding(before: TerminalSurfaceFrame, after: TerminalSurfaceFrame, 
     && after.alternateScreen === before.alternateScreen && (!checkSize || after.cols === before.cols && after.rows === before.rows);
 }
 
-async function observeRedraw<Node extends string>(options: SurfaceNavigationOptions<Node>, before: TerminalSurfaceFrame,
-  state: SurfaceNavigationState<Node>, committing: boolean) {
+async function sendNavigationKey<Node extends string>(
+  options: SurfaceNavigationOptions<Node>,
+  key: string,
+  frame: TerminalSurfaceFrame,
+): Promise<TerminalWriteReceipt | undefined> {
+  if (options.writeKeys) {
+    return options.writeKeys([key], {
+      ...(frame.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : {}),
+    });
+  }
+  const keyOpts = frame.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : undefined;
+  await (keyOpts ? options.press(key, keyOpts) : options.press(key));
+  return undefined;
+}
+
+async function sendNavigationPaste<Node extends string>(
+  options: SurfaceNavigationOptions<Node>,
+  text: string,
+  frame: TerminalSurfaceFrame,
+): Promise<TerminalWriteReceipt | undefined> {
+  if (options.writePaste) {
+    return options.writePaste(text, false, {
+      requireBracketedPaste: frame.modes?.bracketedPaste === true,
+      ...(frame.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : {}),
+    });
+  }
+  const pasteOpts = frame.modes?.bracketedPaste === true || frame.surfaceEpoch !== undefined
+    ? {
+        ...(frame.modes?.bracketedPaste === true ? { requireBracketedPaste: true } : {}),
+        ...(frame.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : {}),
+      }
+    : undefined;
+  await (pasteOpts ? options.paste!(text, pasteOpts) : options.paste!(text));
+  return undefined;
+}
+
+async function observeRedraw<Node extends string>(
+  options: SurfaceNavigationOptions<Node>,
+  before: TerminalSurfaceFrame,
+  state: SurfaceNavigationState<Node>,
+  committing: boolean,
+  receipt?: TerminalWriteReceipt,
+) {
   let latest: { frame: TerminalSurfaceFrame; state?: SurfaceNavigationState<Node> } | undefined;
   let previousSignature: string | undefined;
   const wake = options.watch ? (notify: () => void) => options.watch!(() => notify()) : undefined;
@@ -155,6 +211,7 @@ async function observeRedraw<Node extends string>(options: SurfaceNavigationOpti
     // change it. Commit confirmation can verify the new view without another key.
     const detachedCommit = committing && before.coverage === 'detached' && frame.coverage === 'detached';
     if (!sameBinding(before, frame, !detachedCommit)) return { frame, changedBinding: true };
+    if (!isAfterWriteReceipt(frame, receipt)) return undefined;
     const match = readSurfaceNode(options.graph, frame);
     const recognized = signature(match);
     const recognitionChanged = recognized !== signature(state);
@@ -163,8 +220,18 @@ async function observeRedraw<Node extends string>(options: SurfaceNavigationOpti
     latest = { frame, state: match };
     previousSignature = observed;
     if (frame.syncActive === true) return undefined;
-    const revisionsAvailable = frame.coverage === 'continuous' && frame.outputRevision !== undefined && before.outputRevision !== undefined;
-    const settledRevision = revisionsAvailable && frame.outputRevision !== before.outputRevision && (frame.quietMs ?? 0) >= (options.quietMs ?? 80);
+    const epochAdvanced = Boolean(
+      receipt?.surfaceEpoch !== undefined
+      && frame.surfaceEpoch !== undefined
+      && frame.surfaceEpoch > receipt.surfaceEpoch,
+    );
+    const baselineRevision = receipt?.outputRevision !== undefined
+      ? Math.max(before.outputRevision ?? -1, receipt.outputRevision)
+      : before.outputRevision;
+    const revisionsAvailable = frame.coverage === 'continuous' && frame.outputRevision !== undefined && baselineRevision !== undefined;
+    const settledRevision = revisionsAvailable
+      && (frame.outputRevision! > baselineRevision! || epochAdvanced)
+      && (frame.quietMs ?? 0) >= (options.quietMs ?? 80);
     if (settledRevision || (recognitionChanged && stableRecognition && (match || !revisionsAvailable))) return latest;
     return undefined;
   }, { timeoutMs: options.timeoutMs ?? 1800, intervalMs: options.intervalMs ?? 40, wake, maxStallAllowanceMs: 0 });
@@ -176,11 +243,12 @@ async function stageEdgeText<Node extends string>(
   before: TerminalSurfaceFrame,
   stage: NonNullable<SurfaceNavigationEdge<Node>['stageText']>,
 ): Promise<{ status: 'ok'; frame: TerminalSurfaceFrame } | { status: 'binding_changed' | 'redraw_timeout' | 'write_failed'; frame?: TerminalSurfaceFrame; error?: unknown }> {
+  let pasteReceipt: TerminalWriteReceipt | undefined;
   try {
     if (stage.clearKeys) {
-      for (const key of stage.clearKeys) await options.press(key);
+      for (const key of stage.clearKeys) await sendNavigationKey(options, key, before);
     }
-    await options.paste!(stage.text);
+    pasteReceipt = await sendNavigationPaste(options, stage.text, before);
   } catch (error) {
     return { status: 'write_failed', frame: before, error };
   }
@@ -190,6 +258,7 @@ async function stageEdgeText<Node extends string>(
     const frame = await options.capture();
     if (!frame || frame.frameId <= latest.frameId) return undefined;
     if (!sameBinding(before, frame)) return { frame, changedBinding: true };
+    if (!isAfterWriteReceipt(frame, pasteReceipt)) return undefined;
     latest = frame;
     if (frame.syncActive === true) return undefined;
     return stage.verify(frame) ? { frame } : undefined;
@@ -281,7 +350,7 @@ export async function navigateSurface<Node extends string>(options: SurfaceNavig
     allowRollback = false;
     let source = position.frame!;
     if (edge.stageText) {
-      if (!options.paste) return stop({ ...position, status: 'terminal_required', reason: 'no_verified_path' });
+      if (!options.writePaste && !options.paste) return stop({ ...position, status: 'terminal_required', reason: 'no_verified_path' });
       const staged = await stageEdgeText(options, source, edge.stageText);
       if (staged.status !== 'ok') {
         position = { ...position, frame: staged.frame ?? source };
@@ -295,9 +364,10 @@ export async function navigateSurface<Node extends string>(options: SurfaceNavig
       }
       source = staged.frame;
     }
-    try { await options.press(edge.key); }
+    let keyReceipt: TerminalWriteReceipt | undefined;
+    try { keyReceipt = await sendNavigationKey(options, edge.key, source); }
     catch (error) { return { ...position, status: committing ? 'unconfirmed' : 'stopped', reason: 'write_failed', edge: edge.id, error }; }
-    const { redraw, latest } = await observeRedraw(options, source, state, committing);
+    const { redraw, latest } = await observeRedraw(options, source, state, committing, keyReceipt);
     position = { step, frame: redraw?.frame ?? latest?.frame ?? source,
       state: redraw ? ('state' in redraw ? redraw.state : undefined) : latest?.state };
     const status = committing ? 'unconfirmed' : 'stopped';

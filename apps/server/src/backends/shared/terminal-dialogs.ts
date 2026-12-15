@@ -66,15 +66,21 @@ export class TerminalDialogObserver {
       this.frameIds.delete(session.id);
       return undefined;
     }
-    if (frame.paneInMode || frame.truncated || frame.grid.truncated || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) {
-      return this.cachedDialog(session);
-    }
     const seen = this.frameIds.get(session.id);
     if (seen && seen.terminalId === frame.terminalId && seen.epoch === frame.epoch && frame.frameId < seen.frameId) {
       return this.cachedDialog(session);
     }
+    if (frame.passwordInput) {
+      this.frameIds.set(session.id, { terminalId: frame.terminalId, epoch: frame.epoch, frameId: frame.frameId });
+      this.dialogs.delete(session.id);
+      this.interactions.observeFrame(frame, { id: frame.terminalId, epoch: frame.epoch });
+      return undefined;
+    }
+    if (frame.paneInMode || frame.truncated || frame.grid.truncated || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) {
+      return this.cachedDialog(session);
+    }
     this.frameIds.set(session.id, { terminalId: frame.terminalId, epoch: frame.epoch, frameId: frame.frameId });
-    const observed = this.interactions.observe(frame.grid.plainText(), { id: frame.terminalId, epoch: frame.epoch })?.interaction;
+    const observed = this.interactions.observeFrame(frame, { id: frame.terminalId, epoch: frame.epoch })?.interaction;
     const dialog = observed && (this.endorses?.(session, observed) ?? true) ? observed : undefined;
     if (dialog) this.dialogs.set(session.id, dialog);
     else this.dialogs.delete(session.id);
@@ -95,7 +101,7 @@ export class TerminalDialogObserver {
     // A failed lookup is not evidence either: only a terminal that is known to be gone drops the
     // dialog, so a transient error cannot flicker a live card away mid-answer.
     if (!info) return this.cachedDialog(session);
-    if (info.state !== 'running') {
+    if (info.state !== 'running' || info.passwordInput) {
       this.dialogs.delete(session.id);
       this.frameIds.delete(session.id);
       return undefined;
@@ -176,10 +182,9 @@ export class TerminalDialogObserver {
         .finally(() => { reading = false; });
     };
 
-    const syncSurfaceWatch = () => {
+    const syncSurfaceWatch = (current = read()) => {
       if (!this.terminal.watchSurface || this.pumps.get(sessionId) !== entry) return false;
-      const session = read();
-      const targetId = !session.archivedAt ? session.terminalId : undefined;
+      const targetId = !current.archivedAt ? current.terminalId : undefined;
       if (!targetId) {
         entry.unwatch?.();
         entry.unwatch = undefined;
@@ -200,6 +205,7 @@ export class TerminalDialogObserver {
       entry.unwatch?.();
       entry.unwatch = undefined;
       entry.watchedTerminalId = targetId;
+      entry.idleTicks = 0;
       this.frameIds.delete(sessionId);
       entry.unwatch = this.terminal.watchSurface(targetId, frame => {
         if (this.pumps.get(sessionId) !== entry) return;
@@ -217,14 +223,24 @@ export class TerminalDialogObserver {
     if (this.terminal.watchSurface) {
       if (!syncSurfaceWatch()) tick();
       const timer = setInterval(() => {
-        // When `watchSurface` is backed by live pushes for the active terminal, skip rapid polling,
-        // but still verify an active cached dialog every 1.5 s and run a low-frequency 7.5 s safety net
-        // so terminal exits, policy flips, or transient watch failures always self-heal.
-        const hasWatch = syncSurfaceWatch();
-        if (!hasWatch || this.dialogs.has(sessionId) || ++entry.idleTicks >= 5) {
+        // When `watchSurface` is active for the current terminal, skip rapid capture polling;
+        // verify terminal rebinding and active-dialog endorsement in memory, and keep a 7.5 s
+        // low-frequency safety net so terminal exits or transient watch drops self-heal.
+        const current = read();
+        const hasWatch = syncSurfaceWatch(current);
+        if (!hasWatch) {
           entry.idleTicks = 0;
           tick();
+          return;
         }
+        if (this.dialogs.has(sessionId) && !this.cachedDialog(current)) {
+          onChange();
+        }
+        if (entry.watchedTerminalId === current.terminalId && ++entry.idleTicks < 5) {
+          return;
+        }
+        entry.idleTicks = 0;
+        tick();
       }, WATCH_REBIND_MS);
       timer.unref();
       entry.timer = timer;

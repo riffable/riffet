@@ -50,6 +50,11 @@ function cacheCharge(frame: TerminalSurfaceFrame): number {
       bytes += 64 + row.text.length * 2;
     }
   }
+  if (frame.overscanBelowRows?.length) {
+    for (const row of frame.overscanBelowRows) {
+      bytes += 64 + row.text.length * 2;
+    }
+  }
   return bytes;
 }
 

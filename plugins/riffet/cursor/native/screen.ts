@@ -2,11 +2,14 @@ import type { NativeStatus } from '@contracts';
 import {
   AppError, findBackgroundBands, promptInputLeft, readSurface, rowBand, rowStartsDim, sliceGrid,
   surfaceFrameFromString, SurfaceSession,
-  type CellGrid, type GridSlice, type SurfaceAnchor, type SurfaceBinding, type SurfaceComposer,
-  type SurfaceReading, type SurfaceTracker, type SurfaceWatchOptions, type SurfaceZone,
+  type CellGrid, type DraftCodec, type GridSlice, type PasteStep, type SurfaceAnchor, type SurfaceBinding,
+  type SurfaceComposer, type SurfaceReading, type SurfaceTracker, type SurfaceWatchOptions, type SurfaceZone,
   type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
+import {
+  cursorComposerHoldsChunks, cursorComposerHoldsPrompt, cursorPasteText, splitCursorPasteChunks,
+} from '../cli-adapter.js';
 import { readCursorFollowUpTray, summarizeCursorFollowUps, type CursorFollowUpTray, type FollowUps } from './follow-ups.js';
 
 export type { FollowUps } from './follow-ups.js';
@@ -600,8 +603,18 @@ export interface CursorSurface {
 
 const legacyContext = { nativeTurnOpen: false, allowPlainPlaceholder: true };
 
-export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: SurfaceTracker, observe = false, nativeTurnOpen = false): CursorSurface {
-  const context = { ...legacyContext, nativeTurnOpen };
+export function inspectCursorSurface(
+  frame: TerminalSurfaceFrame,
+  tracker?: SurfaceTracker,
+  observe = false,
+  nativeTurnOpen = false,
+  expectedOwnedText?: string,
+): CursorSurface {
+  const context = {
+    ...legacyContext,
+    nativeTurnOpen,
+    ...(expectedOwnedText !== undefined ? { expectedOwnedText } : {}),
+  };
   const reading = tracker
     ? observe ? tracker.observe(frame, context) : tracker.readCurrent(frame, context)
     : readSurface(frame, CURSOR_SURFACE_PROFILE, context);
@@ -657,6 +670,95 @@ export function cursorComposerEmpty(surface: CursorSurface): boolean {
     && (surface.reading.draft === 'empty' || surface.reading.draft === 'placeholder');
 }
 
+const COMPACT_PASTE_CHIP = /\[Pastedtext#\d+\+\d+lines?\]/i;
+const COMPACT_PASTE_CHIP_GLOBAL = /\[Pastedtext#\d+\+\d+lines?\]/gi;
+
+function composerBarLines(frame: TerminalSurfaceFrame, reading: SurfaceReading): string[] | undefined {
+  const composer = reading.zones.composer;
+  if (reading.keyboard !== 'main_composer' || !composer) return undefined;
+  return Array.from({ length: composer.input.bottom - composer.input.top },
+    (_, index) => (frame.grid.rowText(composer.input.top + index) ?? '').trimEnd());
+}
+
+/** Split Cursor input around bare bracketed-paste tokens and verify each staged prefix (plus slash menus). */
+export function cursorPasteChunks(rawText: string): readonly PasteStep<CursorSurface>[] {
+  const chunks = splitCursorPasteChunks(rawText);
+  return chunks.map((chunk, index) => {
+    const prefix = chunks.slice(0, index + 1);
+    const finalChunk = index === chunks.length - 1;
+    return {
+      kind: 'text' as const,
+      text: chunk,
+      verify: (frame, _reading, _accumulated, state) => {
+        const surface = state ?? inspectCursorSurface(frame);
+        if (!surface.barLines || surface.state.phase !== 'idle' || surface.controls.followUps) return false;
+        if (!rawText) return true;
+        const matched = finalChunk
+          ? cursorComposerHoldsPrompt(surface.barLines, rawText)
+          : cursorComposerHoldsChunks(surface.barLines, prefix);
+        if (!matched) return false;
+        // The draft can paint before the native command menu replaces the footer.
+        return !finalChunk || (rawText !== '/summarize' && rawText !== '/clear') || surface.selectedCommand === rawText;
+      },
+    };
+  });
+}
+
+/** Match Cursor's collapsed paste chips, attachments, wrapped rows, and 6-row scrolled tail. */
+export function cursorDraftMatches(frame: TerminalSurfaceFrame, reading: SurfaceReading, expectedText: string): boolean {
+  const barLines = composerBarLines(frame, reading);
+  if (!barLines?.length) return false;
+  if (!expectedText.trim()) return reading.draft === 'empty' || reading.draft === 'placeholder';
+  return cursorComposerHoldsPrompt(barLines, expectedText);
+}
+
+/** The paste began at an empty, leased composer; accept fragments or collapsed chips that came from this prompt. */
+export function isOwnedCursorPasteDraft(draftText: string | undefined, attemptedText: string): boolean {
+  const draft = draftText?.replace(/\s+/g, '');
+  const prompt = splitCursorPasteChunks(attemptedText).join('').replace(/\s+/g, '');
+  if (!draft || !prompt) return false;
+  if (prompt.includes(draft)) return true;
+  if (!COMPACT_PASTE_CHIP.test(draft)) return false;
+  return draft.split(COMPACT_PASTE_CHIP_GLOBAL).every(part => !part || prompt.includes(part));
+}
+
+export const CURSOR_DRAFT_CODEC: DraftCodec<CursorSurface> = {
+  // Defer binding through a closure to avoid a circular-module TDZ with `cli-adapter.ts`.
+  normalize: rawText => cursorPasteText(rawText),
+  chunk: rawText => cursorPasteChunks(rawText),
+  matchChip: (draftText, expectedText, frame, reading) =>
+    /\[(?:Pasted text|Image) #\d+\b/i.test(draftText) && cursorDraftMatches(frame, reading, expectedText),
+  matchCustom: (frame, reading, expectedText) => cursorDraftMatches(frame, reading, expectedText),
+  isOwnedPrefix: (draftText, attemptedText, _frame, reading) =>
+    reading.keyboard === 'main_composer' && isOwnedCursorPasteDraft(draftText, attemptedText),
+};
+
+export function matchesCursorBinding(frame: TerminalSurfaceFrame, binding: SurfaceBinding): boolean {
+  if (frame.terminalId !== binding.id || frame.epoch !== binding.epoch) return false;
+  if (binding.paneId !== undefined && frame.paneId !== binding.paneId) return false;
+  if (binding.streamId !== undefined && frame.streamId !== binding.streamId) return false;
+  return true;
+}
+
+/**
+ * Consume a host-pushed or captured `TerminalSurfaceFrame` directly after verifying its terminal binding/epoch.
+ * Returns `undefined` when the frame belongs to a stale lease so callers fall back to a fresh capture.
+ */
+export function observeCursorSurfaceFrame(
+  frame: TerminalSurfaceFrame,
+  binding: SurfaceBinding,
+  tracker?: SurfaceTracker,
+  nativeTurnOpen = false,
+): CursorSurface | undefined {
+  if (!matchesCursorBinding(frame, binding)) return undefined;
+  return inspectCursorSurface(frame, tracker, true, nativeTurnOpen);
+}
+
+export interface CursorControlSample {
+  readonly frame: TerminalSurfaceFrame;
+  readonly surface: CursorSurface;
+}
+
 const SURFACE_SESSION_OPTIONS = {
   allowPlainPlaceholder: true,
   staleError: () => new AppError('TERMINAL_INTERACTION_STALE', 'The terminal changed during the interaction', 409),
@@ -683,6 +785,17 @@ function legacyFrame(text: string): TerminalSurfaceFrame {
   });
 }
 
+/** Subscribes to live pushed surface frames via the unified `SurfaceSession`, or returns `undefined` when unsupported. */
+export function watchCursorSurface(
+  terminals: AgentTerminals,
+  terminalId: string,
+  onFrame: (frame: TerminalSurfaceFrame, reason?: string) => void,
+  options?: SurfaceWatchOptions,
+): (() => void) | undefined {
+  if (!terminals.watchSurface || terminals.supportsSurfaceWatch?.(terminalId) === false) return undefined;
+  return cursorSurfaceSession(terminals).watch(terminalId, onFrame, options);
+}
+
 /** Returns a `waitFor`-compatible wake callback backed by `watchSurface` when the host exposes it. */
 export function createCursorSurfaceWake(
   terminals: AgentTerminals,
@@ -697,13 +810,33 @@ export async function captureCursorPane(terminals: AgentTerminals, binding: Surf
   return cursorSurfaceSession(terminals).capture(binding, { fresh });
 }
 
-export async function captureCursorControl(control: AgentTerminalControl, binding: SurfaceBinding): Promise<TerminalSurfaceFrame | undefined> {
-  return controlSession.capture(binding, { control, throwOnStale: true });
+export async function captureCursorControl(
+  control: AgentTerminalControl,
+  binding: SurfaceBinding,
+  terminals?: AgentTerminals,
+): Promise<TerminalSurfaceFrame | undefined> {
+  const session = terminals ? cursorSurfaceSession(terminals) : controlSession;
+  return session.capture(binding, { control, throwOnStale: true });
 }
 
-export async function readCursorControl(control: AgentTerminalControl, binding: SurfaceBinding, tracker?: SurfaceTracker): Promise<CursorSurface | undefined> {
-  const frame = await captureCursorControl(control, binding);
-  return frame && inspectCursorSurface(frame, tracker);
+export async function readCursorControlSample(
+  control: AgentTerminalControl,
+  binding: SurfaceBinding,
+  tracker?: SurfaceTracker,
+  expectedOwnedText?: string,
+  terminals?: AgentTerminals,
+): Promise<CursorControlSample | undefined> {
+  const frame = await captureCursorControl(control, binding, terminals);
+  return frame && { frame, surface: inspectCursorSurface(frame, tracker, false, false, expectedOwnedText) };
+}
+
+export async function readCursorControl(
+  control: AgentTerminalControl,
+  binding: SurfaceBinding,
+  tracker?: SurfaceTracker,
+  terminals?: AgentTerminals,
+): Promise<CursorSurface | undefined> {
+  return (await readCursorControlSample(control, binding, tracker, undefined, terminals))?.surface;
 }
 
 /** String-only entry points used by warmup and the host's dialog settle check. */

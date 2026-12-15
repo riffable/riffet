@@ -8,7 +8,7 @@ import { terminalEnvironment } from '../environment.js';
 import { AppError } from '../errors.js';
 import { terminalColorFgBg } from './appearance.js';
 import { muxExecutable } from './mux-bin.js';
-import type { MuxHost, MuxPasteOptions, MuxReadTextMode, MuxSendKeysOptions } from './mux-host.js';
+import type { MuxHost, MuxPasteOptions, MuxReadTextMode, MuxSendKeysOptions, MuxWriteReceipt } from './mux-host.js';
 import {
   HOST_TERMINAL_ENV,
   LAUNCH_MARKER,
@@ -54,10 +54,10 @@ export interface TerminalHost {
   writeInput(runtime: TerminalRuntime, bytes: Buffer): void;
 
   /** Sends normalized terminal keys (e.g. `['Enter']`, `['C-c']`). */
-  sendKeys(id: string, keys: readonly string[], options?: MuxSendKeysOptions): Promise<void>;
+  sendKeys(id: string, keys: readonly string[], options?: MuxSendKeysOptions): Promise<MuxWriteReceipt | void>;
 
   /** Stages (if needed) and pastes a pre-sanitized payload into the pane. */
-  pastePayload(id: string, payload: string, hooks?: TerminalHostPasteHooks, options?: MuxPasteOptions): Promise<void>;
+  pastePayload(id: string, payload: string, hooks?: TerminalHostPasteHooks, options?: MuxPasteOptions): Promise<MuxWriteReceipt | void>;
 
   /** Reads visible or scrollback text from the pane without attaching. */
   captureText(
@@ -166,14 +166,14 @@ export class MuxTerminalHost implements TerminalHost {
     runtime.mux.writeInput(bytes);
   }
 
-  async sendKeys(id: string, keys: readonly string[], options?: MuxSendKeysOptions): Promise<void> {
-    if (!keys.length) return;
-    await this.deps.muxHost.sendKeys(id, keys, options);
+  async sendKeys(id: string, keys: readonly string[], options?: MuxSendKeysOptions): Promise<MuxWriteReceipt | void> {
+    if (!keys.length) return undefined;
+    return await this.deps.muxHost.sendKeys(id, keys, options);
   }
 
-  async pastePayload(id: string, payload: string, hooks?: TerminalHostPasteHooks, options?: MuxPasteOptions): Promise<void> {
+  async pastePayload(id: string, payload: string, hooks?: TerminalHostPasteHooks, options?: MuxPasteOptions): Promise<MuxWriteReceipt | void> {
     hooks?.beforeWrite?.();
-    await this.deps.muxHost.paste(id, payload, options);
+    return await this.deps.muxHost.paste(id, payload, options);
   }
 
   captureText(

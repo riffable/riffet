@@ -1,13 +1,16 @@
 import { join } from 'node:path';
 import type { ApprovalMode, NativeInteractionResponse, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent } from '@contracts';
-import { AppError, firstMessageTitlePatch, nativeTitlePatch, UNKNOWN_ESCALATION_MS, type AwakeClock, type StatsSink } from '@riffet/plugin-api/kit';
+import { AppError, firstMessageTitlePatch, nativeTitlePatch, UNKNOWN_ESCALATION_MS, type AwakeClock, type StatsSink, type SurfaceWatchOptions } from '@riffet/plugin-api/kit';
 import { type AgentDispatchHold, type AgentInterruptOutcome, type AgentProjectView, type AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import type { CursorLaunchProfile } from '../cli-driver.js';
 import type { CursorPort } from '../host-port.js';
 import { strictInputHandle } from './strict-input-handle.js';
 import { workspaceChatsDir } from './chat-store.js';
 import { readJobLog } from './job-log.js';
-import { captureCursorPane, createCursorSurfaceWake, cursorComposerEmpty, readCursorControl } from './screen.js';
+import {
+  captureCursorPane, createCursorSurfaceWake, cursorComposerEmpty, matchesCursorBinding,
+  readCursorControlSample, watchCursorSurface,
+} from './screen.js';
 import { cursorTerminalSteerIdle } from './steer-surface.js';
 import { normalizeNativeModelSelection } from './model-catalog.js';
 import type { CursorParameterizedModel } from './model-parameters.js';
@@ -46,12 +49,12 @@ export type { NativeTurnObserver, SettledCursorTurn } from './turn-observer.js';
 const MAX_PREVIOUS_CHATS = 8;
 /** Minimum spacing between event-driven surface wake ticks on a watch. */
 const SURFACE_WAKE_COOLDOWN_MS = 80;
-const WATCH_SURFACE_OPTIONS = {
+const WATCH_SURFACE_OPTIONS: SurfaceWatchOptions = {
   mode: 'sync_or_quiet',
   quietMs: 80,
   maxIntervalMs: 300,
   deltaOnly: true,
-} as const;
+};
 
 export interface NativeServiceOptions {
   configDir: string;
@@ -345,8 +348,7 @@ export class NativeService {
   }
 
   private syncSurfaceWatch(watch: Watch, terminalId: string): void {
-    const watchSurface = this.port.terminals.watchSurface;
-    if (!watchSurface) return;
+    if (!this.port.terminals.watchSurface) return;
     if (this.port.terminals.supportsSurfaceWatch && !this.port.terminals.supportsSurfaceWatch(terminalId)) {
       watch.detachSurfaceWatch();
       return;
@@ -355,15 +357,25 @@ export class NativeService {
     watch.detachSurfaceWatch();
     let attaching = true;
     watch.surfaceTerminalId = terminalId;
-    watch.surfaceUnwatch = watchSurface.call(
+    const unwatch = watchCursorSurface(
       this.port.terminals,
       terminalId,
-      () => {
+      frame => {
+        if (!watch.closed && !frame.syncActive
+          && (!watch.pendingSurfaceFrame || frame.terminalId !== watch.pendingSurfaceFrame.terminalId
+            || frame.epoch !== watch.pendingSurfaceFrame.epoch || frame.frameId >= watch.pendingSurfaceFrame.frameId)) {
+          watch.pendingSurfaceFrame = frame;
+        }
         if (attaching) return;
         this.onSurfaceChanged(watch);
       },
       WATCH_SURFACE_OPTIONS,
     );
+    if (!unwatch) {
+      watch.surfaceTerminalId = undefined;
+      return;
+    }
+    watch.surfaceUnwatch = unwatch;
     attaching = false;
   }
 
@@ -522,19 +534,21 @@ export class NativeService {
       // Submit path: writes that are silently rejected must throw, never resolve as success.
       const control = strictInputHandle(raw);
       const info = await this.port.terminals.get(session.terminalId!);
-      const read = () => readCursorControl(control, info, tracker);
+      const readSample = (expectedOwnedText?: string) =>
+        readCursorControlSample(control, info, tracker, expectedOwnedText, this.port.terminals);
       const wake = createCursorSurfaceWake(this.port.terminals, info.id, CURSOR_INTERACTION_WATCH_OPTIONS);
-      const initialSurface = await read();
+      const initialSample = await readSample();
       const unproven = () => new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The Cursor tray input is still unconfirmed', 409);
       const empty = async () => {
         const frame = await control.surfaceFrame?.();
         return !!frame && cursorTerminalSteerIdle(frame);
       };
       if (proveFallback && (info.ownerId || !await empty())) throw unproven();
-      if (info.ownerId && initialSurface && !cursorComposerEmpty(initialSurface)) {
+      if (info.ownerId && initialSample && !cursorComposerEmpty(initialSample.surface)) {
         throw new AppError('CLI_BUSY', 'The terminal is currently controlled in the browser; release control or clear the draft first', 409);
       }
-      const surface = proveFallback ? initialSurface : await leaveSubview(control, read, initialSurface, wake);
+      const sample = proveFallback ? initialSample : await leaveSubview(control, readSample, initialSample, wake);
+      const surface = sample?.surface;
       const interaction = await this.port.dialogs.current(session.id);
       if (interaction) throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection first', 409);
       if (surface?.state.phase !== 'idle') {
@@ -545,21 +559,25 @@ export class NativeService {
       const current = this.port.getSession(session.id);
       this.refreshTurnIdentity(current);
       if (this.turns.hasOpenTurn(current, this.turns.activeLiveTurn(current))) throw new AppError('CLI_BUSY', 'The CLI still has an active turn; the message stays queued', 409);
-      if (!proveFallback && !await clearComposerInput(control, read, surface, undefined, wake)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; the message stays queued', 409);
+      if (!proveFallback && sample && !await clearComposerInput(control, readSample, sample, undefined, wake)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; the message stays queued', 409);
       const target = await this.deliveryTarget(session.id, info);
       if (proveFallback && (!await proveFallback(target) || !await empty())) throw unproven();
-      await beforeWrite(target);
       const watch = this.watches.get(session.id);
-      if (watch) {
-        watch.submittedInput = undefined;
-        watch.failedDraftBlocked = undefined;
-        const emptySurface = await read();
-        const owner = runId ?? (await this.port.unfinishedRuns(session.id)).find(run => run.delivery === 'dispatching' && !run.intent)?.id;
-        if (owner && target.chatId && !info.ownerId && emptySurface && cursorComposerEmpty(emptySurface)) {
-          watch.submittedInput = { runId: owner, terminalId: info.id, epoch: info.epoch, nativeSessionId: target.chatId, text };
-        }
-      }
-      await writePrompt(control, read, text, wake);
+      await writePrompt(control, readSample, text, {
+        wake,
+        commitFence: async () => {
+          await beforeWrite(target);
+          if (watch) {
+            watch.submittedInput = undefined;
+            watch.failedDraftBlocked = undefined;
+            const emptySample = await readSample();
+            const owner = runId ?? (await this.port.unfinishedRuns(session.id)).find(run => run.delivery === 'dispatching' && !run.intent)?.id;
+            if (owner && target.chatId && !info.ownerId && emptySample && cursorComposerEmpty(emptySample.surface)) {
+              watch.submittedInput = { runId: owner, terminalId: info.id, epoch: info.epoch, nativeSessionId: target.chatId, text };
+            }
+          }
+        },
+      });
       if (watch && /^\/clear(?:\s|$)/.test(text.trim())) watch.clearedAt = Date.now();
     });
   }
@@ -828,7 +846,11 @@ export class NativeService {
       const chat = watch.chat;
       const root = chat?.rootId;
       const screenTurn = chat?.turnId() ?? root;
-      const frame = await captureCursorPane(this.port.terminals, info).catch(() => undefined);
+      const pushed = watch.pendingSurfaceFrame;
+      watch.pendingSurfaceFrame = undefined;
+      const frame = pushed && !pushed.syncActive && matchesCursorBinding(pushed, info)
+        ? pushed
+        : await captureCursorPane(this.port.terminals, info).catch(() => undefined);
       const shown = frame && !frame.paneInMode && !frame.paneDead && !frame.truncated && !frame.grid.truncated
         ? await this.port.dialogs.current(session.id) : undefined;
       if (watch.closed || this.configs.restarting(session.id)) return;
@@ -923,12 +945,12 @@ export class NativeService {
     await this.port.terminals.interact(pane.terminalId, async raw => {
       const control = strictInputHandle(raw);
       const terminal = await this.port.terminals.get(pane.terminalId);
-      const read = () => readCursorControl(control, terminal);
+      const readSample = () => readCursorControlSample(control, terminal, undefined, undefined, this.port.terminals);
       const wake = createCursorSurfaceWake(this.port.terminals, pane.terminalId, CURSOR_INTERACTION_WATCH_OPTIONS);
-      const surface = await read();
-      if (!surface || (paneError !== undefined && surface.state.error !== paneError) || !restoredDraftMatches(surface, submitted, leased) || !stillOwned()) return;
+      const sample = await readSample();
+      if (!sample || (paneError !== undefined && sample.surface.state.error !== paneError) || !restoredDraftMatches(sample.surface, submitted, leased) || !stillOwned()) return;
       matched = true;
-      cleared = await clearRestoredDraft(control, read, surface, submitted, () => {
+      cleared = await clearRestoredDraft(control, readSample, sample, submitted, () => {
         if (!stillOwned()) throw new AppError('CLI_BUSY', 'The terminal owner changed', 409);
       }, leased, wake);
       if (cleared) { watch.clearedFailedDraft = run.id; watch.failedDraftBlocked = undefined; }

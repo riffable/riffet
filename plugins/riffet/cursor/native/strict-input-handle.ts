@@ -34,8 +34,20 @@ export function strictInputHandle(control: AgentTerminalControl): AgentTerminalC
   const wrapped: AgentTerminalControl = {
     screen: control.screen.bind(control),
     ...(control.surfaceFrame ? { surfaceFrame: control.surfaceFrame.bind(control) } : {}),
-    keys: keys => guard('keys', () => control.keys(keys)),
-    paste: (text, submit) => guard('paste', () => control.paste(text, submit)),
+    keys: (keys, options) => guard('keys', () => (options !== undefined ? control.keys(keys, options) : control.keys(keys))),
+    paste: (text, submit, options) => guard('paste', () => (options !== undefined ? control.paste(text, submit, options) : control.paste(text, submit))),
+    ...(control.writeKeys
+      ? {
+          writeKeys: (keys, options) =>
+            guard('keys', () => (options !== undefined ? control.writeKeys!(keys, options) : control.writeKeys!(keys))),
+        }
+      : {}),
+    ...(control.writePaste
+      ? {
+          writePaste: (text, submit, options) =>
+            guard('paste', () => (options !== undefined ? control.writePaste!(text, submit, options) : control.writePaste!(text, submit))),
+        }
+      : {}),
   };
   wrappers.set(control, wrapped);
   return wrapped;

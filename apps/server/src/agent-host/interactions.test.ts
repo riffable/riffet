@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { surfaceFrameFromString } from '@riffet/plugin-api/kit';
-import type { NativeInteraction, NativeInteractionResponse, Session } from '../../../../packages/contracts/src/index.js';
+import { surfaceFrameFromString, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { CURSOR_APPROVAL_SCROLLBACK_ROWS, type NativeInteraction, type NativeInteractionResponse, type Session } from '../../../../packages/contracts/src/index.js';
 import type { TerminalInteractionControl, TerminalService } from '../terminal/service.js';
 import { NativeInteractions } from './interactions.js';
 
@@ -467,5 +467,196 @@ describe('NativeInteractions Cursor question execution', () => {
     await expect(interactions.respond(session, response(shown!, 'copy-mode-blocked', { selectedIds: ['option-0'] })))
       .rejects.toMatchObject({ code: 'NATIVE_INTERACTION_STALE' });
     expect(keys).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on frame.passwordInput in current(), observeFrame(), and respond()', async () => {
+    const raw = question(1);
+    const writeKeys = vi.fn(async () => ({ outputRevision: 2, surfaceEpoch: 10 }));
+    let passwordInput = true;
+    const frameOf = (): TerminalSurfaceFrame => ({
+      ...surfaceFrameFromString(raw, { styleAvailable: false, terminalId: 'terminal-1', epoch: 1 }),
+      passwordInput,
+      surfaceEpoch: 10,
+    });
+    const control: TerminalInteractionControl = {
+      screen: vi.fn(async () => raw),
+      surfaceFrame: vi.fn(async () => frameOf()),
+      keys: vi.fn(async () => undefined),
+      paste: vi.fn(async () => undefined),
+      writeKeys,
+    };
+    const terminal = {
+      get: async () => ({ id: 'terminal-1', epoch: 1, state: 'running' }),
+      screen: vi.fn(async () => raw),
+      surfaceFrame: vi.fn(async () => frameOf()),
+      withInteraction: async <T>(_id: string, task: (c: TerminalInteractionControl) => Promise<T>) => task(control),
+    } as unknown as TerminalService;
+    const interactions = new NativeInteractions(terminal);
+
+    expect(interactions.observeFrame(frameOf(), { id: 'terminal-1', epoch: 1 })).toBeUndefined();
+    expect(await interactions.current(session)).toBeNull();
+
+    // Allow initial observation, then flip passwordInput before respond(): must reject stale with zero writes.
+    passwordInput = false;
+    const shown = await interactions.current(session);
+    expect(shown).not.toBeNull();
+
+    passwordInput = true;
+    await expect(interactions.respond(session, response(shown!, 'pwd-blocked', { selectedIds: ['option-0'] })))
+      .rejects.toMatchObject({ code: 'NATIVE_INTERACTION_STALE' });
+    expect(writeKeys).not.toHaveBeenCalled();
+  });
+
+  it('recovers tall scrolled approvals directly from frame.overscanAboveRows without legacy scrollback reads', async () => {
+    const rule = '  ────────────────────────────────────────────────';
+    const full = [
+      rule,
+      '  Approval 1 of 6',
+      '',
+      '  .../src/example.ts +33 -9',
+      rule,
+      '  + first line',
+      '  + last line',
+      '  … truncated (7 more lines)',
+      '',
+      '  Write to this file?',
+      '  in /tmp/workspace/src/example.ts',
+      '   → Proceed (y)',
+      '     Reject & propose changes (esc or n or p)',
+      '     Add Write(/tmp/.../example.ts) to allowlist? (tab)',
+      '     Run Everything (shift+tab)',
+      '',
+      '  ←/→ to switch approval',
+    ].join('\n');
+    const lines = full.split('\n');
+    const visibleLines = lines.slice(-12);
+    const aboveLines = lines.slice(0, -12);
+    const visibleText = visibleLines.join('\n');
+
+    const buildFrame = (overscanAbove?: number): TerminalSurfaceFrame => ({
+      ...surfaceFrameFromString(visibleText, { styleAvailable: true, terminalId: 'terminal-1', epoch: 1 }),
+      surfaceEpoch: 7,
+      ...(overscanAbove
+        ? { overscanAbove, overscanAboveRows: aboveLines.map(text => ({ text })) }
+        : {}),
+    });
+
+    const screenFallback = vi.fn(async () => full);
+    const surfaceFrame = vi.fn(async (_id: string, opts?: { fresh?: boolean; overscanAbove?: number }) => buildFrame(opts?.overscanAbove));
+    const terminal = {
+      get: async () => ({ id: 'terminal-1', epoch: 1, state: 'running' }),
+      screen: screenFallback,
+      surfaceFrame,
+      withInteraction: async <T>(_id: string, task: (c: TerminalInteractionControl) => Promise<T>) => task({
+        screen: screenFallback,
+        surfaceFrame: async opts => buildFrame(opts?.overscanAbove),
+        keys: async () => undefined,
+        paste: async () => undefined,
+      }),
+    } as unknown as TerminalService;
+
+    const interactions = new NativeInteractions(terminal, {
+      approvalDialogScrolls: true,
+      settledScreen: text => text === '→ Add a follow-up',
+    });
+
+    const viaObserve = interactions.observeFrame(buildFrame(CURSOR_APPROVAL_SCROLLBACK_ROWS), { id: 'terminal-1', epoch: 1 });
+    expect(viaObserve?.interaction.title).toBe('Write to this file?');
+    expect(viaObserve?.interaction.message).toContain('+ first line');
+
+    const viaCurrent = await interactions.current(session);
+    expect(viaCurrent?.title).toBe('Write to this file?');
+    expect(viaCurrent?.options).toHaveLength(4);
+    expect(surfaceFrame).toHaveBeenCalledWith('terminal-1', { fresh: true, overscanAbove: CURSOR_APPROVAL_SCROLLBACK_ROWS });
+    expect(screenFallback).not.toHaveBeenCalled();
+  });
+
+  it('passes expectSurfaceEpoch & bracketedPaste guards to writeKeys/writePaste and anchors redraws to write receipts', async () => {
+    const other = 'guarded answer';
+    let screen = question(1, { focus: 2 });
+    let surfaceEpoch = 30;
+    let outputRevision = 100;
+    let staleReadsRemaining = 0;
+
+    const makeFrame = (): TerminalSurfaceFrame => ({
+      ...surfaceFrameFromString(screen, { styleAvailable: false, terminalId: 'terminal-1', epoch: 1 }),
+      surfaceEpoch,
+      outputRevision,
+      modes: { bracketedPaste: true, applicationCursor: false, focusReporting: false, kittyKeyboardFlags: 0 },
+    });
+
+    const writePaste = vi.fn(async (text: string, submit: boolean, opts?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }) => {
+      expect(text).toBe(other);
+      expect(submit).toBe(false);
+      expect(opts).toEqual({ requireBracketedPaste: true, expectSurfaceEpoch: 30 });
+      // Keep stale outputRevision for 2 reads to prove isAfterWriteReceipt waits for post-write output.
+      staleReadsRemaining = 2;
+      screen = question(1, { focus: 2, other: [other] });
+      return { bytesWritten: text.length, outputRevision: 100, surfaceEpoch: 30 };
+    });
+
+    const writeKeys = vi.fn(async (keys: string[], opts?: { expectSurfaceEpoch?: number }) => {
+      expect(keys).toEqual(['Enter']);
+      expect(opts).toEqual({ expectSurfaceEpoch: 31 });
+      staleReadsRemaining = 1;
+      screen = question(2);
+      return { bytesWritten: 1, outputRevision: 101, surfaceEpoch: 31 };
+    });
+
+    let postPasteSkipped = 0;
+    let postEnterSkipped = 0;
+
+    const control: TerminalInteractionControl = {
+      screen: async () => screen,
+      surfaceFrame: vi.fn(async () => {
+        if (staleReadsRemaining > 0) {
+          staleReadsRemaining -= 1;
+          if (writeKeys.mock.calls.length > 0) postEnterSkipped += 1;
+          else if (writePaste.mock.calls.length > 0) postPasteSkipped += 1;
+          // Return pre-write outputRevision even though screen already updated in fixture:
+          // NativeInteractions must wait until outputRevision advances past the receipt.
+          return makeFrame();
+        }
+        if (writeKeys.mock.calls.length > 0 && outputRevision === 101) {
+          outputRevision = 102;
+          surfaceEpoch = 32;
+        } else if (writePaste.mock.calls.length > 0 && outputRevision === 100) {
+          outputRevision = 101;
+          surfaceEpoch = 31;
+        }
+        return makeFrame();
+      }),
+      keys: vi.fn(async () => { throw new Error('should prefer writeKeys'); }),
+      paste: vi.fn(async () => { throw new Error('should prefer writePaste'); }),
+      writeKeys,
+      writePaste,
+    };
+
+    const terminal = {
+      get: async () => ({ id: 'terminal-1', epoch: 1, state: 'running' }),
+      screen: async () => screen,
+      surfaceFrame: async () => makeFrame(),
+      withInteraction: async <T>(_id: string, task: (c: TerminalInteractionControl) => Promise<T>) => task(control),
+    } as unknown as TerminalService;
+
+    const interactions = new NativeInteractions(terminal);
+    const current = (await interactions.current(session))!;
+    const result = await settle(interactions.respond(session, response(current, 'receipt-anchored', { otherText: other })));
+    expect(result.status).toBe('advanced');
+    expect(result.interaction?.questionIndex).toBe(2);
+    expect(writePaste).toHaveBeenCalledOnce();
+    expect(writeKeys).toHaveBeenCalledOnce();
+    expect(postPasteSkipped).toBe(2);
+    expect(postEnterSkipped).toBe(1);
+  });
+
+  it('keeps feedback-prompt auto-dismiss scoped to scrolling approvals unless dismissFeedbackPrompt is provided', async () => {
+    const feedback = '  → Tell the agent what to do instead';
+    const h = harness(commandPermission(), [{ keys: ['Enter'], screen: feedback }]);
+    const current = (await h.interactions.current(session))!;
+    // Default non-scrolling backend must NOT auto-press Enter on Cursor's feedback prompt regex.
+    const completed = await settle(h.interactions.respond(session, response(current, 'no-vendor-leak', { action: 'option:option-0' })));
+    expect(completed.status).toBe('completed');
+    expect(h.calls).toEqual([{ keys: ['Enter'] }]);
   });
 });

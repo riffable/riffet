@@ -8,7 +8,7 @@ import type {
   TerminalServerMessage, TerminalSignalName, TerminalSignalTarget, TerminalSnapshotInfo,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET } from '../../../../packages/contracts/src/index.js';
-import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
+import type { TerminalSurfaceFrame, TerminalWriteReceipt } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { AppError, requireString } from '../errors.js';
 import { snapshot, type ProcessRow } from '../process/index.js';
 import { stopInstances } from '../process/stop.js';
@@ -576,6 +576,22 @@ export class TerminalService {
         stepTail = result.then(() => undefined, () => undefined);
         return result;
       };
+      const writeKeys = (keys: string[], keyOptions?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined> => step(async () => {
+        this.assertInteractionCurrent(id, transaction);
+        let receipt: TerminalWriteReceipt | undefined;
+        if (keys.length) {
+          this.beforeInteractionWrite(id, transaction);
+          receipt = (await this.locks.withSurfaceMutation(id, () => this.host.sendKeys(id, keys, keyOptions))) ?? undefined;
+        } else this.locks.bumpSurfaceGeneration(id);
+        this.assertInteractionCurrent(id, transaction);
+        return receipt;
+      });
+      const writePaste = (text: string, submit: boolean, pasteOptions?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined> => step(async () => {
+        this.assertInteractionCurrent(id, transaction);
+        const receipt = await this.pasteToTerminal(id, text, submit, transaction, pasteOptions);
+        this.assertInteractionCurrent(id, transaction);
+        return receipt;
+      });
       const control: TerminalInteractionControl = {
         surfaceFrame: frameOptions => step(async () => {
           this.assertInteractionCurrent(id, transaction);
@@ -591,21 +607,10 @@ export class TerminalService {
           this.assertInteractionCurrent(id, transaction);
           return result;
         }),
-        keys: (keys, keyOptions) => step(async () => {
-          this.assertInteractionCurrent(id, transaction);
-          if (keys.length) {
-            this.beforeInteractionWrite(id, transaction);
-            await this.locks.withSurfaceMutation(id, () => this.host.sendKeys(id, keys, keyOptions));
-          } else {
-            this.locks.bumpSurfaceGeneration(id);
-          }
-          this.assertInteractionCurrent(id, transaction);
-        }),
-        paste: (text, submit, pasteOptions) => step(async () => {
-          this.assertInteractionCurrent(id, transaction);
-          await this.pasteToTerminal(id, text, submit, transaction, pasteOptions);
-          this.assertInteractionCurrent(id, transaction);
-        }),
+        keys: async (keys, keyOptions) => { await writeKeys(keys, keyOptions); },
+        paste: async (text, submit, pasteOptions) => { await writePaste(text, submit, pasteOptions); },
+        writeKeys,
+        writePaste,
       };
 
       try { return await task(control); }
@@ -682,36 +687,28 @@ export class TerminalService {
     });
   }
 
-  async paste(id: string, text: string, submit: boolean): Promise<void> {
+  async paste(id: string, text: string, submit: boolean, options?: MuxPasteOptions): Promise<void> {
     await this.ensureRestored(id);
     if (typeof text !== 'string' || text.length > MAX_INPUT_CHARS) throw new AppError('INVALID_TERMINAL_INPUT', `Terminal input must be a string up to ${MAX_INPUT_CHARS} characters`);
     await this.locks.withExternalMutation(id, async () => {
       const info = this.store.getTerminal(id);
       if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
-      await this.pasteToTerminal(id, text, submit);
+      await this.pasteToTerminal(id, text, submit, undefined, options);
     });
   }
 
-  private async pasteToTerminal(
-    id: string,
-    text: string,
-    submit: boolean,
-    transaction?: InteractionTransaction,
-    pasteOptions?: MuxPasteOptions,
-  ): Promise<void> {
+  private async pasteToTerminal(id: string, text: string, submit: boolean, transaction?: InteractionTransaction, pasteOptions?: MuxPasteOptions): Promise<TerminalWriteReceipt | undefined> {
     if (typeof text !== 'string' || text.length > MAX_INPUT_CHARS) throw new AppError('INVALID_TERMINAL_INPUT', `Terminal input must be a string up to ${MAX_INPUT_CHARS} characters`);
     if (transaction) this.assertInteractionCurrent(id, transaction);
     // Strip embedded bracketed-paste markers so text cannot break out of bracketed paste.
     const payload = text.replace(/\x1b\[20[01]~/g, '');
-    await this.locks.withSurfaceMutation(id, async () => {
+    return await this.locks.withSurfaceMutation(id, async () => {
       const hooks: TerminalHostPasteHooks | undefined = transaction
-        ? {
-            beforeWrite: () => this.beforeInteractionWrite(id, transaction),
-            assertCurrent: () => this.assertInteractionCurrent(id, transaction),
-          }
+        ? { beforeWrite: () => this.beforeInteractionWrite(id, transaction), assertCurrent: () => this.assertInteractionCurrent(id, transaction) }
         : undefined;
+      let receipt: TerminalWriteReceipt | undefined;
       if (payload) {
-        await this.host.pastePayload(id, payload, hooks, pasteOptions);
+        receipt = (await this.host.pastePayload(id, payload, hooks, pasteOptions)) ?? undefined;
         hooks?.assertCurrent?.();
       }
       if (submit) {
@@ -720,21 +717,20 @@ export class TerminalService {
           hooks?.assertCurrent?.();
         }
         hooks?.beforeWrite?.();
-        const keyOptions: MuxSendKeysOptions | undefined = pasteOptions?.expectSurfaceEpoch !== undefined
-          ? { expectSurfaceEpoch: pasteOptions.expectSurfaceEpoch }
-          : undefined;
-        await this.host.sendKeys(id, ['Enter'], keyOptions);
+        const keyOptions = pasteOptions?.expectSurfaceEpoch !== undefined ? { expectSurfaceEpoch: pasteOptions.expectSurfaceEpoch } : undefined;
+        receipt = (await this.host.sendKeys(id, ['Enter'], keyOptions)) ?? receipt;
         hooks?.assertCurrent?.();
       }
+      return receipt;
     });
   }
 
-  async sendKeys(id: string, keys: string[]): Promise<void> {
+  async sendKeys(id: string, keys: string[], options?: MuxSendKeysOptions): Promise<void> {
     await this.ensureRestored(id);
     await this.locks.withExternalMutation(id, async () => {
       const info = this.store.getTerminal(id);
       if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
-      if (keys.length) await this.host.sendKeys(id, keys);
+      if (keys.length) await this.host.sendKeys(id, keys, options);
     });
   }
 

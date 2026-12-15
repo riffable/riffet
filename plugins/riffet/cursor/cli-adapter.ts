@@ -107,7 +107,7 @@ export function cursorPromptBarEmpty(screen: string): boolean {
 }
 
 /** Cursor's visible text after its bracketed-paste Tab expansion and line-ending conversion. */
-const cursorPasteText = (text: string) => text.replace(ESC_PASTE_MARKER, '').replace(/\r\n|\r/g, '\n').replace(/\t/g, '  ');
+export const cursorPasteText = (text: string) => text.replace(ESC_PASTE_MARKER, '').replace(/\r\n|\r/g, '\n').replace(/\t/g, '  ');
 
 /**
  * cursor-agent's text input hook (`use-text-input`) matches bare `[200~` and `[201~` (without a

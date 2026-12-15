@@ -1,143 +1,119 @@
-# `riffet-surface`：Agent TUI 自动化引擎架构方案（RFC）
+# `riffet-surface`：终端语义平面与受控人机交互引擎（v2）
 
-日期：2026-12-13。状态：P0–P4 已全部落地并完成实测验证。承接 [RIFFET-MUX.md](RIFFET-MUX.md)、[TUI-SURFACE.md](TUI-SURFACE.md) 与 [CLAUDE-GLASSPANE.md](CLAUDE-GLASSPANE.md)，面向 `crates/riffet-mux/`、`apps/server/src/terminal/`、`packages/plugin-api/src/kit/`、`apps/server/src/agent-host/` 以及内置与插件 TUI Agent 驱动（Claude Code、Cursor、Antigravity、Grok Build）。
+日期：2026-12-15（承接 2026-12-13 P0–P4 底座，完成 S1–S4 架构升级与全仓收口）。关联 [RIFFET-MUX.md](RIFFET-MUX.md)、[RIFFET-PROCESS.md](RIFFET-PROCESS.md)、[RIFFET-INDEX.md](RIFFET-INDEX.md)、[RIFFET-PROSE.md](RIFFET-PROSE.md)、[RIFFET-TERMINAL.md](RIFFET-TERMINAL.md)、[TUI-SURFACE.md](TUI-SURFACE.md)、[CLAUDE-GLASSPANE.md](CLAUDE-GLASSPANE.md) 与 [cli-compat.md](guide/cli-compat.md)。
 
-> **落地验收摘要（Linux x64，`riffet-mux 0.1.0` + `libghostty-vt 1.0.2`）**：`crates/riffet-mux` 65 项 Rust 单元/集成/模糊测试全通并完成 release 二进制上架；`packages/plugin-api`（含 `surface-sota.test.ts` 故障注入与确定性回放）、`apps/server/src/terminal/mux-sota.test.ts`（含真机 `?2004` 守卫、`?2026` 同步帧驱动 `SurfaceSession + stageAndSubmitComposer` 与无头 `riffet-mux replay --at-actions` 逐字节一致回放）、`agent-host`、共享对话框及 Claude / Cursor / Antigravity / Grok 四大驱动全量通过。
+## 0. 在 Riffet 五大底座中的角色与硬边界
 
-## 0. 结论与四项硬决策
+Riffet 的每块基础设施都独占一类事实的唯一权威并向全栈多个消费者同源供给：`riffet-process` 负责进程实例真值，`riffet-mux` 负责物理终端与 VT 真值，`riffet-index` 负责工作区结构与变更真值，`riffet-prose` 负责富文本语义与可见坐标真值。**`riffet-surface` 是紧贴 `riffet-mux` 之上的「终端语义与受控人机交互面（Semantic Terminal Plane）」**：把 `libghostty-vt` 的物理单元格网格实时投影为当下可证明的界面结构、控件、焦点与稳态，并向上同时服务四类消费者：
 
-`riffet-mux` 已经解决了“终端画面如何以零外部依赖、逐格一致的方式准确获取”的问题。**Riffet Surface** 是它的直接上层：把原本分散在四个 TUI 驱动与共享对话框服务中的盲轮询、采帧包装、草稿核对、粘贴/提交/擦除状态机与多步走屏收拢为一套**事件驱动、强前置守卫、可确定性回放的 TUI 自动化引擎**（面向 CLI 的 Playwright）。
+1. **内置与插件 TUI Agent 驱动**（Claude Code、Cursor、Antigravity、Grok Build 与仓外插件）；
+2. **`agent-host` 共享前台交互层**（[interactions.ts](../apps/server/src/agent-host/interactions.ts) 与 [terminal-dialogs.ts](../apps/server/src/backends/shared/terminal-dialogs.ts)）；
+3. **`riffet-mcp` 受控终端协作工具**（[terminal-tools.ts](../apps/server/src/riffet-mcp/terminal-tools.ts)，与 [BROWSER.md](BROWSER.md) 形成对称双翼）；
+4. **`cli-compat` TCK 录制回放与漂移闭环**（[surface-trace-capture.ts](../scripts/cli-compat/surface-trace-capture.ts) 与 `riffet-mux replay`）。
 
 | 决策项 | 定稿方案 | 依据与边界 |
 | --- | --- | --- |
-| 原生与 TS 边界 | **物理感知与原子守卫放 `crates/riffet-mux`（Rust）；语义引擎放 `packages/plugin-api/src/kit/`（TypeScript）** | CLI 的 UI 规则周级演进且由内置/外部插件声明，放 TS 才能保证插件可扩展、低迭代成本；只有 VT 宿主拥有零 TOCTOU 的实时模式位（`?2004`/`stty -echo`）、`?2026` 帧闭合与原子写入修订号。 |
-| 进程模型 | **不新增常驻进程或额外 daemon** | 直接复用现有每终端单 `riffet-mux` 宿主与单 Unix socket；TS 引擎在服务端进程内运行，保持零额外 RSS 与零跨进程新故障域。 |
-| 包归属 | **直接在 `packages/plugin-api/src/kit/` 下模块化演进，不新开 workspace 包** | `scripts/check-plugin-boundaries.mjs` 规定插件只允许导入 `@riffet/plugin-api/*` 与 `@contracts`；现有 `surface.ts`、`surface-grid.ts`、`surface-draft.ts`、`surface-drift.ts`、`surface-navigation.ts` 已落位此处，复用同一入口避免双套导出与额外实体。 |
-| 权威边界 | **严格遵守 Glasspane 三平面隔离** | Surface 只回答“当下终端结构、键盘归属、草稿内容、安全写入与重绘确认”，绝不拥有会话历史、回合归属或 Run 结算（仍归 Journal / Hook / SessionActor）。 |
+| 原生与 TS 边界 | **物理传感、原子写守卫与无头 VT 重放放 `crates/riffet-mux`（Rust）；语义模型、控件积木与事务引擎放 `packages/plugin-api/src/kit/`（TS）** | CLI UI 规则周级演进且由内置/仓外 TS 插件声明；只有 `riffet-mux` 拥有零 TOCTOU 的实时模式位（`?2004`/`stty -echo`）、`?2026` 帧闭合、原子写回执与逐格确定性 VT 重放。 |
+| 进程与包模型 | **零新增 daemon、零新开 workspace 包** | 复用每终端单 `riffet-mux` 宿主与单 Unix socket；TS 语义引擎在 `@riffet/plugin-api/kit` 原位模块化演进，遵循 `scripts/check-plugin-boundaries.mjs` 与 `released-compat.ts` 向后兼容守卫。 |
+| Glasspane 契约 | **水平触发（GP-2）+ 未知即明示（GP-3）+ 分租约短锁（GP-4）+ 具名结算（GP-5）+ 写 ≠ 送达（P3）** | 严禁外部累加影子状态机；每次写入均基于当下新鲜物理帧做前置证明，Surface 止步于物理/UI 提交证明，回合历史与 Run 结算仍唯一归属 Journal 与 `SessionActor`。 |
+| 架构分层纯洁性 | **驱动层声明语义，内核层零厂商名（P2）** | `agent-host/interactions.ts` 使用中性选项（`approvalDialogScrolls`、`dismissFeedbackPrompt`）并优先消费 `overscanAboveRows` 与物理守卫，不向非滚动后端泄漏厂商特判。 |
 
-## 1. 现状诊断：底层能力空转与上层重复
+---
 
-### 1.1 `riffet-mux` 已具备但上层未消费的能力
-- `watch_surface`（`DECSET 2026` 同步帧闭合 + 静默收敛 + `deltaOnly` 脏行推送）已在 `crates/riffet-mux/src/server.rs` 与 `apps/server/src/terminal/service.ts` 落地，但 Agent 驱动侧生产调用为 **0**，`packages/plugin-api/src/agent.ts` 尚未向插件暴露 `watchSurface`。
-- `softWrapped`（物理软换行）仅在 `apps/server/src/backends/claude/composer.ts` 使用一处，`surface-draft.ts` 及 Cursor / Antigravity / Grok 未消费。
-- `overscanAboveRows`（视口上方物理历史行）生产调用为 **0**，各驱动仍靠 `↑ N more` 文案反推隐藏行或额外请求 `screen({ scrollback })`。
-- `row_id` 与逐行 `dirty` 已由 `crates/riffet-mux/src/surface.rs` 产出，但 `apps/server/src/terminal/mux-surface.ts` 未透出到 `CellGridRow`；`SurfaceTracker` 每帧对状态区全量算 SHA-256。
-- `passwordInput`（PTY `stty -echo`）与 `cursorVisualStyle` 未进入 `readSurface` 的安全与焦点判定；`bracketedPaste`（`?2004`）未进入 `SurfaceFrame` 也无写前原子校验。
+## 1. 五层闭环架构
 
-### 1.2 上层 5 类结构性重复与隐患
-1. **高频盲轮询**：Claude `screen-watch.ts`（750 ms）、`composer.ts`（60 ms）、`sends.ts`（500 ms）；Cursor `input-delivery.ts`（60/200/300 ms）、`task-stop.ts`（100 ms）；Antigravity `poll.ts`（750/3000 ms）、`send.ts`（80/200/1500 ms）；Grok `send.ts`（100/250 ms）；`backends/shared/terminal-dialogs.ts`（1500 ms 独立轮询）；`surface-navigation.ts`（40 ms 轮询）。
-2. **五份同构采帧包装**：Claude / Cursor / Antigravity / Grok 与 `NativeInteractions` 各自重复实现 `surfaceFrame` → `screen({ styled: true })` 降级、`fallbackFrameId` 和 `terminalId/epoch` 核对。
-3. **四套手写粘贴/提交/擦除状态机**：Tab 展开、折叠占位芯片校验、长草稿滚动尾部反推、防 Enter 合并冷却（Cursor `\r\r` 2 s、Antigravity 180 ms 弹窗防误选）以及失败后擦除循环在四个驱动里各自维护。
-4. **三套分裂走屏与双主对话框**：`navigateSurface`、`agent-host/interactions.ts`（110 步手写循环 + 40 ms sleep）、`cursor/native/task-stop.ts`（裸键轮询）互不共用；`TerminalDialogObserver` 与驱动自身读屏双主轮询。
-5. **漂移诊断静默丢弃与录制割裂**：`packages/plugin-api/src/kit/surface-drift.ts` 硬编码 `z.enum(['claude', 'cursor', 'antigravity'])`，导致 Grok Build（`riffet.grok`）与任何外部插件的漂移上报被静默丢弃；且缺少统一的脱敏多轨录制与无头确定性回放。
+```text
+  [Agent 驱动 & 仓外插件]       [agent-host (rank 2)]       [riffet-mcp/terminal-tools]    [cli-compat TCK]
+   声明 Profile / Widgets       加盐 ID / Revision 复核      同项目权限 / 密码移交           失败自动留证与
+   DraftCodec / NavGraph        与防重放回执（中性契约）      通用语义快照 / terminal_act     离线确定性回放
+              │                          │                              │                         │
+              └──────────────────────────┴──────────────┬───────────────┴─────────────────────────┘
+                                                        ▼
+  Riffet Surface（packages/plugin-api/src/kit/surface*.ts）
+  ├── 4. 统一 Trace & Replay：.cast (o/r/k/p/m) + 脱敏决策轨 'd' + 无损 SGR 序列化
+  ├── 3. 声明式场景事务器：stageAndSubmitComposer<TState> + confirmSubmittedComposer
+  │                       + navigateSurface（写回执锚定）+ runInterruptTransaction
+  ├── 2. 两层语义 IR：GenericSurfaceScene（CLI 无关）→ TuiSurfaceProfile / Widget Locators
+  └── 1. 动作与单主观测：SurfaceActuator（actKeys / actPaste）+ SurfaceSession（observePushed / watchResolved）
+                                                        │
+  Server 终端接缝（apps/server/src/terminal/ + plugin-backend.ts）
+  └── TerminalWriteReceipt 贯通 + overscanAboveRows/overscanBelowRows + SurfaceWatchHub ROI 聚合
+                                                        │
+  Riffet Mux（crates/riffet-mux，Rust + libghostty-vt）
+  └── SurfaceFrame（rowId / dirty / softWrapped / modes / cursorVisualStyle / passwordInput）
+      + 原子守卫 paste/send_keys + watch_surface + .cast 录制 + headless replay
+```
 
-## 2. `riffet-mux` 物理传感器与原子执行器增强
+---
 
-### 2.1 `SurfaceFrame v2` 物理真值扩展
-在 `crates/riffet-mux/src/surface.rs` 与 `packages/plugin-api/src/kit/surface-grid.ts` 中向后兼容地新增可选字段：
-- `CellGridRow` 透出 `rowId?: string`（`GhosttyRenderStateRowId`）与 `dirty?: boolean`。
-- `TerminalSurfaceFrame` 透出 `surfaceEpoch?: number`、`syncActive?: boolean` 及 `modes?: TerminalSurfaceModes`：
-  - `bracketedPaste: boolean`（`DECSET ?2004`）
-  - `applicationCursor: boolean`（`DECCKM ?1`）
-  - `focusReporting: boolean`（`DECSET ?1004`）
-  - `kittyKeyboardFlags: number`
+## 2. 核心设计规格（S1–S4）
 
-### 2.2 写入返回修订号与原子前置守卫
-- `paste` 与 `send_keys` 成功响应统一附带写入时刻的 `outputRevision` 与 `surfaceEpoch`，使上层等待重绘严格锚定 `frame.outputRevision > writeRevision || frame.surfaceEpoch > writeEpoch`，消除“按键已发但读到按键前旧帧”的竞态。
-- `paste` 新增可选原子守卫参数：
-  - `requireBracketedPaste?: boolean`：宿主在写 PTY 前一刻核对 `GHOSTTY_MODE_BRACKETED_PASTE`；未开启时直接拒绝并返回错误码 `PASTE_MODE_INACTIVE`，物理杜绝多行文本在冷启动或退回 shell 时被逐行执行。
-  - `expectSurfaceEpoch?: number`（`paste` 与 `send_keys` 均支持）：宿主核对 `surface_epoch` 不一致时拒绝并返回 `SURFACE_EPOCH_MISMATCH`。
+### 2.1 S1 · 物理接缝贯通与推帧直消费
+- **写回执全链路贯通**：`TerminalWriteReceipt { bytesWritten?, outputRevision?, surfaceEpoch? }` 定义在 `packages/plugin-api/src/kit/surface-grid.ts`，经 `MuxTerminalHost` → `TerminalService.withInteraction`（新增可选 `writeKeys` / `writePaste`，保留 `keys` / `paste` 返回 `Promise<void>` 100% 兼容）→ `PluginBackendDriver` → `AgentTerminalControl` 透传；顶级 `TerminalService.paste` / `sendKeys` 同步支持可选 `MuxPasteOptions` / `MuxSendKeysOptions`。
+- **完整超扫保留**：`apps/server/src/terminal/mux-surface.ts#partitionMuxRows` 同时保留视口上方 `overscanAboveRows` 与视口下方 `overscanBelowRows`（按 `viewportY` 升序），`surface-frame.ts` 计入缓存内存预算。
+- **单主推送直消费与 ROI 节流**：
+  - `SurfaceSession`（`surface-session.ts`）新增 `observePushed(frame, binding, options?)`、`watchResolved(...)` 与 `afterReceipt?: TerminalWriteReceipt`，并自动继承 `TuiSurfaceProfile.watchRowsFromBottom` / `overscanAbove` 默认值。
+  - Claude（`screen-watch.ts`）、Cursor（`service.ts` / `pane-status.ts`）、Antigravity（`poll.ts`）与 Grok（`runtime.ts`）四个稳态观察器均改为**直接消费 `watchSurface` 推送帧**，消除“推帧后扔掉再发一次 `fresh: true` RPC”的双重开销；四家驱动的交互/等待窗口统一启用 `watchRowsFromBottom: 18` 隔离高频日志滚屏（Claude 稳态保留全视口以保障 `output_growth` 观测，Grok 启动阶段保留全视口以识别全屏信任弹窗、就绪后切入 ROI）。
+  - 修复 Grok `txControl`（`plugins/riffet/grok/send.ts`）与 Cursor `strictInputHandle`（`plugins/riffet/cursor/native/strict-input-handle.ts`）静默丢弃写守卫选项的缺陷。
 
-### 2.3 `watch_surface` ROI 过滤与多轨无头重放
-- `watch_surface` 支持可选 `watchRowsFromBottom?: number`：当仅关注底部输入与状态区且本轮增量脏行全部位于 `rows - watchRowsFromBottom` 之上、同时光标/模式/备用屏未变时，跳过向该订阅者推送高频日志滚动帧，降低 Node 主线程唤醒负载。
-- `AsciicastRecorder` 保持 asciicast v2 JSONL 兼容，在既有 `o`（输出）与 `r`（尺寸）事件外同步记录脱敏动作轨：`k`（`send_keys` 键名数组）、`p`（`paste` 字节数/行数/是否 bracketed，绝不落原始正文或凭据）。
-- `riffet-mux` 新增离线无头子命令 `riffet-mux replay --trace <path> [--cols N] [--rows M] [--at-actions]`：直接用同版本 `libghostty-vt` 重放录制流，在每个动作断点与流尾输出逐格一致的 `SurfaceFrame` JSONL，供跨平台确定性回归与故障注入测试。
+### 2.2 S2a · 两层语义 IR、控件积木与统一动作管线
+- **Layer 1 通用语义表面 IR（`packages/plugin-api/src/kit/surface-scene.ts` + `surface-widgets.ts`）**：
+  - `extractSurfaceScene(frame, prev?)` 在零厂商规则下提取 `GenericSurfaceScene`：模式位、安全状态（`passwordInput` / `syncActive` / `paneDead`）、`focus`（硬件光标与 `cursorVisualStyle` / 单格反显软件光标 / 高亮选中行）、`boxes`（Unicode 4 族框线与 `findBackgroundBands` 色带容器）、`choiceLists`（复选/编号/光标前缀/反显样式菜单）、`motion`（基于 `frame.dirty` / `row.dirty` / `rowId` 的增量运动归因）及 `busyHint`。
+  - `formatSurfaceSceneForAgent(scene, frame, options?)` 产出脱敏、受字符预算约束的语义快照；`passwordInput === true` 时故障关闭（`handoffRequired: true`，剥离全部视口与控件正文）。
+  - 可复用积木：`locateBoxedPrompt`（支持滚动条排除与 `SurfaceAnchor` 防正文劫持）与 `serializeGridRowsWithSgr`（无损增量 SGR 序列化，供录制脚本在 `riffet-mux` 下完整保真样式）。
+- **Layer 2 物理感知优化（`packages/plugin-api/src/kit/surface.ts`）**：
+  - `TuiSurfaceProfile` 新增可选 `watchRowsFromBottom?` 与 `overscanAbove?` 声明；
+  - `SurfaceTracker` 消费 `frame.dirty === 'none'` 与显式 `row.dirty === false` 跳过未变状态区哈希并防止伪动态误判，`block_hollow` 光标在无软件光标时作为非聚焦线索。
+- **统一动作执行器与打断事务器（`packages/plugin-api/src/kit/surface-actuator.ts`）**：
+  - `actKeys` / `actPaste` 强制执行 `Precheck(!passwordInput, !paneDead, !syncActive, expectSurfaceEpoch, verifiedVersions, requireBracketedPaste, canAct)` → `FencedWrite(writeKeys/writePaste => receipt)` → `AnchoredWait(isAfterWriteReceipt, !syncActive, stableMs)` → 具名结果 `SurfaceActionResult<T>`。
+  - `runInterruptTransaction` 统一封装 TUI 打断：每轮写入前复核 `verifyTarget`、支持 `minRepeatGapMs` 防二次 `Ctrl+C` 杀进程冷却（冷却期内仍监听事件提早结算）、`expectSurfaceEpoch` 守卫与写回执锚定。
+- **泛型分租约输入事务器与守卫走屏（`surface-composer.ts` / `surface-navigation.ts`）**：
+  - `stageAndSubmitComposer<TState>` 支持 `read` 返回强类型 `state?: TState` 透传至全部钩子与结果、优先走 `writePaste`/`writeKeys` 并以 `isAfterWriteReceipt` 锚定确认、新增 `stageRetries`（冷恢复丢字自动安全擦除+退避重贴）与 `PasteStep.zone` 区域限定；
+  - 新增锁外晚确认器 `confirmSubmittedComposer<TState>` 显式支持 GP-4 分租约模式；
+  - `navigateSurface` 新增 `writeKeys` / `writePaste`，自动下发 `expectSurfaceEpoch` 与 `requireBracketedPaste` 并用写回执锚定重绘。
 
-## 3. 事件驱动感知与单主观测
+### 2.3 S2b · 四大 TUI 驱动与共享对话层全面收口
+- **Grok Build（`plugins/riffet/grok/`）**：`send.ts` 迁入 `stageAndSubmitComposer<GrokSurface>`（移除闭包 `lastSurface` 侧信道与 `interruptedBeforeEnter` 异常 hack，补通原子守卫与写回执）；`control.ts` 迁入 `runInterruptTransaction` 接通事件唤醒与 1.5 s 防退出冷却。
+- **Antigravity（`plugins/riffet/antigravity/`）**：复活并对齐 `AGY_DRAFT_CODEC: DraftCodec<AgySurface>`，新增限定输入框区域的 `composerImageMarks`，将 `send.ts` 多步图片+正文粘贴、Enter 前擦除撤回与 180 ms 审批弹窗守卫的 `guarded_retry` 全量迁入 `stageAndSubmitComposer<AgySurface>`。
+- **Cursor（`plugins/riffet/cursor/`）**：统一 `SurfaceSession` 与 `SurfaceTracker`；导出 `CURSOR_DRAFT_CODEC`；将 `input-delivery.ts` 迁入 `stageAndSubmitComposer<CursorSurface>`（含 `stageRetries` 冷 `--resume` 重试、50 ms 分块防合并与 2 s Enter 冷却），将 3 套手写草稿清理收口为单套 `wipeOwnedComposer`；`interrupt.ts`、`terminal-steer.ts` 与 `task-stop.ts` 全部接入 `watchSurface` 唤醒与 `writeKeys`/`expectSurfaceEpoch`。
+- **Claude Code（`apps/server/src/backends/claude/`）**：导出 `CLAUDE_DRAFT_CODEC`；全链路接入 `writePaste`/`writeKeys`（`requireBracketedPaste`、`expectSurfaceEpoch`、写回执锚定，含 `SURFACE_EPOCH_MISMATCH` 零字节安全重验）；`sends.ts#submitLate` 与 `screen-watch.ts#respondScreenDialog` 用事件化 `waitFor` 替换手写 `waitNext`；`stops.ts` 接入 `watchSurface` + `statusWaiters` 合并唤醒与 `expectSurfaceEpoch`。
+- **共享对话层（`apps/server/src/agent-host/interactions.ts` & `backends/shared/terminal-dialogs.ts`）**：保留实时 `TerminalSurfaceFrame`，遇 `passwordInput` 故障关闭；支持中性选项 `approvalDialogScrolls` / `dismissFeedbackPrompt`（保留旧名兼容别名），优先从 `frame.overscanAboveRows` 恢复长审批历史再回退 `screen({ scrollback })`；所有按键与「Other」粘贴走 `writeKeys`/`writePaste` + `expectSurfaceEpoch`/`requireBracketedPaste` + 回执锚定；`TerminalDialogObserver` 活跃推流期仅做内存态授权核验，不再重复拉帧。
 
-### 3.1 `SurfaceSession`（`packages/plugin-api/src/kit/surface-session.ts`）
-替代各驱动手写的 5 套 `SurfaceReader`：
-- 统一 `capture(binding, options)`：优先原子 `surfaceFrame`（支持 `overscanAbove`），核对 `terminalId / epoch / paneId / streamId`，在旧宿主缺少原子接口时透明降级 `screen({ styled: true })`。
-- 统一 `subscribe(terminalId, listener, options)`：优先接入 `watchSurface`（`sync_or_quiet` + `deltaOnly`）；`riffet-mux` 是唯一终端宿主且原生支持 `watchSurface`，仅单测桩或不支持该接口的旧宿主才退回有界轮询（tmux 回退分支已随 P4 删除）。
-- 统一事件等待原语 `waitForFrame(binding, predicate, options)`：订阅 `watchSurface` 作为低延迟唤醒源，在 `withInteraction` 锁内收到唤醒后经 `control.surfaceFrame()` 复核锁与 epoch 后再评估谓词；兼顾 sub-50 ms 响应与零锁语义破坏。
+### 2.4 S3 · 统一 `.cast + Decision` Trace 与确定性回放
+- **事件契约对齐**：`packages/plugin-api/src/kit/surface-trace.ts` 对齐 Rust `riffet-mux` 的 `'m'` 脱敏鼠标轨，新增 `'d'` 脱敏决策/断言轨（`SurfaceDecisionRecord`、`formatDecisionEvent`、`parseDecisionEvent`、`replaySurfaceTrace`）。
+- **彻底清退 `tmux` 与有损纯文本录制**：
+  - `scripts/record-claude-frame-io.ts` 在 `frame.grid.styleAvailable` 时改用 `serializeGridRowsWithSgr(frame.grid)` 无损保留 SGR 样式与原生帧元数据；
+  - `scripts/record-cursor-frames.ts` 彻底移除 `tmux` 调用（0 处残留），改为直连 `riffet-mux` Unix socket `surface_frame` RPC 或通过 `--trace <file.cast>` 经 `riffet-mux replay --at-actions` 生成脱敏夹具。
+- **`cli-compat` 失败留证与离线复现**：新增 [surface-trace-capture.ts](../scripts/cli-compat/surface-trace-capture.ts) 并从 [drift.ts](../scripts/cli-compat/drift.ts) 导出 `exportSurfaceFailureTrace`，输出 `0700`/`0600` 权限、受字节预算约束、零明文凭据的 `.cast + 'd'` Trace，并通过 `replayTraceWithMux` 直连 `riffet-mux replay` 100% 逐格逐决策离线复现。
 
-### 3.2 `SurfaceTracker` 物理信号升级（`packages/plugin-api/src/kit/surface.ts`）
-- **密码输入物理阻断**：`frame.passwordInput === true` 时，`readSurface` 立即返回 `keyboard: 'terminal_blocker'`、`reason: 'password_input'`，任何自动粘贴与按键一律禁止。
-- **行身份（`rowId`）运动归因**：当帧携带 `rowId` 时，区分“同一 `rowId` 原地重绘（spinner/计时动画 → `status_activity`）”与“新 `rowId` 推入视口尾部（真实新增输出 → `output_growth`）”，避免文本前缀启发式误判；无 `rowId` 时无缝沿用既有哈希与文本对比路径。
+### 2.5 S4 · `riffet-mcp` 通用终端语义快照与受守卫交互
+- `apps/server/src/riffet-mcp/terminal-tools.ts` 在 `terminal_read` 新增 `mode: 'surface'`，直接返回 `extractSurfaceScene` + `formatSurfaceSceneForAgent` 脱敏语义快照（`passwordInput` 时故障关闭并返回 `handoffRequired: true`）。
+- 新增第 5 个固定原语 **`terminal_act`**（对称于 `browser_act`）：支持 1–20 步 `keys` / `paste`（含 `submit` 独立二次帧 Enter 守卫）/ `wait_quiet` / `wait_text`，强制校验独立项目 Shell、`agentWritable === true`、`!passwordInput`、`expectSurfaceEpoch`、`requireBracketedPaste`（多行）与 `TerminalWriteReceipt`，遇首个失败或密码态立即中止并附带最新语义快照。
 
-### 3.3 收编共享对话框观测（`TerminalDialogObserver` 与 `NativeInteractions`）
-- `apps/server/src/backends/shared/terminal-dialogs.ts#TerminalDialogObserver` 优先订阅 `terminal.watchSurface` 并在帧推送时按 `surfaceFrame` 判定对话框，取代独立 1500 ms 定时轮询（仅在 `watchSurface` 不可用时保留定时兜底）。
-- `apps/server/src/agent-host/interactions.ts#NativeInteractions` 接入 `watchSurface` 唤醒，替换 `changed()` 与提交后确认的 40 ms 忙等循环。
+---
 
-## 4. 声明式输入事务引擎
+## 3. AIF 所有权五问、多服务器与插件兼容
 
-### 4.1 `DraftCodec`（`packages/plugin-api/src/kit/surface-draft.ts` 与 `surface-composer.ts`）
-将各家 CLI 输入框呈现规则抽象为纯函数契约：
-- `normalize(raw, frame, composer)`：规范化渲染文本（Tab 展开 2/4 格、裁尾换行、Claude `!` bash mode）。
-- `chunk?(raw)`：写入前分段策略（如 Cursor 规避裸 `[200~` 分段粘贴、Antigravity 图片与文本分步粘贴）。
-- `matchChip?(shown, expected, raw)`：折叠占位芯片校验（`[Pasted text #N +M lines]`、`[Pasted: N KB]`、`[Image #N]`）。
-- `matchDraft?(frame, reading, expected, raw)`：可选定制尾部/边距匹配；默认引擎按统一证据阶梯验证：**`ownedDraft` → `matchChip` → `CellGridRow.softWrapped` 原生折行拼接 → `matchWrappedRows` → 末行光标 + `matchScrolledTailOffset`**。
-
-### 4.2 事务器 `stageAndSubmitComposer`（`packages/plugin-api/src/kit/surface-composer.ts`）
-在单次终端交互锁内统一执行 5 步事务：
-1. **Precheck**：核对绑定、`!passwordInput`、主输入框空/占位、可选 `bracketedPaste` 检查。
-2. **Fence**：调用方执行 `commitDispatchFence`；栅栏之前失败可安全重试，之后绝不自动重投。
-3. **Stage**：逐段粘贴并经事件唤醒验证 `DraftCodec` 完整匹配，支持附件增量标记核对。
-4. **Safe Withdraw（仅 Enter 之前）**：粘贴残缺/超时/被打断时调用升级版 `wipeOwnedComposer`（事件唤醒替代固定 sleep，强制禁止 `C-c`，每键前重验己方前缀与前台空闲），返回 `withdrawn_clean` / `left_dirty` / `turned_busy`。
-5. **Commit**：
-   - `mode: 'single'`（Claude / Grok）：校验后只发一次 Enter；Claude 未在首租约内落定时释放锁并由事件驱动 `submitLate` 续等。
-   - `mode: 'guarded_retry'`（Cursor / Antigravity）：带 `minResendGapMs` 防 PTY 合并冷却（Cursor 2000 ms 防 `\r\r`）、瞬态空页脚跳过、以及每轮补发前的 `isTaken()` 与 `abortOverlay(frame)` 守卫（Antigravity `choiceOpen` 防 180 ms 弹窗误选）。
-
-## 5. 统一闭环走屏引擎（`packages/plugin-api/src/kit/surface-navigation.ts`）
-
-- `SurfaceNavigationOptions` 新增可选事件唤醒器 `watch` 与粘贴器 `paste`，`observeRedraw` 在收到新帧推送后立即复核节点与修订号，消除 40 ms 固定轮询。
-- `SurfaceNavigationEdge` 支持复合文本编辑步骤（如自由文本回答与对话框 `Other` 编辑），保证先核对焦点、再粘贴并验真、最后单次提交。
-- `plugins/riffet/cursor/native/task-stop.ts` 的后台任务停止流程迁入声明式 `SurfaceNavigationGraph`（`Down → Enter → k → Escape`），补齐已验证版本门禁与每步验帧回退。
-
-## 6. 漂移闭环 v2 与确定性 Trace 回放
-
-### 6.1 `SurfaceDrift v2`（`packages/plugin-api/src/kit/surface-drift.ts`）
-- 移除 `z.enum(['claude', 'cursor', 'antigravity'])` 硬编码，改用 `@contracts` 既有 `isNativeBackendId` 校验（同时接受全部内置后端与 `riffet.grok` 等插件 Agent ID，继续拒绝非法或疑似凭据字符串）。
-- 增补可选动作上下文：`op`（`observe | paste | enter | wipe | navigate`）、`stage`、`modes`（仅布尔位 `bracketedPaste` / `passwordInput`），保留原有 SHA-256 布局指纹、12 KiB/样本、64 KiB/文件、0600 权限与零业务正文脱敏不变量。
-
-### 6.2 `SurfaceTrace` 与 SOTA 故障注入门禁（`packages/plugin-api/src/kit/surface-trace.ts`）
-- 统一脱敏 Trace 格式（asciicast v2 兼容 JSONL），支持经无头 `riffet-mux replay` 或纯帧序列进行跨平台确定性回放。
-- 建立 `surface-sota.test.ts` 与 `mux-sota.test.ts` 故障注入门禁，强制验收：
-  1. `passwordInput=true` / `bracketedPaste=false` / `surfaceEpoch` 变更下**误写入 = 0**；
-  2. 非己方草稿、焦点偏移、半帧未闭合下**误擦除 = 0**、**盲按 Enter = 0**；
-  3. 180 ms 审批弹窗与冷恢复延迟下**不误选、不重复提交**；
-  4. 同一 Trace 在跨运行回放中逐格、逐决策 100% 一致。
-
-## 7. 多服务器、Mac 客户端范围与插件兼容
-
-- **插件 API 兼容**：`AgentTerminals.watchSurface?`、`AgentTerminalControl.surfaceFrame?(options?)` 以及 `CellGridRow` / `TerminalSurfaceFrame` / `SurfaceDriftSample` 的所有新增成员全部可选，100% 满足 `packages/plugin-api/src/released-compat.ts` 向后兼容守卫。
-- **Mac 客户端范围**：Mac：不新增原生页面（Surface 属服务端执行面，Web/Mac/Mobile 共享其状态输出与更低的交互延迟）。
-- **多服务器清单**（按 [多服务器适配规范](guide/multi-server.md) §2）：
-  1. 归类：终端与自动化事务运行在持有终端的本机服务端，属于 A 类工作对象的本地执行引擎；本机漂移样本属于 B 类诊断数据。
-  2. 路由与控制权：不新增 `/api/*` 路由或跨服务器写操作，不改变链接策略，不新增入口缓存或 MCP 工具。
-
-## 8. AIF 设计前置核对与所有权五问（AIF §5.1.1–§5.1.2）
-
-**四句核对**
-1. **复用**：底层复用 `crates/riffet-mux` 既有 `watch_surface` / `ghostty_render_state` / `AsciicastRecorder` 与 `TerminalService.watchSurface`、`SurfaceFrameCache`、`TerminalLock`、`AwakeClock`；上层在 `packages/plugin-api/src/kit/` 原位演进 `SurfaceTracker` / `navigateSurface` / `wipeOwnedComposer` / `SurfaceDrift`，经 `@riffet/plugin-api/kit` 同源供给核心与插件。
-2. **所有权**：`TerminalService` 独占每终端底层 `watch_surface` 引用计数与热缓存；各驱动的 `SurfaceSession` 独占该会话的 `SurfaceTracker` 与监听句柄；`ComposerTx` 与 `navigateSurface` 仅在单次 `withInteraction` 锁内无状态运行并随锁释放。
-3. **减法**：收敛 5 份重复 `SurfaceReader`、拆除 `TerminalDialogObserver` 独立 1500 ms 盲轮询、以 `watchSurface` 事件唤醒替代四大驱动 60/80/100/200/500/750 ms 轮询等待、将 `Cursor task-stop.ts` 裸按键循环迁入 `navigateSurface`、将 `Claude wipeComposer` 收口进 `wipeOwnedComposer`。
-4. **验证**：全量跑通 `crates/riffet-mux` 集成测试、`apps/server/src/terminal/mux-sota.test.ts`、`packages/plugin-api` Surface SOTA 故障注入测试、`agent-host` / `claude` / `cursor` / `antigravity` / `grok` 全部单测与回放、以及 `pnpm typecheck` / `check:plugins` / `check:layers` / `check:modules` / `check:docs`。
-
-**所有权五问**
-
-| 对象 | 谁创建 | 谁写 | 按什么身份索引 | 谁释放 | 晚到结果写给谁 |
+| 对象 | 谁创建 | 谁写 | 按什么身份索引 | 谁释放 | 晚到结果处理 |
 | --- | --- | --- | --- | --- | --- |
-| `SurfaceSession` | 各 Agent 驱动会话运行时 | 所属驱动的观察回调与锁内采帧 | `(sessionId, terminalId, epoch)` | 换绑终端、终端退出或运行时 `dispose` / `detach` | 核对 `(terminalId, epoch, paneId, streamId)` 且 `frameId > lastFrameId`，旧帧丢弃 |
-| `ComposerTx` / `navigateSurface` 事务 | 单次 `send` / `respond` / `stopTask` 持锁进入 | 当前事务协程独占 | `(terminalId, epoch, writeRevision)` | `withInteraction` 退出即释放 | 锁失效或 `epoch` 变化即抛 `TERMINAL_INTERACTION_STALE` |
-| `SurfaceDrift v2` 本地样本 | 驱动未知超时或提交阻塞时 | `apps/server/src/surface-drift.ts` 原子落盘 | 布局 SHA-256 指纹 `id` | `compactSurfaceDrift` 按 TTL 与 16 条/64 KiB 预算淘汰 | 过期或畸形条目在读取/压缩时丢弃 |
+| `SurfaceWatchHub` 物理推流 | `TerminalService` 按终端懒建 | 唯一 `mux` 事件循环回调 | `terminalId` | 末位订阅者退订或终端退出 | 核对 `(epoch, outputRevision)`，乱序/旧帧丢弃 |
+| `SurfaceSession` / 驱动单主观测 | 各 Agent 驱动会话运行时 | 所属单主推送回调与锁内复核 | `(terminalId, epoch, paneId, streamId)` | 换绑终端、终端退出或 `dispose()` | 绑定不符或 `frameId <= lastObservedFrameId` 丢弃 |
+| `SurfaceActuator` / 事务锁内阶段 | 单次操作持 `TerminalLock` 进入 | 当前事务协程独占 | `(terminalId, epoch, writeRevision)` | 退出 `withInteraction` 立即释放 | `epoch` 变化抛 `TERMINAL_INTERACTION_STALE` |
+| `confirmSubmittedComposer`（锁外晚确认） | 锁内 Enter 返回写回执后移交 | 订阅 `watchSurface` 推送 | `(runId, terminalId, epoch, writeRevision)` | 确认、取消、超时或换绑 | 绑定或 `runId` 变更即退，绝不补发 Enter |
+| `SurfaceTrace` / `SurfaceDrift` 样本 | `cli-compat` 失败或本机漂移升级 | 原子脱敏落盘器（`0600`） | 布局 SHA-256 指纹 / 场景 ID | TTL 与 `budgets.ts` 预算淘汰 | 畸形或超预算条目在读写时丢弃 |
 
-## 9. 分期落地与验收跟踪
+- **插件 API 兼容**：`TerminalWriteReceipt`、`overscanBelowRows`、`AgentTerminalControl.writeKeys?`/`writePaste?`、`TuiSurfaceProfile.watchRowsFromBottom?`/`overscanAbove?` 及所有新增导出均严格可加，通过 `pnpm check:plugins` 与 `pnpm gen:plugin-api:check`。
+- **多服务器与 Mac 范围**：Surface 属 A 类会话与项目 Shell 的本机执行引擎，不新增跨服写路由，不改变链接策略；Mac 不新增原生页面，四端统一受益于更低交互延迟、更高投递安全性与 `terminal_act` 协作能力。
+
+---
+
+## 4. 分期交付状态
 
 | 阶段 | 核心交付 | 状态 |
 | --- | --- | --- |
-| **P0 · 原生传感与契约接缝** | `riffet-mux` 透出 `modes`/`surfaceEpoch`/`rowId`/`dirty`、写入返回 `outputRevision`、原子 `requireBracketedPaste`/`expectSurfaceEpoch`、`watchRowsFromBottom`、多轨录制与 `replay`；`AgentTerminals.watchSurface?` 桥接；`SurfaceDrift v2` 解除三后端硬编码 | 已完成 |
-| **P1 · 事件感知与单主观测** | `SurfaceSession` + `SurfaceTracker` 消费 `passwordInput`/`rowId`/`dirty`；`TerminalDialogObserver` 与 `NativeInteractions` 接入事件唤醒 | 已完成 |
-| **P2 · 声明式输入事务器** | `DraftCodec` + `stageAndSubmitComposer` + 事件化 `wipeOwnedComposer` 接入 Claude / Grok / Antigravity / Cursor | 已完成 |
-| **P3 · 统一闭环走屏器** | `navigateSurface` 事件化唤醒 + 文本编辑支持；`Cursor task-stop.ts` 迁入声明式导航图 | 已完成 |
-| **P4 · 确定性 Trace 与 SOTA 门禁** | `surface-sota.test.ts` + `mux-sota.test.ts` 故障注入与无头 `riffet-mux replay` 确定性验证，全量检查通过 | 已完成 |
+| **P0–P4（v1 底座）** | `riffet-mux` 原生帧、`watch_surface`、原子守卫、`SurfaceSession`、`stageAndSubmitComposer`、无头 `replay` 与 `surface-sota` 基础门禁 | 已完成 |
+| **S1 · 接缝与直消费** | `TerminalWriteReceipt` 全链路贯通、`overscanBelowRows` 保留、Grok/Cursor options 透传修复、四大驱动推送帧直消费与 `watchRowsFromBottom` 节流 | 已完成 |
+| **S2a · v2 引擎内核** | `GenericSurfaceScene` IR、Widget Locators、`serializeGridRowsWithSgr`、`SurfaceActuator`、`runInterruptTransaction`、泛型 `stageAndSubmitComposer<TState>`（含 `stageRetries` 与锁外 `confirmSubmittedComposer`）、`navigateSurface` 回执守卫 | 已完成 |
+| **S2b · 全栈收口** | Claude / Cursor / Antigravity / Grok 四大驱动与 `agent-host/interactions.ts` + `terminal-dialogs.ts` 全面接入写回执守卫、事件唤醒与 `overscanAboveRows` | 已完成 |
+| **S3 · 统一 Trace 闭环** | `.cast` 对齐 `'m'` + 新增 `'d'` 决策轨、`record-cursor-frames.ts` 彻底去 `tmux`、`record-claude-frame-io.ts` 无损 SGR、`cli-compat` 失败留证与 `riffet-mux replay` 确定性回归 | 已完成 |
+| **S4 · 通用终端 MCP** | `terminal_read({ mode: 'surface' })` 脱敏语义快照 + 受守卫的 `terminal_act` 交互式 TUI 动作原语 | 已完成 |

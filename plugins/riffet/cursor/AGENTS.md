@@ -51,5 +51,5 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 前台 subagent 运行中不现身查 `native/chat-discovery.ts#discoverWorkingChat` 按 mtime 排序与活跃固定尾部；`turnSteer` 乱序查 `backend/transcript-source.ts#step` 与 `native/transcript.ts#historyStartSteps`。
 - 启动报 `unexpected argument '--endpoint'` 或 `CURSOR_CLI_REPLACED`：`cli-driver.ts#resolveCursorExecutable` 避开 Grok 并加 `--disable-auto-update`；软链目录会话空白查 `native/chat-store.ts#workspaceChatsDir` 的 `realpathSync`。
 - 终端新回合后旧 `uncertain` 不放行查 `assets/live-tap.cjs` 留 `prompt` 与 `backend/transcript-source.ts#canReleaseInput`；手动回车发出旧 `uncertain` 仍锁队列查 `backend/live-receipts.ts#CursorLiveReceipts` 无状态 `reconcile`。
-- 冷 `--resume` 多行粘贴多 `\n\n` 超时查 `native/input-delivery.ts#submitPaste`（200 ms 只读复查、2 s 补发冷却）与 `cli-adapter.ts#cursorComposerHoldsSubmittedDraft`。
+- 冷 `--resume` 多行粘贴多 `\n\n` 超时查 `native/input-delivery.ts#writePrompt`（200 ms 只读复查、2 s 补发冷却）与 `cli-adapter.ts#cursorComposerHoldsSubmittedDraft`。
 - `2026.12.10-bbb5732` 适配：`native/screen.ts#BELOW_COMPOSER` 识别 `Plan/Ask (shift+tab to cycle)`；多分段粘贴后等满 50 ms 再回车避开 CLI 的 35 ms 三连击换行判定（`native/input-delivery.ts`）；刚启动后台任务在 `native/task-stop.ts` 最多等 1.2 s 待底栏 `N tasks` 刷出。

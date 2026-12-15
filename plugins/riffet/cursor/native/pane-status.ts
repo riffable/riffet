@@ -5,7 +5,7 @@ import type { CursorPort } from '../host-port.js';
 import type { CursorConfigSwitch } from './config-switch.js';
 import { adoptableApproval, approvalFromFooter } from './configure-gate.js';
 import { cursorLiveTurnIs, type CursorLive } from './live.js';
-import { cursorComposerEmpty, inspectCursorSurface } from './screen.js';
+import { cursorComposerEmpty, observeCursorSurfaceFrame } from './screen.js';
 import { restoredDraftMatches } from './input-delivery.js';
 import type { Transcript } from './transcript.js';
 import { liveStoreTurn, cursorTurns, type CursorTurnEvidence, type IdlePane } from './turn-evidence.js';
@@ -67,7 +67,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   const nativeSessionId = session.nativeSessionId;
   const liveStep = nativeSessionId ? context.live?.read(nativeSessionId) : undefined;
   const protocolOpen = context.turns.openUnstopped(session.id, liveStep);
-  const surface = frame && inspectCursorSurface(frame, watch.surface, true, protocolOpen);
+  const surface = frame && observeCursorSurfaceFrame(frame, info, watch.surface, protocolOpen);
   const reading = surface?.reading ?? watch.surface.observeMissing(info.id, info.epoch, Date.now());
   const { footer, subview, error: cliError, ...parsed } = surface?.state ?? { footer: false, phase: 'attention' as const };
   const interaction = shown

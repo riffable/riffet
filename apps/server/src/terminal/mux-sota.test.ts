@@ -21,6 +21,7 @@ import type { RouteDeps } from '../routes/deps.js';
 import { Store } from '../store.js';
 import { muxExecutable } from './mux-bin.js';
 import { MuxCellGrid, MuxHost, buildMuxSurfaceFrame, type MuxSurfaceFramePayload } from './mux-host.js';
+import { MuxSurfaceBaselineCache, partitionMuxRows } from './mux-surface.js';
 import { TerminalService } from './service.js';
 import { splitCompleteUtf8, utf8ToUtf16Length } from './stream.js';
 
@@ -956,6 +957,80 @@ describe.skipIf(!hasMuxBinary)('riffet-mux SOTA end-to-end regressions', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('returns real TerminalWriteReceipt from control.writePaste and control.writeKeys and forwards top-level write options', async () => {
+    const script = [
+      'process.stdin.setRawMode(true);',
+      'process.stdout.write("\\x1b[?2004hreceipt-ready\\r\\n");',
+      'process.stdin.on("data", chunk => {',
+      '  process.stdout.write(chunk);',
+      '});',
+    ].join(' ');
+
+    const { service, terminal, cleanup } = await createMuxFixture(script, 40, 8);
+    try {
+      let initialFrame!: TerminalSurfaceFrame;
+      await vi.waitFor(async () => {
+        const frame = await service.surfaceFrame(terminal.id, { fresh: true });
+        expect(frame?.grid.plainText()).toContain('receipt-ready');
+        expect(frame?.modes?.bracketedPaste).toBe(true);
+        initialFrame = frame!;
+      }, { timeout: 5_000 });
+
+      const initialEpoch = initialFrame.surfaceEpoch!;
+      expect(typeof initialEpoch).toBe('number');
+
+      let beforeWriteCount = 0;
+      const receipts = await service.withInteraction(terminal.id, async control => {
+        const emptyKeys = await control.writeKeys!([]);
+        const emptyPaste = await control.writePaste!('', false);
+        expect(beforeWriteCount).toBe(0);
+
+        const keys = await control.writeKeys!(['x'], { expectSurfaceEpoch: initialEpoch });
+        const pasteOnly = await control.writePaste!('hello-receipt', false, {
+          requireBracketedPaste: true,
+          expectSurfaceEpoch: initialEpoch,
+        });
+        const pasteSubmit = await control.writePaste!('submit-me', true, {
+          requireBracketedPaste: true,
+          expectSurfaceEpoch: initialEpoch,
+        });
+        return { emptyKeys, emptyPaste, keys, pasteOnly, pasteSubmit };
+      }, {
+        beforeWrite: () => { beforeWriteCount += 1; },
+      });
+
+      expect(beforeWriteCount).toBe(1);
+      expect(receipts.emptyKeys).toBeUndefined();
+      expect(receipts.emptyPaste).toBeUndefined();
+
+      expect(receipts.keys).toMatchObject({
+        bytesWritten: 1,
+        surfaceEpoch: initialEpoch,
+      });
+      expect(typeof receipts.keys?.outputRevision).toBe('number');
+
+      // Bracketed paste wraps payload with ESC[200~ ... ESC[201~ (12 extra bytes).
+      expect(receipts.pasteOnly?.bytesWritten).toBeGreaterThanOrEqual('hello-receipt'.length);
+      expect(receipts.pasteOnly?.surfaceEpoch).toBe(initialEpoch);
+      expect(receipts.pasteOnly?.outputRevision).toBeGreaterThanOrEqual(receipts.keys!.outputRevision!);
+
+      // When submit=true, writePaste returns the receipt from the trailing Enter write.
+      expect(receipts.pasteSubmit).toMatchObject({
+        bytesWritten: 1,
+        surfaceEpoch: initialEpoch,
+      });
+      expect(receipts.pasteSubmit?.outputRevision).toBeGreaterThanOrEqual(receipts.pasteOnly!.outputRevision!);
+
+      // Top-level paste / sendKeys forward expectSurfaceEpoch to riffet-mux.
+      await expect(service.sendKeys(terminal.id, ['z'], { expectSurfaceEpoch: initialEpoch + 999 }))
+        .rejects.toMatchObject({ code: 'SURFACE_EPOCH_MISMATCH' });
+      await expect(service.paste(terminal.id, 'nope', false, { requireBracketedPaste: true, expectSurfaceEpoch: initialEpoch + 999 }))
+        .rejects.toMatchObject({ code: 'SURFACE_EPOCH_MISMATCH' });
+    } finally {
+      await cleanup();
+    }
+  }, 15_000);
 });
 
 describe('UTF-8 binary boundary alignment, UTF-16 accounting, and terminal query validation', () => {
@@ -1115,5 +1190,61 @@ describe('UTF-8 binary boundary alignment, UTF-16 accounting, and terminal query
     } finally {
       await app.close();
     }
+  });
+
+  it('preserves overscanBelowRows sorted ascending without leaking into viewportRows or overscanAboveRows', () => {
+    const payload: MuxSurfaceFramePayload = {
+      paneId: 'mux:overscan-below',
+      cols: 20,
+      rows: 3,
+      cursorX: 0,
+      cursorY: 0,
+      cursorVisible: true,
+      alternateScreen: false,
+      paneDead: false,
+      overscanAbove: 2,
+      overscanBelow: 2,
+      rowsData: [
+        { text: 'above -1', viewportY: -1, softWrapped: true, rowId: 'a-1' },
+        { text: 'below +4', viewportY: 4, softWrapped: true, rowId: 'b-4' },
+        { text: 'view 0', viewportY: 0 },
+        { text: 'above -2', viewportY: -2, geometryUnknown: true, rowId: 'a-2' },
+        { text: 'view 1', viewportY: 1 },
+        { text: 'below +3', viewportY: 3, geometryUnknown: true, rowId: 'b-3', dirty: true },
+        { text: 'view 2', viewportY: 2 },
+      ],
+    };
+
+    const partitioned = partitionMuxRows(payload);
+    expect(partitioned.viewportRows.map(r => r.text)).toEqual(['view 0', 'view 1', 'view 2']);
+    expect(partitioned.overscanAboveRows).toEqual([
+      { text: 'above -2', geometryUnknown: true, rowId: 'a-2' },
+      { text: 'above -1', softWrapped: true, rowId: 'a-1' },
+    ]);
+    expect(partitioned.overscanBelowRows).toEqual([
+      { text: 'below +3', geometryUnknown: true, rowId: 'b-3', dirty: true },
+      { text: 'below +4', softWrapped: true, rowId: 'b-4' },
+    ]);
+
+    let frameId = 0;
+    const built = buildMuxSurfaceFrame('term-ob', 1, payload, () => ++frameId)!;
+    expect(built.raw).toEqual(['view 0', 'view 1', 'view 2']);
+    expect(built.frame.grid.rows).toBe(3);
+    expect(built.frame.overscanAboveRows).toEqual(partitioned.overscanAboveRows);
+    expect(built.frame.overscanBelowRows).toEqual(partitioned.overscanBelowRows);
+
+    const cache = new MuxSurfaceBaselineCache();
+    const cached = cache.applyPayload('term-ob', 1, payload, () => ++frameId)!;
+    expect(cached.frame.grid.rows).toBe(3);
+    expect(cached.frame.overscanAboveRows).toEqual(partitioned.overscanAboveRows);
+    expect(cached.frame.overscanBelowRows).toEqual(partitioned.overscanBelowRows);
+
+    const noBelow = buildMuxSurfaceFrame('term-nb', 1, {
+      ...payload,
+      overscanBelow: 0,
+      rowsData: payload.rowsData.filter(r => (r.viewportY ?? 0) < 3),
+    }, () => ++frameId)!;
+    expect(noBelow.frame.overscanBelowRows).toBeUndefined();
+    expect(noBelow.frame.overscanAboveRows).toEqual(partitioned.overscanAboveRows);
   });
 });

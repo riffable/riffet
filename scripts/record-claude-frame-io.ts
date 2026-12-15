@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, hostname, userInfo } from 'node:os';
 import { basename, join } from 'node:path';
+import { serializeGridRowsWithSgr, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { TerminalService } from '../apps/server/src/terminal/service.js';
-import type { RecordedSurfaceInput, SurfaceRecording } from '../apps/server/src/backends/claude/fixtures/surface-recording.js';
+import type { RecordedSurfaceFrame, RecordedSurfaceInput, SurfaceRecording } from '../apps/server/src/backends/claude/fixtures/surface-recording.js';
 import { displayWidth, localRedactions } from './terminal-fixture-guards.js';
 
 const SGR = /\x1b\[[\d;:]*m/g;
@@ -76,10 +77,19 @@ export function surfaceRedactor(directory: string, project: string, names: reado
   return (lines: readonly string[]) => lines.map(line => redactLine(line, rules));
 }
 
-export async function sampleSurface(terminal: TerminalService, id: string) {
-  let rawLines: readonly string[] | undefined;
-  const frame = await terminal.surfaceFrame(id, { onRawLines: lines => { rawLines = lines; } });
-  if (!frame || !rawLines) return undefined;
+type RecordedNativeMeta = Partial<Pick<TerminalSurfaceFrame,
+  'surfaceEpoch' | 'syncActive' | 'passwordInput' | 'cursorVisualStyle' | 'modes'>>;
+
+export async function sampleSurface(terminal: Pick<TerminalService, 'surfaceFrame'>, id: string) {
+  let fallbackRawLines: readonly string[] | undefined;
+  const frame = await terminal.surfaceFrame(id, {
+    fresh: true,
+    onRawLines: lines => { fallbackRawLines = lines; },
+  });
+  if (!frame) return undefined;
+  const rawLines: readonly string[] = frame.grid.styleAvailable
+    ? serializeGridRowsWithSgr(frame.grid)
+    : fallbackRawLines ?? Array.from({ length: frame.rows }, (_, y) => frame.grid.rowText(y) ?? '');
   return { frame, rawLines };
 }
 
@@ -93,16 +103,27 @@ export async function writeSurfaceRecording(
   const start = captures[0]?.frame;
   if (!start) throw new Error(`No surface captures for ${scenario}`);
   const recording: SurfaceRecording = { cliVersion, scenario, frames: captures.map(({ frame, rawLines }, index) => {
-    const { terminalId, paneId, epoch, streamId, cols, rows, cursorX, cursorY, cursorVisible, alternateScreen,
-      paneInMode, paneDead, capturedAt, lastOutputAt, coverage, outputRevision, quietMs } = frame;
+    const {
+      terminalId, paneId, epoch, streamId, cols, rows, cursorX, cursorY, cursorVisible, alternateScreen,
+      paneInMode, paneDead, capturedAt, lastOutputAt, coverage, outputRevision, quietMs,
+      surfaceEpoch, syncActive, passwordInput, cursorVisualStyle, modes,
+    } = frame;
     if (terminalId !== start.terminalId || paneId !== start.paneId || epoch !== start.epoch || streamId !== start.streamId) {
       throw new Error(`Terminal binding changed while recording ${scenario}`);
     }
-    return { number: index + 1, elapsedMs: capturedAt - start.capturedAt, cols, rows, cursorX, cursorY,
+    const recorded: RecordedSurfaceFrame & RecordedNativeMeta = {
+      number: index + 1, elapsedMs: capturedAt - start.capturedAt, cols, rows, cursorX, cursorY,
       cursorVisible, alternateScreen, paneInMode, paneDead, coverage, outputRevision,
       quietMs: quietMs === undefined ? undefined : Math.round(quietMs),
       lastOutputMs: lastOutputAt === undefined ? undefined : lastOutputAt - start.capturedAt,
-      rawLines: redact(rawLines) };
+      ...(surfaceEpoch !== undefined ? { surfaceEpoch } : {}),
+      ...(syncActive !== undefined ? { syncActive } : {}),
+      ...(passwordInput !== undefined ? { passwordInput } : {}),
+      ...(cursorVisualStyle !== undefined ? { cursorVisualStyle } : {}),
+      ...(modes !== undefined ? { modes } : {}),
+      rawLines: redact(rawLines),
+    };
+    return recorded;
   }) };
   if (inputs) recording.inputs = inputs.map(input =>
     'paste' in input ? { ...input, paste: redact(input.paste.split('\n')).join('\n') } : input);

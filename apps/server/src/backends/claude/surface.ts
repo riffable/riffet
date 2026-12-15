@@ -1,6 +1,9 @@
 import {
   SurfaceSession,
+  type SurfaceBinding,
+  type SurfaceResolveOptions,
   type SurfaceWatchOptions,
+  type SurfaceWatchSubscriptionOptions,
   type TerminalSurfaceFrame,
 } from '@riffet/plugin-api/kit';
 import type { TerminalInfo } from '../../../../../packages/contracts/src/index.js';
@@ -37,6 +40,10 @@ export class ClaudeSurfaceReader {
     return { frame: current, reading };
   }
 
+  observePushed(frame: TerminalSurfaceFrame, binding: SurfaceBinding, options: SurfaceResolveOptions = {}) {
+    return this.session.observePushed(frame, binding, { nativeTurnOpen: this.nativeTurnOpen(), ...options });
+  }
+
   createWake(terminalId: string, options?: SurfaceWatchOptions) {
     return this.session.createWake(terminalId, options);
   }
@@ -44,7 +51,7 @@ export class ClaudeSurfaceReader {
   watch(
     terminalId: string,
     onFrame: (frame: TerminalSurfaceFrame, reason?: string) => void,
-    options?: SurfaceWatchOptions,
+    options?: SurfaceWatchSubscriptionOptions,
   ): () => void {
     return this.session.watch(terminalId, onFrame, options);
   }
