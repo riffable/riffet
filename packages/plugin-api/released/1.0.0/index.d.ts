@@ -1,4 +1,4 @@
-import type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams } from '@riffet/contracts';
+import type { AccountUsageSummary, UsageWindow, ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
 import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
@@ -80,7 +80,38 @@ export interface ActivationScope {
      */
     onDispose(fn: () => void | Promise<void>): void;
 }
+/**
+ * Restricted to a host-bound account page. Only display data, never credentials, account IDs,
+ * redemption keys or the original provider response. New providers can add a details variant.
+ */
+export interface AccountUsageSnapshot {
+    /** Opaque reference, valid for one confirmed action on this reading. */
+    actionRef?: string;
+    usage: NativeBackendUsage;
+    details: {
+        kind: 'codex.v1';
+        groups: Array<{
+            id: string;
+            name?: string;
+            windows: UsageWindow[];
+        }>;
+        resetCredits?: {
+            availableCount: number;
+            credits?: Array<{
+                title?: string;
+                description?: string;
+                status: string;
+                grantedAt?: string;
+                expiresAt?: string | null;
+            }>;
+        };
+        ordinaryUsageAllowed?: boolean;
+        limitReason?: string;
+    };
+}
 export interface Contributions {
+    /** Synchronous display projection. The host supplies the detail link for the selected profile. */
+    accountSummary?(snapshot: AccountUsageSnapshot): AccountUsageSummary['items'];
     /** Runs when the activation ends, before the scope's disposers. */
     dispose?(): void | Promise<void>;
     modelSources?: ModelSourceProvider[];
@@ -177,7 +208,12 @@ export interface PluginQueryHandler {
     /** Returns plain JSON-serializable data (at most 1 MB serialized). */
     run(context: PluginQueryContext): Promise<unknown> | unknown;
 }
+export type AccountActionResult = 'applied' | 'nothingToReset' | 'unavailable' | 'changed' | 'unknown' | 'failed';
 export interface PluginPageContext {
+    /** The host grants this per request only to a bound account page on the owning server. */
+    readonly canManageAccount?: boolean;
+    /** Only on a button submission, scoped to that button's item and the current activation. */
+    readonly runAccountAction?: (profileId: string) => Promise<AccountActionResult>;
     /** The client's language, a BCP-47 tag such as `zh-Hans` or `en`. */
     readonly locale: string;
     /** The subpage shown, as a `link` item named it; absent on the page itself. */
@@ -193,6 +229,7 @@ export interface PluginPageProvider {
     /** A button. Work that outlasts a request runs on after this returns; the page shows it, with `refreshMs` while it runs. */
     run?(context: PluginPageContext, action: string, item?: string): Promise<{
         message?: string;
+        refreshedAccount?: string;
     } | void>;
     /**
      * A change to a keyed item whose key is not one of the manifest's settings: a value the plugin keeps itself, such as
@@ -331,6 +368,16 @@ export interface GatewayTextResponse {
     text: string;
 }
 export interface PluginHost {
+    /** Available only to the built-in account plugin explicitly bound to this backend. */
+    accountUsage?: {
+        targets(): Array<{
+            id: string;
+            name: string;
+        }>;
+        read(id: string, options?: {
+            refresh?: boolean;
+        }): Promise<AccountUsageSnapshot>;
+    };
     readonly id: PluginManifest['id'];
     /** Bounded, attributed host logs; implementations redact configured secrets before persisting. */
     logger?: {
@@ -487,8 +534,8 @@ export interface PluginHost {
      * packages only (built-in, development, explicitly trusted installs); absent for isolated installs and older hosts.
      */
     links?: PluginLinksHost;
-    /** An error whose message reaches the client unchanged when `statusCode` is below 500. */
-    error(code: string, message: string, statusCode?: number): Error;
+    /** A failure with optional interpolation values. Isolated packages can report their own codes. */
+    error(code: string, message: string, statusCode?: number, params?: TextParams): Error;
 }
 export interface PluginLinkStream {
     status: number;

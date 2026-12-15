@@ -1,4 +1,4 @@
-import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo } from '@riffet/contracts';
+import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo, TextParams } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
 import type { SurfaceReading } from './kit/surface.js';
 import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
@@ -1155,8 +1155,8 @@ export interface AgentRiffetMcpServer {
  * await, and the reports and observers that return at once.
  */
 export interface AgentHost {
-    /** An error whose message reaches the client unchanged when `statusCode` is below 500. */
-    error(code: string, message: string, statusCode?: number): Error;
+    /** A failure with an optional set of interpolation values for the text named by `code`. */
+    error(code: string, message: string, statusCode?: number, params?: TextParams): Error;
     session(sessionId: string): Promise<AgentSessionView>;
     project(projectId: string): Promise<AgentProjectView>;
     /** The profile as it is configured now, which can differ from the one a long-lived reader started with. */
