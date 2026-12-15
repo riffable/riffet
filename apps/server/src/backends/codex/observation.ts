@@ -172,7 +172,7 @@ export class CodexObservation {
       const isOwn = hook.source === 'sessionFlags' && Boolean(command && markers.some(marker => command.includes(marker)));
       if (isOwn) {
         own.push({ key, currentHash, trustStatus });
-      } else if (hook.enabled !== false && trustStatus !== 'trusted') {
+      } else if (hook.enabled !== false && (trustStatus === 'untrusted' || trustStatus === 'modified')) {
         const sourcePath = str(hook.sourcePath);
         const matcher = str(hook.matcher);
         externalUntrusted.push({

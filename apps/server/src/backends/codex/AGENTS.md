@@ -39,7 +39,7 @@ Codex 与 TRAE CLI（共用 App Server 协议，`flavors.ts`）驱动：启动�
 - 回看历史与正式回合共用 `CodexBackendAdapter` runtime 表，仅确认原生线程归属后写持久绑定；MCP 共用秒级 `tool_timeout_sec`，查询仅走当前在线 App Server 并核对线程/连接/配置；子任务与父回合后残留的原生命令可单独停止。
 - `turn/completed` 报 `codexErrorInfo: unauthorized` 显示登录入口；`final_answer` 与 `error.willRetry` 发临时进度提示；普通 `turn/start` 返回回合 ID 后 `dispatch.ts#CodexDispatch.send` 立即发 `native_input_receipt`（`turn/steer` 仍等回显）。
 - 等待审批时保留 `activeTurn.turnId` 供停止，`dispatch.ts#foregroundTarget` 拒引导；App Server 进程组退出关伴随 TUI 并结算中断，仅 socket 断开则等重连；外部持有者探测不全时 `external-sessions.ts#CodexExternalSessions.holder` 报 `PROCESS_UNVERIFIED`。
-- 伴随 TUI 仅 `attachTerminal: true` 拉起；连接时经 `observation.ts#CodexObservation.trust` 自动信任自有 hook，外部未信任启用 hook 由 `pending.ts#CodexInteractions.noteUntrustedHooks` 弹确认卡；reasoning 旁白/思考由 `drafts.ts#reasoningChannel` 看粗体标题判定。
+- 伴随 TUI 仅 `attachTerminal: true` 拉起；连接时经 `observation.ts#CodexObservation.trust` 自动信任自有 hook。已启用的外部 hook 仅 `untrusted` 和 `modified` 交给 `pending.ts#CodexInteractions.noteUntrustedHooks` 审核，`managed` 由系统策略信任。reasoning 旁白/思考由 `drafts.ts#reasoningChannel` 看粗体标题判定。
 - 录制与回放：App Server（含 Bash hook，`recording.ts#hookProblems` 校验）在 `fixtures/app-server/` 与 `fixtures/traex/`（`pnpm record codex all --check`、`recordings.test.ts`），rollout（`rollout-records.ts#rolloutRows`）在 `fixtures/rollout/`；录制自动保护 `config.toml` 的 hook 信任。
 - rollout 按已提交行增量恢复计划、固定边界补读用量/分享/追踪（首回合前 developer 归首回合、重复 `base_instructions` 算提示词）；`imageGeneration` 投影为 `image_generation` 并剥离大 base64；打断后未完回答不在定稿副本中。
 - 测速（`metering.ts`）将全部 `subAgentActivity` 计入等待、无流式参数按 `observed` 扩展；`transcript-source.ts#writeTurn` 容忍并行/跨旁白 `tool_call` 与 `tool_call_update` 交错，仅跨回合、非工具逆序或临时 id（`item-*`）越位时 `rebuild`。

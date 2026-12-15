@@ -485,7 +485,13 @@ describe('Codex transcript identity across runtime rebuilds', () => {
       const reconnected = await adapter.openOrResume(h.host, h.session, h.project, h.profile);
       expect(reconnected.status?.phase).toBe('idle');
 
-      hooks = [{ ...hooks[0]!, currentHash: 'sha256:hash-v2', command: 'echo updated-hook' }];
+      hooks = [
+        { ...hooks[0]!, currentHash: 'sha256:hash-v2', command: 'echo updated-hook', trustStatus: 'modified' },
+        {
+          key: '/system/hooks.json:pre_tool_use:0:0', eventName: 'preToolUse', command: 'echo managed-hook',
+          source: 'system', sourcePath: '/system/hooks.json', enabled: true, currentHash: 'sha256:managed', trustStatus: 'managed',
+        },
+      ];
       h.transport!.disconnect();
       const updated = await adapter.openOrResume(h.host, h.session, h.project, h.profile);
       expect(updated.status?.phase).toBe('attention');
@@ -506,6 +512,11 @@ describe('Codex transcript identity across runtime rebuilds', () => {
         }],
       }]);
       expect(adapter.status(h.host, h.session).phase).toBe('idle');
+
+      // Only trusted and policy-managed hooks remain after reconnecting.
+      h.transport!.disconnect();
+      const resumed = await adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      expect(resumed.status?.phase).toBe('idle');
     } finally {
       await adapter.close(h.host);
       await h.adapter.close(h.host);

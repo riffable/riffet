@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Codex sessions no longer ask you to trust hooks already approved by system policy.
+
 - On the web, switching between active conversations (including long running turns with reused subagents) no longer jumps, collapses and re-expands tool groups, flips the sidebar between Background Tasks and Subagents, or resets the elapsed timer: recent conversations now stay warm in memory across switches, subagent/task summaries and turn timing are preserved regardless of history window paging, and streaming long turns render incrementally with less main-thread overhead.
 - On the web, each team member now has a separate new-conversation draft. The model picker arrow stays with each @Agent mention, including at line breaks and at the end of a message.
 - Fixed Antigravity (and Grok Build) conversations briefly flashing “Waiting for terminal” above the input box right after sending a message, and stopped treating idle terminal drafts as terminal-attention warnings when no queued message is blocked.
