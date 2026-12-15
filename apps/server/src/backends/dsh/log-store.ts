@@ -38,7 +38,11 @@ interface SessionPersistence {
   stat(id: string, options?: PersistenceReadOptions): Promise<{ revision: string; header: StoredHeader } | undefined>;
   open(id: string, access: 'read', options?: PersistenceReadOptions): Promise<SessionHandle>;
 }
-interface ReadContext { fiber: { dispose(): Promise<void> }; sessionPersistence: SessionPersistence }
+interface ReadContext {
+  fiber: { dispose(): Promise<void> };
+  plugin(plugin: object, config: { root: string; compression: 'none' | 'zstd' }): PromiseLike<unknown>;
+  sessionPersistence: SessionPersistence;
+}
 
 /** A `require` that resolves DSH's own packages from the install the profile launches; undefined when there is none. */
 export async function dshInstallRequire(settings: DshRuntimeSettings): Promise<NodeJS.Require | undefined> {
@@ -49,7 +53,7 @@ export async function dshInstallRequire(settings: DshRuntimeSettings): Promise<N
 }
 
 /** The physical encoding of a sessions root, sniffed from the first released log file; decoding stays DSH's. */
-export async function storageCompression(root: string, signal?: AbortSignal): Promise<'none' | 'zstd'> {
+async function storageCompression(root: string, signal?: AbortSignal): Promise<'none' | 'zstd'> {
   signal?.throwIfAborted();
   for (const project of await readdir(root, { withFileTypes: true }).catch(() => [])) {
     signal?.throwIfAborted();
@@ -65,6 +69,33 @@ export async function storageCompression(root: string, signal?: AbortSignal): Pr
     }
   }
   return 'zstd';
+}
+
+/** Mount only DSH's JSONL persistence provider. The reader owns this context and disposes its root fiber. */
+export async function mountDshLogReader(require: NodeJS.Require | undefined, root: string, signal?: AbortSignal): Promise<ReadContext> {
+  signal?.throwIfAborted();
+  let modules: unknown[];
+  try {
+    if (!require) throw new Error('no DSH install');
+    modules = await Promise.all(['@deepseek-ai/cordis', '@deepseek-ai/dsh-session-persistence-jsonl'].map(async name => await import(pathToFileURL(require.resolve(name)).href)));
+  } catch {
+    signal?.throwIfAborted();
+    throw new AppError('DSH_HISTORY_UNAVAILABLE', 'This DSH installation lacks the official session store reader', 409);
+  }
+  const { Context } = modules[0] as { Context: new () => ReadContext };
+  const persistence = modules[1] as { default?: object };
+  const compression = await storageCompression(root, signal);
+  signal?.throwIfAborted();
+  const context = new Context();
+  try {
+    // 0.2.0-rc.2 exports a class plugin. 0.2.2-rc.5 exports a module plugin.
+    await context.plugin(persistence.default ?? persistence, { root, compression });
+    signal?.throwIfAborted();
+    return context;
+  } catch (error) {
+    await context.fiber.dispose().catch(() => undefined);
+    throw error;
+  }
 }
 
 const IMAGE_REFERENCE = /^sha256:([a-f0-9]{64})$/;
@@ -121,22 +152,7 @@ export class DshLogStore implements DshLogReader {
   }
 
   private async mount(): Promise<ReadContext> {
-    const require = await dshInstallRequire(this.settings);
-    let modules: unknown[];
-    try {
-      if (!require) throw new Error('no DSH install');
-      modules = await Promise.all(['@deepseek-ai/cordis', '@deepseek-ai/dsh-session-persistence-jsonl'].map(async name => await import(pathToFileURL(require.resolve(name)).href)));
-    } catch { throw new AppError('DSH_HISTORY_UNAVAILABLE', 'This DSH installation lacks the official session store reader', 409); }
-    const { Context } = modules[0] as { Context: new () => ReadContext };
-    const { apply } = modules[1] as { apply(context: ReadContext, config: { root: string; compression: 'none' | 'zstd' }): Promise<void> };
-    const context = new Context();
-    try {
-      await apply(context, { root: this.root, compression: await storageCompression(this.root) });
-      return context;
-    } catch (error) {
-      await context.fiber.dispose().catch(() => undefined);
-      throw error;
-    }
+    return mountDshLogReader(await dshInstallRequire(this.settings), this.root);
   }
 
   async revision(id: string, signal?: AbortSignal): Promise<string | undefined> {

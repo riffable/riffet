@@ -48,6 +48,7 @@ verify:
 - App Server 驱动经 `appServerRuntime` 报告已加载的实际进程。关闭已加载进程走驱动，服务重启后尚未重连时按存储的地址清理。强停只有已确认停止或进程已退出时才成功，地址仍被其他会话占用或查验不全时返回 `NATIVE_STOP_SHUTDOWN_UNCONFIRMED`。
 - Pi 的项目初次信任报告待操作，终端确认后恢复原队列。DeepSeek Harness 的可执行文件或版本检查失败显示 Agent 设置入口。模型对话的 HTTP 401/403 随失败回答保留提供商入口。
 
+- DSH 的会话和分享读取共用 `dsh/log-store.ts#mountDshLogReader`。按安装版本交给 Cordis 挂载类插件或模块插件，读取完释放其 fiber。直接调用模块的 `apply` 会让 0.2.0-rc.2 丢失回执。
 - DSH 的斜杠技能来自原生 `runtime/skills`。首次读取 DSH 目录时也要初始化 profile。DSH 的用户技能在 `DSH_HOME/skills` 和共享 agents home 下，profile 子目录只放配置。
 - 命令目录以驱动返回的顺序处理同名项。动态命令可补充静态命令的描述，并保留静态声明的结果位置和目标操作。动态 Skill 替换同名命令时不继承这些行为。侧聊能力取自驱动的 `streamDiscussion` 或 `gatewayProfile`，实际发送时再校验该会话的模型和凭据。
 

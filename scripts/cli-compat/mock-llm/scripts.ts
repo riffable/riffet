@@ -19,6 +19,25 @@ import {
   type NormalizedToolResult,
 } from './types.js';
 
+// DSH can put runtime context in a separate block of the same user message.
+// Keep the prompt block intact, even if it mentions the context header itself.
+export function dshPromptText(req: NormalizedRequest, image = false): string {
+  const messages = isRecord(req.raw) && req.raw.messages;
+  if (!Array.isArray(messages)) return req.lastUserText;
+  const user = messages.findLast(item => isRecord(item) && item.role === 'user');
+  const parts: unknown = user?.content;
+  if (!Array.isArray(parts)) return req.lastUserText;
+  const [prompt, ...metadata] = parts;
+  if (prompt?.type !== 'text' || typeof prompt.text !== 'string') return req.lastUserText;
+  for (const part of metadata) {
+    if (image && part?.type === 'image') continue;
+    if (part?.type !== 'text' || typeof part.text !== 'string') return req.lastUserText;
+    if (image && part.text.startsWith('Image "red-square.png" (sha256:')) continue;
+    if (!part.text.startsWith('Current runtime context.') && !part.text.startsWith('<system-reminder>')) return req.lastUserText;
+  }
+  return prompt.text;
+}
+
 export type ToolArgProfile = 'claude' | 'codex' | 'traex' | 'pi' | 'dsh' | 'droid' | 'antigravity' | 'cursor' | 'generic';
 
 export interface TckToolMap {
@@ -363,7 +382,7 @@ export function registerTckScripts(
       } else if (argProfile === 'claude') {
         input = stripPastedContent(input);
       } else if (argProfile === 'dsh') {
-        input = input.replace(/\n<system-reminder>[^]*?<\/system-reminder>\s*$/, '');
+        input = dshPromptText(req).replace(/\n<system-reminder>[^]*?<\/system-reminder>\s*$/, '');
       } else if (argProfile === 'generic') {
         input = /<user_query>\n([\s\S]*?)\n<\/user_query>/.exec(input)?.[1] ?? input;
       }

@@ -56,7 +56,7 @@ import {
 import type { BackendCompatSpec } from './backends/adapters.js';
 import { collectObservedRawVocabulary, type VocabularySnapshot } from './drift.js';
 import type { BackendTier, CompatRunMode, ScenarioId, ScenarioStatus, ScenarioVerdict } from './manifest.js';
-import { currentTurnToolResults, grokAuxiliaryKind, isRecord, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
+import { currentTurnToolResults, dshPromptText, grokAuxiliaryKind, isRecord, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
 import {
   applyIsolatedProcessEnv,
   assertIsolatedPath,
@@ -891,7 +891,7 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
       checks.push({ name: `${prefix} one timeline user row`, ok: added.length === 1 && !added[0]?.pending,
         detail: { count: added.length, pending: added.map(row => row.pending) } });
       checks.push({ name: `${prefix} mock prompt bytes`,
-        ...comparePaste(expectedPaste(ctx.spec, text, Boolean(observation.beforeEnter?.chip)), first && auditedPaste(ctx, first.lastUserText, image ? uploadId : undefined)) });
+        ...comparePaste(expectedPaste(ctx.spec, text, Boolean(observation.beforeEnter?.chip)), first && auditedPaste(ctx, ctx.spec.id === 'dsh' ? dshPromptText(first, image) : first.lastUserText, image ? uploadId : undefined)) });
       if (image) checks.push({ name: `${prefix} mock image payload`, ok: requests.some(req => req.hasImage), detail: { requests: requests.length } });
       checks.push({ name: `${prefix} composer empty`, ok: profile ? isEmptyPasteDraft(draft) : terminalId ? Boolean(grokDraft && idleGrokScreen(grokDraft)) : true, detail: draft ?? grokDraft });
       if (run?.native?.delivery === 'uncertain' || (run && !TERMINAL_RUN_STATES.has(run.state))) {

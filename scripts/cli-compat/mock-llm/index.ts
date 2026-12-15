@@ -53,6 +53,7 @@ export {
   DEFAULT_TRAEX_TOOLS,
   currentTurnToolResults,
   hasToolResultForCurrentTurn,
+  dshPromptText,
   registerTckScripts,
   type TckScriptOptions,
   type TckScriptsHandle,
