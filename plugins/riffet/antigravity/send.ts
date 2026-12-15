@@ -38,14 +38,18 @@ async function resolveAttachments(host: AgentHost, request: AgentSendRequest) {
 type Control = Parameters<Parameters<AgentHost['terminals']['interact']>[1]>[0];
 type ReadComposer = (expectedOwnedText?: string) => ReturnType<Runtime['surface']['read']>;
 type CapturedComposer = Awaited<ReturnType<ReadComposer>>;
-type PreparedComposer = { draft?: string; marks: string };
+type PreparedComposer = { empty: boolean; draft?: string; marks: string };
 
 function preparedComposer({ frame, reading }: CapturedComposer): PreparedComposer {
-  return { draft: reading.draftText, marks: imageMarks(frame) };
+  const empty = emptyComposer(reading);
+  return { empty, draft: empty ? '' : reading.draftText, marks: imageMarks(frame) };
 }
 
 function stillPrepared({ frame, reading }: CapturedComposer, prepared: PreparedComposer): boolean {
-  return editableComposer(reading) && reading.draftText === prepared.draft && imageMarks(frame) === prepared.marks;
+  if (!editableComposer(reading) || imageMarks(frame) !== prepared.marks) return false;
+  return prepared.empty
+    ? emptyComposer(reading)
+    : !emptyComposer(reading) && reading.draftText === prepared.draft;
 }
 
 /**
@@ -74,6 +78,7 @@ type SurfaceWake = ((notify: () => void) => () => void) | undefined;
 const holdsText = (binding: CapturedComposer, text: string, hasImages: boolean) => {
   const { frame, reading } = binding;
   if (frame?.syncActive === true) return false;
+  if (reading.draft === 'placeholder' || reading.draft === 'unknown') return false;
   return editableComposer(reading) && (reading.draft === 'ownedDraft'
     || (reading.draftText !== undefined && composerHolds(reading.draftText, text, hasImages, binding)));
 };
@@ -158,7 +163,7 @@ async function pasteImages(
       if (frame?.syncActive === true) return false;
       const marks = imageMarks(frame);
       return marks && marks !== prepared.marks && (emptyComposer(reading) || imageOnlyDraft(reading))
-        ? { marks, draft: reading.draftText } : false;
+        ? preparedComposer({ frame, reading }) : false;
     }, { timeoutMs: PASTE_IMAGE_WAIT_MS, intervalMs: PASTE_POLL_MS, wake });
     if (!attached) {
       await withdrawBeforeSubmit(host, control, read, runtime, users, expectedId, initial.marks, path, true, false, wake);
@@ -238,7 +243,7 @@ async function submitComposer(
   const draft = binding.reading.draftText;
   const media = prepared.marks;
   if (!binding.frame || !editableComposer(binding.reading)
-    || (text ? !holdsText(binding, text, hasImages) : draft !== prepared.draft)
+    || (text ? !holdsText(binding, text, hasImages) : !stillPrepared(binding, prepared))
     || (hasImages && imageMarks(binding.frame) !== media)) {
     throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity did not retain the prepared input before submitting', 409);
   }
@@ -258,7 +263,8 @@ async function submitComposer(
     if (choiceOpen(frame, reading) || (emptyComposer(reading) && (!hasImages || imageMarks(frame) !== media))) return 'confirmed';
     // Never resend Enter earlier than SUBMIT_RESEND_POLL_MS after the previous Enter, even when woken rapidly.
     if (Date.now() - lastEnterAt < SUBMIT_RESEND_POLL_MS) return false;
-    if (taken !== false || !editableComposer(reading) || reading.draftText !== draft
+    if (taken !== false || !editableComposer(reading)
+      || (text ? emptyComposer(reading) || reading.draftText !== draft : !stillPrepared({ frame, reading }, prepared))
       || (hasImages && imageMarks(frame) !== media)) return false;
     if (presses >= SUBMIT_RESEND_LIMIT) return 'unconfirmed';
     enterFrameId = frame.frameId;

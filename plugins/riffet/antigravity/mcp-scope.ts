@@ -45,7 +45,7 @@ async function startPluginServers(runtime: Runtime, control: Control): Promise<v
   const composerSlash = async () => {
     const { frame: current, reading } = await capture();
     if (!current || current.paneInMode || current.paneDead || current.truncated || current.grid.truncated || !reading.zones.composer) return false;
-    if (reading.draftText !== undefined) return reading.draftText.trim() === '/mcp';
+    if (reading.draftText !== undefined) return reading.draft !== 'placeholder' && reading.draftText.trim() === '/mcp';
     // When agy renders its slash-command dropdown below the composer, locateOverlay masks draftText
     // while keeping zones.composer; read the composer cells by column instead of UTF-16 slicing.
     const { input, continuationLeft } = reading.zones.composer;

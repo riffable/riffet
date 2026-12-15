@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { stripTerminalSequences, SurfaceTracker } from '@riffet/plugin-api/kit';
 import {
   CLAUDE_SURFACE_PROFILE, claudeStringFrame,
-  claudeAgentRows, claudeBackgroundControls, claudeBackgroundScreen, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
+  claudeAgentRows, claudeBackgroundControls, claudeBackgroundScreen, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
   claudeSurface, claudeTasksEntryShown, claudeViewsSubagent,
 } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
@@ -57,7 +57,6 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
       keyboard: 'main_composer', foreground: 'ready', background: 'none',
     });
     expect(claudeComposerText(screen)).toBe('');
-    expect(claudeComposerHoldsPrompt(screen, 'anything typed')).toBe(false);
     expect(claudeFooterFocused(screen)).toBe(false);
     expect(claudeViewsSubagent(screen)).toBe(false);
     if (version === '2.1.302') {
@@ -106,8 +105,8 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   'composer-paste': screen => {
     atComposer(screen);
+    expect(claudeSurface(screen)).toMatchObject({ keyboard: 'main_composer', draft: true });
     expect(claudeSurface(screen).foreground).not.toBe('busy');
-    expect(claudeComposerHoldsPrompt(screen, 'line one\nline two')).toBe(true);
   },
   'agent-list': (screen, version) => {
     atComposer(screen);

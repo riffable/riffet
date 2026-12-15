@@ -342,7 +342,7 @@ describe('Glasspane Phase 2', () => {
     const matches = (body: string, text: string) => composer.pasteBlock(surfaceFrameFromString(
       ['─'.repeat(60), `❯ ${body}`, '─'.repeat(60), '  normal mode'].join('\n'),
       { styleAvailable: false, terminalId: terminal.id, epoch: terminal.epoch },
-    ), terminal, text, '') === undefined;
+    ), terminal, text) === undefined;
     const wrapped = 'a'.repeat(55) + ' ' + 'b'.repeat(55);
     expect(matches('a'.repeat(55) + '\n  ' + 'b'.repeat(55), wrapped)).toBe(true);
     const multiLine = 'line 1\nline 2\nline 3\nline 4';
@@ -355,6 +355,72 @@ describe('Glasspane Phase 2', () => {
     expect(matches('[Pasted text #1 +3 lines]', 'send me')).toBe(false);
     expect(matches('sendme', 'send me')).toBe(false);
     expect(matches('send\n  me', 'send me')).toBe(false);
+    // A dim prompt suggestion matching the message text is never mistaken for a pasted draft.
+    const hintFrame = surfaceFrameFromString(
+      ['─'.repeat(60), '❯ \x1b[2mpush 吧\x1b[0m', '─'.repeat(60), '  normal mode'].join('\n'),
+      { styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 1, terminalId: terminal.id, epoch: terminal.epoch },
+    );
+    expect(composer.pasteBlock(hintFrame, terminal, 'push 吧')).toBe('draft_empty');
+  });
+
+  it('submits a prompt whose text matches Claude Code’s dim placeholder suggestion', async () => {
+    vi.useFakeTimers();
+    const lock = new SessionLock();
+    const session = { id: 'work', nativeSessionId: nativeId, terminalId: 'tty' } as Session;
+    const terminal = { id: 'tty', epoch: 1, state: 'running' } as TerminalInfo;
+    let frameId = 0;
+    let pasted = false;
+    const keys = vi.fn(async () => undefined);
+    const paste = vi.fn(async () => { pasted = true; });
+    const surfaceFrame = async () => surfaceFrameFromString(
+      ['─'.repeat(60), pasted ? '❯ push 吧' : '❯ \x1b[2mpush 吧\x1b[0m', '─'.repeat(60), '  normal mode'].join('\n'),
+      {
+        styleAvailable: true,
+        cursorVisible: true,
+        cursorX: pasted ? 9 : 2,
+        cursorY: 1,
+        terminalId: terminal.id,
+        epoch: terminal.epoch,
+        frameId: ++frameId,
+      },
+    );
+    const port = {
+      get: async () => terminal,
+      surfaceFrame,
+      withInteraction: async <T>(_id: string, task: (control: TerminalInteractionControl) => Promise<T>) =>
+        task({ screen: async () => undefined, surfaceFrame, keys, paste }),
+    };
+    const host = {
+      terminal: port, getSession: () => session,
+      withSessionLock: <T>(id: string, task: () => T | Promise<T>) => lock.withSession(id, async () => task()),
+    } as unknown as NativeBackendHost;
+    const surfaceReader = new ClaudeSurfaceReader(host.terminal, () => false);
+    const composer = new ComposerDriver({ terminal: host.terminal, surfaceReader, sessionId: () => session.id, assertExpectedStop: async () => undefined });
+    const logSubmitBlock = vi.fn();
+    const sends = new ClaudeSends({
+      composer, host, nativeSessionId: nativeId, transcript: {} as never, disposed: () => false, session: () => session, started: () => true,
+      state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
+      terminalId: () => terminal.id, surfaceReader, blocksSend: () => false,
+      inspect: (frame, info, options) => {
+        const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
+        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+      },
+      observeSurface: () => undefined, logSurface: () => undefined, logSubmitBlock, recordReceiptOrphan: () => undefined,
+      refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
+      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
+      stopLateTurn: async () => undefined, untestedVersion: async () => undefined, waitUntil: async () => false,
+    });
+    const request: NativeBackendSendRequest = {
+      session, project: {} as NativeBackendSendRequest['project'],
+      profile: { id: 'local', name: 'Claude', backendId: 'claude', config: {} },
+      input: input('push 吧'), commandId: 'command', runId: 'run', config: { mode: 'agent' }, commitDispatchFence: vi.fn(() => ({} as Run)),
+    };
+    const sending = sends.send(request);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(sending).resolves.toBeUndefined();
+    expect(paste).toHaveBeenCalledTimes(1);
+    expect(keys).toHaveBeenCalledExactlyOnceWith(['Enter']);
+    expect(logSubmitBlock).not.toHaveBeenCalled();
   });
 
   it('submits `!` bash commands after Claude enters bash mode while still blocking pre-existing `!` mode', async () => {

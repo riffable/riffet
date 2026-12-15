@@ -1120,6 +1120,7 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
         ], {}, { cursorX: 2, cursorY: 6 }),
       });
       // Confirm the inter-word space skipped by CSI C stays unstyled in riffet-mux, exercising dimHint directly.
+      expect(muxFrame.grid.rowText(6)?.trimEnd()).toBe('❯\u00a0帮我跑一下 pnpm build');
       expect(muxFrame.grid.cell(12, 6)?.char).toBe(' ');
       expect(muxFrame.grid.cell(12, 6)?.style.dim).toBe(false);
       expect(reading).toMatchObject({
@@ -1127,7 +1128,7 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
         foreground: 'ready',
         background: 'none',
         draft: 'placeholder',
-        draftText: '帮我跑一下 pnpm build',
+        draftText: '',
       });
 
       const cursorMod = await loadPluginModule<{ CURSOR_SURFACE_PROFILE: TuiSurfaceProfile }>('plugins', 'riffet', 'cursor', 'native', 'screen.ts');

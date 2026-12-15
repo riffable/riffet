@@ -51,7 +51,7 @@ function eraseOwnedFirstTurnDraft(
   const compactOwned = ownedTexts.map(compact).filter(Boolean);
   let previous: string | undefined;
   return reading => {
-    if (!editableComposer(reading) || !reading.draftText) return false;
+    if (!editableComposer(reading) || reading.draft === 'empty' || reading.draft === 'placeholder' || !reading.draftText) return false;
     const draft = reading.draftText;
     const current = compact(draft);
     if (!current) return false;

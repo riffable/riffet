@@ -131,9 +131,9 @@ describe('TUI surface', () => {
 
   it('reserves placeholders for complete styles in the hint slot and preserves actual drafts', () => {
     const novelHint = '\x1b[7mN\x1b[0;2mew wording in CLI 2.2\x1b[0m';
-    expect(readSurface(frame(), profile).draft).toBe('empty');
-    expect(readSurface(frame('', novelHint, { cursorVisible: false }), profile).draft).toBe('placeholder');
-    expect(readSurface(frame('', '\x1b[2mDifferent hint\x1b[0m'), profile).draft).toBe('placeholder');
+    expect(readSurface(frame(), profile)).toMatchObject({ draft: 'empty', draftText: '' });
+    expect(readSurface(frame('', novelHint, { cursorVisible: false }), profile)).toMatchObject({ draft: 'placeholder', draftText: '' });
+    expect(readSurface(frame('', '\x1b[2mDifferent hint\x1b[0m'), profile)).toMatchObject({ draft: 'placeholder', draftText: '' });
     // Differential TUI renderers (e.g. Ink) skip over already-blank spaces between dimmed words with CSI C.
     expect(readSurface(frame('', '\x1b[2m帮我跑一下\x1b[0m \x1b[2mpnpm\x1b[0m \x1b[2mbuild\x1b[0m'), profile).draft).toBe('placeholder');
     expect(readSurface(frame('', '\x1b[7mN\x1b[0;2mew\x1b[0m \x1b[2mwording\x1b[0m', { cursorVisible: false }), profile).draft).toBe('placeholder');

@@ -65,7 +65,7 @@ export function claudeExpectedDraft(text: string, frame?: TerminalSurfaceFrame, 
   return bashMode ? normalized.slice(1) : normalized;
 }
 
-export type PasteBlock = 'composer_missing' | 'composer_keyboard' | 'draft_empty' | 'draft_unchanged'
+export type PasteBlock = 'composer_missing' | 'composer_keyboard' | 'draft_empty'
   | 'draft_unreadable' | 'paste_chip_mismatch' | 'wrapped_draft_mismatch' | 'image_draft_mismatch';
 
 function inputEndColumn(grid: CellGrid, composer: SurfaceComposer, y: number): number {
@@ -228,18 +228,18 @@ export class ComposerDriver {
   }
 
   /** The first reason the frame cannot prove that this paste holds the complete prompt. */
-  pasteBlock(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string, before?: string): PasteBlock | undefined {
+  pasteBlock(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string): PasteBlock | undefined {
     const { reading } = this.deps.surfaceReader.resolve(frame, terminal, false, text);
     const shown = reading.draftText;
     const composer = reading.zones.composer;
     if (!composer) return 'composer_missing';
     if (reading.keyboard !== 'main_composer') return 'composer_keyboard';
+    if (reading.draft === 'unknown') return 'draft_unreadable';
+    if (reading.draft === 'empty' || reading.draft === 'placeholder') return 'draft_empty';
     const clipped = claudeComposerClipped(composer);
     const hidden = claudeComposerHiddenRows(frame.grid.rowText(composer.top) ?? '');
-    if (!hidden && !clipped && reading.draft === 'ownedDraft' && shown !== before) return;
-    if (reading.draft === 'unknown') return 'draft_unreadable';
+    if (!hidden && !clipped && reading.draft === 'ownedDraft') return;
     if (!shown) return 'draft_empty';
-    if (shown === before) return 'draft_unchanged';
     if (reading.draft !== 'foreignDraft') return 'draft_unreadable';
     const expected = claudeExpectedDraft(text, frame, composer);
     if (PASTE_CHIP.test(shown)) {

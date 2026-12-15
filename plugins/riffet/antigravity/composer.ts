@@ -316,7 +316,9 @@ const IMAGE_MARK = /\[Image[^\]\n]*\]|\d+\s*media attached/gi;
 const PASTE_CHIP = /^\[Pasted text #\d+ (?:\+(\d+) lines?|(\d+) chars?)\]$/;
 const withoutImageMarks = (value: string) => value.replace(IMAGE_MARK, '').trim();
 const hasImageMark = (value: string) => withoutImageMarks(value) !== value.trim();
-export const imageOnlyDraft = (reading: SurfaceReading) => editableComposer(reading)
+const hasComposerDraft = (reading: SurfaceReading) =>
+  editableComposer(reading) && (reading.draft === 'ownedDraft' || reading.draft === 'foreignDraft');
+export const imageOnlyDraft = (reading: SurfaceReading) => hasComposerDraft(reading)
   && reading.draftText !== undefined && !withoutImageMarks(reading.draftText);
 
 /** Accept a partial paste, then only the remainder after a wipe key has shortened it. */
@@ -324,7 +326,7 @@ export function eraseOwnedPaste(attempted: string, imagePath: boolean): (reading
   const expected = compact(attempted);
   let previous: string | undefined;
   return reading => {
-    if (!editableComposer(reading) || !reading.draftText) return false;
+    if (!hasComposerDraft(reading) || !reading.draftText) return false;
     const current = compact(reading.draftText);
     if (!current || (!imagePath && current === expected)) return false;
     if (!(previous === undefined ? expected.startsWith(current) : previous.includes(current))) return false;

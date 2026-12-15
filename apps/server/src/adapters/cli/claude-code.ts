@@ -464,12 +464,6 @@ export function claudeComposerVisible(screen?: string): boolean {
 }
 
 /**
- * How much of a prompt is compared against the composer. Long enough that a match cannot be a
- * coincidence, short enough that a narrow pane's wrap still shows it.
- */
-const COMPOSER_PROMPT_CHARS = 16;
-
-/**
  * A paste the CLI has not submitted yet. A paste of three or more line breaks, or over 800 characters,
  * is collapsed into this placeholder — the text itself never reaches the composer, which is why the box
  * has to be read for it as well as for the prompt (`❯ [Pasted text #1 +3 lines]`, or `❯ [Pasted text #2]`
@@ -492,37 +486,8 @@ export function claudeComposer(screen: string): string | undefined {
   return bounds ? lines.slice(bounds.top + 1, bounds.bottom).join('\n') : undefined;
 }
 
-/**
- * Whether the composer still holds a prompt that was pasted into it.
- *
- * A prompt the CLI has taken — running, or queued behind the turn in flight — leaves the box empty,
- * so a box that still shows the paste is one that never submitted. Both renderings count: a short
- * single-line paste sits in the box verbatim, and a multi-line one sits there as the placeholder
- * above. Whitespace is ignored on both sides, because the TUI re-wraps a long paste to the pane
- * width. The greyed suggestion an untouched composer shows (`❯ Try "…"`) is neither, so it is not
- * mistaken for a message waiting to go out.
- */
-export function claudeComposerHoldsPrompt(screen: string, text: string): boolean {
-  const box = claudeComposer(screen);
-  if (!box) return false;
-  if (CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.test(box)) return true;
-  const flat = box.replace(/\s+/g, '');
-  const prompt = text.replace(/\s+/g, '').slice(0, COMPOSER_PROMPT_CHARS);
-  if (prompt.length > 0 && flat.includes(prompt)) return true;
-  // The attachment paths a prompt ends with are drawn as `[Image #N]`, so its first characters may be a path the box no
-  // longer shows. Then the text before the paths has to be there (an image-only prompt is only the placeholders).
-  const lines = text.split(/\r?\n/);
-  if (CLAUDE_CODE_IMAGE_PLACEHOLDER_PATTERN.test(box) && lines.some(line => ATTACHMENT_PATH_LINE.test(line))) {
-    const own = lines.filter(line => !ATTACHMENT_PATH_LINE.test(line)).join('').replace(/\s+/g, '').slice(0, COMPOSER_PROMPT_CHARS);
-    // An image-only prompt has nothing of its own to recognise; a box with an image in it may be anyone's.
-    return own.length > 0 && flat.includes(own);
-  }
-  return false;
-}
-
-/** An attached image the CLI draws as `[Image #1]`, and the absolute-path line of the rendered prompt it stands for. */
+/** An attached image the CLI draws as `[Image #1]`. */
 const CLAUDE_CODE_IMAGE_PLACEHOLDER_PATTERN = /\[Image #\d+\]/;
-const ATTACHMENT_PATH_LINE = /^\s*\/[^\s/]+\/\S+\s*$/;
 
 /**
  * One row of the agent list Claude Code draws under its footer while background agents exist:

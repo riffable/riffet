@@ -200,12 +200,11 @@ export class ClaudeSends {
       commandId: request.commandId, runId: request.runId, text, command: isSlashCommand, echo,
       promptSeen: false, fenced: false,
     };
-    let composerBefore: string | undefined;
     let rejected: { reason: SubmitBlock; frame?: TerminalSurfaceFrame } = { reason: 'frame_unavailable' };
     let reported: SubmitBlock | undefined;
     const check: SubmitCheck = (frame, terminal) => {
       const reason = !frame ? 'frame_unavailable'
-        : this.deps.composer.pasteBlock(frame, terminal, pending.text, composerBefore)
+        : this.deps.composer.pasteBlock(frame, terminal, pending.text)
           ?? this.enterBlock(frame, terminal, pending);
       if (reason) rejected = { reason, frame: frame ?? rejected.frame };
       return reason;
@@ -260,8 +259,9 @@ export class ClaudeSends {
             verifyRoute();
           }
           // An interrupted turn can put the exact earlier message back in the composer.
-          const earlier = surface.keyboard === 'main_composer' && surface.foreground === 'ready' && surface.draft
-            ? this.recentSends.find(send => this.deps.inspect(frame, info, { expectedOwnedText: send.text }).draftKind === 'ownedDraft') : undefined;
+          const currentFrame = frame;
+          const earlier = currentFrame && surface.keyboard === 'main_composer' && surface.foreground === 'ready' && surface.draft
+            ? this.recentSends.findLast(send => this.deps.composer.ownsDraft(currentFrame, info, send.text)) : undefined;
           if (earlier) {
             frame = await this.deps.composer.wipeComposer(control, info, earlier.text);
             surface = this.deps.inspect(frame, info);
@@ -275,7 +275,6 @@ export class ClaudeSends {
             throw new AppError(admission.kind === 'busy' ? 'CLI_BUSY' : 'CLI_INTERACTION_REQUIRED',
               'Claude Code is not ready to accept a new message. Check its terminal.', 409);
           }
-          composerBefore = surface.draftText;
           let inputFile: ReturnType<typeof statSync> | undefined;
           const currentPath = this.deps.transcript.path ?? path;
           if (currentPath) {

@@ -58,6 +58,7 @@ export interface SurfaceReading {
   readonly foreground: Foreground;
   readonly background: Background;
   readonly draft: DraftKind;
+  /** User draft text in the composer; empty string for `empty` and `placeholder`, omitted for `unknown`. */
   readonly draftText?: string;
   readonly statusDigest?: string;
   readonly overlayTag?: string;
@@ -381,13 +382,13 @@ function readDraft(frame: TerminalSurfaceFrame, zones: SurfaceZones, profile: Tu
   }
   const draftText = lines.join('\n');
   const cursorAtStart = !cursor || (cursor.x === input.left && cursor.y === input.top);
-  if (!draftText.trim() && lines.length === 1 && cursorAtStart) return { draft: 'empty', draftText };
+  if (!draftText.trim() && lines.length === 1 && cursorAtStart) return { draft: 'empty', draftText: '' };
   const opaque = profile.isOpaqueDraft?.(draftText);
   if (!opaque && cursorAtStart && lines.length === 1 && hint?.y === input.top && hint.x === input.left
       && (styledHint
         || profile.unstyledPlaceholder?.(draftText, grid, zones, frame)
         || (!grid.styleAvailable && context.allowPlainPlaceholder
-          && profile.plainPlaceholder?.(draftText, grid, zones)))) return { draft: 'placeholder', draftText };
+          && profile.plainPlaceholder?.(draftText, grid, zones)))) return { draft: 'placeholder', draftText: '' };
   if (!opaque && draftText.length && draftText === context.expectedOwnedText?.replace(/\r\n/g, '\n')) {
     return { draft: 'ownedDraft', draftText };
   }

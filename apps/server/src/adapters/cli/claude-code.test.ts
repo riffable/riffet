@@ -3,7 +3,7 @@ import {
   readSurface, SurfaceTracker,
   type CellGrid, type CellGridRow, type TerminalSurfaceFrame,
 } from '@riffet/plugin-api/kit';
-import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, CLAUDE_SURFACE_PROFILE, claudeStringFrame, claudeComposer, claudeComposerHoldsPrompt, claudeFooterFocused, claudeSurface, claudeTasksEntryFocused, claudeViewsSubagent } from './claude-code.js';
+import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, CLAUDE_SURFACE_PROFILE, claudeStringFrame, claudeComposer, claudeFooterFocused, claudeSurface, claudeTasksEntryFocused, claudeViewsSubagent } from './claude-code.js';
 
 const rule = '─'.repeat(100);
 
@@ -348,55 +348,14 @@ describe('claude code screen markers', () => {
   });
 });
 
-// `send` presses Enter once, 80 ms after the paste, and that press is the whole submission. When the
-// TUI swallows it the pane is the only witness that the message never went out, so the check has to
-// read the box itself — a prompt Claude has taken is echoed above the box with the same `❯` prefix.
-describe('reading whether the composer still holds a pasted prompt', () => {
-  const prompt = '还有，cursor 的 plan 模式无法被识别为web 卡，第二张图也是另一个 case';
-
-  it('reads the lines between the composer’s own rules, not the transcript above them', () => {
-    const screen = ['● Ready to help.', '', `❯ ${prompt}`, '', '⏺ working on it', '', rule, '❯ ', rule, '  ⏵⏵ auto mode on'];
-    expect(claudeComposer(screen.join('\n'))).toBe('❯ ');
-    expect(claudeComposerHoldsPrompt(screen.join('\n'), prompt)).toBe(false);
-  });
-
-  it('sees a paste the CLI never submitted', () => {
-    expect(claudeComposerHoldsPrompt(pane(`❯ ${prompt}`, '⏵⏵ auto mode on'), prompt)).toBe(true);
-  });
-
-  it('sees a multi-line paste, which the CLI collapses into its own placeholder', () => {
-    // Verified against Claude Code 2.1.252: a three-line paste renders as this placeholder and the
-    // text itself never reaches the composer, so the text comparison above cannot catch it.
-    const pasted = `${prompt}\n\n/var/folders/probe/image.png`;
-    expect(claudeComposerHoldsPrompt(pane('❯ [Pasted text #1 +3 lines]', '⏵⏵ auto mode on · paste again to expand'), pasted)).toBe(true);
-  });
-
-  it('sees a long single-line paste, whose placeholder carries no line count', () => {
-    expect(claudeComposerHoldsPrompt(pane('❯ [Pasted text #2]', '⏵⏵ auto mode on · paste again to expand'), 'w'.repeat(900))).toBe(true);
-  });
-
-  it('ignores where the TUI wrapped the paste and what the paste ended with', () => {
-    // The pane is narrower than the message, so Claude re-wraps it and shows only its first line.
-    const rendered = ['❯ 还有，cursor 的 plan 模式无法被', '  识别为web 卡，第二张图也是另一个 case', '', '  /var/folders/probe/image.png'];
-    const pasted = `${prompt}\n\n/var/folders/probe/image.png`;
-    expect(claudeComposerHoldsPrompt(pane(rendered.join('\n'), '⏵⏵ auto mode on'), pasted)).toBe(true);
-  });
-
-  it('reads a prompt whose attached image paths the CLI turned into [Image #N]', () => {
-    const pasted = `${prompt}\n\n/var/folders/probe/a.png\n/var/folders/probe/b.png`;
-    expect(claudeComposerHoldsPrompt(pane(`❯ ${prompt}\n\n  [Image #1]\n  [Image #2]`, '⏵⏵ auto mode on'), pasted)).toBe(true);
-    expect(claudeComposerHoldsPrompt(pane('❯ [Image #1]', '⏵⏵ auto mode on'), pasted)).toBe(false);
-  });
-
-  it('does not claim a prompt that is simply not there', () => {
-    expect(claudeComposerHoldsPrompt(pane('❯ ', '⏵⏵ auto mode on'), prompt)).toBe(false);
-    expect(claudeComposerHoldsPrompt(pane('❯ Try "write a test"', '? for shortcuts'), prompt)).toBe(false);
-  });
-});
-
 // The composer is located by its pair of rules; where a turn stands is read from the transcript and
 // hooks, never from the pane. Frames below are real captures.
 describe('locating the composer', () => {
+  it('reads the lines between the composer’s own rules, not the transcript above them', () => {
+    const screen = ['● Ready to help.', '', '❯ earlier prompt', '', '⏺ working on it', '', rule, '❯ ', rule, '  ⏵⏵ auto mode on'];
+    expect(claudeComposer(screen.join('\n'))).toBe('❯ ');
+  });
+
   it('locates the Fast composer while a turn runs, including a narrow multiline input', () => {
     for (const width of [157, 12]) {
       const box = width < 30 ? '❯ first part\n  more input' : '❯ [Pasted text #1 +3 lines]\n  continued input';
@@ -407,7 +366,6 @@ describe('locating the composer', () => {
         '  Opus 5.5 · ctx 53%', '  ⏵⏵ auto mode on',
       ].join('\n');
       expect(claudeComposer(screen)).toBe(box);
-      expect(claudeComposerHoldsPrompt(screen, width < 30 ? 'first part\nmore input' : 'a pasted multiline request')).toBe(true);
     }
   });
 

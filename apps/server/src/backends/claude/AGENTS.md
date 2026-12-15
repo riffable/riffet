@@ -48,7 +48,7 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 
 ## 排障
 
-- 粘贴迟不提交：查 `[claude-surface]` `op: enter`、`composer.ts#submitPaste` 与 `composer.ts#claudeExpectedDraft`（Tab→4空格、裁尾换行、`!` 只吃单前导 `!`、滚动反向匹配可见尾，5 s 进未确认）。
+- 粘贴迟不提交：查 `[claude-surface]` `op: enter`、`composer.ts#submitPaste` 与 `composer.ts#claudeExpectedDraft`（Tab→4空格、裁尾换行、`!` 只吃单前导 `!`、滚动反向匹配可见尾，5 s 进未确认）；`placeholder` 提示不计入 `draftText`，发送与灰色建议同名文本时由 `draft === 'ownedDraft'` 直接放行。
 - 菜单缺 CLI 查 `launch.ts#claudeAvailability`；hook 无反应查 `riffet logs --scope claude` 的 descriptor/bridge 错误。
 - 回合常忙/切模型被拒/终端 Esc 后仍忙：查 Journal 开放回合与 `[claude-surface]`（未知 8 s 落漂移样本）；`screen-watch.ts#convergeMainTurn` 依稳定空闲窗口（10 s/3 帧、无标记空框 30 s/5 帧、已发 Esc 无输出 3 s/3 帧）经 `stops.ts#endJournalTurn` 补 `interrupted`。
 - 排队发不出或切配置卡住：发前须无开放回合且空框，抢先开回合由 `sends.ts#submitLate` 留草稿待结束重按 Enter；切配置查 `runtime.ts#relaunchControl`。

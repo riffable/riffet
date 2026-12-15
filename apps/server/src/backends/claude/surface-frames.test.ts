@@ -128,8 +128,8 @@ for (const [version, scenarios] of Object.entries(expected)) {
           const terminal = { id: frame.terminalId, epoch: frame.epoch };
           const surfaceReader = new ClaudeSurfaceReader({} as never, () => false);
           const composer = new ComposerDriver({ terminal: {} as never, surfaceReader, sessionId: () => 'work', assertExpectedStop: async () => undefined });
-          expect(composer.pasteBlock(frame, terminal, expectedFrame.expectedPaste, '')).toBeUndefined();
-          expect(composer.pasteBlock(frame, terminal, expectedFrame.expectedPaste + 'x', '')).toBe('wrapped_draft_mismatch');
+          expect(composer.pasteBlock(frame, terminal, expectedFrame.expectedPaste)).toBeUndefined();
+          expect(composer.pasteBlock(frame, terminal, expectedFrame.expectedPaste + 'x')).toBe('wrapped_draft_mismatch');
         }
         if (scenario === 'composer-hardware-cursor') expect(frame.cursorVisible, label).toBe(true);
       }

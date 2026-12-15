@@ -490,7 +490,8 @@ export class ClaudeScreenWatch {
     const tail = tailKey();
     const idle = (current: TerminalSurfaceFrame, screen: ClaudeScreenState) => {
       if (screen.kind !== 'composer' || screen.keyboard !== 'main_composer') return;
-      if (screen.reason === 'ambiguous_status' && screen.foreground === 'unknown' && screen.draftKind === 'empty'
+      if (screen.reason === 'ambiguous_status' && screen.foreground === 'unknown'
+        && (screen.draftKind === 'empty' || screen.draftKind === 'placeholder')
         && screen.background === 'none' && !this.deps.state().background.length && !this.deps.status().activity?.compacting
         && !this.deps.reads.openToolUses(turnId).length && !this.deps.reads.activities().some(isLiveActivity)
         && current.coverage !== 'gap') {

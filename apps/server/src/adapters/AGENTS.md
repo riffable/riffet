@@ -12,7 +12,6 @@ verify:
 
 - `cli/registry.ts#getScreenMarkers`：按 CLI id 取就绪与忙碌的正则，只有协议之外要看屏幕的 CLI 才登记。
 - `cli/claude-code.ts#claudeComposerVisible`：输入框是否画出。
-- `cli/claude-code.ts#claudeComposerHoldsPrompt`：输入框里是否已有要发送的文本。
 
 ## 不变量
 
