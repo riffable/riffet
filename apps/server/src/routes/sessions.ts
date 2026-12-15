@@ -307,7 +307,9 @@ function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagr
     }),
     notices.subscribe(notice => {
       try {
-        if (!sessionVisibleToClient(request.headers, store.getSession(notice.sessionId), id => store.findProject(id))) return;
+        if (notice.source === 'terminal' && notice.projectId) {
+          if (!projectVisibleToClient(request.headers, store.getProject(notice.projectId))) return;
+        } else if (!sessionVisibleToClient(request.headers, store.getSession(notice.sessionId), id => store.findProject(id))) return;
       } catch { return; }
       emit('notice', notice);
     }),
