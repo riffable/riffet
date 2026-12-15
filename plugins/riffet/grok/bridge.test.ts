@@ -204,7 +204,7 @@ describe('turn outcomes and receipts', () => {
     expect(listeners.size).toBe(0);
   });
 
-  it('stages, withdraws partial pastes without C-c, and submits via stageAndSubmitComposer with watchSurface wake', async () => {
+  it('keeps unsubmitted input on Stop and replaces it only for an authorized send', async () => {
     const root = await temp();
     const dir = join(root, 'sessions', 's1', 'hooks');
     await mkdir(dir, { recursive: true });
@@ -247,8 +247,8 @@ describe('turn outcomes and receipts', () => {
           paste: async (text: string) => {
             if (text === 'stop-me') {
               draft = 'stop';
+              requestInterrupt(hub, 's1');
               push();
-              setTimeout(() => requestInterrupt(hub, 's1'), 10);
               return;
             }
             draft = text;
@@ -256,7 +256,7 @@ describe('turn outcomes and receipts', () => {
           },
           keys: async (keys: string[]) => {
             pressed.push(keys);
-            if (keys.includes('C-u') || keys.includes('Enter')) {
+            if (keys.includes('C-c') || keys.includes('Enter')) {
               draft = '';
               setTimeout(push, 10);
             }
@@ -273,16 +273,16 @@ describe('turn outcomes and receipts', () => {
       config: {},
     });
 
-    // 1. Pre-Enter interrupt cleans partial owned draft without C-c or Enter and throws NATIVE_INPUT_NOT_TAKEN.
-    await expect(send(hub, host as never, req('stop-me') as never)).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
-    expect(pressed.flat()).not.toContain('Enter');
-    expect(pressed.flat()).not.toContain('C-c');
-    expect(pressed.flat()).toContain('C-u');
+    await expect(send(hub, host as never, req('stop-me') as never)).rejects.toMatchObject({ code: 'GROK_INPUT_UNCONFIRMED' });
+    expect(pressed).toEqual([]);
+    expect(draft).toBe('stop');
 
-    // 2. Normal send stages and confirms quickly via watchSurface wake.
-    pressed.length = 0;
-    await expect(send(hub, host as never, req('hello grok') as never)).resolves.toEqual({ state: 'submitted' });
-    expect(pressed).toEqual([['Enter']]);
+    await expect(send(hub, host as never, req('hello grok') as never)).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+    expect(pressed).toEqual([]);
+    expect(draft).toBe('stop');
+
+    await expect(send(hub, host as never, { ...req('hello grok'), replaceInput: true } as never)).resolves.toEqual({ state: 'submitted' });
+    expect(pressed).toEqual([['C-c'], ['Enter']]);
     expect(hub.runtimes.get('s1')?.pending).toBeDefined();
 
     detach(hub, 's1');
@@ -375,8 +375,8 @@ describe('turn outcomes and receipts', () => {
     };
 
     await expect(send(hub, host as never, req as never)).resolves.toEqual({ state: 'submitted' });
-    expect(writePaste).toHaveBeenCalledWith('guarded grok', false, { requireBracketedPaste: true, expectSurfaceEpoch: surfaceEpoch });
-    expect(writeKeys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: surfaceEpoch });
+    expect(writePaste).toHaveBeenCalledWith('guarded grok', false, { requireBracketedPaste: true, expectSurfaceEpoch: surfaceEpoch, expectOutputRevision: 10 });
+    expect(writeKeys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: surfaceEpoch, expectOutputRevision: 11 });
     expect(watchOpts.some(opt => opt?.watchRowsFromBottom === 18)).toBe(true);
 
     // Interrupt sends one guarded C-c with expectSurfaceEpoch and confirms immediately on watchSurface push.

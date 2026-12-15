@@ -31,6 +31,8 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 外部行为
 
+- 会话首条消息、主动发送和打断后发送由服务端授予 `replaceInput`，在受理时随 Run 保存。请求体和重复请求都不能给已存在的 Run 追加权限。
+
 - 终端的进程、录制和快照路由继承 `/api/terminals` 的链接转发策略。读取需要 `read`，修改及发送信号需要 `exec`。
 - 附件的两个 POST 入口同时接受旧 JSON 和普通文件的二进制分块。仅在这两个路由的作用域内解析 `application/octet-stream`，上限取 `FILE_BUDGET.attachmentChunkBytes`。请求头和响应见 [上传协议](../../../../docs/guide/workspace.md#上传协议)。
 

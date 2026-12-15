@@ -33,6 +33,10 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 
 ## 外部行为
 
+- 主动发送用双 Esc 清除旧输入。Ctrl+C 可能停止后台 Agent。Enter 确定未入队时撤销待停止标记，避免误停手动提交的新回合。见 [投递规范](../../../../../docs/DELIVERY.md#11-原生-tui-消息投递)。
+- 停止确认遇到并发追加导致的 `NATIVE_HISTORY_CHANGED`，丢弃这次观察，在原期限内等稳定记录。保留原停止目标，禁止补按停止键。
+- `sends.ts#promptConsistent` 只认原文、已知回显及明确的 IDE、粘贴包装。未知改写交 Journal 认领，避免按正文子串误领手工输入。
+
 - 上下文窗口每次启动由 `models.ts#launchContext` 解析（提供商 > 网关目录 > CLI 默认）；`/plan` 列静态命令，`/goal` 交 CLI，同名 Skill 优先；`--mcp-config` 写毫秒级 `timeout`。
 - Journal 独立摄取（活跃/未释放 `uncertain` 300 ms，空闲满 30 s 5 s，事件立即唤醒）；`transcript-repairs.ts#planLifecycleRepair` 修旧游标，`input-receipts.ts#scanInputs` 续扫；用量按 `stepId` 覆盖并可静默补尾。
 - `--settings` 设 `skillOverrides.auto-mode-setup=off`；`launch.ts#inspectClaudeScreen` 判键盘归属并识引导页；`AskUserQuestion` 透传 `description`/`preview`，双栏预览与多题标 `attention`，作答取 `row-mapper.ts#questionAnswers`。
@@ -48,10 +52,10 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 
 ## 排障
 
-- 粘贴迟不提交：查 `[claude-surface]` `op: enter`、`composer.ts#submitPaste` 与 `composer.ts#claudeExpectedDraft`（Tab→4空格、裁尾换行、`!` 只吃单前导 `!`、滚动反向匹配可见尾，5 s 进未确认）；`placeholder` 提示不计入 `draftText`，发送与灰色建议同名文本时由 `draft === 'ownedDraft'` 直接放行。
+- 粘贴未提交查 `[claude-surface]` 的 `op: enter`，正文与附件查模型请求或转写。
 - 菜单缺 CLI 查 `launch.ts#claudeAvailability`；hook 无反应查 `riffet logs --scope claude` 的 descriptor/bridge 错误。
 - 回合常忙/切模型被拒/终端 Esc 后仍忙：查 Journal 开放回合与 `[claude-surface]`（未知 8 s 落漂移样本）；`screen-watch.ts#convergeMainTurn` 依稳定空闲窗口（10 s/3 帧、无标记空框 30 s/5 帧、已发 Esc 无输出 3 s/3 帧）经 `stops.ts#endJournalTurn` 补 `interrupted`。
-- 排队发不出或切配置卡住：发前须无开放回合且空框，抢先开回合由 `sends.ts#submitLate` 留草稿待结束重按 Enter；切配置查 `runtime.ts#relaunchControl`。
+- 排队发不出时查 `sends.ts#ClaudeSends`、`composer.ts#submitPaste`，切配置查 `runtime.ts#relaunchControl`。
 - 发送长等确认：查 `lane-read.ts#flush` → `sends.ts#settleReceipt`（`absorbed_mid_turn`）、`runtime transcript read failed` 与 `sends.ts#claimingSend`；回合后转圈 1 分钟变未确认查 `meta.turn_ended`。
 - 重启后无引导按钮：冷回放不发 `activeTurn`，待主线程工具 hook 到达由 `runtime.ts#adoptPublishedTurn` 补发，否则 `runtime.ts#steerTarget` 返 `STEER_TARGET_CHANGED`。
 - 停止未确认或 `native_stop_target_changed`：核对 `screen-fixtures.test.ts`、`native-stops:<会话 id>` 与 `repeatableStop`（`apps/server/src/native/actor-interrupt.ts#beginInterrupt`）；CLI 自开回合由 `stops.ts#assertExpectedStop` 先认 `stopping`；残留提示查 `stops.ts#stopMainTurn` 的 `quiet` 与 `turnNotice`。

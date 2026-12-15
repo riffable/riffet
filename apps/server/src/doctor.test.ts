@@ -8,7 +8,7 @@ import { compatSignalChecks, evaluateMuxDaemonsCheck, evaluateTaskHostsCheck, ru
 import { parseMuxBuildHash } from './terminal/mux-bin.js';
 import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal, recordSurfaceUnknown } from './compat-signals.js';
 import { cliVersionStatus, versionAtLeast } from './backends/shared/cli-version.js';
-import { isSuspectComposerDraft, readSurfaceDriftSamples, summarizeSurfaceDriftSamples } from './surface-drift.js';
+import { readSurfaceDriftSamples, summarizeSurfaceDriftSamples } from './surface-drift.js';
 
 describe('doctor', () => {
   it('reports persisted Glasspane drift counts against the CLI version that recorded them', () => {
@@ -73,10 +73,6 @@ describe('doctor', () => {
       expect(summarizeSurfaceDriftSamples(dir)).toEqual([
         expect.objectContaining({ backendId: 'cursor', cliVersion: '2026.12.02-5c6ebdc', reason: 'missing_composer', count: 1 }),
       ]);
-      const composerZone = { left: 0, right: 40, top: 0, bottom: 3, input: { left: 2, right: 40, top: 1, bottom: 2 } };
-      const foreignAtStart: SurfaceReading = { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'foreignDraft', escalationReady: false, zones: { composer: composerZone } };
-      expect(isSuspectComposerDraft(surfaceFrameFromString('─\n❯ ghost\n─', { styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 1 }), foreignAtStart)).toBe(true);
-      expect(isSuspectComposerDraft(surfaceFrameFromString('─\n❯ typed\n─', { styleAvailable: true, cursorVisible: true, cursorX: 7, cursorY: 1 }), foreignAtStart)).toBe(false);
       for (const output of [readFileSync(file, 'utf8'), JSON.stringify(checks)]) {
         for (const text of privateText) expect(output).not.toContain(text);
       }

@@ -71,6 +71,7 @@ export interface TerminalStreamDeps {
   stopping: Set<string>;
   isShuttingDown(): boolean;
   hasExclusiveOperation(id: string): boolean;
+  waitUntilFree(id: string): Promise<void>;
   ensureRestored(id: string): Promise<void>;
   resizeWindow(id: string, cols: number, rows: number): Promise<void>;
   behaviourFor(kind: TerminalInfo['kind'], sessionId: string | undefined, backendId: NativeBackendId | undefined): TerminalBehaviour | undefined;
@@ -341,14 +342,17 @@ export class TerminalStream {
   }
 
   /** A phone that viewed the CLI leaves it narrow; widen it again once no browser is watching. */
-  restoreBackgroundSize(id: string): void {
+  async restoreBackgroundSize(id: string): Promise<void> {
     const runtime = this.deps.runtime.get(id);
-    if (!runtime || this.deps.listeners.has(id) || this.deps.hasExclusiveOperation(id) || this.deps.isShuttingDown()) return;
-    const info = this.deps.store.listTerminals().find(item => item.id === id);
+    if (!runtime || !isAgentTerminal(runtime.kind) || this.deps.listeners.has(id)) return;
+    // A paste can outlive the one-shot delay. Resume on release, never in a replacement pane.
+    while (this.deps.hasExclusiveOperation(id)) await this.deps.waitUntilFree(id);
+    if (this.deps.runtime.get(id) !== runtime || this.deps.listeners.has(id) || this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
+    const info = this.deps.store.findTerminal(id);
     if (!info || !isAgentTerminal(info.kind) || info.state !== 'running') return;
     const cols = Math.max(info.cols, BACKGROUND_COLS), rows = Math.max(info.rows, BACKGROUND_ROWS);
     if (cols === info.cols && rows === info.rows) return;
-    void this.deps.resizeWindow(id, cols, rows).then(() => {
+    await this.deps.resizeWindow(id, cols, rows).then(() => {
       if (this.deps.runtime.get(id) !== runtime || this.deps.isShuttingDown()) return;
       this.emit(id, { type: 'state', terminal: this.deps.store.updateTerminal(id, { cols, rows }) });
     }).catch(() => undefined);
@@ -371,8 +375,9 @@ export class TerminalStream {
     const client = await muxHost.connect(info.id, {
       output: event => {
         if (!runtime || this.deps.runtime.get(info.id) !== runtime || this.deps.isShuttingDown()) return;
+        // A watch or pull can already have seen this output before the paced byte stream.
         runtime.outputRevision = event.outputRevision > 0
-          ? Math.max(runtime.outputRevision + 1, event.outputRevision)
+          ? Math.max(runtime.outputRevision, event.outputRevision)
           : runtime.outputRevision + 1;
         runtime.lastReceivedByteMono = performance.now();
         runtime.lastReceivedByteAt = Date.now();
@@ -381,6 +386,14 @@ export class TerminalStream {
       },
       event: evt => {
         if (!runtime || this.deps.runtime.get(info.id) !== runtime || this.deps.isShuttingDown()) return;
+        if (evt.event === 'input_rejected') {
+          this.emitViewers(info.id, {
+            type: 'error', request: 'input',
+            code: typeof evt.code === 'string' ? evt.code : 'TERMINAL_INTERACTION_BUSY',
+            message: typeof evt.error === 'string' ? evt.error : 'Terminal input was rejected',
+          });
+          return;
+        }
         if (evt.event === 'meta' || evt.event === 'metaChanged') {
           const title = typeof evt.paneTitle === 'string' ? evt.paneTitle : typeof evt.title === 'string' ? evt.title : undefined;
           const fg = typeof evt.foregroundCommand === 'string' ? evt.foregroundCommand : typeof evt.fgCommand === 'string' ? evt.fgCommand : undefined;
@@ -759,14 +772,15 @@ export class TerminalStream {
     this.cancelIdleDetach(id);
     if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
     const dead = await this.paneExitCode(id).catch(() => undefined);
-    if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
+    if (this.deps.isShuttingDown() || this.deps.stopping.has(id) || this.deps.runtime.get(id) !== runtime) return;
     if (dead !== undefined) { await this.finishExit(id, dead, runtime); return; }
-    if (this.deps.runtime.get(id) === runtime) this.deps.runtime.delete(id);
+    this.deps.runtime.delete(id);
     const alive = await this.deps.host.hasSession(id).catch(() => undefined);
-    if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
+    // Only a replacement connection takes over recovery. A control change alone can also bump epoch.
+    if (this.deps.isShuttingDown() || this.deps.stopping.has(id) || this.deps.runtime.has(id)) return;
+    const info = this.deps.store.findTerminal(id);
+    if (!info || info.state === 'exited') return;
     if (alive !== false) {
-      const info = this.deps.store.findTerminal(id);
-      if (!info || info.state === 'exited') return;
       const updated = this.deps.store.updateTerminal(id, { state: 'detached', ownerId: undefined });
       this.emit(id, { type: 'state', terminal: updated });
       const failures = Date.now() - runtime.attachedAt < ATTACH_STABLE_MS ? (this.deps.attachFailures.get(id) ?? 0) + 1 : 0;
@@ -780,7 +794,7 @@ export class TerminalStream {
       return;
     }
     this.deps.attachFailures.delete(id);
-    await this.finishExit(id, this.deps.store.getTerminal(id).exitCode, runtime);
+    await this.finishExit(id, info.exitCode, runtime);
   }
 
   /** A retained dead pane is the authority; the outer connection's close status is unrelated. */

@@ -155,12 +155,41 @@ export async function sendRun(deps: DispatchDeps, session: Session, run: Run, co
   };
   const beforeWrite = options.now && options.expectedStop ? stopTargetGuard(deps, session.id, driver, profile, options.expectedStop) : undefined;
   beforeWrite?.();
+  let fence: Run['native'];
   const outcome = await driver.send(deps.host, {
     session, project: deps.store.getProject(session.projectId), profile,
     commandId: run.commandId, runId: run.id, sourceText: run.native.input.text, input: deps.prepareContextInput ? await deps.prepareContextInput(run) : run.native.input, config,
-    commitDispatchFence,
+    ...(run.native.replaceInput ? { replaceInput: true } : {}),
+    commitDispatchFence(binding) {
+      const committed = commitDispatchFence(binding);
+      fence = committed.native;
+      return committed;
+    },
+    onInputProgress(phase) {
+      const current = deps.store.getRun(run.id);
+      const native = current.native;
+      const ingress = lifecycleOf(current)?.ingress;
+      const owner = deps.store.getSession(session.id);
+      if (!fence || !native || native.attempt !== fence.attempt || ingress?.kind !== 'fenced' || ingress.phase !== 'writing'
+        || owner.archivedAt || owner.nativeSessionId !== fence.nativeSessionId || owner.terminalId !== fence.terminalId
+        || deps.host.isRunCancelled(run.id)) {
+        throw new AppError('TERMINAL_INTERACTION_STALE', 'Message no longer owns this terminal input', 409);
+      }
+      if (native.stage === phase) return;
+      if (native.stage !== (phase === 'pasted' ? 'input' : 'pasted')
+        || !deps.store.annotateNativeRun(run.id, { stage: phase })) {
+        throw new AppError('TERMINAL_INTERACTION_STALE', 'Message input stage changed', 409);
+      }
+    },
     ...(options.now && driver.sendsNow ? { now: true } : {}),
-    ...(beforeWrite ? { beforeWrite } : {}),
+    ...(run.native.replaceInput ? {
+      beforeWrite: (allowEnded?: boolean) => {
+        if (deps.host.isRunCancelled(run.id) || deps.store.getSession(session.id).archivedAt) {
+          throw new AppError('RUN_CANCELLED', 'Message was cancelled before terminal input', 409);
+        }
+        beforeWrite?.(allowEnded);
+      },
+    } : beforeWrite ? { beforeWrite } : {}),
   });
   const updated = deps.store.getSession(session.id);
   deps.bindProfile(updated, driver, profile);
@@ -211,6 +240,10 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
       || binding.nativeSessionId !== run.native.nativeSessionId)) {
       throw new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The original input binding changed', 409);
     }
+    // An RPC driver binds a provider thread, independent of the optional terminal.
+    // Snapshot any companion here for existing stop controls, without a terminal round trip.
+    const companion = !binding.terminalId && session.terminalId ? liveTerminalOf(deps.store, session) : undefined;
+    const terminalEpoch = binding.terminalEpoch ?? companion?.epoch;
     const fencedAt = Date.now();
     const provingSteer = steer && agree('backends/service-dispatch.commitDispatchFence.proof', Boolean(run.native.inputReleaseProofRequired),
       life?.role === 'steer' && life.releaseProofRequired === true);
@@ -224,7 +257,7 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
       ...(binding.nativeTurnId ? { nativeTurnId: binding.nativeTurnId } : {}),
       ...(binding.ownerRunId ? { ownerRunId: binding.ownerRunId } : {}),
       ...(binding.terminalId ? { terminalId: binding.terminalId } : session.terminalId ? { terminalId: session.terminalId } : {}),
-      ...(binding.terminalEpoch !== undefined ? { terminalEpoch: binding.terminalEpoch } : {}),
+      ...(terminalEpoch !== undefined ? { terminalEpoch } : {}),
       ...(binding.nativeSessionId ? { nativeSessionId: binding.nativeSessionId } : session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
       ...(binding.baselineSequence !== undefined ? { baselineSequence: deps.journalBaseline(session.id) ?? binding.baselineSequence } : {}),
       ...(binding.renderedText !== undefined ? { renderedText: binding.renderedText } : {}),

@@ -850,7 +850,6 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
           background: muxScreen.background,
           draft: muxScreen.draft,
           draftKind: muxScreen.draftKind,
-          draftText: muxScreen.draftText,
           reason: muxScreen.reason,
         }, `${label} inspectClaudeScreen`).toEqual({
           kind: refScreen.kind,
@@ -859,7 +858,6 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
           background: refScreen.background,
           draft: refScreen.draft,
           draftKind: refScreen.draftKind,
-          draftText: refScreen.draftText,
           reason: refScreen.reason,
         });
       }
@@ -912,7 +910,6 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
       }>('plugins', 'riffet', 'cursor', 'native', 'screen.ts');
       const agyMod = await loadPluginModule<{
         ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile;
-        composerHolds: (composer: string, text: string, hasImages?: boolean, binding?: { frame?: TerminalSurfaceFrame; reading: SurfaceReading }) => boolean;
       }>('plugins', 'riffet', 'antigravity', 'composer.ts');
       const grokMod = await loadPluginModule<{ GROK_SURFACE_PROFILE: TuiSurfaceProfile }>('plugins', 'riffet', 'grok', 'screen.ts');
 
@@ -1002,9 +999,6 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
             profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
             frame: agy([rule(244), '> 第一行中文草稿', '  第二行续行', rule(244)], { cursorX: 12, cursorY: 2 }),
             axes: { ...main, draft: 'foreignDraft', draftText: '第一行中文草稿\n第二行续行' },
-            check: (_mux, reading) => {
-              expect(agyMod.composerHolds(reading.draftText ?? '', '第一行中文草稿\n第二行续行')).toBe(true);
-            },
           },
           // agy's profile fixes foreground to 'ready'; the running background task is the busy evidence on screen.
           busy: {

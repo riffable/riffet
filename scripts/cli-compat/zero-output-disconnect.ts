@@ -122,18 +122,10 @@ export const zeroOutputDisconnect: TckScenarioDefinition = {
       if (!selfFailedWithin15s && !stoppedOnReconnect) { viewer?.(); continue; }
       await ctx.waitForPhase(session.id, ['idle', 'offline'], 6_000).catch(() => undefined);
       const idle = nativeBackends.status(session.id);
-      const currentTerminalId = store.getSession(session.id).terminalId;
-      if (ctx.spec.id === 'cursor' && currentTerminalId) await until(async () => {
-        const current = await terminal.surfaceFrame(currentTerminalId, { fresh: true });
-        return current && ['empty', 'placeholder'].includes(inspectCursorSurface(current).reading.draft);
-      }, { timeoutMs: 6_000, describe: () => 'restored draft cleared' }).catch(() => undefined);
-      const clearedFrame = currentTerminalId ? await terminal.surfaceFrame(currentTerminalId, { fresh: true }) : undefined;
-      const afterDraft = composer(clearedFrame, ctx.spec.id);
-      const cleared = !afterDraft || ['empty', 'placeholder'].includes(afterDraft.kind);
       checks.push({
-        name: label + ': idle or offline without active turn and draft cleared',
-        ok: (idle.phase === 'idle' || idle.phase === 'offline') && !idle.activeTurn && cleared,
-        detail: { phase: idle.phase, activeTurn: idle.activeTurn, draft: afterDraft },
+        name: label + ': idle or offline without active turn',
+        ok: (idle.phase === 'idle' || idle.phase === 'offline') && !idle.activeTurn,
+        detail: { phase: idle.phase, activeTurn: idle.activeTurn },
       });
       const requestsBeforeNext = requests().length;
       const next = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-zero-output ' + label, { timeoutMs: 30_000 }).catch(() => undefined);

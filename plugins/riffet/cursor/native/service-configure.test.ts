@@ -272,7 +272,7 @@ it('waits for a continuously idle Cursor prompt before settling the same turn', 
   }
 });
 
-it('uses the restored prompt to assign a pane error that appeared before the store acknowledged the turn', async () => {
+it('associates a painted error with the turn seen at capture and leaves the draft editable', async () => {
   const fixture = JSON.parse(readFileSync(new URL('../fixtures/frames/2026.12.02-5c6ebdc/turn-error-restored-draft.json', import.meta.url), 'utf8')) as { lines: string[]; submitted: string };
   const { service, session, host } = harness(fixture.lines.join('\n'));
   const watch = new Watch(session.id);
@@ -299,6 +299,13 @@ it('uses the restored prompt to assign a pane error that appeared before the sto
       nativeTurnId: 'failed-request', renderedText: fixture.submitted });
     await poll(1400);
     await poll(4400);
+    expect(answered).not.toHaveBeenCalled();
+
+    host.screen = idleScreen;
+    await poll(4500);
+    host.screen = fixture.lines.join('\n');
+    await poll(4600);
+    await poll(7600);
     expect(watch.status).toMatchObject({ phase: 'idle' });
     expect(watch.status.requiredAction).toBeUndefined();
     expect(answered).toHaveBeenCalledWith(expect.objectContaining({ id: session.id }), expect.objectContaining({
@@ -309,9 +316,8 @@ it('uses the restored prompt to assign a pane error that appeared before the sto
     Object.assign(host.runRefs[0]!, { state: 'failed', delivery: 'failed', stage: 'provider_failed' });
     const keys = vi.fn(async () => { host.screen = idleScreen; });
     host.control = { screen: async () => typeof host.screen === 'string' ? host.screen : undefined, keys, paste: vi.fn() };
-    await poll(4600);
-    expect(keys).toHaveBeenCalledWith(['C-u']);
-    await poll(4900);
+    await poll(7800);
+    expect(keys).not.toHaveBeenCalled();
     expect(watch.paneDispatch?.hold).toBeNull();
   } finally {
     watch.close();
@@ -319,7 +325,7 @@ it('uses the restored prompt to assign a pane error that appeared before the sto
   }
 });
 
-it.each([true, false])('fails a zero-output broken request only with its restored empty-composer lease (clears: %s)', async clears => {
+it('attributes a zero-output disconnect to the observed request and leaves restored input available', async () => {
   const input = ['Sample request', ...Array.from({ length: 136 }, (_, i) => 'Synthetic row ' + i)].join('\n');
   const restored = idleScreen.replace('Add a follow-up', '[Pasted text #1 +137 lines]');
   const session = fakeSession();
@@ -337,25 +343,19 @@ it.each([true, false])('fails a zero-output broken request only with its restore
   vi.spyOn(chat, 'answered').mockReturnValue(false);
   vi.spyOn(chat, 'awaitingReply').mockReturnValue(true);
   watch.chat = chat;
-  host.runRefs.push({ ...sentRun, delivery: 'observed', nativeSessionId: session.nativeSessionId,
-    nativeTurnId: 'failed-request', renderedText: input });
   const answered = vi.fn<(_session: AgentSessionView, answer: SettledCursorTurn, stillIdle: () => boolean) => void>();
   let active: NativeStatus['activeTurn'];
   service.useTurnObserver({ answered, activeTurn: () => active, offline: vi.fn() });
   const poll = () => (service as unknown as { updateStatus(watch: Watch, session: AgentSessionView): Promise<void> }).updateStatus(watch, session);
   try {
-    // Same line count without the empty-composer lease gives no attribution.
+    // An unmatched native turn gives no attribution.
     await poll();
     expect(answered).not.toHaveBeenCalled();
-    watch.submittedInput = { runId: sentRun.id, terminalId: terminal.id, epoch: terminal.epoch,
-      nativeSessionId: session.nativeSessionId!, text: input };
-    // A later turn, a taken terminal or any output invalidates the proof.
+    host.runRefs.push({ ...sentRun, delivery: 'observed', nativeSessionId: session.nativeSessionId,
+      nativeTurnId: 'failed-request', renderedText: input });
     active = { nativeSessionId: session.nativeSessionId!, turnId: 'other-request' };
     await poll(); expect(answered).not.toHaveBeenCalled();
     active = undefined;
-    terminal.epoch += 1;
-    await poll(); expect(answered).not.toHaveBeenCalled();
-    terminal.epoch -= 1;
     step = { ...step, parts: [{ type: 'text', text: 'partial answer' }] };
     await poll(); expect(answered).not.toHaveBeenCalled();
     step = { ...step, parts: [] };
@@ -365,29 +365,24 @@ it.each([true, false])('fails a zero-output broken request only with its restore
     expect(answer[1]).toMatchObject({ turnId: 'failed-request', error: expect.stringContaining('before producing any output') });
     expect(answer[2]()).toBe(true);
     expect(watch.status.phase).toBe('idle');
+    terminal.epoch += 1;
+    expect(answer[2]()).toBe(false);
+    terminal.epoch -= 1;
     step = { ...step, ended: 1300 };
     expect(answer[2]()).toBe(false);
     step = { ...step, ended: undefined };
     Object.assign(host.runRefs[0]!, { state: 'failed', delivery: 'failed', stage: 'provider_failed' });
-    const keys = vi.fn(async () => { if (clears) host.screen = idleScreen; });
+    const keys = vi.fn();
     host.control = { screen: async () => typeof host.screen === 'string' ? host.screen : undefined, keys, paste: vi.fn() };
     await poll();
-    expect(keys).toHaveBeenCalledWith(['C-u']);
     await poll();
+    expect(keys).not.toHaveBeenCalled();
     expect(watch.status.phase).toBe('idle');
     expect(watch.status.activeTurn).toBeUndefined();
-    if (clears) expect(watch.paneDispatch?.hold).toBeNull();
-    else {
-      expect(watch.status.requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
-      expect(watch.paneDispatch?.hold).toBe('attention');
-      const attempts = keys.mock.calls.length;
-      await poll();
-      expect(keys).toHaveBeenCalledTimes(attempts);
-    }
+    expect(watch.status.requiredAction).toBeUndefined();
+    expect(watch.paneDispatch?.hold).toBeNull();
     // The 60-second unknown outcome must become idle without being upgraded to completed.
     Object.assign(host.runRefs[0]!, { state: 'interrupted', delivery: 'cancelled', stage: 'turn_outcome_unknown' });
-    watch.submittedInput = undefined;
-    watch.failedDraftBlocked = undefined;
     host.screen = idleScreen;
     answered.mockClear();
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -539,6 +534,16 @@ it('publishes a persisted startup error offline and clears it after correcting t
 // switch itself is never refused any more: it is recorded and applied at the first idle moment. A
 // refused switch was the one outcome the reader could do nothing about.
 describe('NativeService.configure with no watch', () => {
+  it('applies settings directly while the idle composer holds unsubmitted input', async () => {
+    const { service, session, stopped, host } = harness(idleScreen.replace('Add a follow-up', 'Unsubmitted editor text'));
+    const keys = vi.fn();
+    host.control = { screen: async () => String(host.screen), keys, paste: vi.fn() };
+    const next = await service.configure(session, { approval: 'unrestricted' });
+    expect(next.configPending).toBe(false);
+    expect(stopped).toEqual(['terminal-1']);
+    expect(keys).not.toHaveBeenCalled();
+  });
+
   it('defers a switch made against a busy pane instead of stopping the CLI mid-turn', async () => {
     const { service, session, stopped, updates } = harness(busyScreen);
     expect(service.status(session.id).phase).toBe('offline');

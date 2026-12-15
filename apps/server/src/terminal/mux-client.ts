@@ -316,8 +316,15 @@ export function muxTargetMissing(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ECONNREFUSED';
 }
 
+/** Scoped to the original socket. A reconnect never inherits a pending submission. */
+export interface MuxInputLease {
+  readonly client: MuxSessionClient;
+  readonly leaseId: number;
+}
+
 /** Persistent framed client connected to a single `riffet-mux` terminal Unix domain socket. */
 export class MuxSessionClient {
+  supportsInputLease = false;
   private readonly decoder = new MuxFrameDecoder();
   private readonly pending = new Map<number, PendingRequest>();
   private nextReqId = 1;
@@ -372,6 +379,12 @@ export class MuxSessionClient {
 
   setHandlers(handlers: MuxSessionHandlers): void {
     this.handlers = handlers;
+  }
+
+  async acquireInput(): Promise<MuxInputLease> {
+    const { leaseId } = await this.requestJson<{ leaseId: number }>('acquire_input', { timeoutMs: TERMINAL_BUDGET.muxInputLeaseMs });
+    if (!Number.isSafeInteger(leaseId)) throw new AppError('TERMINAL_INTERACTION_STALE', 'Missing terminal input lease', 409);
+    return { client: this, leaseId };
   }
 
   /** Sends a JSON request (`0x01 REQ_JSON`) and awaits a JSON response (`0x02 RES_JSON`). */

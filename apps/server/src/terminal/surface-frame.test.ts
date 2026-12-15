@@ -18,7 +18,13 @@ it.skipIf(!muxExecutable())('samples an active riffet-mux pane directly into a r
   try {
     const project = store.createProject(dir, 'frame-mux');
     const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
-    const script = `process.stdin.setRawMode(true); process.stdin.on('data', b => { if (b.toString() === 'p') process.stdout.write(${JSON.stringify(paint)}); if (b.toString() === 'x') process.stdout.write('X'); }); process.stdout.write('ready');`;
+    // PTY reads can coalesce the cache-invalidating 'z' and the subsequent 'x'.
+    const script = `process.stdin.setRawMode(true); process.stdin.on('data', b => {
+      for (const key of b.toString()) {
+        if (key === 'p') process.stdout.write(${JSON.stringify(paint)});
+        if (key === 'x') process.stdout.write('X');
+      }
+    }); process.stdout.write('ready');`;
     const created = await service.create(project, {
       kind: 'native',
       sessionId: session.id,

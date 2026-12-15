@@ -1,5 +1,3 @@
-import { agree } from '../../store/run-lifecycle.js';
-import { deliveredMessage } from '../input-release.js';
 import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, NativeTurnTarget, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
@@ -10,7 +8,6 @@ import {
   type SurfaceReading, type TerminalSurfaceFrame, type TerminalWriteReceipt,
 } from '@riffet/plugin-api/kit';
 import { claudeSurface } from '../../adapters/cli/claude-code.js';
-import { isSuspectComposerDraft } from '../../surface-drift.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
@@ -89,14 +86,13 @@ export interface ClaudeScreenWatchDeps {
   screenAttention(): boolean;
   session(): Session;
   state(): ClaudeSessionState;
-  surface(): Pick<ClaudeScreenState, 'keyboard' | 'foreground' | 'draft'> | undefined;
+  surface(): Pick<ClaudeScreenState, 'keyboard' | 'foreground'> | undefined;
   status(): NativeStatus;
   checkSilence(): void;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
   mainTurnConverged(turnSeq: number, hookPromptId?: string): void;
   observeSurface(surface: ClaudeScreenState): void;
   recordUnknown(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
-  recordSuspectDraft?(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
   screenConvergenceSupported(): Promise<boolean>;
   setScreenAttention(shown: boolean): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>, recheckDelivery?: boolean): void;
@@ -196,8 +192,7 @@ export class ClaudeScreenWatch {
       || configPending
       || surface === undefined
       || surface.foreground !== 'ready'
-      || surface.keyboard !== 'main_composer'
-      || Boolean(surface.draft);
+      || surface.keyboard !== 'main_composer';
   }
 
   /**
@@ -217,7 +212,7 @@ export class ClaudeScreenWatch {
       || this.releaseScreen?.state === 'waiting' || this.watchRefreshPending;
     const surface = this.deps.surface();
     const waitingForSurface = !watching && this.deps.binding.isLive()
-      && (surface?.foreground !== 'ready' || surface?.keyboard !== 'main_composer' || Boolean(surface?.draft) || this.deps.hasQueuedRun());
+      && (surface?.foreground !== 'ready' || surface?.keyboard !== 'main_composer' || this.deps.hasQueuedRun());
     let configPending = false;
     try { configPending = Boolean(this.deps.host.getSession(this.deps.session().id).configPending); } catch { /* deleted */ }
     const dormant = this.dormancy.dormant(watching || waitingForSurface || configPending);
@@ -235,7 +230,7 @@ export class ClaudeScreenWatch {
         const currentSurface = this.deps.surface();
         const staleBlocked = this.watchRefreshPending || this.deps.hasQueuedRun()
           || currentSurface === undefined || currentSurface.foreground !== 'ready'
-          || currentSurface.keyboard !== 'main_composer' || Boolean(currentSurface.draft);
+          || currentSurface.keyboard !== 'main_composer';
         void this.refreshScreenState({ fresh: staleBlocked }).catch(() => undefined);
       }
       // A pick recorded through another route (tools, extensions) shows or drops its waiting notice from here
@@ -267,18 +262,16 @@ export class ClaudeScreenWatch {
   }
 
   inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, {
-    observe = false, expectedOwnedText, endorsed = (dialog: NativeInteraction) => this.endorsesDialog(dialog), reading,
-  }: { observe?: boolean; expectedOwnedText?: string; endorsed?: (dialog: NativeInteraction) => boolean; reading?: SurfaceReading } = {}): ClaudeScreenState {
+    observe = false, endorsed = (dialog: NativeInteraction) => this.endorsesDialog(dialog), reading,
+  }: { observe?: boolean; endorsed?: (dialog: NativeInteraction) => boolean; reading?: SurfaceReading } = {}): ClaudeScreenState {
     const current = frame && reading
       ? { frame, reading }
-      : this.deps.surfaceReader.resolve(frame, terminal, observe, expectedOwnedText);
+      : this.deps.surfaceReader.resolve(frame, terminal, observe);
     const screen = inspectClaudeScreen(current.frame, terminal, endorsed, this.hasQuestionHookDue(), current.reading);
     if (observe && frame) {
       if (screen.escalationReady
         && (screen.kind === 'unknown' || screen.kind === 'composer' && screen.foreground === 'unknown')) {
         this.deps.recordUnknown(frame, current.reading);
-      } else if (isSuspectComposerDraft(frame, current.reading)) {
-        this.deps.recordSuspectDraft?.(frame, current.reading);
       }
     }
     return screen;
@@ -516,7 +509,7 @@ export class ClaudeScreenWatch {
         const status = this.deps.status();
         this.deps.setStatus(cleared
           ? { ...status, requiredAction: undefined, ...(isClaudeScreenInteraction(status.interaction) ? { interaction: undefined } : {}) }
-          : status, recheckDelivery || cleared && releaseReady);
+          : status, recheckDelivery || cleared);
       }
     })();
     this.screenDialogTask = task;
@@ -568,20 +561,7 @@ export class ClaudeScreenWatch {
         // and in split layouts the independent diff panel can repaint outside this region.
         return hashSurfaceZone(current.grid, zone);
       }
-      if (screen.foreground !== 'ready') return;
-      if (screen.draftKind === 'empty' || screen.draftKind === 'placeholder') return 'ready';
-      if (!turnId || !screen.draft || this.deps.reads.hasTurnOutput(turnId)) return;
-      // Claude can put a submitted prompt back before its first output without writing an end.
-      // After restart only the observed Run for this Journal turn can vouch for the draft.
-      if (this.deps.sends.restoredInput(current, terminal, journal?.promptId ?? turnId)) return 'ready';
-      const run = journal && this.deps.host.listRuns?.(this.deps.session().id).findLast(candidate => {
-        const native = candidate.native;
-        return agree('claude/screen-watch.ownedDraft', native?.delivery === 'observed' && native.intent !== 'steer', deliveredMessage(candidate))
-          && native?.nativeSessionId === this.deps.nativeSessionId && native.terminalId === terminal.id
-          && native.nativeTurnId !== undefined && (native.nativeTurnId === turnId || native.nativeTurnId === journal.promptId);
-      });
-      const text = run?.native?.renderedText ?? run?.native?.input.text;
-      if (text !== undefined && this.deps.composer.ownsDraft(current, terminal, text)) return 'ready';
+      if (screen.foreground === 'ready') return 'ready';
     };
     const settled = () => {
       const session = this.deps.host.getSession(this.deps.session().id);

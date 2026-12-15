@@ -22,7 +22,7 @@ export function createProject(port: StorePort, cwd: string, name: string, worktr
   return project;
 }
 
-export function createTaskWorkspaceSubmission(port: StorePort, project: Project, clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[]): { project: Project; session: Session; run: Run } {
+export function createTaskWorkspaceSubmission(port: StorePort, project: Project, clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { replaceInput?: boolean }): { project: Project; session: Session; run: Run } {
   return port.transaction(() => {
     if (project.system !== 'task-workspace' || sessionInput.projectId !== project.id) throw new AppError('TASK_WORKSPACE_CONFLICT', 'The reserved task and session must share a managed project identity', 409);
     const existing = port.get<Project>('projects', project.id);
@@ -32,7 +32,7 @@ export function createTaskWorkspaceSubmission(port: StorePort, project: Project,
       port.sql('INSERT INTO projects(id,json) VALUES(?,?)').run(project.id, JSON.stringify(project));
       port.projectsChanged();
     }
-    const result = port.createNativeSubmission(clientSessionId, sessionInput, commandId, input, contextSnapshots);
+    const result = port.createNativeSubmission(clientSessionId, sessionInput, commandId, input, contextSnapshots, options);
     return { project: port.getProject(project.id), ...result };
   });
 }

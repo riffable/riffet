@@ -207,6 +207,8 @@ export interface AgentSendRequest {
   input: NativeRunInput;
   /** Original user text, before the host appended session reference context. */
   sourceText?: string;
+  /** An explicit conversation send may replace unsubmitted terminal input. Never implied by delivery. */
+  replaceInput?: boolean;
   config: NativeRunConfig;
   /** Replace the running turn with this message, the Agent's own way; only for backends declaring `sendsNow`. */
   now?: boolean;
@@ -833,12 +835,12 @@ export interface AgentTerminalControl {
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
   /** Captures a fresh pane surface while the interaction holds the terminal. */
   surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
-  keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
-  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
+  keys(keys: string[], options?: { expectSurfaceEpoch?: number; expectOutputRevision?: number }): Promise<void>;
+  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number; expectOutputRevision?: number }): Promise<void>;
   /** Sends keys and returns the host's atomic write receipt (`outputRevision`/`surfaceEpoch`) when available. */
-  writeKeys?(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
+  writeKeys?(keys: string[], options?: { expectSurfaceEpoch?: number; expectOutputRevision?: number }): Promise<TerminalWriteReceipt | undefined>;
   /** Pastes text (and optional Enter) and returns the host's atomic write receipt when available. */
-  writePaste?(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
+  writePaste?(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number; expectOutputRevision?: number }): Promise<TerminalWriteReceipt | undefined>;
 }
 
 /**

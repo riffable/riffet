@@ -57,6 +57,7 @@ export function acceptNativeRun(
   expectedConfigRevision?: number,
   steer?: { target: NativeTurnTarget; ownerRunId?: string; sourceRunId?: string },
   contextSnapshots?: CapturedSessionReference[],
+  options?: { replaceInput?: boolean },
 ): IdentifiedRun {
   if (typeof commandId !== 'string' || !commandId || commandId.length > 200) throw new AppError('INVALID_COMMAND_ID', 'commandId must be a non-empty string up to 200 characters');
   const normalizedInput = port.normalizeNativeInput(input);
@@ -103,6 +104,7 @@ export function acceptNativeRun(
       id: randomUUID(), sessionId, commandId, prompt: effectiveInput.text, state: 'queued', createdAt: stamp, updatedAt: stamp,
       native: {
         input: effectiveInput,
+        ...(!steer && options?.replaceInput ? { replaceInput: true } : {}),
         ...(contextSnapshots?.length ? { contextSnapshots } : {}),
         config: normalizedConfig,
         fingerprint: idempotencyFingerprint,

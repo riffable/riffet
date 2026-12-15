@@ -33,16 +33,18 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 
 ## 外部行为
 
+- `send.ts#send` 在第一次 Enter 后释放写权，锁外等原生提示或后续画面。过早返回会让紧随其后的停止读到旧的空闲画面，误报已结束。终端暂存输入由发送请求在锁内处理，状态和配置等待不依赖草稿。
+
 - 可用性探测和启动都经 `config.ts#grokLaunchConfig` 解析所选模型源。目录读取失败时，宿主显示原因并保留已选模型。
 - 启动命令：`grok --session-id <uuid> | --resume <id> --trust -m <键> --permission-mode <default|auto|bypassPermissions>`。新会话的 UUID 在启动前写入会话；`agent-host/sessions/<id>/session.sqlite` 已存在才用 `--resume`。
 - 关闭终端后结算该次启动留下的开放回合，再允许新输入续聊。强停时即使轮询没有看到 pane 退出，也用同一退出处理补齐 hook 日志。
 - 无 `apiEndpoint` 的提供商是内置 xAI，P1 不支持：`available` 返回 `needsLogin`，除非该目录里有 Grok 的登录文件 auth.json。
-- 发送：经 `GrokSurfaceReader` 采集原子 `TerminalSurfaceFrame` 确认主输入框空闲为空后括号粘贴并核对草稿/折叠占位再按 Enter；粘贴不完整时只清理已核对的己方草稿并退回 `NATIVE_INPUT_NOT_TAKEN`；`UserPromptSubmit.prompt` 与该次运行的渲染文本按换行、Tab 展开为四空格与行尾空白归一后相等时发回执，回执的 `nativeId` 是 `turns.ts#userRowNativeId`。持续 8 秒无法辨认画面时上报本机漂移样本并提示打开终端。
+- 发送：在同一次终端独占内检查可编辑的主输入框、回合、审批和信任状态。Grok 2.0.15 在非空主输入框上按一次 Ctrl+C 清空输入，仅 `request.replaceInput === true` 可执行。清空后复核输入框，再提交写入栅栏、粘贴、核对写后响应并按一次 Enter。回执按 `UserPromptSubmit.promptId` 对齐 `turns.ts#userRowNativeId`。
 - 不支持（P2 起）：审批作答、回合中改模型、流式文本、子 Agent、`/clear` 换绑（只记警告）、预热、图片与媒体附件。
 
 ## 排障
 
-- 80 列输入框粘贴后未确认：2.0.15 的窄底栏只有 `Enter:send`，不显示 `Ctrl+x:shortcuts`；`screen.ts#readGrokScreen` 接受两种原生底栏。实录在 `fixtures/screens/2.0.15/pasted-composer.txt`，用 `pnpm record grok screen --from <cli-compat-report.json>` 重录。回合结局仍只取 hook。
+- 窄屏判定输入区异常时，检查 `screen.ts#readGrokScreen` 的边框及滚动条分区。提交确认读 Hook，锁外的空闲或忙碌画面只证明 CLI 已响应。
 - Tab 消息已被 CLI 执行却超时未确认：2.0.15 在折叠和展开的粘贴中都把 Tab 变成四个空格；`runtime.ts#normalizePrompt` 只按该原生规则匹配回执，原消息和幂等指纹保持原输入。
 
 - 回合一直显示进行中：看 `<state>/sessions/<id>/turns.jsonl` 是否有该 `promptId` 的 `end`，再看 `<state>/sessions/<id>/hooks/` 是否堆积文件（nonce 不符或 hook 脚本未执行）；`Stop` 未触发时只能在终端 Ctrl+C。

@@ -2771,34 +2771,22 @@ describe('Codex reconnects', () => {
     } finally { await h.adapter.close(h.host); }
   });
 
-  it.each([codexFlavor, traexFlavor])('$label reselects an ordinary send after the final terminal await but rejects an expired explicit steer', async flavor => {
+  it.each([codexFlavor, traexFlavor])('$label reselects after model preparation and rejects a stale steer without waiting on a companion terminal', async flavor => {
     const h = makeHarness({ flavor });
     try {
       await h.send('before-terminal-await');
       const runtime = await (h.adapter as unknown as { ensureRuntime(...args: unknown[]): Promise<CodexSessionRuntime> }).ensureRuntime(h.host, h.session, h.project, h.profile);
       runtime.terminalId = 'fixture-terminal';
-      const deferTerminal = () => {
-        let entered!: () => void;
-        let release!: () => void;
-        const hit = new Promise<void>(resolve => { entered = resolve; });
-        const wait = new Promise<void>(resolve => { release = resolve; });
-        vi.spyOn(h.host.terminal, 'get').mockImplementationOnce(async () => { entered(); await wait; return { id: 'fixture-terminal', state: 'running' } as never; });
-        return { hit, release };
-      };
-      const gate = deferTerminal();
+      const lookup = vi.spyOn(h.host.terminal, 'get');
       const sending = runtime.send({ runId: 'ordinary-run', commandId: 'ordinary-next', renderedText: 'Continue', input: [], config: { model: 'gpt-5-codex', mode: 'code' }, nativeSessionId: 'native-thread', commitDispatchFence: () => ({}) });
-      await gate.hit;
       h.transport!.finishTurn('turn-1', 'completed');
-      gate.release();
       await sending;
       expect(h.transport!.requestParams.filter(request => request.method === 'turn/start')).toHaveLength(2);
       expect(h.transport!.lastParams('turn/steer')).toBeUndefined();
       const target = runtime.steerTarget!;
-      const explicitGate = deferTerminal();
-      const steering = runtime.steer({ runId: 'explicit-run', commandId: 'explicit-next', renderedText: 'Steer', input: [], target, commitDispatchFence: () => ({}) });
-      await explicitGate.hit;
       h.transport!.finishTurn('turn-2', 'completed');
-      explicitGate.release();
+      const steering = runtime.steer({ runId: 'explicit-run', commandId: 'explicit-next', renderedText: 'Steer', input: [], target, commitDispatchFence: () => ({}) });
+      expect(lookup).not.toHaveBeenCalled();
       await expect(steering).rejects.toMatchObject({ code: 'STEER_TARGET_CHANGED' });
       expect(h.transport!.lastParams('turn/steer')).toBeUndefined();
     } finally { await h.adapter.close(h.host); }
@@ -4994,15 +4982,13 @@ describe('TRAE CLI flavor', () => {
     await h.adapter.dispose(h.host, h.session.id);
   });
 
-  it('fences and sends native settings observed during asynchronous model and terminal preparation', async () => {
+  it('fences settings observed during model preparation without a companion terminal lookup', async () => {
     const h = traex();
     h.session.approval = 'danger-full-access';
     await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
     const runtime = await (h.adapter as unknown as { ensureRuntime(...args: unknown[]): Promise<CodexSessionRuntime> }).ensureRuntime(h.host, h.session, h.project, h.profile);
     runtime.terminalId = 'permission-terminal';
-    let release: () => void = () => undefined;
-    const terminal = new Promise<void>(resolve => { release = resolve; });
-    Object.assign(h.host.terminal, { get: async () => { await terminal; return { id: runtime.terminalId, state: 'running', epoch: 1 }; } });
+    const terminalRead = vi.spyOn(h.host.terminal, 'get');
     const fences: NativeDispatchBinding[] = [];
     const sending = runtime.send({ runId: 'permission-run', commandId: 'permission-command', renderedText: 'Inspect', input: [{ type: 'text', text: 'Inspect' }],
       config: { model: 'probe-model', mode: 'default', approval: 'danger-full-access' }, nativeSessionId: 'native-thread',
@@ -5012,8 +4998,9 @@ describe('TRAE CLI flavor', () => {
       approvalPolicy: 'on-request', approvalsReviewer: 'user', activePermissionProfile: { id: ':read-only', modifications: [] },
       collaborationMode: { mode: 'plan' },
     } });
-    release();
     await sending;
+    expect(terminalRead).not.toHaveBeenCalled();
+    expect(fences[0]).not.toHaveProperty('terminalId');
     expect(fences[0]?.resolvedConfig?.approval).toBe('read-only');
     expect(fences[0]?.resolvedConfig?.mode).toBe('plan');
     expect(h.transport!.lastParams('turn/start')?.collaborationMode).toMatchObject({ mode: 'plan' });

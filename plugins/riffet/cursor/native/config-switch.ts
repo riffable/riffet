@@ -8,7 +8,7 @@ import { writeChatApproval } from './chat-store.js';
 import { configureGate, configureRefusal } from './configure-gate.js';
 import type { CursorLive } from './live.js';
 import { MODEL_ID } from './model-list.js';
-import { captureCursorPane, cursorComposerEmpty, inspectCursorSurface } from './screen.js';
+import { captureCursorPane, cursorIdleComposer, inspectCursorSurface } from './screen.js';
 
 /**
  * `backendProfileId` moves the conversation to another profile sharing its chats (`backend/profiles.ts#shareCursorChats`).
@@ -178,7 +178,7 @@ export class CursorConfigSwitch {
     if (surface.login || surface.feedback || keyboard === 'dialog' || keyboard === 'terminal_blocker'
       || reason === 'alt_screen' || reason === 'geometry_unknown' || reason === 'stale_frame') return 'attention';
     if (surface.controls.followUps) return 'busy';
-    if (surface.state.phase === 'idle' && !cursorComposerEmpty(surface)) return 'attention';
+    if (cursorIdleComposer(surface)) return 'idle';
     return surface.state.footer ? surface.state.phase : 'starting';
   }
 

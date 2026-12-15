@@ -319,7 +319,6 @@ export type ClaudeScreenState = ClaudeScreenRoute & ClaudeSurface & {
   terminalId: string;
   epoch: number;
   draftKind: DraftKind;
-  draftText?: string;
   overlayTag?: string;
   overlayDisposition?: SurfaceOverlayDisposition;
   reason?: SurfaceReason;
@@ -353,12 +352,12 @@ export function inspectClaudeScreen(
 ): ClaudeScreenState {
   const frame = typeof capture === 'string' ? claudeStringFrame(capture, { terminalId: terminal.id, epoch: terminal.epoch }) : capture;
   const surface = reading ?? readSurface(frame, CLAUDE_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
-  const { keyboard, foreground, background, reason, escalationReady, unknownSince, draftText, draft: draftKind, overlayTag, overlayDisposition } = surface;
+  const { keyboard, foreground, background, reason, escalationReady, unknownSince, draft: draftKind, overlayTag, overlayDisposition } = surface;
   const identity = {
     terminalId: terminal.id, epoch: terminal.epoch, reason, escalationReady, unknownSince, statusZone: surface.zones.status,
     ...(overlayTag !== undefined ? { overlayTag } : {}),
   };
-  const state = { ...identity, keyboard, foreground, background, draftKind, draftText,
+  const state = { ...identity, keyboard, foreground, background, draftKind,
     draft: draftKind === 'ownedDraft' || draftKind === 'foreignDraft' };
   // tmux copy mode, password prompts, and Claude's shell composer keep input out of the main agent.
   if (reason === 'terminal_blocker' || reason === 'password_input') {

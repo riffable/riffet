@@ -33,13 +33,11 @@ describe('Claude admission', () => {
     ['hold send when an unrecognized foreground comes with an unreadable draft', { ...paste, surface: { ...unknown, draftKind: 'unknown' } }, 'surface_unknown'],
     ['hold send when the keyboard is on the footer', { ...paste, surface: footer }, 'surface_unknown'],
     ['hold send when the pane could not be captured', { ...paste, frame: false }, 'surface_unknown', 'busy'],
-    ['hold send with a draft, even if the surface is also busy', { ...paste, surface: { ...draft, foreground: 'busy' } }, 'composer_draft'],
+    ['hold send when the surface is busy with a draft', { ...paste, surface: { ...draft, foreground: 'busy' } }, 'foreground_busy', 'busy'],
     ['hold send with unclear input', { ...paste, surface: unreadableDraft }, 'surface_unknown'],
     ['report an observed dialog as unreadable for dispatch', { ...observed, surface: dialog }, 'surface_unknown'],
-    ['report observed busy before the draft for dispatch', { ...observed, surface: { ...draft, foreground: 'busy' } }, 'foreground_busy', 'busy'],
-    ['permit Enter after matching a visible paste with ambiguous foreground', { op: 'enter', surface: { ...draft, foreground: 'unknown' }, nativeTurnOpen: false }],
-    ['hold Enter during a native turn', { op: 'enter', surface: draft, nativeTurnOpen: true }, 'foreground_busy', 'busy'],
-    ['hold Enter with an empty composer', { op: 'enter', surface: main, nativeTurnOpen: false }, 'surface_unknown'],
+    ['permit dispatch when only an old draft is present', { ...observed, surface: draft }],
+    ['report observed busy with a draft for dispatch', { ...observed, surface: { ...draft, foreground: 'busy' } }, 'foreground_busy', 'busy'],
     ['apply config at an idle composer', reconfigure],
     ['hold config when the binding or revision changed', { ...reconfigure, bindingChanged: true }, 'binding_changed', 'busy'],
     ['hold config for a pending interaction', { ...reconfigure, interactionPending: true }, 'interaction'],
@@ -50,7 +48,7 @@ describe('Claude admission', () => {
     ['hold config while starting', { ...reconfigure, process: 'starting' }, 'starting', 'busy'],
     ['hold config for a busy screen', { ...reconfigure, surface: busy }, 'foreground_busy', 'busy'],
     ['hold config for an unknown screen', { ...reconfigure, surface: unknown }, 'surface_unknown'],
-    ['hold config for a draft', { ...reconfigure, surface: draft }, 'composer_draft'],
+    ['apply config at an idle composer with a draft', { ...reconfigure, surface: draft }],
     ['hold config for a visible background shell', { ...reconfigure, surface: work }, 'live_background_work', 'busy'],
     ['hold config for background work in the ledger', { ...reconfigure, backgroundCount: 1 }, 'live_background_work', 'busy'],
     ['hold config for an unreadable background', { ...reconfigure, surface: unknownBackground }, 'background_unknown'],
@@ -72,9 +70,8 @@ describe('Claude admission', () => {
     ['release unconfirmed input when there is only a placeholder', { ...release, surface: { ...main, draftKind: 'placeholder' } }],
     ['hold release while there is visible background work', { ...release, surface: work }, 'live_background_work', 'busy'],
     ['hold release when the draft is unreadable', { ...release, surface: unreadableDraft }, 'surface_unknown'],
-    ['permit checking the ownership of a visible draft before clearing', { op: 'clear_input', surface: draft }],
-    ['permit checking an owned draft under unrecognized output', { op: 'clear_input', surface: { ...draft, foreground: 'unknown' } }],
-    ['hold clearing at an unreadable draft', { op: 'clear_input', surface: unreadableDraft }, 'surface_unknown'],
+    ['hold release while input from an unconfirmed attempt remains visible', { ...release, surface: draft }, 'surface_unknown'],
+    ['check a restored prompt after a named stop', { op: 'interrupt_idle', stage: 'screen', surface: { ...draft, foreground: 'unknown' }, turnEnded: true }],
   ])('%s', (_name, facts, reason, kind = 'interaction') => {
     expect(admit(facts)).toEqual(reason ? { allow: false, reason, kind } : { allow: true });
   });
@@ -94,9 +91,8 @@ describe('Claude admission', () => {
 
     // Non-send operations never auto-unwind overlays.
     expect(admit({ op: 'send', stage: 'paste', frame: true, surface: { ...unwindable, kind: 'dismissible' }, routeBlocked: false })).toMatchObject({ allow: false });
-    expect(admit({ op: 'enter', surface: unwindable, nativeTurnOpen: false })).toMatchObject({ allow: false });
     expect(admit({ op: 'reconfigure', surface: unwindable, process: 'alive', nativeTurnOpen: false })).toMatchObject({ allow: false, kind: 'interaction' });
     expect(admit({ op: 'release_input', stage: 'screen', surface: unwindable })).toMatchObject({ allow: false });
-    expect(admit({ op: 'clear_input', surface: unwindable })).toMatchObject({ allow: false });
+    expect(admit({ op: 'interrupt_idle', stage: 'screen', surface: unwindable, turnEnded: true })).toMatchObject({ allow: false });
   });
 });

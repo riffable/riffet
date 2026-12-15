@@ -2,7 +2,7 @@ import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/ex
 import {
   AppError, borderColumns, lastRowMatching, promptInputLeft, readSurface, redactSensitiveText, rowBand,
   stripTerminalSequences, surfaceFrameFromString, SurfaceSession,
-  type CellGrid, type DraftCodec, type SurfaceComposer, type SurfaceControlPort, type SurfaceReading,
+  type CellGrid, type SurfaceComposer, type SurfaceControlPort, type SurfaceReading,
   type SurfaceTerminalPort, type SurfaceTracker, type SurfaceWatchOptions, type SurfaceWatchSubscriptionOptions,
   type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
@@ -227,83 +227,6 @@ export const GROK_SURFACE_PROFILE: TuiSurfaceProfile = {
   watchRowsFromBottom: 18,
 };
 
-export const normalizeGrokDraft = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').trimEnd();
-
-function compact(text: string): string {
-  return text.replace(/\s+/g, '');
-}
-
-function matchGrokPasteChip(draftText: string, expectedText: string): boolean {
-  if (!normalizeGrokDraft(expectedText)) return false;
-  const chip = PASTE_CHIP.exec(draftText.trim());
-  if (!chip) return false;
-  if (chip[1]) {
-    const lines = expectedText.replace(/\r\n?/g, '\n').split('\n').length;
-    return Number(chip[1]) === lines;
-  }
-  const shownValue = Number(chip[2]);
-  const unit = (chip[3] ?? '').toUpperCase();
-  const bytes = Buffer.byteLength(expectedText, 'utf8');
-  if (unit === 'B') return Math.abs(shownValue - bytes) <= 1;
-  const div1024 = unit === 'MB' ? 1024 * 1024 : 1024;
-  const div1000 = unit === 'MB' ? 1000 * 1000 : 1000;
-  const lo = Math.min(bytes / div1024, bytes / div1000);
-  const hi = Math.max(bytes / div1024, bytes / div1000);
-  return shownValue >= Math.floor(lo) - 1 && shownValue <= Math.ceil(hi) + 1;
-}
-
-function matchGrokScrolledOrCompact(draftText: string, expectedText: string): boolean {
-  const shown = draftText.trimEnd();
-  const expected = normalizeGrokDraft(expectedText);
-  if (!expected) return false;
-  if (shown === expected) return true;
-  if (PASTE_CHIP.test(shown.trim())) return false;
-  const flatShown = compact(shown);
-  const flatExpected = compact(expected);
-  if (!flatShown) return false;
-  if (flatShown === flatExpected) return true;
-  // Long single-line or multi-line pastes scroll inside Grok's fixed-height composer box:
-  // match when the visible scrolled rows form a substantial suffix of the expected text.
-  const lines = shown.split('\n');
-  return lines.length >= 2 && flatShown.length >= 32 && flatExpected.endsWith(flatShown);
-}
-
-function isGrokOwnedPrefix(reading: SurfaceReading, draftText: string, expectedText: string): boolean {
-  if (reading.keyboard !== 'main_composer') return false;
-  if (reading.draft === 'empty' || reading.draft === 'placeholder') return true;
-  if (reading.draft === 'ownedDraft') return true;
-  if (reading.draft !== 'foreignDraft') return false;
-  const shown = draftText.trim();
-  if (!shown) return false;
-  if (PASTE_CHIP.test(shown)) return matchGrokPasteChip(shown, expectedText);
-  const flatShown = compact(shown);
-  const flatExpected = compact(normalizeGrokDraft(expectedText));
-  return Boolean(flatShown) && (flatExpected.startsWith(flatShown) || flatExpected.endsWith(flatShown));
-}
-
-export const GROK_DRAFT_CODEC: DraftCodec<GrokSurface> = {
-  normalize: normalizeGrokDraft,
-  matchChip: (draftText, expectedText) => matchGrokPasteChip(draftText, expectedText),
-  matchCustom: (_frame, reading, expectedText) =>
-    reading.draftText !== undefined && matchGrokScrolledOrCompact(reading.draftText, expectedText),
-  isOwnedPrefix: (draftText, attemptedText, _frame, reading) => isGrokOwnedPrefix(reading, draftText, attemptedText),
-};
-
-/** Whether the visible composer draft proves `expectedText` was pasted completely. */
-export function grokPasteMatches(surface: GrokSurface, expectedText: string): boolean {
-  const { reading } = surface;
-  if (reading.keyboard !== 'main_composer') return false;
-  if (reading.draft === 'ownedDraft') return true;
-  if (reading.draft !== 'foreignDraft' || !reading.draftText) return false;
-  return matchGrokPasteChip(reading.draftText, expectedText)
-    || matchGrokScrolledOrCompact(reading.draftText, expectedText);
-}
-
-/** Whether the composer only holds empty space or a prefix/fragment of our own attempted paste (never foreign text). */
-export function grokDraftOwnedPrefix(surface: GrokSurface, expectedText: string): boolean {
-  return isGrokOwnedPrefix(surface.reading, surface.reading.draftText ?? '', expectedText);
-}
-
 export function grokComposerEmpty(surface: GrokSurface): boolean {
   return surface.reading.keyboard === 'main_composer'
     && (surface.reading.draft === 'empty' || surface.reading.draft === 'placeholder');
@@ -334,11 +257,10 @@ export function inspectGrokSurface(
   frame: TerminalSurfaceFrame,
   tracker?: SurfaceTracker,
   observe = false,
-  options: { nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
+  options: { nativeTurnOpen?: boolean } = {},
 ): GrokSurface {
   const context = {
     nativeTurnOpen: options.nativeTurnOpen ?? false,
-    expectedOwnedText: options.expectedOwnedText !== undefined ? normalizeGrokDraft(options.expectedOwnedText) : undefined,
     allowPlainPlaceholder: true,
   };
   const reading = tracker
@@ -401,18 +323,14 @@ export class GrokSurfaceReader {
   inspect(
     frame: TerminalSurfaceFrame | undefined,
     binding: Binding,
-    options: { observe?: boolean; nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
+    options: { observe?: boolean; nativeTurnOpen?: boolean } = {},
   ): GrokSurface {
     if (!frame) {
       return { reading: MISSING_READING, retrying: false, state: MISSING_STATE };
     }
-    const expectedOwnedText = options.expectedOwnedText !== undefined
-      ? normalizeGrokDraft(options.expectedOwnedText)
-      : undefined;
     const { reading } = this.session.resolve(frame, binding, {
       observe: options.observe ?? false,
       nativeTurnOpen: options.nativeTurnOpen ?? false,
-      ...(expectedOwnedText !== undefined ? { expectedOwnedText } : {}),
       allowPlainPlaceholder: true,
     });
     return buildGrokSurface(frame, reading);
@@ -421,15 +339,11 @@ export class GrokSurfaceReader {
   observePushed(
     frame: TerminalSurfaceFrame,
     binding: Binding,
-    options: { observe?: boolean; nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
+    options: { observe?: boolean; nativeTurnOpen?: boolean } = {},
   ): GrokSurface | undefined {
-    const expectedOwnedText = options.expectedOwnedText !== undefined
-      ? normalizeGrokDraft(options.expectedOwnedText)
-      : undefined;
     const resolved = this.session.observePushed(frame, binding, {
       observe: options.observe ?? true,
       nativeTurnOpen: options.nativeTurnOpen ?? false,
-      ...(expectedOwnedText !== undefined ? { expectedOwnedText } : {}),
       allowPlainPlaceholder: true,
     });
     return resolved ? buildGrokSurface(resolved.frame, resolved.reading) : undefined;

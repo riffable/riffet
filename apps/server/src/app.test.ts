@@ -408,6 +408,7 @@ describe('app route surface after ACP removal', () => {
       expect(a.statusCode, a.body).toBe(202);
       expect(b.json().id).toBe(a.json().id);
       const run = store.getRun(a.json().id), ref = run.native!.contextSnapshots![0]!;
+      expect(run.native!.replaceInput).toBe(true);
       expect(run.native!.input.references).toEqual(request.references);
       expect(ref).not.toHaveProperty('messages');
       expect(ref).not.toHaveProperty('bytes');

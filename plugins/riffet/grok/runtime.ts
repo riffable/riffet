@@ -5,7 +5,7 @@ import type { NativeStatus } from '@contracts';
 import type { AgentContext, AgentHost, AgentRunRef } from '@riffet/plugin-api/experimental/agent';
 import { samePathSync, verifyTerminalInputRelease, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { readHookDrops, TurnLog, type HookEvent } from './bridge.js';
-import { GROK_SURFACE_PROFILE, grokComposerEmpty, GrokSurfaceReader, idleScreen, normalizeGrokDraft, type GrokScreen, type GrokSurface } from './screen.js';
+import { GROK_SURFACE_PROFILE, grokComposerEmpty, GrokSurfaceReader, type GrokScreen, type GrokSurface } from './screen.js';
 import { userRowNativeId } from './turns.js';
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -49,7 +49,6 @@ export interface Runtime {
   surfaceUnwatch?: () => void;
   surfaceWatchRoi?: number;
   pushedFrame?: TerminalSurfaceFrame;
-  composerDraft?: boolean;
   polling?: Promise<void>;
   pollAgain?: boolean;
   draining?: Promise<void>;
@@ -108,7 +107,7 @@ async function readLaunch(hub: Hub, sessionId: string): Promise<Launch | undefin
 }
 
 // Grok's terminal composer expands each pasted tab to four spaces, including folded pastes.
-export const normalizePrompt = normalizeGrokDraft;
+export const normalizePrompt = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').trimEnd();
 
 export function notify(hub: Hub, sessionId: string): void {
   for (const wake of [...(hub.watchers.get(sessionId) ?? [])]) wake();
@@ -144,7 +143,6 @@ export function detach(hub: Hub, sessionId: string): void {
   runtime.surfaceUnwatch = undefined;
   runtime.surfaceWatchRoi = undefined;
   runtime.pushedFrame = undefined;
-  runtime.composerDraft = false;
   runtime.surface.dispose();
   hub.runtimes.delete(sessionId);
 }
@@ -175,18 +173,7 @@ export function computeStatus(runtime: Runtime, nativeSessionId: string): Native
     };
   }
   if (screen.trust) return { phase: 'attention', connection, requiredAction: { reason: 'trust', target: 'terminal' }, ...base };
-  const draftOnly = Boolean(
-    reading
-    && reading.keyboard === 'main_composer'
-    && reading.draft === 'foreignDraft'
-    && !reading.escalationReady
-    && screen.ready
-    && !screen.busy
-    && !screen.approval
-    && !screen.queued,
-  );
-  if (draftOnly) return { phase: 'idle', connection, ...base };
-  if (reading?.escalationReady || !idleScreen(screen)) {
+  if (reading?.escalationReady || !screen.ready) {
     return { phase: 'attention', connection, requiredAction: { reason: 'terminal', target: 'terminal' }, ...base };
   }
   return { phase: 'idle', connection, ...base };
@@ -195,13 +182,7 @@ export function computeStatus(runtime: Runtime, nativeSessionId: string): Native
 function publish(hub: Hub, runtime: Runtime): void {
   const nativeSessionId = runtime.host.view.session(runtime.sessionId)?.nativeSessionId ?? runtime.launch.nativeSessionId;
   runtime.status = computeStatus(runtime, nativeSessionId);
-  const reading = runtime.lastSurface?.reading;
-  runtime.composerDraft = Boolean(
-    runtime.status.phase === 'idle'
-    && reading?.keyboard === 'main_composer'
-    && reading.draft === 'foreignDraft',
-  );
-  const json = JSON.stringify([runtime.status, runtime.composerDraft]);
+  const json = JSON.stringify(runtime.status);
   if (json !== runtime.lastStatus) {
     runtime.lastStatus = json;
     runtime.host.emit(runtime.sessionId, { type: 'status', status: runtime.status });

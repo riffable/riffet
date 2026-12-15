@@ -5,8 +5,7 @@ import type { CursorPort } from '../host-port.js';
 import type { CursorConfigSwitch } from './config-switch.js';
 import { adoptableApproval, approvalFromFooter } from './configure-gate.js';
 import { cursorLiveTurnIs, type CursorLive } from './live.js';
-import { cursorComposerEmpty, observeCursorSurfaceFrame } from './screen.js';
-import { restoredDraftMatches } from './input-delivery.js';
+import { cursorIdleComposer, observeCursorSurfaceFrame } from './screen.js';
 import type { Transcript } from './transcript.js';
 import { liveStoreTurn, cursorTurns, type CursorTurnEvidence, type IdlePane } from './turn-evidence.js';
 import type { NativeTurnObserver } from './turn-observer.js';
@@ -74,7 +73,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     ?? (context.port.dialogs.isResponding(info.id) ? watch.status.interaction : undefined);
   const configBoot = context.configs.booting(session.id, info.id);
   const readyFooter = configBoot
-    ? (footer && parsed.phase === 'idle' && surface !== undefined && cursorComposerEmpty(surface))
+    ? (footer && cursorIdleComposer(surface))
     : (footer && (parsed.phase !== 'attention' || watch.booted === info.id));
   if (readyFooter || subview || interaction || stalled) {
     if (readyFooter || subview) watch.booted = info.id;
@@ -92,29 +91,20 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     if (configBoot) context.configs.endBoot(session.id);
   }
   const effectiveFooter = configBoot && !readyFooter ? false : footer;
-  const turnId = liveStep?.broken !== undefined && liveStep.prompt === watch.submittedInput?.text
-    ? liveStoreTurn(liveStep, watch.chat) : watch.chat?.turnId();
+  const brokenStep = footer && !interaction && watch.chat === chat && cursorIdleComposer(surface)
+    && context.turns.failedBeforeOutput(session, chat, liveStep) ? liveStep : undefined;
+  const turnId = brokenStep
+    ? liveStoreTurn(brokenStep, watch.chat) : watch.chat?.turnId();
   const turnRun = nativeSessionId && turnId
     ? context.port.runsOfTurn(session.id, nativeSessionId, turnId).find(run => !run.intent) : undefined;
-  // A request can paint its error and restore the prompt before the store publishes the new root.
-  // The exact restored input identifies the error even if its text is the same as on the last turn.
-  const submitted = turnRun?.renderedText;
-  const leasedInput = watch.submittedInput;
-  const ownsLease = !!leasedInput && leasedInput.runId === turnRun?.id && leasedInput.terminalId === info.id
-    && leasedInput.epoch === info.epoch && leasedInput.nativeSessionId === nativeSessionId && !info.ownerId && !session.terminalHold;
-  const sameChatSurface = watch.chat === chat ? surface : undefined;
-  const brokenRestored = context.turns.restoredBeforeOutput(watch, session, info, sameChatSurface, liveStep);
-  const failure = brokenRestored ? 'Cursor sent the request, but its stream disconnected before producing any output; the message was not executed.'
+  const failure = brokenStep ? 'Cursor sent the request, but its stream disconnected before producing any output; the message was not executed.'
     + (cliError ? ' ' + cliError : '') : undefined;
-  const ownedError = failure ?? (cliError && sameChatSurface && submitted
-    && restoredDraftMatches(sameChatSurface, ownsLease ? leasedInput!.text : submitted, ownsLease) ? cliError : undefined);
-  const effectiveParsedPhase = ownedError ? 'idle'
-    : configBoot && booting && parsed.phase === 'busy' ? 'attention' : parsed.phase;
+  const effectiveParsedPhase = configBoot && booting && parsed.phase === 'busy' ? 'attention' : parsed.phase;
   if (effectiveParsedPhase === 'busy' || subview?.working) watch.paneBusyAt = Date.now();
   if (cliError !== watch.cliError?.text) watch.cliError = cliError
     ? { text: cliError, paneBusyAt: watch.paneBusyAt, chatId: chat?.chatId, turn: screenTurn } : undefined;
   const error = watch.cliError;
-  const currentError = ownedError ?? (error?.paneBusyAt === watch.paneBusyAt && error.chatId === watch.chat?.chatId
+  const currentError = failure ?? (error?.paneBusyAt === watch.paneBusyAt && error.chatId === watch.chat?.chatId
     && error.turn === (watch.chat?.turnId() ?? watch.chat?.rootId) ? error.text : undefined);
   if (currentError && turnId && liveStep && cursorLiveTurnIs(liveStep, turnId)
     && turnRun?.state === 'failed' && turnRun.stage === 'provider_failed') context.turns.noteStopped(session.id, liveStep.step);
@@ -141,7 +131,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: context.turns.storeAwaitsReply(session, watch.chat), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
     : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy' : booting && !stalled ? 'starting' : effectiveParsedPhase;
   const explained = Boolean(interaction || login || feedback || subview);
-  const unresolved = reading.foreground === 'unknown' && !explained && !ownedError;
+  const unresolved = reading.foreground === 'unknown' && !explained;
   // Only a tracked config relaunch has the longer startup deadline. A terminal mode that
   // intercepts keys still uses the shared deadline while the relaunched CLI is coming up.
   const monitorUnknown = unresolved && (!(configBoot && booting)
@@ -166,10 +156,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
       startupNoticeLevel = 'info';
     }
   }
-  if (watch.failedDraftBlocked && surface?.reading.draft === 'foreignDraft') {
-    startupNotice = 'Cursor 未清掉输入框中的草稿，请在终端清空后重试。';
-    startupNoticeLevel = 'warning';
-  } else if (booting && stalled && !interaction && !login) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
+  if (booting && stalled && !interaction && !login) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
   else if (currentError && phase === 'idle' && !turnRun) {
     // A model outside the plan fails the same way again until the model changes.
     const next = MODEL_NOT_IN_PLAN.test(currentError) ? '换一个可用的模型后，发送「继续」可以让它接着做。' : '发送「继续」可以让它接着做。';
@@ -184,8 +171,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   const status: NativeStatus = {
     ...parsed, phase: cursorTurns.report(watch, phase, interaction ? 'screen' : hiddenTurn ? 'transcript' : 'screen'),
     ...(interaction ? { interaction } : {}),
-    ...(watch.failedDraftBlocked && surface?.reading.draft === 'foreignDraft' ? { requiredAction: { reason: 'terminal', target: 'terminal' } }
-      : login && !interaction ? { requiredAction: { reason: 'login', target: 'terminal' } }
+    ...(login && !interaction ? { requiredAction: { reason: 'login', target: 'terminal' } }
       : terminalAttention ? { requiredAction: { reason: 'terminal', target: 'terminal' } } : {}),
     ...(model ? { model } : {}),
     ...(permission ? { permission } : {}),
@@ -193,21 +179,18 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   };
   const idle = effectiveFooter && !subview && effectiveParsedPhase === 'idle' && status.phase === 'idle'
     && watch.chat === chat && chat?.rootId === root;
-  const atComposer = effectiveFooter && effectiveParsedPhase === 'idle' && !subview;
-  const emptyComposer = atComposer && surface !== undefined && cursorComposerEmpty(surface);
-  const draft = atComposer && reading.draft === 'foreignDraft';
-  const dispatchHold = status.phase === 'attention' || interaction || login || feedback || draft || (info.ownerId && subview)
+  const dispatchHold = status.phase === 'attention' || interaction || login || feedback || (info.ownerId && subview)
     ? 'attention'
     : monitorUnknown || status.phase === 'busy' || surface?.controls.followUps ? 'turn_running'
     : status.phase === 'idle' && context.turns.hasOpenTurn(session, liveStep && context.turns.activeLiveTurn(session, liveStep)) ? 'turn_running'
-    : emptyComposer && status.phase === 'idle' ? null : undefined;
+    : cursorIdleComposer(surface) && status.phase === 'idle' ? null : undefined;
   return {
     status,
     dispatchHold,
     notice: startupNotice,
     noticeLevel: startupNoticeLevel,
     ...(idle ? { idlePane: { terminalId: info.id, epoch: info.epoch, error: currentError, outcomeKnown,
-      ...(brokenRestored ? { restoredInput: leasedInput, brokenStep: liveStep, paneError: cliError } : {}) } } : {}),
+      ...(brokenStep ? { brokenStep } : {}) } } : {}),
     observedApproval: adoptableApproval(effectiveFooter, parsed.permission),
   };
 }

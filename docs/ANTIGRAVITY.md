@@ -942,14 +942,14 @@ frame-summary.json                     捕获帧的分片与错误复放
 - 状态栏在 `authenticating`/`initializing` 期间报告 settings 中保存的模型，`--model` 生效后才变；只在 `idle`/`working` 时回读模型。回读结果与本次启动请求不一致且会话仍持有启动时的选择时，视为 agy 回退并在会话中提示。
 - 新建团队成员的 agy 目录时，从同一提供商配置继承首次设置完成记录。目前已录制并支持继承的版本是 1.5.18。已有目录只在原生记录仍全为 false、此前的会话也使用同一提供商和数据根、且没有终端正在使用时补上。同一成员的多个话题启动前依次检查共享目录。原生 Google 登录沿用系统钥匙串，独立的 Google Cloud 或 ADC 登录交给原生向导。agy 将数据分享选择保存在账号上。[Antigravity CLI 设置参考](https://antigravity.google/docs/cli/reference)
 - 已验证归属的终端显示 agy 的首次配色页或数据使用页时，插件在本地 RPC 连上前即可报告「需要完成 Antigravity 首次设置」。多步之间的重绘仍保留待发消息。对话输入框出现后继续检查 RPC 和原生空闲状态，通过后按原流程投递。配色页和数据使用页录制在 `plugins/riffet/antigravity/fixtures/screens/1.5.18/`。
-- 发送使用 TUI 输入事务。先核验空 composer、原生空闲、MCP 清单，再持久化 fence；粘贴被观察到后只发一次 Enter。断线之后只核对真实 USER_INPUT，不自动重发。候选要求输入基线仍是同一活动分支前缀，重复候选保持不确定。
+- 发送使用 TUI 输入事务。先核对原生空闲和主输入区。用户主动发送时可以替换旧文字和附件，确认输入区和附件栏均为空并核对 MCP 清单后持久化 fence；粘贴被观察到后只发一次 Enter。断线之后只核对真实 USER_INPUT，不自动重发。候选要求输入基线仍是同一活动分支前缀，重复候选保持不确定。
 - PNG 使用单独路径粘贴，确认转换为 native media 后输入问题；非媒体文件保留文件路径。未验证的图像、音频、视频类型在发送前拒绝。
 - permission 支持单次允许/拒绝；提问只开放已验证的单问单选。先保存 intent 与宿主回执，再提交原生响应。HTTP 成功不等于回答成功；结果以 `completedInteractions` 为准。不确定请求重试只读补查，不重新批准。
-- 配置变更先保存 `configPending`。忙碌、后台活动、终端草稿或外部 terminal hold 阻止重启；空闲后恢复同一 native ID，模型从原生目录/状态回读。mode/permission 以明确启动配置为当前受管值，未声明能完整追踪原生界面里的所有手动修改。
+- 配置变更先保存 `configPending`。忙碌、后台活动或外部 terminal hold 阻止重启；空闲后恢复同一 native ID，模型从原生目录/状态回读。mode/permission 以明确启动配置为当前受管值，未声明能完整追踪原生界面里的所有手动修改。
 - “停止当前 Antigravity 任务”位于 runtime 操作。它取消当前会话，核对原生执行终态并清理残留的 TUI cancel 状态。严格按 execution 定向停止与 interrupt-and-send 仍关闭。同轮引导从 agy 1.5.18 开放，见 §26.5。
 - 进程归属按 argv[0] 文件名、完整启动参数（含每次启动随机的 `--csrf_token`）、tmux 启动标记和 cwd 核验。PATH 上的 `agy` 可能是 `exec` 真实二进制的启动脚本，此时 argv[0] 是真实二进制路径，不能按完整路径比较。连续 3 次明确不匹配后进入 `connection: failed` 并停止轮询；下一次显式打开重新核验，通过后恢复。
-- composer 判定以 1.5.7 实测为准：多行或较长的粘贴显示为 `[Pasted text #N +L lines]` 或 `[Pasted text #N C chars]`，按行数或字符数核对；空 composer 可能显示当前模式的灰色提示（`… mode: … (shift+tab to cycle)`），视为空。plan 模式下 USER_INPUT 记录为 `/plan <text>`，回执匹配允许这一前缀。
-- 配置待生效时，`runtimeControl.notice` 显示“空闲后重启以应用设置”，被终端草稿阻塞时显示“清空终端输入后应用设置”。草稿检查使用无锁屏幕读取；持有交互锁期间读者自己的终端按键会被拒绝，因此只在确认可以重启时取锁。
+- 多行和长粘贴会折叠。普通发送只检查主输入区响应和附件数量。plan 模式下 USER_INPUT 记录为 `/plan <text>`，回执匹配允许这一前缀。
+- 1.5.22、1.5.31 实测一次双 Escape 可清空文字和附件。后台任务不能清除人工输入，纯外观重启也保留旧输入。显式配置切换独立判断运行时能否重启。
 - 首条消息会拉起 TUI。发送在 TUI 启动或重连期间有界等待（45 秒），不立即返回 `CLI_BUSY`：立即拒绝会让调度器每 1.5 秒重排一次，消息在“排队中”和“发送中”之间来回切换。忙碌、对话框和待重启仍由队列持有。
 - native receipt 的 `nativeId` 就是原生用户消息的 id。Run 的 `nativeMessageId` 取自 receipt，时间线按它把原生消息与 Run 的行配对；带前缀的 id 会让同一条消息显示两次。
 - transcript 在还没有原生会话或快照时返回 `caughtUp: true`。返回 false 会让宿主以 `setImmediate` 立即重读，在 agy 启动期间占满事件循环。存储按数据库与 WAL 的大小和修改时间缓存；有实时快照时，存储读取失败不影响实时视图。
@@ -1000,7 +1000,7 @@ frame-summary.json                     捕获帧的分片与错误复放
 
 从 1.5.16 起，使用默认 `~/.gemini` 配置根的 CLI 也读 `~/.agents/skills`。扩展清单保留每个文件的来源，斜杠菜单对同名技能优先选用配置根下的文件。自定义配置根和旧会话的私有副本都只列各自配置根与项目的技能。
 
-原生协议没有 execution compare-and-cancel，因此精确定向取消仍关闭。本地 RPC 的 `--csrf_token` 只能经命令行传给 agy，同机其他用户可经 `ps` 看到；多用户机器上这是已知暴露面。发送前只在首次 Enter **之前**的粘贴等待期（图片/文本各最长 4 秒、以 `waitFor` 轮询）检查未确认失败：若确认前台空闲、无额外附件或新会话产出且 composer 为空或可编辑草稿可经 `C-u`/`C-k`/`BSpace` 清空（避免 `C-c` 导致 `agy 1.5.18` 退出），静止复核 150 ms 无滞后输出后以 `NATIVE_INPUT_NOT_TAKEN` 退回可恢复失败而不占住队列；一旦已经按下 Enter，仍严格保持 `uncertain`（`AGY_INPUT_UNCONFIRMED`）。同时，首轮尚无 `nativeSessionId` 的未确认发送或已退出终端，已允许在同一终端与活跃归属下做只读核对恢复（打开/关闭终端抽屉导致的 `epoch` 变化不再永久阻断恢复）与干净中断结算。外部原生会话原地续接、任意 custom/nested 子 Agent MCP、多选/自由文本提问、RPC SendUserCascadeMessage、warmup、复杂符号链接与外部 manifest 迁移未开放。原生 OAuth 在私有根下需要由用户在 TUI 完成登录，本次模型调用只验收 API Key 路径。
+原生协议没有 execution compare-and-cancel，因此精确定向取消仍关闭。本地 RPC 的 `--csrf_token` 只能经命令行传给 agy，同机其他用户可经 `ps` 看到；多用户机器上这是已知暴露面。普通发送按[投递契约](DELIVERY.md#11-原生-tui-消息投递)独占重置、粘贴和回车。若旧输入未能清空，在提交栅栏前报告 `NATIVE_INPUT_NOT_TAKEN`。一旦可能已经提交，保留 `uncertain` 等待原生记录。同时，首轮尚无 `nativeSessionId` 的未确认发送或已退出终端，已允许在同一终端与活跃归属下做只读核对恢复（打开/关闭终端抽屉导致的 `epoch` 变化不再永久阻断恢复）与干净中断结算。外部原生会话原地续接、任意 custom/nested 子 Agent MCP、多选/自由文本提问、RPC SendUserCascadeMessage、warmup、复杂符号链接与外部 manifest 迁移未开放。原生 OAuth 在私有根下需要由用户在 TUI 完成登录，本次模型调用只验收 API Key 路径。
 
 常规定制仅在新会话创建时复制；恢复保留私有修改，没有自动三方同步 donor 更新。现有 source 能展示确认 parent linkage 的单个子会话；每个调用返回多个子会话暂不展开全部 lane。内联媒体只有元数据时不补造本地文件，缓存输入计费口径未确认时不伪造未缓存 token。超大历史采用有界整分支读取，尚未做分页优化。
 

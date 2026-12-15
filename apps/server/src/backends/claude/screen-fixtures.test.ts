@@ -5,7 +5,7 @@ import { stripTerminalSequences, SurfaceTracker } from '@riffet/plugin-api/kit';
 import {
   CLAUDE_SURFACE_PROFILE, claudeStringFrame,
   claudeAgentRows, claudeBackgroundControls, claudeBackgroundScreen, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
-  claudeSurface, claudeTasksEntryShown, claudeViewsSubagent,
+  claudeVimMode, claudeSurface, claudeTasksEntryShown, claudeViewsSubagent,
 } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { localRedactions } from '../../../../../scripts/terminal-fixture-guards.js';
@@ -53,6 +53,9 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   'composer-idle': (screen, version) => {
     atComposer(screen);
+    const frame = claudeStringFrame(screen);
+    const { footer } = new SurfaceTracker(CLAUDE_SURFACE_PROFILE).observe(frame).zones;
+    expect(footer && claudeVimMode(frame.grid, footer)).toBe(false);
     expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
       keyboard: 'main_composer', foreground: 'ready', background: 'none',
     });
@@ -70,6 +73,18 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
           .toMatchObject({ keyboard: 'main_composer', foreground: 'ready', background: 'none' });
       }
     }
+  },
+  'composer-exit-hint': screen => {
+    const frame = claudeStringFrame(screen);
+    const reading = new SurfaceTracker(CLAUDE_SURFACE_PROFILE).observe(frame);
+    expect(reading).toMatchObject({ keyboard: 'main_composer', draft: 'foreignDraft' });
+    expect(reading.zones.footer && claudeVimMode(frame.grid, reading.zones.footer)).toBe(false);
+  },
+  'composer-vim-input': screen => {
+    const frame = claudeStringFrame(screen);
+    const reading = new SurfaceTracker(CLAUDE_SURFACE_PROFILE).observe(frame);
+    expect(reading).toMatchObject({ keyboard: 'main_composer', draft: 'foreignDraft' });
+    expect(reading.zones.footer && claudeVimMode(frame.grid, reading.zones.footer)).toBe(true);
   },
   'composer-recovery-429': screen => {
     expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({

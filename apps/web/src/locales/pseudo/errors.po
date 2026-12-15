@@ -2653,6 +2653,11 @@ msgid "error.TERMINAL_STILL_RUNNING"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_WRITE_INCOMPLETE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TITLE_MODEL_FAILED"
 msgstr ""

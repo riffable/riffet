@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  SurfaceTracker, matchesDraftCodec, readSurface, surfaceFrameFromString,
+  SurfaceTracker, readSurface, surfaceFrameFromString,
   type CellGrid, type CellGridRow, type SurfaceStringOptions, type TerminalSurfaceFrame,
 } from '@riffet/plugin-api/kit';
 import {
-  AGY_DRAFT_CODEC, ANTIGRAVITY_SURFACE_PROFILE, choiceOpen, composerHolds, composerImageMarks,
+  ANTIGRAVITY_SURFACE_PROFILE, choiceOpen, composerAttachmentCount,
   editableComposer, emptyComposer, wipeComposer,
 } from './composer.js';
 
@@ -32,7 +32,6 @@ const withTasks = (prompt: string) =>
   ].join('\n');
 
 it('reads the composer above the background task list', () => {
-  expect(composerHolds(read(withTasks('> hello there')).draftText ?? '', 'hello there')).toBe(true);
   expect(read(withTasks('>'))).toMatchObject({ background: 'present', draft: 'empty' });
   expect(emptyComposer(read(withTasks('>')))).toBe(true);
   expect(emptyComposer(read(withTasks('> hello there')))).toBe(false);
@@ -74,66 +73,21 @@ it('reads the composer above agy 1.5.25 active-items tray rows for running subag
 
 it('does not take an earlier prompt in the transcript for the composer when a dialog sits at the bottom', () => {
   const screen = [rule, '> hello there', '▸ Thought for 2s', rule, 'Allow this command?', '> Yes', '  No', rule].join('\n');
-  expect(composerHolds(read(screen).draftText ?? '', 'hello there')).toBe(false);
+  expect(editableComposer(read(screen))).toBe(false);
 });
 
 it('keeps indented horizontal rules inside multiline input', () => {
   const body = ['section one', '─'.repeat(40), 'section two', 'TAIL_SENTINEL_99'];
   const prompt = '> ' + body.join('\n  ');
-  expect(composerHolds(read(withTasks(prompt)).draftText ?? '', body.join('\n'))).toBe(true);
+  expect(editableComposer(read(withTasks(prompt)))).toBe(true);
 });
 
-it.each([
-  ['paste-scroll', '字'.repeat(798) + '末'],
-  ['paste-scroll-tall', '[TCK:long-paste]' + '字'.repeat(967) + 'LONG_PASTE_111'],
-])('verifies the counted scrolled tail at the caret in %s', (name, draft) => {
-  const { frames: [capture] } = JSON.parse(readFileSync(new URL(`./fixtures/frames/${name}.json`, import.meta.url), 'utf8'));
-  const frame = surfaceFrameFromString(capture.rawLines.join('\n'), { ...capture, styleAvailable: true });
-  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE);
-  expect(composerHolds(reading.draftText ?? '', draft, false, { frame, reading })).toBe(true);
-  expect(composerHolds(reading.draftText ?? '', draft + '尾', false, { frame, reading })).toBe(false);
-});
-
-it('verifies a scrolled multiline draft even when the first visible row is blank or short', () => {
-  const rows = 24;
-  const hiddenLine = '第一行被滚出顶部视口的中文标题内容';
-  const tailLines = [
-    '',
-    '<riffet_agents>',
-    '用户在这条消息里提到了三个团队成员，需要时调用它们获取参考信息：',
-    '- 成员一：负责需求拆解与端到端质量验收',
-    '- 成员二：负责架构评审与发布流水线维护',
-    '- 成员三：负责数据分析与线上排障支持',
-    '补充说明第一段：内容保留原有换行与中文标点。',
-    '补充说明第二段：测试多行滚动草稿的尾部反向对齐。',
-    '补充说明第三段：即使首可见行是空行或短标签也能确认。',
-    '补充说明第四段：校验光标位于末行结尾且右侧无残留。',
-    '</riffet_agents>',
-    'TAIL_END',
-  ];
-  const body = [
-    rule,
-    '> ↑ 1 more lines',
-    ...tailLines.map(line => (line ? `  ${line}` : '')),
-    rule,
-    '                                    accept-edits · Gemini 4 Hydrogen',
-  ];
-  const pad = rows - body.length;
-  const screen = [...Array.from({ length: pad }, () => ''), ...body].join('\n');
-  const frame = surfaceFrameFromString(screen, {
-    cols: 176,
-    rows,
-    cursorVisible: true,
-    cursorX: 2 + 'TAIL_END'.length,
-    cursorY: pad + 1 + 1 + tailLines.length - 1,
-    styleAvailable: false,
-  });
-  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
-  const expected = [hiddenLine, ...tailLines].join('\n');
-  expect(composerHolds(reading.draftText ?? '', expected, false, { frame, reading })).toBe(true);
-  expect(composerHolds(reading.draftText ?? '', expected + '!', false, { frame, reading })).toBe(false);
-  // Reject when the visible tail starts right at offset 0 with no hidden prefix left.
-  expect(composerHolds(reading.draftText ?? '', tailLines.join('\n'), false, { frame, reading })).toBe(false);
+it.each(['paste-wrap', 'paste-scroll', 'paste-scroll-tall'])('recognizes editable input in %s', name => {
+  const { frames } = JSON.parse(readFileSync(new URL(`./fixtures/frames/${name}.json`, import.meta.url), 'utf8'));
+  for (const capture of frames) {
+    const reading = read(capture.rawLines.join('\n'), capture);
+    expect(reading).toMatchObject({ keyboard: 'main_composer', draft: 'foreignDraft' });
+  }
 });
 
 it('rejects non-editable menus/dialogs and aborts wiping mid-sequence on activity without sending C-c', async () => {
@@ -176,39 +130,6 @@ it('uses the physical insertion point and preserves a user draft even when it re
   expect(read(`${rule}\n>\n${rule}`, { cursorVisible: true, cursorY: 1, cursorX: 3 })).toMatchObject({
     keyboard: 'main_composer', foreground: 'ready', draft: 'foreignDraft', draftText: '',
   });
-});
-
-it('honors native softWrapped rows via matchGridWrappedRows in composerHolds and AGY_DRAFT_CODEC', () => {
-  const narrowRule = '─'.repeat(12);
-  const screen = `${narrowRule}\n> abcdefghij\n  kl\n${narrowRule}`;
-  const base = surfaceFrameFromString(screen, {
-    cols: 12,
-    rows: 4,
-    cursorVisible: true,
-    cursorX: 4,
-    cursorY: 2,
-    styleAvailable: false,
-  });
-  const grid: CellGrid = {
-    cols: base.grid.cols,
-    rows: base.grid.rows,
-    styleAvailable: base.grid.styleAvailable,
-    truncated: base.grid.truncated,
-    row(y): CellGridRow | undefined {
-      const inner = base.grid.row(y);
-      return inner ? { ...inner, softWrapped: y === 1 } : undefined;
-    },
-    cell: (x, y) => base.grid.cell(x, y),
-    rowText: y => base.grid.rowText(y),
-    styledRuns: y => base.grid.styledRuns(y),
-    plainText: () => base.grid.plainText(),
-  };
-  const frame = { ...base, grid };
-  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
-  expect(composerHolds(reading.draftText ?? '', 'abcdefghijkl', false, { frame, reading })).toBe(true);
-  expect(composerHolds(reading.draftText ?? '', 'abcdefghij\nkl', false, { frame, reading })).toBe(false);
-  expect(matchesDraftCodec(frame, reading, 'abcdefghijkl', AGY_DRAFT_CODEC)).toBe(true);
-  expect(matchesDraftCodec(frame, reading, 'abcdefghij\nkl', AGY_DRAFT_CODEC)).toBe(false);
 });
 
 it('keeps numbered/checkbox user drafts editable and ignores quoted onboarding or transcript rules', () => {
@@ -392,22 +313,16 @@ it('prevents quoted transcript rule pairs from hijacking the composer across fra
   expect(editableComposer(second)).toBe(false);
 });
 
-it('scopes composerImageMarks to composer/below-composer rows and aligns AGY_DRAFT_CODEC with image-marked drafts', () => {
-  const screen = [
-    '● Earlier assistant quoted [Image #1] and 1 media attached in transcript prose',
-    rule,
-    '> [Image #2] describe this',
-    rule,
-    '  1 media attached · image/png',
-  ].join('\n');
-  const frame = surfaceFrameFromString(screen, { styleAvailable: false });
-  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
-  expect(composerImageMarks(frame, reading)).toBe('[Image #2]|1 media attached|image/png');
-  expect(matchesDraftCodec(frame, reading, 'describe this', AGY_DRAFT_CODEC)).toBe(true);
-  expect(composerHolds(reading.draftText ?? '', 'describe this', true, { frame, reading })).toBe(true);
-
-  // Without a composer zone, composerImageMarks cleanly falls back to the full frame.
-  const noComposer = surfaceFrameFromString('1 media attached\n[Image #1]', { styleAvailable: false });
-  const missingReading = readSurface(noComposer, ANTIGRAVITY_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
-  expect(composerImageMarks(noComposer, missingReading)).toBe('1 media attached|[Image #1]');
+it('only reads the agy 1.5.31 attachment tray immediately above the composer', () => {
+  const { frames: [capture] } = JSON.parse(readFileSync(new URL('./fixtures/frames/attachment-tray.json', import.meta.url), 'utf8'));
+  const marks = (rawLines: string[]) => {
+    const frame = surfaceFrameFromString(rawLines.join('\n'), { ...capture, styleAvailable: false });
+    return composerAttachmentCount(frame, readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE));
+  };
+  expect(marks(capture.rawLines)).toBe(1);
+  const quoted = [...capture.rawLines];
+  const tray = capture.cursorY - 2;
+  quoted[tray - 1] = quoted[tray];
+  quoted[tray] = '  Earlier assistant quoted 1 media attached and image/png';
+  expect(marks(quoted)).toBe(0);
 });

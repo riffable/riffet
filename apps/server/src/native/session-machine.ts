@@ -788,6 +788,13 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         && !current.native.nativeMessageId && (event.type === 'native_input_rejected' || event.type === 'user_message_chunk'
           || event.type === 'native_input_receipt')) continue;
       if ((event.type === 'native_input_rejected' || event.type === 'native_input_submitted') && !currentSteer) continue;
+      // Validate the receipt's provider identity before it can even bind a turn id.
+      const linked = ledger.getSession(sessionId).nativeSessionId;
+      const expected = current.native.nativeSessionId;
+      const acceptsReceipt = (item: NativeWorkbenchEvent) => item.sessionId === sessionId
+        && (!expected || expected === linked)
+        && (typeof item.data.nativeSessionId !== 'string' || !linked || item.data.nativeSessionId === linked);
+      if ((event.type === 'user_message_chunk' || event.type === 'native_input_receipt') && !acceptsReceipt(event)) continue;
       const eventTurn = turnOf(event);
       if (current.native.nativeTurnId && eventTurn && current.native.nativeTurnId !== eventTurn) continue;
       if (currentSteer && eventTurn !== current.native.nativeTurnId) continue;
@@ -799,7 +806,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         if (owner) ledger.annotate(current.id, { ownerRunId: owner.id });
       }
       const receiptEvent = message.events.find(item => (item.type === 'user_message_chunk' || item.type === 'native_input_receipt')
-        && item.data.commandId === commandId && (!current.native!.nativeTurnId || turnOf(item) === current.native!.nativeTurnId));
+        && acceptsReceipt(item) && item.data.commandId === commandId && (!current.native!.nativeTurnId || turnOf(item) === current.native!.nativeTurnId));
       if (event.type === 'native_input_rejected' && currentSteer && event.data.beforeWrite === true) {
         mem.pendingSteerOutcomes.delete(current.id);
         ledger.requeueSteer(current.id);
@@ -878,12 +885,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         const released = queueReleasedRun(current, 'native/session-machine.observe.released');
         // A stop the server gave up on stays unresolved when the echo comes: the echo names the message, nothing more.
         const abandoned = abandonedStop(current);
-        const session = ledger.getSession(sessionId);
-        const linkedSessionId = session.nativeSessionId;
-        const expectedSessionId = current.native.nativeSessionId;
-        const eventSessionId = typeof event.data.nativeSessionId === 'string' ? event.data.nativeSessionId : undefined;
-        if (expectedSessionId && linkedSessionId !== expectedSessionId) continue;
-        if (eventSessionId && ((expectedSessionId && eventSessionId !== expectedSessionId) || (linkedSessionId && eventSessionId !== linkedSessionId))) continue;
+        const linkedSessionId = linked;
         const at = c.clock.now();
         const open = currentSteer && !isFinished && !stoppedSteer && !released;
         ledger.apply(current.id, {
@@ -919,15 +921,18 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
       const session = ledger.getSession(sessionId);
       const linkedSessionId = session.nativeSessionId;
       const expectedSessionId = delivery.nativeSessionId;
-      if ((delivery.terminalId && session.terminalId !== delivery.terminalId) || (expectedSessionId && expectedSessionId !== linkedSessionId)) continue;
-      const sent = (delivery.renderedText ?? delivery.input.text).trim();
-      const afterBaseline = message.events.filter(event => event.sequence > (delivery.baselineSequence ?? Infinity));
-      const matches = traits(session.backendId).untaggedEcho
-        ? released
-          ? []
-          : afterBaseline.filter(event => event.type === 'user_message_chunk'
-            && samePromptText(sent, ((event.data.content as { text?: string } | undefined)?.text ?? '').trim()))
-        : message.events.filter(event => event.type === 'user_message_chunk' && event.data.commandId === run.commandId);
+      if (expectedSessionId && expectedSessionId !== linkedSessionId) continue;
+      // Tagged receipts were already handled above, including identity and turn checks.
+      // Only drivers without command tags need an unambiguous echo after their own fence.
+      const untagged = traits(session.backendId).untaggedEcho && !released && !delivery.nativeMessageId
+        && (!delivery.terminalId || session.terminalId === delivery.terminalId);
+      const matches = untagged ? message.events.filter(event => event.type === 'user_message_chunk'
+        && event.sessionId === sessionId && !event.data.commandId
+        && (typeof event.data.nativeSessionId !== 'string' || !linkedSessionId || event.data.nativeSessionId === linkedSessionId)
+        && (!delivery.nativeTurnId || !event.nativeTurnId || event.nativeTurnId === delivery.nativeTurnId)
+        && event.sequence > (delivery.baselineSequence ?? Infinity)
+        && samePromptText((delivery.renderedText ?? delivery.input.text).trim(),
+          ((event.data.content as { text?: string } | undefined)?.text ?? '').trim())) : [];
       if (!delivery.nativeMessageId && matches.length === 1) {
         const at = c.clock.now();
         const binding = {

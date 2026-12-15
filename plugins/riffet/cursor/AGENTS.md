@@ -28,21 +28,21 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 严禁反向导入 `apps/server`，只经 `@riffet/plugin-api` 与宿主交互（`pnpm check:plugins` 拦截）；CLI/SQLite/hook 变更先补脱敏夹具再改解析。
 - 预热键（`native/runtime.ts#resourceKey`）须覆盖影响启动的全部字段（含 `identityKey` 与 API key 摘要），取用侧用 `sessionExtras` 的 `profile` 保持一致。
 - 所有提供商经 `backend/profiles.ts#shareCursorChats` 共用内置 chats 目录（`continuationKey` 取真实路径）；换提供商重启读 `next.backendProfileId`（`backend.ts#ownLaunch`），不读 `host.profile`。
-- 走屏前要求空主输入框、空托盘、无审批/编辑并重采帧；`clear-draft` 仅限未按首 Enter 且精确匹配本次空托盘草稿（`Ctrl+U` 一次清一行，双行复核前缀），栅栏后禁补 Enter 或改走 hook。
+- 终端 steer 走屏前要求空主输入框、空托盘、无审批/编辑并重采帧；`clear-draft` 仅限未按首 Enter 且精确匹配本次空托盘草稿（`Ctrl+U` 一次清一行，双行复核前缀），栅栏后禁补 Enter 或改走 hook。
 
 ## 外部行为
 
-- `backend.ts#CURSOR_COMMANDS` 声明命令结果位置（终端输出或 `result: 'conversation'`），压缩用 `compactCommand`；`/clear` 等斜杠命令先核对草稿与选中菜单项。
-- `2026.12.02-5c6ebdc` 草稿按折叠行数、全文或六行可视区后缀核对（含合法空白 `→` 行，Tab→2 空格）；`assets/live-tap.cjs` 合并 bracketed paste 分段；正文含裸 `[200~`/`[201~` 时 `cli-adapter.ts#splitCursorPasteChunks` 分段等回显，`native/steer-surface.ts#cursorSteerTextReadable` 拒走终端 steer。
-- 发前用 `TerminalSurfaceFrame` 判可发（未知画面持续 8 s 提示开终端，恢复自动唤醒）；停止区分中断、已结束与撤草稿，确认中断立即调 `onConfirmed` 再清输入栏。
+- `backend.ts#CURSOR_COMMANDS` 声明命令结果位置（终端输出或 `result: 'conversation'`），压缩用 `compactCommand`。`/clear` 和 `/summarize` 等同名菜单项选中后提交。
+- 终端 steer 核对完整可见的输入或托盘项，遇折叠文本、图片或截断托盘项时停止。普通发送遇到裸 `[200~`/`[201~` 由 `cli-adapter.ts#splitCursorPasteChunks` 分段，`assets/live-tap.cjs` 合并分段回执。
+- 会话主动发送在一次独占交互内替换未提交的终端文字和附件。仅空闲主输入框允许按一次 `Ctrl+C`，等退出提示消失并确认输入框为空，再粘贴和提交。自动任务遇到未提交输入时返回可恢复的未发送结果。普通发送只核对写入后主输入框有响应，回执由 live tap 和 store 确认。
 - 原生双 Enter steer 默认关闭，须在 `<state-dir>/plugin-data/riffet.cursor/native-steer.json` 按提供商 ID 开启（[STEER](../../../docs/STEER.md#2026-12-08-cursor-原生-steer-分期裁定)）；停止后空闲终端可用 Esc 撤回精确匹配的单个未提升托盘项，`steering` 项继续占队列。
-- 读取 `store.db`/`-wal` 与终端输出经 `AgentLaneWriter` 写时间线；零输出断流恢复草稿（`native/turn-evidence.ts#restoredBeforeOutput`）与套餐拒绝清草稿仅合成帧覆盖，真实重连见 `fixtures/frames/2026.12.02-5c6ebdc/`。
+- `store.db`、`-wal` 和终端输出经 `AgentLaneWriter` 写时间线。首个请求零输出断流由 `native/turn-evidence.ts#failedBeforeOutput` 按 live tap 和已认领的回合判定。
 
 ## 排障
 
 - 转录漏行/乱序查 `native/chat-store.ts` 与 `backend/transcript-source.ts`；长期「等待终端操作」跑 `riffet doctor`；插件边界报错跑 `pnpm check:plugins`。
 - 标题转圈但排队发不出：多为 CLI 自发回合（`task_notification`），靠 `backend/steer.ts#activeTurn`、`native/turn-evidence.ts#protocolTurn` 与 `native/service.ts#followState` 对齐。
-- 底栏报错先于 store 出现查 `native/pane-status.ts#readPane` 与 `native/service.ts#clearFailedDraft`；报错带 `camelCase: 值` 查 `native/screen.ts#cliError` 截断。
+- 底栏报错先于 store 出现查 `native/pane-status.ts#readPane`。错误归采帧时的回合，首请求零输出断流由 live tap 补齐。旧稿留在终端，下一条主动发送时替换。
 - 停止后每 1.5 s 退回 `CLI_BUSY`：被停回合停在工具结果使 `awaitingReply` 为真，`native/turn-evidence.ts#storeAwaitsReply` 须认用户停止与 `runtime_exit`；仅用户行误显「已完成」查 `backend/transcript-source.ts` 的 `owes`。
 - 斜杠命令误判或草稿错位：`native/input-delivery.ts` 等同名项选中再按 Enter；`native/screen.ts#locateComposer` 按视觉输入盒（`findVisualComposerBox` + 切片）→ `SurfaceAnchor` → 底部纯文本三层定位，弹窗走 `overlayRegions`。
 - 拒绝/审批期停止后卡 attention 或 `NATIVE_STOP_UNCONFIRMED`：CLI 弹 `native/screen.ts#cursorFeedbackPrompt`，批准（`apps/server/src/agent-host/interactions.ts`）与 `native/interrupt.ts` 按空 Enter 跳过；网关初停报 `NATIVE_STOP_TARGET_CHANGED` 查 `native/service.ts#status` 从 tap 补 `activeTurn`。
@@ -51,5 +51,5 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 前台 subagent 运行中不现身查 `native/chat-discovery.ts#discoverWorkingChat` 按 mtime 排序与活跃固定尾部；`turnSteer` 乱序查 `backend/transcript-source.ts#step` 与 `native/transcript.ts#historyStartSteps`。
 - 启动报 `unexpected argument '--endpoint'` 或 `CURSOR_CLI_REPLACED`：`cli-driver.ts#resolveCursorExecutable` 避开 Grok 并加 `--disable-auto-update`；软链目录会话空白查 `native/chat-store.ts#workspaceChatsDir` 的 `realpathSync`。
 - 终端新回合后旧 `uncertain` 不放行查 `assets/live-tap.cjs` 留 `prompt` 与 `backend/transcript-source.ts#canReleaseInput`；手动回车发出旧 `uncertain` 仍锁队列查 `backend/live-receipts.ts#CursorLiveReceipts` 无状态 `reconcile`。
-- 冷 `--resume` 多行粘贴多 `\n\n` 超时查 `native/input-delivery.ts#writePrompt`（200 ms 只读复查、2 s 补发冷却）与 `cli-adapter.ts#cursorComposerHoldsSubmittedDraft`。
+- 冷 `--resume` 回显延迟查 `native/input-delivery.ts#writePrompt`。每段最多等 3 s。回车进入回执观察；停止撤销在途提交权限，未提交输入留在终端。
 - `2026.12.10-bbb5732` 适配：`native/screen.ts#BELOW_COMPOSER` 识别 `Plan/Ask (shift+tab to cycle)`；多分段粘贴后等满 50 ms 再回车避开 CLI 的 35 ms 三连击换行判定（`native/input-delivery.ts`）；刚启动后台任务在 `native/task-stop.ts` 最多等 1.2 s 待底栏 `N tasks` 刷出。

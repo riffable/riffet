@@ -6,7 +6,7 @@ import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/
 import type { TerminalSurfaceFrame, TerminalWriteReceipt } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { normalizeWarmup } from '../session-identity.js';
 import { AppError } from '../errors.js';
-import type { MuxSessionClient } from './mux-client.js';
+import type { MuxInputLease, MuxSessionClient } from './mux-client.js';
 import type { QueryStripper } from './query-stripper.js';
 
 /**
@@ -146,10 +146,10 @@ export interface TerminalInteractionControl {
   /** `styled` keeps the SGR sequences: for a focus a TUI draws only as styling. */
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
   surfaceFrame?(options?: { overscanAbove?: number; overscanBelow?: number }): Promise<TerminalSurfaceFrame | undefined>;
-  keys(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<void>;
-  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<void>;
-  writeKeys?(keys: string[], options?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
-  writePaste?(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined>;
+  keys(keys: string[], options?: { expectSurfaceEpoch?: number; expectOutputRevision?: number }): Promise<void>;
+  paste(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number; expectOutputRevision?: number }): Promise<void>;
+  writeKeys?(keys: string[], options?: { expectSurfaceEpoch?: number; expectOutputRevision?: number }): Promise<TerminalWriteReceipt | undefined>;
+  writePaste?(text: string, submit: boolean, options?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number; expectOutputRevision?: number }): Promise<TerminalWriteReceipt | undefined>;
 }
 
 export interface TerminalRuntime {
@@ -261,6 +261,7 @@ export function surfaceFrameTiming(runtime?: TerminalRuntime): SurfaceFrameTimin
 }
 
 export interface InteractionTransaction {
+  lease?: MuxInputLease;
   runtime: TerminalRuntime;
   epoch: number;
   authorize?: () => void;

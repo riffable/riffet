@@ -15,7 +15,7 @@ Riffet 的每块基础设施都独占一类事实的唯一权威并向全栈多�
 | --- | --- | --- |
 | 原生与 TS 边界 | **物理传感、原子写守卫与无头 VT 重放放 `crates/riffet-mux`（Rust）；语义模型、控件积木与事务引擎放 `packages/plugin-api/src/kit/`（TS）** | CLI UI 规则周级演进且由内置/仓外 TS 插件声明；只有 `riffet-mux` 拥有零 TOCTOU 的实时模式位（`?2004`/`stty -echo`）、`?2026` 帧闭合、原子写回执与逐格确定性 VT 重放。 |
 | 进程与包模型 | **零新增 daemon、零新开 workspace 包** | 复用每终端单 `riffet-mux` 宿主与单 Unix socket；TS 语义引擎在 `@riffet/plugin-api/kit` 原位模块化演进，遵循 `scripts/check-plugin-boundaries.mjs` 与 `released-compat.ts` 向后兼容守卫。 |
-| Glasspane 契约 | **水平触发（GP-2）+ 未知即明示（GP-3）+ 分租约短锁（GP-4）+ 具名结算（GP-5）+ 写 ≠ 送达（P3）** | 严禁外部累加影子状态机；每次写入均基于当下新鲜物理帧做前置证明，Surface 止步于物理/UI 提交证明，回合历史与 Run 结算仍唯一归属 Journal 与 `SessionActor`。 |
+| Glasspane 契约 | **水平触发（GP-2）+ 未知即明示（GP-3）+ 连续独占输入、锁外等回执（GP-4）+ 具名结算（GP-5）+ 写 ≠ 送达（P3）** | 严禁外部累加影子状态机；每次写入均基于当下新鲜物理帧做前置证明，Surface 止步于物理/UI 提交证明，回合历史与 Run 结算仍唯一归属 Journal 与 `SessionActor`。 |
 | 架构分层纯洁性 | **驱动层声明语义，内核层零厂商名（P2）** | `agent-host/interactions.ts` 使用中性选项（`approvalDialogScrolls`、`dismissFeedbackPrompt`）并优先消费 `overscanAboveRows` 与物理守卫，不向非滚动后端泄漏厂商特判。 |
 
 ---
@@ -69,14 +69,14 @@ Riffet 的每块基础设施都独占一类事实的唯一权威并向全栈多�
   - `runInterruptTransaction` 统一封装 TUI 打断：每轮写入前复核 `verifyTarget`、支持 `minRepeatGapMs` 防二次 `Ctrl+C` 杀进程冷却（冷却期内仍监听事件提早结算）、`expectSurfaceEpoch` 守卫与写回执锚定。
 - **泛型分租约输入事务器与守卫走屏（`surface-composer.ts` / `surface-navigation.ts`）**：
   - `stageAndSubmitComposer<TState>` 支持 `read` 返回强类型 `state?: TState` 透传至全部钩子与结果、优先走 `writePaste`/`writeKeys` 并以 `isAfterWriteReceipt` 锚定确认、新增 `stageRetries`（冷恢复丢字自动安全擦除+退避重贴）与 `PasteStep.zone` 区域限定；
-  - 新增锁外晚确认器 `confirmSubmittedComposer<TState>` 显式支持 GP-4 分租约模式；
+  - 内置驱动使用 `exclusive`，锁外用 `confirmSubmittedComposer` 只读确认。旧插件保留原有接口。
   - `navigateSurface` 新增 `writeKeys` / `writePaste`，自动下发 `expectSurfaceEpoch` 与 `requireBracketedPaste` 并用写回执锚定重绘。
 
 ### 2.3 S2b · 四大 TUI 驱动与共享对话层全面收口
-- **Grok Build（`plugins/riffet/grok/`）**：`send.ts` 迁入 `stageAndSubmitComposer<GrokSurface>`（移除闭包 `lastSurface` 侧信道与 `interruptedBeforeEnter` 异常 hack，补通原子守卫与写回执）；`control.ts` 迁入 `runInterruptTransaction` 接通事件唤醒与 1.5 s 防退出冷却。
-- **Antigravity（`plugins/riffet/antigravity/`）**：复活并对齐 `AGY_DRAFT_CODEC: DraftCodec<AgySurface>`，新增限定输入框区域的 `composerImageMarks`，将 `send.ts` 多步图片+正文粘贴、Enter 前擦除撤回与 180 ms 审批弹窗守卫的 `guarded_retry` 全量迁入 `stageAndSubmitComposer<AgySurface>`。
-- **Cursor（`plugins/riffet/cursor/`）**：统一 `SurfaceSession` 与 `SurfaceTracker`；导出 `CURSOR_DRAFT_CODEC`；将 `input-delivery.ts` 迁入 `stageAndSubmitComposer<CursorSurface>`（含 `stageRetries` 冷 `--resume` 重试、50 ms 分块防合并与 2 s Enter 冷却），将 3 套手写草稿清理收口为单套 `wipeOwnedComposer`；`interrupt.ts`、`terminal-steer.ts` 与 `task-stop.ts` 全部接入 `watchSurface` 唤醒与 `writeKeys`/`expectSurfaceEpoch`。
-- **Claude Code（`apps/server/src/backends/claude/`）**：导出 `CLAUDE_DRAFT_CODEC`；全链路接入 `writePaste`/`writeKeys`（`requireBracketedPaste`、`expectSurfaceEpoch`、写回执锚定，含 `SURFACE_EPOCH_MISMATCH` 零字节安全重验）；`sends.ts#submitLate` 与 `screen-watch.ts#respondScreenDialog` 用事件化 `waitFor` 替换手写 `waitNext`；`stops.ts` 接入 `watchSurface` + `statusWaiters` 合并唤醒与 `expectSurfaceEpoch`。
+- **Grok Build** 在 `send.ts` 用 `stageAndSubmitComposer` 提交一次，锁外用 `confirmSubmittedComposer` 等待首次响应。
+- **Antigravity** 分步核对图片和正文，提交前核对原生状态和审批面板。进入提交阶段后不再擦除或重发。
+- **Cursor** 用 `exclusive` 等待冷启动画面并保留分块粘贴的防合并间隔。原生接收记录确认送达。
+- **Claude Code** 和其他 TUI 驱动共用 `surface-submit.ts`。同一次输入权内按需重置、粘贴、检查目标并提交一次，正文交给 Hook 和 Journal 确认。
 - **共享对话层（`apps/server/src/agent-host/interactions.ts` & `backends/shared/terminal-dialogs.ts`）**：保留实时 `TerminalSurfaceFrame`，遇 `passwordInput` 故障关闭；支持中性选项 `approvalDialogScrolls` / `dismissFeedbackPrompt`（保留旧名兼容别名），优先从 `frame.overscanAboveRows` 恢复长审批历史再回退 `screen({ scrollback })`；所有按键与「Other」粘贴走 `writeKeys`/`writePaste` + `expectSurfaceEpoch`/`requireBracketedPaste` + 回执锚定；`TerminalDialogObserver` 活跃推流期仅做内存态授权核验，不再重复拉帧。
 
 ### 2.4 S3 · 统一 `.cast + Decision` Trace 与确定性回放

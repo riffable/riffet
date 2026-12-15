@@ -754,6 +754,14 @@ fn cmd_attach(args: &[String]) -> i32 {
                             if let Ok(v) =
                                 serde_json::from_slice::<serde_json::Value>(&frame.payload)
                             {
+                                if v["event"] == "input_rejected" {
+                                    let reason = if v["code"] == "TERMINAL_WRITE_INCOMPLETE" {
+                                        "Incomplete write. Restart the terminal."
+                                    } else {
+                                        "Terminal input is busy. Keystrokes were not sent."
+                                    };
+                                    eprint!("\r\n{reason}\r\n");
+                                }
                                 if v.get("event").and_then(|e| e.as_str()) == Some("exit") {
                                     let _ = out.flush();
                                     break 'attach;

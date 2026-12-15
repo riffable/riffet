@@ -461,8 +461,8 @@ export class Store {
     if (!item) throw new AppError('PROJECT_NOT_FOUND', 'Project does not exist', 404);
     return { ...item };
   }
-  createTaskWorkspaceSubmission(project: Project, clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[]): { project: Project; session: Session; run: Run } {
-    return workspaceRecords.createTaskWorkspaceSubmission(this.port, project, clientSessionId, sessionInput, commandId, input, contextSnapshots);
+  createTaskWorkspaceSubmission(project: Project, clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { replaceInput?: boolean }): { project: Project; session: Session; run: Run } {
+    return workspaceRecords.createTaskWorkspaceSubmission(this.port, project, clientSessionId, sessionInput, commandId, input, contextSnapshots, options);
   }
   promoteTaskWorkspace(id: string, name: string): Project { return workspaceRecords.promoteTaskWorkspace(this.port, id, name); }
   listProjects(): Project[] { return [...this.allProjects().values()].map(project => ({ ...project })); }
@@ -740,7 +740,7 @@ export class Store {
       return { session, created: true };
     });
   }
-  createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { titleSource?: SessionTitleSource }): { session: IdentifiedSession; run: IdentifiedRun } {
+  createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { titleSource?: SessionTitleSource; replaceInput?: boolean }): { session: IdentifiedSession; run: IdentifiedRun } {
     if (typeof clientSessionId !== 'string' || !clientSessionId || clientSessionId.length > 200) throw new AppError('INVALID_SESSION_ID', 'clientSessionId must be a non-empty string up to 200 characters');
     const normalized = normalizedNativeSessionInput(sessionInput);
     const normalizedInput = normalizeNativeInput(input);
@@ -776,7 +776,7 @@ export class Store {
         this.sql('INSERT INTO sessions(id,project_id,json) VALUES(?,?,?)').run(session.id, session.projectId, JSON.stringify(session));
         this.sessionsChanged([session.id]);
       }
-      const run = this.acceptNativeRun(session.id, commandId, normalizedInput, config, session.configRevision ?? 0, undefined, contextSnapshots);
+      const run = this.acceptNativeRun(session.id, commandId, normalizedInput, config, session.configRevision ?? 0, undefined, contextSnapshots, options);
       if (!stored && !normalized.origin) this.markSessionSeen(session.id);
       return { session: this.getSession(session.id), run };
     });
@@ -839,8 +839,8 @@ export class Store {
 
   // ── Delegations to store sub-modules ─────────────────────────────────────────
   createRun(sessionId: string, commandId: string, prompt: string): Run { return runsApi.createRun(this.port, sessionId, commandId, prompt); }
-  acceptNativeRun(sessionId: string, commandId: string, input: NativeRunInput, config: NativeRunConfig, expectedConfigRevision?: number, steer?: { target: NativeTurnTarget; ownerRunId?: string; sourceRunId?: string }, contextSnapshots?: CapturedSessionReference[]): IdentifiedRun {
-    return runsApi.acceptNativeRun(this.port, sessionId, commandId, input, config, expectedConfigRevision, steer, contextSnapshots);
+  acceptNativeRun(sessionId: string, commandId: string, input: NativeRunInput, config: NativeRunConfig, expectedConfigRevision?: number, steer?: { target: NativeTurnTarget; ownerRunId?: string; sourceRunId?: string }, contextSnapshots?: CapturedSessionReference[], options?: { replaceInput?: boolean }): IdentifiedRun {
+    return runsApi.acceptNativeRun(this.port, sessionId, commandId, input, config, expectedConfigRevision, steer, contextSnapshots, options);
   }
   steerQueuedNativeRun(sessionId: string, sourceRunId: string, commandId: string, target: NativeTurnTarget, config: NativeRunConfig, ownerRunId?: string): IdentifiedRun {
     return runsApi.steerQueuedNativeRun(this.port, sessionId, sourceRunId, commandId, target, config, ownerRunId);

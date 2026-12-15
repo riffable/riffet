@@ -28,10 +28,12 @@ verify:
 - checkpoint 与消息并行，`dispatch.ts#NativeDispatcher` 的 `beforeTurn` 只留早于认领的内容；`SessionActor` 处理不嵌套，内部即时观测调 `apply` 不调 `observe`。
 - `session-actor.ts#configBlockage` 所有权五问：`SessionActor` 首次见待应用配置创建并唯一写入，按 `sessionId + revision` 索引，收敛/移交清空并随 actor 释放，晚到状态重读配置、旧动作由锁内版本校验拒。
 - `trace.ts#SessionPhase` 由活跃 Run 与在途操作推导，跨重启唯一依据是 `runs` 表；展示位（`control.ts#placementOf`、`control.ts#ownProgress`）与准入（`lane.ts#admission`）分离，纯后端阻塞由 `lane.ts#heldByProvider` 定期重读。
-- 同会话启停/配置/发送/中断在 `apps/server/src/agent-host/session-lock.ts#SessionLock` 下串行；改配置先 `dispatch.ts#reserveSessionStart` 再拿锁（`configure.ts#configureNative`）；建会话入口统一经 `session-input.ts#resolveNativeSessionInput`（内部常驻成员允许 `dontAsk`）。
+- 同会话启停、配置、发送准入和中断在 `apps/server/src/agent-host/session-lock.ts#SessionLock` 下串行；改配置先 `dispatch.ts#reserveSessionStart` 再拿锁（`configure.ts#configureNative`）；建会话入口统一经 `session-input.ts#resolveNativeSessionInput`（内部常驻成员允许 `dontAsk`）。
 - 回收依持久化 `reclaim.ts#UsageRecord`（agent-usage.json）与 `reclaim.ts#settledScreen`，无抓屏或拿不到锁均保留；终端接管期间单写入方，进程按 pid+启动时间识别（`terminal-hold.ts#TerminalHolds`）。
 
 ## 外部行为
+
+- 未确认投递留有粘贴回执，或输入阶段的错误指向终端时，给同一会话的原终端保留查看入口。仅凭写入阶段无法断言草稿仍在。
 
 - `listed: false` 未置顶插件会话仅在 `visibleSessionsForClient` 过滤；客户端能力取 `CLIENT_FEATURES_HEADER` 或 GET 流 `?features=`（`client-features.ts#registerSessionVisibilityHook`）。
 - Web 停止走 `delivery=stream`：先落 `requestId` 回执再发 `control.stops`；写入栅栏前可撤回，epoch 或目标变动作废；替换消息须停止确认后放行，原子 `replaceTurn` 未见新回执与新 `nativeTurnId` 必抛 `NATIVE_STOP_UNCONFIRMED`。
@@ -46,6 +48,6 @@ verify:
 - `replaceTurn` 回退排队须同步清 `nextAttempt`；`agent_stop` 在锁内与 `beforeWrite` 双核身份；停止后仍「停止中」查 `dispatch.ts#NativeDispatcher.watchPhase`；睡眠/断网后误停查 `event loop blocked` 与 T7 换 ID。
 - 停止退回未领 steer 留 `queued / steer_fallback`（`session-machine.ts#canApplyTurnOutcome` 不因旧回合结算）；hook steer 不凭父回合 `busy`/`running` 豁免 `confirmationMs` 超时（仅 `providerAcceptedAt` 豁免）；Cursor 补充消息查 `native.nativeInputBoundary` 的 `toolCallId`。
 - 旧 `uncertain`/steer 锁死队列：目标回合结束后由 `session-actor.ts#SessionActor` 与 `apps/server/src/store.ts#Store` 按 `isSteerTargetTurnEnded` 写 `queueReleasedAt`；普通 `uncertain` 经 `canReleaseAfterLaterTurn` 与 `SERVER_BUDGET` 重试放行。
-- 未绑 `nativeSessionId` 首条消息经 `actor-recovery.ts#mayReleaseInput` 仅在同一 `backendId + terminalId` 放行；空闲残余草稿经 `actor-blockage.ts#buildInputReleaseBlockage` 提供 `open-terminal`（`NATIVE_INPUT_PARTIAL` 含 `end-runtime`）。
-- 启动被拒（`session-actor.ts#LAUNCH_REFUSED`）与 Cursor 粘贴残缺（`plugins/riffet/cursor/cli-adapter.ts#cursorComposerWriteBroken` / `NATIVE_INPUT_NOT_TAKEN`）记可恢复失败，清空异常才记 `NATIVE_INPUT_PARTIAL`；一直 `running` 查 `watchDeliveries` 与 `session-actor.ts#IDLE_RECONCILE_MS`。
+- 未绑 `nativeSessionId` 首条消息经 `actor-recovery.ts#mayReleaseInput` 仅在同一 `backendId + terminalId` 放行；原生协议凭后续回合证据可在无终端时放行。只留粘贴回执时给原绑定提供检查入口，普通等待不按提示文字推断草稿。
+- 启动被拒（`session-actor.ts#LAUNCH_REFUSED`）或确定未写正文（`NATIVE_INPUT_NOT_TAKEN`）记可恢复失败，可能写入时按未确认投递处理；一直 `running` 查 `watchDeliveries` 与 `session-actor.ts#IDLE_RECONCILE_MS`。
 - 重启等待查 `GET /api/service/restartable`（`dispatch.ts#restartability`、`dispatch.ts#DRAIN_LEASE_MS`）；空闲回收查 `agentProcesses` 与 `subscribed`；终端接管失败查日志与 `terminal-hold.ts#SECRET_PREFIX`。

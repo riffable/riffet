@@ -98,20 +98,6 @@ export interface SurfaceDriftGroup {
   sampleIds: string[];
 }
 
-/**
- * A foreignDraft with the hardware cursor parked at the very start of the input box rarely comes from
- * a person typing; it usually means an unrecognized CLI ghost suggestion or placeholder blocked delivery.
- */
-export function isSuspectComposerDraft(frame: TerminalSurfaceFrame, reading: SurfaceReading): boolean {
-  const input = reading.zones.composer?.input;
-  return reading.keyboard === 'main_composer'
-    && reading.draft === 'foreignDraft'
-    && Boolean(input)
-    && frame.cursorVisible === true
-    && frame.cursorX === input!.left
-    && frame.cursorY === input!.top;
-}
-
 /** Groups retained local structural drift samples by backend, CLI version, reason, and stage. */
 export function summarizeSurfaceDriftSamples(dir: string, now = Date.now()): SurfaceDriftGroup[] {
   const groups = new Map<string, { group: SurfaceDriftGroup; latestMs: number }>();

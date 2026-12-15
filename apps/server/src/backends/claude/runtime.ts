@@ -49,10 +49,8 @@ const SCREEN_CONVERGENCE_VERSIONS: CliVersionRange = { minimum: '2.1.302', teste
 const TURN_SILENCE_MS = 30 * 60_000;
 const TURN_SILENCE_NOTICE = 'Claude Code has shown no activity; check the terminal.';
 const STARTUP_FAILED_MESSAGE = 'Claude Code startup timed out; check the terminal.';
-const QUEUED_DRAFT_NOTICE = 'Messages are queued until you clear or submit the draft in the Claude Code terminal.';
 const QUEUED_SURFACE_NOTICE = 'Messages are queued until the Claude Code input prompt is ready.';
 /** The SurfaceTracker's 2 s prose settlement window plus one screen poll. */
-const QUEUED_SURFACE_GRACE_MS = 2_750;
 const QUEUED_TERMINAL_NOTICE = 'Open the Claude Code terminal to let queued messages continue.';
 const SURFACE_TERMINAL_ACTION = { reason: 'terminal', target: 'terminal' } satisfies NonNullable<NativeStatus['requiredAction']>;
 
@@ -234,7 +232,6 @@ export class ClaudeSessionRuntime {
       state: () => this.controlState(),
       status: () => this.status,
       terminalId: () => this.binding.terminalId,
-      assertExpectedStop: (...args) => this.stops.assertExpectedStop(...args),
       surfaceReader: this.surfaceReader,
       blocksSend: (...args) => this.watch.blocksSend(...args),
       inspect: (...args) => this.watch.inspect(...args),
@@ -314,7 +311,6 @@ export class ClaudeSessionRuntime {
     }, profile, session, launchNotice);
     this.watch = new ClaudeScreenWatch({
       recordUnknown: (frame, reading) => this.surfaceObservation.recordUnknown(frame, reading),
-      recordSuspectDraft: (frame, reading) => this.surfaceObservation.recordSuspectDraft(frame, reading),
       binding: this.binding,
       composer: this.composer,
       host: this.host,
@@ -449,7 +445,7 @@ export class ClaudeSessionRuntime {
     return relaunchControl({
       reason, canEnd, tasks: canEnd ? this.controlState().background : [],
       terminalId: this.binding.terminalId, epoch: surface?.epoch, revision: config.configRevision,
-      needsTerminal: reason === 'background_unknown' || reason === 'composer_draft' || reason === 'surface_unknown' && Boolean(surface?.escalationReady),
+      needsTerminal: reason === 'background_unknown' || reason === 'surface_unknown' && Boolean(surface?.escalationReady),
     });
   }
 
@@ -597,7 +593,7 @@ export class ClaudeSessionRuntime {
     const staleTurnNotice = this.turnNotice !== undefined && requestedNotice === this.turnNotice.text && this.turnNotice.turnSeq !== this.turnSeq;
     if (staleTurnNotice) this.turnNotice = undefined;
     let notice = (requestedNotice === TURN_SILENCE_NOTICE && !this.silenceNoticed) || staleTurnNotice
-      || requestedNotice === QUEUED_DRAFT_NOTICE || requestedNotice === QUEUED_SURFACE_NOTICE
+      || requestedNotice === QUEUED_SURFACE_NOTICE
       || requestedNotice === QUEUED_TERMINAL_NOTICE ? undefined : requestedNotice;
     let noticeLevel = notice === undefined ? undefined : requestedLevel;
     const activeTurnId = this.activeTurnId(phase);
@@ -611,21 +607,17 @@ export class ClaudeSessionRuntime {
     const runtimeControl = configControl?.legacy;
     const sendDecision = this.surfaceObservation.sendSurfaceAdmission(surface);
     const sendBlock = sendDecision.allow ? undefined : sendDecision.reason;
-    const queued = live && (sendBlock === 'composer_draft' || sendBlock === 'surface_unknown') && this.hasQueuedRun();
-    const settling = sendBlock === 'surface_unknown' && surface?.keyboard === 'main_composer'
-      && (surface.draftKind === 'empty' || surface.draftKind === 'placeholder')
-      && (surface.reason === 'ambiguous_status' || surface.reason === 'foreground_unknown')
-      && surface.unknownSince !== undefined && Date.now() - surface.unknownSince < QUEUED_SURFACE_GRACE_MS;
+    const queued = live && sendBlock === 'surface_unknown' && this.hasQueuedRun();
     const configNeedsTerminal = configControl?.wait.needsTerminal;
-    const surfaceNotice = !runtimeControl && queued && surface?.escalationReady && sendBlock === 'surface_unknown' && !this.nativeTurnOpen() ? QUEUED_TERMINAL_NOTICE : undefined;
+    const surfaceNotice = !runtimeControl && queued && surface?.escalationReady && !this.nativeTurnOpen() ? QUEUED_TERMINAL_NOTICE : undefined;
     const existingAction = requestedAction === SURFACE_TERMINAL_ACTION ? undefined : requestedAction;
     const requiredAction = existingAction ?? (!interaction && (surfaceNotice || configNeedsTerminal) ? SURFACE_TERMINAL_ACTION : undefined);
     if (!notice && !interaction && !existingAction) {
       if (surfaceNotice) {
         notice = surfaceNotice;
         noticeLevel = 'warning';
-      } else if (!this.screenAttention && !runtimeControl && queued && !settling) {
-        notice = sendBlock === 'composer_draft' ? QUEUED_DRAFT_NOTICE : QUEUED_SURFACE_NOTICE;
+      } else if (!this.screenAttention && !runtimeControl && queued) {
+        notice = QUEUED_SURFACE_NOTICE;
         noticeLevel = 'warning';
       }
     }

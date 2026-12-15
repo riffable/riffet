@@ -90,7 +90,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         if(sessionInput.approval!==undefined&&(!capabilities.supportsPermissionSelection||!capabilities.permissions.some(item=>item.id===sessionInput.approval)))throw new AppError('INVALID_APPROVAL_MODE','The saved task permission is no longer available');
       },(project,sessionInput,message)=>contextReferences.commit(clientSessionId,prepared,snapshots=>{contextReferences.validateSources(clientSessionId,message,request.headers);
         const workItemId=startedWorkItem(body.workItemId,{clientSessionId,text:message.text,backendId:sessionInput.backendId,profileId:sessionInput.backendProfileId,...(sessionInput.model?{model:sessionInput.model}:{})});
-        const accepted=store.createTaskWorkspaceSubmission(project,clientSessionId,sessionInput,commandId,message,snapshots);
+        const accepted=store.createTaskWorkspaceSubmission(project,clientSessionId,sessionInput,commandId,message,snapshots,{replaceInput:true});
         if(workItemId)workItems.attachSession(clientSessionId,workItemId);return accepted;}));
       requireSessionVisibleToClient(request.headers,result.session,id=>store.getProject(id));
       reply.code(202);dispatch.kick(result.session.id);return {...result,run:store.getRun(result.run.id)};
@@ -123,7 +123,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         const workItemId=project.system==='quick-chat'||project.system==='assistant'||Boolean(member)?undefined:startedWorkItem(body.workItemId,{clientSessionId,text:message.text,...(input.backendId?{backendId:input.backendId}:{}),...(input.backendProfileId?{profileId:input.backendProfileId}:{}),...(input.model?{model:input.model}:{}),...(project.system?{}:{projectId:project.id})});
         if(member&&teamService)teamService.assertCanOpenConversation(member,clientSessionId,{allowTopic:Boolean(body.agentMemberId)});
         else assertNoOtherConversation(store,project,clientSessionId);
-        const accepted=store.createNativeSubmission(clientSessionId,input,commandId,message,snapshots);
+        const accepted=store.createNativeSubmission(clientSessionId,input,commandId,message,snapshots,{replaceInput:true});
         let main;
         if(member&&teamService){
           const claimed=teamService.claimMainSession(member.id,clientSessionId);

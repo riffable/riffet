@@ -211,7 +211,7 @@ export interface StorePort {
   applyRunEvent(id: string, event: RunEvent, nativePatch?: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
   requeueSteer(id: string, options?: { provenInputEmpty: true }): IdentifiedRun | undefined;
   isSteerTargetTurnEnded(run: Run): boolean;
-  createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { titleSource?: SessionTitleSource }): { session: IdentifiedSession; run: IdentifiedRun };
+  createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { titleSource?: SessionTitleSource; replaceInput?: boolean }): { session: IdentifiedSession; run: IdentifiedRun };
   normalizeNativeInput(input: NativeRunInput): NativeRunInput;
   acceptNativeRun(sessionId: string, commandId: string, input: NativeRunInput, config: NativeRunConfig, expectedConfigRevision?: number, steer?: { target: { nativeSessionId: string; turnId: string }; ownerRunId?: string; sourceRunId?: string }, contextSnapshots?: CapturedSessionReference[]): IdentifiedRun;
   updateSessionActivity(id: string, activityAt?: string): IdentifiedSession | undefined;

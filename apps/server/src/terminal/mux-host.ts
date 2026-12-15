@@ -27,7 +27,7 @@ import {
   muxSocketPath,
   muxTargetMissing,
   spawnMuxDaemon,
-  type MuxSessionHandlers,
+  type MuxInputLease, type MuxSessionHandlers,
 } from './mux-client.js';
 import {
   PANE_HANGUP_GRACE_MS,
@@ -179,16 +179,17 @@ export type MuxReadTextMode = 'plain_trimmed' | 'styled' | 'joined' | 'tail';
 
 export type MuxSurfaceWatchOptions = MuxSurfaceWatchConfig;
 
-export interface MuxPasteOptions {
+export interface MuxPasteOptions extends MuxSendKeysOptions {
   requireBracketedPaste?: boolean;
-  expectSurfaceEpoch?: number;
 }
 
 export interface MuxSendKeysOptions {
+  expectOutputRevision?: number;
   expectSurfaceEpoch?: number;
 }
 
 export interface MuxWriteReceipt {
+  writeComplete?: boolean;
   bytesWritten?: number;
   outputRevision?: number;
   surfaceEpoch?: number;
@@ -360,13 +361,14 @@ export class MuxHost {
   async connect(terminalId: string, handlers: MuxSessionHandlers, timeoutMs = 5_000, daemonPid?: number): Promise<MuxSessionClient> {
     const client = await MuxSessionClient.connect(this.socketPath(terminalId), handlers, timeoutMs);
     try {
-      const hello = await client.requestJson<{ terminalId: string; pid: number; protocolVersion: number }>(
+      const hello = await client.requestJson<{ terminalId: string; pid: number; protocolVersion: number; capabilities?: string[] }>(
         'hello', { protocol: MUX_PROTOCOL_VERSION, role: 'server' }, timeoutMs,
       );
       if (hello.terminalId !== terminalId || hello.protocolVersion !== MUX_PROTOCOL_VERSION
         || (daemonPid !== undefined && hello.pid !== daemonPid)) {
         throw new AppError('MUX_TARGET_CHANGED', 'Terminal host changed before connection', 409);
       }
+      client.supportsInputLease = hello.capabilities?.includes('input_lease') === true;
       return client;
     } catch (error) {
       client.close();
@@ -458,28 +460,25 @@ export class MuxHost {
     active.writeInput(bytes);
   }
 
-  async paste(terminalId: string, text: string, options: MuxPasteOptions = {}): Promise<MuxWriteReceipt> {
+  async paste(terminalId: string, text: string, options: MuxPasteOptions = {}, lease?: MuxInputLease): Promise<MuxWriteReceipt> {
     const payload = text.replace(/\x1b\[20[01]~/g, '');
     if (!payload) return {};
-    const res = await this.request<MuxWriteReceipt>(terminalId, 'paste', {
-      text: payload,
-      ...(options.requireBracketedPaste ? { requireBracketedPaste: true } : {}),
-      ...(options.expectSurfaceEpoch !== undefined ? { expectSurfaceEpoch: options.expectSurfaceEpoch } : {}),
-    }, 5_000);
-    return {
-      ...(typeof res?.bytesWritten === 'number' ? { bytesWritten: res.bytesWritten } : {}),
-      ...(typeof res?.outputRevision === 'number' ? { outputRevision: res.outputRevision } : {}),
-      ...(typeof res?.surfaceEpoch === 'number' ? { surfaceEpoch: res.surfaceEpoch } : {}),
-    };
+    return this.write(terminalId, 'paste', { text: payload, ...(options.requireBracketedPaste ? { requireBracketedPaste: true } : {}) }, options, lease);
   }
 
-  async sendKeys(terminalId: string, keys: readonly string[], options: MuxSendKeysOptions = {}): Promise<MuxWriteReceipt> {
+  async sendKeys(terminalId: string, keys: readonly string[], options: MuxSendKeysOptions = {}, lease?: MuxInputLease): Promise<MuxWriteReceipt> {
     if (!keys.length) return {};
-    const res = await this.request<MuxWriteReceipt>(terminalId, 'send_keys', {
-      keys: normalizeTerminalKeys(keys),
-      ...(options.expectSurfaceEpoch !== undefined ? { expectSurfaceEpoch: options.expectSurfaceEpoch } : {}),
-    }, 5_000);
+    return this.write(terminalId, 'send_keys', { keys: normalizeTerminalKeys(keys) }, options, lease);
+  }
+
+  private async write(id: string, op: 'paste' | 'send_keys', input: Record<string, unknown>, options: MuxSendKeysOptions, lease?: MuxInputLease): Promise<MuxWriteReceipt> {
+    const params = { ...input, expectSurfaceEpoch: options.expectSurfaceEpoch, expectOutputRevision: options.expectOutputRevision };
+    const res = lease
+      ? await lease.client.requestJson<MuxWriteReceipt>(op, { ...params, leaseId: lease.leaseId })
+      : await this.request<MuxWriteReceipt>(id, op, params);
+    if (lease && res?.writeComplete !== true) throw new AppError('TERMINAL_WRITE_INCOMPLETE', 'Could not confirm terminal write', 503);
     return {
+      ...(res?.writeComplete === true ? { writeComplete: true } : {}),
       ...(typeof res?.bytesWritten === 'number' ? { bytesWritten: res.bytesWritten } : {}),
       ...(typeof res?.outputRevision === 'number' ? { outputRevision: res.outputRevision } : {}),
       ...(typeof res?.surfaceEpoch === 'number' ? { surfaceEpoch: res.surfaceEpoch } : {}),

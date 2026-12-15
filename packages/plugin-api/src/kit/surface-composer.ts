@@ -1,3 +1,4 @@
+import { submitExclusive } from './surface-submit.js';
 import { isAfterWriteReceipt } from './surface-actuator.js';
 import { matchGridWrappedRows, matchWrappedRows, wipeOwnedComposer } from './surface-draft.js';
 import type { TerminalSurfaceFrame, TerminalWriteReceipt } from './surface-grid.js';
@@ -98,10 +99,12 @@ export interface ComposerStageRetryPolicy<TState = unknown> {
 export interface ComposerPasteOptions {
   readonly requireBracketedPaste?: boolean;
   readonly expectSurfaceEpoch?: number;
+  readonly expectOutputRevision?: number;
 }
 
 export interface ComposerKeysOptions {
   readonly expectSurfaceEpoch?: number;
+  readonly expectOutputRevision?: number;
 }
 
 export interface ComposerTxControl {
@@ -136,6 +139,24 @@ export interface ComposerTxOptions<TState = undefined> {
   readonly abortCheck?: () => Promise<boolean> | boolean;
   /** Per-step timeout waiting for pasted text to render in the composer. Defaults to 4000 ms. */
   readonly stageTimeoutMs?: number;
+  /** Continuous lease held by the caller. Allows one submission, no withdrawal or restaging. */
+  readonly exclusive?: {
+    /** Absolute upper bound in units of now(). */
+    readonly deadline: number;
+    /** Replace old input before the dispatch fence. No reset is permitted by default. */
+    readonly reset?: {
+      /** Grant only for this send, from the host's replaceInput flag. */
+      readonly authorized: boolean;
+      /** One editor action, delivered in one write. Never submit or interrupt as a fallback. */
+      readonly keys: readonly [string, ...string[]];
+      /** Driver-specific restrictions in addition to the idle, nonempty main-composer check. */
+      readonly canReset: (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: TState) => boolean;
+    };
+    /** Persist staging progress outside the transport's error handler. */
+    readonly onPaste?: (receipt?: TerminalWriteReceipt) => void;
+    /** Synchronous authorization before Enter, repeated only on a proven zero-byte refusal. */
+    readonly beforeEnter: (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: TState) => boolean;
+  };
   /** Fallback poll interval while waiting for staged text. Defaults to 80 ms. */
   readonly stageIntervalMs?: number;
   /** Optional wipe-and-retry policy for corrupted or incomplete staging attempts before Enter. */
@@ -152,6 +173,7 @@ export type ComposerTxBlockReason =
   | 'bracketed_paste_disabled'
   | 'surface_epoch_changed'
   | 'not_ready'
+  | 'reset_unconfirmed'
   | 'foreign_draft'
   | 'precheck_rejected';
 
@@ -359,12 +381,17 @@ function withMeta<TState>(
 }
 
 /**
- * Runs the 5-step composer transaction inside the caller's existing terminal interaction lock:
+ * A caller holding one continuous lease uses exclusive submission. Without it, preserve
+ * the published plugin transaction:
  * precheck -> commitFence -> multi-step stage (with optional wipe-and-retry) -> safe pre-Enter withdraw -> single or guarded-retry commit.
  */
 export async function stageAndSubmitComposer<TState = undefined>(
   options: ComposerTxOptions<TState>,
 ): Promise<ComposerTxResult<TState>> {
+  if (options.exclusive) {
+    return submitExclusive(options, options.exclusive, options.stageTimeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS,
+      options.stageIntervalMs ?? DEFAULT_STAGE_INTERVAL_MS);
+  }
   const {
     control,
     read,
@@ -814,7 +841,7 @@ export async function stageAndSubmitComposer<TState = undefined>(
 
 /**
  * Lock-free, `watchSurface`-driven late confirmation helper anchored to `writeReceipt` + `DraftCodec` + `isTaken`.
- * Allows drivers (such as Claude `submitLate`) to release the short terminal interaction lock and confirm cleanly
+ * Allows drivers to release the short terminal interaction lock and confirm cleanly
  * outside the lock without hand-rolling poll loops.
  */
 export async function confirmSubmittedComposer<TState = undefined>(

@@ -76,6 +76,8 @@ export interface ClaudeStopsDeps {
   withdrawPublishedTurn(): WithdrawnTurn | undefined;
 }
 
+type StopScreenEvidence = 'hook_end' | 'escape_before_output';
+
 /** Stopping what the CLI is doing: the main turn, background work, one activity, and a turn that started after its stop was asked for. */
 export class ClaudeStops {
   /** A main-turn stop is in flight. The Journal decides how the turn ended. */
@@ -165,7 +167,7 @@ export class ClaudeStops {
     } catch (error) { failed(error instanceof Error ? error.message : String(error)); }
   }
 
-  /** Stop only the verified foreground turn, background tasks, or our own unsent input. */
+  /** Stop the verified foreground turn or background tasks. */
   async interrupt(options: Omit<NativeInterruptOptions, 'checkTarget'> = {}): Promise<NativeInterruptOutcome> {
     const knownTurn = options.expectedStop?.turnId ?? this.deps.hookTurn()?.promptId ?? this.deps.journalTurn()?.turnId;
     await this.deps.refreshTerminalStatus(true);
@@ -205,7 +207,6 @@ export class ClaudeStops {
       if (latest && latest.promptId !== knownTurn && this.deps.journalTurn()?.turnId !== knownTurn) {
         throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'A newer Claude task is running', 409);
       }
-      await this.deps.sends.clearOwnInput(terminalId, false, expectedStop);
       return ended;
     }
     if (this.deps.state().background.length > 0 && !expectedStop?.turnId && !options.hasTargets) {
@@ -217,8 +218,6 @@ export class ClaudeStops {
     if (!ready || expectedStop?.turnId || this.deps.status().phase === 'busy') {
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no verified turn to stop', 409);
     }
-    const commandId = await this.deps.sends.clearOwnInput(terminalId, false, expectedStop);
-    if (commandId) return { kind: 'input_retracted', commandId };
     if (options.hasTargets) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no verified turn or input to stop', 409);
     return { kind: 'already_ended' };
   }
@@ -295,15 +294,12 @@ export class ClaudeStops {
         this.deps.interactions.cancelPending('Claude was interrupted before the web interaction completed.', 'deny', true);
         this.deps.steering.reject('Claude was interrupted before receiving further guidance.');
       };
-      const clear = () => this.deps.sends.clearOwnInput(terminalId, false, binding, target);
       let result = this.recordedEnd(turnId, false);
-      let endedFromScreen = false;
       let remainingIdleMs: number | undefined;
       const probeConvergence = async () => {
         const idle = await this.deps.probeMainTurn(terminal, turnId, this.mainStopKey === stopKeyTarget && !hasOutput());
         sameTurn();
-        endedFromScreen = idle === 'interrupted';
-        result = endedFromScreen ? { kind: 'already_ended', turnId, journaled: true }
+        result = idle === 'interrupted' ? { kind: 'already_ended', turnId, journaled: true }
           : this.recordedEnd(turnId, pressed);
         remainingIdleMs = typeof idle === 'object' ? idle.remainingMs : undefined;
         return remainingIdleMs !== undefined;
@@ -321,7 +317,15 @@ export class ClaudeStops {
       let idleActivity: number | undefined;
       const probe = async () => {
         if (signal?.aborted) return true;
-        await this.deps.refreshTranscript();
+        try {
+          await this.deps.refreshTranscript();
+        } catch (error) {
+          // A concurrent append can invalidate this sample. Only a stable read can confirm the stop.
+          if (!(error instanceof AppError) || error.code !== 'NATIVE_HISTORY_CHANGED') throw error;
+          sameTurn();
+          idleSince = undefined;
+          return false;
+        }
         if (signal?.aborted) return true;
         sameTurn();
         result = this.recordedEnd(turnId, pressed);
@@ -337,9 +341,9 @@ export class ClaudeStops {
           if (hasOutput() || !pressed || (waiting && !emptyBeforePress)) return false;
         }
         if (pressed && Date.now() - pressedAt < INTERRUPT_RESTORE_AFTER_MS) return false;
-        // A fast Escape may restore the submitted prompt without writing an interruption row or an idle banner.
-        const restoredPromptId = pressed && emptyBeforePress && !hasOutput() ? promptId : undefined;
-        if (!await this.stopIdleScreen(terminalId, restoredPromptId, !!hookEnd)) {
+        // An Escape before output can restore the input without an interruption row or idle banner.
+        const evidence = hookEnd ? 'hook_end' : pressed && emptyBeforePress && !hasOutput() ? 'escape_before_output' : undefined;
+        if (!await this.stopIdleScreen(terminalId, evidence)) {
           idleSince = undefined;
           if (alreadyIdle) { alreadyIdle = false; await press(); }
           return false;
@@ -351,10 +355,10 @@ export class ClaudeStops {
         }
         if (Date.now() - idleSince < 200 || Date.now() - this.deps.lastActivityAt() < INTERRUPT_RESTORE_AFTER_MS) return false;
         try {
-          await this.deps.sends.clearOwnInput(terminalId, true, binding, target, restoredPromptId);
+          await this.verifyStoppedInput(terminalId, evidence);
         } catch (error) {
           if (hookEnd || !(error instanceof AppError) || error.code !== 'NATIVE_INTERRUPT_UNCONFIRMED') throw error;
-          // The locked capture can see the composer redraw between the idle probe and the clear.
+          // The locked capture can see the composer redraw after the idle probe.
           // Keep observing the same turn. The common idle window can confirm it without editing.
           idleSince = undefined;
           return false;
@@ -387,7 +391,6 @@ export class ClaudeStops {
       }
       if (signal?.aborted) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code stop timed out before confirmation', 409);
       if (!result) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not confirm that the current turn stopped', 409);
-      if (!this.deps.terminalExited() && (pressed || !endedFromScreen)) await clear();
       succeeded = true;
       return result;
     } finally {
@@ -447,7 +450,7 @@ export class ClaudeStops {
   }
 
   /** Used only for an explicitly stopped/persistently ended turn, never to infer ordinary live turn state. */
-  async stopIdleScreen(terminalId: string, restoredPromptId?: string, turnEnded = false): Promise<boolean> {
+  async stopIdleScreen(terminalId: string, evidence?: StopScreenEvidence): Promise<boolean> {
     if (!admit({ op: 'interrupt_idle', stage: 'preflight', interactionPending: this.deps.interactions.hasPending(),
       screenAttention: this.deps.screenAttention() }).allow) return false;
     const session = this.deps.host.getSession(this.deps.session().id);
@@ -455,12 +458,24 @@ export class ClaudeStops {
     if (!terminal || terminal.state !== 'running' || terminal.kind !== 'native' || terminal.sessionId !== session.id
       || terminal.projectId !== session.projectId || session.terminalId !== terminalId) return false;
     const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
+    return this.idleScreen(terminal, frame, evidence);
+  }
+
+  private idleScreen(terminal: TerminalInfo, frame: TerminalSurfaceFrame | undefined, evidence?: StopScreenEvidence): boolean {
     if (!frame) return false;
     const surface = this.deps.inspect(frame, terminal, { endorsed: () => true });
-    const idle = admit({ op: 'interrupt_idle', stage: 'screen', surface, turnEnded }).allow;
-    const restored = restoredPromptId && surface.kind === 'composer' && surface.foreground !== 'busy'
-      && this.deps.sends.restoredInput(frame, terminal, restoredPromptId);
-    return idle || Boolean(restored);
+    // An empty box with an unrecognized tail still needs the longer convergence probe.
+    const turnEnded = evidence === 'hook_end' || evidence === 'escape_before_output' && surface.draft;
+    return admit({ op: 'interrupt_idle', stage: 'screen', surface, turnEnded }).allow;
+  }
+
+  private async verifyStoppedInput(terminalId: string, evidence?: StopScreenEvidence): Promise<void> {
+    await this.deps.composer.interact(terminalId, async control => {
+      const terminal = await this.deps.host.terminal.get(terminalId);
+      const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+      if (this.idleScreen(terminal, frame, evidence)) return;
+      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code input could not be verified after stopping', 409);
+    });
   }
 
   /**

@@ -2103,14 +2103,14 @@ describe('Claude sending into the composer', () => {
     expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
   });
 
-  it('keeps observing a recordless stop when the composer redraws during the clear', async () => {
+  it('keeps observing a recordless stop when the composer redraws during the final check', async () => {
     const { h, turnEnds, clock } = await mainTurnWithMissingEnd(false, false);
     const session = h.getSession();
     const id = session.terminalId!;
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { sends: { clearOwnInput(): Promise<void> } }> }).runtimes.get(session.id)!;
-    const clear = vi.spyOn(runtime.sends, 'clearOwnInput').mockImplementationOnce(async () => {
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { stops: { verifyStoppedInput(): Promise<void> } }> }).runtimes.get(session.id)!;
+    const verify = vi.spyOn(runtime.stops, 'verifyStoppedInput').mockImplementationOnce(async () => {
       h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '  Last line of the submitted prompt'));
-      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'The composer redrew during clear', 409);
+      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'The composer redrew during the final check', 409);
     });
     h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '✻ API error · retrying in 2m · attempt 6/15'));
     h.host.terminal.sendKeys = async (_id, pressed) => {
@@ -2120,7 +2120,7 @@ describe('Claude sending into the composer', () => {
     await expect(h.adapter.interrupt(h.host, session, h.profile)).resolves.toEqual({
       kind: 'already_ended', turnId: 'missing-end', journaled: true,
     });
-    expect(clear).toHaveBeenCalled();
+    expect(verify).toHaveBeenCalled();
     expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
   });
 
@@ -2260,7 +2260,6 @@ describe('Claude sending into the composer', () => {
     h.host.terminal.surfaceFrame = capture;
     h.terminals.screens.set(terminalId, screen);
     const interaction = h.host.terminal.withInteraction.bind(h.host.terminal);
-    let clears = 0;
     h.host.terminal.withInteraction = (id, operation) => interaction(id, control => operation({ ...control,
       surfaceFrame: capture,
       keys: async keys => {
@@ -2268,10 +2267,6 @@ describe('Claude sending into the composer', () => {
           screen = IDLE_SCREEN.replace(IDLE_STATUS, '⏺ Previous response without an idle marker')
             .replaceAll('─'.repeat(60), '─'.repeat(32))
             .replace('❯ ', `❯ ${firstLine}\n  remaining text`);
-        }
-        if (keys.includes('C-u')) {
-          clears += 1;
-          screen = clears === 1 ? screen.replace('\n  remaining text', '') : IDLE_SCREEN;
         }
         h.terminals.screens.set(terminalId, screen);
         await control.keys(keys);
@@ -2282,15 +2277,13 @@ describe('Claude sending into the composer', () => {
     await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: { requestId: 'stop-restored', ...target } }))
       .resolves.toMatchObject({ kind: 'interrupted', turnId, journaled: true });
     expect(h.control.keys.filter(keys => keys.includes('Escape'))).toHaveLength(1);
-    expect(clears).toBe(2);
+    expect(h.control.keys.some(keys => keys.includes('C-u'))).toBe(false);
+    expect(screen).toContain('remaining text');
     expect(rowsOf(h.host.journal!, session.id).filter(row => row.kind === 'meta.turn_ended').map(row => row.payload))
       .toContainEqual({ turnId, status: 'cancelled' });
   });
 
-  it.each([
-    ['a terminal draft', IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'), /queued.*draft/],
-    ['an unrecognized screen', BARE_SCREEN, /queued.*input prompt/],
-  ])('keeps polling while a queued message waits on %s and clears its notice on recovery', async (_label, blockedScreen, notice) => {
+  it('keeps polling on an unrecognized screen and wakes dispatch when the composer returns with a draft', async () => {
     const h = await makeHarness();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     try {
@@ -2298,33 +2291,29 @@ describe('Claude sending into the composer', () => {
       await vi.advanceTimersByTimeAsync(31_000);
       const status = () => h.adapter.status(h.host, h.getSession());
       expect(status().notice).toBeUndefined();
-      h.terminals.screens.set(h.savedTerminalId, blockedScreen);
-      if (blockedScreen === BARE_SCREEN) {
-        let frameId = 0;
-        h.host.terminal.surfaceFrame = async id => {
-          const raw = await h.terminals.screen(id);
-          // The same unresolved hold survives intermittent capture failures.
-          const sequence = ++frameId;
-          if (!raw || raw === BARE_SCREEN && sequence % 3 === 0) return undefined;
-          return surfaceFrameFromString(raw, {
-            terminalId: id, paneId: '%7', epoch: 1, frameId: sequence, capturedAt: Date.now(),
-            cursorVisible: true, cursorX: 2, cursorY: raw === IDLE_SCREEN ? 3 : 0, styleAvailable: true,
-          });
-        };
-      }
+      h.terminals.screens.set(h.savedTerminalId, BARE_SCREEN);
+      let frameId = 0;
+      h.host.terminal.surfaceFrame = async id => {
+        const raw = await h.terminals.screen(id);
+        // The same unresolved hold survives intermittent capture failures.
+        const sequence = ++frameId;
+        if (!raw || raw === BARE_SCREEN && sequence % 3 === 0) return undefined;
+        return surfaceFrameFromString(raw, {
+          terminalId: id, paneId: '%7', epoch: 1, frameId: sequence, capturedAt: Date.now(),
+          cursorVisible: true, cursorX: 2, cursorY: raw === BARE_SCREEN ? 0 : 3, styleAvailable: true,
+        });
+      };
       const heard = h.listen();
       queue(h, request(h, prompt));
       await vi.advanceTimersByTimeAsync(750);
       expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
-      expect(status()).toMatchObject({ phase: 'idle', notice: expect.stringMatching(notice), noticeLevel: 'warning' });
+      expect(status()).toMatchObject({ phase: 'idle', notice: expect.stringMatching(/queued.*input prompt/), noticeLevel: 'warning' });
       expect(status().requiredAction).toBeUndefined();
       await vi.advanceTimersByTimeAsync(8_250);
-      if (blockedScreen === BARE_SCREEN) {
-        expect(status().requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
-      } else expect(status().requiredAction).toBeUndefined();
+      expect(status().requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
 
       heard.length = 0;
-      h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN);
+      h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'));
       await vi.advanceTimersByTimeAsync(750);
       expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
       expect(status().notice).toBeUndefined();
@@ -2710,6 +2699,12 @@ describe('Claude status while a turn runs', () => {
     });
     expect(runtime.deliveredPromptId('command-escaped-paste')).toBeUndefined();
 
+    // A longer manual message containing the entire original text is still a different submission.
+    for (const [promptId, prompt] of [['expanded', `please review ${text} tomorrow`], ['blank', ''], ['missing', undefined]]) {
+      await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt, prompt_id: promptId });
+      expect(runtime.deliveredPromptId('command-escaped-paste')).toBeUndefined();
+    }
+
     // Claude wraps the paste in <pasted_content id="8366"> with inner tag escapes, even alongside an IDE wrapper.
     const escaped = text.replace(/<(\/?pasted_content\b)/gi, '<\\$1');
     await h.deliver({
@@ -2993,7 +2988,7 @@ describe('Claude sending while background work is tracked', () => {
 
     h.terminals.screens.set(session.terminalId!, IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'));
     await runtime.refreshScreenState();
-    expect(signals().find(signal => signal.kind === 'reconfigure-blocked')?.count).toBe(2);
+    expect(signals().find(signal => signal.kind === 'reconfigure-blocked')?.count).toBe(1);
     expect(signals().find(signal => signal.kind === 'surface-unknown')?.count).toBe(1);
   });
 
@@ -3078,11 +3073,11 @@ describe('Claude sending while background work is tracked', () => {
       const sending = dropped.adapter.send(dropped.host, request(dropped, 'second'));
       sending.catch(() => undefined);
       await vi.waitFor(() => expect(dropped.control.pastes).toHaveLength(1));
-      // The initial write lease expires before the box shows the paste.
+      // The same write lease covers a slow redraw.
       await vi.advanceTimersByTimeAsync(3_000);
       expect(dropped.control.pastes).toEqual(['second']);
       expect(dropped.control.keys).toEqual([]);
-      // The CLI draws the paste late (several image paths take it a long while): the receipt wait presses the one Enter.
+      // The CLI draws the paste late (several image paths take it a long while): the original interaction presses the one Enter.
       dropped.control.typed = 'second';
       dropped.terminals.screens.set(dropped.getSession().terminalId!, IDLE_SCREEN.replace('❯ ', '❯ second'));
       await vi.advanceTimersByTimeAsync(600);
@@ -3227,7 +3222,7 @@ describe('Claude sending while background work is tracked', () => {
     h2.control.screens = [usageOverlay, idlePadded.replace(/^❯ $/m, '❯ user unfinished draft')];
     const fence2 = vi.fn();
     await expect(h2.adapter.send(h2.host, { ...request(h2, 'do not clobber'), commitDispatchFence: fence2 }))
-      .rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+      .rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
     expect(h2.control.keys).toContainEqual(['Escape']);
     expect(h2.control.pastes).toEqual([]);
     expect(fence2).not.toHaveBeenCalled();
@@ -3444,7 +3439,11 @@ describe('Claude sending while background work is tracked', () => {
 
     h.terminals.screens.set(h.getSession().terminalId!, spinning);
     const keys: string[][] = [];
-    h.host.terminal.sendKeys = async (_id, pressed) => { keys.push(pressed); };
+    h.host.terminal.sendKeys = async (_id, pressed) => {
+      keys.push(pressed);
+      vi.spyOn(h.host.transcript!, 'pullMainTail').mockRejectedValueOnce(
+        new AppError('NATIVE_HISTORY_CHANGED', 'Concurrent transcript append', 409));
+    };
     let settled = false;
     const stopping = h.adapter.interrupt(h.host, h.getSession(), h.profile).then(() => { settled = true; });
     await waitFor(() => keys.length ? true : undefined);
@@ -3454,6 +3453,7 @@ describe('Claude sending while background work is tracked', () => {
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('busy');
     await appendRows(h, { type: 'user', promptId: 'p-spin', message: { role: 'user', content: '[Request interrupted by user]' } });
     await stopping;
+    expect(keys).toEqual([['Escape']]);
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
   });
 
@@ -3485,10 +3485,7 @@ describe('Claude sending while background work is tracked', () => {
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
   });
 
-  // Stopped before the model produced anything, the CLI writes no end record: it drops the turn and takes the
-  // message back. Nothing answered and nothing recorded, so the stop is complete once the message is out of
-  // the box (confirmed against it) — it must not stay there to be submitted later.
-  it('ends a stop that left no record by taking the unanswered message out of the box, and cancels its Run once', async () => {
+  it('records a stop once and preserves the unanswered message restored by the CLI', async () => {
     const h = await makeHarness();
     await h.open();
     await h.deliverSessionStart('default');
@@ -3521,7 +3518,7 @@ describe('Claude sending while background work is tracked', () => {
     await h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: { requestId: 'stop-slow', ...target } });
 
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
-    expect(h.control.keys.slice(typed)).toEqual([['C-u']]);
+    expect(h.control.keys.slice(typed)).toEqual([]);
     await feed.delivered();
     expect(outcomes).toMatchObject([{ turnId: 'p-slow', status: 'cancelled' }]);
     expect(messages.flatMap(message => message.type === 'append' ? message.events : [])
@@ -4097,8 +4094,7 @@ describe('Claude hook guidance', () => {
   });
 });
 
-// A send is bound to the first prompt the CLI submits after the write fence, not to whatever text its
-// hook happens to echo; and a receipt that never came is not a failure until the transcript says so.
+// A fenced send needs a matching native input. Late receipts can still settle an unconfirmed attempt.
 describe('Claude prompt claiming and late confirmation', () => {
   const request = (h: FakeHarness, text: string): NativeBackendSendRequest => ({
     session: h.getSession(), project: h.host.getProject(h.getSession().projectId), profile: h.profile,
@@ -4150,7 +4146,7 @@ describe('Claude prompt claiming and late confirmation', () => {
     expect(writes).toBe(0);
   });
 
-  it('stops clearing the composer when a new turn starts between cleanup keys', async () => {
+  it('keeps a manually typed copy of an earlier message on Stop and on the next send', async () => {
     const h = await makeHarness();
     await h.open();
     await h.deliverSessionStart('default');
@@ -4164,18 +4160,14 @@ describe('Claude prompt claiming and late confirmation', () => {
     await waitFor(() => h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined);
     h.control.screens = [IDLE_SCREEN.replace('❯ ', `❯ ${text}`)];
     h.control.reads = 0;
-    const interact = h.host.terminal.withInteraction;
-    h.host.terminal.withInteraction = (id, task) => interact(id, control => task({ ...control,
-      keys: async keys => {
-        await control.keys(keys);
-        if (keys.includes('C-u')) await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt_id: 'successor-cleanup-turn', prompt: 'new task' });
-      },
-    }));
     const before = h.control.keys.length;
     await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: {
       requestId: 'stop-cleanup', nativeSessionId: h.getSession().nativeSessionId!,
-    } })).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
-    expect(h.control.keys.slice(before)).toEqual([['C-u']]);
+    } })).resolves.toMatchObject({ kind: 'already_ended' });
+    await expect(h.adapter.send(h.host, { ...request(h, 'another request'), commandId: 'command-2', runId: 'run-2' }))
+      .rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+    expect(h.control.keys.slice(before)).toEqual([]);
+    expect(h.control.pastes).toEqual([text]);
   });
 
   it.each(['typed', 'queued'])('restores a persisted input after its untagged user row was already journaled and the runtime was lost: %s', async path => {
@@ -4644,7 +4636,7 @@ describe('Claude prompt claiming and late confirmation', () => {
 
       await h.read();
 
-      await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt: `[rewritten] ${prompt}`, prompt_id: 'prompt-rewritten', permission_mode: 'default' });
+      await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt: `<ide_opened_file>a.ts</ide_opened_file>\n${prompt}`, prompt_id: 'prompt-rewritten', permission_mode: 'default' });
       await vi.advanceTimersByTimeAsync(5);
       await vi.waitFor(() => expect(taggedRows(h)).toHaveLength(1), { timeout: 2_000, interval: 10 });
     } finally { vi.useRealTimers(); }

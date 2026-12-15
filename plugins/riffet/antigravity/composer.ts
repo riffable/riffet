@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { samePromptText } from '@contracts';
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 import {
-  SurfaceSession, lastRowMatching, matchGridWrappedRows, matchScrolledTailOffset, matchWrappedRows, promptInputLeft,
+  SurfaceSession, lastRowMatching, promptInputLeft,
   rowBand, wipeOwnedComposer,
-  type CellGrid, type DraftCodec, type GridSlice, type SurfaceBinding, type SurfaceComposer, type SurfaceControlPort,
+  type CellGrid, type GridSlice, type SurfaceBinding, type SurfaceComposer, type SurfaceControlPort,
   type SurfaceOverlayMatch, type SurfaceOverlayRule, type SurfaceReading, type SurfaceWatchOptions,
   type SurfaceWatchSubscriptionOptions, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
@@ -13,7 +13,7 @@ export const sha = (text: string) => createHash('sha256').update(text).digest('h
 
 const RULE = /^[─━]{8,}[ \t]*$/;
 const PROMPT = /^ *> ?/;
-const HIDDEN_ROWS = /^↑ ([1-9]\d*) more lines?$/;
+const ATTACHMENT_TRAY = /^  ▸ 📎 ([1-9]\d*) media attached \(.+\) +\(ctrl\+o to expand\) *$/;
 const MODE_HINT = /^[A-Z][A-Za-z-]* mode: .* \(shift\+tab to cycle\)$/;
 const CHECKBOX_CHOICE = /^\s*>\s*\[[ xX]\]\s*\S/;
 const CHOICE = /^\s*>\s*(?:\[[ xX]\]|\d+\.\s+\S)/;
@@ -205,7 +205,7 @@ const MISSING_READING: SurfaceReading = {
 
 export interface AgySurface {
   readonly choiceOpen: boolean;
-  readonly imageMarks: string;
+  readonly attachments: number;
 }
 
 export class AgySurfaceReader {
@@ -256,7 +256,7 @@ export class AgySurfaceReader {
       if (result.frame && expectedPane && result.frame.streamId !== expectedPane.streamId) {
         return { reading: MISSING_READING };
       }
-      return result;
+      return { ...result, reading: includeAttachment(result.frame, result.reading) };
     } catch {
       return observe
         ? this.session.read({ id: terminalId, epoch: terminal.epoch }, { observe: true, control: MISSING_CONTROL })
@@ -270,12 +270,13 @@ export class AgySurfaceReader {
     options: { observe?: boolean; nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
   ): { frame: TerminalSurfaceFrame; reading: SurfaceReading } | undefined {
     if (binding.id !== this.terminalId) return undefined;
-    return this.session.observePushed(frame, binding, {
+    const result = this.session.observePushed(frame, binding, {
       observe: options.observe ?? true,
       nativeTurnOpen: options.nativeTurnOpen ?? false,
       ...(options.expectedOwnedText !== undefined ? { expectedOwnedText: options.expectedOwnedText } : {}),
       allowPlainPlaceholder: true,
     });
+    return result && { ...result, reading: includeAttachment(result.frame, result.reading) };
   }
 
   get isInteracting(): boolean { return this.session.isInteracting; }
@@ -337,34 +338,44 @@ export function onboardingScreen(screen: string | undefined): boolean {
 }
 
 const compact = (value: string) => value.replace(/\s/g, '');
-const IMAGE_MARK = /\[Image[^\]\n]*\]|\d+\s*media attached/gi;
-const COMPOSER_IMAGE_MARK = /\d*\s*media attached|image\/(?:png|jpeg|jpg|webp|gif)|\[Image[^\]\n]*\]?/gi;
-const PASTE_CHIP = /^\[Pasted text #\d+ (?:\+(\d+) lines?|(\d+) chars?)\]$/;
-const withoutImageMarks = (value: string) => value.replace(IMAGE_MARK, '').trim();
-const hasImageMark = (value: string) => withoutImageMarks(value) !== value.trim();
+const INLINE_IMAGE = /\[Image #\d+\]/g;
+const INLINE_MEDIA_COUNT = /^(\d+) media attached$/;
+const PASTE_CHIP = /^\[Pasted text #\d+ (?:\+\d+ lines?|\d+ chars?)\]$/;
+const hasImageMark = (text: string) => text.replace(INLINE_IMAGE, '') !== text || INLINE_MEDIA_COUNT.test(text);
 const hasComposerDraft = (reading: SurfaceReading) =>
   editableComposer(reading) && (reading.draft === 'ownedDraft' || reading.draft === 'foreignDraft');
 export const imageOnlyDraft = (reading: SurfaceReading) => hasComposerDraft(reading)
-  && reading.draftText !== undefined && !withoutImageMarks(reading.draftText);
+  && reading.draftText !== undefined
+  && (!reading.draftText.replace(INLINE_IMAGE, '').trim() || INLINE_MEDIA_COUNT.test(reading.draftText));
 
-/**
- * Image attachment markers scoped to the composer and below-composer region (falling back to the full frame
- * when the composer zone is missing), so unrelated transcript prose containing `[Image ...]` never pollutes
- * image staging verification.
- */
-export function composerImageMarks(
-  frame: TerminalSurfaceFrame | undefined,
-  reading?: SurfaceReading,
-): string {
-  if (!frame) return '';
-  const composer = reading?.zones.composer;
-  const text = composer
-    ? Array.from(
-        { length: Math.max(0, frame.grid.rows - composer.top) },
-        (_, index) => frame.grid.rowText(composer.top + index) ?? '',
-      ).join('\n')
-    : frame.grid.plainText();
-  return (text.match(COMPOSER_IMAGE_MARK) ?? []).join('|');
+/** agy 1.5.31 puts the attachment tray on the row immediately above the composer. */
+function attachmentTrayCount(frame: TerminalSurfaceFrame | undefined, reading: SurfaceReading): number {
+  const top = reading.zones.composer?.top;
+  return frame && top !== undefined && top > 0
+    ? Number(ATTACHMENT_TRAY.exec(frame.grid.rowText(top - 1) ?? '')?.[1] ?? 0)
+    : 0;
+}
+
+export const hasAttachmentTray = (frame: TerminalSurfaceFrame | undefined, reading: SurfaceReading) =>
+  attachmentTrayCount(frame, reading) > 0;
+
+export function composerAttachmentCount(frame: TerminalSurfaceFrame | undefined, reading: SurfaceReading): number {
+  const draft = reading.draftText ?? '';
+  return attachmentTrayCount(frame, reading)
+    || Number(INLINE_MEDIA_COUNT.exec(draft)?.[1] ?? 0)
+    || (draft.match(INLINE_IMAGE)?.length ?? 0);
+}
+
+/** An empty text field can still carry a media attachment. */
+function includeAttachment(frame: TerminalSurfaceFrame | undefined, reading: SurfaceReading): SurfaceReading {
+  if (!hasAttachmentTray(frame, reading)) return reading;
+  return {
+    ...reading,
+    // The native status and trajectory determine foreground work. The tray redraw
+    // can look like transcript growth to the surface tracker.
+    ...(reading.reason === 'output_growth' ? { foreground: 'ready', reason: undefined } : {}),
+    ...(emptyComposer(reading) ? { draft: 'foreignDraft', draftText: '' } : {}),
+  };
 }
 
 /** Accept a partial paste, then only the remainder after a wipe key has shortened it. */
@@ -380,85 +391,6 @@ export function eraseOwnedPaste(attempted: string, imagePath: boolean): (reading
     return true;
   };
 }
-
-const normalizeAgyDraft = (text: string): string =>
-  text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
-
-function matchAgyPasteChip(rendered: string, expectedText: string): boolean {
-  const chip = PASTE_CHIP.exec(rendered);
-  if (!chip) return false;
-  const lines = expectedText.split(/\r?\n/).length;
-  return chip[1] ? Number(chip[1]) === lines : [expectedText.length, [...expectedText].length].includes(Number(chip[2]));
-}
-
-function matchAgyScrolledTail(
-  visible: readonly string[],
-  trimmedExpected: string,
-  frame: TerminalSurfaceFrame | undefined,
-  reading: SurfaceReading,
-): boolean {
-  const hidden = HIDDEN_ROWS.exec(visible[0] ?? '');
-  if (!hidden || !frame) return false;
-  const zone = reading.zones.composer;
-  if (!frame.cursorVisible || !zone || frame.cursorY !== zone.input.bottom - 1) return false;
-  for (let x = frame.cursorX; x < zone.input.right; x++) {
-    const cell = frame.grid.cell(x, frame.cursorY);
-    if (cell?.continuation || cell?.char.trim()) return false;
-  }
-  // Agy renders the count above a tail viewport whose height is half the pane.
-  const tail = visible.slice(1);
-  const skipped = Number(hidden[1]);
-  if (tail.length !== Math.floor(frame.rows / 2) || tail.join('').trim().length < 16) return false;
-  const offset = matchScrolledTailOffset(tail, trimmedExpected);
-  return offset !== undefined && offset >= skipped;
-}
-
-function matchAgyDraft(
-  draftText: string,
-  expectedText: string,
-  options: {
-    readonly hasImages?: boolean;
-    readonly frame?: TerminalSurfaceFrame;
-    readonly reading?: SurfaceReading;
-  } = {},
-): boolean {
-  const { hasImages = false, frame, reading } = options;
-  const rendered = hasImages ? withoutImageMarks(draftText) : draftText;
-  if (matchAgyPasteChip(rendered, expectedText)) return true;
-  const trimmed = normalizeAgyDraft(expectedText).trimEnd();
-  const visible = rendered.split('\n');
-  const canUseGrid = (!hasImages || rendered === draftText) && Boolean(frame && reading?.zones.composer);
-  if (canUseGrid) {
-    if (matchGridWrappedRows(frame!.grid, reading!.zones.composer!, trimmed)) return true;
-  } else if (matchWrappedRows(visible, trimmed)) {
-    return true;
-  }
-  if (frame && reading) return matchAgyScrolledTail(visible, trimmed, frame, reading);
-  return false;
-}
-
-export const AGY_DRAFT_CODEC: DraftCodec<AgySurface> = {
-  normalize: normalizeAgyDraft,
-  matchChip: (draftText, expectedText) =>
-    matchAgyPasteChip(draftText, expectedText)
-    || (!hasImageMark(expectedText) && matchAgyPasteChip(withoutImageMarks(draftText), expectedText)),
-  matchCustom: (frame, reading, expectedText) => {
-    if (reading.draft === 'placeholder' || reading.draft === 'unknown') return false;
-    const draftText = reading.draftText;
-    if (draftText === undefined) return false;
-    const stripImages = !hasImageMark(expectedText) && hasImageMark(draftText);
-    return matchAgyDraft(draftText, expectedText, { hasImages: stripImages, frame, reading });
-  },
-};
-
-/**
- * Whether the composer holds `text`. agy collapses a multi-line or long paste into one
- * `[Pasted text #N +L lines]` / `[Pasted text #N C chars]` chip (1.5.7); its USER_INPUT record
- * still carries the full text, which `receipts` matches afterwards.
- */
-export const composerHolds = (composer: string, text: string, hasImages = false,
-  binding?: { frame?: TerminalSurfaceFrame; reading: SurfaceReading }): boolean =>
-  matchAgyDraft(composer, text, { hasImages, frame: binding?.frame, reading: binding?.reading });
 
 /**
  * Whether a USER_INPUT body is the text Riffet typed. In plan mode agy records it as `/plan <text>` (1.5.7);

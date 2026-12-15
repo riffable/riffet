@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { SESSION_BLOCKAGE_REASON, type SessionBlockage } from '../../../../packages/contracts/src/control.js';
+import { errorRecoveryTarget } from '../../../../packages/contracts/src/error-codes.generated.js';
 import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION } from '../../../../packages/contracts/src/native.js';
 import type { NativeStatus, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
@@ -99,18 +100,22 @@ export function buildInputReleaseBlockage(
     && (!run.native.terminalId || run.native.terminalId === session.terminalId
       || deps.store.findTerminal(run.native.terminalId)?.state === 'exited');
   const liveTerminal = terminal && terminal.state !== 'exited' ? terminal : undefined;
-  const terminalDraft = !hold && !stopUnconfirmed && (
-    run?.native?.diagnostic?.code === 'NATIVE_INPUT_PARTIAL'
-    || (Boolean(liveTerminal) && status?.phase === 'idle' && !status.interaction && !status.requiredAction
-      && deps.native.dispatchHold?.(session) === 'attention')
-  );
+  const terminalDraft = !hold && !stopUnconfirmed && run?.native?.diagnostic?.code === 'NATIVE_INPUT_PARTIAL';
+  const terminalAttention = liveTerminal && status?.phase === 'idle' && !status.interaction && !status.requiredAction
+    && deps.native.dispatchHold?.(session) === 'attention';
   const needsRuntimeEnd = Boolean(canRetire && (stopUnconfirmed || terminalDraft
     || status?.phase === 'busy' || status?.phase === 'attention' || status?.phase === 'starting'
     || (status?.phase === 'offline' && Boolean(session.nativeRuntime))));
   const actions: SessionBlockage['actions'] = [
     { kind: hold ? 'return-after-terminal-exit' : needsRuntimeEnd ? 'end-runtime' : 'check-status', token },
   ];
-  if (liveTerminal && (terminalDraft || (!hold && !stopUnconfirmed && status?.phase === 'attention'))) {
+  // The paste receipt can survive a restart even when the screen has not been read yet.
+  // It warrants inspection of the same pane, not a claim that the draft is still there.
+  const input = unconfirmed?.native;
+  const stage = input?.stage === 'confirmation' ? input.diagnostic?.stage : input?.stage;
+  const inspectInput = input && input.terminalId === session.terminalId && input.nativeSessionId === session.nativeSessionId
+    && (stage === 'pasted' || (stage === 'input' && input.diagnostic?.code && errorRecoveryTarget(input.diagnostic.code) === 'terminal'));
+  if (liveTerminal && (inspectInput || terminalDraft || terminalAttention || (!hold && !stopUnconfirmed && status?.phase === 'attention'))) {
     actions.push({ kind: 'open-terminal', token: `${liveTerminal.id}:${liveTerminal.epoch}` });
   }
   return {
@@ -210,7 +215,7 @@ export function buildConfigBlockage(deps: ActorBlockageDeps, session: Session, s
   return blockage;
 }
 
-/** Terminal-owned attention wait (unrecognized screen, foreign draft, terminal-only dialog) with an open-terminal exit. */
+/** Terminal-owned attention wait (unrecognized screen or terminal-only dialog) with an open-terminal exit. */
 export function buildAttentionBlockage(deps: ActorBlockageDeps, session: Session, status: NativeStatus): SessionBlockage | null {
   if (session.id !== deps.sessionId || session.archivedAt || session.terminalHold || session.kind !== 'native'
     || status.interaction || !session.terminalId) {
@@ -221,9 +226,9 @@ export function buildAttentionBlockage(deps: ActorBlockageDeps, session: Session
   const runId = admitted.next?.id;
   const terminalRequired = status.requiredAction?.reason === 'terminal'
     && (status.phase === 'attention' || Boolean(runId));
-  const queuedDraftHold = status.phase === 'idle' && Boolean(runId) && !status.requiredAction
+  const queuedAttention = status.phase === 'idle' && Boolean(runId) && !status.requiredAction
     && deps.native.dispatchHold?.(session) === 'attention';
-  if (!terminalRequired && !queuedDraftHold) {
+  if (!terminalRequired && !queuedAttention) {
     deps.setAttentionBlockageIdentity(undefined);
     return null;
   }
@@ -236,14 +241,11 @@ export function buildAttentionBlockage(deps: ActorBlockageDeps, session: Session
   const existing = deps.getAttentionBlockageIdentity();
   const identity = existing?.id === id ? existing : { id, since: new Date().toISOString() };
   deps.setAttentionBlockageIdentity(identity);
-  const draftBlocked = deps.native.configWait?.(session)?.cause === 'composer_draft'
-    || Boolean(status.notice && (status.notice.toLowerCase().includes('draft') || status.notice.includes('草稿')));
   return {
     ...identity,
     operation: 'send',
     reason: SESSION_BLOCKAGE_REASON.sendWaitingForTerminal,
     ...(runId ? { target: { runId } } : {}),
-    ...(draftBlocked ? { context: { cause: 'composer_draft' } } : {}),
     actions: [{ kind: 'open-terminal', token: `${terminal.id}:${terminal.epoch}` }],
   };
 }

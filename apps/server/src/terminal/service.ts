@@ -147,6 +147,7 @@ export class TerminalService {
       stopping: this.stopping,
       isShuttingDown: () => this.shuttingDown,
       hasExclusiveOperation: id => this.locks.isBusy(id),
+      waitUntilFree: id => this.locks.waitUntilFree(id),
       ensureRestored: id => this.ensureRestored(id),
       resizeWindow: (id, cols, rows) => this.resizeWindow(id, cols, rows),
       behaviourFor: (kind, sessionId, backendId) => this.behaviourFor(kind, sessionId, backendId),
@@ -576,17 +577,17 @@ export class TerminalService {
         stepTail = result.then(() => undefined, () => undefined);
         return result;
       };
-      const writeKeys = (keys: string[], keyOptions?: { expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined> => step(async () => {
+      const writeKeys = (keys: string[], keyOptions?: MuxSendKeysOptions): Promise<TerminalWriteReceipt | undefined> => step(async () => {
         this.assertInteractionCurrent(id, transaction);
         let receipt: TerminalWriteReceipt | undefined;
         if (keys.length) {
           this.beforeInteractionWrite(id, transaction);
-          receipt = (await this.locks.withSurfaceMutation(id, () => this.host.sendKeys(id, keys, keyOptions))) ?? undefined;
+          receipt = (await this.locks.withSurfaceMutation(id, () => this.host.sendKeys(id, keys, keyOptions, transaction.lease))) ?? undefined;
         } else this.locks.bumpSurfaceGeneration(id);
         this.assertInteractionCurrent(id, transaction);
         return receipt;
       });
-      const writePaste = (text: string, submit: boolean, pasteOptions?: { requireBracketedPaste?: boolean; expectSurfaceEpoch?: number }): Promise<TerminalWriteReceipt | undefined> => step(async () => {
+      const writePaste = (text: string, submit: boolean, pasteOptions?: MuxPasteOptions): Promise<TerminalWriteReceipt | undefined> => step(async () => {
         this.assertInteractionCurrent(id, transaction);
         const receipt = await this.pasteToTerminal(id, text, submit, transaction, pasteOptions);
         this.assertInteractionCurrent(id, transaction);
@@ -613,6 +614,7 @@ export class TerminalService {
         writePaste,
       };
 
+      this.assertInteractionCurrent(id, transaction);
       try { return await task(control); }
       finally { await stepTail.catch(() => undefined); }
     });
@@ -708,7 +710,7 @@ export class TerminalService {
         : undefined;
       let receipt: TerminalWriteReceipt | undefined;
       if (payload) {
-        receipt = (await this.host.pastePayload(id, payload, hooks, pasteOptions)) ?? undefined;
+        receipt = (await this.host.pastePayload(id, payload, hooks, pasteOptions, transaction?.lease)) ?? undefined;
         hooks?.assertCurrent?.();
       }
       if (submit) {
@@ -718,7 +720,7 @@ export class TerminalService {
         }
         hooks?.beforeWrite?.();
         const keyOptions = pasteOptions?.expectSurfaceEpoch !== undefined ? { expectSurfaceEpoch: pasteOptions.expectSurfaceEpoch } : undefined;
-        receipt = (await this.host.sendKeys(id, ['Enter'], keyOptions)) ?? receipt;
+        receipt = (await this.host.sendKeys(id, ['Enter'], keyOptions, transaction?.lease)) ?? receipt;
         hooks?.assertCurrent?.();
       }
       return receipt;

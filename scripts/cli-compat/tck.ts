@@ -549,9 +549,15 @@ async function waitForSettle(): Promise<void> {
   await sleep(600);
 }
 
+// Observe the receipt-returning writer without bypassing its epoch/revision guards.
+// Both forms of the public control pass through this same wrapper exactly once.
+type ObservedControl = Pick<TerminalInteractionControl, 'screen' | 'surfaceFrame'> & {
+  paste: NonNullable<TerminalInteractionControl['writePaste']>;
+  keys: NonNullable<TerminalInteractionControl['writeKeys']>;
+};
 type TerminalObserver = {
   matches(id: string): boolean;
-  wrap(control: TerminalInteractionControl, id: string): TerminalInteractionControl;
+  wrap(control: ObservedControl, id: string): ObservedControl;
 };
 const terminalObservers = new WeakMap<TerminalService, {
   original: TerminalService['withInteraction'];
@@ -568,8 +574,22 @@ function observeTerminalInteraction(terminal: TerminalService, matches: Terminal
     terminalObservers.set(terminal, watchers);
     const interact = original.bind(terminal);
     terminal.withInteraction = (id, task, options) => interact(id, control => {
-      for (const observer of observers) if (observer.matches(id)) control = observer.wrap(control, id);
-      return task(control);
+      const active = [...observers].filter(observer => observer.matches(id));
+      if (!active.length) return task(control);
+      let current: ObservedControl = {
+        screen: control.screen,
+        surfaceFrame: control.surfaceFrame,
+        paste: control.writePaste ?? (async (...args) => { await control.paste(...args); return undefined; }),
+        keys: control.writeKeys ?? (async (...args) => { await control.keys(...args); return undefined; }),
+      };
+      for (const observer of active) current = observer.wrap(current, id);
+      return task({
+        ...current,
+        paste: async (...args) => { await current.paste(...args); },
+        keys: async (...args) => { await current.keys(...args); },
+        ...(control.writePaste && { writePaste: current.paste }),
+        ...(control.writeKeys && { writeKeys: current.keys }),
+      });
     }, options);
   }
   const observer = { matches, wrap };
@@ -803,6 +823,15 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
         const draft = pasteDraftDetail(await terminal.surfaceFrame(boundId, { fresh: true }), profile, '');
         return draft?.cols === cols && draft.rows === rows && isEmptyPasteDraft(draft);
       }, { timeoutMs: Math.min(20_000, ctx.timeoutMs), intervalMs: 150, describe: () => 'empty composer at requested size' });
+      // Exercise replacement through the public send route. The model audit below checks
+      // the exact new payload; no assumption about how the CLI wraps or abbreviates it.
+      if (profile && cases[0]?.shape === 'ascii-600') {
+        await terminal.paste(boundId, 'old terminal input\nsecond line', false);
+        await until(async () => {
+          const frame = await terminal.surfaceFrame(boundId, { fresh: true });
+          return frame && readSurface(frame, profile).draft === 'foreignDraft';
+        }, { timeoutMs: ctx.timeoutMs, describe: () => 'the unsubmitted terminal input' });
+      }
       stopObserving = observeTerminalInteraction(terminal, id => id === boundId, control => ({
         ...control,
         screen: async options => {
@@ -810,29 +839,29 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
           if (ctx.spec.id === 'riffet.grok') observation.grokScreen = screen;
           return screen;
         },
-        paste: async (value, submit) => {
+        paste: async (value, submit, options) => {
           if (value.includes('[TCK:long-paste]')) {
             const frame = await control.surfaceFrame?.();
             if (frame) observation.size = { cols: frame.cols, rows: frame.rows };
             observation.pasteAt = Date.now();
             observation.text = value;
           }
-          await control.paste(value, submit);
+          return control.paste(value, submit, options);
         },
-        surfaceFrame: async () => {
-          const frame = await control.surfaceFrame?.();
+        surfaceFrame: async options => {
+          const frame = await control.surfaceFrame?.(options);
           if (profile && observation.text && !observation.enterAt) {
             const draft = pasteDraftDetail(frame, profile, observation.text);
             if (draft && !isEmptyPasteDraft(draft)) observation.latestDraft = draft;
           }
           return frame;
         },
-        keys: async keys => {
+        keys: async (keys, options) => {
           if (keys.includes('Enter') && observation.text && !observation.enterAt) {
             observation.enterAt = Date.now();
             if (profile) observation.beforeEnter = pasteDraftDetail(await control.surfaceFrame?.(), profile, observation.text);
           }
-          await control.keys(keys);
+          return control.keys(keys, options);
         },
       }));
     }
@@ -871,7 +900,9 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
         }, { timeoutMs: run?.state === 'completed' ? 8_000 : 800, intervalMs: 150, describe: () => 'empty terminal composer' }).catch(() => undefined);
       }
       const requests = ctx.mockHub.requests(req => req.id > previousRequest && req.lastUserText.includes(marker));
-      const first = requests.find(req => req.toolNames.length > 0);
+      // Grok also sends the same text with a session_title tool. Audit only model turns.
+      const primary = requests.filter(req => req.toolNames.length > 0 && !grokAuxiliaryKind(req));
+      const first = primary[0];
       const sentAt = run?.native?.timings?.inputSentAt;
       const detail = {
         state: run?.state, delivery: run?.native?.delivery, code: run?.native?.diagnostic?.code, stage: run?.native?.stage,
@@ -883,6 +914,8 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
         ...(run?.state !== 'completed' ? { grokScreen: observation.grokScreen } : {}),
       };
       checks.push({ name: `${prefix} run completed`, ok: run?.state === 'completed' && sentAt !== undefined, detail });
+      if (profile && shape === 'ascii-600') checks.push({ name: `${prefix} one replacement request`,
+        ok: primary.length === 1, detail: { main: primary.length, total: requests.length } });
       if (terminalId) checks.push({ name: `${prefix} terminal size at paste`,
         ok: observation.size?.cols === cols && observation.size.rows === rows, detail: observation.size });
       const timeline = (await laneRows(ctx.server, session.id)).rows.filter(row => row.kind === 'user');
@@ -927,12 +960,11 @@ async function coldCursorPasteChecks(ctx: TckContext, session: Session): Promise
     resumed?: boolean; pasteAt?: number; emptyWhileWaiting?: boolean; enterMs?: number;
     draft?: ReturnType<typeof pasteDraftDetail>; firstEnterVerified?: boolean;
   } = {};
-  let pendingPaste: (() => Promise<void>) | undefined;
-  let writing: Promise<void> | undefined;
+  let beforePaste: Awaited<ReturnType<TerminalService['surfaceFrame']>>;
   const unobserve = observeTerminalInteraction(terminal, id => id !== before.terminalId
     && store.getSession(session.id).terminalId === id, (control, id) => ({
     ...control,
-    paste: async (value, submit) => {
+    paste: async (value, submit, options) => {
       if (value === text && proof.pasteAt === undefined) {
         const pid = await terminal.panePid(id);
         if (!pid || pid <= 1 || pid === process.pid) throw new Error('Cursor CLI has no sandbox pane process');
@@ -942,34 +974,27 @@ async function coldCursorPasteChecks(ctx: TckContext, session: Session): Promise
           throw new Error('Cursor CLI did not resume the sandbox chat');
         }
         proof.resumed = true;
+        beforePaste = await control.surfaceFrame?.();
         proof.pasteAt = Date.now();
-        // Withhold the PTY delivery until polling has begun, reproducing a resumed CLI
-        // that cannot process stdin for 1.35 seconds while leaving the CLI and its frames real.
-        pendingPaste = async () => {
-          await sleep(1_350);
-          await control.paste(value, submit);
-        };
-        return;
       }
-      await control.paste(value, submit);
+      return control.paste(value, submit, options);
     },
-    surfaceFrame: async () => {
-      const frame = await control.surfaceFrame?.();
-      if (pendingPaste && isEmptyPasteDraft(pasteDraftDetail(frame, CURSOR_SURFACE_PROFILE, text))) {
-        proof.emptyWhileWaiting = true;
-        writing = pendingPaste();
-        void writing.catch(() => undefined);
-        pendingPaste = undefined;
+    surfaceFrame: async options => {
+      // Keep the true write receipt. Simulate a frozen cold-resume viewport by replaying
+      // the preceding empty frame, never by scheduling input after the interaction ends.
+      if (beforePaste && proof.pasteAt !== undefined && Date.now() - proof.pasteAt < 1_350) {
+        proof.emptyWhileWaiting = isEmptyPasteDraft(pasteDraftDetail(beforePaste, CURSOR_SURFACE_PROFILE, text));
+        return beforePaste;
       }
-      return frame;
+      return control.surfaceFrame?.(options);
     },
-    keys: async keys => {
+    keys: async (keys, options) => {
       if (keys.includes('Enter') && proof.pasteAt !== undefined && proof.enterMs === undefined) {
         proof.enterMs = Date.now() - proof.pasteAt;
         proof.draft = pasteDraftDetail(await control.surfaceFrame?.(), CURSOR_SURFACE_PROFILE, text);
         proof.firstEnterVerified = proof.draft?.keyboard === 'main_composer' && proof.draft.chip === '[Pasted text #N +400 lines]';
       }
-      await control.keys(keys);
+      return control.keys(keys, options);
     },
   }));
   let done: Run;
@@ -981,7 +1006,6 @@ async function coldCursorPasteChecks(ctx: TckContext, session: Session): Promise
     done = await ctx.sendAndWait(session.id, text);
   } finally {
     unobserve();
-    await writing?.catch(() => undefined);
   }
   const after = store.getSession(session.id);
   const request = ctx.mockHub.requests(req => req.id > previousRequest && req.lastUserText.includes('[TCK:long-paste]') && req.toolNames.length > 0)[0];
@@ -1988,12 +2012,8 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const run = await ctx.waitForRun(original.id, 7_000);
       const status = await ctx.waitForPhase(session.id, ['idle', 'offline'], 6_000);
       const current = ctx.server.services.store.getSession(session.id);
-      const terminal = current.terminalId;
-      if (ctx.spec.id === 'cursor' && terminal) await until(async () => {
-        const frame = await ctx.server.services.terminal.surfaceFrame(terminal, { fresh: true });
-        return frame && ['empty', 'placeholder'].includes(inspectCursorSurface(frame).reading.draft);
-      }, { timeoutMs: 6_000, describe: () => 'the restored Cursor draft to clear' });
-      const next = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-failed-turn');
+      const followUp = '[TCK:basic-turn] after-failed-turn';
+      const next = await ctx.sendAndWait(session.id, followUp);
       const reasonOnly = ctx.spec.turnErrorEvidence === 'reason-only';
       const reportedError = cursorError ? run.error?.includes(cursorError.error) === true
         : reasonOnly ? ['Droid ended this turn without completing it (error).', 'The model ended this turn (model_request_rejected).'].includes(run.error ?? '')
@@ -2003,12 +2023,14 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           ok: run.state === 'failed' && !!run.native?.nativeTurnId && reportedError
           && !/hideIcon|hideKeybindings/.test(run.error ?? ''), detail: { state: run.state, error: run.error } },
         // Cursor can return the failed input as a draft or leave an empty composer. Either way the error
-        // needs to be visible, and the probe above requires an empty composer before the follow-up.
+        // needs to be visible and the follow-up must replace any restored text.
         ...(cursorError ? [{ name: 'Cursor painted the error and returned to its composer', ok: cursorError.cols === 101 && cursorError.rows === 40
           && ['foreignDraft', 'empty', 'placeholder'].includes(cursorError.draft), detail: cursorError }] : []),
         { name: 'the conversation returned to idle with no terminal action', ok: current.state === 'idle'
           && !status.requiredAction && !status.activeTurn, detail: { session: current.state, phase: status.phase } },
         { name: 'the next turn completed', ok: next.state === 'completed', detail: next.state },
+        ...(cursorError ? [{ name: 'only the new prompt reached Cursor once',
+          ok: ctx.mockHub.requests(request => request.lastUserText.trim() === followUp).length === 1 }] : []),
       ];
       return { ok: checks.every(check => check.ok), checks };
     },
@@ -2097,21 +2119,21 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
       const ownsTerminal = (id: string) => store.findTerminal(id)?.sessionId === session.id;
       const unobserve = observeTerminalInteraction(terminal, ownsTerminal, (control, terminalId) => ({
         ...control,
-        paste: async (value, submit) => {
+        paste: async (value, submit, options) => {
           const sent = value === original ? 'original' : value === followup ? 'followup' : 'other';
           record('paste', { terminalId, sent, bytes: Buffer.byteLength(value), submit,
             ...(sent !== 'other' ? { hex: Buffer.from(value).toString('hex') } : {}) });
-          return control.paste(value, submit);
+          return control.paste(value, submit, options);
         },
-        keys: async keys => {
+        keys: async (keys, options) => {
           record('keys', { terminalId, keys });
-          return control.keys(keys);
+          return control.keys(keys, options);
         },
       }));
       const sendKeys = terminal.sendKeys;
-      terminal.sendKeys = async (id, keys) => {
+      terminal.sendKeys = async (id, keys, options) => {
         if (ownsTerminal(id)) record('keys', { terminalId: id, keys });
-        return sendKeys.call(terminal, id, keys);
+        return sendKeys.call(terminal, id, keys, options);
       };
       const originalExecutions: number[] = [];
       let executionTools: string[] = [];
@@ -2542,9 +2564,15 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
                 || !status || !footer || frame.grid.rowText(status.bottom - 1)?.trim() !== 'I can take the next request now.') return;
               const rows = Array.from({ length: footer.bottom - footer.top }, (_, i) => frame.grid.rowText(footer.top + i) ?? '');
               const workers = rows.filter(row => /Prose worker [12].*tokens/.test(row));
-              if (workers.length !== 2 || !rows.some(row => /\b4 background tasks\b/.test(row))) return;
+              if (workers.length !== 2 || ![1, 2].every(n => workers.some(row => row.includes(`Prose worker ${n}`)))) return;
               footerFrames.add(workers.join('\n'));
-              if (footerFrames.size >= 3) return { reason: reading.reason, background: reading.background, draft: reading.draft, footerFrames: footerFrames.size };
+              if (footerFrames.size < 3) return;
+              // Footer counts may include only shells or all background tasks. Check the
+              // two live commands independently of the two worker rows being repainted.
+              const shells = liveActivities((await laneRows(ctx.server, session.id)).rows)
+                .filter(activity => activity.status === 'running' && activity.task?.kind === 'shell');
+              if (shells.length === 2) return { reason: reading.reason, background: reading.background,
+                draft: reading.draft, footerFrames: footerFrames.size, shells: shells.length };
             }, { timeoutMs: 8_000, intervalMs: 175, describe: () => `${label} finished prose and redrawing footer` });
             checks.push({ name: `${label} reproduces the idle screenshot with no open turn`, ok: closed, detail: evidence });
             const prompt = '[TCK:basic-turn] after background prose';
@@ -2579,13 +2607,12 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
               const acceptedPrompt = '[TCK:bg-prose-foreground] from the terminal';
               let writesWhileHeld = 0;
               let racePastes = 0;
-              let raceEntersBeforeRelease = 0;
-              let raceReleased = false;
+              let raceEnters = 0;
               let held = true;
               ctx.mockHub.gates.reset(hold);
               const stopObserving = observeTerminalInteraction(terminal, id => id === boundId, control => ({
                 ...control,
-                paste: async (text, submit) => {
+                paste: async (text, submit, options) => {
                   if (held && text === request) writesWhileHeld++;
                   if (text === raceRequest && ++racePastes === 1) {
                     // The Web dispatch fence is already down. Start a real CLI turn before
@@ -2603,11 +2630,11 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
                       return reading.foreground === 'busy' && reading.draft === 'empty';
                     }, { timeoutMs: 2_500, describe: () => 'terminal prompt started before Web paste' });
                   }
-                  await control.paste(text, submit);
+                  return control.paste(text, submit, options);
                 },
-                keys: async keys => {
-                  if (racePastes && !raceReleased && keys.includes('Enter')) raceEntersBeforeRelease++;
-                  await control.keys(keys);
+                keys: async (keys, options) => {
+                  if (racePastes && keys.includes('Enter')) raceEnters++;
+                  return control.keys(keys, options);
                 },
               }));
               try {
@@ -2640,16 +2667,24 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
                 await new Promise(resolve => setTimeout(resolve, 6_000));
                 const heldRun = store.getRun(interruptedWrite.id);
                 const beforeRelease = ctx.mockHub.requests(req => req.toolNames.length > 0 && req.lastUserText.includes(raceRequest)).length;
-                raceReleased = true;
                 ctx.mockHub.gates.release(hold);
-                const delivered = await ctx.waitForRun(interruptedWrite.id);
+                // A foreign turn invalidates this interaction. Its completion cannot
+                // reactivate the old paste, even if the main composer becomes idle.
+                await ctx.waitForRun(interruptedWrite.id);
+                await waitForSettle();
+                const stopped = store.getRun(interruptedWrite.id);
                 const raceRequests = ctx.mockHub.requests(req => req.toolNames.length > 0 && req.lastUserText.includes(raceRequest)).length;
                 const raceRows = (await deliveredUserRows(ctx, session.id, raceRequest)).length;
-                checks.push({ name: 'fullscreen resumes one fenced paste after a terminal turn starts during dispatch',
-                  ok: heldRun.native?.delivery === 'dispatching' && !beforeRelease && !raceEntersBeforeRelease
-                    && racePastes === 1 && delivered.state === 'completed' && raceRequests === 1 && raceRows === 1,
-                  detail: { held: heldRun.native?.delivery, beforeRelease, raceEntersBeforeRelease, racePastes,
-                    state: delivered.state, requests: raceRequests, rows: raceRows } });
+                // A version-aware host refuses the first write before enqueue. A legacy
+                // host may already have pasted and cannot prove a zero-byte rejection.
+                const refused = heldRun.native?.delivery === 'failed' && stopped.state === 'failed'
+                  && stopped.native?.diagnostic?.code === 'NATIVE_INPUT_NOT_TAKEN';
+                const unresolved = heldRun.native?.delivery === 'uncertain' && stopped.state === 'interrupted';
+                checks.push({ name: 'fullscreen never resubmits an interrupted paste after another terminal turn',
+                  ok: (refused || unresolved) && !beforeRelease && !raceEnters
+                    && racePastes === 1 && !raceRequests && !raceRows,
+                  detail: { held: heldRun.native?.delivery, beforeRelease, raceEnters, racePastes,
+                    state: stopped.state, code: stopped.native?.diagnostic?.code, requests: raceRequests, rows: raceRows } });
               } finally {
                 ctx.mockHub.gates.release(hold);
                 stopObserving();
@@ -2817,21 +2852,22 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
       const stopObserving = ctx.spec.id === 'cursor' && terminalId
         ? observeTerminalInteraction(terminal, id => id === terminalId, control => ({
             ...control,
-            paste: async (value, submit) => {
-              await control.paste(value, submit);
+            paste: async (value, submit, options) => {
+              const receipt = await control.paste(value, submit, options);
               if (value === command && !submit) cursorPasted = true;
+              return receipt;
             },
-            surfaceFrame: async () => {
-              const frame = await control.surfaceFrame?.();
+            surfaceFrame: async options => {
+              const frame = await control.surfaceFrame?.(options);
               const surface = cursorPasted && frame ? inspectCursorSurface(frame) : undefined;
               cursorCommandProven = surface?.selectedCommand === command && surface.reading.draftText === command;
               return frame;
             },
-            keys: async keys => {
+            keys: async (keys, options) => {
               if (cursorPasted && keys.length === 1 && keys[0] === 'Enter') {
                 cursorMenuAtEnter ||= cursorCommandProven;
               }
-              await control.keys(keys);
+              return control.keys(keys, options);
             },
           })) : undefined;
       let r2: Run;
@@ -2911,21 +2947,22 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
       const stopObserving = ctx.spec.id === 'cursor' && terminalId
         ? observeTerminalInteraction(terminal, id => id === terminalId, control => ({
           ...control,
-          paste: async (value, submit) => {
-            await control.paste(value, submit);
+          paste: async (value, submit, options) => {
+            const receipt = await control.paste(value, submit, options);
             cursorPasted ||= value === command && !submit;
+            return receipt;
           },
-          surfaceFrame: async () => {
-            const frame = await control.surfaceFrame?.();
+          surfaceFrame: async options => {
+            const frame = await control.surfaceFrame?.(options);
             const surface = cursorPasted && frame ? inspectCursorSurface(frame) : undefined;
             cursorCommandProven = surface?.selectedCommand === command && surface.reading.draftText === command;
             return frame;
           },
-          keys: async keys => {
+          keys: async (keys, options) => {
             if (cursorPasted && keys.length === 1 && keys[0] === 'Enter') {
               cursorMenuAtEnter ||= cursorCommandProven;
             }
-            await control.keys(keys);
+            return control.keys(keys, options);
           },
         })) : undefined;
       const r2 = await ctx.sendAndWait(session.id, command).finally(() => stopObserving?.());
@@ -3993,9 +4030,13 @@ async function runGlobalInvariants(ctx: TckContext): Promise<Check[]> {
       if (final.rows.length > 0) {
         checks.push(...seqChecks('main', stream, final));
         const outline = await laneOutline(ctx.server, sessionId, 'main');
-        // A standalone provider notification has no user input or assistant reply.
-        const noticeTurns = new Set(final.rows.filter(r => r.kind === 'task_notification').map(r => r.turn));
-        for (const row of final.rows) if (row.kind !== 'task_notification') noticeTurns.delete(row.turn);
+        // Before the first message timelineTurns assigns activity to turn:orphan.
+        // Like a standalone notification it cannot have its own answer. Keep checking
+        // the real Run even when both entries carry the same native turn id.
+        const noticeOnly = (row: TimelineRow) => row.kind === 'task_notification'
+          || (row.turn === 'turn:orphan' && row.kind === 'activity');
+        const noticeTurns = new Set(final.rows.filter(noticeOnly).map(r => r.turn));
+        for (const row of final.rows) if (!noticeOnly(row)) noticeTurns.delete(row.turn);
         const localCommands = new Set([ctx.spec.newTopicCommand ?? '/clear', `/${ctx.capabilities.compactCommand ?? 'compact'}`]);
         const commandTurns = new Set(final.rows.filter(row => row.kind === 'user' && localCommands.has(row.text)).map(row => row.turn));
         // A local slash command may produce only an activity. If it has an answer, still verify delivery.

@@ -7,7 +7,7 @@ import { backendId, canUnwindLocalOverlay, type ClaudeScreenState } from './laun
 import type { ClaudeProcess } from './session-state.js';
 
 type SurfaceOperation = 'send' | 'reconfigure' | 'interrupt';
-type SurfaceSnapshot = Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draft' | 'draftKind' | 'overlayDisposition' | 'escalationReady' | 'reason' | 'unknownSince'> & {
+type SurfaceSnapshot = Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draftKind' | 'overlayDisposition' | 'escalationReady' | 'reason'> & {
   unwindable?: boolean;
 };
 
@@ -29,7 +29,6 @@ interface ClaudeSurfaceObservationDeps {
 export class ClaudeSurfaceObservation {
   private surface?: SurfaceSnapshot;
   private sampledUnknown?: string;
-  private sampledSuspectDraft?: string;
   private decisionScope?: string;
   private readonly surfaceDecisions = new Map<SurfaceOperation, string>();
 
@@ -75,32 +74,20 @@ export class ClaudeSurfaceObservation {
       this.decisions().get('reconfigure')?.startsWith('surface_unknown:'));
   }
 
-  recordSuspectDraft(frame: TerminalSurfaceFrame, reading: SurfaceReading): void {
-    if (this.deps.disposed() || frame.terminalId !== this.deps.terminalId()) return;
-    if (!this.deps.hasQueuedRun() && !this.deps.getSession(this.deps.session().id).configPending) return;
-    const sample = JSON.stringify([this.scope(), frame.epoch, frame.cursorX, frame.cursorY, reading.draftText?.length ?? 0]);
-    if (this.sampledSuspectDraft === sample) return;
-    this.sampledSuspectDraft = sample;
-    recordSurfaceUnknown(frame, reading, {
-      backendId, profileId: backendId, cliVersion: this.deps.cliVersion(), op: 'observe', stage: 'composer_draft',
-    });
-  }
-
   observeSurface(surface: ClaudeScreenState): void {
     if (!surface.escalationReady) this.sampledUnknown = undefined;
-    if (surface.draftKind !== 'foreignDraft') this.sampledSuspectDraft = undefined;
     const previous = this.surface;
-    const { terminalId, epoch, keyboard, foreground, background, draft, draftKind, overlayDisposition, escalationReady, reason, unknownSince } = surface;
+    const { terminalId, epoch, keyboard, foreground, background, draftKind, overlayDisposition, escalationReady, reason } = surface;
     const unwindable = canUnwindLocalOverlay(surface);
-    this.surface = { terminalId, epoch, keyboard, foreground, background, draft, draftKind, overlayDisposition, unwindable, escalationReady, reason, unknownSince };
+    this.surface = { terminalId, epoch, keyboard, foreground, background, draftKind, overlayDisposition, unwindable, escalationReady, reason };
     const changed = previous?.terminalId !== terminalId || previous.epoch !== epoch || previous.keyboard !== keyboard
-      || previous.foreground !== foreground || previous.background !== background || previous.draftKind !== draftKind
+      || previous.foreground !== foreground || previous.background !== background
       || previous.overlayDisposition !== overlayDisposition || previous.unwindable !== unwindable
       || previous.escalationReady !== escalationReady || previous.reason !== reason;
     const decision = this.sendSurfaceAdmission(this.surface);
     const blocked = decision.allow ? undefined : decision.reason;
     // The queue can change while the same obstruction stays on screen.
-    if (!changed && blocked !== 'composer_draft' && blocked !== 'surface_unknown' && background !== 'unknown') return;
+    if (!changed && blocked !== 'surface_unknown' && background !== 'unknown') return;
     if (changed && !decision.allow && this.deps.hasQueuedRun()) this.logSurface('send', decision);
     if (changed && decision.allow) this.surfaceDecisions.delete('send');
     const reopened = changed && decision.allow && !decision.defer

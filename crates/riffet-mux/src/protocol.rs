@@ -299,6 +299,14 @@ impl MuxClient {
             loop {
                 let frame = self.read_frame()?;
                 if frame.req_id == req_id {
+                    let ack: Value = serde_json::from_slice(&frame.payload)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    if frame.kind != KIND_RES_JSON || ack["ok"] != true {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Other,
+                            format!("input rejected: {ack}"),
+                        ));
+                    }
                     break;
                 }
             }

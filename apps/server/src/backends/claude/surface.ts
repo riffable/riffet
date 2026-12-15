@@ -26,8 +26,9 @@ export class ClaudeSurfaceReader {
     return this.session.capture(terminal, { fresh: options.fresh ?? false, control });
   }
 
-  resolve(frame: TerminalSurfaceFrame | undefined, terminal: SurfaceTerminal, observe = false, expectedOwnedText?: string) {
-    const options = { observe, nativeTurnOpen: this.nativeTurnOpen(), expectedOwnedText };
+  resolve(frame: TerminalSurfaceFrame | undefined, terminal: SurfaceTerminal, observe = false, bashComposer = false) {
+    // Claude's profile uses the leading ! to distinguish the explicitly requested Bash composer.
+    const options = { observe, nativeTurnOpen: this.nativeTurnOpen(), expectedOwnedText: bashComposer ? '!' : undefined };
     if (frame) return this.session.resolve(frame, terminal, options);
     const current = claudeStringFrame('', {
       terminalId: terminal.id, paneId: terminal.id, epoch: terminal.epoch,

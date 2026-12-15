@@ -531,6 +531,7 @@ const targets: Readonly<Record<string, ErrorRecoveryTarget | undefined>> = {
   TERMINAL_RESUME_UNSUPPORTED: undefined,
   TERMINAL_SERVICE_CLOSED: undefined,
   TERMINAL_STILL_RUNNING: undefined,
+  TERMINAL_WRITE_INCOMPLETE: 'terminal',
   TITLE_MODEL_FAILED: undefined,
   TRANSCRIPT_READ_FAILED: undefined,
   UNSTABLE_MARK_ANCHOR: undefined,

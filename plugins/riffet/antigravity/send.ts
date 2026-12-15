@@ -1,31 +1,27 @@
+import { TERMINAL_BUDGET } from '@contracts';
 import {
   inputAttachment,
-  isAfterWriteReceipt,
   materializeAttachment,
   stageAndSubmitComposer,
   waitFor,
   type ComposerTxControl,
-  type DraftCodec,
   type PasteStep,
   type SurfaceReading,
   type TerminalSurfaceFrame,
-  type TerminalWriteReceipt,
 } from '@riffet/plugin-api/kit';
 import { type AgentDelivery, type AgentHost, type AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
 import {
-  AGY_DRAFT_CODEC,
   choiceOpen,
-  composerHolds,
-  composerImageMarks,
+  composerAttachmentCount,
   editableComposer,
-  emptyComposer,
+  hasAttachmentTray,
   imageOnlyDraft,
   readyComposer,
   type AgySurface,
 } from './composer.js';
 import { required } from './lifecycle.js';
 import { COMMANDS } from './metadata.js';
-import { blockOnDraft, blockOnTerminal, markSubmitted, resync, schedule } from './poll.js';
+import { blockOnTerminal, markSubmitted, resync, schedule } from './poll.js';
 import { mcpReady } from './mcp-scope.js';
 import { cascadeIdle, changed, detach, foregroundIdle, nativeStatus, owned, userBoundary, type Hub, type Runtime } from './runtime.js';
 
@@ -50,58 +46,10 @@ async function resolveAttachments(host: AgentHost, request: AgentSendRequest) {
 
 type Control = Parameters<Parameters<AgentHost['terminals']['interact']>[1]>[0];
 type CapturedComposer = { frame?: TerminalSurfaceFrame; reading: SurfaceReading; state: AgySurface };
-type PreparedComposer = { empty: boolean; draft?: string; marks: string };
-
-function preparedComposer(
-  { frame, reading }: { frame?: TerminalSurfaceFrame; reading: SurfaceReading },
-  marks = composerImageMarks(frame, reading),
-): PreparedComposer {
-  const empty = emptyComposer(reading);
-  return { empty, draft: empty ? '' : reading.draftText, marks };
-}
-
-function stillPrepared(
-  { frame, reading, state }: { frame?: TerminalSurfaceFrame; reading: SurfaceReading; state?: AgySurface },
-  prepared: PreparedComposer,
-): boolean {
-  const marks = state?.imageMarks ?? composerImageMarks(frame, reading);
-  if (!editableComposer(reading) || marks !== prepared.marks) return false;
-  return prepared.empty
-    ? emptyComposer(reading)
-    : !emptyComposer(reading) && reading.draftText === prepared.draft;
-}
-
-const PASTE_WAIT_MS = 4_000;
-const PASTE_POLL_MS = 80;
-const WITHDRAW_SETTLE_MS = 150;
-const SUBMIT_RECHECK_MS = 200;
-const SUBMIT_RESEND_POLL_MS = 1_500;
-const SUBMIT_RESEND_WINDOW_MS = 10_000;
-const SUBMIT_RESEND_LIMIT = 3;
-const MAX_WIPE_ROUNDS = 20;
-const WIPE_KEY_PAUSE_MS = 40;
-
 const sendDiagnostic = (reading: SurfaceReading, extra?: string) =>
-  `keyboard=${reading.keyboard}, draft=${reading.draft}, composerChars=${reading.draftText?.length ?? 0}${extra ? `, ${extra}` : ''}`;
+  `keyboard=${reading.keyboard}, draft=${reading.draft}${extra ? `, ${extra}` : ''}`;
 
-const holdsText = (
-  binding: { frame?: TerminalSurfaceFrame; reading: SurfaceReading },
-  text: string,
-  hasImages: boolean,
-) => {
-  const { frame, reading } = binding;
-  if (frame?.syncActive === true) return false;
-  if (reading.draft === 'placeholder' || reading.draft === 'unknown') return false;
-  return editableComposer(reading) && (reading.draft === 'ownedDraft'
-    || (reading.draftText !== undefined && composerHolds(reading.draftText, text, hasImages, binding)));
-};
-
-/**
- * Whether agy has taken the submitted input: the live trajectory gained a user step or left idle (a dialog is
- * waiting, too), or the status line reports work or a pending tool confirmation. Either source can trail the
- * screen by more than the 200 ms recheck, so `choiceOpen` guards the re-press as well. With a fast model agy 1.5.22
- * and 1.5.23 surfaced a tool confirmation 180 ms after the first Enter, and the re-press approved the tool.
- */
+/** Any new work or pending tool confirmation revokes permission to submit the paste. */
 async function inputTaken(runtime: Runtime, users: number, expectedId: string): Promise<boolean | undefined> {
   const snapshot = runtime.snapshot;
   if (snapshot && (userBoundary(snapshot).length > users || !cascadeIdle(snapshot))) return true;
@@ -141,10 +89,6 @@ async function ready(hub: Hub, host: AgentHost, request: AgentSendRequest): Prom
     const session = host.view.session(sessionId);
     if (session?.configPending && session.configRevision !== runtime.launch.configRevision) {
       terminalError = host.error('CLI_BUSY', 'Antigravity is applying its configuration', 409);
-      return 'stop';
-    }
-    if (runtime.composerDraft) {
-      terminalError = host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
       return 'stop';
     }
     if (runtime.status.phase === 'idle') return runtime;
@@ -250,193 +194,124 @@ async function dispatch(
     Boolean(runtime.stream && !runtime.stream.signal.aborted) &&
     Date.now() - (runtime.frameAt ?? 0) < 5000;
   if (id && !freshIdleSnapshot) await resync(hub, runtime, id);
-  const status = await nativeStatus(runtime);
-  if (!foregroundIdle(runtime, status) || (status?.conversation_id ?? '') !== (id ?? '')) {
+  const nativeIdle = async () => {
+    const status = await nativeStatus(runtime);
+    return foregroundIdle(runtime, status) && (status?.conversation_id ?? '') === (id ?? '');
+  };
+  if (runtime.pendingSubmit || !await nativeIdle()) {
     throw host.error('CLI_BUSY', 'Antigravity is waiting for the current operation', 409);
   }
+
   const terminal = await host.terminals.get(runtime.launch.terminalId);
-  const expectedId = id ?? '';
+  // The same lease covers opening the MCP panel, loading tools and entering the message.
+  const deadline = Date.now() + TERMINAL_BUDGET.muxInputLeaseMs;
   let boundFrame: TerminalSurfaceFrame | undefined;
-  let lastReadFrame: TerminalSurfaceFrame | undefined;
-  const read = async (expectedOwnedText?: string): Promise<CapturedComposer> => {
-    const surface = await runtime.surface.read({ control, expectedEpoch: terminal.epoch, expectedPane: boundFrame, expectedOwnedText });
+  let users = userBoundary(runtime.snapshot).length;
+  let fenceCommitted = false;
+  const abortCheck = () => {
     const current = host.view.session(request.context.session.id);
-    if (runtime.stopped || runtime.conflict || current?.terminalId !== terminal.id || (current.nativeSessionId ?? '') !== expectedId) {
-      throw host.error('AGY_IDENTITY_CONFLICT', 'The Antigravity terminal changed conversation', 409);
+    return runtime.stopped || runtime.conflict || runtime.cancelling
+      || current?.terminalId !== terminal.id || current.nativeSessionId !== id
+      || Boolean(runtime.snapshot && !cascadeIdle(runtime.snapshot))
+      || userBoundary(runtime.snapshot).length > users;
+  };
+  const read = async (): Promise<CapturedComposer> => {
+    const surface = await runtime.surface.read({ control, observe: true, expectedEpoch: terminal.epoch, expectedPane: boundFrame });
+    if (abortCheck()) {
+      throw host.error('AGY_INPUT_UNCONFIRMED', 'The Antigravity terminal changed conversation', 409);
     }
-    if (surface.frame) lastReadFrame = surface.frame;
+    boundFrame ??= surface.frame;
     const state: AgySurface = {
       choiceOpen: Boolean(surface.frame && choiceOpen(surface.frame, surface.reading)),
-      imageMarks: composerImageMarks(surface.frame, surface.reading),
+      attachments: composerAttachmentCount(surface.frame, surface.reading),
     };
     return { ...surface, state };
   };
-  const failNotReady = (reading: SurfaceReading, reason?: string): never => {
-    const draftOnly = editableComposer(reading)
-      && reading.draft === 'foreignDraft'
-      && !runtime.terminalBlocked
-      && reason !== 'password_input';
-    if (draftOnly) {
-      blockOnDraft(hub, runtime);
-      throw host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
-    }
-    if (
-      reason === 'foreign_draft'
-      || reason === 'password_input'
-      || reading.keyboard === 'dialog'
-      || runtime.terminalBlocked
-    ) {
-      blockOnTerminal(hub, runtime);
-      throw host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
-    }
-    runtime.status = { ...runtime.status, phase: 'starting' };
-    changed(hub, runtime);
-    schedule(hub, runtime);
-    throw host.error('CLI_BUSY', 'Antigravity is waiting for its input area to become ready', 409);
+  const editable = (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: AgySurface) =>
+    !frame.syncActive && !frame.passwordInput && !state?.choiceOpen
+    && editableComposer(reading) && reading.foreground === 'ready';
+  const canStart = (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: AgySurface) =>
+    editable(frame, reading, state) && readyComposer(reading) && state?.attachments === 0;
+  const beforeEnter = (frame: TerminalSurfaceFrame, reading: SurfaceReading, state?: AgySurface) => {
+    if (!editable(frame, reading, state) || reading.draft !== 'foreignDraft') return false;
+    const tray = hasAttachmentTray(frame, reading);
+    if (!images.length) return !tray;
+    return state?.attachments === images.length
+      && (!text || (tray ? reading.draftText !== '' : !imageOnlyDraft(reading)));
   };
-  const preMcp = await read();
-  if (!preMcp.frame || !readyComposer(preMcp.reading)) failNotReady(preMcp.reading);
-  boundFrame = preMcp.frame;
-  try {
-    await mcpReady(runtime, control);
-  } catch (error) {
-    if ((error as { code?: unknown }).code === 'CLI_INTERACTION_REQUIRED') blockOnTerminal(hub, runtime);
-    throw error;
-  }
 
-  const hasImages = images.length > 0;
-  let initial: PreparedComposer = { empty: true, draft: '', marks: '' };
-  let prepared: PreparedComposer = initial;
-  let users = 0;
-  let fenceCommitted = false;
-  let pasteError: unknown;
-  let enterPressed = false;
-  let enterFrameId = 0;
-  let enterReceipt: TerminalWriteReceipt | undefined;
-  let stagedDraft: string | undefined;
-  const frameAfterEnter = (frame: TerminalSurfaceFrame | undefined) =>
-    Boolean(frame && (frame.frameId > enterFrameId || (enterReceipt?.outputRevision !== undefined && isAfterWriteReceipt(frame, enterReceipt))));
-
-  const verifyBeforePaste = async () => {
-    const current = await read();
-    if (!stillPrepared(current, prepared)) {
-      pasteError = host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed the composer before pasting', 409);
-      throw pasteError;
-    }
-  };
-  const runPaste = async <T>(write: () => Promise<T>): Promise<T> => {
-    await verifyBeforePaste();
-    try {
-      return await write();
-    } catch (error) {
-      const code = (error as { code?: unknown } | undefined)?.code;
-      if (code !== 'PASTE_MODE_INACTIVE' && code !== 'SURFACE_EPOCH_MISMATCH') {
-        pasteError = error;
-      }
-      throw error;
-    }
-  };
-  const prepareEnter = async () => {
-    if (enterPressed) {
-      if (lastReadFrame) enterFrameId = lastReadFrame.frameId;
-      return;
-    }
-    if (await inputTaken(runtime, users, expectedId) !== false || runtime.stopped || runtime.conflict) {
-      throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed the conversation before submitting', 409);
-    }
-    const binding = await read(text);
-    if (
-      !binding.frame
-      || !editableComposer(binding.reading)
-      || (text ? !holdsText(binding, text, hasImages) : !stillPrepared(binding, prepared))
-      || (hasImages && binding.state.imageMarks !== prepared.marks)
-    ) {
-      throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity did not retain the prepared input before submitting', 409);
-    }
-    stagedDraft = binding.reading.draftText;
-    enterFrameId = binding.frame.frameId;
-    enterPressed = true;
-  };
   const runKeys = async <T>(keys: string[], write: () => Promise<T>): Promise<T> => {
-    const entering = keys.includes('Enter');
-    if (entering) await prepareEnter();
-    const out = await write();
-    if (entering && out && typeof out === 'object' && ('outputRevision' in out || 'surfaceEpoch' in out)) {
-      enterReceipt = out as TerminalWriteReceipt;
+    const submitting = keys.includes('Enter');
+    if (await inputTaken(runtime, users, id ?? '') !== false || abortCheck() || Date.now() >= deadline) {
+      throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed conversation before writing keys', 409);
     }
-    return out;
+    const current = await read();
+    const safe = current.frame && (submitting
+      ? beforeEnter(current.frame, current.reading, current.state)
+      : editable(current.frame, current.reading, current.state) && current.reading.draft === 'foreignDraft');
+    if (!safe) {
+      throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed its input area before writing keys', 409);
+    }
+    return write();
   };
-
-  const txControl: ComposerTxControl = {
-    paste: (value, submit, options) => runPaste(() => (options ? control.paste(value, submit, options) : control.paste(value, submit))),
-    keys: (keys, options) => runKeys(keys, () => (options ? control.keys(keys, options) : control.keys(keys))),
-    ...(control.writePaste
-      ? {
-          writePaste: (value, submit, options) =>
-            runPaste(() => (options ? control.writePaste!(value, submit, options) : control.writePaste!(value, submit))),
-        }
-      : {}),
-    ...(control.writeKeys
-      ? {
-          writeKeys: (keys, options) =>
-            runKeys(keys, () => (options ? control.writeKeys!(keys, options) : control.writeKeys!(keys))),
-        }
-      : {}),
-  };
-
-  const codec: DraftCodec<AgySurface> = {
-    ...AGY_DRAFT_CODEC,
-    chunk: rawText => {
-      const steps: PasteStep<AgySurface>[] = images.map(path => ({
-        kind: 'image',
-        text: path,
-        verify: (frame, reading, _accumulatedText, state) => {
-          const marks = state?.imageMarks ?? composerImageMarks(frame, reading);
-          if (!marks || marks === prepared.marks || (!emptyComposer(reading) && !imageOnlyDraft(reading))) {
-            return false;
-          }
-          prepared = preparedComposer({ frame, reading }, marks);
-          return true;
-        },
-      }));
-      if (rawText || steps.length === 0) {
-        steps.push({
-          kind: 'text',
-          text: rawText,
-          verify: (frame, reading, _accumulatedText, state) => {
-            if (hasImages && (state?.imageMarks ?? composerImageMarks(frame, reading)) !== prepared.marks) {
-              return false;
-            }
-            return holdsText({ frame, reading }, rawText, hasImages);
-          },
-        });
+  let stagedAttachments = 0;
+  const runPaste = async <T>(write: () => Promise<T>): Promise<T> => {
+    if (boundFrame?.outputRevision === undefined) {
+      const { frame, reading, state } = await read();
+      if (!frame || !editable(frame, reading, state) || state.attachments !== stagedAttachments
+        || (stagedAttachments ? !imageOnlyDraft(reading) : !readyComposer(reading))) {
+        throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed its input area before pasting', 409);
       }
-      return steps;
-    },
+    }
+    return write();
+  };
+  const txControl: ComposerTxControl = {
+    paste: (value, submit, options) => runPaste(() => options ? control.paste(value, submit, options) : control.paste(value, submit)),
+    keys: (keys, options) => runKeys(keys, () => options ? control.keys(keys, options) : control.keys(keys)),
+    ...(control.writePaste ? {
+      writePaste: (value, submit, options) =>
+        runPaste(() => options ? control.writePaste!(value, submit, options) : control.writePaste!(value, submit)),
+    } : {}),
+    ...(control.writeKeys ? {
+      writeKeys: (keys, options) => runKeys(keys, () => options ? control.writeKeys!(keys, options) : control.writeKeys!(keys)),
+    } : {}),
   };
 
-  const wake = runtime.surface.createWake({
-    mode: 'sync_or_quiet',
-    quietMs: 30,
-    maxIntervalMs: 80,
-    deltaOnly: true,
-    watchRowsFromBottom: 18,
-  });
+  const steps: PasteStep<AgySurface>[] = images.map((path, index) => ({
+    kind: 'image',
+    text: path,
+    verify: (frame, reading, _text, state) => {
+      if (!editable(frame, reading, state) || state?.attachments !== index + 1 || !imageOnlyDraft(reading)) return false;
+      stagedAttachments = index + 1;
+      return true;
+    },
+  }));
+  if (text || !steps.length) steps.push({ kind: 'text', text, verify: (frame, reading, _text, state) => beforeEnter(frame, reading, state) });
 
-  // No fallback send: any error after the fence is reconciled from native USER_INPUT records.
+  // After the fence, native USER_INPUT is the delivery evidence.
   const result = await stageAndSubmitComposer<AgySurface>({
     control: txControl,
     read,
     text,
-    codec,
-    wake,
-    canStart: (frame, reading, state) => {
-      if (!readyComposer(reading)) return false;
-      initial = preparedComposer({ frame, reading }, state?.imageMarks);
-      prepared = initial;
-      return true;
-    },
+    codec: { chunk: () => steps },
+    wake: runtime.surface.createWake({
+      mode: 'sync_or_quiet',
+      quietMs: 30,
+      maxIntervalMs: 80,
+      deltaOnly: true,
+      watchRowsFromBottom: 18,
+    }),
+    canStart,
     commitFence: async () => {
+      try {
+        await mcpReady(runtime, control);
+      } catch (error) {
+        if ((error as { code?: unknown }).code === 'CLI_INTERACTION_REQUIRED') blockOnTerminal(hub, runtime);
+        throw error;
+      }
+      if (!await nativeIdle() || abortCheck() || Date.now() >= deadline) {
+        throw host.error('CLI_BUSY', 'Antigravity is waiting for the current operation', 409);
+      }
       users = userBoundary(runtime.snapshot).length;
       await host.commitDispatchFence(request.runId, {
         nativeSessionId: id,
@@ -458,102 +333,37 @@ async function dispatch(
       });
       fenceCommitted = true;
     },
-    stageTimeoutMs: PASTE_WAIT_MS,
-    stageIntervalMs: PASTE_POLL_MS,
-    wipe: {
-      keys: ['C-u', 'C-k', 'BSpace'],
-      keyPauseMs: WIPE_KEY_PAUSE_MS,
-      maxRounds: MAX_WIPE_ROUNDS,
-      settleMs: WITHDRAW_SETTLE_MS,
-      abortCheck: async () => {
-        if (pasteError !== undefined) return true;
-        if (runtime.stopped || runtime.conflict) return true;
-        if (await inputTaken(runtime, users, expectedId)) return true;
-        const currentStatus = await nativeStatus(runtime).catch(() => undefined);
-        return !foregroundIdle(runtime, currentStatus) || (currentStatus?.conversation_id ?? '') !== expectedId;
-      },
-      canWithdraw: (frame, reading, state) =>
-        (state?.imageMarks ?? composerImageMarks(frame, reading)) === initial.marks,
+    abortCheck,
+    exclusive: {
+      deadline,
+      // agy clears both the text and the attachment tray on double Escape.
+      reset: { authorized: request.replaceInput === true, keys: ['Escape', 'Escape'], canReset: editable },
+      beforeEnter,
     },
-    submit: {
-      mode: 'guarded_retry',
-      minResendGapMs: SUBMIT_RESEND_POLL_MS,
-      maxRetries: SUBMIT_RESEND_LIMIT,
-      confirmTimeoutMs: SUBMIT_RESEND_WINDOW_MS,
-      confirmIntervalMs: SUBMIT_RECHECK_MS,
-      abortOverlay: (_frame, _reading, state) =>
-        Boolean(state?.choiceOpen) || runtime.stopped || Boolean(runtime.conflict),
-      isTaken: async (frame, reading, state) => {
-        if (await inputTaken(runtime, users, expectedId) === true) return true;
-        if (!frame || !frameAfterEnter(frame) || frame.syncActive === true) return false;
-        const marks = state?.imageMarks ?? composerImageMarks(frame, reading);
-        return emptyComposer(reading) && (!hasImages || marks !== prepared.marks);
-      },
-      canResend: async (frame, reading, _attempt, state) => {
-        if (runtime.stopped || runtime.conflict) return false;
-        if (state?.choiceOpen || choiceOpen(frame, reading)) return false;
-        if (await inputTaken(runtime, users, expectedId) !== false) return false;
-        if (!editableComposer(reading)) return false;
-        const marks = state?.imageMarks ?? composerImageMarks(frame, reading);
-        if (hasImages && marks !== prepared.marks) return false;
-        if (text) return !emptyComposer(reading) && reading.draftText === stagedDraft;
-        return stillPrepared({ frame, reading, state: { choiceOpen: false, imageMarks: marks } }, prepared);
-      },
-    },
+    submit: { mode: 'single' },
   });
 
-  if (pasteError !== undefined) throw pasteError;
   if (result.status === 'submitted') return { users, conversationId: id };
-
-  if (result.status === 'blocked') {
-    if (!fenceCommitted) failNotReady(result.reading, result.reason);
-    throw host.error(
-      'AGY_INPUT_UNCONFIRMED',
-      `Antigravity blocked staging after committing the dispatch fence (${sendDiagnostic(result.reading, result.reason)})`,
-      409,
-    );
-  }
-
-  if (result.status === 'withdrawn') {
-    if (result.clean) {
-      await owned(runtime);
-      throw host.error(
-        'NATIVE_INPUT_NOT_TAKEN',
-        `The CLI did not take the message and the input box is clean (${sendDiagnostic(result.reading)})`,
-        409,
-      );
+  if (result.status === 'blocked' && !fenceCommitted) {
+    const { reading, reason } = result;
+    if (reading.keyboard === 'dialog' || reason === 'password_input' || runtime.terminalBlocked) {
+      blockOnTerminal(hub, runtime);
+      throw host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has an open dialog', 409);
     }
-    throw host.error(
-      'AGY_INPUT_UNCONFIRMED',
-      `Antigravity has not confirmed the pasted input (${sendDiagnostic(result.reading, result.reason)})`,
-      409,
-    );
-  }
-
-  if (result.enterCount > 0) {
-    if (
-      result.reason === 'overlay_aborted'
-      && result.state?.choiceOpen
-      && frameAfterEnter(result.frame)
-    ) {
-      return { users, conversationId: id };
+    if (reason === 'reset_unconfirmed') {
+      throw host.error('NATIVE_INPUT_NOT_TAKEN', 'Antigravity did not confirm that the previous input was cleared', 409);
     }
-    if (await inputTaken(runtime, users, expectedId) === true) return { users, conversationId: id };
-    if (!runtime.stopped && !runtime.conflict) {
-      const final = await read();
-      if (
-        frameAfterEnter(final.frame)
-        && (final.state.choiceOpen
-          || (emptyComposer(final.reading) && (!hasImages || final.state.imageMarks !== prepared.marks)))
-      ) {
-        return { users, conversationId: id };
-      }
+    if (reason === 'foreign_draft' || reading.draft === 'foreignDraft') {
+      throw host.error('NATIVE_INPUT_NOT_TAKEN', 'The Antigravity terminal contains unsent input', 409);
     }
+    runtime.status = { ...runtime.status, phase: 'starting' };
+    changed(hub, runtime);
+    schedule(hub, runtime);
+    throw host.error('CLI_BUSY', 'Antigravity is waiting for its input area to become ready', 409);
   }
-
   throw host.error(
     'AGY_INPUT_UNCONFIRMED',
-    `Antigravity could not confirm the input after submitting (${sendDiagnostic(result.reading, `enters=${result.enterCount}`)})`,
+    `Antigravity could not confirm the input (${sendDiagnostic(result.reading, result.reason)})`,
     409,
   );
 }

@@ -176,6 +176,7 @@ export const RunStandingSchema = z.object({
 });
 
 export const NativeRunDetailsSchema = z.object({
+  replaceInput: z.boolean().optional(),
   checkpointAttempted: z.boolean().optional(),
   input: NativeRunInputSchema,
   contextSnapshots: z.array(CapturedSessionReferenceSchema).optional(),

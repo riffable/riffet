@@ -21,7 +21,7 @@ const LONG_TOOL = 'printf "tool started\\n"; sleep 40';
 const STREAM_TEXT = Array.from({ length: 10 }, (_, i) =>
   `Sample paragraph ${i + 1}. Each paragraph has enough words to demonstrate incremental output in the terminal.`).join('\n\n');
 const SPINNER = /^[·✢✳✶✻✽]\s+[^\n]+…/m;
-const GROUPS = ['composer', 'hardware', 'spinner', 'stream', 'settle', 'interrupt', 'shell', 'agent', 'permission', 'question', '429', '500', 'disconnect',
+const GROUPS = ['composer', 'wrap', 'hardware', 'spinner', 'stream', 'settle', 'interrupt', 'shell', 'agent', 'permission', 'question', '429', '500', 'disconnect',
   'transition-shell', 'transition-shells', 'transition-list-stop', 'transition-list-stop-two', 'transition-footer',
   'transition-agent', 'transition-agent-composer', 'transition-question', 'transition-question-up', 'transition-free-text'] as const;
 type Group = typeof GROUPS[number];
@@ -117,11 +117,11 @@ export async function recordMockClaudeFrames(out: string, version: string, cli: 
       await writeSurfaceRecording(out, version, scenario, captures, redact);
       console.log(`${scenario}: ${captures.length} frame(s)`);
     };
-    async function run(name: Group, scenario: (pane: Pane) => Promise<void>, permissionMode = 'bypassPermissions'): Promise<void> {
+    async function run(name: Group, scenario: (pane: Pane) => Promise<void>, permissionMode = 'bypassPermissions', cols = 100): Promise<void> {
       if (groups.length && !groups.includes(name)) return;
       let id: string | undefined;
       try {
-        ({ id } = await terminal.create(project, { kind: 'login', cols: 100, rows: 40,
+        ({ id } = await terminal.create(project, { kind: 'login', cols, rows: 40,
           appearance: { foreground: '#eeeeee', background: '#181818' }, launchSpec: {
             cwd: projectDir, command: cli,
             args: ['--model', MODEL, '--permission-mode', permissionMode, '--strict-mcp-config',
@@ -330,6 +330,19 @@ export async function recordMockClaudeFrames(out: string, version: string, cli: 
       await pane.wait('cleared paste chip', vacant);
       await pane.paste('fixture-composer', true);
       await save('composer-empty', await pane.wait('empty composer after answer', text => idle(text) && composer(text) === '' && /⏺ mock-ok/.test(text)));
+    });
+    for (const cols of [177, 202]) {
+      await run('wrap', async pane => {
+        // 173 editable columns on the narrower pane. The two spaces land on the break.
+        await pane.paste('测试'.repeat(42) + ' Demo  终点');
+        await save(`composer-wrap-spaces-${cols}`, await pane.wait('two spaces',
+          (text, { frame }) => text.includes('终点') && (frame.quietMs ?? 0) >= 80));
+      }, undefined, cols);
+    }
+    await run('wrap', async pane => {
+      await pane.paste('send\nme');
+      await save('composer-explicit-newline', await pane.wait('explicit newline',
+        (text, { frame }) => composer(text) === 'sendme' && (frame.quietMs ?? 0) >= 80));
     });
     await run('hardware', async pane => {
       await save('composer-hardware-cursor', await pane.wait('visible hardware cursor',

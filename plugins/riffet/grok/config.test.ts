@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GROK_HOOK_EVENTS, GROK_KEY_ENV, grokConfigToml, grokContinuationKey, modelKeys, parseGrokProfile, prepareGrokHome, grokBaseUrl } from './config.js';
 import { tomlString } from './toml.js';
-import { GROK_DRAFT_CODEC, grokDraftOwnedPrefix, grokPasteMatches, inspectGrokSurface, readGrokScreen, idleScreen } from './screen.js';
-import { matchesDraftCodec, surfaceFrameFromString } from '@riffet/plugin-api/kit';
+import { inspectGrokSurface, readGrokScreen, idleScreen } from './screen.js';
+import { surfaceFrameFromString } from '@riffet/plugin-api/kit';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -104,10 +104,6 @@ describe('grok screen', () => {
     // Scrollbar glyphs (`▃`, `█`) are excluded from the input zone.
     expect(surface.reading.draftText).not.toContain('█');
     expect(surface.reading.draftText).not.toContain('▃');
-    const longText = `PREFIX ${surface.reading.draftText!.replace(/\n/g, '')}`;
-    expect(grokPasteMatches(surface, longText)).toBe(true);
-    expect(grokPasteMatches(surface, `${longText} EXTRA`)).toBe(false);
-    expect(grokDraftOwnedPrefix(surface, 'unrelated foreign draft')).toBe(false);
     const retrying = inspectGrokSurface(surfaceFrameFromString(`  Connection failed | Retrying (attempt 3)\n${idle}`, { styleAvailable: false }));
     expect(retrying.retrying).toBe(true);
     expect(retrying.state.busy).toBe(true);
@@ -131,15 +127,7 @@ describe('grok screen', () => {
     expect(bootingRetry).toMatchObject({ retrying: true, state: { ready: false, busy: true } });
     const kbChip = await readFile(new URL('./fixtures/screens/2.0.15/pasted-32kb.txt', import.meta.url), 'utf8');
     const kbSurface = inspectGrokSurface(surfaceFrameFromString(kbChip, { styleAvailable: false }));
-    expect(grokPasteMatches(kbSurface, 'x'.repeat(32_399))).toBe(true);
-    expect(grokPasteMatches(kbSurface, 'x'.repeat(500))).toBe(false);
-    // GROK_DRAFT_CODEC integrates the same chip, scrolled suffix, and owned-prefix checks into matchesDraftCodec.
-    const kbFrame = surfaceFrameFromString(kbChip, { styleAvailable: false });
-    expect(matchesDraftCodec(kbFrame, kbSurface.reading, 'x'.repeat(32_399), GROK_DRAFT_CODEC)).toBe(true);
-    expect(matchesDraftCodec(kbFrame, kbSurface.reading, 'x'.repeat(500), GROK_DRAFT_CODEC)).toBe(false);
-    expect(matchesDraftCodec(frame, surface.reading, longText, GROK_DRAFT_CODEC)).toBe(true);
-    expect(matchesDraftCodec(frame, surface.reading, `${longText} EXTRA`, GROK_DRAFT_CODEC)).toBe(false);
-    expect(GROK_DRAFT_CODEC.isOwnedPrefix?.(surface.reading.draftText ?? '', 'unrelated foreign draft', frame, surface.reading)).toBe(false);
+    expect(kbSurface.reading).toMatchObject({ keyboard: 'main_composer', draft: 'foreignDraft' });
   });
 
   it('isolates live composer and overlays from poisoned transcript prose', () => {

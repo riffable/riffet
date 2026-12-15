@@ -296,6 +296,11 @@ function rowRange(grid: CellGrid, zone: SurfaceZone | undefined): string[] {
   return Array.from({ length: zone.bottom - zone.top }, (_, index) => grid.rowText(zone.top + index) ?? '');
 }
 
+// Escape changes editing mode in Vim. Only interpret the mode marker in the footer.
+export function claudeVimMode(grid: CellGrid, footer: SurfaceZone): boolean {
+  return rowRange(grid, footer).some(line => /^-- (?:INSERT|NORMAL) --/.test(line.trimStart()));
+}
+
 function statusRow(grid: CellGrid, y: number, right = grid.cols): string {
   if (right === grid.cols) return grid.rowText(y) ?? '';
   let text = '';

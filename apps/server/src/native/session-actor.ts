@@ -455,12 +455,12 @@ export class SessionActor {
     if (!candidate) { this.lastReleaseProbe = undefined; return; }
     let session: Session;
     try { session = this.store.getSession(this.sessionId); } catch { return; }
-    if (session.archivedAt || !session.nativeSessionId || !session.terminalId
+    if (session.archivedAt || session.terminalHold || !session.nativeSessionId
       || this.host.workspaceReserved(session) || this.native.pending?.(session.backendId ?? '')) return;
     const status = this.readStatus(this.sessionId);
     if (!eligibleForLaterTurnRelease(status)) return;
     const latestQueued = runs.findLast(run => queuedMessage(run, 'native/session-actor.laterTurn.latestQueued'));
-    const terminal = this.store.findTerminal(session.terminalId);
+    const terminal = session.terminalId ? this.store.findTerminal(session.terminalId) : undefined;
     const activeTurnId = status?.activeTurn?.turnId ?? status?.activeTurnId;
     const key = JSON.stringify([candidate.id, session.nativeSessionId, session.terminalId, terminal?.epoch, Boolean(terminal?.ownerId), status?.phase, activeTurnId, latestQueued?.id]);
     const previous = this.lastReleaseProbe?.key === key ? this.lastReleaseProbe : undefined;

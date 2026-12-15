@@ -346,12 +346,16 @@ export interface NativeBackendSendRequest {
   input: NativeRunInput;
   /** User-authored text before context injection; use for command and skill classification. */
   sourceText?: string;
+  /** An explicit conversation send may replace unsubmitted terminal input. Never implied by delivery. */
+  replaceInput?: boolean;
   config: NativeRunConfig;
-  /** Call once immediately before the first irreversible provider request or terminal write. */
+  /** Call once immediately before sending the provider request or pasting its input. */
   commitDispatchFence(binding?: NativeDispatchBinding): Run;
+  /** Same attempt only. Persist the paste receipt and the intent to press Enter before issuing the key. */
+  onInputProgress?(phase: 'pasted' | 'submitting'): void;
   /** Replace the running turn with this message, the provider's own way; only for drivers declaring `sendsNow`. */
   now?: boolean;
-  /** Re-check a targeted stop immediately before the provider write. The same guard `interrupt` installs. */
+  /** Re-check cancellation before replacing input and any targeted stop before the provider write. */
   beforeWrite?: (allowEnded?: boolean) => void;
 }
 

@@ -109,14 +109,13 @@ function mayReleaseInput(
   return Boolean(native && agree('native/actor-recovery.mayReleaseInput',
     (native.delivery === 'uncertain' || native.delivery === 'observed' && native.stage === 'stop_unconfirmed') && !native.queueReleasedAt,
     life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'delivered' && (execution?.kind === 'unresolved' || execution?.kind === 'running' && execution.stopUnconfirmed === true))
-    && !session.archivedAt && !deps.getInterrupting() && !deps.workspaceReserved(session)
+    && !session.archivedAt && !session.terminalHold && !deps.getInterrupting() && !deps.workspaceReserved(session)
+    && (!native.backendId || native.backendId === session.backendId)
     && (options.allowBusy ? eligibleForLaterTurnRelease(status) : idleForRecovery(status))
     && (native.nativeSessionId
-      ? native.nativeSessionId === session.nativeSessionId && (options.allowRecreatedTerminal
-        ? Boolean(session.terminalId) && (!native.backendId || native.backendId === session.backendId)
-        : (!native.terminalId || native.terminalId === session.terminalId))
-      : Boolean(session.terminalId) && (!native.backendId || native.backendId === session.backendId)
-        && native.terminalId === session.terminalId));
+      ? native.nativeSessionId === session.nativeSessionId && (!native.terminalId || native.terminalId === session.terminalId
+        || Boolean(options.allowRecreatedTerminal && session.terminalId))
+      : Boolean(session.terminalId) && native.terminalId === session.terminalId));
 }
 
 /** Automatically releases a non-steer uncertain send once the backend proves a later distinct turn is running or completed with no leftover input. */

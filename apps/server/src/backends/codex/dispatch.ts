@@ -21,7 +21,6 @@ import type { CodexInteractions } from './pending.js';
 import type { CodexSettings } from './settings.js';
 import { reportedStandingPermission } from './standing.js';
 import type { CodexSubagents } from './subagents.js';
-import type { CodexTerminal } from './terminal.js';
 import type { CodexThread } from './thread.js';
 import type { CodexTurns } from './turns.js';
 import type { RpcThread } from './types.js';
@@ -76,7 +75,6 @@ export interface CodexDispatchContext {
   readonly subagents: CodexSubagents;
   readonly sync: CodexHistorySync;
   readonly reader: CodexHistoryReader;
-  readonly terminal: CodexTerminal;
   threadId(): string | undefined;
   status(): NativeStatus;
   /** The blocking request the card shows. */
@@ -164,10 +162,7 @@ export class CodexDispatch {
       throw new AppError('STEER_UNSUPPORTED', `This ${this.ctx.flavor.label} app-server requires version ${STEER_MIN_VERSIONS[this.ctx.flavor.id]} or newer with verified steering receipts.`, 409);
     }
     this.assertSteerTarget(input.target);
-    const terminal = this.ctx.terminal.id ? await this.ctx.host.terminal.get(this.ctx.terminal.id).catch(() => undefined) : undefined;
     this.ctx.turns.restoreCommands(input.target.turnId);
-    // All asynchronous preparation precedes the final identity check and durable write fence.
-    this.assertSteerTarget(input.target);
     const target = input.target;
     // A turn started in the native TUI may have no Riffet owner. Its steering input must not
     // become the execution owner just because it is the first Riffet command we observe.
@@ -186,7 +181,6 @@ export class CodexDispatch {
     input.commitDispatchFence({
       backendId: this.ctx.flavor.id, nativeSessionId: target.nativeSessionId, nativeTurnId: target.turnId,
       ...(ownerRunId ? { ownerRunId } : {}),
-      ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
       baselineSequence: this.ctx.log.headSequence, renderedText: input.renderedText,
       ...(resolvedConfig ? { resolvedConfig } : {}),
     });
@@ -219,20 +213,21 @@ export class CodexDispatch {
     const requestedModel = input.config.model ?? str(this.ctx.profileConfig.defaultModel);
     const requestedSelection = parseNativeModelSelection(requestedModel);
     const submittedAt = new Date().toISOString();
-    this.ctx.turns.submitCommand(input.commandId, input.runId, submittedAt);
     const transport = this.ctx.connection.requireTransport();
     const modeObservation = this.ctx.settings.modeObservation;
     const modelSelection = await resolveModelSelection(transport, this.ctx.flavor, requestedSelection);
     const effort = nativeModelEffort(modelSelection);
     const serviceTier = fastServiceTier(this.ctx.flavor, modelSelection.model, nativeModelFast(modelSelection));
     const backendVariant = modelBackendVariant(this.ctx.flavor, modelSelection);
-    const terminal = this.ctx.terminal.id ? await this.ctx.host.terminal.get(this.ctx.terminal.id).catch(() => undefined) : undefined;
     // A resolved candidate can require authoritative readback. Do not send its next turn in
     // the earlier observed mode merely because the resolution receipt completed first.
     while (this.ctx.settings.modeReconciliation) await this.ctx.settings.modeReconciliation;
     // Ordinary send follows the current foreground, unlike an explicit user-targeted steer.
-    // Select after the final terminal await; a completed/replaced turn must never be steered.
+    // A companion terminal is optional. Only the live RPC transport and thread authorize dispatch.
     this.ctx.connection.assertWritable();
+    if (transport !== this.ctx.connection.transport || input.nativeSessionId !== this.ctx.threadId()) {
+      throw new AppError('CLI_BUSY', 'The provider connection changed during message preparation', 409);
+    }
     const activeTurnId = this.ctx.turns.unsettledActiveTurnId;
     // The TUI may tighten permissions or resolve a mode decision during preparation. Fence and
     // submit the same effective config, not the adapter's earlier snapshot.
@@ -244,7 +239,6 @@ export class CodexDispatch {
     const binding = {
       backendId: this.ctx.flavor.id,
       nativeSessionId: input.nativeSessionId,
-      ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
       baselineSequence: this.ctx.log.headSequence,
       renderedText: input.renderedText,
       slashCommand: false,
@@ -256,6 +250,7 @@ export class CodexDispatch {
       },
     };
     input.commitDispatchFence(binding);
+    this.ctx.turns.submitCommand(input.commandId, input.runId, submittedAt);
     const permission = permissionOf(input.config.approval, this.ctx.flavor.id);
     // Codex states the sandbox per turn. TRAE inherits its observed native permissions unless
     // the requested mode changed, preserving profile modifications made in the TUI.
@@ -367,7 +362,6 @@ export class CodexDispatch {
     };
     assertIdle();
     const transport = this.ctx.connection.requireTransport();
-    const terminal = this.ctx.terminal.id ? await this.ctx.host.terminal.get(this.ctx.terminal.id).catch(() => undefined) : undefined;
     // The setter ACK is not application evidence. Verify the final native snapshot after all
     // other preparation awaits, including on fresh threads, before the irreversible command.
     const verified = canStartTurn
@@ -380,7 +374,6 @@ export class CodexDispatch {
     }
     input.config = verified.config;
     input.commitDispatchFence({ backendId: this.ctx.flavor.id, nativeSessionId: input.nativeSessionId,
-      ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
       baselineSequence: this.ctx.log.headSequence, renderedText: input.renderedText, resolvedConfig: input.config, slashCommand: true });
     const context = { transport, threadId: input.nativeSessionId, settings: this.ctx.settings };
     if (receipt === 'response') {

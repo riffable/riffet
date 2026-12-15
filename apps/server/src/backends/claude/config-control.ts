@@ -13,7 +13,6 @@ const configWaitLabels: Record<AdmissionRejection['reason'], Record<string, stri
   write_in_progress: { 'zh-Hans': '发送完成后生效', en: 'Applies after sending' },
   starting: { 'zh-Hans': 'Agent 启动后生效', en: 'Applies after agent starts' },
   surface_unknown: { 'zh-Hans': '等待终端可输入后生效', en: 'Waiting for terminal prompt' },
-  composer_draft: { 'zh-Hans': '处理终端未发送内容后生效', en: 'Clear terminal draft to apply' },
   binding_changed: { 'zh-Hans': '终端重连后生效', en: 'Applies after terminal reconnects' },
 };
 
@@ -28,7 +27,7 @@ export function relaunchControl({ reason, canEnd, tasks, terminalId, epoch, revi
   needsTerminal: boolean;
 }): { legacy: NativeRuntimeControl; wait: NativeConfigWait } {
   const taskRevision = createHash('sha256').update(JSON.stringify(tasks.map(task => task.taskId).sort())).digest('hex');
-  const canDiscard = reason === 'live_background_work' || reason === 'background_unknown' || reason === 'composer_draft' || reason === 'surface_unknown';
+  const canDiscard = reason === 'live_background_work' || reason === 'background_unknown' || reason === 'surface_unknown';
   const token = `${reason}:${terminalId ?? ''}:${epoch ?? ''}:${revision ?? 0}:${taskRevision}`;
   const taskNames = tasks.map(task => task.description || task.taskId).join('\n');
   const legacy: NativeRuntimeControl = {

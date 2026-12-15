@@ -37,6 +37,9 @@ Riffet 终端单宿主管理：通过自研静态单二进制宿主 `riffet-mux`
 
 ## 外部行为
 
+- `terminal-lock.ts#TerminalLock` 持有本机交互锁期间，支持 `input_lease` 的 Mux 在同一连接独占输入，写完 PTY 才回 `writeComplete`。其他连接按键被拒绝，不缓冲。部分写入后断开会隔离该终端输入，需重启该终端。
+- 画面和字节流报告同一 `outputRevision` 时只推进一次。旧连接退出探测返回后检查是否已有新连接接管。仅控制权换手也会改变 epoch，此时仍要恢复连接或结算退出。后台尺寸恢复要等独占结束再确认无人查看。
+
 - Shell 的端口和 OOM 计数只在 attach、命令边界和前台命令变化后采样。信号只发给同一已核验进程树中的已绑定后代。OSC 通知和长命令提醒进入收件箱。
 - 快照与录制留在终端所属服务器的私有数据目录。快照导出要求 mux 支持密码输入复查，录制屏蔽密码输入期间的输出并从录制开始时记录。
 - 直接子进程由 `riffet-mux` 宿主独占回收。强停期限内未收到 waitpid 退出结果时返回 `MUX_EXIT_UNCONFIRMED`，保留 socket 等待 SIGCHLD。客户端在同一连接核实退出后发 `ack_destroy`，只有持锁的宿主能删除 socket 和锁文件；Linux 下带 `--cgroup-root` 启动的宿主在最终收尾时排空并清理 cgroup 叶子。

@@ -2653,6 +2653,11 @@ msgid "error.TERMINAL_STILL_RUNNING"
 msgstr "终端中的进程仍在运行"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_WRITE_INCOMPLETE"
+msgstr "终端输入未写完，请重启该终端后再发送。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TITLE_MODEL_FAILED"
 msgstr "{message}"

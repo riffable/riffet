@@ -8,7 +8,7 @@ import { strictInputHandle } from './strict-input-handle.js';
 import { workspaceChatsDir } from './chat-store.js';
 import { readJobLog } from './job-log.js';
 import {
-  captureCursorPane, createCursorSurfaceWake, cursorComposerEmpty, matchesCursorBinding,
+  captureCursorPane, createCursorSurfaceWake, matchesCursorBinding,
   readCursorControlSample, watchCursorSurface,
 } from './screen.js';
 import { cursorTerminalSteerIdle } from './steer-surface.js';
@@ -23,8 +23,7 @@ import {
 } from './watch.js';
 import { openPaths } from './open-stores.js';
 import {
-  assertNotWaitingForLogin, clearComposerInput, clearRestoredDraft, CURSOR_INTERACTION_WATCH_OPTIONS,
-  leaveSubview, restoredDraftMatches, waitForPrompt, writePrompt,
+  assertNotWaitingForLogin, CURSOR_INTERACTION_WATCH_OPTIONS, leaveSubview, withReadyPrompt, writePrompt,
 } from './input-delivery.js';
 import { confirmInterrupt, type InterruptOptions } from './interrupt.js';
 import { stopTask, type TaskTarget } from './task-stop.js';
@@ -526,16 +525,15 @@ export class NativeService {
 
   /** Recheck and write under the existing terminal transaction; the callback commits the write fence, and is awaited before the write (`host.commitDispatchFence` is asynchronous). */
   async deliver(session: AgentSessionView, text: string, beforeWrite: (info: DeliveryTarget) => void | Promise<void>,
-    proveFallback?: (info: DeliveryTarget) => Promise<boolean>, runId?: string): Promise<void> {
+    { proveFallback, replaceInput }: { proveFallback?: (info: DeliveryTarget) => Promise<boolean>; replaceInput?: boolean } = {}): Promise<void> {
     if (!session.terminalId) throw new AppError('TERMINAL_NOT_RUNNING', 'The CLI has not started', 409);
     const tracker = this.watches.get(session.id)?.surface;
-    await waitForPrompt(this.port, session.id, session.terminalId, () => this.watches.get(session.id)?.booting, tracker);
-    await this.port.terminals.interact(session.terminalId, async (raw) => {
+    const id = session.terminalId;
+    await withReadyPrompt(this.port, session.id, id, () => this.watches.get(session.id)?.booting, tracker, async (raw, signal) => {
       // Submit path: writes that are silently rejected must throw, never resolve as success.
       const control = strictInputHandle(raw);
-      const info = await this.port.terminals.get(session.terminalId!);
-      const readSample = (expectedOwnedText?: string) =>
-        readCursorControlSample(control, info, tracker, expectedOwnedText, this.port.terminals);
+      const info = await this.port.terminals.get(id);
+      const readSample = () => readCursorControlSample(control, info, tracker, this.port.terminals);
       const wake = createCursorSurfaceWake(this.port.terminals, info.id, CURSOR_INTERACTION_WATCH_OPTIONS);
       const initialSample = await readSample();
       const unproven = () => new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The Cursor tray input is still unconfirmed', 409);
@@ -544,9 +542,6 @@ export class NativeService {
         return !!frame && cursorTerminalSteerIdle(frame);
       };
       if (proveFallback && (info.ownerId || !await empty())) throw unproven();
-      if (info.ownerId && initialSample && !cursorComposerEmpty(initialSample.surface)) {
-        throw new AppError('CLI_BUSY', 'The terminal is currently controlled in the browser; release control or clear the draft first', 409);
-      }
       const sample = proveFallback ? initialSample : await leaveSubview(control, readSample, initialSample, wake);
       const surface = sample?.surface;
       const interaction = await this.port.dialogs.current(session.id);
@@ -559,24 +554,19 @@ export class NativeService {
       const current = this.port.getSession(session.id);
       this.refreshTurnIdentity(current);
       if (this.turns.hasOpenTurn(current, this.turns.activeLiveTurn(current))) throw new AppError('CLI_BUSY', 'The CLI still has an active turn; the message stays queued', 409);
-      if (!proveFallback && sample && !await clearComposerInput(control, readSample, sample, undefined, wake)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; the message stays queued', 409);
       const target = await this.deliveryTarget(session.id, info);
       if (proveFallback && (!await proveFallback(target) || !await empty())) throw unproven();
       const watch = this.watches.get(session.id);
       await writePrompt(control, readSample, text, {
         wake,
-        commitFence: async () => {
-          await beforeWrite(target);
-          if (watch) {
-            watch.submittedInput = undefined;
-            watch.failedDraftBlocked = undefined;
-            const emptySample = await readSample();
-            const owner = runId ?? (await this.port.unfinishedRuns(session.id)).find(run => run.delivery === 'dispatching' && !run.intent)?.id;
-            if (owner && target.chatId && !info.ownerId && emptySample && cursorComposerEmpty(emptySample.surface)) {
-              watch.submittedInput = { runId: owner, terminalId: info.id, epoch: info.epoch, nativeSessionId: target.chatId, text };
-            }
-          }
+        replaceInput: replaceInput === true && !proveFallback,
+        current: () => {
+          if (signal.aborted || watch?.closed) return false;
+          const bound = this.port.getSession(session.id);
+          return !bound.terminalHold && bound.terminalId === id && (!target.chatId || bound.nativeSessionId === target.chatId)
+            && !this.turns.hasOpenTurn(bound, this.turns.activeLiveTurn(bound));
         },
+        commitFence: () => beforeWrite(target),
       });
       if (watch && /^\/clear(?:\s|$)/.test(text.trim())) watch.clearedAt = Date.now();
     });
@@ -896,7 +886,6 @@ export class NativeService {
     const activeTurn = status.phase !== 'offline' ? this.turnObserver?.activeTurn(session) : undefined;
     if (!activeTurn && status.phase === 'busy') this.turnObserver?.unnamedBusy?.(session);
     this.turns.observeSettledTurn(watch, session, idlePane, activeTurn?.turnId);
-    if (idlePane && (idlePane.error || watch.submittedInput)) await this.clearFailedDraft(watch, session, idlePane);
     const next: NativeStatus = {
       ...status,
       ...(activeTurn ? { activeTurn } : {}),
@@ -916,46 +905,6 @@ export class NativeService {
     if (observedApproval) this.followApproval(watch, session, observedApproval);
     // The tick knows the phase, which is exactly what a deferred switch waits for.
     this.configs.schedulePending(session);
-  }
-
-  private async clearFailedDraft(watch: Watch, session: AgentSessionView, pane: IdlePane): Promise<void> {
-    const nativeSessionId = session.nativeSessionId;
-    const live = nativeSessionId ? this.options.live?.read(nativeSessionId) : undefined;
-    const turnId = live?.broken !== undefined && live.prompt === watch.submittedInput?.text
-      ? liveStoreTurn(live, watch.chat) : watch.chat?.turnId();
-    if (!turnId || !nativeSessionId || session.terminalHold) return;
-    const run = this.port.runsOfTurn(session.id, nativeSessionId, turnId).find(run => !run.intent);
-    const input = watch.submittedInput;
-    const leased = !!input && input.runId === run?.id && input.terminalId === pane.terminalId && input.epoch === pane.epoch
-      && input.nativeSessionId === nativeSessionId;
-    if (run?.state !== 'failed' || run.stage !== 'provider_failed' || !run.renderedText || watch.clearedFailedDraft === run.id || watch.failedDraftBlocked === run.id) return;
-    const stillOwned = () => {
-      const current = this.port.getSession(session.id);
-      const terminal = this.port.findTerminal(pane.terminalId);
-      return !watch.closed && !current.terminalHold && !current.archivedAt && (!leased || watch.submittedInput === input)
-        && current.nativeSessionId === nativeSessionId && current.terminalId === pane.terminalId
-        && (leased ? cursorLiveTurnIs(this.options.live?.read(nativeSessionId), turnId) : watch.chat?.turnId() === turnId) && terminal?.state === 'running' && terminal.epoch === pane.epoch && !terminal.ownerId
-        && !this.turnObserver?.activeTurn(current);
-    };
-    if (!stillOwned()) return;
-    const submitted = leased ? input!.text : run.renderedText;
-    const paneError = pane.restoredInput ? pane.paneError : pane.error;
-    let cleared = false;
-    let matched = false;
-    await this.port.terminals.interact(pane.terminalId, async raw => {
-      const control = strictInputHandle(raw);
-      const terminal = await this.port.terminals.get(pane.terminalId);
-      const readSample = () => readCursorControlSample(control, terminal, undefined, undefined, this.port.terminals);
-      const wake = createCursorSurfaceWake(this.port.terminals, pane.terminalId, CURSOR_INTERACTION_WATCH_OPTIONS);
-      const sample = await readSample();
-      if (!sample || (paneError !== undefined && sample.surface.state.error !== paneError) || !restoredDraftMatches(sample.surface, submitted, leased) || !stillOwned()) return;
-      matched = true;
-      cleared = await clearRestoredDraft(control, readSample, sample, submitted, () => {
-        if (!stillOwned()) throw new AppError('CLI_BUSY', 'The terminal owner changed', 409);
-      }, leased, wake);
-      if (cleared) { watch.clearedFailedDraft = run.id; watch.failedDraftBlocked = undefined; }
-    }).catch(() => undefined);
-    if (!cleared && matched && stillOwned()) watch.failedDraftBlocked = run.id;
   }
 
   /**

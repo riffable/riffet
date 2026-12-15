@@ -48,7 +48,7 @@
   </picture>
 </p>
 
-- 写路径：`POST /api/sessions/:id/native/send` 以 `commandId` 去重并写入 `runs`，`NativeDispatcher` 经 `admission()` 放行，提交栅栏后调用驱动。
+- 写路径：`POST /api/sessions/:id/native/send` 以 `commandId` 去重并写入 `runs`，`NativeDispatcher` 经 `admission()` 放行，驱动在写入正文或提交原生请求前登记投递栅栏。
 - 读路径：驱动的 `TranscriptSource` 由 `TranscriptIngest` 拉取并追加到 `Journal`，`TimelineService` 折叠成行，`SyncConnection` 以 SSE 推送。
 - `JournalFeed` 把 journal 的增量分发给 `DispatchFeed`（回执与回合结束）、用量统计和搜索索引。
 - 投递状态与不变量见 [DELIVERY.md](../DELIVERY.md)，journal 见 [SESSION-JOURNAL.md](../SESSION-JOURNAL.md)，同步协议见 [SYNC-V3.md](../SYNC-V3.md)，侧栏列表的同步见 [LIST-SYNC.md](../LIST-SYNC.md)。
@@ -65,6 +65,7 @@
 
 - 驱动契约按能力分组；成组的可选能力放在可选对象上，后端不提供就不设该属性。
 - 接入模式有三种：终端驱动（TUI 运行在 `riffet-mux` 窗格，读转录文件与 hook）、协议驱动（CLI 自带机器接口）、进程内（无 CLI，服务端调用模型网关）。
+- 选择发送通道时先判断能否向同一原生会话直接提交和认领回执。终端是否打开由查看需求决定。只有依赖 TUI 输入的驱动需要独占编辑器，调度器不读取临时草稿。详见[投递契约](../DELIVERY.md#11-原生-tui-消息投递)。
 - 驱动共用的机制在 `apps/server/src/backends/shared`、`apps/server/src/terminal`、`apps/server/src/process`、`apps/server/src/agent-host` 与 `apps/server/src/riffet-mcp`。
 
 ### 4. Access 与客户端

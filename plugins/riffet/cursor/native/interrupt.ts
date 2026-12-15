@@ -5,7 +5,7 @@ import {
 } from '@riffet/plugin-api/kit';
 import type { AgentInterruptOutcome, AgentSessionView, AgentStopOptions, AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
 import type { CursorPort } from '../host-port.js';
-import { clearComposerInput, CURSOR_INTERACTION_WATCH_OPTIONS, leaveSubview } from './input-delivery.js';
+import { CURSOR_INTERACTION_WATCH_OPTIONS, leaveSubview } from './input-delivery.js';
 import type { CursorLiveStep } from './live.js';
 import { createCursorSurfaceWake, readCursorControlSample } from './screen.js';
 import { strictInputHandle } from './strict-input-handle.js';
@@ -78,7 +78,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
     await options.beforeWrite?.(allowEnded);
   };
   const deadline = Date.now() + CURSOR_INTERRUPT_TIMEOUT_MS;
-  let sentInterrupt = false, dismissed = false, idleSamples = 0, clearingPrompt = false;
+  let sentInterrupt = false, dismissed = false, idleSamples = 0;
   const confirmTurn = () => confirm(sentInterrupt || dismissed ? 'interrupted' : 'already_ended');
   let presses = 0, pressedAt = 0, feedbackSent = false;
   let idleOpenSince: number | undefined;
@@ -95,7 +95,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
       return await port.terminals.interact(id, async raw => {
         const control = strictInputHandle(raw);
         const binding = await port.terminals.get(id);
-        const readSample = () => readCursorControlSample(control, binding, tracker, undefined, port.terminals);
+        const readSample = () => readCursorControlSample(control, binding, tracker, port.terminals);
         const wake = createCursorSurfaceWake(port.terminals, id, CURSOR_INTERACTION_WATCH_OPTIONS);
         const sendKey = async (key: string, frame?: TerminalSurfaceFrame) => {
           const keyOpts = frame?.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : undefined;
@@ -137,22 +137,13 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
                 const waitingForOpenTurn = openTurn && (live || Date.now() - idleOpenSince! < CURSOR_INTERRUPT_OPEN_GRACE_MS);
                 // After input, require two observations so an intermediate paint is not a stop receipt.
                 if (!waitingForOpenTurn && ((!sentInterrupt && !dismissed) || ++idleSamples >= 2)) {
-                  const retractingDraft = options.clearPrompt && !sawTurn && !sentInterrupt && !dismissed
-                    && surface?.reading.draft === 'foreignDraft';
                   if (!outcome && options.expectedStop) await checkBeforeWrite(true);
-                  const turnOutcome = retractingDraft ? undefined : confirmTurn();
-                  if (options.clearPrompt && sample) {
-                    // Clearing mutates the CLI's draft. If the lease changes during that operation,
-                    // leave it for a deliberate retry instead of risking new browser text.
-                    clearingPrompt = true;
-                    await checkBeforeWrite(true);
-                    const empty = await clearComposerInput(control, readSample, sample, () => checkBeforeWrite(true), wake);
-                    if (retractingDraft) {
-                      if (!empty) throw new AppError('CLI_INTERRUPT_TIMEOUT', 'Could not confirm that the draft was cleared; try again shortly', 409);
-                      return { outcome: confirm('input_retracted') };
-                    }
+                  // The previous delivery already released its lease. Stop-and-send may not
+                  // erase an unowned draft or claim a retraction on the strength of its text.
+                  if (options.clearPrompt && !sawTurn && !sentInterrupt && !dismissed && surface?.reading.draft === 'foreignDraft') {
+                    throw new AppError('NATIVE_STOP_UNCONFIRMED', 'Cursor has an unsubmitted terminal draft', 409);
                   }
-                  return { outcome: turnOutcome! };
+                  return { outcome: confirmTurn() };
                 }
               }
             } else if (!overdue) {
@@ -204,12 +195,11 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
     } catch (error) {
       // A target guard refusal remains authoritative even if a replacement process exited.
       if (error instanceof AppError && error.code === 'NATIVE_STOP_TARGET_CHANGED') throw error;
-      // A browser claim/release may change the control epoch during an observation. Retry only
-      // before draft cleanup; a sent Ctrl+C is remembered and never repeated across leases.
+      // A browser claim/release can change the epoch. Preserve the stop target on re-entry.
       const latest = await port.terminals.get(id).catch(() => undefined);
       if (latest?.id === id && latest.state === 'exited') return confirmTurn();
       const code = error instanceof AppError ? error.code : '';
-      if (clearingPrompt || !retryable.has(code)) throw error;
+      if (!retryable.has(code)) throw error;
       idleSamples = 0;
       idleOpenSince = undefined;
       if (Date.now() + CURSOR_INTERRUPT_RETRY_BACKOFF_MS >= deadline) break;

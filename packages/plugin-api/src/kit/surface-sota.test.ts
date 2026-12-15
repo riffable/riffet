@@ -307,6 +307,81 @@ describe('stageAndSubmitComposer', () => {
     expect(keys).not.toHaveBeenCalled();
   });
 
+  it.each(['replace', 'still occupied', 'different pane', 'background', 'unknown foreground', 'empty',
+    'partial reset', 'partial paste', 'partial enter'])('resets an authorized composer once: %s', async scenario => {
+    const actions: string[] = [];
+    let draft = scenario === 'empty' ? '' : 'old input';
+    let revision = 1;
+    const result = await stageAndSubmitComposer({
+      text: 'message   with spaces',
+      read: async expected => {
+        expect(expected).toBeUndefined();
+        const frame = makeFrame({ draftLines: [draft], outputRevision: revision, modes: defaultModes,
+          paneId: scenario === 'different pane' && revision > 1 ? 'other' : 'original' });
+        const reading = readSurface(frame, profile);
+        return { frame, reading: scenario === 'unknown foreground' ? { ...reading, foreground: 'unknown' } : reading };
+      },
+      control: {
+        keys: async () => { throw new Error('Use the receipt writer'); },
+        writeKeys: async keys => {
+          actions.push(keys.join(' '));
+          if (scenario !== 'still occupied') draft = '';
+          return { writeComplete: scenario !== (keys.includes('Enter') ? 'partial enter' : 'partial reset'), outputRevision: revision++ };
+        },
+        paste: async () => { throw new Error('Use the receipt writer'); },
+        writePaste: async text => {
+          actions.push(text);
+          draft = '[collapsed]';
+          return { writeComplete: scenario !== 'partial paste', outputRevision: revision++ };
+        },
+      },
+      commitFence: async () => { actions.push('fence'); },
+      stageTimeoutMs: 5,
+      exclusive: { deadline: Date.now() + 1000, beforeEnter: () => true,
+        reset: { authorized: scenario !== 'background', keys: ['Escape', 'Escape'], canReset: () => true } },
+      submit: { mode: 'single' },
+    });
+    if (scenario === 'replace' || scenario === 'empty') {
+      expect(result.status).toBe('submitted');
+      expect(actions).toEqual([...(scenario === 'replace' ? ['Escape Escape'] : []), 'fence', 'message   with spaces', 'Enter']);
+    } else if (scenario === 'partial paste' || scenario === 'partial enter') {
+      expect(result).toMatchObject({ status: scenario === 'partial paste' ? 'withdrawn' : 'unconfirmed',
+        reason: 'write_failed', receipt: { writeComplete: false } });
+      expect(actions).toEqual(['Escape Escape', 'fence', 'message   with spaces', ...(scenario === 'partial enter' ? ['Enter'] : [])]);
+    } else {
+      const denied = scenario === 'background' || scenario === 'unknown foreground';
+      expect(result).toMatchObject({ status: 'blocked', reason: denied ? 'foreign_draft' : 'reset_unconfirmed' });
+      expect(actions).toEqual(denied ? [] : ['Escape Escape']);
+    }
+  });
+
+  it.each(['', 'manual'])('rechecks a zero-byte paste refusal under the original lease, intervening draft %j', async intervening => {
+    let draft = '';
+    let revision = 1;
+    const paste = vi.fn(async (text: string, _submit: boolean, options?: { expectOutputRevision?: number }) => {
+      if (options?.expectOutputRevision !== revision) throw Object.assign(new Error('stale'), { code: 'SURFACE_EPOCH_MISMATCH' });
+      draft = text;
+      revision++;
+    });
+    const keys = vi.fn(async () => {});
+    const fence = vi.fn(async () => { draft = intervening; revision++; });
+    const send = stageAndSubmitComposer({
+      control: { paste, keys }, text: 'requested', commitFence: fence,
+      read: async expectedOwnedText => {
+        const frame = makeFrame({ draftLines: [draft], outputRevision: revision, modes: defaultModes });
+        return { frame, reading: readSurface(frame, profile, { nativeTurnOpen: false, expectedOwnedText }) };
+      },
+      exclusive: { deadline: Date.now() + 1_000, beforeEnter: () => true },
+      submit: { mode: 'single' },
+    });
+    if (intervening) await expect(send).resolves.toMatchObject({ status: 'blocked', reason: 'surface_epoch_changed' });
+    else await expect(send).resolves.toMatchObject({ status: 'submitted', enterCount: 1 });
+    expect(fence).toHaveBeenCalledTimes(1);
+    expect(paste).toHaveBeenCalledTimes(intervening ? 1 : 2);
+    expect(keys).toHaveBeenCalledTimes(intervening ? 0 : 1);
+    expect(draft).toBe(intervening || 'requested');
+  });
+
   it('cleanly withdraws a partial paste before Enter without C-c using wake', async () => {
     let draft = '';
     let frameId = 1;

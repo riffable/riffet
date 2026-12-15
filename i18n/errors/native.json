@@ -1063,6 +1063,11 @@
     "zh": "找不到所选终端配置，请重新选择。",
     "en": "The terminal profile is missing. Choose a different profile."
   },
+  "TERMINAL_WRITE_INCOMPLETE": {
+    "zh": "终端输入未写完，请重启该终端后再发送。",
+    "en": "Terminal input was incomplete. Restart this terminal before sending again.",
+    "target": "terminal"
+  },
   "TERMINAL_SERVICE_CLOSED": {
     "zh": "终端服务正在关闭，请稍后重试。",
     "en": "The terminal service is shutting down. Try again shortly."

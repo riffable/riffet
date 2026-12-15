@@ -772,7 +772,6 @@ describe('screen status', () => {
     // A slash draft swaps the footer for the command menu; the prompt bar above it is still the composer.
     const menu = readLegacyCursorSurface(['  earlier output', '', '  → /summarize', '', '', '   → /summarize                Summarize the conversation to reduce context', '     /sdk                      Guide users building apps'].join('\n'));
     expect(menu.state).toEqual({ phase: 'idle', footer: false });
-    expect(menu.barLines).toEqual(['  → /summarize']);
     expect(menu.selectedCommand).toBe('/summarize');
     // Transcript prose wrapping onto a `/...` or `~` line above the prompt must not shadow the command menu as a workspace footer.
     const menuAfterSlashProse = readLegacyCursorSurface([
@@ -787,7 +786,6 @@ describe('screen status', () => {
       '     /sdk                      Guide users building apps',
     ].join('\n'));
     expect(menuAfterSlashProse.state).toEqual({ phase: 'idle', footer: false });
-    expect(menuAfterSlashProse.barLines).toEqual(['  → /summarize']);
     expect(menuAfterSlashProse.selectedCommand).toBe('/summarize');
     // Even without a command menu, a `/...` prose line above the prompt bar is never a workspace footer.
     expect(parseScreen(['  earlier output', '    /compact note', '  → fix the tests'].join('\n'))).toEqual({ phase: 'attention', footer: false });

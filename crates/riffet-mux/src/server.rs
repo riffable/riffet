@@ -1,3 +1,5 @@
+mod input;
+
 use crate::allocator;
 use crate::ffi::{
     GHOSTTY_FORMATTER_FORMAT_PLAIN, GHOSTTY_FORMATTER_FORMAT_VT, GHOSTTY_MODE_BRACKETED_PASTE,
@@ -657,6 +659,9 @@ struct MuxHost {
     pty_created_at_ms: Option<u64>,
     pty: Option<PtyChild>,
     vt: Option<VtEngine>,
+    input_lease: Option<input::InputLease>,
+    next_lease_id: u64,
+    input_incomplete: bool,
     pty_write_queue: VecDeque<Vec<u8>>,
     pty_write_offset: usize,
     pty_write_queued_bytes: usize,
@@ -710,6 +715,9 @@ impl MuxHost {
             pty_created_at_ms: None,
             pty: None,
             vt: None,
+            input_lease: None,
+            next_lease_id: 0,
+            input_incomplete: false,
             pty_write_queue: VecDeque::new(),
             pty_write_offset: 0,
             pty_write_queued_bytes: 0,
@@ -849,9 +857,11 @@ impl MuxHost {
     }
 
     fn flush_pty_writes(&mut self) {
+        self.expire_input_lease();
         let master_fd = match self.pty {
             Some(ref p) if !p.closed => p.master_fd,
             _ => {
+                self.revoke_input_lease();
                 self.pty_write_queue.clear();
                 self.pty_write_offset = 0;
                 self.pty_write_queued_bytes = 0;
@@ -869,8 +879,10 @@ impl MuxHost {
                 self.pty_write_offset += n;
                 self.pty_write_queued_bytes = self.pty_write_queued_bytes.saturating_sub(n);
                 if self.pty_write_offset >= front.len() {
+                    let written = self.pty_write_offset;
                     self.pty_write_queue.pop_front();
                     self.pty_write_offset = 0;
+                    self.complete_leased_input(written);
                 }
             } else if n < 0 {
                 let err = io::Error::last_os_error();
@@ -881,6 +893,7 @@ impl MuxHost {
                     continue;
                 }
                 // Broken PTY write (child closed)
+                self.revoke_input_lease();
                 self.pty_write_queue.clear();
                 self.pty_write_offset = 0;
                 self.pty_write_queued_bytes = 0;
@@ -1526,6 +1539,7 @@ impl MuxHost {
             return;
         };
 
+        self.revoke_input_lease();
         // Drain remaining bytes from PTY master (bounded by byte & time caps) before finalizing exit
         let _ = self.read_pty(true);
 
@@ -1541,6 +1555,7 @@ impl MuxHost {
         reply_target: Option<(u64, u32)>,
         exit_after: bool,
     ) {
+        self.revoke_input_lease();
         let grace_ms = grace_ms.min(MAX_KILL_GRACE_MS);
 
         if self.child_exited || self.pty.is_none() {
@@ -1751,6 +1766,7 @@ impl MuxHost {
         self.tracked_password_input = false;
         self.tracked_progress = None;
         self.bump_surface_epoch();
+        self.revoke_input_lease();
         if let Some(ref mut pty) = self.pty {
             pty.close_master();
         }
@@ -1818,6 +1834,16 @@ impl MuxHost {
     fn handle_client_frame(&mut self, client_idx: usize, mut frame: Frame) {
         match frame.kind {
             KIND_INPUT_BYTES => {
+                if let Err(mut err) = self.check_input(client_idx, &Value::Null) {
+                    let reply = if frame.req_id > 0 {
+                        Frame::res_json(frame.req_id, &err)
+                    } else {
+                        err["event"] = json!("input_rejected");
+                        Frame::evt_json(&err)
+                    };
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
                 if self.pty.is_none() || self.child_exited {
                     if frame.req_id > 0 {
                         let reply = Frame::res_json(
@@ -1888,7 +1914,28 @@ impl MuxHost {
 
     fn dispatch_rpc(&mut self, client_idx: usize, req_id: u32, req: &Value) {
         let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
+        if matches!(op, "paste" | "send_keys" | "send_mouse") {
+            if let Err(err) = self.check_input(client_idx, req) {
+                self.clients[client_idx].enqueue_control(&Frame::res_json(req_id, &err));
+                return;
+            }
+            if self.pty.as_ref().is_none_or(|p| p.closed) || self.child_exited {
+                let reply = Frame::res_json(
+                    req_id,
+                    &json!({ "ok": false, "error": "terminal has no live PTY" }),
+                );
+                self.clients[client_idx].enqueue_control(&reply);
+                return;
+            }
+            if self.refresh_password_input() {
+                self.broadcast_meta_event();
+            }
+        }
         match op {
+            "acquire_input" | "release_input" => {
+                let result = self.lease_rpc(client_idx, req, op == "acquire_input");
+                self.clients[client_idx].enqueue_control(&Frame::res_json(req_id, &result));
+            }
             "hello" => {
                 let capabilities: &[&str] = &[
                     "seed",
@@ -1897,6 +1944,7 @@ impl MuxHost {
                     "read_text",
                     "paste",
                     "send_keys",
+                    "input_lease",
                     "appearance",
                     "osc133",
                     "sync_frame",
@@ -2256,6 +2304,7 @@ impl MuxHost {
                     "vtProcessingError": vt_processing_error,
                     "cursorAtPrompt": cursor_at_prompt,
                     "ptyWriteQueueBytes": self.pty_write_queued_bytes,
+                    "inputIncomplete": self.input_incomplete,
                     "outputDrops": self.total_output_drops,
                     "pollWakeups": self.poll_wakeups,
                 });
@@ -2325,6 +2374,7 @@ impl MuxHost {
                     "vtProcessingError": vt_processing_error,
                     "cursorAtPrompt": cursor_at_prompt,
                     "ptyWriteQueueBytes": self.pty_write_queued_bytes,
+                    "inputIncomplete": self.input_incomplete,
                     "outputDrops": self.total_output_drops,
                     "pollWakeups": self.poll_wakeups,
                     "subscribers": subscribers,
@@ -2470,37 +2520,10 @@ impl MuxHost {
             }
 
             "paste" => {
-                if self.pty.is_none() || self.child_exited {
-                    let reply = Frame::res_json(
-                        req_id,
-                        &json!({ "ok": false, "error": "terminal has no live PTY" }),
-                    );
-                    self.clients[client_idx].enqueue_control(&reply);
-                    return;
-                }
-                if self.refresh_password_input() {
-                    self.broadcast_meta_event();
-                }
                 let require_bracketed_paste = req
                     .get("requireBracketedPaste")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                let expect_surface_epoch = req.get("expectSurfaceEpoch").and_then(|v| v.as_u64());
-                if let Some(expected) = expect_surface_epoch {
-                    if expected != self.surface_epoch {
-                        let reply = Frame::res_json(
-                            req_id,
-                            &json!({
-                                "ok": false,
-                                "code": "SURFACE_EPOCH_MISMATCH",
-                                "error": "Surface epoch changed before paste",
-                                "surfaceEpoch": self.surface_epoch,
-                            }),
-                        );
-                        self.clients[client_idx].enqueue_control(&reply);
-                        return;
-                    }
-                }
                 let bracketed_active = self
                     .vt
                     .as_ref()
@@ -2538,70 +2561,16 @@ impl MuxHost {
                         return;
                     }
                 };
-                let n = encoded.len();
-                if !self.enqueue_pty_write(encoded) {
-                    let reply = Frame::res_json(
-                        req_id,
-                        &json!({
-                            "ok": false,
-                            "code": "E_BUSY",
-                            "message": "PTY write queue full",
-                        }),
-                    );
-                    self.clients[client_idx].enqueue_control(&reply);
+                if !self.write_encoded_input(client_idx, req_id, req, encoded) {
                     return;
-                }
-                self.flush_pty_writes();
-                if n > 0 {
-                    self.note_activity();
                 }
                 if let Some(ref mut rec) = self.recorder {
                     let lines = text.lines().count().max(usize::from(!text.is_empty()));
                     rec.record_paste(text.len(), lines, bracketed_active);
                 }
-                if self.refresh_password_input() {
-                    self.broadcast_meta_event();
-                }
-                let reply = Frame::res_json(
-                    req_id,
-                    &json!({
-                        "ok": true,
-                        "bytesWritten": n,
-                        "outputRevision": self.output_revision,
-                        "surfaceEpoch": self.surface_epoch,
-                    }),
-                );
-                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "send_keys" => {
-                if self.pty.is_none() || self.child_exited {
-                    let reply = Frame::res_json(
-                        req_id,
-                        &json!({ "ok": false, "error": "terminal has no live PTY" }),
-                    );
-                    self.clients[client_idx].enqueue_control(&reply);
-                    return;
-                }
-                if self.refresh_password_input() {
-                    self.broadcast_meta_event();
-                }
-                let expect_surface_epoch = req.get("expectSurfaceEpoch").and_then(|v| v.as_u64());
-                if let Some(expected) = expect_surface_epoch {
-                    if expected != self.surface_epoch {
-                        let reply = Frame::res_json(
-                            req_id,
-                            &json!({
-                                "ok": false,
-                                "code": "SURFACE_EPOCH_MISMATCH",
-                                "error": "Surface epoch changed before send_keys",
-                                "surfaceEpoch": self.surface_epoch,
-                            }),
-                        );
-                        self.clients[client_idx].enqueue_control(&reply);
-                        return;
-                    }
-                }
                 let keys_list: Vec<String> = req
                     .get("keys")
                     .and_then(|v| v.as_array())
@@ -2630,39 +2599,12 @@ impl MuxHost {
                         return;
                     }
                 };
-                let n = encoded.len();
-                if !self.enqueue_pty_write(encoded) {
-                    let reply = Frame::res_json(
-                        req_id,
-                        &json!({
-                            "ok": false,
-                            "code": "E_BUSY",
-                            "message": "PTY write queue full",
-                        }),
-                    );
-                    self.clients[client_idx].enqueue_control(&reply);
+                if !self.write_encoded_input(client_idx, req_id, req, encoded) {
                     return;
-                }
-                self.flush_pty_writes();
-                if n > 0 {
-                    self.note_activity();
                 }
                 if let Some(ref mut rec) = self.recorder {
                     rec.record_keys(&keys_list, self.tracked_password_input);
                 }
-                if self.refresh_password_input() {
-                    self.broadcast_meta_event();
-                }
-                let reply = Frame::res_json(
-                    req_id,
-                    &json!({
-                        "ok": true,
-                        "bytesWritten": n,
-                        "outputRevision": self.output_revision,
-                        "surfaceEpoch": self.surface_epoch,
-                    }),
-                );
-                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "resize" => {
@@ -2988,14 +2930,6 @@ impl MuxHost {
             }
 
             "send_mouse" => {
-                if self.pty.is_none() || self.child_exited {
-                    let reply = Frame::res_json(
-                        req_id,
-                        &json!({ "ok": false, "error": "terminal has no live PTY" }),
-                    );
-                    self.clients[client_idx].enqueue_control(&reply);
-                    return;
-                }
                 let action = match req.get("action").and_then(|v| v.as_str()) {
                     Some(a) if !a.is_empty() => a.to_string(),
                     _ => {
@@ -3070,22 +3004,8 @@ impl MuxHost {
                         return;
                     }
                 };
-                let n = encoded.len();
-                if n > 0 {
-                    if !self.enqueue_pty_write(encoded) {
-                        let reply = Frame::res_json(
-                            req_id,
-                            &json!({
-                                "ok": false,
-                                "code": "E_BUSY",
-                                "message": "PTY write queue full",
-                            }),
-                        );
-                        self.clients[client_idx].enqueue_control(&reply);
-                        return;
-                    }
-                    self.flush_pty_writes();
-                    self.note_activity();
+                if !self.write_encoded_input(client_idx, req_id, req, encoded) {
+                    return;
                 }
                 let (col, row) = self
                     .vt
@@ -3115,8 +3035,6 @@ impl MuxHost {
                 if let Some(ref mut rec) = self.recorder {
                     rec.record_mouse(&input.action, button, col, row, &mods);
                 }
-                let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
-                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "command_blocks" => {
@@ -4114,6 +4032,9 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
                 .unwrap_or(0);
             timeout_ms = min_poll_timeout(timeout_ms, rem.min(50));
         }
+        if let Some(lease) = &host.input_lease {
+            timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, lease.deadline));
+        }
         if let Some(deadline) = host.pending_kill.as_ref().and_then(KillState::deadline) {
             timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, deadline));
         }
@@ -4338,6 +4259,8 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
             }
         }
 
+        host.expire_input_lease();
+
         // 4. PTY master POLLOUT & POLLIN (fair bounded batched read per tick)
         if let Some(p_idx) = pty_poll_idx {
             let revents = pollfds[p_idx].revents;
@@ -4376,6 +4299,7 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
             }
         }
         host.clients.retain(|c| !c.closing);
+        host.expire_input_lease();
 
         // 7. Adaptive event-driven foreground command / cwd probe with exponential backoff
         if !host.child_exited && host.pty.is_some() {

@@ -580,6 +580,11 @@ describe('NativeDispatcher durable delivery', () => {
       expect(store.getRun(next.id).native?.delivery).toBe('queued');
       expect(backend.sendCount).toBe(0);
     }
+    const stale = { ...makeEvent(session.id, 0, 'user_message_chunk', first.prompt), nativeTurnId: 'old-turn',
+      data: { commandId: first.commandId, nativeSessionId: 'other-thread' } };
+    backend.emit(session.id, { type: 'events', events: [stale] });
+    expect(store.getRun(first.id).native?.nativeTurnId).toBeUndefined();
+    expect(store.getRun(first.id).native?.nativeMessageId).toBeUndefined();
     const receipt = makeEvent(session.id, 1, 'user_message_chunk', first.prompt);
     receipt.data.commandId = first.commandId;
     backend.emit(session.id, { type: 'events', events: [receipt] });
@@ -3140,6 +3145,28 @@ describe('message recovery and targeted stop', () => {
     } finally { await send.close(); store.close(); }
   });
 
+  it('uses later-turn protocol proof without requiring a terminal or replaying an uncertain input', async () => {
+    const { store, project, workspace } = setup();
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId: 'thread', mode: 'agent' });
+    const old = store.acceptNativeRun(session.id, 'uncertain', input('do not replay'), config, 0);
+    seedNativeRun(store, old.id, ['queued'], {
+      delivery: 'uncertain', stage: 'confirmation', backendId: 'codex', nativeSessionId: 'thread',
+      timings: { dispatchAt: nowForTest() - 60_000 },
+    }, { state: 'interrupted' });
+    const next = store.acceptNativeRun(session.id, 'next', input('new prompt'), config, 0);
+    const backend = Object.assign(new FakeProtocolBackend(store), { canReleaseAfterLaterTurn: vi.fn(async () => true) });
+    backend.currentStatus = { phase: 'idle' };
+    const send = dispatcher(store, backend, new FakeRuntime(), workspace);
+    try {
+      send.kick();
+      await until(() => store.getRun(next.id).state === 'completed', 'protocol follow-up');
+      expect(store.getRun(old.id).native).toMatchObject({ delivery: 'uncertain', queueReleasedAt: expect.any(String) });
+      expect(backend.canReleaseAfterLaterTurn).toHaveBeenCalledTimes(1);
+      expect(backend.sendCount).toBe(1);
+      expect(backend.writes).toEqual([]);
+    } finally { await send.close(); store.close(); }
+  });
+
   it('rechecks auto-release on a same-idle notification and retries a transient failure within a bounded window', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const created = createSession();
@@ -3347,20 +3374,24 @@ describe('message recovery and targeted stop', () => {
         target: { runId: uncertain.id },
         actions: [{ kind: 'check-status' }],
       });
-      // When any uncertain send leaves a draft in an idle live terminal (dispatchHold === 'attention'),
-      // surface composer_draft + open-terminal regardless of diagnostic code.
+      // A delivery stage or a terminal attention hold warrants inspection, not ending a runtime.
       const liveTerminal = store.getTerminal(session.terminalId!);
+      store.annotateNativeRun(uncertain.id, { stage: 'pasted' });
+      const staged = send.blockage(store.getSession(session.id), native.status(session.id));
+      expect(staged?.actions.map(action => action.kind)).toEqual(['check-status', 'open-terminal']);
+      expect(staged?.context).toBeUndefined();
+      store.annotateNativeRun(uncertain.id, { stage: 'confirmation',
+        diagnostic: { stage: 'input', code: 'AGY_INPUT_UNCONFIRMED', message: 'Input unconfirmed', at: new Date().toISOString() } });
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))?.actions.map(action => action.kind))
+        .toEqual(['check-status', 'open-terminal']);
+      store.annotateNativeRun(uncertain.id, { stage: 'submitting', diagnostic: undefined });
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))?.actions.map(action => action.kind))
+        .toEqual(['check-status']);
+      store.annotateNativeRun(uncertain.id, { stage: 'confirmation' });
       hold = 'attention';
-      expect(send.blockage(store.getSession(session.id), native.status(session.id))).toMatchObject({
-        operation: 'release_input',
-        reason: 'input_unconfirmed',
-        target: { runId: uncertain.id },
-        context: { cause: 'composer_draft' },
-        actions: [
-          { kind: 'end-runtime' },
-          { kind: 'open-terminal', token: `${liveTerminal.id}:${liveTerminal.epoch}` },
-        ],
-      });
+      const attention = send.blockage(store.getSession(session.id), native.status(session.id));
+      expect(attention?.context).toBeUndefined();
+      expect(attention?.actions.map(action => action.kind)).toEqual(['check-status', 'open-terminal']);
       hold = null;
       // When a partial paste left an unverified draft in the terminal, offer end-runtime and open-terminal even while idle.
       seedNativeRun(store, uncertain.id, ['uncertain'], {

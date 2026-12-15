@@ -67,6 +67,8 @@
 
 ## 4. 二进制 RPC 协议、Seed 与半序列连续性
 
+支持 `input_lease` 的宿主在同一连接处理 `acquire_input`、带 `leaseId` 的写入与 `release_input`。独占期间拒绝其他按键、裸输入、粘贴和鼠标。传入 `expectOutputRevision` 时，修订号不符或 PTY 仍有待读输出都在写入前拒绝。只有 `writeComplete` 能证明本次请求已完整写入 PTY。部分写入后连接失效会隔离后续输入并报告 `TERMINAL_WRITE_INCOMPLETE`。旧宿主沿用服务端本地锁，详见[投递契约](DELIVERY.md#11-原生-tui-消息投递)。
+
 ### 4.1 线协议与排障子命令
 - **帧结构**：9 字节二进制帧头 `[len: u32le][kind: u8][reqId: u32le][payload]`（定义见 `crates/riffet-mux/src/protocol.rs`）。高频输入与输出帧走二进制 payload（`KIND_INPUT_BYTES` 为裸字节、`KIND_EVT_OUTPUT` 为 24 字节定长头 + 裸字节、`KIND_RES_BYTES` 为 4 字节元信息长度 + JSON 元信息 + 裸字节）；控制请求、响应与事件帧使用 UTF-8 JSON 编码（`KIND_REQ_JSON`、`KIND_RES_JSON`、`KIND_EVT_JSON`）。
 - **握手**：连接后先交换 `hello(clientVersion, supportedProtocolRange, ownerPid)` → `{ daemonVersion, buildHash, protocolVersion, capabilities, terminalId, pid, daemonStart, childStart }`（`status` 与 `metrics` 同步上报 `daemonStart` / `childStart`、`buildHash` 及内存统计）。

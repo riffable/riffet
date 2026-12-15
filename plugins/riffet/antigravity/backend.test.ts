@@ -489,15 +489,13 @@ it('holds dispatch for native activity and restarts, and defers offline admissio
   expect(hold()).toBe('turn_running');
   runtime.applying = false;
   runtime.appearancePending = true;
-  expect(hold()).toBe('turn_running');
+  expect(hold()).toBeNull();
   runtime.appearancePending = false;
 
   context.session.configRevision = 2;
   context.session.configPending = true;
   runtime.launch.configRevision = 1;
   expect(hold()).toBe('turn_running');
-  runtime.configBlocked = 'draft';
-  expect(hold()).toBe('attention');
   runtime.launch.configRevision = 2;
   expect(hold()).toBeNull();
 
@@ -812,7 +810,25 @@ it('persists the dispatch fence before the first paste and never retries termina
   expect(paste).toHaveBeenCalledTimes(1);
 });
 
-it('re-presses Enter if Antigravity keeps the pasted prompt in the composer after the first Enter', async () => {
+it('preserves an operator attachment above the empty Antigravity input', async () => {
+  const f = await fixture();
+  const { frames: [sample] } = JSON.parse(await readFile(new URL('./fixtures/frames/attachment-tray.json', import.meta.url), 'utf8'));
+  const paste = vi.fn(), keys = vi.fn();
+  const surfaceFrame = async () => kit.surfaceFrameFromString(sample.rawLines.join('\n'), {
+    ...sample, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: 1, styleAvailable: false,
+  });
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ surfaceFrame, screen: async () => sample.rawLines.join('\n'), paste, keys }));
+  await expect(f.backend.send(f.host, {
+    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
+    input: { text: 'hello', context: [], attachmentIds: [] },
+  })).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+  expect(paste).not.toHaveBeenCalled();
+  expect(keys).not.toHaveBeenCalled();
+  expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
+});
+
+it('leaves an unchanged composer to native receipts after one Enter', async () => {
   const f = await fixture();
   const request = {
     context: f.context,
@@ -822,20 +838,41 @@ it('re-presses Enter if Antigravity keeps the pasted prompt in the composer afte
     config: { mode: 'agent' },
   } as AgentSendRequest;
   let screen = '────────\n>\n────────';
-  let enters = 0;
   const paste = vi.fn(async (text: string) => { screen = `────────\n> ${text}\n────────`; });
-  const keys = vi.fn(async (pressed: string[]) => {
-    if (pressed.includes('Enter')) {
-      enters += 1;
-      if (enters >= 2) screen = '────────\n>\n────────';
-    }
-  });
+  const keys = vi.fn(async (_pressed: string[]) => {});
   vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
     body({ screen: async () => screen, paste, keys } as any),
   );
   await f.backend.send(f.host, request);
   expect(paste).toHaveBeenCalledTimes(1);
-  expect(keys.mock.calls).toEqual([[['Enter']], [['Enter']]]);
+  expect(keys.mock.calls.map(([pressed]) => pressed)).toEqual([['Enter']]);
+  expect(f.runtime.pendingSubmit).toBeDefined();
+});
+
+it('submits once after a paste expands the composer into the scrollback viewport', async () => {
+  const f = await fixture();
+  const { input, frames: [idle, pasted] } = JSON.parse(await readFile(new URL('./fixtures/frames/paste-compact-viewport.json', import.meta.url), 'utf8'));
+  let sample = idle;
+  let frameId = 0;
+  const frame = (): kit.TerminalSurfaceFrame => ({
+    ...kit.surfaceFrameFromString(sample.rawLines.join('\n'), {
+      ...sample, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId, styleAvailable: false,
+    }),
+    coverage: 'continuous', outputRevision: sample.outputRevision,
+  });
+  f.runtime.surface.observePushed(frame(), { id: 'terminal', epoch: 1 });
+  const paste = vi.fn(async () => { sample = pasted; });
+  const keys = vi.fn();
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ surfaceFrame: async () => frame(), screen: async () => sample.rawLines.join('\n'), paste, keys }),
+  );
+
+  await expect(f.backend.send(f.host, {
+    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
+    input: { text: input, context: [], attachmentIds: [] },
+  })).resolves.toEqual({ state: 'submitted' });
+  expect(paste).toHaveBeenCalledTimes(1);
+  expect(keys).toHaveBeenCalledExactlyOnceWith(['Enter'], { expectOutputRevision: pasted.outputRevision });
 });
 
 it('never presses the second Enter when a numbered tool choice appears after 180 ms', async () => {
@@ -848,7 +885,7 @@ it('never presses the second Enter when a numbered tool choice appears after 180
     capturedAt: Date.now(), cols: 24, cursorX: 2, cursorY: 1, cursorVisible: true,
   }));
   const paste = vi.fn(async (text: string) => { screen = `${rule}\n> ${text}\n${rule}`; });
-  const keys = vi.fn(async () => {
+  const keys = vi.fn(async (_pressed: string[]) => {
     setTimeout(() => { screen += '\nRun this command?\n> 1. Yes, run command'; }, 180);
   });
   const legacyScreen = vi.fn(async () => `${rule}\n> hello\n${rule}`);
@@ -860,7 +897,7 @@ it('never presses the second Enter when a numbered tool choice appears after 180
     context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
     input: { text: 'hello', context: [], attachmentIds: [] },
   })).resolves.toEqual({ state: 'submitted' });
-  expect(keys.mock.calls).toEqual([[['Enter']]]);
+  expect(keys.mock.calls.map(([pressed]) => pressed)).toEqual([['Enter']]);
   expect(legacyScreen).not.toHaveBeenCalled();
 });
 
@@ -1267,12 +1304,11 @@ it('settles Turn-1 interrupt cleanly when exited or when no conversation bound w
   expect(onConfirmed).not.toHaveBeenCalled();
   expect(pressedKeys).toEqual([]);
 
-  // Residual draft owned by the unbound first-turn run is wiped cleanly without Ctrl-C.
+  // A new operator may have typed the same text after the first lease ended.
   screen = '────────\n> leftover draft\n────────';
-  await expect(runFake(f.backend.interrupt(f.host, f.context, { onConfirmed }))).resolves.toEqual({ kind: 'input_retracted' });
-  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'input_retracted' });
-  expect(pressedKeys.flat()).not.toContain('C-c');
-  expect(pressedKeys.flat()).toContain('C-u');
+  await expect(runFake(f.backend.interrupt(f.host, f.context, { onConfirmed }))).rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
+  expect(onConfirmed).not.toHaveBeenCalled();
+  expect(pressedKeys).toEqual([]);
   expect(f.runtime.rpc.call).not.toHaveBeenCalled();
 
   // Case 3: an already-released Turn-1 run does not make CLI_BUSY block stopping before Turn 2 starts.
@@ -1286,7 +1322,7 @@ it('settles Turn-1 interrupt cleanly when exited or when no conversation bound w
   expect(f.host.terminals.interact).not.toHaveBeenCalled();
 });
 
-it('waits past brief paste redraws and withdraws pre-Enter unconfirmed pastes via NATIVE_INPUT_NOT_TAKEN without C-c or Enter', async () => {
+it('waits for the input area to respond before a single Enter and never retries an unconfirmed attachment', async () => {
   const makeRequest = (id: string, text: string, attachmentIds: string[] = []): AgentSendRequest => ({
     context: undefined as any,
     runId: `run-${id}`,
@@ -1320,37 +1356,10 @@ it('waits past brief paste redraws and withdraws pre-Enter unconfirmed pastes vi
     const req = { ...makeRequest('delayed', 'Delayed prompt'), context: f.context };
     await expect(runFake(f.backend.send(f.host, req))).resolves.toEqual({ state: 'submitted' });
     expect(paste).toHaveBeenCalledTimes(1);
-    expect(keys.mock.calls).toEqual([[['Enter']]]);
+    expect(keys.mock.calls.map(([pressed]) => pressed)).toEqual([['Enter']]);
   }
 
-  // 2. Pre-Enter text paste never lands, clears partial draft without C-c, and throws NATIVE_INPUT_NOT_TAKEN.
-  {
-    vi.useRealTimers();
-    const f = await fixture();
-    delete f.context.session.nativeSessionId;
-    f.runtime.snapshot = undefined;
-    await f.status({ conversation_id: '', agent_state: 'idle' });
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-    let screen = '────────\n>\n────────';
-    const pressed: string[][] = [];
-    vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
-      body({
-        screen: async () => screen,
-        paste: vi.fn(async () => { screen = '────────\n> Full prompt\n────────'; }),
-        keys: vi.fn(async (keys: string[]) => {
-          pressed.push(keys);
-          if (keys.includes('C-u')) screen = '────────\n>\n────────';
-        }),
-      } as any),
-    );
-    const req = { ...makeRequest('withdraw', 'Full prompt never landed'), context: f.context };
-    await expect(runFake(f.backend.send(f.host, req))).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
-    expect(pressed.flat()).not.toContain('Enter');
-    expect(pressed.flat()).not.toContain('C-c');
-    expect(pressed.flat()).toContain('C-u');
-  }
-
-  // 3. Attached media leftover or post-Enter timeout stays AGY_INPUT_UNCONFIRMED (never NATIVE_INPUT_NOT_TAKEN).
+  // Stage each attachment before the text and Enter.
   {
     vi.useRealTimers();
     const f = await fixture();
@@ -1391,30 +1400,40 @@ it('waits past brief paste redraws and withdraws pre-Enter unconfirmed pastes vi
       } as any),
     );
     const req = { ...makeRequest('post-enter', 'Stuck after Enter'), context: f.context };
-    await expect(runFake(f.backend.send(f.host, req))).rejects.toMatchObject({ code: 'AGY_INPUT_UNCONFIRMED' });
-    expect(pressed.flat()).toContain('Enter');
+    await expect(runFake(f.backend.send(f.host, req))).resolves.toMatchObject({ state: 'submitted' });
+    expect(pressed.flat()).toEqual(['Enter']);
+    expect(f.runtime.pendingSubmit).toBeDefined();
   }
 });
 
-it.each(['after the fence', 'during paste'])('preserves a foreign draft %s without sending keys', async timing => {
+it.each([true, false])('requires replaceInput=%s to clear an idle composer before pasting', async replaceInput => {
   const f = await fixture();
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  let draft = '';
-  const changeDraft = async () => { draft = 'operator draft'; };
-  const paste = vi.fn(async () => { if (timing === 'during paste') await changeDraft(); });
-  const keys = vi.fn();
-  if (timing === 'after the fence') vi.mocked(f.host.commitDispatchFence).mockImplementation(changeDraft);
+  const rule = '─'.repeat(32);
+  const draft = 'operator draft';
+  let screen = `  ▸ 📎 1 media attached (image/png)  (ctrl+o to expand)\n${rule}\n> ${draft}\n${rule}`;
+  const paste = vi.fn(async () => { screen = `${rule}\n> response to paste\n${rule}`; });
+  const keys = vi.fn(async (pressed: string[]) => {
+    if (pressed[0] === 'Escape') screen = `${rule}\n>\n${rule}`;
+  });
   vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
-    body({ screen: async () => `────────\n> ${draft}\n────────`, paste, keys }),
+    body({ screen: async () => screen, paste, keys }),
   );
 
-  await expect(runFake(f.backend.send(f.host, {
-    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
+  const send = f.backend.send(f.host, {
+    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' }, replaceInput,
     input: { text: 'Riffet prompt', context: [], attachmentIds: [] },
-  }))).rejects.toMatchObject({ code: 'AGY_INPUT_UNCONFIRMED' });
-  expect(paste).toHaveBeenCalledTimes(timing === 'after the fence' ? 0 : 1);
-  expect(keys).not.toHaveBeenCalled();
-  expect(draft).toBe('operator draft');
+  });
+  if (replaceInput) {
+    await expect(send).resolves.toEqual({ state: 'submitted' });
+    expect(keys.mock.calls.map(([pressed]) => pressed)).toEqual([['Escape', 'Escape'], ['Enter']]);
+    expect(paste).toHaveBeenCalledExactlyOnceWith('Riffet prompt', false, {});
+  } else {
+    await expect(send).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+    expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
+    expect(paste).not.toHaveBeenCalled();
+    expect(keys).not.toHaveBeenCalled();
+    expect(screen).toContain(draft);
+  }
 });
 
 it('surfaces terminal attention when an idle composer is blocked by a feedback survey or dialog and clears once empty', async () => {
@@ -1501,7 +1520,7 @@ it('holds a pane in tmux copy mode, escalates unknown once at eight seconds and 
   expect(wake).toHaveBeenCalled();
 });
 
-it('wakes polling immediately via watchSurface and enforces Enter cooldown despite rapid wakes before 180 ms choiceOpen', async () => {
+it('wakes polling via watchSurface without re-pressing Enter on rapid redraws', async () => {
   const f = await fixture();
   const h = hub(f.backend);
   h.runtimes.set(f.session.id, f.runtime);
@@ -1545,11 +1564,14 @@ it('wakes polling immediately via watchSurface and enforces Enter cooldown despi
     originalEmit(sessionId, event);
   });
 
+  // Keep the first post-paste frame empty so the staging watch must wake on the redraw.
   const paste = vi.fn(async (text: string) => {
-    screen = `${rule}\n> ${text}\n${rule}`;
-    for (const listener of listeners) listener(mkFrame(), 'sync');
+    setTimeout(() => {
+      screen = `${rule}\n> ${text}\n${rule}`;
+      for (const listener of listeners) listener(mkFrame(), 'sync');
+    }, 10);
   });
-  const keys = vi.fn(async () => {
+  const keys = vi.fn(async (_pressed: string[]) => {
     // Emit rapid intermediate redraws at 30ms, 60ms, 120ms, then the 180ms numbered choice overlay.
     for (const delayMs of [30, 60, 120]) {
       setTimeout(() => { for (const listener of listeners) listener(mkFrame(), 'sync'); }, delayMs);
@@ -1567,7 +1589,7 @@ it('wakes polling immediately via watchSurface and enforces Enter cooldown despi
     context: f.context, runId: 'run-wake', commandId: 'cmd-wake', config: { mode: 'agent' },
     input: { text: 'hello', context: [], attachmentIds: [] },
   })).resolves.toEqual({ state: 'submitted' });
-  expect(keys.mock.calls).toEqual([[['Enter']]]);
+  expect(keys.mock.calls.map(([pressed]) => pressed)).toEqual([['Enter']]);
   expect(watchOpts.some(opt => opt?.watchRowsFromBottom === 18)).toBe(true);
   // Mid-paste / pre-working watchSurface pushes must never flash attention/requiredAction:terminal.
   await new Promise(resolve => setTimeout(resolve, 60));
@@ -1575,11 +1597,11 @@ it('wakes polling immediately via watchSurface and enforces Enter cooldown despi
   expect(f.runtime.status.phase).toBe('busy');
   expect(f.runtime.status.requiredAction).toBeUndefined();
 
-  // 2. Passive foreignDraft holds dispatch via dispatchHold='attention' without raising requiredAction:terminal, and wakes on clear.
+  // 2. Passive draft edits leave the session and its queue idle.
   f.runtime.pendingSubmit = undefined;
   screen = `${rule}\n> human draft\n${rule}`;
   for (const listener of listeners) listener(mkFrame(), 'quiet');
-  await kit.waitFor(() => f.backend.dispatchHold(f.host, f.context) === 'attention', { timeoutMs: 500, intervalMs: 15 });
+  await kit.waitFor(() => f.backend.dispatchHold(f.host, f.context) === null, { timeoutMs: 500, intervalMs: 15 });
   expect(f.runtime.status.phase).toBe('idle');
   expect(f.runtime.status.requiredAction).toBeUndefined();
 
@@ -1653,7 +1675,7 @@ it('forwards writePaste/writeKeys atomic guards and receipt anchoring across ima
   })).resolves.toEqual({ state: 'submitted' });
 
   expect(writePaste).toHaveBeenCalledTimes(2);
-  expect(writePaste).toHaveBeenNthCalledWith(1, expect.stringContaining('.png'), false, { requireBracketedPaste: true, expectSurfaceEpoch: surfaceEpoch });
-  expect(writePaste).toHaveBeenNthCalledWith(2, 'caption here', false, { requireBracketedPaste: true, expectSurfaceEpoch: surfaceEpoch });
-  expect(writeKeys).toHaveBeenCalledExactlyOnceWith(['Enter'], { expectSurfaceEpoch: surfaceEpoch });
+  expect(writePaste).toHaveBeenNthCalledWith(1, expect.stringContaining('.png'), false, { requireBracketedPaste: true, expectSurfaceEpoch: surfaceEpoch, expectOutputRevision: 20 });
+  expect(writePaste).toHaveBeenNthCalledWith(2, 'caption here', false, { requireBracketedPaste: true, expectSurfaceEpoch: surfaceEpoch, expectOutputRevision: 21 });
+  expect(writeKeys).toHaveBeenCalledExactlyOnceWith(['Enter'], { expectSurfaceEpoch: surfaceEpoch, expectOutputRevision: outputRevision - 1 });
 });

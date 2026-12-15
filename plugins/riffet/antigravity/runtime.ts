@@ -29,8 +29,6 @@ export interface Launch extends PreparedAgySession {
 }
 
 export interface Runtime {
-  configBlocked?: 'draft';
-  composerDraft?: boolean;
   terminalBlocked?: boolean;
   pendingSubmit?: { at: number; users: number; conversationId?: string };
   surface: AgySurfaceReader;
@@ -149,7 +147,6 @@ export function detach(hub: Hub, id: string): void {
   runtime.surfaceWakePending = false;
   runtime.pushedSurfaceFrame = undefined;
   runtime.pendingSubmit = undefined;
-  runtime.composerDraft = false;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
   hub.steerHooks.unbind(id, runtime.launch.nonce);
   clearTimeout(runtime.timer);
@@ -166,19 +163,12 @@ export function detach(hub: Hub, id: string): void {
   hub.runtimes.delete(id);
 }
 
-/**
- * A saved model/mode/permission change only reaches agy through a relaunch of its TUI, which waits for the
- * native work and the terminal draft. Say so while it waits: the terminal will restart, and a draft holds it.
- */
 function configNotice(runtime: Runtime): NativeRuntimeNotice | undefined {
   const session = runtime.host.view.session(runtime.context.session.id);
   if (!session?.configPending || session.configRevision === runtime.launch.configRevision) return undefined;
   return {
     tone: 'neutral',
-    label:
-      runtime.configBlocked === 'draft'
-        ? { en: 'Clear terminal draft to apply', 'zh-Hans': '处理终端未发送内容后生效' }
-        : { en: 'Applies after Antigravity restarts', 'zh-Hans': 'Antigravity 空闲重启后生效' },
+    label: { en: 'Applies after Antigravity restarts', 'zh-Hans': 'Antigravity 空闲重启后生效' },
   };
 }
 
@@ -202,7 +192,7 @@ export function changed(hub: Hub, runtime: Runtime): void {
           ...(stoppable ? { actions: [{ id: 'stop-current', label: STOP_LABEL }] } : {}),
         }
       : undefined;
-  const statusJson = JSON.stringify([runtime.status, Boolean(runtime.composerDraft)]);
+  const statusJson = JSON.stringify(runtime.status);
   if (statusJson !== runtime.lastStatusJson) {
     runtime.lastStatusJson = statusJson;
     runtime.host.emit(runtime.context.session.id, { type: 'status', status: runtime.status });

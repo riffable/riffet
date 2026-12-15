@@ -76,6 +76,36 @@ describe.skipIf(!muxAvailable)('TerminalService CLI lifecycle and streaming', ()
     return { service, store, session, terminal, database, advance };
   }
 
+  it.each([true, false])('recovers a disconnected terminal unless another connection took over (replaced: %s)', async replaced => {
+    const { service, store, terminal } = await shell();
+    const old = service['runtime'].get(terminal.id)!;
+    old.mux.close();
+    vi.spyOn(service['host'], 'hasSession').mockImplementationOnce(async id => {
+      if (replaced) await service.claim(id, 'replacement');
+      else store.updateTerminal(id, { epoch: terminal.epoch + 1 });
+      return true;
+    });
+    await service['streams']['onAttachExit'](terminal.id, old);
+    if (replaced) expect(store.getTerminal(terminal.id)).toMatchObject({ state: 'running', ownerId: 'replacement' });
+    else await vi.waitFor(() => {
+      expect(service['runtime'].get(terminal.id)).toBeDefined();
+      expect(store.getTerminal(terminal.id).state).toBe('running');
+    }, { timeout: 5000 });
+  });
+
+  it('defers restoring the background pane width through an exclusive interaction', async () => {
+    const { service, store, terminal } = await cursor('gate exit');
+    const lease = await service.claim(terminal.id, 'phone');
+    await service.resize(terminal.id, 'phone', lease.epoch, 60, 24);
+    let restore: Promise<void> | undefined;
+    await service.withInteraction(terminal.id, async () => {
+      restore = service['streams'].restoreBackgroundSize(terminal.id);
+      expect(store.getTerminal(terminal.id).cols).toBe(60);
+    });
+    await restore;
+    expect(store.getTerminal(terminal.id).cols).toBeGreaterThan(60);
+  });
+
   it('answers startup OSC colors per process without a viewer and preserves them across restore', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'riffet-appearance-'));
     const store = new Store(join(directory, 'db.sqlite'));

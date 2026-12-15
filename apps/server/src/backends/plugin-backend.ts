@@ -10,7 +10,6 @@ import { NativeInteractions } from '../agent-host/interactions.js';
 import { AppError, pluginError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import type { TranscriptSource } from '../journal/ingest.js';
 import { recordSurfaceUnknown } from '../compat-signals.js';
-import { isSuspectComposerDraft } from '../surface-drift.js';
 import { loopbackPorts } from '../process/index.js';
 import { backendIdOf } from '../session-identity.js';
 import { bucketOfRun } from '../store/run-lifecycle.js';
@@ -238,7 +237,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   private readonly statuses = new Map<string, NativeStatus>();
   /** Per call of `open`, `send` and `interrupt`: the core's own closures the plugin reaches through `AgentHost`. */
   private readonly spawnGuards = new Map<string, (() => void | Promise<void>) | undefined>();
-  private readonly stopGuard = new AsyncLocalStorage<{ sessionId: string; check?: (allowEnded?: boolean) => void; signal?: AbortSignal }>();
+  private readonly writeGuard = new AsyncLocalStorage<{ sessionId: string; check?: (allowEnded?: boolean) => void; signal?: AbortSignal; replaceRunId?: string }>();
   private readonly fences = new Map<string, (binding?: NativeDispatchBinding) => Run>();
   /** The fence of a steer the plugin deferred to the Agent's next boundary: kept for its one commit. */
   private readonly deferredFences = new Map<string, (binding?: NativeDispatchBinding) => Run>();
@@ -458,13 +457,16 @@ export class PluginBackendDriver implements NativeBackendDriver {
       const delivery = await this.delivered(host, request, () => this.backend.send(this.hostFor(host), { ...this.sendRequest(request), ...(request.now ? { now: true } : {}) }));
       if (delivery && 'state' in delivery && delivery.state === 'settled') return { settled: true };
     };
-    return request.now && request.beforeWrite
-      ? this.stopGuard.run({ sessionId: request.session.id, check: request.beforeWrite }, send) : send();
+    if (!request.replaceInput && !(request.now && request.beforeWrite)) return send();
+    return this.writeGuard.run({
+      sessionId: request.session.id, check: request.beforeWrite,
+      ...(request.replaceInput ? { replaceRunId: request.runId } : {}),
+    }, send);
   }
 
   async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Parameters<NativeBackendDriver['interrupt']>[3]): Promise<NativeInterruptOutcome | void> {
     if (!this.backend.interrupt) throw new AppError('NATIVE_STOP_UNSUPPORTED', `${this.label} cannot stop a running turn from here`, 409);
-    return this.stopGuard.run({ sessionId: session.id, check: options?.beforeWrite, signal: options?.signal }, async () => {
+    return this.writeGuard.run({ sessionId: session.id, check: options?.beforeWrite, signal: options?.signal }, async () => {
       const { onConfirmed, onAccepted } = options ?? {};
       const outcome = await this.backend.interrupt!(this.hostFor(host), this.context(host, session, profile), {
         ...(options?.clearPrompt !== undefined ? { clearPrompt: options.clearPrompt } : {}),
@@ -585,6 +587,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   private sendRequest(request: NativeBackendSendRequest) {
     return {
       context: { session: sessionView(request.session), project: projectView(request.project), profile: profileView(request.profile) },
+      ...(request.replaceInput ? { replaceInput: true } : {}),
       commandId: request.commandId, runId: request.runId, input: request.input, ...(request.sourceText !== undefined ? { sourceText: request.sourceText } : {}), config: request.config,
     };
   }
@@ -817,7 +820,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
       beforeSpawn: async id => { own(id); await this.spawnGuards.get(id)?.(); },
       checkStopTarget: async (id, allowEnded) => {
         own(id);
-        const guard = this.stopGuard.getStore();
+        const guard = this.writeGuard.getStore();
         if (guard?.sessionId === id) guard.check?.(allowEnded);
       },
       isRunCancelled: async runId => {
@@ -919,12 +922,22 @@ export class PluginBackendDriver implements NativeBackendDriver {
             return native.terminal.supportsSurfaceWatch!(terminalId);
           },
         }),
-        paste: async (terminalId, text, submit) => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.paste(terminalId, text, submit); },
-        sendKeys: async (terminalId, keys) => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.sendKeys(terminalId, keys); },
-        stop: async terminalId => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.stop(terminalId); },
+        paste: async (terminalId, text, submit) => { ownTerminal(terminalId); this.writeGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.paste(terminalId, text, submit); },
+        sendKeys: async (terminalId, keys) => { ownTerminal(terminalId); this.writeGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.sendKeys(terminalId, keys); },
+        stop: async terminalId => { ownTerminal(terminalId); this.writeGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.stop(terminalId); },
         interact: async (terminalId, task, options) => {
-          ownTerminal(terminalId);
-          const signal = this.stopGuard.getStore()?.signal;
+          const terminal = ownTerminal(terminalId);
+          const guard = this.writeGuard.getStore();
+          const signal = guard?.signal;
+          // Reset is an edit before the message fence. A Stop during preparation cancels it too.
+          const runId = guard?.sessionId === terminal.sessionId ? guard?.replaceRunId : undefined;
+          const beforeWrite = runId && this.fences.has(runId) ? () => {
+            if (!this.fences.has(runId)) {
+              throw new AppError('RUN_CANCELLED', 'Message was cancelled before terminal input', 409);
+            }
+            guard?.check?.(true);
+            options?.beforeWrite?.();
+          } : options?.beforeWrite;
           return native.terminal.withInteraction(terminalId, control => {
             const capture = control.surfaceFrame?.bind(control);
             const writeKeys = control.writeKeys?.bind(control);
@@ -938,7 +951,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
               ...(writePaste ? { writePaste: (text, submit, pasteOptions) => { signal?.throwIfAborted(); return writePaste(text, submit, pasteOptions); } } : {}),
               ...(capture ? { surfaceFrame: frameOptions => readOwnSurface(terminalId, () => capture(frameOptions)) } : {}),
             });
-          }, options);
+          }, { ...options, beforeWrite });
         },
         observe: (terminalId, callback) => {
           ownTerminal(terminalId);
@@ -980,12 +993,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
       reportSurfaceDrift: (frame, reading) => {
         const terminal = ownTerminal(frame.terminalId);
         if (terminal.epoch !== frame.epoch || terminal.state === 'exited') return;
-        const suspectDraft = !reading.escalationReady && isSuspectComposerDraft(frame, reading);
-        if (!reading.escalationReady && !suspectDraft) return;
-        recordSurfaceUnknown(frame, reading, {
-          backendId: this.id, profileId: this.id,
-          ...(suspectDraft ? { op: 'observe', stage: 'composer_draft' } : {}),
-        });
+        if (reading.escalationReady) recordSurfaceUnknown(frame, reading, { backendId: this.id, profileId: this.id });
       },
       withSessionLock: lock,
       stats: {

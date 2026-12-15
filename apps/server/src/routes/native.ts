@@ -111,7 +111,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const current=store.getSession(session.id);
     const result=contextReferences.commit(session.id,prepared,snapshots=>{
       contextReferences.validateSources(session.id,input,request.headers);
-      return store.acceptNativeRun(session.id,commandId,input,{model:current.model,mode:current.mode,approval:current.approval},request.body.expectedConfigRevision,undefined,snapshots);
+      return store.acceptNativeRun(session.id,commandId,input,{model:current.model,mode:current.mode,approval:current.approval},request.body.expectedConfigRevision,undefined,snapshots,{replaceInput:true});
     });
     deps.bindWorkbench?.(request,current,result);
     reply.code(202);dispatch.kick(session.id);return store.getRun(result.id);
@@ -181,7 +181,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const result=await stopResponse(streamed,accepted=>dispatch.interruptAndSend(session.id,commandId,()=>{
       if(sessionCommands.isArchiving(session.id))throw new AppError('ARCHIVED_SESSION','This conversation is archived',409);
       const latest=store.getSession(session.id);
-      return contextReferences.commit(session.id,prepared,snapshots=>store.acceptNativeRun(session.id,commandId,input,{model:latest.model,mode:latest.mode,approval:latest.approval},request.body.expectedConfigRevision,undefined,snapshots));
+      return contextReferences.commit(session.id,prepared,snapshots=>store.acceptNativeRun(session.id,commandId,input,{model:latest.model,mode:latest.mode,approval:latest.approval},request.body.expectedConfigRevision,undefined,snapshots,{replaceInput:true}));
     },stop,replacementFingerprint,accepted));
     contextReferences.finishInterrupt(session.id,commandId);
     // Concurrent retries can share the stop operation; still validate each caller's payload.

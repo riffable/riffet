@@ -2073,6 +2073,9 @@
           "native": {
             "type": "object",
             "properties": {
+              "replaceInput": {
+                "type": "boolean"
+              },
               "checkpointAttempted": {
                 "type": "boolean"
               },
@@ -3428,6 +3431,9 @@
               "native": {
                 "type": "object",
                 "properties": {
+                  "replaceInput": {
+                    "type": "boolean"
+                  },
                   "checkpointAttempted": {
                     "type": "boolean"
                   },
@@ -6173,6 +6179,9 @@
                     "native": {
                       "type": "object",
                       "properties": {
+                        "replaceInput": {
+                          "type": "boolean"
+                        },
                         "checkpointAttempted": {
                           "type": "boolean"
                         },
@@ -14601,6 +14610,9 @@
                     "native": {
                       "type": "object",
                       "properties": {
+                        "replaceInput": {
+                          "type": "boolean"
+                        },
                         "checkpointAttempted": {
                           "type": "boolean"
                         },
@@ -15948,6 +15960,9 @@
                   "native": {
                     "type": "object",
                     "properties": {
+                      "replaceInput": {
+                        "type": "boolean"
+                      },
                       "checkpointAttempted": {
                         "type": "boolean"
                       },

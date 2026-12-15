@@ -88,6 +88,8 @@
 
 - 修复部分 DeepSeek Harness 版本已经回复，但会话仍显示等待确认或无法读取历史的问题。
 
+- 从会话发送消息会替换终端未提交的输入。Claude Code 清空旧输入时不再误停后台 Agent。修复 Claude Code 在连续空格处折行时发不出去，以及 Cursor 和 Antigravity 画面刷新慢时可能多按一次回车的问题。
+
 - Antigravity 和 Grok Build 现在会显示网关拒绝连接的原因。模型目录读取失败时保留已选模型。Web 端编辑提供商时会提示 HTTP 明文传输风险。
 - 从源码构建时，不再把较旧的 `riffet-mux` 发版二进制当作最新的装上。`pnpm build` 只在发版二进制由同一份 `crates/riffet-mux/` 源码编出时直接使用，否则用 Rust 在本机编译；没有 Rust 时会提示发版二进制缺少之后新增的能力。
 - Android 连续打开链接、通知或收藏夹中的目录时，以最后一次选择为准。同一会话迟到的通知不再覆盖新通知。

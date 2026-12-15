@@ -80,6 +80,7 @@ internal object ErrorText {
         "SESSION_TERMINAL_EXISTS" to "terminal",
         "TERMINAL_HOLD_MISMATCH" to "terminal",
         "TERMINAL_INTERACTION_STALE" to "terminal",
+        "TERMINAL_WRITE_INCOMPLETE" to "terminal",
     )
     val zhHans: Map<String, String> = mapOf(
         "AGENT_BACKEND_CLOSED" to "Agent 已关闭，请在设置中检查启用状态。",
@@ -611,6 +612,7 @@ internal object ErrorText {
         "TERMINAL_RESUME_UNSUPPORTED" to "这个 Agent 不支持在终端恢复",
         "TERMINAL_SERVICE_CLOSED" to "终端服务正在关闭，请稍后重试。",
         "TERMINAL_STILL_RUNNING" to "终端中的进程仍在运行",
+        "TERMINAL_WRITE_INCOMPLETE" to "终端输入未写完，请重启该终端后再发送。",
         "TITLE_MODEL_FAILED" to "{message}",
         "TRANSCRIPT_READ_FAILED" to "读取会话记录失败，稍后自动重试",
         "UNSTABLE_MARK_ANCHOR" to "回复还在生成，结束后再收藏",
@@ -1163,6 +1165,7 @@ internal object ErrorText {
         "TERMINAL_RESUME_UNSUPPORTED" to "This agent cannot be resumed in a terminal",
         "TERMINAL_SERVICE_CLOSED" to "The terminal service is shutting down. Try again shortly.",
         "TERMINAL_STILL_RUNNING" to "The process in the terminal is still running",
+        "TERMINAL_WRITE_INCOMPLETE" to "Terminal input was incomplete. Restart this terminal before sending again.",
         "TITLE_MODEL_FAILED" to "{message}",
         "TRANSCRIPT_READ_FAILED" to "Could not read the conversation; retrying shortly",
         "UNSTABLE_MARK_ANCHOR" to "The reply is still being written; save it once it finishes",

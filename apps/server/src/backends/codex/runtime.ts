@@ -369,7 +369,6 @@ export class CodexSessionRuntime implements CodexThreadReader {
       subagents: this.subagents,
       sync: this.sync,
       reader: this.history,
-      terminal: this.terminal,
       threadId: () => this.nativeSessionId,
       status: () => this.status,
       interaction: () => this.interaction,

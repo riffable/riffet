@@ -17,7 +17,7 @@ verify:
 
 - 屏幕只用来交叉校验，不决定回合状态，且未命中忙碌规则时默认保守（不据此跳过控制动作或伪造空闲）：Claude 在回合中输入框仍然画着并可输入，状态来自转写与 hook（`cli/claude-code.ts#CLAUDE_CODE_READY_PATTERN`）。
 - 输入框以顶部的横线为准，不以 `❯` 为准：空输入框里有灰色的建议文字，与已输入的文本无法区分（`cli/claude-code.ts#claudeComposerBounds`）。
-- `cli/claude-code.ts#CLAUDE_SURFACE_PROFILE` 在输入框上方识别实时 spinner、工具运行行和已核验的空闲尾行。未知尾行交给 `SurfaceTracker` 比对连续帧。`CLAUDE_CODE_BUSY_PATTERN` 保留老版本的中断提示。
+- `cli/claude-code.ts#CLAUDE_SURFACE_PROFILE` 在输入框上方识别实时 spinner、工具运行行和已核验的空闲尾行。未知尾行交给 `SurfaceTracker` 比对连续帧。`CLAUDE_CODE_BUSY_PATTERN` 保留老版本的中断提示。Vim 模式只读主输入框页脚（`cli/claude-code.ts#claudeVimMode`）。
 - `cli/claude-code.ts` 中所有依赖 TUI 版面的判断与解析函数，新增或修改时都必须在 `apps/server/src/backends/claude/screen-fixtures.test.ts` 对每版真实录屏校验，不以单元测试里的手写假屏幕代替。
 - 粘贴的长文本在输入框里显示为占位符，比较输入框内容时要先处理它（`cli/claude-code.ts#CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN`）。
 - 宽字符按单元格宽度计算，不按字符数（`cli/claude-code.ts#cellWidth`）。
@@ -25,7 +25,7 @@ verify:
 ## 外部行为
 
 - 读取的是 Claude Code 的 TUI 屏幕：输入框、页脚 agent 列表与任务入口、Background 任务列表。录制在 `apps/server/src/backends/claude/fixtures/screens/<版本>/`，由 `apps/server/src/backends/claude/screen-fixtures.test.ts` 回放；本目录的 `cli/claude-code.test.ts` 只测函数。
-- Claude 2.1.332 的草稿占满窗格时，顶部横线可能滚出屏幕。此时用底部横线、页脚、正文行的几何位置和光标定位，提交仍由 `ComposerDriver` 核对可见尾部。帧在 Claude 的 `fixtures/frames` 中。
+- Claude 2.1.332 的草稿占满窗格时，顶部横线可能滚出屏幕。此时用底部横线、页脚、正文行的几何位置和光标定位，提交由 `ComposerDriver` 核对输入框响应。帧在 Claude 的 `fixtures/frames` 中。
 - CLI 升级后的验证步骤在 `cli/claude-code.ts` 顶部注释，提高 `apps/server/src/backends/claude/launch.ts#CLAUDE_CLI_VERSIONS` 的 `testedThrough`。
 - `cli/claude-code.ts#claudeSurface` 只读单帧。带结束汇总的回答可直接返回 `ready`，单独的 `⏺` 回答需要稳定观测。
 

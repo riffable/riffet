@@ -57,6 +57,8 @@ export interface CellGrid {
 }
 
 export interface TerminalWriteReceipt {
+  /** The host finished writing this operation to the PTY. Absent on queue-only hosts. */
+  readonly writeComplete?: boolean;
   readonly bytesWritten?: number;
   readonly outputRevision?: number;
   readonly surfaceEpoch?: number;

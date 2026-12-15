@@ -110,6 +110,10 @@ export const TERMINAL_KEPT_ROWS = { mac: 10_000, web: 10_000, phone: 3_000 } as 
  * (docs/TERMINAL-SOTA.md).
  */
 export const TERMINAL_BUDGET = {
+  /** Maximum wait for a pasted Claude prompt to become submittable under one interaction. */
+  composerSubmitMs: 5_000,
+  /** Host backstop for abandoned interaction connections, including initial routing. */
+  muxInputLeaseMs: 15_000,
   /** Minimum interval between persistent shell title updates. Native CLI titles only reach viewers. */
   shellTitleWriteMs: 1_000,
   portProbeDebounceMs: 600,

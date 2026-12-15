@@ -71,6 +71,8 @@ function harness() {
     getProject: () => project,
     getRun: () => currentRun,
     onRunChanged: () => () => undefined, isDeliveringNativeRun: () => false,
+    annotateNativeRun: (_id: string, patch: Partial<Run['native']>) =>
+      (currentRun = { ...currentRun, native: { ...currentRun.native!, ...patch } }),
     transaction: <T>(operation: () => T): T => operation(),
     applyRunEvent: (_id: string, _event: unknown, nativePatch: Record<string, unknown>, runPatch: Partial<Run> = {}) => {
       currentRun = { ...currentRun, ...runPatch, native: { ...currentRun.native!, ...nativePatch } } as Run;
@@ -459,6 +461,36 @@ describe('NativeBackendService.sendRun', () => {
  * the delivery through and record what the provider is really receiving.
  */
 describe('NativeBackendService.commitDispatchFence', () => {
+  it('revokes the right to reset terminal input if the message is cancelled during preparation', async () => {
+    const h = harness();
+    const run = h.accepted();
+    run.native!.replaceInput = true;
+    h.driver.send = async (_host, request) => {
+      expect(request.replaceInput).toBe(true);
+      request.beforeWrite!();
+      h.setRun({ ...run, state: 'cancelled', native: { ...run.native!, delivery: 'cancelled' } });
+      expect(() => request.beforeWrite!()).toThrow(expect.objectContaining({ code: 'RUN_CANCELLED' }));
+    };
+    await h.service.sendRun(session(), run, () => { throw new Error('Unexpected submission'); });
+  });
+
+  it('records the submission intent before Enter and rejects a stale attempt after rebinding', async () => {
+    const h = harness();
+    h.driver.send = async (_host, request) => {
+      expect(request.replaceInput).toBeUndefined();
+      request.commitDispatchFence({ terminalId: 'terminal' });
+      request.onInputProgress!('pasted');
+      expect(h.accepted().native?.stage).toBe('pasted');
+      request.onInputProgress!('submitting');
+      expect(h.accepted().native?.stage).toBe('submitting');
+      h.switchTo({ terminalId: 'replacement' });
+      expect(() => request.onInputProgress!('submitting')).toThrow(expect.objectContaining({ code: 'TERMINAL_INTERACTION_STALE' }));
+    };
+    const current = session({ terminalId: 'terminal' });
+    h.switchTo(current);
+    await h.service.sendRun(current, h.accepted(), binding => h.service.commitDispatchFence('run-a', binding));
+  });
+
   it('lets a message whose settings moved in the queue through, and records what was delivered', () => {
     const { service, switchTo, accepted } = harness();
     switchTo({ model: 'new-model', approval: 'never', configRevision: 3 });

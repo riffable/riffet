@@ -24,7 +24,7 @@ co-change:
 - `kit/surface-scene.ts#extractSurfaceScene` 与 `kit/surface-widgets.ts`：CLI 无关的通用语义表面 IR（焦点、框线、选项列表、脏行运动）、Agent 脱敏快照（`formatSurfaceSceneForAgent`）、可复用控件定位器（`locateBoxedPrompt`）与无损 SGR 序列化器（`serializeGridRowsWithSgr`）。
 - `kit/surface-actuator.ts#actKeys`：统一动作前置守卫、写回执（`TerminalWriteReceipt`）锚定等待原语与 `runInterruptTransaction` 统一打断事务器。
 - `kit/surface-geometry.ts#findBackgroundBands`：`GridSlice` 引擎级强制分区视图、`findBackgroundBands` 背景色块视觉定位与 `rowStartsDim` 样式断言；`kit/surface.ts#readSurface` 通过 `overlayRegions` 与 `SurfaceAnchor` 在引擎层强制分区隔离与跨帧锚定（历史行须 `rowId` 与非空文本均未变才拦截，允许原生 VT 原地覆写扩展）。
-- `kit/surface-composer.ts#stageAndSubmitComposer`：泛型五步输入框事务器（`TState`、写回执锚定、`stageRetries`）与锁外晚确认器 `confirmSubmittedComposer`。
+- `kit/surface-composer.ts#stageAndSubmitComposer` 的 `exclusive` 在同一输入权内只提交一次，只有宿主确认入队前拒绝才能重新核验。锁外用 `confirmSubmittedComposer` 只读观察。
 - `kit/surface-navigation.ts#navigateSurface`：在终端交互锁内按每条边的已验证 CLI 版本范围选路，支持事件唤醒、写回执与 `expectSurfaceEpoch` 守卫及文本编辑。
 - `agent.ts#AgentBackend`：实验性 Agent 驱动与 `AgentLaneWriter` / `AgentHost` 协议契约（豁免单文件行数上限）。
 - `manifest.ts`：插件清单结构与权限声明校验。
@@ -37,6 +37,8 @@ co-change:
 - 内部专用能力不进入公开契约，只暴露通用扩展点。
 
 ## 外部行为
+
+- `kit/surface-submit.ts#submitExclusive` 检查写入回执和输入区响应。清空、粘贴或提交收到 `writeComplete: false` 时立即结束，禁止继续按键。驱动通过 `exclusive.reset` 声明授权、按键和额外限制。公共层在空闲且已有输入时一次写入，确认空白后才写正文。旧插件的非独占调用保留原契约。
 
 - `PluginHost.error` 和 `AgentHost.error` 的第四个参数可提供用于文案插值的字符串和数字。隔离插件只可为自己的错码提供参数。诊断消息和参数中的凭据会在宿主侧脱敏。
 - 进程组控制传入以 detached 启动的直属 ChildProcess。组长回收后只允许观察组是否消失。runProcess 收到显式中止时立即强停仍持有的组，超时和输出超限先发 TERM，宽限期结束后重新检查组长。

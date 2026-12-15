@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppError, surfaceFrameFromString, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
+import { surfaceFrameFromString, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
 import { type AgentSessionView, type AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
 import { CursorBackend } from '../backend.js';
 import { CursorSteerBridge } from '../backend/steer.js';
@@ -13,6 +13,7 @@ import { FakeHost } from '../testing/fake-host.js';
 import { chatStorePath, type ChatMessage } from './chat-store.js';
 import type { CursorLive, CursorLiveStep } from './live.js';
 import { NativeService, type NativeServiceOptions } from './service.js';
+import { requestCursorInterrupt } from './input-delivery.js';
 
 const project = { id: 'project-1', name: 'Project', cwd: '/srv/home/alice/project' };
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -34,6 +35,7 @@ class FakeCursorCli {
   boxDelayMs = 30;
   boxVisibleAt = 0;
   exitArmedUntil = 0;
+  exitHintMs = 2000;
   exited = false;
   readonly keys: string[] = [];
   readonly sent: string[] = [];
@@ -49,8 +51,9 @@ class FakeCursorCli {
     if (key === 'C-u' || key === 'C-k') { this.bar = ''; return; }
     if (key === 'C-c') {
       if (Date.now() < this.exitArmedUntil) { this.exited = true; return; }
-      this.exitArmedUntil = Date.now() + 2000;
+      this.exitArmedUntil = Date.now() + this.exitHintMs;
       if (this.turn === 'processing') { this.turn = 'idle'; this.queue = []; this.steering = false; }
+      else if (this.turn === 'idle') this.bar = '';
       return;
     }
     if (key !== 'Enter') return;
@@ -191,7 +194,7 @@ describe('NativeService.deliver', () => {
     }
   });
 
-  it('skips editing keys on an empty bar and waits for Ctrl+U to take effect when clearing a draft', async () => {
+  it('writes to an empty bar and leaves pre-existing input intact without replacement permission', async () => {
     const emptyCli = new FakeCursorCli();
     const empty = harness(emptyCli);
     await empty.service.deliver(empty.session, '进一步优化，比如这种细节：\n\n/tmp/riffet-attachments/a/image.png', () => {});
@@ -200,43 +203,87 @@ describe('NativeService.deliver', () => {
 
     const stalledCli = new FakeCursorCli();
     stalledCli.bar = 'stale draft';
-    const order: string[] = [];
     const stalled = harness(stalledCli);
-    const original = stalledCli.press.bind(stalledCli);
-    stalledCli.press = (key: string) => {
-      order.push(`key:${key}`);
-      if (key === 'C-u') {
-        stalledCli.keys.push(key);
-        setTimeout(() => { stalledCli.bar = ''; order.push('cleared'); }, 150);
-        return;
-      }
-      original(key);
-    };
-    await stalled.service.deliver(stalled.session, 'fresh prompt', () => { order.push('fence'); });
-    expect(order.indexOf('cleared')).toBeGreaterThan(order.indexOf('key:C-u'));
-    expect(order.indexOf('fence')).toBeGreaterThan(order.indexOf('cleared'));
-    expect(stalledCli.sent).toEqual(['fresh prompt']);
+    const fence = vi.fn();
+    await expect(stalled.service.deliver(stalled.session, 'fresh prompt', fence)).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+    expect(fence).not.toHaveBeenCalled();
+    expect(stalledCli.keys).toEqual([]);
+    expect(stalledCli.bar).toBe('stale draft');
   });
 
-  it('empties a paste the CLI mangled and writes it again instead of submitting the stretch it got', async () => {
+  it('clears visible text and attachments once, then waits for the normal footer before pasting', async () => {
+    const cli = new FakeCursorCli();
+    cli.exitHintMs = 40;
+    cli.bar = '[Image #1] and some text';
+    const { service, session, host } = harness(cli);
+    host.terminalRecords.set('terminal-1', { ...host.terminalRecords.get('terminal-1')!, ownerId: 'browser-1' });
+    const fence = vi.fn(() => {
+      expect(cli.keys).toEqual(['C-c']);
+      expect(cli.bar).toBe('');
+      expect(cli.screen()).not.toContain('again to exit');
+    });
+    await service.deliver(session, 'fresh input', fence, { replaceInput: true });
+    expect(fence).toHaveBeenCalledTimes(1);
+    expect(cli.keys).toEqual(['C-c', 'Enter']);
+    expect(cli.sent).toEqual(['fresh input']);
+  });
+
+  it('leaves the fence and new input untouched if the old attachment remains after reset', async () => {
+    const cli = new FakeCursorCli();
+    cli.bar = '[Image #1]';
+    cli.press = key => { cli.keys.push(key); };
+    const { service, session, host } = harness(cli);
+    const paste = vi.spyOn(host.control!, 'paste');
+    const fence = vi.fn();
+    await expect(service.deliver(session, 'fresh input', fence, { replaceInput: true }))
+      .rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+    expect(fence).not.toHaveBeenCalled();
+    expect(paste).not.toHaveBeenCalled();
+    expect(cli.keys).toEqual(['C-c']);
+    expect(cli.bar).toBe('[Image #1]');
+  });
+
+  it('never repeats Ctrl+C when the terminal is already waiting for confirmation to exit', async () => {
+    const cli = new FakeCursorCli();
+    cli.bar = 'visible text while exit is armed';
+    cli.exitArmedUntil = Date.now() + 2_000;
+    const { service, session } = harness(cli);
+    const fence = vi.fn();
+    await expect(service.deliver(session, 'fresh input', fence, { replaceInput: true }))
+      .rejects.toMatchObject({ code: 'CLI_BUSY' });
+    expect(fence).not.toHaveBeenCalled();
+    expect(cli.keys).toEqual([]);
+    expect(cli.exited).toBe(false);
+  });
+
+  it('waits for a delayed cold-resume repaint without restaging the paste', async () => {
     const cli = new FakeCursorCli();
     const { service, session, host } = harness(cli);
-    const prompt = `<riffet-member>\n${'成员规则，面与底永远差一步。\n'.repeat(80)}</riffet-member>\n\n也做减法，然后提交`;
-    const folded = `[Pasted text #1 +${prompt.split('\n').length} lines]`;
-    let writes = 0;
-    host.control!.paste = async () => {
-      writes += 1;
-      // The first write lands after a stall that ate its start: a few lines from the middle, typed as plain text.
-      cli.bar += writes === 1 ? '成员规则，面与底永远差一步。成员规则，面与底永远差一步。成员规则' : folded;
-    };
+    const prompt = 'synthetic line\n'.repeat(80) + 'end';
+    const folded = '[Pasted text #1 +81 lines]';
+    const paste = vi.fn(async () => {
+      setTimeout(() => { cli.bar = folded; }, 150);
+    });
+    host.control!.paste = paste;
     await service.deliver(session, prompt, () => {});
-    expect(writes).toBe(2);
-    expect(cli.keys.indexOf('C-u')).toBeGreaterThanOrEqual(0);
-    expect(cli.keys.indexOf('C-u')).toBeLessThan(cli.keys.indexOf('Enter'));
+    expect(paste).toHaveBeenCalledTimes(1);
+    expect(cli.keys).toEqual(['Enter']);
     expect(cli.sent).toEqual([folded]);
-  }, 15_000);
+  });
 
-  it('pastes prompts containing bare [201~ tokens in verified chunks and recovers when Ctrl+U flushes a second chip', async () => {
+  it('honors stop during staging without pressing Enter or clearing the draft', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    host.control!.paste = async text => {
+      cli.bar = text;
+      requestCursorInterrupt(session.id);
+    };
+    await expect(service.deliver(session, 'keep this draft', () => {})).rejects.toMatchObject({ code: 'NATIVE_INPUT_PARTIAL' });
+    expect(cli.keys).toEqual([]);
+    expect(cli.bar).toBe('keep this draft');
+  });
+
+  it('pastes prompts containing bare [201~ tokens in chunks and stops if an active turn appears mid-paste', async () => {
     const cli = new FakeCursorCli();
     const { service, session, host } = harness(cli);
     const head = Array.from({ length: 64 }, (_, i) => `line ${i + 1} ${'x'.repeat(16)}`).join('\n') + ' ESC';
@@ -255,36 +302,19 @@ describe('NativeService.deliver', () => {
     expect(pasted.every(chunk => !/\[20[01]~/.test(chunk))).toBe(true);
     expect(cli.sent).toEqual(['[Pasted text #1 +64 lines][Pasted text #2 +79 lines]']);
 
-    // If a CLI buffers a remainder chunk and flushes it into a second chip on the first Ctrl+U,
-    // discardComposerDraft clears the expanded owned draft on the next Ctrl+U and retries cleanly.
-    const flushCli = new FakeCursorCli();
-    const retry = harness(flushCli);
-    let attempts = 0;
-    let bufferedChip = false;
-    retry.host.control!.paste = async (chunk: string) => {
-      attempts += 1;
-      if (attempts === 1) {
-        flushCli.bar = '[Pasted text #1 +30 lines]';
-        bufferedChip = true;
-      } else {
-        flushCli.bar += `[Pasted text #${attempts} +${chunk.split('\n').length} lines]`;
-      }
-    };
-    const origPress = flushCli.press.bind(flushCli);
-    flushCli.press = (key: string) => {
-      if (key === 'C-u' && bufferedChip) {
-        flushCli.keys.push(key);
-        bufferedChip = false;
-        flushCli.bar += '[Pasted text #2 +79 lines]';
-        return;
-      }
-      origPress(key);
-    };
-    await retry.service.deliver(retry.session, prompt, () => {});
-    expect(attempts).toBe(3);
-    expect(flushCli.keys.filter(k => k === 'C-u').length).toBeGreaterThanOrEqual(2);
-    expect(flushCli.sent).toEqual(['[Pasted text #2 +64 lines][Pasted text #3 +79 lines]']);
-  }, 15_000);
+    const partial = new FakeCursorCli();
+    const interrupted = harness(partial);
+    const paste = vi.fn(async () => {
+      partial.bar = '[Pasted text #1 +30 lines]';
+      partial.turn = 'processing';
+    });
+    interrupted.host.control!.paste = paste;
+    await expect(interrupted.service.deliver(interrupted.session, prompt, () => {}))
+      .rejects.toMatchObject({ code: 'NATIVE_INPUT_PARTIAL' });
+    expect(paste).toHaveBeenCalledTimes(1);
+    expect(partial.keys).toEqual([]);
+    expect(partial.bar).toBe('[Pasted text #1 +30 lines]');
+  }, 10_000);
 
   it('refuses locked input from a foreign epoch even if the legacy screen looks idle', async () => {
     const cli = new FakeCursorCli();
@@ -315,95 +345,48 @@ describe('NativeService.deliver', () => {
     expect(cli.sent).toEqual(['new task']);
   });
 
-  it('refuses to overwrite a browser-owned draft or submit while follow-ups or an active turn remain', async () => {
+  it('preserves unauthorized browser input and rejects authorized replacement during an existing turn or follow-up', async () => {
     const ownedCli = new FakeCursorCli();
     ownedCli.bar = 'human typing in terminal';
     const owned = harness(ownedCli);
     owned.host.terminalRecords.set('terminal-1', { ...owned.host.terminalRecords.get('terminal-1')!, ownerId: 'browser-1' });
-    await expect(owned.service.deliver(owned.session, 'queued msg', () => {})).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    await expect(owned.service.deliver(owned.session, 'queued msg', () => {})).rejects.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
     expect(ownedCli.bar).toBe('human typing in terminal');
     expect(ownedCli.keys).toEqual([]);
 
     const queuedCli = new FakeCursorCli();
+    queuedCli.bar = 'old draft';
     queuedCli.queue.push('pending follow-up');
     const queued = harness(queuedCli);
-    await expect(queued.service.deliver(queued.session, 'next msg', () => {})).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    await expect(queued.service.deliver(queued.session, 'next msg', () => {}, { replaceInput: true })).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    expect(queuedCli.keys).toEqual([]);
     expect(queuedCli.sent).toEqual([]);
 
     const openCli = new FakeCursorCli();
+    openCli.bar = 'old draft';
     const open = harness(openCli);
     open.service.useTurnObserver({
       activeTurn: () => ({ nativeSessionId: 'chat-1', turnId: 'turn-open' }),
       offline: () => undefined,
     });
-    await expect(open.service.deliver(open.session, 'next msg', () => {})).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    await expect(open.service.deliver(open.session, 'next msg', () => {}, { replaceInput: true })).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    expect(openCli.keys).toEqual([]);
     expect(openCli.sent).toEqual([]);
   });
 
-  it('does not resend Enter during a cold-resume stall and recovers if an Enter scrolls the draft with trailing newlines', async () => {
-    // 1. Slow CLI consumes Enter after 500 ms (past the 200 ms poll, below the 2 s resend cooldown):
-    // must send only one Enter so two `\r` bytes cannot coalesce into `\r\r` in the PTY buffer.
-    const slowCli = new FakeCursorCli();
-    const slow = harness(slowCli);
-    const origSlowPress = slowCli.press.bind(slowCli);
-    slowCli.press = (key: string) => {
-      if (key === 'Enter') {
-        slowCli.keys.push(key);
-        setTimeout(() => {
-          const text = slowCli.bar;
-          slowCli.bar = '';
-          slowCli.submit(text);
-        }, 500);
-        return;
-      }
-      origSlowPress(key);
+  it('releases immediately after a single Enter even when the cold CLI still shows a scrolled draft', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session } = harness(cli);
+    const prompt = ['line 1', 'line 2', 'line 3', 'line 4', '', 'line 6 ending'].join('\n');
+    cli.press = key => {
+      cli.keys.push(key);
+      cli.bar = 'line 3\nline 4\n\nline 6 ending\n\n';
     };
-    await slow.service.deliver(slow.session, 'cold resumed prompt', () => {});
-    expect(slowCli.keys).toEqual(['Enter']);
-    expect(slowCli.sent).toEqual(['cold resumed prompt']);
-
-    // 2. If an earlier Enter appends `\n\n` to a 6-line prompt (scrolling lines 1–2 out of the 6-row
-    // viewport and leaving 4 visible bar rows), submitPaste must keep waiting and resend Enter after
-    // the cooldown instead of misreading the shrunk bar as accepted.
-    const sixLines = ['line 1', 'line 2', 'line 3', 'line 4', '', 'line 6 ending'].join('\n');
-    const scrolledCli = new FakeCursorCli();
-    const scrolled = harness(scrolledCli);
-    let scrolledDraft = false;
-    let transientRedraws = 0;
-    scrolled.host.screen = () => {
-      if (!scrolledDraft) return scrolledCli.screen();
-      if (transientRedraws > 0) { transientRedraws -= 1; return '  redrawing'; }
-      return [
-        '  earlier transcript',
-        '  → line 3',
-        '    line 4',
-        '',
-        '    line 6 ending',
-        '',
-        '',
-        '  Claude Opus 5.5 300K High · 7.4%       Run Everything',
-        '  /srv/home/alice/project · main',
-      ].join('\n');
-    };
-    const origScrolledPress = scrolledCli.press.bind(scrolledCli);
-    scrolledCli.press = (key: string) => {
-      if (key === 'Enter' && !scrolledDraft) {
-        scrolledCli.keys.push(key);
-        scrolledDraft = true;
-        transientRedraws = 1;
-        return;
-      }
-      if (key === 'Enter' && scrolledDraft) {
-        scrolledDraft = false;
-        origScrolledPress(key);
-        return;
-      }
-      origScrolledPress(key);
-    };
-    await scrolled.service.deliver(scrolled.session, sixLines, () => {});
-    expect(scrolledCli.keys).toEqual(['Enter', 'Enter']);
-    expect(scrolledCli.sent).toEqual([sixLines]);
-  }, 15_000);
+    await service.deliver(session, prompt, () => {});
+    expect(cli.keys).toEqual(['Enter']);
+    expect(cli.sent).toEqual([]);
+    expect(cli.bar).toContain('line 6 ending');
+  });
 
   it('forwards requireBracketedPaste and expectSurfaceEpoch through strictInputHandle writePaste/writeKeys and blocks disabled bracketedPaste before fence', async () => {
     const cli = new FakeCursorCli();
@@ -454,8 +437,8 @@ describe('NativeService.deliver', () => {
     const fence = vi.fn();
     await service.deliver(session, 'guarded prompt', fence);
     expect(fence).toHaveBeenCalledTimes(1);
-    expect(writePaste).toHaveBeenCalledWith('guarded prompt', false, { requireBracketedPaste: true, expectSurfaceEpoch: 7 });
-    expect(writeKeys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: 7 });
+    expect(writePaste).toHaveBeenCalledWith('guarded prompt', false, { requireBracketedPaste: true, expectSurfaceEpoch: 7, expectOutputRevision: 10 });
+    expect(writeKeys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: 7, expectOutputRevision: 11 });
     expect(cli.sent).toEqual(['guarded prompt']);
   });
 });
@@ -500,7 +483,7 @@ describe('CursorBackend.dispatchHold', () => {
     cli.queue.length = 0;
     cli.bar = 'terminal draft';
     await service.refreshStatus(session.id);
-    expect(hold()).toBe('attention');
+    expect(hold()).toBeNull();
 
     host.screen = () => '→ Tell the agent what to do instead (Enter to send, empty to skip)';
     await service.refreshStatus(session.id);
@@ -549,19 +532,18 @@ describe('NativeService.interrupt', () => {
     expect(cli.keys).toEqual([]);
   });
 
-  it('reports a retract only after removing an unsubmitted draft', async () => {
+  it('leaves a draft in a new interaction untouched and does not claim a retract', async () => {
     const cli = new FakeCursorCli();
     cli.bar = 'unsubmitted';
     const { service, session } = harness(cli);
-    session.nativeSessionId = 'chat-1';
-    const onConfirmed = vi.fn(() => { expect(cli.bar).toBe(''); });
-    const outcome = await service.interrupt(session, { clearPrompt: true, onConfirmed });
-    expect(outcome).toEqual({ kind: 'input_retracted', nativeSessionId: 'chat-1' });
-    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
-    expect(cli.keys).toEqual(['C-u']);
+    const onConfirmed = vi.fn();
+    await expect(service.interrupt(session, { clearPrompt: true, onConfirmed })).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+    expect(onConfirmed).not.toHaveBeenCalled();
+    expect(cli.keys).toEqual([]);
+    expect(cli.bar).toBe('unsubmitted');
   });
 
-  it('reports a confirmed interrupt before a prompt cleanup failure', async () => {
+  it('reports a confirmed interrupt without editing text restored after the stop', async () => {
     const cli = new FakeCursorCli();
     cli.turn = 'processing';
     const { service, session, host } = harness(cli);
@@ -573,15 +555,14 @@ describe('NativeService.interrupt', () => {
         cli.press('C-c');
         cli.exitArmedUntil = 0;
         cli.bar = 'legacy draft';
-      } else {
-        expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'interrupted', ...target });
-        throw new AppError('TERMINAL_INTERACTION_STALE', 'The terminal lease changed');
-      }
+      } else throw new Error('unexpected draft edit');
     };
     await expect(service.interrupt(session, {
       expectedStop: { requestId: 'stop', ...target }, clearPrompt: true, onConfirmed,
-    })).rejects.toMatchObject({ code: 'TERMINAL_INTERACTION_STALE' });
+    })).resolves.toEqual({ kind: 'interrupted', ...target });
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'interrupted', ...target });
     expect(cli.keys).toEqual(['C-c']);
+    expect(cli.bar).toBe('legacy draft');
   });
 
   it('refuses a stop for the previous turn while the successor is between steps', async () => {
@@ -596,30 +577,6 @@ describe('NativeService.interrupt', () => {
       expectedStop: { requestId: 'stop', nativeSessionId: 'chat-1', turnId: 'previous' },
     })).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
     expect(cli.keys).toEqual([]);
-  });
-
-  it('does not erase a successor draft when the target changes between cleanup keys', async () => {
-    const cli = new FakeCursorCli();
-    cli.bar = 'old pending input';
-    const origPress = cli.press.bind(cli);
-    cli.press = (key: string) => {
-      if (key === 'C-u') {
-        cli.keys.push(key);
-        cli.bar = 'pending input';
-        return;
-      }
-      origPress(key);
-    };
-    const { service, session } = harness(cli);
-    await expect(service.interrupt(session, { clearPrompt: true, beforeWrite: () => {
-      if (cli.keys.includes('C-u')) {
-        cli.bar = 'successor draft';
-        cli.exited = true;
-        throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'stop target changed', 409);
-      }
-    } })).rejects.toThrow('stop target changed');
-    expect(cli.keys).toEqual(['C-u']);
-    expect(cli.bar).toBe('successor draft');
   });
 
   it('holds the Ctrl+C until the CLI says it will stop, and never quits it', async () => {

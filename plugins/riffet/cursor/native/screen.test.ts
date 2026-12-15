@@ -83,7 +83,6 @@ describe('cursor surface adversarial zone isolation', () => {
     const surface = readLegacyCursorSurface(screen);
     expect(surface.reading.keyboard).toBe('main_composer');
     expect(surface.state).toEqual({ phase: 'idle', footer: false });
-    expect(surface.barLines).toEqual(['  → /s']);
     expect(surface.selectedCommand).toBe('/summarize');
     expect(surface.login).toBe(false);
   });
@@ -105,7 +104,6 @@ describe('cursor surface adversarial zone isolation', () => {
     const surface = readLegacyCursorSurface(screen);
     expect(surface.reading.keyboard).toBe('main_composer');
     expect(surface.reading.draft).toBe('foreignDraft');
-    expect(surface.barLines).toHaveLength(10);
     expect(surface.state.phase).toBe('idle');
     expect(surface.state.footer).toBe(true);
   });
@@ -140,7 +138,6 @@ describe('cursor surface adversarial zone isolation', () => {
       zones: { composer: { top: 2, bottom: 3, input: { left: 4, top: 2, bottom: 3 } } },
     });
     expect(surface.state.footer).toBe(true);
-    expect(surface.barLines).toEqual(['  → Add a follow-up']);
   });
 
   it('does not promote bare slash prose to a footer when no composer is visible', () => {
@@ -199,7 +196,6 @@ describe('visual-first RGB composer box isolation', () => {
       draft: 'foreignDraft',
       zones: { composer: { top: 8, bottom: 16, input: { left: 4, top: 9, bottom: 15 } } },
     });
-    expect(surface.barLines).toHaveLength(6);
     expect(surface.state).toEqual({ phase: 'idle', footer: true, model: 'Claude Mock 4' });
     expect(surface.login).toBe(false);
     expect(surface.feedback).toBe(false);
@@ -228,7 +224,6 @@ describe('visual-first RGB composer box isolation', () => {
       draftText: '/clear',
       zones: { composer: { top: 8, bottom: 11, input: { left: 4, top: 9, bottom: 10 } } },
     });
-    expect(surface.barLines).toEqual(['  → /clear']);
     expect(surface.selectedCommand).toBe('/clear');
     expect(surface.state).toEqual({ phase: 'idle', footer: false });
     expect(surface.login).toBe(false);
@@ -417,7 +412,6 @@ describe('SurfaceTracker temporal anchor continuity and anti-hijack', () => {
       draftText: '/summarize',
       zones: { composer: { top: 7, bottom: 8, input: { left: 4, top: 7, bottom: 8 } } },
     });
-    expect(s3.barLines).toEqual(['  → /summarize']);
     expect(s3.state).toEqual({ phase: 'idle', footer: false });
 
     // Frame 4: live composer disappears; historical transcript rows t2..t4 look like prompt + footer,

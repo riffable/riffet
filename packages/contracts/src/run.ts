@@ -40,6 +40,8 @@ export interface NativeRunRecovery { run: Run; canContinue: boolean; queuedRunId
 export interface NativeRunConfig { model?: string; mode: string; approval?: string; }
 export type NativeDeliveryState = 'queued' | 'preparing' | 'dispatching' | 'input_sent' | 'observed' | 'uncertain' | 'failed' | 'cancelled';
 export interface NativeRunDetails {
+  /** Granted by the interactive send endpoint at acceptance. Background submissions omit it. */
+  replaceInput?: boolean;
   /** Durable first-attempt marker: failed/late pre-turn snapshots must never be retaken later. */
   checkpointAttempted?: boolean;
   input: NativeRunInput;

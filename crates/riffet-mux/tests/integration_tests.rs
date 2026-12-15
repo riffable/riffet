@@ -2939,6 +2939,173 @@ done
     let _ = client.request_json(&json!({ "op": "ack_destroy" }));
 }
 
+fn start_lease_client(dir: &TempMuxDir, host: &SpawnedHost, script: &str) -> MuxClient {
+    let mut c = MuxClient::connect(&host.sock).unwrap();
+    c.stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    let create = c
+        .request_json(&json!({
+            "op":"create", "cols":80, "rows":24, "cwd":dir.path,
+            "command":"/bin/sh", "args":["-c", script],
+            "env":{"PATH":"/usr/bin:/bin", "TERM":"xterm-256color"}
+        }))
+        .unwrap();
+    assert_eq!(create["ok"], true, "{create}");
+    wait_for_text(&mut c, "LEASE_READY", Duration::from_secs(5));
+    c
+}
+
+#[test]
+fn integration_input_lease_separates_viewers_and_writers() {
+    let tmp = TempMuxDir::new("lease");
+    let host = SpawnedHost::start(&tmp.path, "term", 30_000);
+    let mut viewer = MuxClient::connect(&host.sock).unwrap();
+    let mut owner = start_lease_client(&tmp, &host, "stty -echo; echo LEASE_READY; exec cat");
+    let acquire = json!({"op":"acquire_input","timeoutMs":5000});
+    let id = owner.request_json(&acquire).unwrap()["leaseId"]
+        .as_u64()
+        .unwrap();
+    let surface = viewer.request_json(&json!({"op":"surface_frame"})).unwrap();
+    let revision = surface["frame"]["outputRevision"].as_u64().unwrap();
+    let epoch = surface["frame"]["surfaceEpoch"].as_u64().unwrap();
+    let paste = json!({"op":"paste","text":"hello", "leaseId":id, "expectOutputRevision":revision,"expectSurfaceEpoch":epoch});
+    let receipt = owner.request_json(&paste).unwrap();
+    assert_eq!(receipt["writeComplete"], true, "{receipt}");
+    assert_eq!(receipt["bytesWritten"], 5);
+    let release = json!({"op":"release_input","leaseId":id});
+    for op in [&paste, &release] {
+        assert_eq!(
+            viewer.request_json(op).unwrap()["code"],
+            "TERMINAL_INTERACTION_STALE"
+        );
+    }
+    for op in [
+        acquire.clone(),
+        json!({"op":"send_keys","keys":["Enter"]}),
+        json!({"op":"paste","text":"bad"}),
+        json!({"op":"send_mouse","action":"press","x":1,"y":1}),
+    ] {
+        assert_eq!(
+            viewer.request_json(&op).unwrap()["code"],
+            "TERMINAL_INTERACTION_BUSY"
+        );
+    }
+    assert!(owner.send_input(b"bad", true).is_err());
+    viewer.send_input(b"bad", false).unwrap();
+    let event = viewer.read_frame().unwrap();
+    assert_eq!(event.kind, KIND_EVT_JSON);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&event.payload).unwrap()["event"],
+        "input_rejected"
+    );
+    let mut enter =
+        json!({"op":"send_keys","keys":["Enter"],"leaseId":id,"expectOutputRevision":revision+1});
+    assert_eq!(
+        owner.request_json(&enter).unwrap()["code"],
+        "SURFACE_EPOCH_MISMATCH"
+    );
+    enter["expectOutputRevision"] = json!(revision);
+    assert_eq!(owner.request_json(&enter).unwrap()["writeComplete"], true);
+    let text = wait_for_text(&mut viewer, "hello", Duration::from_secs(3));
+    assert!(!text.contains("bad"));
+    assert_eq!(owner.request_json(&release).unwrap()["ok"], true);
+    let next = owner.request_json(&acquire).unwrap();
+    assert_ne!(next["leaseId"], id);
+    assert_eq!(
+        owner.request_json(&paste).unwrap()["code"],
+        "TERMINAL_INTERACTION_STALE"
+    );
+    drop(owner);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let short = loop {
+        let res = viewer
+            .request_json(&json!({"op":"acquire_input","timeoutMs":30}))
+            .unwrap();
+        if res["ok"] == true {
+            break res;
+        }
+        assert!(Instant::now() < deadline, "{res}");
+        std::thread::yield_now();
+    };
+    std::thread::sleep(Duration::from_millis(60));
+    enter["leaseId"] = short["leaseId"].clone();
+    assert_eq!(
+        viewer.request_json(&enter).unwrap()["code"],
+        "TERMINAL_INTERACTION_STALE"
+    );
+    viewer.send_input(b"restored\n", true).unwrap();
+    wait_for_text(&mut viewer, "restored", Duration::from_secs(3));
+}
+
+#[test]
+fn integration_input_lease_delays_ack_and_quarantines_partial_writes() {
+    let tmp = TempMuxDir::new("pressure");
+    let host = SpawnedHost::start(&tmp.path, "term", 30_000);
+    let mut owner = start_lease_client(
+        &tmp,
+        &host,
+        r#"
+        stty raw -echo
+        echo LEASE_READY
+        while [ ! -f go ]; do sleep 0.02; done
+        head -c 524288 > /dev/null
+        echo DRAINED
+        exec sleep 20
+    "#,
+    );
+    let id = owner
+        .request_json(&json!({"op":"acquire_input","timeoutMs":6000}))
+        .unwrap()["leaseId"]
+        .clone();
+    let paste = json!({"op":"paste","text":"x".repeat(524288),"leaseId":id});
+    for req_id in [100, 200] {
+        owner.send_frame(&Frame::req_json(req_id, &paste)).unwrap();
+        owner
+            .send_frame(&Frame::req_json(req_id + 1, &json!({"op":"status"})))
+            .unwrap();
+        let status = owner.read_frame().unwrap();
+        assert_eq!(
+            status.req_id,
+            req_id + 1,
+            "must not acknowledge queued bytes"
+        );
+        let queued = serde_json::from_slice::<serde_json::Value>(&status.payload).unwrap()
+            ["ptyWriteQueueBytes"]
+            .as_u64()
+            .unwrap();
+        assert!(queued > 0 && queued < 524288, "queued={queued}");
+        if req_id == 100 {
+            fs::write(tmp.path.join("go"), "").unwrap();
+        } else {
+            owner
+                .send_frame(&Frame::req_json(
+                    req_id + 2,
+                    &json!({"op":"release_input","leaseId":id}),
+                ))
+                .unwrap();
+        }
+        let ack = owner.read_frame().unwrap();
+        assert_eq!(ack.req_id, req_id);
+        let receipt = serde_json::from_slice::<serde_json::Value>(&ack.payload).unwrap();
+        if req_id == 100 {
+            assert_eq!(receipt["writeComplete"], true);
+            assert_eq!(receipt["bytesWritten"], 524288);
+            wait_for_text(&mut owner, "DRAINED", Duration::from_secs(2));
+        } else {
+            assert_eq!(receipt["code"], "TERMINAL_WRITE_INCOMPLETE");
+            let written = receipt["bytesWritten"].as_u64().unwrap();
+            assert!((524288 - queued..524288).contains(&written));
+            let _release = owner.read_frame().unwrap();
+            let status = owner.request_json(&json!({"op":"status"})).unwrap();
+            assert_eq!(status["ptyWriteQueueBytes"], 0);
+            assert_eq!(status["inputIncomplete"], true);
+            let mut other = MuxClient::connect(&host.sock).unwrap();
+            assert!(other.send_input(b"\n", true).is_err());
+        }
+    }
+}
+
 #[test]
 fn integration_paste_require_bracketed_paste_guard() {
     let tmp = TempMuxDir::new("paste-bp");

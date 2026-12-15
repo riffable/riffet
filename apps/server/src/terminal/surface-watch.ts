@@ -180,11 +180,13 @@ export class SurfaceWatchHub {
     this.deps.muxHost.invalidateSurfaceCache(id);
     void this.deps.readFreshSurfaceFrame(id)
       .then(frame => {
-        if (!frame || this.deps.isShuttingDown() || this.deps.runtime.get(id) !== runtime) return;
+        if (!frame || this.deps.isShuttingDown() || this.deps.runtime.get(id) !== runtime || this.watchers.get(id) !== entry) return;
         const info = this.deps.store.findTerminal(id);
-        if (!info || info.state === 'exited') return;
-        if (typeof frame.outputRevision === 'number' && Number.isFinite(frame.outputRevision)) {
-          runtime.outputRevision = Math.max(runtime.outputRevision, frame.outputRevision);
+        if (!info || info.state === 'exited' || frame.epoch !== info.epoch) return;
+        // A newer push may have arrived while the full-frame request was in flight.
+        if (frame.outputRevision !== undefined) {
+          if (!Number.isFinite(frame.outputRevision) || frame.outputRevision < runtime.outputRevision) return;
+          runtime.outputRevision = frame.outputRevision;
         }
         this.injectAndDispatch(id, info.epoch, runtime, frame, true, 'baseline_rebuilt');
       })

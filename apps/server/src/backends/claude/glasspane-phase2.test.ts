@@ -14,7 +14,7 @@ import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { TranscriptIngest } from '../../sync/ingest.js';
 import { journalSentInputs } from '../../sync/sent-input.js';
 import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
-import { CLAUDE_DRAFT_CODEC, ComposerDriver } from './composer.js';
+import { ComposerDriver } from './composer.js';
 import { ClaudeBackendAdapter } from './index.js';
 import { inspectClaudeScreen } from './launch.js';
 import { ClaudeSurfaceReader } from './surface.js';
@@ -257,22 +257,43 @@ describe('Glasspane Phase 2', () => {
     expect(store.db.prepare('SELECT count(*) AS steps, sum(output_tokens) AS tokens FROM usage_steps').get()).toMatchObject({ steps: 1, tokens: 28 });
   });
 
-  it.each(['matches', 'late match', 'mismatch'] as const)('releases both write leases when the composer %s', async mode => {
+  it.each([
+    'echo', 'late echo', 'folded echo', 'authorized replacement', 'automatic send with draft',
+    'background with draft', 'vim with draft',
+    'background without draft', 'exit warning with draft', 'uncleared draft', 'stop', 'new turn', 'approval', 'lost Enter ack',
+  ] as const)('holds one terminal lease without holding the session lock while staging: %s', async mode => {
     vi.useFakeTimers();
     const lock = new SessionLock();
     const session = { id: 'work', nativeSessionId: nativeId, terminalId: 'tty' } as Session;
     const terminal = { id: 'tty', epoch: 1, state: 'running' } as TerminalInfo;
-    const screen = () => ['─'.repeat(60), `❯ ${draft}`, '─'.repeat(60), '  normal mode'].join('\n');
-    let draft = '';
+    const background = mode.includes('background');
+    const footer = mode === 'vim with draft' ? '  -- INSERT -- normal mode'
+      : mode === 'exit warning with draft' ? '  Press Ctrl-C again to exit'
+      : background ? '  1 shell · ↓ to view' : '  normal mode';
+    const screen = () => ['─'.repeat(60), `❯ ${draft}`, '─'.repeat(60), footer].join('\n');
+    const replace = mode === 'authorized replacement' || background || mode === 'exit warning with draft' || mode === 'vim with draft' || mode === 'uncleared draft';
+    let draft = (replace || mode === 'automatic send with draft') && mode !== 'background without draft'
+      ? 'old input [Image #1]' : '';
     let leased = false;
-    const keys = vi.fn(async () => undefined);
-    const paste = vi.fn(async () => { draft = mode === 'matches' ? 'send me' : 'edited by someone else'; });
+    let acquisitions = 0;
+    let busy = false;
+    let attention = false;
+    const progress: string[] = [];
+    const keys = vi.fn(async (keys: string[]) => {
+      if (keys.join(' ') === 'Escape Escape' && mode !== 'uncleared draft') draft = '';
+      if (mode === 'lost Enter ack') throw new Error('Enter acknowledgement lost');
+    });
+    const paste = vi.fn(async () => {
+      if (mode === 'folded echo') draft = '[Pasted text #2 +3 lines]';
+      if (mode === 'echo' || replace || mode === 'lost Enter ack') draft = 'send me';
+    });
     const port = {
       get: async () => terminal,
       screen: async () => screen(),
       withInteraction: async <T>(_id: string, task: (control: TerminalInteractionControl) => Promise<T>) => {
         expect(leased).toBe(false);
         leased = true;
+        acquisitions++;
         try { return await task({ screen: port.screen, keys, paste }); }
         finally { leased = false; }
       },
@@ -286,82 +307,70 @@ describe('Glasspane Phase 2', () => {
     const logSubmitBlock = vi.fn();
     const sends = new ClaudeSends({
       composer, host, nativeSessionId: nativeId, transcript: {} as never, disposed: () => false, session: () => session, started: () => true,
-      state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
+      state: () => ({ process: 'alive', mainTurn: { kind: busy ? 'running' : 'idle' },
+        background: background ? [{ toolUseId: 'job' }] : [] }),
+      status: () => ({ phase: attention ? 'attention' : 'idle' }),
       terminalId: () => terminal.id, surfaceReader, blocksSend: () => false,
       inspect: (frame, info, options) => {
-        const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
-        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+        const current = surfaceReader.resolve(frame, info);
+        return inspectClaudeScreen(current.frame, info, () => false, false, options?.reading ?? current.reading);
       },
       observeSurface: () => undefined, logSurface: () => undefined, logSubmitBlock, recordReceiptOrphan: () => undefined,
       refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
-      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
-      stopLateTurn: async () => undefined, untestedVersion: async () => 'unverified version', waitUntil: async () => false,
+      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined,
+      stopLateTurn: async () => undefined, untestedVersion: async () => undefined, waitUntil: async () => false,
     });
     const fence = vi.fn(() => ({} as Run));
     const request: NativeBackendSendRequest = {
       session, project: {} as NativeBackendSendRequest['project'],
       profile: { id: 'local', name: 'Claude', backendId: 'claude', config: {} },
-      input: input('send me'), commandId: 'command', runId: 'run', config: { mode: 'agent' }, commitDispatchFence: fence,
+      input: input('send me'), commandId: 'command', runId: 'run', config: { mode: 'agent' }, commitDispatchFence: fence, replaceInput: replace,
     };
-    const sending = sends.send(request);
+    const sending = sends.send({ ...request, onInputProgress: phase => progress.push(phase) });
     const settled = sending.catch(error => error);
     await vi.advanceTimersByTimeAsync(2100);
-    expect(fence).toHaveBeenCalledTimes(1);
-    expect(paste).toHaveBeenCalledTimes(1);
-    expect(leased).toBe(false);
-    await lock.withSession(session.id, async () => {
-      await host.terminal.withInteraction(terminal.id, async () => undefined);
-    });
-    if (mode === 'matches') {
-      await expect(sending).resolves.toBeUndefined();
-      expect(keys.mock.calls).toHaveLength(1);
-      expect(logSubmitBlock).not.toHaveBeenCalled();
-    } else if (mode === 'late match') {
-      expect(keys).not.toHaveBeenCalled();
-      expect(logSubmitBlock).toHaveBeenCalledExactlyOnceWith('wrapped_draft_mismatch', expect.anything(), expect.objectContaining({ draft: 'foreignDraft' }));
-      draft = 'send me';
-      await vi.advanceTimersByTimeAsync(600);
-      await expect(sending).resolves.toBeUndefined();
-      expect(keys.mock.calls).toHaveLength(1);
-      expect(paste).toHaveBeenCalledTimes(1);
+    if (mode === 'automatic send with draft' || mode === 'vim with draft' || mode === 'uncleared draft') {
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(settled).resolves.toMatchObject({ code: 'NATIVE_INPUT_NOT_TAKEN' });
+      expect(fence).not.toHaveBeenCalled();
+      expect(paste).not.toHaveBeenCalled();
+      expect(keys.mock.calls.map(([pressed]) => pressed)).toEqual(mode === 'uncleared draft' ? [['Escape', 'Escape']] : []);
+      expect(progress).toEqual([]);
     } else {
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(logSubmitBlock.mock.calls.map(([reason]) => reason)).toEqual(['wrapped_draft_mismatch']);
-      draft = '';
-      await vi.advanceTimersByTimeAsync(2000);
-      await expect(settled).resolves.toMatchObject({ code: 'NATIVE_SEND_UNCONFIRMED' });
-      expect(logSubmitBlock.mock.calls.map(([reason]) => reason)).toEqual(['wrapped_draft_mismatch', 'draft_empty']);
-      expect(keys).not.toHaveBeenCalled();
+      expect(fence).toHaveBeenCalledTimes(1);
       expect(paste).toHaveBeenCalledTimes(1);
+      const waiting = mode === 'late echo' || mode === 'stop' || mode === 'new turn' || mode === 'approval';
+      expect(leased).toBe(waiting);
+      await lock.withSession(session.id, async () => {
+        if (mode === 'stop') sends.requestInterrupt();
+        if (mode === 'new turn') busy = true;
+        if (mode === 'approval') attention = true;
+      });
+      if (mode === 'stop' || mode === 'new turn' || mode === 'approval') {
+        await vi.advanceTimersByTimeAsync(100);
+        await expect(settled).resolves.toMatchObject({ code: 'NATIVE_SEND_UNCONFIRMED' });
+        expect(logSubmitBlock).toHaveBeenCalledTimes(1);
+        draft = 'send me';
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(keys).not.toHaveBeenCalled();
+        expect(progress).toEqual(['pasted']);
+      } else {
+        if (mode === 'late echo') {
+          expect(keys).not.toHaveBeenCalled();
+          draft = 'send me';
+          await vi.advanceTimersByTimeAsync(600);
+        }
+        if (mode === 'lost Enter ack') await expect(sending).rejects.toThrow('Enter acknowledgement lost');
+        else await expect(sending).resolves.toBeUndefined();
+        expect(keys.mock.calls.map(([pressed]) => pressed)).toEqual(
+          replace && mode !== 'background without draft' ? [['Escape', 'Escape'], ['Enter']] : [['Enter']],
+        );
+        expect(logSubmitBlock).not.toHaveBeenCalled();
+        expect(progress).toEqual(['pasted', 'submitting']);
+      }
     }
-  });
-
-  it('matches wrapped, collapsed multi-line, and image pastes while still rejecting mismatches', () => {
-    const surfaceReader = new ClaudeSurfaceReader({} as never, () => false);
-    const composer = new ComposerDriver({ terminal: {} as never, surfaceReader, sessionId: () => 'work', assertExpectedStop: async () => undefined });
-    const terminal = { id: 'tty', epoch: 1 };
-    const matches = (body: string, text: string) => composer.pasteBlock(surfaceFrameFromString(
-      ['─'.repeat(60), `❯ ${body}`, '─'.repeat(60), '  normal mode'].join('\n'),
-      { styleAvailable: false, terminalId: terminal.id, epoch: terminal.epoch },
-    ), terminal, text) === undefined;
-    const wrapped = 'a'.repeat(55) + ' ' + 'b'.repeat(55);
-    expect(matches('a'.repeat(55) + '\n  ' + 'b'.repeat(55), wrapped)).toBe(true);
-    const multiLine = 'line 1\nline 2\nline 3\nline 4';
-    expect(matches('[Pasted text #1 +3 lines]', multiLine)).toBe(true);
-    expect(matches('an edited draft [Pasted text #1 +3 lines]', multiLine)).toBe(false);
-    expect(matches('[Pasted text #1 +2 lines]', multiLine)).toBe(false);
-    expect(matches('[Image #1]', '/tmp/screenshot.png')).toBe(true);
-    expect(matches('Compare this screen [Image #1]', 'Compare this screen\n/tmp/screenshot.png')).toBe(true);
-    expect(matches('Compare this screen with your last answer [Image #1]', 'Compare this screen\n/tmp/screenshot.png')).toBe(false);
-    expect(matches('[Pasted text #1 +3 lines]', 'send me')).toBe(false);
-    expect(matches('sendme', 'send me')).toBe(false);
-    expect(matches('send\n  me', 'send me')).toBe(false);
-    // A dim prompt suggestion matching the message text is never mistaken for a pasted draft.
-    const hintFrame = surfaceFrameFromString(
-      ['─'.repeat(60), '❯ \x1b[2mpush 吧\x1b[0m', '─'.repeat(60), '  normal mode'].join('\n'),
-      { styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 1, terminalId: terminal.id, epoch: terminal.epoch },
-    );
-    expect(composer.pasteBlock(hintFrame, terminal, 'push 吧')).toBe('draft_empty');
+    expect(leased).toBe(false);
+    expect(acquisitions).toBe(1);
   });
 
   it('submits a prompt whose text matches Claude Code’s dim placeholder suggestion', async () => {
@@ -403,12 +412,12 @@ describe('Glasspane Phase 2', () => {
       state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
       terminalId: () => terminal.id, surfaceReader, blocksSend: () => false,
       inspect: (frame, info, options) => {
-        const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
-        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+        const current = surfaceReader.resolve(frame, info);
+        return inspectClaudeScreen(current.frame, info, () => false, false, options?.reading ?? current.reading);
       },
       observeSurface: () => undefined, logSurface: () => undefined, logSubmitBlock, recordReceiptOrphan: () => undefined,
       refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
-      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
+      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined,
       stopLateTurn: async () => undefined, untestedVersion: async () => undefined, waitUntil: async () => false,
     });
     const request: NativeBackendSendRequest = {
@@ -420,7 +429,7 @@ describe('Glasspane Phase 2', () => {
     await vi.advanceTimersByTimeAsync(200);
     await expect(sending).resolves.toBeUndefined();
     expect(paste).toHaveBeenCalledTimes(1);
-    expect(keys).toHaveBeenCalledExactlyOnceWith(['Enter']);
+    expect(keys).toHaveBeenCalledExactlyOnceWith(['Enter'], {});
     expect(logSubmitBlock).not.toHaveBeenCalled();
   });
 
@@ -452,12 +461,12 @@ describe('Glasspane Phase 2', () => {
       state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
       terminalId: () => terminal.id, surfaceReader, blocksSend: () => false,
       inspect: (frame, info, options) => {
-        const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
-        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+        const current = surfaceReader.resolve(frame, info);
+        return inspectClaudeScreen(current.frame, info, () => false, false, options?.reading ?? current.reading);
       },
       observeSurface: () => undefined, logSurface: () => undefined, logSubmitBlock: () => undefined, recordReceiptOrphan: () => undefined,
       refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
-      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
+      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined,
       stopLateTurn: async () => undefined, untestedVersion: async () => 'unverified version', waitUntil: async () => false,
     });
     const sendText = (text: string) => sends.send({
@@ -467,7 +476,7 @@ describe('Glasspane Phase 2', () => {
       commitDispatchFence: () => ({} as Run),
     });
 
-    // `!ls` and `! ls` (preserving the space after `!`) both pass pasteBlock and enterBlock.
+    // `!ls` and `! ls` both submit from the Bash composer opened by this paste.
     for (const cmd of ['!ls', '! ls']) {
       prompt = '❯ ';
       const p = sendText(cmd);
@@ -672,7 +681,7 @@ describe('Glasspane Phase 2', () => {
     expect(surfaceFrame).not.toHaveBeenCalled();
   });
 
-  it('guards paste and Enter with bracketedPaste/surfaceEpoch, anchors to writeReceipt, and retries once on SURFACE_EPOCH_MISMATCH', async () => {
+  it.each([true, false])('revalidates a rejected Enter once and tracks only a possible submission (accepted: %s)', async accepted => {
     vi.useFakeTimers();
     const lock = new SessionLock();
     const session = { id: 'work-guarded', nativeSessionId: nativeId, terminalId: 'tty-guarded' } as Session;
@@ -707,7 +716,8 @@ describe('Glasspane Phase 2', () => {
         rev = 12;
         throw Object.assign(new Error('Surface epoch changed'), { code: 'SURFACE_EPOCH_MISMATCH' });
       }
-      expect(opts).toEqual({ expectSurfaceEpoch: 8 });
+      expect(opts).toEqual({ expectSurfaceEpoch: 8, expectOutputRevision: 12 });
+      if (!accepted) throw Object.assign(new Error('Surface epoch changed'), { code: 'SURFACE_EPOCH_MISMATCH' });
       return { outputRevision: rev, surfaceEpoch };
     });
     const port = {
@@ -733,12 +743,12 @@ describe('Glasspane Phase 2', () => {
       state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
       terminalId: () => terminal.id, surfaceReader, blocksSend: () => false,
       inspect: (frame, info, options) => {
-        const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
-        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+        const current = surfaceReader.resolve(frame, info);
+        return inspectClaudeScreen(current.frame, info, () => false, false, options?.reading ?? current.reading);
       },
       observeSurface: () => undefined, logSurface: () => undefined, logSubmitBlock: () => undefined, recordReceiptOrphan: () => undefined,
       refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
-      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
+      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined,
       stopLateTurn: async () => undefined, untestedVersion: async () => undefined, waitUntil: async () => false,
     });
 
@@ -749,22 +759,23 @@ describe('Glasspane Phase 2', () => {
     });
     // At t=5ms rev is still 10 (<= pasteReceipt.outputRevision), so Enter must not have fired yet.
     await vi.advanceTimersByTimeAsync(5);
-    expect(writePaste).toHaveBeenCalledExactlyOnceWith('guarded hello', false, { requireBracketedPaste: true, expectSurfaceEpoch: 7 });
+    expect(writePaste).toHaveBeenCalledExactlyOnceWith('guarded hello', false, {
+      requireBracketedPaste: true, expectSurfaceEpoch: 7, expectOutputRevision: 10,
+    });
     expect(writeKeys).not.toHaveBeenCalled();
     expect(watchOpts[0]).toMatchObject({ watchRowsFromBottom: 18 });
 
     // Once rev advances to 11, first Enter hits SURFACE_EPOCH_MISMATCH (7 -> 8) and retries cleanly on epoch 8.
+    const outcome = accepted ? expect(sending).resolves.toBeUndefined()
+      : expect(sending).rejects.toMatchObject({ code: 'NATIVE_SEND_UNCONFIRMED' });
     await vi.advanceTimersByTimeAsync(150);
-    await expect(sending).resolves.toBeUndefined();
+    await outcome;
+    sends.requestInterrupt();
+    expect(sends.lastWrite?.stopRequested === true).toBe(accepted);
     expect(writeKeys).toHaveBeenCalledTimes(2);
-    expect(writeKeys.mock.calls[0]).toEqual([['Enter'], { expectSurfaceEpoch: 7 }]);
-    expect(writeKeys.mock.calls[1]).toEqual([['Enter'], { expectSurfaceEpoch: 8 }]);
+    expect(writeKeys.mock.calls[0]).toEqual([['Enter'], { expectSurfaceEpoch: 7, expectOutputRevision: 11 }]);
+    expect(writeKeys.mock.calls[1]).toEqual([['Enter'], { expectSurfaceEpoch: 8, expectOutputRevision: 12 }]);
 
-    // CLAUDE_DRAFT_CODEC normalizes tabs/trailing newlines and matches chips & bash `!` drafts.
-    expect(CLAUDE_DRAFT_CODEC.normalize!('a\tb\r\n')).toBe('a    b');
-    const bashFrame = surfaceFrameFromString(['─'.repeat(60), '! ls', '─'.repeat(60), '  normal mode'].join('\n'), { styleAvailable: false, terminalId: 'tty', epoch: 1 });
-    const bashReading = surfaceReader.resolve(bashFrame, { id: 'tty', epoch: 1 }, false, '!ls').reading;
-    expect(CLAUDE_DRAFT_CODEC.matchCustom!(bashFrame, bashReading, '!ls')).toBe(true);
   });
 
   it('wakes stopLateTurn on watchSurface push and guards stop keys with expectSurfaceEpoch', async () => {
@@ -801,7 +812,7 @@ describe('Glasspane Phase 2', () => {
     let ended = false;
     const stops = new ClaudeStops({
       composer, host, interactions: { hasPending: () => false, cancelPending: () => undefined } as never,
-      nativeSessionId: nativeId, sends: { clearOwnInput: async () => undefined, restoredInput: () => undefined } as never,
+      nativeSessionId: nativeId, sends: {} as never,
       statusWaiters: new Set(), steering: { reject: () => undefined } as never,
       transcript: { hasTurnOutput: () => false, endStatus: () => (ended ? 'cancelled' : undefined) } as never,
       surfaceReader,

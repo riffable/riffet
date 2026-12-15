@@ -39,7 +39,6 @@ const TERMINAL_ACTION = { reason: 'terminal', target: 'terminal' } as const;
 function resetTerminalSurface(runtime: Runtime, preserveBarrier = false): void {
   const hadEscalation = Boolean(runtime.terminalBlocked || runtime.surfaceEscalationSince !== undefined);
   runtime.terminalBlocked = false;
-  runtime.composerDraft = false;
   runtime.surfaceEscalationSince = undefined;
   if (!preserveBarrier || hadEscalation) runtime.surface.reset();
 }
@@ -47,28 +46,18 @@ function resetTerminalSurface(runtime: Runtime, preserveBarrier = false): void {
 /** Only a continuing unknown reading can produce a structural drift report. */
 function terminalWait(runtime: Runtime, { frame, reading }: Surface): Pick<NativeStatus, 'phase' | 'requiredAction'> {
   const dialogBlocker = reading.keyboard === 'dialog';
-  const draftBlocker = editableComposer(reading) && reading.draft === 'foreignDraft';
-  const ready = readyComposer(reading);
-  if (ready) {
-    runtime.terminalBlocked = false;
-    runtime.composerDraft = false;
-  } else if (draftBlocker) {
-    runtime.terminalBlocked = false;
-    runtime.composerDraft = true;
-  } else if (dialogBlocker || reading.escalationReady) {
-    runtime.terminalBlocked = true;
-    runtime.composerDraft = false;
-  }
+  const ready = editableComposer(reading) && reading.foreground === 'ready';
+  if (ready) runtime.terminalBlocked = false;
+  else if (dialogBlocker || reading.escalationReady) runtime.terminalBlocked = true;
 
-  if (dialogBlocker || draftBlocker) runtime.surface.reset();
-  if (!reading.escalationReady || dialogBlocker || draftBlocker) runtime.surfaceEscalationSince = undefined;
+  if (dialogBlocker) runtime.surface.reset();
+  if (!reading.escalationReady || dialogBlocker) runtime.surfaceEscalationSince = undefined;
   else if (frame && runtime.surfaceEscalationSince !== reading.unknownSince) {
     runtime.surfaceEscalationSince = reading.unknownSince;
     runtime.host.reportSurfaceDrift?.(frame, reading);
   }
 
   if (runtime.terminalBlocked) return { phase: 'attention', requiredAction: TERMINAL_ACTION };
-  if (draftBlocker) return { phase: 'idle' };
   if (!frame && runtime.status.phase === 'idle') return { phase: 'idle' };
   return { phase: ready ? 'idle' : 'starting' };
 }
@@ -207,22 +196,11 @@ export function schedule(hub: Hub, runtime: Runtime): void {
 /** Surfaces a modal-occupied idle terminal so the dispatcher holds the queue instead of retrying every 1.5 s. */
 export function blockOnTerminal(hub: Hub, runtime: Runtime): void {
   runtime.terminalBlocked = true;
-  runtime.composerDraft = false;
   runtime.status = {
     ...runtime.status,
     phase: 'attention',
     requiredAction: TERMINAL_ACTION,
   };
-  changed(hub, runtime);
-  schedule(hub, runtime);
-}
-
-/** Records a passive foreign composer draft without escalating the idle session itself to terminal attention. */
-export function blockOnDraft(hub: Hub, runtime: Runtime): void {
-  runtime.terminalBlocked = false;
-  runtime.composerDraft = true;
-  const { requiredAction: _cleared, ...rest } = runtime.status;
-  runtime.status = { ...rest, phase: 'idle' };
   changed(hub, runtime);
   schedule(hub, runtime);
 }

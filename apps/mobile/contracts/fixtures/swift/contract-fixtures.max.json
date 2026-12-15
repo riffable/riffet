@@ -4127,6 +4127,7 @@
     "prompt": "text",
     "state": "queued",
     "native": {
+      "replaceInput": true,
       "checkpointAttempted": true,
       "input": {
         "text": "text",
@@ -4288,6 +4289,7 @@
     "prompt": "text",
     "state": "running",
     "native": {
+      "replaceInput": true,
       "checkpointAttempted": true,
       "input": {
         "text": "text",
@@ -4449,6 +4451,7 @@
     "prompt": "text",
     "state": "completed",
     "native": {
+      "replaceInput": true,
       "checkpointAttempted": true,
       "input": {
         "text": "text",
@@ -4610,6 +4613,7 @@
     "prompt": "text",
     "state": "failed",
     "native": {
+      "replaceInput": true,
       "checkpointAttempted": true,
       "input": {
         "text": "text",
@@ -4771,6 +4775,7 @@
     "prompt": "text",
     "state": "cancelled",
     "native": {
+      "replaceInput": true,
       "checkpointAttempted": true,
       "input": {
         "text": "text",
@@ -4932,6 +4937,7 @@
     "prompt": "text",
     "state": "interrupted",
     "native": {
+      "replaceInput": true,
       "checkpointAttempted": true,
       "input": {
         "text": "text",
@@ -5100,6 +5106,7 @@
       "prompt": "text",
       "state": "queued",
       "native": {
+        "replaceInput": true,
         "checkpointAttempted": true,
         "input": {
           "text": "text",
@@ -5601,6 +5608,7 @@
         "prompt": "text",
         "state": "queued",
         "native": {
+          "replaceInput": true,
           "checkpointAttempted": true,
           "input": {
             "text": "text",
@@ -6581,6 +6589,7 @@
         "prompt": "text",
         "state": "queued",
         "native": {
+          "replaceInput": true,
           "checkpointAttempted": true,
           "input": {
             "text": "text",
@@ -6746,6 +6755,7 @@
       "prompt": "text",
       "state": "queued",
       "native": {
+        "replaceInput": true,
         "checkpointAttempted": true,
         "input": {
           "text": "text",

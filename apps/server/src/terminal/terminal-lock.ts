@@ -106,7 +106,17 @@ export class TerminalLock {
     const lock: ExclusiveLock = { kind: 'interaction', transaction };
     state.exclusive = lock;
     try {
-      return await fn();
+      const client = transaction.runtime.mux;
+      if (client?.supportsInputLease) transaction.lease = await client.acquireInput();
+      try {
+        return await fn();
+      } finally {
+        const lease = transaction.lease;
+        if (lease && !client.isClosed) {
+          // Preserve the original operation result even if the host expired the lease.
+          await client.requestJson('release_input', { leaseId: lease.leaseId }).catch(() => undefined);
+        }
+      }
     } finally {
       if (state.exclusive === lock) state.exclusive = undefined;
       this.notifyWaiters(id);

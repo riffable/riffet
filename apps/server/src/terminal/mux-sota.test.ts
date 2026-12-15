@@ -19,6 +19,7 @@ import { AppError } from '../errors.js';
 import { registerTerminalRoutes } from '../routes/terminals.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { Store } from '../store.js';
+import { muxRequestOnce, muxSocketPath } from './mux-client.js';
 import { muxExecutable } from './mux-bin.js';
 import { MuxCellGrid, MuxHost, buildMuxSurfaceFrame, type MuxSurfaceFramePayload } from './mux-host.js';
 import { MuxSurfaceBaselineCache, partitionMuxRows } from './mux-surface.js';
@@ -980,6 +981,9 @@ describe.skipIf(!hasMuxBinary)('riffet-mux SOTA end-to-end regressions', () => {
       const initialEpoch = initialFrame.surfaceEpoch!;
       expect(typeof initialEpoch).toBe('number');
 
+      const socket = muxSocketPath(service.socketDir, terminal.id);
+      const hello = await muxRequestOnce<{ capabilities: string[] }>(socket, 'hello', { protocol: 1, role: 'server' });
+      const leased = hello.capabilities.includes('input_lease');
       let beforeWriteCount = 0;
       const receipts = await service.withInteraction(terminal.id, async control => {
         const emptyKeys = await control.writeKeys!([]);
@@ -991,6 +995,13 @@ describe.skipIf(!hasMuxBinary)('riffet-mux SOTA end-to-end regressions', () => {
           requireBracketedPaste: true,
           expectSurfaceEpoch: initialEpoch,
         });
+        if (leased) {
+          expect(pasteOnly?.writeComplete).toBe(true);
+          await expect(muxRequestOnce(socket, 'send_keys', { keys: ['Enter'] }))
+            .rejects.toMatchObject({ code: 'TERMINAL_INTERACTION_BUSY' });
+          await expect(control.writeKeys!(['Enter'], { expectOutputRevision: initialFrame.outputRevision! + 999 }))
+            .rejects.toMatchObject({ code: 'SURFACE_EPOCH_MISMATCH' });
+        }
         const pasteSubmit = await control.writePaste!('submit-me', true, {
           requireBracketedPaste: true,
           expectSurfaceEpoch: initialEpoch,
@@ -1000,6 +1011,10 @@ describe.skipIf(!hasMuxBinary)('riffet-mux SOTA end-to-end regressions', () => {
         beforeWrite: () => { beforeWriteCount += 1; },
       });
 
+      if (leased) {
+        expect(receipts.pasteSubmit?.writeComplete).toBe(true);
+        await expect(muxRequestOnce(socket, 'send_keys', { keys: ['x'] })).resolves.toMatchObject({ bytesWritten: 1 });
+      }
       expect(beforeWriteCount).toBe(1);
       expect(receipts.emptyKeys).toBeUndefined();
       expect(receipts.emptyPaste).toBeUndefined();

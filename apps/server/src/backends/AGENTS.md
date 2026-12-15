@@ -34,6 +34,8 @@ verify:
 
 ## 外部行为
 
+- 普通发送复用 `service-dispatch.ts` 的 `driver.send`。协议驱动直接绑定原生会话。TUI 驱动只在 `replaceInput === true` 时可以替换旧输入，自动任务和引导不能借用这个权限。
+
 - 插件 Agent 需要模型源时，`plugin-backend.ts` 的 `modelSources.resolve` 带 `required` 会报告脱敏原因。适配器停用且档案有自己的地址时，`profileView` 只传普通 API 配置。目录读取失败时 `catalog.ts#entry` 保留手填模型并返回原因。
 - `accountUsageProfile` 指定的账号按当前已存提供商读取，项目、会话和插件页共用该账号缓存。带旧登录态的会话不提供账号读数。返回客户端前只投影基础字段和当前插件摘要，插件停用后缓存命中也不附摘要。
 
@@ -63,6 +65,7 @@ verify:
 
 ## 排障
 
+- `service-dispatch.ts#sendRun` 把 Claude 的粘贴回执和 Enter 意图记为 `pasted`、`submitting`。按原 Run 尝试和终端绑定核对，超时查 `diagnostic.stage`，重启查 `native.stage`，都不自动重发。
 - DSH、Droid 的取消 RPC 以会话为目标，不宣称原子具名停止。驱动状态从原生 turn/start 或 user-message 记录暴露活动回合，actor 的 Run 与租约检查仍在 RPC 写入前执行。Codex/TRAE、Pi、Droid 的协议取消受理回执报告 `onAccepted`；只有具名结束才报告 `onConfirmed`。
 
 - 模型对话执行 `/clear` 后一直显示启动中、到期也不归档时，检查 `../store/runs.ts#isDeliveringRun`。已完成的斜杠命令会保留 `input_sent` 作为投递凭据，`watch-hub.ts#noteRun` 应结束投递并重算会话状态。
