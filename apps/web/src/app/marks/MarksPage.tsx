@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { API, type Mark, type MarkColor, type MarkFacets, type MarkListQuery, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
+import { type Mark, type MarkColor, type MarkFacets, type MarkListQuery, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import {
   IconBookmark,
   IconCheck,
@@ -21,7 +21,7 @@ import { RowActions } from '@/components/ui/list-row';
 import { SearchField } from '@/components/ui/search-field';
 import { TileGrid } from '@/components/ui/tile';
 import { Tip } from '@/components/ui/tooltip';
-import { api, type ProjectRecord } from '@/lib/api';
+import { api, markAssetUrl, type ProjectRecord } from '@/lib/api';
 import { useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { copyWithToast } from '@/lib/files';
@@ -166,7 +166,7 @@ function MarkTile({
         {mark.kind === 'image' ? (
           <div className="h-28 w-full overflow-hidden rounded-container border border-line bg-subtle">
             <img
-              src={`${API.marks}/${encodeURIComponent(mark.id)}/asset`}
+              src={markAssetUrl(mark.id)}
               alt={mark.asset?.name ?? t({ message: '图片', context: 'marks-image-name' })}
               loading="lazy"
               className="h-full w-full object-contain"

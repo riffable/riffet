@@ -12,10 +12,11 @@ import {
 } from '@contracts';
 import { IconBot } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import { avatarStylePreviewUrl } from '@/lib/api';
 import { squareAvatar } from '@/lib/avatar-upload';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
-import { AvatarStylePicker, avatarStylePreviewUrl } from '../settings/AvatarStylePicker';
+import { AvatarStylePicker } from '../settings/AvatarStylePicker';
 
 export type MemberAvatarDraft =
   | { kind: 'none' }

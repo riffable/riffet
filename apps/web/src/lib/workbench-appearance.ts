@@ -1,5 +1,6 @@
 import { ASSISTANT_QUERY_BUDGET, CODE_THEME_AUTO, isCustomCodeThemeId, isKnownCodeThemeId, WORKBENCH_APPEARANCE_BUDGET } from '@contracts';
 import { settingsSections } from '../app/settings/settingsSections';
+import { openWebSocket, workbenchAppearanceSocketUrl } from './api';
 import { BUILTIN_CODE_THEMES } from './code-themes.generated';
 import {
   cornerStyles, densities, getDisplaySettings, MAX_TERMINAL_PADDING_HORIZONTAL, MAX_TERMINAL_PADDING_VERTICAL,
@@ -132,8 +133,7 @@ function resultFor(change: unknown, history: { undo?: () => boolean }) {
 /** The authenticated top-level workbench holds one command channel for its document. */
 export function connectWorkbenchAppearance(): () => void {
   if (window.self !== window.top || import.meta.env.MODE === 'share') return () => {};
-  const url = new URL('/api/workbench/appearance', window.location.href);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = workbenchAppearanceSocketUrl();
   let proof: string | undefined;
   let proofSubmitted = false;
   let active = true;
@@ -147,7 +147,7 @@ export function connectWorkbenchAppearance(): () => void {
   const connect = () => {
     if (!active || suspended || !proof || close) return;
     let socket: WebSocket;
-    try { socket = new WebSocket(url); } catch { return; }
+    try { socket = openWebSocket(url); } catch { return; }
     let resolveConnection!: (id: string | undefined) => void;
     const ready = new Promise<string | undefined>(resolve => { resolveConnection = resolve; });
     connection = ready;

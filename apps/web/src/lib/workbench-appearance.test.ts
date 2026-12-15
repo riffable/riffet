@@ -6,6 +6,8 @@ vi.mock('./api', () => ({
     themes: () => Promise.reject(new Error('Offline')),
     appearance: () => Promise.reject(new Error('Offline')),
   },
+  workbenchAppearanceSocketUrl: () => 'ws://riffet.example/api/workbench/appearance',
+  openWebSocket: (url: string) => new WebSocket(url),
 }));
 vi.mock('./theme-palette', () => ({ applyThemeAppearance: vi.fn(), customThemeCss: () => '' }));
 

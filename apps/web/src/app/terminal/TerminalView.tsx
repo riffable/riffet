@@ -11,7 +11,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { TERMINAL_ACK_CHARS, TERMINAL_BUDGET, TERMINAL_KEPT_ROWS, type TerminalInfo, type TerminalServerMessage } from '@contracts';
 import { Spinner } from '@/components/ui/controls';
-import { api, HttpError, terminalSocketUrl } from '@/lib/api';
+import { api, HttpError, openWebSocket, terminalSocketUrl } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
 import { sameRecord } from '@/lib/reconcile';
 import { confirmDialog } from '@/lib/dialogs';
@@ -842,7 +842,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       const retiredStreams = new Set<string>();
       let sequence = -1;
       let listedState: TerminalInfo | undefined;
-      socket = new WebSocket(terminalSocketUrl(terminal.id));
+      socket = openWebSocket(terminalSocketUrl(terminal.id));
       socket.binaryType = 'arraybuffer';
       socketRef.current = socket;
       let overloaded = false;

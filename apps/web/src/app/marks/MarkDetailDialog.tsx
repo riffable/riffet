@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { API, type Mark, type MarkColor } from '@contracts';
+import { type Mark, type MarkColor } from '@contracts';
 import {
   IconCopy,
   IconCornerUpRight,
@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Badge, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
-import { api } from '@/lib/api';
+import { api, markAssetUrl } from '@/lib/api';
 import { useBackendLabel } from '@/lib/backends';
 import { copyWithToast } from '@/lib/files';
 import { cn, formatDateTime } from '@/lib/utils';
@@ -144,7 +144,7 @@ export function MarkDetailDialog({
               {mark.kind === 'image' && (
                 <div className="flex flex-col gap-2">
                   <ImageViewer
-                    src={`${API.marks}/${encodeURIComponent(mark.id)}/asset`}
+                    src={markAssetUrl(mark.id)}
                     name={mark.asset?.name ?? t({ message: '图片', context: 'marks-image-name' })}
                   >
                     <button
@@ -153,7 +153,7 @@ export function MarkDetailDialog({
                       className="block w-fit max-w-full cursor-zoom-in overflow-hidden rounded-container border border-line bg-subtle"
                     >
                       <img
-                        src={`${API.marks}/${encodeURIComponent(mark.id)}/asset`}
+                        src={markAssetUrl(mark.id)}
                         alt={mark.asset?.name ?? t({ message: '图片', context: 'marks-image-name' })}
                         className="max-h-96 max-w-full object-contain"
                       />

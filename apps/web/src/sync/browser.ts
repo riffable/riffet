@@ -1,4 +1,4 @@
-import { withClientFeatures, request } from '@/lib/api';
+import { openEventSource, withClientFeatures, request } from '@/lib/api';
 import { registerCache } from '@/lib/cache-registry';
 import { onTranscriptsCleared } from '@/lib/transcript-store';
 import { CACHE_SESSIONS, idbBackend, SyncCache } from './cache';
@@ -8,7 +8,7 @@ import type { Visibility } from './session';
 /** The engine's transport in the browser: `EventSource` for the streams, the app's JSON request for the rest. */
 export const browserTransport: SyncTransport = {
   stream(url, listener) {
-    const source = new EventSource(withClientFeatures(url));
+    const source = openEventSource(withClientFeatures(url));
     source.onopen = () => listener.open();
     for (const type of FRAME_TYPES) {
       source.addEventListener(type, (event) => {

@@ -50,6 +50,7 @@ export function parseFrame(type: string, data: string): SyncFrame | undefined {
   }
 }
 
+// servers-rules: allow the sync wire-protocol path table; the transport applies server routing when sending
 const sessionPath = (sessionId: string) => `/api/v3/sessions/${encodeURIComponent(sessionId)}`;
 
 /** Where a lane's stream resumes: the generation and lane seq the client holds. */
@@ -84,6 +85,7 @@ export function findUrl(sessionId: string, lane: SyncLane, query: string, genera
 }
 
 export function blobPath(sessionId: string, blobRef: string): string {
+  // servers-rules: allow the sync blob wire path; browser transport routes it through the request layer
   return `/api/sessions/${encodeURIComponent(sessionId)}/blobs/${encodeURIComponent(blobRef)}`;
 }
 

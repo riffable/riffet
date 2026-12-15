@@ -1,4 +1,4 @@
-import { withClientFeatures } from '@/lib/api';
+import { projectFileRawUrl } from '@/lib/api';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconCopy, IconEye, IconFileCode2 } from '@/components/icons';
@@ -92,7 +92,7 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
   );
 
   const previewUrl = projectId && filePath
-    ? withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/raw?path=${encodeURIComponent(filePath)}&render=visualize`)
+    ? projectFileRawUrl(projectId, filePath, { render: 'visualize' })
     : undefined;
 
   return (

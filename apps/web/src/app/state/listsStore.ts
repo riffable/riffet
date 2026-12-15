@@ -1,7 +1,7 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkItemSummary } from '@contracts';
-import { apiFor, etagRevision, isUnreachable, listsStreamUrl, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
+import { apiFor, etagRevision, isUnreachable, listsSocketUrl, listsStreamUrl, openEventSource, openWebSocket, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
 import { entryListCache, type ListCache } from '@/lib/list-cache';
 import { emitPluginData } from '@/lib/plugin-data-events';
 import { reconcileById, sameRecord } from '@/lib/reconcile';
@@ -772,10 +772,9 @@ export function createListsStore(deps: ListsDeps) {
         // WebSockets leave the browser's limited HTTP/1.1 connections for sync and commands.
         usingSse = false;
         if (supportsWebSocket() && Date.now() >= nextSocketAttempt) {
-          const url = new URL(listsStreamUrl(deps.server), window.location.href);
-          url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+          const url = listsSocketUrl(deps.server);
           try {
-            const socket = new WebSocket(url);
+            const socket = openWebSocket(url);
             let established = false;
             const disconnected = () => {
               if (!active || generation !== streamGeneration) return;
@@ -809,7 +808,7 @@ export function createListsStore(deps: ListsDeps) {
           } catch { nextSocketAttempt = Date.now() + PUSHED_POLL_MS; }
         }
         usingSse = true;
-        const source = new EventSource(listsStreamUrl(deps.server));
+        const source = openEventSource(listsStreamUrl(deps.server));
         closeStream = () => { source.onopen = null; source.onerror = null; source.close(); };
         source.onopen = () => streamOpened(generation);
         source.onerror = () => {

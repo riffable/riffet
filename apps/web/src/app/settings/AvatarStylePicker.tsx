@@ -5,7 +5,7 @@ import { IconDices, IconRefreshCw } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
-import { api } from '@/lib/api';
+import { api, avatarStylePreviewUrl } from '@/lib/api';
 import { localizedText } from '@/lib/plugins';
 
 /** A fresh seed: two random words in base36, 14 characters at most. */
@@ -22,14 +22,6 @@ function themeInk(): { ink?: string; paper?: string } {
   if (!paper || !ink) return {};
   const canvas = composite(paper, [255, 255, 255, 1]);
   return { ink: colorToHex([...composite(ink, [...canvas, 1]), 1]), paper: colorToHex([...canvas, 1]) };
-}
-
-export function avatarStylePreviewUrl(style: string, seed: string, colors: { ink?: string; paper?: string }, previewName?: string): string {
-  const query = new URLSearchParams({ seed });
-  if (colors.ink) query.set('ink', colors.ink);
-  if (colors.paper) query.set('paper', colors.paper);
-  if (previewName?.trim()) query.set('name', previewName.trim());
-  return `/api/owner/avatar-styles/${style.split('/').map(encodeURIComponent).join('/')}/preview?${query}`;
 }
 
 /** 随机头像: a dice button that opens the generated styles, each drawn for its own seed (docs/OWNER.md). Absent without styles. */

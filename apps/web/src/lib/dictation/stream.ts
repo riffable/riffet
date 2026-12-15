@@ -1,4 +1,5 @@
 import { DICTATION_BUDGET, DICTATION_ROUTE, type DictationClientMessage, type DictationSegment, type DictationServerMessage } from '@contracts';
+import { openWebSocket } from '@/lib/api';
 
 export interface DictationProblem { code: string; message: string; retryable: boolean }
 
@@ -25,7 +26,7 @@ export class DictationStream {
   constructor(private readonly events: DictationStreamEvents) {
     const url = new URL(DICTATION_ROUTE, window.location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    this.socket = new WebSocket(url);
+    this.socket = openWebSocket(url);
     this.socket.binaryType = 'arraybuffer';
     this.socket.onopen = () => {
       this.send({ type: 'start' });

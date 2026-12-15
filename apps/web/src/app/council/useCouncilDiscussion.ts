@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { STREAM_QUEUE_BYTES, STREAM_QUEUE_FRAMES, SYNC_BUDGET, type CouncilDiscussion, type CouncilStreamEvent } from '@contracts';
-import { api, councilStreamUrl } from '@/lib/api';
+import { api, councilStreamUrl, openEventSource } from '@/lib/api';
 import { HttpError } from '@/lib/errors';
 import { reconnectDelay } from '@/lib/utils';
 import { applyCouncilEvent, applySpeechRows, type SpeechRows } from './model';
@@ -131,7 +131,7 @@ export function followCouncilDiscussion(id: string, { setDiscussion, setMissingI
     retryTimer = undefined;
     resumeOnVisible = false;
     if (signal.aborted) return;
-    const current = new EventSource(councilStreamUrl(id));
+    const current = openEventSource(councilStreamUrl(id));
     source = current;
     current.onerror = () => {
       if (source !== current) return;

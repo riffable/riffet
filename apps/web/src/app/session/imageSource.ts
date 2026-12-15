@@ -1,4 +1,4 @@
-import { sessionImageSnapshotUrl, withClientFeatures } from '@/lib/api';
+import { projectImageUrl, sessionImageSnapshotUrl } from '@/lib/api';
 import { createContext, useContext } from 'react';
 
 /** Maps an image named by the transcript to its URL. Live tool results can carry a snapshot reference. */
@@ -11,7 +11,7 @@ export const useImageSource = () => useContext(ImageSourceContext);
 export function sessionImageSource(projectId: string, sessionId: string): ImageSource {
   return (path, snapshot) => {
     if (snapshot) return sessionImageSnapshotUrl(sessionId, snapshot);
-    if (path) return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/image?path=${encodeURIComponent(path)}`);
+    if (path) return projectImageUrl(projectId, path);
     return undefined;
   };
 }
@@ -25,6 +25,7 @@ const decode = (value: string) => { try { return decodeURIComponent(value); } ca
  */
 export function localImagePath(src: string): string | undefined {
   const value = src.trim();
+  // servers-rules: allow pure path classification to exclude server URLs from local image resolution
   if (!value || value.startsWith('//') || value.startsWith('/api/') || value.startsWith('#') || value.startsWith('?')) return undefined;
   if (/^file:\/\//i.test(value)) {
     try { return decode(new URL(value).pathname) || undefined; } catch { return undefined; }

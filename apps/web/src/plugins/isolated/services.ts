@@ -1,7 +1,7 @@
 import type { Run, Session, TimelinePage, TurnOutlineV3 } from '@contracts';
 import { PLUGIN_QUERY_ROUTE } from '@contracts';
 import type { BridgeCommandResult, BridgeSession, BridgeViewContext } from '@riffet/plugin-web';
-import { request } from '@/lib/api';
+import { pluginCommandUrl, request, sessionOutlineUrl, sessionRunsUrl, sessionTimelineUrl, sessionTurnSummaryUrl } from '@/lib/api';
 import { HttpError } from '@/lib/errors';
 import { projectFileUrl, readFileRange } from '@/lib/files';
 import { serverOfObject } from '@/lib/server-routing';
@@ -57,20 +57,18 @@ export function createIsolatedServices({ stores, context, label, pluginId, activ
     theme: () => readTheme(),
     projects: () => lists.get().projects.map(project => ({ id: project.id, name: project.name })),
     sessions: () => lists.get().sessions.map(bridgeSession),
-    runs: async (id, signal) => (await request<Run[]>(`/api/sessions/${encodeURIComponent(id)}/runs`, { signal })).map(run => ({ id: run.id, state: run.state, startedAt: run.createdAt, ...(run.state === 'completed' || run.state === 'failed' || run.state === 'cancelled' ? { endedAt: run.updatedAt } : {}), ...(run.native?.metrics?.outputTokens !== undefined ? { outputTokens: run.native.metrics.outputTokens } : {}) })),
+    runs: async (id, signal) => (await request<Run[]>(sessionRunsUrl(id), { signal })).map(run => ({ id: run.id, state: run.state, startedAt: run.createdAt, ...(run.state === 'completed' || run.state === 'failed' || run.state === 'cancelled' ? { endedAt: run.updatedAt } : {}), ...(run.native?.metrics?.outputTokens !== undefined ? { outputTokens: run.native.metrics.outputTokens } : {}) })),
     session: (id) => {
       const session = find(id);
       return session ? bridgeSession(session) : undefined;
     },
     outline: async (id, lane, signal) =>
-      (await request<{ turns: TurnOutlineV3[] }>(`/api/v3/sessions/${encodeURIComponent(id)}/outline?lane=${encodeURIComponent(lane)}`, { signal })).turns,
+      (await request<{ turns: TurnOutlineV3[] }>(sessionOutlineUrl(id, lane), { signal })).turns,
     turnSummary: async (id, turn, signal) =>
-      (await request<{ summary?: string }>(`/api/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turn)}/summary`, { signal })).summary,
+      (await request<{ summary?: string }>(sessionTurnSummaryUrl(id, turn), { signal })).summary,
     turnSummaries: () => Boolean(stores.settings.current().auxiliaryModels?.summary),
-    timeline: (id, { lane, from, rows }, signal) => {
-      const query = new URLSearchParams({ lane, from: String(from), rows: String(rows), budget: String(PAGE_BYTES) });
-      return request<TimelinePage>(`/api/v3/sessions/${encodeURIComponent(id)}/timeline?${query.toString()}`, { signal });
-    },
+    timeline: (id, { lane, from, rows }, signal) =>
+      request<TimelinePage>(sessionTimelineUrl(id, { lane, from, rows, budget: PAGE_BYTES }), { signal }),
     openSession: (id) => {
       const target = find(id);
       if (target) handlers.selectSession(target);
@@ -97,7 +95,7 @@ export function createIsolatedServices({ stores, context, label, pluginId, activ
       const name = commandId.startsWith(`${pluginId}/`) ? commandId.slice(pluginId.length + 1) : '';
       if (!name || name.includes('/')) return Promise.reject(Object.assign(new Error('Not a command of this package'), { status: 403 }));
       const { projectId, sessionId } = context();
-      return request<BridgeCommandResult>(`/api/integrations/${encodeURIComponent(pluginId)}/commands/${encodeURIComponent(name)}`, {
+      return request<BridgeCommandResult>(pluginCommandUrl(pluginId, name), {
         method: 'POST', signal,
         body: JSON.stringify({ requestId: crypto.randomUUID(), ...(projectId ? { projectId } : {}), ...(sessionId ? { sessionId } : {}), ...(args === undefined ? {} : { args }) }),
       });

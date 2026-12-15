@@ -1,5 +1,5 @@
 import type { ClientMetricsReport } from '@contracts';
-import { request } from './api';
+import { api } from './api';
 import { cacheSnapshot } from './cache-registry';
 
 /*
@@ -50,7 +50,7 @@ export function startClientMetrics(): void {
         },
       };
       hitches = 0;
-      void request<void>('/api/system/client-metrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }).catch(() => {});
+      void api.uploadClientMetrics(body, keepalive).catch(() => {});
     } catch { /* Best effort. */ }
   };
   window.setTimeout(() => report(), 60_000);

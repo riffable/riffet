@@ -34,6 +34,7 @@ const NON_SHELL_PREFIXES = ['/katex/'] as const;
  * Plugin appearance files (fonts, images, palettes) are the one thing under `/api` that may be kept:
  * the content hash is in the path, so a stored answer cannot be stale. They outlive a build's shell.
  */
+// servers-rules: allow the service worker's own cache-prefix match, not a client request
 const IMMUTABLE_PREFIX = '/api/appearance/assets/';
 
 /**
@@ -63,6 +64,7 @@ export function serviceWorkerStrategy(request: ServiceWorkerRequest, origin?: st
   if (url.pathname.startsWith(IMMUTABLE_PREFIX)) return 'immutable';
   // Live server state: JSON, snapshots and every SSE stream (`/api/sessions/:id/native/stream`) live
   // under `/api`. Caching any of it would replay a transcript the server has already moved past.
+  // servers-rules: allow SW bypass classification of server paths, not a request
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return 'bypass';
   // An event stream never ends and must not be stored, whichever path serves it.
   if (request.accept?.includes('text/event-stream')) return 'bypass';

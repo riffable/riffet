@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { AGENT_ICON_ROUTE, PLUGIN_SOURCE_BUILTIN, type PluginUpdatesResponse, isPluginAgentId, resolveLocalizedText, type CommandRunRequest, type PluginAction, type PluginDescriptor, type LocalizedText, type ModelSourceDescriptor, type NativeBackendId, type PluginCommandResult } from '@contracts';
 import { i18n } from '@lingui/core';
-import { api, HttpError, readSseStream, request, requestResponse } from './api';
+import { api, HttpError, pluginCommandUrl, readSseStream, request, requestResponse } from './api';
 import { registerCache } from './cache-registry';
 import { createStore, useStore } from './store';
 import { invalidateModelUsage } from './usage-store';
@@ -214,7 +214,7 @@ export function modelSourcesFor(list: PluginDescriptor[] | undefined, backendId:
 /** Runs the command `<pluginId>/<name>`. A failure keeps the server's error: 409 `TASK_CONFIRM_REQUIRED` carries the plan a task of the command needs approved, and `confirm` sends it back. */
 export function runPluginCommand(commandId: string, body: CommandRunRequest & { confirm?: string }, signal?: AbortSignal): Promise<PluginCommandResult> {
   const slash = commandId.indexOf('/');
-  const path = `/api/integrations/${encodeURIComponent(commandId.slice(0, slash))}/commands/${encodeURIComponent(commandId.slice(slash + 1))}`;
+  const path = pluginCommandUrl(commandId.slice(0, slash), commandId.slice(slash + 1));
   return request<PluginCommandResult>(path, { method: 'POST', body: JSON.stringify(body), ...(signal ? { signal } : {}) });
 }
 
@@ -225,7 +225,7 @@ export async function runPluginCommandStream(
   options: { onDelta?: (delta: string, title?: LocalizedText) => void; signal?: AbortSignal },
 ): Promise<PluginCommandResult> {
   const slash = commandId.indexOf('/');
-  const path = `/api/integrations/${encodeURIComponent(commandId.slice(0, slash))}/commands/${encodeURIComponent(commandId.slice(slash + 1))}`;
+  const path = pluginCommandUrl(commandId.slice(0, slash), commandId.slice(slash + 1));
   const response = await requestResponse(path, {
     method: 'POST',
     headers: { Accept: 'text/event-stream, application/json' },

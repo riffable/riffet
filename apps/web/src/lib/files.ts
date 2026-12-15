@@ -1,12 +1,12 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { api, HttpError, requestResponse, withClientFeatures } from './api';
+import { api, HttpError, projectArchiveUrl as buildProjectArchiveUrl, projectFileRawUrl, requestResponse } from './api';
 import { errorMessage } from './utils';
 import { toast } from './toast';
 
 /** The file as stored: opened in a tab when the browser can show it, otherwise downloaded. */
 export function projectFileUrl(projectId: string, path: string, options: { download?: boolean } = {}): string {
-  return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/raw?path=${encodeURIComponent(path)}${options.download ? '&download=1' : ''}`);
+  return projectFileRawUrl(projectId, path, options);
 }
 
 /**
@@ -25,7 +25,7 @@ export async function readFileRange(url: string, from: number, to: number, signa
 }
 
 export function projectArchiveUrl(projectId: string, path: string): string {
-  return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/archive?path=${encodeURIComponent(path)}`);
+  return buildProjectArchiveUrl(projectId, path);
 }
 
 /** The server names the file; an empty `download` attribute keeps that name. */

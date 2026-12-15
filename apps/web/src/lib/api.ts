@@ -32,7 +32,7 @@ import type {
   TerminalInfo, TerminalAppearance, TerminalAttachmentPaste, TerminalPasteResult, AppearanceCatalog, ThemeLibrary, ThemeLibraryUpdate,
   TerminalPatchInput, TerminalCommandBlock, TerminalProcessSummary, TerminalSignalName, TerminalSignalTarget,
   TerminalRecordingStatus, TerminalSnapshotInfo,
-  WorkbenchEvent, WorktreeComparison, WorktreeInfo, ReleaseNotes, ClientAccess, ModelChatConfigPatch, ModelChatSendRequest,
+  WorkbenchEvent, WorktreeComparison, WorktreeInfo, ReleaseNotes, ClientAccess, ClientMetricsReport, ModelChatConfigPatch, ModelChatSendRequest,
   ModelChatTreeSnapshot, ModelChatWireRecord, RoomSendRequest, RoomSendResponse, RoomSnapshot, RoomTurn,
 } from '@contracts';
 import { boundedCache } from './bounded-cache';
@@ -91,8 +91,18 @@ export const imageDisplayUrl = (src: string): string => withImageMaxEdge(src, IM
 export const imageOriginalUrl = (src: string): string => withImageMaxEdge(src);
 
 /** A project image decoded for display (`/file/image`); `version` is the preview's hash, so a changed file is fetched again. */
-export function projectImageUrl(projectId: string, path: string, version: string): string {
-  return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/image?path=${encodeURIComponent(path)}&version=${version}`);
+export function projectImageUrl(projectId: string, path: string, version?: string): string {
+  return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/image?path=${encodeURIComponent(path)}${version !== undefined ? `&version=${version}` : ''}`);
+}
+
+/** A project file's raw bytes (`/file/raw`); `download` forces the browser to save it, `render` selects a server rendering mode. */
+export function projectFileRawUrl(projectId: string, path: string, options: { download?: boolean; render?: string } = {}): string {
+  return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/file/raw?path=${encodeURIComponent(path)}${options.download ? '&download=1' : ''}${options.render ? `&render=${encodeURIComponent(options.render)}` : ''}`);
+}
+
+/** A project folder packaged as an archive download. */
+export function projectArchiveUrl(projectId: string, path: string): string {
+  return withClientFeatures(`/api/projects/${encodeURIComponent(projectId)}/archive?path=${encodeURIComponent(path)}`);
 }
 
 /** A tool result image served by the server that owns the conversation. */
@@ -292,6 +302,8 @@ export const api = {
   uploadClientLog: (name: string, content: string) => request<{ path: string; bytes: number }>('/api/client-logs', json('POST', { name, content })),
   /** `keepalive` lets the batch leave while the page is being hidden or closed; the browser caps such a body at 64 KB. */
   uploadJankReport: (report: unknown, keepalive = false) => request<void>('/api/client-jank', { ...json('POST', report), keepalive }),
+  /** The tab's own performance figures for the service monitor; best effort and entry-server local. */
+  uploadClientMetrics: (body: ClientMetricsReport, keepalive = false) => request<void>('/api/system/client-metrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }),
   checkForUpdates: () => request<UpdateCheck>('/api/update'),
   /** The server's last check, without waiting for the network; `null` before any check. */
   updateStatus: () => request<UpdateCheck | null>('/api/update/status'),
@@ -1037,6 +1049,89 @@ export function terminalSocketUrl(id: string): string {
   url.searchParams.set('protocol', String(TERMINAL_NO_REPLIES_PROTOCOL));
   url.searchParams.set('streamMode', 'sync_paced');
   return url.toString();
+}
+
+/* URL builders for feature modules: the `/api/` literals stay here, routing is applied by `request`/`withClientFeatures`. */
+
+export const markAssetUrl = (id: string): string => `${API.marks}/${encodeURIComponent(id)}/asset`;
+
+/** Entry-server avatar style preview; styles are C-class appearance and stay on the entry. */
+export function avatarStylePreviewUrl(style: string, seed: string, colors: { ink?: string; paper?: string }, previewName?: string): string {
+  const query = new URLSearchParams({ seed });
+  if (colors.ink) query.set('ink', colors.ink);
+  if (colors.paper) query.set('paper', colors.paper);
+  if (previewName?.trim()) query.set('name', previewName.trim());
+  return `/api/owner/avatar-styles/${style.split('/').map(encodeURIComponent).join('/')}/preview?${query}`;
+}
+
+export const pluginCommandUrl = (pluginId: string, name: string): string =>
+  `/api/integrations/${encodeURIComponent(pluginId)}/commands/${encodeURIComponent(name)}`;
+
+/** A plugin package's bundled entry file; `version` is the integrity digest or recorded version pin. */
+export function pluginEntryFileUrl(pluginId: string, path: string, version?: string): string {
+  const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+  return `/api/integrations/${encodeURIComponent(pluginId)}/files/${encodedPath}${version ? `?v=${encodeURIComponent(version)}` : ''}`;
+}
+
+export const sessionShareUrl = (sessionId: string): string => `/api/sessions/${encodeURIComponent(sessionId)}/share`;
+export const shareRecordUrl = (id: string): string => `/api/shares/${encodeURIComponent(id)}`;
+export function shareCapabilityUrl(fresh = false, publisher?: string): string {
+  const query = new URLSearchParams();
+  if (fresh) query.set('fresh', 'true');
+  if (publisher) query.set('publisher', publisher);
+  return `/api/shares/capability${query.size ? `?${query}` : ''}`;
+}
+export const sharesListUrl = (): string => '/api/shares';
+
+export const tasksListUrl = (projectId: string, limit: number): string =>
+  `/api/tasks?projectId=${encodeURIComponent(projectId)}&limit=${limit}`;
+export const tasksListByPluginUrl = (pluginId: string, limit: number): string =>
+  `/api/tasks?pluginId=${encodeURIComponent(pluginId)}&limit=${limit}`;
+// `/api/tasks` is outside the object-path table, so id routes pin the task's own server explicitly.
+export const taskUrl = (id: string): string => serverPath(`/api/tasks/${encodeURIComponent(id)}`, serverOfObject(id));
+export const taskCreateUrl = (projectId: string): string => serverPath('/api/tasks', serverOfObject(projectId));
+export const taskCancelUrl = (id: string): string => serverPath(`/api/tasks/${encodeURIComponent(id)}/cancel`, serverOfObject(id));
+export const taskLogUrl = (id: string, from: number, limit: number): string =>
+  serverPath(`/api/tasks/${encodeURIComponent(id)}/log?from=${from}&limit=${limit}`, serverOfObject(id));
+export const taskArtifactUrl = (id: string, artifactId: string): string =>
+  serverPath(`/api/tasks/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(artifactId)}`, serverOfObject(id));
+export const projectTaskActionsUrl = (projectId: string): string =>
+  `/api/projects/${encodeURIComponent(projectId)}/task-actions`;
+
+export const sessionOutlineUrl = (id: string, lane: string): string =>
+  `/api/v3/sessions/${encodeURIComponent(id)}/outline?lane=${encodeURIComponent(lane)}`;
+export const sessionRunsUrl = (id: string): string => `/api/sessions/${encodeURIComponent(id)}/runs`;
+export function sessionTimelineUrl(id: string, query: { lane: string; from: number; rows: number; budget: number }): string {
+  const params = new URLSearchParams({ lane: query.lane, from: String(query.from), rows: String(query.rows), budget: String(query.budget) });
+  return `/api/v3/sessions/${encodeURIComponent(id)}/timeline?${params}`;
+}
+export const sessionTurnSummaryUrl = (id: string, turn: string): string =>
+  `/api/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turn)}/summary`;
+export const sessionMediaUrl = (id: string, path: string): string =>
+  withClientFeatures(`/api/sessions/${encodeURIComponent(id)}/media?path=${encodeURIComponent(path)}`);
+
+/** The lists stream over WebSocket, the upgrade form of `listsStreamUrl`. */
+export function listsSocketUrl(serverId?: string): string {
+  const url = new URL(listsStreamUrl(serverId), window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.toString();
+}
+
+/** The entry workbench appearance command channel (C-class, entry-local). */
+export function workbenchAppearanceSocketUrl(): string {
+  const url = new URL('/api/workbench/appearance', window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.toString();
+}
+
+/** Opens an EventSource through the request layer; the global is read at call time so tests can stub it. */
+export function openEventSource(url: string, options?: EventSourceInit): EventSource {
+  return options === undefined ? new EventSource(url) : new EventSource(url, options);
+}
+
+/** Opens a WebSocket through the request layer; `protocols` is passed through unchanged. */
+export function openWebSocket(url: string | URL, protocols?: string | string[]): WebSocket {
+  return protocols === undefined ? new WebSocket(url) : new WebSocket(url, protocols);
 }
 
 async function requireReferenceProtocol(input: Pick<NativeMessageInput, 'references'>): Promise<void> {

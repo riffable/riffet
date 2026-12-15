@@ -65,6 +65,7 @@ export function resourceName(value: string): string {
     if (url.origin !== window.location.origin) return 'external';
     if (/^\/assets\/[\w.-]+$/.test(url.pathname)) return url.pathname;
     if (['/sw.js', '/theme-init.js', '/favicon.svg'].includes(url.pathname)) return url.pathname;
+    // servers-rules: allow classifying resource names for diagnostics, not issuing a request
     return url.pathname.startsWith('/api/') ? 'api' : 'document';
   } catch { return 'unknown'; }
 }

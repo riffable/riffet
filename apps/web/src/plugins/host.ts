@@ -11,7 +11,7 @@ import { Notice } from '@/components/ui/notice';
 import { Progress } from '@/components/ui/progress';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { Tip } from '@/components/ui/tooltip';
-import { api, attachmentPath, HttpError, request, withClientFeatures, type ForkSessionResult } from '@/lib/api';
+import { api, attachmentPath, HttpError, request, sessionMediaUrl, sessionOutlineUrl, sessionRunsUrl, sessionTimelineUrl, sessionTurnSummaryUrl, type ForkSessionResult } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { confirmDialog, promptDialog } from '@/lib/dialogs';
 import { textOf } from '@/lib/errors';
@@ -234,12 +234,10 @@ export function createPluginHost({ stores, pluginId, sessionId, locale, access, 
         return () => { offLists(); offSettings(); };
       },
       outline: async (id, { lane = 'main', signal }: { lane?: SyncLane; signal?: AbortSignal } = {}) =>
-        (await request<{ turns: TurnOutlineV3[] }>(`/api/v3/sessions/${encodeURIComponent(id)}/outline?lane=${encodeURIComponent(lane)}`, { ...(signal ? { signal } : {}) })).turns,
-      runs: (id, { signal }: { signal?: AbortSignal } = {}) => request<Run[]>(`/api/sessions/${encodeURIComponent(id)}/runs`, { ...(signal ? { signal } : {}) }),
-      timeline: (id, { lane, from, rows, budget }, { signal }: { signal?: AbortSignal } = {}) => {
-        const query = new URLSearchParams({ lane, from: String(from), rows: String(rows), budget: String(budget) });
-        return request<TimelinePage>(`/api/v3/sessions/${encodeURIComponent(id)}/timeline?${query.toString()}`, { ...(signal ? { signal } : {}) });
-      },
+        (await request<{ turns: TurnOutlineV3[] }>(sessionOutlineUrl(id, lane), { ...(signal ? { signal } : {}) })).turns,
+      runs: (id, { signal }: { signal?: AbortSignal } = {}) => request<Run[]>(sessionRunsUrl(id), { ...(signal ? { signal } : {}) }),
+      timeline: (id, { lane, from, rows, budget }, { signal }: { signal?: AbortSignal } = {}) =>
+        request<TimelinePage>(sessionTimelineUrl(id, { lane, from, rows, budget }), { ...(signal ? { signal } : {}) }),
       // A fork is the user's act: it is not cancelled with the view that asked for it.
       fork: async (id, runId, { note }: { note?: string } = {}) => {
         const result: ForkSessionResult = await api.forkSession(id, { clientSessionId: newId(), commandId: newId(), runId, ...(note?.trim() ? { note: note.trim() } : {}) });
@@ -248,10 +246,10 @@ export function createPluginHost({ stores, pluginId, sessionId, locale, access, 
       },
       backendLabel: (session) => backendLabel(sessionBackend(session)),
       turnSummary: async (id, turn, { signal }: { signal?: AbortSignal } = {}) =>
-        (await request<{ summary?: string }>(`/api/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turn)}/summary`, { ...(signal ? { signal } : {}) })).summary,
+        (await request<{ summary?: string }>(sessionTurnSummaryUrl(id, turn), { ...(signal ? { signal } : {}) })).summary,
       turnSummaries: summariesChosen,
       // Image loads cannot send the features header, so it travels in the URL.
-      mediaUrl: (id, path) => withClientFeatures(`/api/sessions/${encodeURIComponent(id)}/media?path=${encodeURIComponent(path)}`),
+      mediaUrl: (id, path) => sessionMediaUrl(id, path),
       attachmentUrl: (id) => attachmentPath(id, sessionId),
       openDirectory: (options = {}) => openDirectory(lists, { ...options, prompt: i18n._(msg`选择要打开的目录`), failed: i18n._(msg`无法打开目录`) }),
     },

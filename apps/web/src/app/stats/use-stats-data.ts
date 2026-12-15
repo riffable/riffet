@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { StatsDashboard, StatsLatency, StatsRunRow, StatsSeries } from '@contracts';
-import { api, statsStreamUrl } from '@/lib/api';
+import { api, openEventSource, statsStreamUrl } from '@/lib/api';
 import { loadStatsCache, saveStatsCache } from '@/lib/stats-cache';
 import { clientTimeZone, createRefreshThrottle, granularityFor, statsFilterKey, statsFilterParams, type StatsUiState } from '@/lib/stats-query';
 import { errorMessage } from '@/lib/utils';
@@ -365,7 +365,7 @@ export function useStatsData(state: StatsUiState): StatsData {
   const reload = useCallback(() => setReloadToken((current) => current + 1), []);
 
   useEffect(() => {
-    const source = new EventSource(statsStreamUrl());
+    const source = openEventSource(statsStreamUrl());
     const throttle = createRefreshThrottle(2000);
     /** A change that arrived while the tab was hidden: one re-read when it is shown again. */
     let missed = false;

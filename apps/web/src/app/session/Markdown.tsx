@@ -452,6 +452,7 @@ function MarkdownImage({ src, alt }: { src: string; alt: string }) {
   if (path && !filePath) return <span className="text-xs text-fg-3">{alt || t`图片不可用`}</span>;
   const image = filePath ? imageSource(filePath) : undefined;
   if (resources && path && !image) return <span className="text-xs text-fg-3">{alt || t`图片不可用`}</span>;
+  // servers-rules: allow classifying an already-server image URL as unavailable, not building a request
   if (resources && src.startsWith('/api/')) return <span className="text-xs text-fg-3">{alt || t`图片不可用`}</span>;
   const resolved = image || src;
   const label = path ?? (alt || undefined);

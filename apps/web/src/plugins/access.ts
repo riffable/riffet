@@ -14,6 +14,7 @@ const prefixPattern = (prefix: string): RegExp => new RegExp('^' + prefix.split(
 
 /** The path and query to send, or a refusal: it must stay on this server and, once `..` and encoded dots are resolved, under a declared `/api/` prefix. */
 export function allowedRequestPath(path: string, access: PluginAccess | undefined): string {
+  // servers-rules: allow matching declared plugin access prefixes, not building a request
   const prefixes = (access?.requests ?? []).filter((prefix) => prefix.startsWith('/api/')).map(prefixPattern);
   const url = path.startsWith('/') ? new URL(path, BASE) : undefined;
   if (!url || url.origin !== BASE || !prefixes.some((prefix) => prefix.test(url.pathname))) throw new Error(`Plugin request outside its declared access: ${path}`);

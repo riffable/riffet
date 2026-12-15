@@ -1,7 +1,7 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import type { GitStatus } from '@contracts';
-import { api, gitStatusStreamUrl, HttpError } from '@/lib/api';
+import { api, gitStatusStreamUrl, HttpError, openEventSource } from '@/lib/api';
 import { registerCache } from '@/lib/cache-registry';
 import { createStore, useStore } from '@/lib/store';
 import { errorMessage, reconnectDelay } from '@/lib/utils';
@@ -93,7 +93,7 @@ function openStream(projectId: string): () => void {
   const connect = () => {
     retryTimer = undefined;
     if (closed) return;
-    const current = new EventSource(gitStatusStreamUrl(projectId));
+    const current = openEventSource(gitStatusStreamUrl(projectId));
     source = current;
     current.addEventListener('status', (event) => {
       if (closed || source !== current) return;
