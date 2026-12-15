@@ -168,6 +168,56 @@ msgid "error.CHAT_MODEL_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_CORRUPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_EXCLUDED_CHANGES"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_FILE_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_HEAD_MOVED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_RESTORE_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_TOTAL_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_UNMERGED_INDEX"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_UNSUPPORTED_FILE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.CLAUDE_RUNTIME_DISPOSED"
 msgstr ""
@@ -255,6 +305,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.COMMAND_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.COMMIT_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -469,7 +524,102 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
+msgid "error.GH_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_DETACHED_HEAD"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_DIFF_STALE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_LINES_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_BASE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_COMMITS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_REMOTE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_UPSTREAM"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NOTHING_TO_PUSH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OBJECT_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
 msgid "error.GIT_OPERATION_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OPERATION_IN_PROGRESS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OUTPUT_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_PULL_DIVERGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_REV_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_STATUS_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_SWITCH_BLOCKED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_WORKTREES_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -885,6 +1035,26 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
 msgid "error.MARK_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_IN_PROGRESS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_RECOVERY_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_TARGET_DIRTY"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1423,8 +1593,23 @@ msgid "error.NATIVE_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NESTED_GIT_REPOSITORY"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.NO_TERMINAL_HOLD"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NOT_A_GIT_REPOSITORY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2200,4 +2385,59 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_CREATE_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_DIRTY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_DIRTY_OUTSIDE_PROJECT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_MAIN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_MAIN_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_PATH_EXISTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_REFS_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_REFS_UNSAFE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_UNPUSHED_COMMITS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_UNREFERENCED_COMMITS"
 msgstr ""

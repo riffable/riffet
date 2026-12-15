@@ -168,6 +168,56 @@ msgid "error.CHAT_MODEL_UNAVAILABLE"
 msgstr "No models are available. Check the provider settings."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_CONFLICT"
+msgstr "Files changed since the preview, so the restore was not applied; refresh the changes and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_CORRUPT"
+msgstr "The checkpoint data is missing or corrupted and cannot be read"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_EXCLUDED_CHANGES"
+msgstr "The checkpoint contains files that cannot be inspected or restored safely"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_FILE_TOO_LARGE"
+msgstr "A checkpoint file exceeds the per-file size limit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_HEAD_MOVED"
+msgstr "HEAD moved while the checkpoint was being taken; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_NOT_FOUND"
+msgstr "The checkpoint does not exist for this project"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_RESTORE_FAILED"
+msgstr "The checkpoint restore did not finish; the pre-restore state was saved as a checkpoint, so you can retry"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_TOTAL_TOO_LARGE"
+msgstr "The checkpoint exceeds the total size limit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_UNMERGED_INDEX"
+msgstr "The index still has unresolved merge conflicts; resolve them before creating a checkpoint"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_UNSUPPORTED_FILE"
+msgstr "Checkpoints only support regular files and symlinks"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.CLAUDE_RUNTIME_DISPOSED"
 msgstr "Claude Code closed. Reopen the conversation."
@@ -256,6 +306,11 @@ msgstr "This request id was already used for a different command"
 #: ../../i18n/errors/plugins.json
 msgid "error.COMMAND_UNAVAILABLE"
 msgstr "This command is not available right now"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.COMMIT_NOT_FOUND"
+msgstr "That commit is not in this repository"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -469,8 +524,103 @@ msgstr "{message}"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
+msgid "error.GH_UNAVAILABLE"
+msgstr "GitHub CLI (gh) is not installed on this machine; install it and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_BUSY"
+msgstr "Too many line-history requests are waiting for this repository; try again shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_DETACHED_HEAD"
+msgstr "This checkout is not on a branch"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_DIFF_STALE"
+msgstr "The file changed since this diff was read; read the diff again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_LINES_UNSUPPORTED"
+msgstr "This file does not support staging or restoring individual line ranges"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_BASE"
+msgstr "This branch has no main line to compare with"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_COMMITS"
+msgstr "This repository has no commits yet"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_REMOTE"
+msgstr "This repository has no remote to push to"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_UPSTREAM"
+msgstr "This branch has no upstream to pull from"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NOTHING_TO_PUSH"
+msgstr "This branch has no commits yet; commit changes first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OBJECT_UNAVAILABLE"
+msgstr "This history is not on this machine and cannot be read here"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
 msgid "error.GIT_OPERATION_FAILED"
 msgstr "{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OPERATION_IN_PROGRESS"
+msgstr "Another Git operation is in progress; finish or abort it first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OUTPUT_TOO_LARGE"
+msgstr "Git returned too much output to read safely; narrow the range and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_PULL_DIVERGED"
+msgstr "This branch and its upstream each have new commits; merge or rebase first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_REV_NOT_FOUND"
+msgstr "The requested commit or revision was not found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_STATUS_TOO_LARGE"
+msgstr "Too many changed paths to read the status safely"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_SWITCH_BLOCKED"
+msgstr "Uncommitted changes would be overwritten by the switch; commit or discard them first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_TIMEOUT"
+msgstr "Git timed out; the repository may be large, so retry or narrow the scope"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_WORKTREES_TOO_LARGE"
+msgstr "Too many worktrees to list safely"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -886,6 +1036,26 @@ msgstr "The server cannot keep images"
 #: ../../i18n/errors/marks.json
 msgid "error.MARK_NOT_FOUND"
 msgstr "This saved reply no longer exists"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_CONFLICT"
+msgstr "The merge conflicts; nothing was merged"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_IN_PROGRESS"
+msgstr "Another worktree merge is already running in this repository"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_RECOVERY_FAILED"
+msgstr "The merge failed and Git could not restore the target; resolve the worktree before retrying"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_TARGET_DIRTY"
+msgstr "The target branch has uncommitted changes; commit or stash them before merging"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1423,9 +1593,24 @@ msgid "error.NATIVE_UNAVAILABLE"
 msgstr "This agent is unavailable. Check that it is installed and enabled."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NESTED_GIT_REPOSITORY"
+msgstr "This directory contains other Git repositories; open one of them as the project instead"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.NO_TERMINAL_HOLD"
 msgstr "The terminal no longer controls this conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NOT_A_GIT_REPOSITORY"
+msgstr "The project is not inside a Git repository"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NOT_A_WORKTREE_PROJECT"
+msgstr "This project is not a worktree of another project"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -2201,3 +2386,58 @@ msgstr "The prestarted terminal expired. Start it again."
 #: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
 msgstr "The terminal is not ready yet. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_CREATE_FAILED"
+msgstr "Git created the worktree but it could not be listed; refresh the list"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_DIRTY"
+msgstr "The worktree has uncommitted changes; commit or stash them first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_DIRTY_OUTSIDE_PROJECT"
+msgstr "The worktree has changes outside this project; commit them separately before merging"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_MAIN"
+msgstr "The main working tree cannot be removed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_MAIN_UNAVAILABLE"
+msgstr "The main worktree could not be identified safely; nothing was removed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_NOT_FOUND"
+msgstr "The worktree was not found or does not belong to this repository"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_PATH_EXISTS"
+msgstr "The worktree destination already exists; choose another path"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_REFS_TOO_LARGE"
+msgstr "There are too many Git refs to verify this worktree safely; nothing was removed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_REFS_UNSAFE"
+msgstr "The worktree refs could not be verified safely; nothing was removed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_UNPUSHED_COMMITS"
+msgstr "The worktree branch has commits that are not pushed; push or preserve them before removal"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_UNREFERENCED_COMMITS"
+msgstr "The detached worktree contains commits not reachable from any Git ref; create a branch or preserve them before removal"

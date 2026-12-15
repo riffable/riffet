@@ -168,6 +168,56 @@ msgid "error.CHAT_MODEL_UNAVAILABLE"
 msgstr "没有可用的模型，请检查提供商设置。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_CONFLICT"
+msgstr "预览后项目文件已变化，恢复未执行，请刷新改动后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_CORRUPT"
+msgstr "检查点数据缺失或已损坏，无法读取"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_EXCLUDED_CHANGES"
+msgstr "检查点包含无法安全检查或恢复的文件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_FILE_TOO_LARGE"
+msgstr "检查点中的文件超过单文件大小上限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_HEAD_MOVED"
+msgstr "创建检查点期间当前提交发生变化，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_NOT_FOUND"
+msgstr "检查点不存在，或不属于当前项目"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_RESTORE_FAILED"
+msgstr "检查点恢复未完成，恢复前的状态已另存为检查点，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_TOTAL_TOO_LARGE"
+msgstr "检查点总大小超过上限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_UNMERGED_INDEX"
+msgstr "索引中还有未解决的合并冲突，请先处理后再创建检查点"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.CHECKPOINT_UNSUPPORTED_FILE"
+msgstr "检查点只支持普通文件和符号链接"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.CLAUDE_RUNTIME_DISPOSED"
 msgstr "Claude Code 已关闭，请重新打开会话。"
@@ -256,6 +306,11 @@ msgstr "这个请求编号已用于另一次命令"
 #: ../../i18n/errors/plugins.json
 msgid "error.COMMAND_UNAVAILABLE"
 msgstr "这个命令现在不可用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.COMMIT_NOT_FOUND"
+msgstr "这个提交不在当前仓库中"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -469,8 +524,103 @@ msgstr "{message}"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
+msgid "error.GH_UNAVAILABLE"
+msgstr "这台机器没有安装 GitHub CLI（gh），安装后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_BUSY"
+msgstr "这个仓库的逐行追溯请求过多，请稍后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_DETACHED_HEAD"
+msgstr "当前 HEAD 已分离，不在任何分支上"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_DIFF_STALE"
+msgstr "读取差异后文件已改动，请重新读取差异"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_LINES_UNSUPPORTED"
+msgstr "这个文件不支持按行块单独暂存或还原"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_BASE"
+msgstr "找不到可对比的主干分支"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_COMMITS"
+msgstr "这个仓库还没有任何提交"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_REMOTE"
+msgstr "没有可推送的远程仓库，请先添加远程"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NO_UPSTREAM"
+msgstr "当前分支没有上游分支，无法拉取"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_NOTHING_TO_PUSH"
+msgstr "这个分支还没有提交，请先提交改动"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OBJECT_UNAVAILABLE"
+msgstr "所需的 Git 对象不在本机，无法读取这段历史"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
 msgid "error.GIT_OPERATION_FAILED"
 msgstr "{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OPERATION_IN_PROGRESS"
+msgstr "仓库正在执行其他 Git 操作，请完成或中止后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_OUTPUT_TOO_LARGE"
+msgstr "Git 返回的内容过大，无法安全读取，请缩小范围后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_PULL_DIVERGED"
+msgstr "当前分支与上游都有新提交，请先合并或变基"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_REV_NOT_FOUND"
+msgstr "找不到指定的提交或版本"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_STATUS_TOO_LARGE"
+msgstr "改动文件过多，状态无法完整读取"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_SWITCH_BLOCKED"
+msgstr "切换分支会覆盖未提交的改动，请先提交或丢弃这些改动"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_TIMEOUT"
+msgstr "Git 读取超时，仓库可能较大，请重试或缩小范围"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.GIT_WORKTREES_TOO_LARGE"
+msgstr "工作树数量过多，无法完整列出"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -886,6 +1036,26 @@ msgstr "服务器无法保存图片"
 #: ../../i18n/errors/marks.json
 msgid "error.MARK_NOT_FOUND"
 msgstr "收藏已不存在"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_CONFLICT"
+msgstr "合并发生冲突，未执行合并"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_IN_PROGRESS"
+msgstr "这个仓库已有工作树合并正在进行，请完成后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_RECOVERY_FAILED"
+msgstr "合并失败且 Git 无法恢复目标工作树，请先处理该工作树后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.MERGE_TARGET_DIRTY"
+msgstr "合并目标分支上有未提交的改动，请先提交或储藏"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1423,9 +1593,24 @@ msgid "error.NATIVE_UNAVAILABLE"
 msgstr "Agent 不可用，请检查安装和启用状态。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NESTED_GIT_REPOSITORY"
+msgstr "这个目录包含其他 Git 仓库，请直接打开其中一个作为项目"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.NO_TERMINAL_HOLD"
 msgstr "该会话已解除终端接管。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NOT_A_GIT_REPOSITORY"
+msgstr "项目目录不在 Git 仓库中"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.NOT_A_WORKTREE_PROJECT"
+msgstr "这个项目不是由其他项目分出的工作树"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -2201,3 +2386,58 @@ msgstr "预启动的终端已过期，请重新启动。"
 #: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
 msgstr "终端尚未就绪，请稍后再试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_CREATE_FAILED"
+msgstr "Git 已创建工作树，但无法读取它的信息，请刷新列表"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_DIRTY"
+msgstr "工作树还有未提交的改动，请先提交或储藏"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_DIRTY_OUTSIDE_PROJECT"
+msgstr "工作树在项目目录之外还有改动，请先单独提交"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_MAIN"
+msgstr "主工作树不能删除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_MAIN_UNAVAILABLE"
+msgstr "无法安全确认主工作树，未删除任何内容"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_NOT_FOUND"
+msgstr "找不到对应的工作树，或它不属于当前仓库"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_PATH_EXISTS"
+msgstr "目标路径已存在，请更换路径"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_REFS_TOO_LARGE"
+msgstr "Git 引用数量过多，无法安全校验工作树，未删除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_REFS_UNSAFE"
+msgstr "无法安全校验工作树的引用，未删除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_UNPUSHED_COMMITS"
+msgstr "工作树分支上还有未推送的提交，删除前请先推送或保留这些提交"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/git.json
+msgid "error.WORKTREE_UNREFERENCED_COMMITS"
+msgstr "分离状态的工作树含有不被任何引用指向的提交，删除前请先建分支或保留"

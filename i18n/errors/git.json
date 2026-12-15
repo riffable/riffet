@@ -1,4 +1,200 @@
 {
   "GH_OPERATION_FAILED": { "zh": "{message}", "en": "{message}" },
-  "GIT_OPERATION_FAILED": { "zh": "{message}", "en": "{message}" }
+  "GIT_OPERATION_FAILED": { "zh": "{message}", "en": "{message}" },
+
+  "COMMIT_NOT_FOUND": {
+    "zh": "这个提交不在当前仓库中",
+    "en": "That commit is not in this repository"
+  },
+  "GH_UNAVAILABLE": {
+    "zh": "这台机器没有安装 GitHub CLI（gh），安装后再试",
+    "en": "GitHub CLI (gh) is not installed on this machine; install it and try again"
+  },
+  "GIT_BUSY": {
+    "zh": "这个仓库的逐行追溯请求过多，请稍后再试",
+    "en": "Too many line-history requests are waiting for this repository; try again shortly"
+  },
+  "GIT_DETACHED_HEAD": {
+    "zh": "当前 HEAD 已分离，不在任何分支上",
+    "en": "This checkout is not on a branch"
+  },
+  "GIT_DIFF_STALE": {
+    "zh": "读取差异后文件已改动，请重新读取差异",
+    "en": "The file changed since this diff was read; read the diff again"
+  },
+  "GIT_LINES_UNSUPPORTED": {
+    "zh": "这个文件不支持按行块单独暂存或还原",
+    "en": "This file does not support staging or restoring individual line ranges"
+  },
+  "GIT_NOTHING_TO_PUSH": {
+    "zh": "这个分支还没有提交，请先提交改动",
+    "en": "This branch has no commits yet; commit changes first"
+  },
+  "GIT_NO_BASE": {
+    "zh": "找不到可对比的主干分支",
+    "en": "This branch has no main line to compare with"
+  },
+  "GIT_NO_COMMITS": {
+    "zh": "这个仓库还没有任何提交",
+    "en": "This repository has no commits yet"
+  },
+  "GIT_NO_REMOTE": {
+    "zh": "没有可推送的远程仓库，请先添加远程",
+    "en": "This repository has no remote to push to"
+  },
+  "GIT_NO_UPSTREAM": {
+    "zh": "当前分支没有上游分支，无法拉取",
+    "en": "This branch has no upstream to pull from"
+  },
+  "GIT_OBJECT_UNAVAILABLE": {
+    "zh": "所需的 Git 对象不在本机，无法读取这段历史",
+    "en": "This history is not on this machine and cannot be read here"
+  },
+  "GIT_OPERATION_IN_PROGRESS": {
+    "zh": "仓库正在执行其他 Git 操作，请完成或中止后再试",
+    "en": "Another Git operation is in progress; finish or abort it first"
+  },
+  "GIT_OUTPUT_TOO_LARGE": {
+    "zh": "Git 返回的内容过大，无法安全读取，请缩小范围后重试",
+    "en": "Git returned too much output to read safely; narrow the range and try again"
+  },
+  "GIT_PULL_DIVERGED": {
+    "zh": "当前分支与上游都有新提交，请先合并或变基",
+    "en": "This branch and its upstream each have new commits; merge or rebase first"
+  },
+  "GIT_REV_NOT_FOUND": {
+    "zh": "找不到指定的提交或版本",
+    "en": "The requested commit or revision was not found"
+  },
+  "GIT_STATUS_TOO_LARGE": {
+    "zh": "改动文件过多，状态无法完整读取",
+    "en": "Too many changed paths to read the status safely"
+  },
+  "GIT_SWITCH_BLOCKED": {
+    "zh": "切换分支会覆盖未提交的改动，请先提交或丢弃这些改动",
+    "en": "Uncommitted changes would be overwritten by the switch; commit or discard them first"
+  },
+  "GIT_TIMEOUT": {
+    "zh": "Git 读取超时，仓库可能较大，请重试或缩小范围",
+    "en": "Git timed out; the repository may be large, so retry or narrow the scope"
+  },
+  "GIT_WORKTREES_TOO_LARGE": {
+    "zh": "工作树数量过多，无法完整列出",
+    "en": "Too many worktrees to list safely"
+  },
+  "NESTED_GIT_REPOSITORY": {
+    "zh": "这个目录包含其他 Git 仓库，请直接打开其中一个作为项目",
+    "en": "This directory contains other Git repositories; open one of them as the project instead"
+  },
+  "NOT_A_GIT_REPOSITORY": {
+    "zh": "项目目录不在 Git 仓库中",
+    "en": "The project is not inside a Git repository"
+  },
+  "NOT_A_WORKTREE_PROJECT": {
+    "zh": "这个项目不是由其他项目分出的工作树",
+    "en": "This project is not a worktree of another project"
+  },
+
+  "CHECKPOINT_CONFLICT": {
+    "zh": "预览后项目文件已变化，恢复未执行，请刷新改动后重试",
+    "en": "Files changed since the preview, so the restore was not applied; refresh the changes and try again"
+  },
+  "CHECKPOINT_CORRUPT": {
+    "zh": "检查点数据缺失或已损坏，无法读取",
+    "en": "The checkpoint data is missing or corrupted and cannot be read"
+  },
+  "CHECKPOINT_EXCLUDED_CHANGES": {
+    "zh": "检查点包含无法安全检查或恢复的文件",
+    "en": "The checkpoint contains files that cannot be inspected or restored safely"
+  },
+  "CHECKPOINT_FILE_TOO_LARGE": {
+    "zh": "检查点中的文件超过单文件大小上限",
+    "en": "A checkpoint file exceeds the per-file size limit"
+  },
+  "CHECKPOINT_HEAD_MOVED": {
+    "zh": "创建检查点期间当前提交发生变化，请重试",
+    "en": "HEAD moved while the checkpoint was being taken; try again"
+  },
+  "CHECKPOINT_NOT_FOUND": {
+    "zh": "检查点不存在，或不属于当前项目",
+    "en": "The checkpoint does not exist for this project"
+  },
+  "CHECKPOINT_RESTORE_FAILED": {
+    "zh": "检查点恢复未完成，恢复前的状态已另存为检查点，请重试",
+    "en": "The checkpoint restore did not finish; the pre-restore state was saved as a checkpoint, so you can retry"
+  },
+  "CHECKPOINT_TOTAL_TOO_LARGE": {
+    "zh": "检查点总大小超过上限",
+    "en": "The checkpoint exceeds the total size limit"
+  },
+  "CHECKPOINT_UNMERGED_INDEX": {
+    "zh": "索引中还有未解决的合并冲突，请先处理后再创建检查点",
+    "en": "The index still has unresolved merge conflicts; resolve them before creating a checkpoint"
+  },
+  "CHECKPOINT_UNSUPPORTED_FILE": {
+    "zh": "检查点只支持普通文件和符号链接",
+    "en": "Checkpoints only support regular files and symlinks"
+  },
+
+  "WORKTREE_CREATE_FAILED": {
+    "zh": "Git 已创建工作树，但无法读取它的信息，请刷新列表",
+    "en": "Git created the worktree but it could not be listed; refresh the list"
+  },
+  "WORKTREE_DIRTY": {
+    "zh": "工作树还有未提交的改动，请先提交或储藏",
+    "en": "The worktree has uncommitted changes; commit or stash them first"
+  },
+  "WORKTREE_DIRTY_OUTSIDE_PROJECT": {
+    "zh": "工作树在项目目录之外还有改动，请先单独提交",
+    "en": "The worktree has changes outside this project; commit them separately before merging"
+  },
+  "WORKTREE_MAIN": {
+    "zh": "主工作树不能删除",
+    "en": "The main working tree cannot be removed"
+  },
+  "WORKTREE_MAIN_UNAVAILABLE": {
+    "zh": "无法安全确认主工作树，未删除任何内容",
+    "en": "The main worktree could not be identified safely; nothing was removed"
+  },
+  "WORKTREE_NOT_FOUND": {
+    "zh": "找不到对应的工作树，或它不属于当前仓库",
+    "en": "The worktree was not found or does not belong to this repository"
+  },
+  "WORKTREE_PATH_EXISTS": {
+    "zh": "目标路径已存在，请更换路径",
+    "en": "The worktree destination already exists; choose another path"
+  },
+  "WORKTREE_REFS_TOO_LARGE": {
+    "zh": "Git 引用数量过多，无法安全校验工作树，未删除",
+    "en": "There are too many Git refs to verify this worktree safely; nothing was removed"
+  },
+  "WORKTREE_REFS_UNSAFE": {
+    "zh": "无法安全校验工作树的引用，未删除",
+    "en": "The worktree refs could not be verified safely; nothing was removed"
+  },
+  "WORKTREE_UNPUSHED_COMMITS": {
+    "zh": "工作树分支上还有未推送的提交，删除前请先推送或保留这些提交",
+    "en": "The worktree branch has commits that are not pushed; push or preserve them before removal"
+  },
+  "WORKTREE_UNREFERENCED_COMMITS": {
+    "zh": "分离状态的工作树含有不被任何引用指向的提交，删除前请先建分支或保留",
+    "en": "The detached worktree contains commits not reachable from any Git ref; create a branch or preserve them before removal"
+  },
+
+  "MERGE_CONFLICT": {
+    "zh": "合并发生冲突，未执行合并",
+    "en": "The merge conflicts; nothing was merged"
+  },
+  "MERGE_IN_PROGRESS": {
+    "zh": "这个仓库已有工作树合并正在进行，请完成后再试",
+    "en": "Another worktree merge is already running in this repository"
+  },
+  "MERGE_RECOVERY_FAILED": {
+    "zh": "合并失败且 Git 无法恢复目标工作树，请先处理该工作树后重试",
+    "en": "The merge failed and Git could not restore the target; resolve the worktree before retrying"
+  },
+  "MERGE_TARGET_DIRTY": {
+    "zh": "合并目标分支上有未提交的改动，请先提交或储藏",
+    "en": "The target branch has uncommitted changes; commit or stash them before merging"
+  }
 }
