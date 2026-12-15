@@ -7,35 +7,22 @@ import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.flow.combine
 import riffet.contracts.BranchInfo
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.rememberUpdatedState
 import riffet.ui.design.ChipButton
 import riffet.ui.design.ChipItem
 import riffet.ui.design.ChipRow
 import riffet.ui.design.ConfirmDialog
-import riffet.ui.design.GroupRow
 import riffet.ui.design.RiffetCheckbox
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import riffet.ui.settings.EditPage
 import riffet.ui.settings.PageBanner
-import riffet.ui.settings.SettingsActionRow
-import riffet.ui.settings.SettingsFootnote
-import riffet.ui.settings.SettingsGroup
-import riffet.ui.settings.SettingsPage
-import riffet.ui.settings.SettingsValueRow
 import riffet.ui.theme.LocalPageActive
 import riffet.ui.page.PageStack
 import riffet.ui.theme.rememberVisualHostResumed
-import riffet.ui.design.AlertDialog
-import riffet.ui.design.RiffetIconButton
-import riffet.ui.design.RiffetTextButton
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.pickers.RiffetMenuSeparator
-import riffet.ui.design.EmptyState
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetTextField
 import riffet.ui.design.surfaces
@@ -105,34 +92,22 @@ import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.*
 import riffet.contracts.Checkpoint
-import riffet.contracts.CheckpointChange
-import riffet.contracts.CheckpointChangeKind
-import riffet.contracts.GitDiff
 import riffet.contracts.GitEntry
 import riffet.contracts.GitStatus
-import riffet.contracts.WorktreeInfo
-import riffet.shared.CreateCheckpointRequest
-import riffet.shared.CreateWorktreeRequest
 import riffet.shared.RiffetApi
-import riffet.shared.RiffetHttpException
 import riffet.ui.files.fileBasename
 import riffet.ui.files.gitStaged
 import riffet.ui.files.gitUnstaged
 import riffet.ui.files.tildePath
-import riffet.ui.focus.blurOnTap
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pager.RiffetTabPager
 import riffet.ui.settings.SettingsButton
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.settings.SettingsMessageBanner
-import riffet.ui.settings.SettingsSegmented
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.theme.LocalRiffetMotion
-import riffet.ui.timeline.CodeBlock
 import riffet.ui.timeline.DiffBlock
 import riffet.ui.design.Spinner
-import riffet.ui.timeline.formatDateTime
 
 /*
  * The Git surface, ported from `apps/web/src/app/panels/GitPanel.tsx` with the phone's own shape:
@@ -865,7 +840,7 @@ private fun GitCommitDock(
 }
 
 @Composable
-private fun CenteredBox(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun CenteredBox(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { content() }
 }
 
@@ -1028,7 +1003,7 @@ internal fun ListDivider(start: androidx.compose.ui.unit.Dp) {
 
 /** A list row that opens a page: a restrained monochrome mark, a title, one line under it and the chevron. */
 @Composable
-private fun GitListRow(
+internal fun GitListRow(
     first: Boolean,
     last: Boolean,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -1081,225 +1056,15 @@ private fun GitListRow(
     if (!last) ListDivider(start = metrics.rowPadding + metrics.iconSlot + metrics.controlInset)
 }
 
-@Composable
-private fun CheckpointsTab(checkpoints: List<Checkpoint>?, onOpen: (Checkpoint) -> Unit, onNew: () -> Unit) {
-    when {
-        checkpoints == null -> CenteredBox { Spinner(size = 20.dp) }
-
-        checkpoints.isEmpty() -> EmptyState(stringResource(Res.string.git_no_checkpoints), actions = { RiffetTextButton(onClick = onNew) { Text(stringResource(Res.string.gitp_new_checkpoint)) } })
-
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
-            itemsIndexed(checkpoints, key = { _, it -> it.id }) { index, checkpoint ->
-                val fileCount = gitFileCount(checkpoint.files.toInt())
-                val excluded = checkpoint.excluded.takeIf { it.isNotEmpty() }?.let { stringResource(Res.string.git_excluded, it.size) }
-                GitListRow(
-                    first = index == 0,
-                    last = index == checkpoints.lastIndex,
-                    icon = RiffetIcons.Archive,
-                    title = checkpoint.title,
-                    subtitle = buildString {
-                        formatDateTime(checkpoint.createdAt)?.let { append(it).append(" · ") }
-                        append(fileCount)
-                        if (excluded != null) append(" · ").append(excluded)
-                    },
-                    monoSubtitle = false,
-                    onClick = { onOpen(checkpoint) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WorktreesTab(worktrees: List<WorktreeInfo>?, onOpen: (WorktreeInfo) -> Unit, onNew: () -> Unit) {
-    when {
-        worktrees == null -> CenteredBox { Spinner(size = 20.dp) }
-
-        worktrees.isEmpty() -> EmptyState(stringResource(Res.string.git_no_worktrees), actions = { RiffetTextButton(onClick = onNew) { Text(stringResource(Res.string.gitp_new_worktree)) } })
-
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
-            itemsIndexed(worktrees, key = { _, it -> it.path }) { index, worktree ->
-                val isCurrent = worktree.current == true
-                GitListRow(
-                    first = index == 0,
-                    last = index == worktrees.lastIndex,
-                    icon = RiffetIcons.Branch,
-                    title = worktree.branch ?: stringResource(Res.string.git_detached_head),
-                    subtitle = tildePath(worktree.path),
-                    monoSubtitle = true,
-                    active = isCurrent,
-                    statusLabel = if (isCurrent) stringResource(Res.string.git_history_current) else null,
-                    onClick = { onOpen(worktree) },
-                )
-            }
-        }
-    }
-}
-
 /** The error of the last write, where the reader is looking when it happens. */
 @Composable
-private fun ColumnScope.GitErrorBanner(message: String?) {
+internal fun ColumnScope.GitErrorBanner(message: String?) {
     if (message != null) PageBanner(message, SettingsNoticeKind.ERROR)
 }
 
 /** A confirmation whose back press closes the dialog, not the page under it. */
 @Composable
-private fun GitConfirm(title: String, message: String?, confirmLabel: String, enabled: Boolean = true, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun GitConfirm(title: String, message: String?, confirmLabel: String, enabled: Boolean = true, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     if (LocalPageActive.current) riffet.ui.page.PageBackHandler { onDismiss() }
     ConfirmDialog(title = title, confirmLabel = confirmLabel, onConfirm = onConfirm, onDismiss = onDismiss, message = message, danger = true, enabled = enabled)
-}
-
-/** A checkpoint: what it holds, what a restore would change, and Restore at the bottom. */
-@Composable
-private fun GitCheckpointPage(id: String, state: GitPanelState, controller: GitPanelController, onBack: () -> Unit) {
-    val checkpoint = state.checkpoints?.firstOrNull { it.id == id }
-    val changes = state.changesByCheckpoint[id]
-    val latest by rememberUpdatedState(state)
-    val missing = checkpoint == null && state.checkpoints != null
-    LaunchedEffect(missing) { if (missing) onBack() }
-    // The list a restore is guarded by is read here, so the reader sees what the confirmation covers.
-    LaunchedEffect(id, checkpoint != null, changes == null) {
-        val target = checkpoint
-        if (target != null && changes == null && latest.expandedCheckpoint != id) controller.toggleCheckpoint(target)
-    }
-    DisposableEffect(id) {
-        onDispose {
-            val open = latest.checkpoints?.firstOrNull { it.id == id }
-            if (open != null && latest.expandedCheckpoint == id) controller.toggleCheckpoint(open)
-        }
-    }
-
-    SettingsPage(title = checkpoint?.title ?: "", onBack = onBack, actions = { if (state.busy) riffet.ui.page.PageBarProgress() }) {
-        GitErrorBanner(state.error)
-        if (checkpoint != null) {
-            SettingsGroup(title = "") {
-                formatDateTime(checkpoint.createdAt)?.let { SettingsValueRow(stringResource(Res.string.gitp_created), it) }
-                SettingsValueRow(stringResource(Res.string.gitp_files), gitFileCount(checkpoint.files.toInt()))
-                if (checkpoint.excluded.isNotEmpty()) SettingsValueRow(stringResource(Res.string.gitp_excluded_label), "${checkpoint.excluded.size}")
-            }
-            SettingsGroup(title = stringResource(Res.string.gitp_changes_on_restore)) {
-                when {
-                    changes == null -> Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) { Spinner(size = 18.dp) }
-
-                    changes.isEmpty() -> GroupRow(title = stringResource(Res.string.git_same_as_worktree))
-
-                    else -> changes.take(GitChangeListCap).forEach { change ->
-                        GroupRow(
-                            title = fileBasename(change.path),
-                            subtitle = change.path.substringBeforeLast('/', "").ifEmpty { null },
-                            value = changeKindLabel(change.kind),
-                        )
-                    }
-                }
-            }
-            if (changes != null && changes.size > GitChangeListCap) {
-                SettingsFootnote(stringResource(Res.string.git_more_files, changes.size - GitChangeListCap))
-            }
-            SettingsGroup(title = "") {
-                SettingsActionRow(
-                    title = stringResource(Res.string.git_restore),
-                    danger = true,
-                    enabled = !state.busy && changes != null,
-                    onClick = { controller.requestRestore(checkpoint) },
-                )
-            }
-            state.pendingRestore?.takeIf { it.id == id }?.let { pending ->
-                GitConfirm(
-                    title = stringResource(Res.string.git_restore_title, pending.title),
-                    message = stringResource(Res.string.git_restore_body),
-                    confirmLabel = stringResource(Res.string.git_confirm_restore),
-                    enabled = !state.busy,
-                    onConfirm = controller::confirmRestore,
-                    onDismiss = controller::cancelRestore,
-                )
-            }
-        }
-    }
-}
-
-private const val GitChangeListCap = 100
-
-/** A worktree: where it is, Start here, and Remove at the bottom. */
-@Composable
-private fun GitWorktreePage(
-    path: String,
-    state: GitPanelState,
-    controller: GitPanelController,
-    onOpenWorktree: ((String) -> Unit)?,
-    onBack: () -> Unit,
-) {
-    val worktree = state.worktrees?.firstOrNull { it.path == path }
-    val missing = worktree == null && state.worktrees != null
-    LaunchedEffect(missing) { if (missing) onBack() }
-    var confirm by remember { mutableStateOf(false) }
-    val detached = stringResource(Res.string.git_detached_head)
-
-    SettingsPage(title = worktree?.let { it.branch ?: detached } ?: "", onBack = onBack, actions = { if (state.busy) riffet.ui.page.PageBarProgress() }) {
-        GitErrorBanner(state.error)
-        if (worktree != null) {
-            SettingsGroup(title = "") {
-                SettingsValueRow(stringResource(Res.string.gitp_branch), worktree.branch ?: detached, mono = true)
-                SettingsValueRow(stringResource(Res.string.git_head), worktree.head.take(8), mono = true)
-                SettingsValueRow(stringResource(Res.string.gitp_path), tildePath(worktree.path), mono = true)
-            }
-            if (onOpenWorktree != null && worktree.bare != true) SettingsGroup(title = "") {
-                SettingsActionRow(title = stringResource(Res.string.git_start_here), enabled = !state.busy, onClick = { onOpenWorktree(worktree.path) })
-            }
-            if (worktree.bare != true) SettingsGroup(title = "") {
-                SettingsActionRow(title = stringResource(Res.string.gitp_remove_worktree), danger = true, enabled = !state.busy, onClick = { confirm = true })
-            }
-            if (confirm) GitConfirm(
-                title = stringResource(Res.string.gitp_remove_worktree_title, worktree.branch ?: detached),
-                message = stringResource(Res.string.git_remove_worktree_body),
-                confirmLabel = stringResource(Res.string.git_remove),
-                onConfirm = { confirm = false; controller.requestRemove(worktree); controller.confirmRemove() },
-                onDismiss = { confirm = false },
-            )
-        }
-    }
-}
-
-/** A new worktree: the branch it is on and, optionally, what it starts from. */
-@Composable
-private fun GitNewWorktreePage(state: GitPanelState, controller: GitPanelController, onBack: () -> Unit) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    var branch by remember { mutableStateOf("") }
-    var base by remember { mutableStateOf("") }
-    // The create call reports success while it is still busy refreshing the list, so the guard
-    // would refuse an ordinary back; leave as a confirmed save instead.
-    val pageBack = riffet.ui.page.LocalPageBack.current
-    EditPage(
-        title = stringResource(Res.string.gitp_new_worktree),
-        onBack = onBack,
-        dirty = branch.isNotBlank() || base.isNotBlank(),
-        busy = state.busy,
-        canSave = branch.isNotBlank(),
-        saveLabel = stringResource(Res.string.git_create),
-        onSave = { controller.createWorktree(branch, base) { pageBack?.leaveConfirmed() ?: onBack() } },
-    ) {
-        GitErrorBanner(state.error)
-        SettingsGroup(title = stringResource(Res.string.git_new_branch)) {
-            riffet.ui.design.GroupField(value = branch, onValueChange = { branch = it }, enabled = !state.busy, mono = true)
-        }
-        SettingsGroup(title = stringResource(Res.string.git_base_optional)) {
-            riffet.ui.design.GroupField(value = base, onValueChange = { base = it }, enabled = !state.busy, mono = true)
-        }
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Helpers                                                                                        */
-/* --------------------------------------------------------------------------------------------- */
-
-@Composable
-private fun changeKindLabel(kind: CheckpointChangeKind): String = when (kind) {
-    CheckpointChangeKind.ADDED -> stringResource(Res.string.git_change_added)
-    CheckpointChangeKind.MODIFIED -> stringResource(Res.string.git_change_modified)
-    CheckpointChangeKind.DELETED -> stringResource(Res.string.git_change_deleted)
-}
-
-private fun changeKindTone(kind: CheckpointChangeKind, added: Color, deleted: Color, modified: Color): Color = when (kind) {
-    CheckpointChangeKind.ADDED -> added
-    CheckpointChangeKind.DELETED -> deleted
-    CheckpointChangeKind.MODIFIED -> modified
 }

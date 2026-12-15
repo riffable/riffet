@@ -9,7 +9,6 @@ import riffet.ui.page.PageBackState
 import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageHost
 import riffet.ui.page.PageSwipeMode
-import riffet.ui.page.RegisterPageBackTarget
 import riffet.ui.page.SwipeBackPage
 import riffet.ui.page.TabComposerDock
 import riffet.ui.page.TabletPanes
@@ -64,7 +63,6 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.AgentMember
-import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.shared.AppPreferences
 import riffet.shared.CallDelivery
@@ -73,22 +71,17 @@ import riffet.shared.PreferenceKeys
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetConnection
 import riffet.shared.SessionUpdate
-import riffet.shared.archiveTeamMember
 import riffet.shared.assistantMain
 import riffet.shared.assistantProject
 import riffet.shared.createAppPreferences
-import riffet.shared.deleteTeamMember
 import riffet.shared.deliveryMember
 import riffet.shared.deliveryWorktree
-import riffet.shared.isAssistant
 import riffet.shared.memberAvatarUrl
 import riffet.shared.memberMain
 import riffet.shared.memberOf
 import riffet.shared.memberSessions
 import riffet.shared.rememberAssistant
 import riffet.shared.rememberMemberTarget
-import riffet.shared.reportAssistantTimeZone
-import riffet.shared.setTeamMemberPinned
 import riffet.shared.sortTeamMembers
 import riffet.ui.assistant.AssistantEntries
 import riffet.ui.assistant.AssistantSetup
@@ -114,14 +107,12 @@ import riffet.ui.session.rememberSessionDeletion
 import riffet.ui.sessionlist.ExternalSessionPickerSheet
 import riffet.ui.sessionlist.SessionAction
 import riffet.ui.sessionlist.SessionList
-import riffet.ui.sessionlist.visibleGroups
 import riffet.ui.pager.RiffetRetainedTabPager
 import riffet.ui.pager.rememberRetainedTabPagerState
 import riffet.ui.team.FreshMemberIntro
 import riffet.ui.team.LocalMemberAvatarUrl
 import riffet.ui.team.MemberEditPage
 import riffet.ui.team.MemberPage
-import riffet.ui.team.MemberPaneEntries
 import riffet.ui.team.MemberPaneStandalone
 import riffet.ui.team.TeamTab
 import riffet.ui.theme.LocalPageActive
@@ -1099,155 +1090,7 @@ internal fun Workbench(
     }
 }
 
-/** Isolated tab-back registration so flipping off/on TASKS does not recompose Workbench root. */
-@Composable
-private fun RegisterTabBackTarget(navigation: RiffetNavigation, target: TabBackTarget) {
-    val offTasks by remember(navigation) { derivedStateOf { navigation.tab != HomeTab.TASKS } }
-    RegisterPageBackTarget(target, enabled = offTasks)
-}
-
-/** Isolated tab-chrome wrapper so reading `navigation.tab` does not recompose Workbench body or pages. */
-@Composable
-private fun WorkbenchTabChrome(
-    navigation: RiffetNavigation,
-    onTab: (HomeTab) -> Unit,
-    waiting: Int,
-    teamWaiting: Int,
-    rail: Boolean,
-    dockTab: HomeTab?,
-    mergedTabs: Set<HomeTab>,
-    position: () -> Float,
-    heading: () -> HomeTab,
-    isSwiping: () -> Boolean,
-    content: @Composable () -> Unit,
-) {
-    HomeShell(
-        tab = navigation.tab,
-        onTab = onTab,
-        waiting = waiting,
-        teamWaiting = teamWaiting,
-        rail = rail,
-        dockTab = dockTab,
-        mergedTabs = mergedTabs,
-        position = position,
-        heading = heading,
-        isSwiping = isSwiping,
-        content = content,
-    )
-}
-
 private class ImportScope(val projectId: String?)
-
-/**
- * 新建任务's project: the one asked for, else the last used, else the busiest.
- */
-@Composable
-private fun rememberHomeProject(list: riffet.ui.state.SessionListState, navigation: RiffetNavigation, preferences: AppPreferences): Project? {
-    val project: Project? = remember(list.projects, list.sessions, navigation.projectId) {
-        homeProjectOf(list, navigation.projectId, preferences.string(PreferenceKeys.PROJECT))
-    }
-    LaunchedEffect(project?.id) {
-        project?.id?.let { preferences.setString(PreferenceKeys.PROJECT, it) }
-    }
-    return project
-}
-
-/** The project the new-session page opens on: the one asked for, else the last used, else the busiest. */
-private fun homeProjectOf(list: riffet.ui.state.SessionListState, requested: String?, saved: String?): Project? {
-    val live = list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
-    return live.firstOrNull { it.id == requested }
-        ?: live.firstOrNull { it.id == saved }
-        ?: visibleGroups(live, list.sessions, "", false).firstOrNull()?.project
-        ?: live.firstOrNull()
-}
 
 /** A release faster than this turns the tab even on a short swipe (the pager's own fling threshold). */
 private val TAB_FLING_VELOCITY = 400.dp
-
-/** The assistant and team roots share one selection. A queued frame can arrive after a new visit. */
-@Composable
-private fun BindAssistantTab(
-    installed: InstalledWorkbench,
-    navigation: RiffetNavigation,
-    setup: AssistantSetup,
-    savedZone: String?,
-    legacyAssistant: Boolean,
-    main: Session?,
-) {
-    // Packs may have changed in settings since the previous visit.
-    if (legacyAssistant) LaunchedEffect(setup) { setup.loadPacks() }
-    if (main == null) return
-    val store = installed.store
-    LaunchedEffect(store, main.id) {
-        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame assistant selection yield
-        if (navigation.tab != HomeTab.ASSISTANT || navigation.session != null || store.unauthenticated.value) return@LaunchedEffect
-        if (store.selected.value?.id != main.id) store.select(main)
-    }
-    if (!legacyAssistant) return
-    val zone = riffet.ui.timeline.platformTimeZoneId()
-    if (savedZone != zone) LaunchedEffect(store, main.id, savedZone, zone) {
-        runCatching { installed.api.reportAssistantTimeZone(zone) }.getOrNull()?.let(store::applySavedSettings)
-    }
-}
-
-/** Writes finish on the installed server. Closing a panel also requires the same member and visit. */
-@Composable
-private fun memberPaneEntries(
-    installed: InstalledWorkbench,
-    navigation: RiffetNavigation,
-    member: AgentMember?,
-    setup: AssistantSetup,
-    currentSessionId: String?,
-    onSheet: (AssistantSheet) -> Unit,
-    openSession: (Session) -> Unit,
-): MemberPaneEntries? {
-    val currentMemberId by rememberUpdatedState(member?.id)
-    if (member == null) return null
-    val store = installed.store
-    val api = installed.api
-    fun write(action: suspend () -> Unit) {
-        installed.scope.launch {
-            try {
-                action()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (failure: Throwable) {
-                store.reportListError(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.app_operation_failed))
-            }
-        }
-    }
-    return MemberPaneEntries(
-        member = member,
-        setup = setup,
-        onSheet = onSheet,
-        onAbilities = {
-            navigation.detailsOpen = false
-            navigation.abilitiesProject = member.projectId
-            navigation.abilitiesOpen = true
-        },
-        currentSessionId = currentSessionId,
-        onOpenSession = { target ->
-            navigation.detailsOpen = false
-            if (target.id != currentSessionId) openSession(target)
-        },
-        onPin = { pinned -> write { store.applyTeamMember(api.setTeamMemberPinned(member.id, pinned)) } },
-        onArchive = {
-            val visit = navigation.visit
-            write {
-                store.applyTeamMember(api.archiveTeamMember(member.id))
-                if (navigation.visit == visit && currentMemberId == member.id) navigation.detailsOpen = false
-            }
-        },
-        onDelete = {
-            val visit = navigation.visit
-            write {
-                api.deleteTeamMember(member.id)
-                store.removeTeamMember(member.id)
-                if (navigation.visit == visit && currentMemberId == member.id) {
-                    navigation.detailsOpen = false
-                    if (navigation.session?.agentMemberId == member.id) navigation.close()
-                }
-            }
-        },
-    )
-}
