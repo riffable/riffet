@@ -425,7 +425,8 @@ function emitProse(): void {
   const body = size('--text-md');
   const unit = (value: number, kind: 'sp' | 'dp') => `${value}.${kind}`;
   const style = (fontSize: number, lineHeight: number) => `RiffetTextStyle(${unit(fontSize, 'sp')}, ${unit(lineHeight, 'sp')})`;
-  const heading = '.md h1, .md h2, .md h3, .md h4, .md h5, .md h6';
+  // Mobile has one heading gap pair. Keep the spacing of the web's top-level headings.
+  const heading = '.md h1, .md h2';
   const list = '.md ul, .md ol';
   write('/**');
   write(' * The answer\'s reading surface (`.md`) on a phone: the web\'s touch-layout type and the `.md`');

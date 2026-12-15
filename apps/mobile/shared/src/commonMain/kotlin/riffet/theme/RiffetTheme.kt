@@ -1008,7 +1008,7 @@ object RiffetProse {
     val body = RiffetTextStyle(15.sp, 26.sp)
     val h1 = RiffetTextStyle(20.sp, 28.sp)
     val h2 = RiffetTextStyle(17.sp, 26.sp)
-    val h3 = RiffetTextStyle(15.sp, 24.sp)
+    val h3 = RiffetTextStyle(16.sp, 24.sp)
     val h4 = RiffetTextStyle(15.sp, 24.sp)
     val code = RiffetTextStyle(13.sp, 20.sp)
     val table = RiffetTextStyle(13.sp, 20.sp)
